@@ -213,6 +213,16 @@ export interface StateView
    * not fit.
    */
   itemInput(turnId: string, itemId: string): unknown;
+  /**
+   * The turn's calls that name a task they started, and its calls of `message_bot`, as the engine
+   * proved them, that name none and were never done: in the order made, one that failed last.
+   */
+  startingCalls(turnId: string): {
+    id: string;
+    title: string;
+    detail: unknown;
+    startedTaskId: string | null;
+  }[];
   /** The task an item's call started, as its row keeps it: undefined for none. */
   itemStartedTask(turnId: string, itemId: string): string | undefined;
   /**
@@ -223,10 +233,11 @@ export interface StateView
   /** Whether the message was given to the agent's program: it has the handover mark. */
   given(id: string): boolean;
   /**
-   * The replies that came back to the task with no turn of their own and that no turn has given
-   * the agent's program yet, before the message at `ordinal`, oldest first.
+   * The replies the turn gives the agent's program with its message, oldest first: those that came
+   * back to its task with no turn of their own, before its message, and that no turn gave yet. A
+   * retry is given every one there by now, and again those the attempt before it was given.
    */
-  lateReplies(taskId: string, ordinal: number): Message[];
+  lateReplies(turnId: string): Message[];
   request(turnId: string, id: string): AgentRequest | undefined;
   /**
    * Whether the person spoke in the turn since it began: a message of theirs its agent was given
@@ -264,6 +275,8 @@ export interface StateView
   taskFileBytes(taskId: string): number;
   /** The first file the task's bot handed over in it with these bytes, by their hash. */
   handedFile(taskId: string, hash: string): string | undefined;
+  /** The files the task's bot handed over in the turn, in order, each with the hash of its bytes. */
+  filesHandedIn(taskId: string, turnId: string): (HandedFile & { hash: string })[];
   /** The delivery most recently handed or linked at this path in the task. */
   handedAtPath(taskId: string, pathHash: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
@@ -295,12 +308,25 @@ export interface Handoff {
   /** Return the first turn's answer. A same-bot task delivers it without starting another turn. */
   replyBack: boolean;
   /**
+   * The call waited and its program gave it up: the reply goes back as `replyBack` says while the
+   * call's run goes on, and late once that run ends without finishing.
+   */
+  gaveUp: boolean;
+  /**
    * Its first turn's reply goes back to the source task with no turn of its own: the call waited,
    * and its wait ended before the reply came.
    */
   replyLate: boolean;
   /** A `start_task` that kept the work and its result in the task it started (`handoff: "task"`). */
   taskOnly: boolean;
+}
+
+/** A file a task's bot handed over; `updates`: the earlier delivery it takes the place of. */
+export interface HandedFile {
+  id: string;
+  name: string;
+  type: string;
+  updates?: string;
 }
 
 /** A link the person unlinked, by its message and the task it linked, with that task's name. */

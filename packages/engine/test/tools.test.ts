@@ -77,6 +77,7 @@ import {
   HISTORY_CLOSE,
   HISTORY_OPEN,
   LATE_REPLIES_INTRO,
+  replyTurnText,
 } from "../src/turns/handoff.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
 import {
@@ -3624,17 +3625,15 @@ if (process.argv[2] === "serve") {
     });
   });
 
-  it("brings a reply that came after the wait ended back to the task, with no turn, and gives it on the next turn", async () => {
-    const e = await engine();
-    const mine = await e.working("ada");
-    // The call waits, and its caller gives up on it while Bo's turn still runs.
+  /** Ada's waiting call to Bo, over a plain request `cut` can give up; Bo's task, once it runs. */
+  const waitingOnBo = async (e: Awaited<ReturnType<typeof engine>>, token: string) => {
     const cut = new AbortController();
     const call = fetch(`http://127.0.0.1:${e.server.port}/mcp`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Accept: "application/json, text/event-stream",
-        Authorization: `Bearer ${mine.token}`,
+        Authorization: `Bearer ${token}`,
       },
       body: JSON.stringify({
         jsonrpc: "2.0",
@@ -3646,23 +3645,148 @@ if (process.argv[2] === "serve") {
         },
       }),
       signal: cut.signal,
-    }).catch(() => undefined);
+    })
+      .then((response) => response.text())
+      .catch(() => undefined);
     const started = () =>
-      e.record.shell().tasks.find((task) => task.botId === "bo" && !task.isMain);
-    await vi.waitFor(() =>
-      expect(e.record.snapshot(String(started()?.id)).turns[0]?.status).toBe("running"),
-    );
-    const boTask = started()!.id;
+      e.record
+        .shell()
+        .tasks.find(
+          (task) =>
+            task.botId === "bo" &&
+            !task.isMain &&
+            e.record.snapshot(task.id).turns[0]?.status === "running",
+        );
+    await vi.waitFor(() => expect(started()).toBeDefined());
+    return { cut, call, boTask: started()!.id };
+  };
+
+  it("#4259: a reply whose waiting call its program gave up while the run goes on starts one run, and the bot is given it once", async () => {
+    const e = await engine();
+    const mine = await e.working("ada");
+    const { cut, call, boTask } = await waitingOnBo(e, mine.token);
     const late = until(e.record, (event) => event.kind === "handoff.late");
     cut.abort();
     await call;
-    await late;
+    expect((await late).payload).toEqual({ taskId: boTask, starts: true });
+    expect(e.record.view((state) => state.handoffOf(boTask))).toMatchObject({
+      replyBack: true,
+      replyLate: false,
+    });
+
+    // Bo answers: the reply lands on Ada's task, from Bo with Bo's task, and starts one run.
+    e.release();
+    await vi.waitFor(() => expect(e.record.snapshot(mine.taskId).turns).toHaveLength(2));
+    await vi.waitFor(() =>
+      expect(e.record.snapshot(mine.taskId).turns.every((turn) => turn.status === "finished")).toBe(
+        true,
+      ),
+    );
+    const ada = e.record.snapshot(mine.taskId);
+    const replies = ada.messages.filter((message) => message.fromTask === boTask);
+    expect(replies).toHaveLength(1);
+    expect(replies[0]).toMatchObject({ role: "person", text: "Done", fromBot: "bo" });
+    expect(ada.turns[1]?.messageId).toBe(replies[0]!.id);
+    expect(e.given.at(-1)).toBe(replyTurnText);
+
+    // Given once: the next turn is not handed it again.
+    const before = e.given.length;
+    e.commit("message.send", { taskId: mine.taskId, text: "Thanks." });
+    await vi.waitFor(() => expect(e.given.length).toBe(before + 1));
+    expect(e.contexts[before] ?? "").not.toContain(LATE_REPLIES_INTRO);
+  });
+
+  it("#4259: a run that gave up its wait and then stops on the usage limit gets that reply with no run", async () => {
+    const e = await engine();
+    const mine = await e.working("ada");
+    const { cut, call, boTask } = await waitingOnBo(e, mine.token);
+    const late = until(e.record, (event) => event.kind === "handoff.late");
+    cut.abort();
+    await call;
+    expect((await late).payload).toEqual({ taskId: boTask, starts: true });
+
+    const ended = until(
+      e.record,
+      (event) => event.kind === "turn.ended" && event.taskId === mine.taskId,
+    );
+    const turnId = String(e.record.snapshot(mine.taskId).turns[0]?.id);
+    for (const listener of e.listening[0] ?? []) {
+      listener({ type: "turn_ended", turnId, outcome: "failed", failure: { kind: "usage_limit" } });
+    }
+    expect((await ended).payload).toMatchObject({ status: "failed" });
+    // It didn't go on after all, so the reply comes late, and a retry's call could wait for it.
     expect(e.record.view((state) => state.handoffOf(boTask))).toMatchObject({
       replyBack: false,
       replyLate: true,
+      gaveUp: false,
     });
+    e.release();
+    await vi.waitFor(() =>
+      expect(
+        e.record.snapshot(mine.taskId).messages.some((message) => message.fromTask === boTask),
+      ).toBe(true),
+    );
+    await e.worker.drain();
+    expect(e.record.snapshot(mine.taskId).turns).toHaveLength(1);
+  });
 
-    // Bo answers: the reply lands on Ada's task, from Bo with Bo's task, and starts no turn.
+  it("#4259: a run that answers a reply and gives up its own wait gets that reply with no run", async () => {
+    const e = await engine();
+    const mine = await e.working("ada");
+    const { call: ask } = await e.client(mine.token);
+    expect((await ask("message_bot", { bot: "Bo", message: "Check the tides" })).error).toBe(false);
+    await vi.waitFor(() => expect(e.held).toHaveLength(2));
+    // Ada's run ends, then Bo's: its reply starts a second run of Ada's, which answers it.
+    e.held.shift()!();
+    await vi.waitFor(() =>
+      expect(e.record.snapshot(mine.taskId).turns[0]?.status).toBe("finished"),
+    );
+    e.held.shift()!();
+    await vi.waitFor(() => expect(e.record.snapshot(mine.taskId).turns[1]?.status).toBe("running"));
+
+    const { cut, call, boTask } = await waitingOnBo(e, mine.token);
+    const late = until(e.record, (event) => event.kind === "handoff.late");
+    cut.abort();
+    await call;
+    expect((await late).payload).toEqual({ taskId: boTask });
+    e.release();
+    await vi.waitFor(() =>
+      expect(
+        e.record.snapshot(mine.taskId).messages.some((message) => message.fromTask === boTask),
+      ).toBe(true),
+    );
+    await e.worker.drain();
+    expect(e.record.snapshot(mine.taskId).turns).toHaveLength(2);
+  });
+
+  it("#4259: the run limit ends the run's wait for another bot, and the reply comes to the chat once, with no run", async () => {
+    const e = await engine();
+    const mine = await e.working("ada");
+    const { call, boTask } = await waitingOnBo(e, mine.token);
+    const late = until(e.record, (event) => event.kind === "handoff.late");
+    e.commit("turn.limit", { turnId: String(e.record.snapshot(mine.taskId).turns[0]?.id) });
+    expect((await late).payload).toEqual({ taskId: boTask });
+    expect(await call).toContain("Its reply did not come in time.");
+    // Bo works on, and its reply comes to Ada's chat.
+    expect(e.record.snapshot(boTask).turns[0]?.status).toBe("running");
+    e.release();
+    const replies = () =>
+      e.record.snapshot(mine.taskId).messages.filter((message) => message.fromTask === boTask);
+    await vi.waitFor(() => expect(replies()).toHaveLength(1));
+    await e.worker.drain();
+    expect(replies()).toMatchObject([{ text: "Done", fromBot: "bo" }]);
+    expect(e.record.snapshot(mine.taskId).turns).toHaveLength(1);
+  });
+
+  it("#4259: a reply whose wait ended with its session comes back with no run, and the next turn is given it", async () => {
+    const e = await engine();
+    const mine = await e.working("ada");
+    const { call, boTask } = await waitingOnBo(e, mine.token);
+    const late = until(e.record, (event) => event.kind === "handoff.late");
+    // Every session's token ends, as when the engine stops, while Ada's run still goes on.
+    e.tools.close();
+    await call;
+    expect((await late).payload).toEqual({ taskId: boTask });
     e.release();
     await vi.waitFor(() =>
       expect(
@@ -3686,14 +3810,25 @@ if (process.argv[2] === "serve") {
     expect(handed.startsWith(`${HISTORY_OPEN}\n\n${LATE_REPLIES_INTRO}`)).toBe(true);
     expect(handed).toMatch(new RegExp(`\\[The bot Bo, from task_id ${boTask}, [^\\]]+\\]\\nDone`));
     await vi.waitFor(() => expect(e.record.view((state) => state.given(reply.id))).toBe(true));
+  });
+
+  it("#4259: a wait for another bot goes on when its own run ends as it should, and the call gets the reply", async () => {
+    const e = await engine();
+    const mine = await e.working("ada");
+    const { call, boTask } = await waitingOnBo(e, mine.token);
+    // Ada's run ends as it should, as when the bot's helper waits in the background.
+    e.held.shift()!();
     await vi.waitFor(() =>
-      expect(e.record.snapshot(mine.taskId).turns.every((turn) => turn.status !== "running")).toBe(
-        true,
-      ),
+      expect(e.record.snapshot(mine.taskId).turns[0]?.status).toBe("finished"),
     );
-    e.commit("message.send", { taskId: mine.taskId, text: "Thanks." });
-    await vi.waitFor(() => expect(e.given.length).toBe(before + 2));
-    expect(e.contexts[before + 1] ?? "").not.toContain(LATE_REPLIES_INTRO);
+    expect(e.record.view((state) => state.handoffOf(boTask))).toMatchObject({
+      replyBack: false,
+      replyLate: false,
+    });
+    e.release();
+    expect(await call).toContain("Done");
+    await e.worker.drain();
+    expect(e.record.snapshot(mine.taskId).turns).toHaveLength(1);
   });
 
   it("names the task a waiting send started when that task's turn ends without a reply", async () => {

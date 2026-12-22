@@ -63,6 +63,7 @@ import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
 import { setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import {
+  SESSION_ENDED,
   ToolRefusal,
   type Tool,
   type ToolContext,
@@ -327,7 +328,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
 
   const end = (grant: Grant): void => {
     grants.delete(grant.hash.toString("hex"));
-    for (const call of grant.calls) call.abort.abort();
+    for (const call of grant.calls) call.abort.abort(SESSION_ENDED);
     // An ended session's tickets and receipts prove nothing from here.
     grant.tickets.clear();
     grant.receipts?.clear();
@@ -366,9 +367,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   // What a stopped engine left: files no task holds.
   sweepFiles();
 
-  const commit: ToolContext["commit"] = (kind, payload) =>
+  const commit: ToolContext["commit"] = (
+    kind,
+    payload,
+    id = `${REPORT_ID_PREFIX}tool:${randomUUID()}`,
+  ) =>
     record.commit({
-      id: `${REPORT_ID_PREFIX}tool:${randomUUID()}`,
+      id,
       kind,
       payload,
       at: clock.now(),

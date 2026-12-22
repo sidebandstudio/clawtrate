@@ -10,21 +10,41 @@ import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
-import { TASK_ONLY } from "../turns/task-result.ts";
+import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
   lateReply,
+  sentBack,
   sendToTask,
   whyCommandRefused,
   whyNotRunnable,
 } from "../turns/commands.ts";
-import type { Decider, NewEvent, Payload, Projector, Reader, StateView, Turn } from "../types.ts";
+import type {
+  Decider,
+  Handoff,
+  Message,
+  NewEvent,
+  Payload,
+  Projector,
+  Reader,
+  StateView,
+  Turn,
+} from "../types.ts";
 import { AGENT_NAMES, MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { nameInLine } from "../bots/make.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
+import { retriedTurns } from "./tool.ts";
 import { copyFiles, type NamedFile } from "./put.ts";
+
+/** The reply of a handoff's first turn as it came back to the task that asked, once it has. */
+export const cameBack = (state: StateView, handoff: Handoff): Message | undefined =>
+  state.messages(handoff.sourceTaskId).find((message) => message.fromTask === handoff.taskId);
+
+/** Whether the turn answers another bot's reply that came back to its task. */
+const answersReply = (state: StateView, turn: Turn): boolean =>
+  state.message(turn.messageId)?.fromTask !== undefined;
 
 /**
  * The files a handoff carries: those of the request its turn answers, then those of each steer of
@@ -123,6 +143,10 @@ function howOften(schedule: Schedule): string {
   return minutes === 60 ? "every hour" : `every ${minutes / 60} hours`;
 }
 
+/** A check-in's name as its bot gives it, else one made from its text. */
+export const ownCheckInName = (named: unknown, body: string): string =>
+  typeof named === "string" ? named : nameFrom(titleFrom(body)) || "Routine";
+
 const words = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
@@ -131,7 +155,10 @@ const hashPath = (taskId: string, path: string) =>
 
 export function toolView(
   db: DatabaseSync,
-): Pick<StateView, "taskFileBytes" | "handedFile" | "handedAtPath" | "canUseMac"> {
+): Pick<
+  StateView,
+  "taskFileBytes" | "handedFile" | "handedAtPath" | "filesHandedIn" | "canUseMac"
+> {
   return {
     canUseMac(botId, taskId) {
       return (
@@ -160,6 +187,23 @@ export function toolView(
         .get(taskId, hash);
       return row === undefined ? undefined : String(row.id);
     },
+    filesHandedIn: (taskId, turnId) =>
+      db
+        .prepare(
+          `SELECT files.id, files.name, files.type, files.hash,
+             json_extract(messages.file_json, '$.updates') AS updates
+           FROM messages JOIN files ON files.id = json_extract(messages.file_json, '$.id')
+           WHERE messages.task_id = ? AND messages.turn_id = ? AND messages.file_json IS NOT NULL
+           ORDER BY messages.ordinal`,
+        )
+        .all(taskId, turnId)
+        .map((row) => ({
+          id: String(row.id),
+          name: String(row.name),
+          type: String(row.type),
+          hash: String(row.hash),
+          ...(row.updates == null ? {} : { updates: String(row.updates) }),
+        })),
     handedAtPath(taskId, pathHash) {
       // Linking an older delivery again makes it the latest for this path, regardless of its age.
       const row = db
@@ -331,23 +375,59 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
   /**
    * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
-   * task the call was made in when it comes, with no turn of its own. One that came already, its
-   * task's first turn finished, comes back now.
+   * task the call was made in when it comes, with no turn of its own. `gaveUpIn` is the turn whose
+   * program gave the call up: while that turn goes on, with no Stop asked for, the reply starts a
+   * turn there (`starts`), as one that was not waited for does, and under the same rule: never for
+   * a turn that itself answers a reply. One that came already, its task's first turn finished,
+   * comes back now, unless it is back there already.
    */
   "handoff.late"(state, command, newId) {
     const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
     const handoff = state.handoffOf(taskId);
     if (handoff?.tool !== "message_bot" || handoff.replyBack || handoff.replyLate) return NONE;
+    const { gaveUpIn } = command.payload;
+    const turn = typeof gaveUpIn === "string" ? state.turn(gaveUpIn) : undefined;
+    const starts =
+      turn?.taskId === handoff.sourceTaskId &&
+      turn.status === "running" &&
+      !turn.stopRequested &&
+      !answersReply(state, turn);
     const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
     if (first?.status === "queued" || first?.status === "running") {
-      const payload = { taskId };
+      const payload = { taskId, ...(starts && { starts }) };
       return {
         events: [{ kind: "handoff.late", taskId: handoff.sourceTaskId, payload }],
         effects: [],
       };
     }
-    if (first?.status !== "finished") return NONE;
+    if (first?.status !== "finished" || cameBack(state, handoff) !== undefined) return NONE;
+    if (starts) return sentBack(state, { ...handoff, gaveUp: true }, first, newId);
     return { events: lateReply(state, handoff, first, newId), effects: [] };
+  },
+
+  /**
+   * A retry's `message_bot` call gives the reply to a request an earlier attempt made and stopped
+   * waiting for: one still to come is the call's alone, as the first call's was, until its own
+   * wait ends (`handoff.late`); one that came back already, and was given to no turn, is given.
+   */
+  "handoff.take"(state, command) {
+    const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
+    const handoff = state.handoffOf(taskId);
+    if (handoff?.tool !== "message_bot") return NONE;
+    const { sourceTaskId, replyLate } = handoff;
+    const back = cameBack(state, handoff);
+    if (back !== undefined) {
+      if (state.given(back.id) || state.turnOfMessage(back.id) !== undefined) return NONE;
+      const payload = { messageId: back.id };
+      return {
+        events: [{ kind: "message.handed", taskId: sourceTaskId, payload }],
+        effects: [],
+      };
+    }
+    const status = handoff.turnId === null ? undefined : state.turn(handoff.turnId)?.status;
+    if (!replyLate || (status !== "queued" && status !== "running")) return NONE;
+    const payload = { taskId, late: false };
+    return { events: [{ kind: "handoff.late", taskId: sourceTaskId, payload }], effects: [] };
   },
 
   /**
@@ -408,7 +488,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
     // A call that does not wait has the reply come back, unless the turn making it answers a reply
     // that came back: two bots never answer each other's replies on and on.
-    const answering = source && state.message(source.messageId)?.fromTask !== undefined;
+    const answering = source !== undefined && answersReply(state, source);
     const replyBack =
       handoff === "here" ||
       (tool === "message_bot" && command.payload.replyBack === true && !answering);
@@ -537,8 +617,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     }
     const body = words(text) ?? "";
     // A name given is checked as every check-in's is; without one, it is made from the text.
-    const named = command.payload.name;
-    const name = typeof named === "string" ? named : nameFrom(titleFrom(body)) || "Routine";
+    const name = ownCheckInName(command.payload.name, body);
     const payload = { botId: bot.id, name, text: body, schedule, target };
     const created = createCheckIn(state, { ...command, payload }, newId, "bot");
     if ("refused" in created) return created;
@@ -617,12 +696,19 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       typeof command.payload.document === "string"
         ? oneLine(command.payload.document).slice(0, MAX_DOCUMENT_NAME_CHARS)
         : "";
-    // Only within one turn: a document sent again later is another delivery of it.
+    // Only within one turn and the ones it retries, whose formats it doesn't send again: a document
+    // sent again later is another delivery of it.
+    const turn = turnId === null ? undefined : state.turn(turnId);
+    const attempts = turn === undefined ? [] : [...retriedTurns(state, turn), turn.id];
     const same =
-      named === "" || turnId === null
+      named === ""
         ? undefined
-        : messages.find((each) => each.turnId === turnId && each.file?.document?.name === named)
-            ?.file?.document;
+        : messages.find(
+            (each) =>
+              each.turnId != null &&
+              attempts.includes(each.turnId) &&
+              each.file?.document?.name === named,
+          )?.file?.document;
     const file = {
       id: newId(),
       name: String(name),
@@ -654,9 +740,20 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE bots SET can_use_mac = ? WHERE id = ?").run(Number(on), String(botId));
     if (!on) db.prepare("UPDATE tasks SET can_use_mac = 0 WHERE bot_id = ?").run(String(botId));
   },
+  /**
+   * With `starts`, the reply comes back as one not waited for does, with a turn, unless the run
+   * then ends without finishing. With `late: false`, a call waits for the reply again, and it no
+   * longer comes back by itself.
+   */
   "handoff.late"(db, event) {
-    db.prepare("UPDATE handoffs SET reply_back = 2 WHERE task_id = ? AND reply_back = 0").run(
-      String(event.payload.taskId),
+    const { taskId, late, starts } = event.payload;
+    const change = late === false ? [0, 2, 2] : starts === true ? [GAVE_UP, 0, 0] : [2, 0, GAVE_UP];
+    const [to, from, or] = change as [number, number, number];
+    db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ? AND reply_back IN (?, ?)").run(
+      to,
+      String(taskId),
+      from,
+      or,
     );
   },
   "task.origin"(db, event) {

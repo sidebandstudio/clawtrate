@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
 import type { AgentWork } from "../agents/setup.ts";
@@ -12,6 +13,7 @@ import type {
   StoredEvent,
   Turn,
 } from "../types.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
 
 /** What a tool may use. The bot and task are the token's; a tool never takes them from its input. */
@@ -41,10 +43,13 @@ export interface ToolContext {
   readonly files: Pick<FileStore, "hold" | "release">;
   /** Removes the stored files no task holds. */
   sweepFiles(): void;
-  /** Aborted when the call ends: the request closed, the token ended or the engine stopped. */
+  /**
+   * Aborted when the call ends: the request closed, the token ended or the engine stopped. Its
+   * reason is `SESSION_ENDED` when the token ended or the engine stopped.
+   */
   readonly signal: AbortSignal;
-  /** Commits a command with the engine's own scope. */
-  commit(kind: string, payload: Payload): CommitResult;
+  /** Commits a command with the engine's own scope, under `id` when given, else one of its own. */
+  commit(kind: string, payload: Payload, id?: string): CommitResult;
   /** The first event from now on that `match` takes; undefined when the call ends first. */
   nextEvent(match: (event: StoredEvent) => boolean): Promise<StoredEvent | undefined>;
   /**
@@ -67,7 +72,7 @@ export interface ToolContext {
     count: number;
     handedOff?: boolean;
     replies?: Map<string, Message>;
-    /** Tasks an earlier attempt of this turn started, as its calls found them (`askedBefore`). */
+    /** Tasks, routines and files an earlier attempt of this turn made, as its calls found them. */
     found?: Set<string>;
   };
 }
@@ -75,11 +80,74 @@ export interface ToolContext {
 /** What the tools use of the agents' programs: the same looks and sign-ins the app's calls run. */
 export type ToolPrograms = Pick<AgentWork, "list" | "signInOf" | "subscribe" | "callers">;
 
+/** Why a call's `signal` is aborted when its session ended, or the engine stopped, under it. */
+export const SESSION_ENDED = "session-ended";
+
 /** One turn starts at most this many tasks, with `start_task` and `message_bot` together. */
 export const MAX_TASKS_PER_TURN = 5;
 
 /** The tools that start a task of a bot, as a started task's binding names them. */
 export type StartingTool = "message_bot" | "start_task";
+
+/** The turns `turn` retries, each stopped on a usage limit, oldest first; none for any other turn. */
+export function retriedTurns(state: StateView, turn: Turn): string[] {
+  const earlier: string[] = [];
+  for (let id = turn.retryOf; id !== undefined; id = state.turn(id)?.retryOf) earlier.unshift(id);
+  return earlier;
+}
+
+/**
+ * What an earlier attempt of the task's running turn made already, when that turn retries one
+ * stopped on a usage limit: the first `made` gives for the turns it retries, oldest first, that no
+ * call of this turn found before. Undefined for any other turn.
+ */
+export function madeBefore<T extends { id: string }>(
+  context: ToolContext,
+  made: (state: StateView, turnId: string) => readonly T[],
+): T | undefined {
+  return context.record.view((state) => {
+    const turn = state.runningTurn(context.taskId);
+    const earlier = turn === undefined ? [] : retriedTurns(state, turn);
+    if (turn === undefined || earlier.length === 0) return undefined;
+    const found = (context.startedThisTurn(turn.id).found ??= new Set());
+    const first = earlier.flatMap((id) => made(state, id)).find((each) => !found.has(each.id));
+    if (first !== undefined) found.add(first.id);
+    return first;
+  });
+}
+
+/**
+ * The command id of the `n`th time the turn asks `tool` for `same`: its receipt, which is never
+ * pruned, ties what was made to that turn and to exactly what was asked, whatever becomes of it.
+ */
+export function askId(tool: string, turnId: string, same: unknown, n: number): string {
+  const digest = createHash("sha256").update(JSON.stringify(same)).digest("hex");
+  return `${REPORT_ID_PREFIX}tool:${tool}:${turnId}:${digest}:${n}`;
+}
+
+/** What each ask of the turn to `tool` for `same` made, its ids in order, and how many it asked. */
+export function askedIn(
+  state: StateView,
+  tool: string,
+  turnId: string,
+  same: unknown,
+): { made: string[][]; asks: number } {
+  const made: string[][] = [];
+  for (let asks = 0; ; asks += 1) {
+    const receipt = state.receipt(askId(tool, turnId, same, asks + 1));
+    if (receipt === undefined) return { made, asks };
+    // A refused one made nothing.
+    if (receipt.status === "accepted" && receipt.made[0] !== undefined) made.push(receipt.made);
+  }
+}
+
+/** The command id of the call's own ask for `same`; undefined with no turn, for one of its own. */
+export function nextAskId(context: ToolContext, tool: string, same: unknown): string | undefined {
+  const { turnId, record } = context;
+  if (turnId === undefined) return undefined;
+  const { asks } = record.view((state) => askedIn(state, tool, turnId, same));
+  return askId(tool, turnId, same, asks + 1);
+}
 
 /**
  * The task an earlier attempt of `turn` started already for the same request, when `turn` retries
@@ -97,15 +165,10 @@ export function askedBefore(
   ask: { tool: StartingTool; botId: string; text: unknown; handoff?: unknown },
   found: ReadonlySet<string>,
 ): Handoff | undefined {
-  if (turn.retryOf === undefined) return undefined;
   if (ask.tool === "start_task" && ask.handoff !== undefined) return undefined;
   const body = typeof ask.text === "string" ? ask.text.trim() : "";
   if (body === "") return undefined;
-  const earlier: string[] = [];
-  for (let id: string | undefined = turn.retryOf; id !== undefined; id = state.turn(id)?.retryOf) {
-    earlier.unshift(id);
-  }
-  for (const handoff of earlier.flatMap((id) => state.handoffsOf(id))) {
+  for (const handoff of retriedTurns(state, turn).flatMap((id) => state.handoffsOf(id))) {
     if (found.has(handoff.taskId) || handoff.tool !== ask.tool || handoff.botId !== ask.botId) {
       continue;
     }
