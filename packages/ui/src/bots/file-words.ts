@@ -7,6 +7,7 @@ import {
   megabytes,
   type BotExportRead,
   type BotFile,
+  type BotFileGiven,
   type ConnectionState,
   type ExportFile,
   type GatewayAccount,
@@ -111,8 +112,13 @@ export function exportFileLine(name: InstructionName, file: ExportFile, engine =
 }
 
 /** The values the file is made of, as shown: a change in any of them is a change to review. */
-export const shownBytesKey = (read: BotExportRead, chosen: string[]) =>
+export const shownBytesKey = (
+  read: BotExportRead,
+  chosen: string[],
+  given: readonly BotFileGiven[] = [],
+) =>
   JSON.stringify([
+    given,
     read.name,
     read.label,
     read.picture?.kind === "inline" ? read.picture.url : null,

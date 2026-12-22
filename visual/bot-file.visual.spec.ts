@@ -4,6 +4,7 @@
 // bot-copy.ts in the fixture lists its states. Dark first, at 1440 and phone width. Every file
 // here is made up.
 import { test, type Page } from "@playwright/test";
+import type { BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
 import { contextFor, expect, openFixture, settle, showList, SIZES } from "./fixture.ts";
 
 const PIP = "scene=main&bot=pip&panel=open&tab=settings";
@@ -30,8 +31,53 @@ const asFile = (value: unknown, name = "wren.clawtrate-bot.json") => ({
   buffer: Buffer.from(JSON.stringify(value)),
 });
 
-async function openExport(page: Page, query: string) {
-  await openFixture(page, `${PIP}&${query}`, "dark");
+/** Files the owner gave the bot (#3870); the first holds what a page would load or follow. */
+const OUTSIDE = "https://pictures.example.invalid";
+const TRIP = {
+  name: "trip.txt",
+  text: `Train at 9:15 AM.\n<img src="${OUTSIDE}/a.png"><a href="${OUTSIDE}/b">Tickets</a>\n![map](${OUTSIDE}/c.png)\n`,
+};
+const NOTES = { name: "packing-notes.md", text: "# Packing\n\n- Rain coat\n- Spare keys\n" };
+const COMES_WITH = {
+  ...FILE,
+  formatVersion: 2,
+  bot: { ...FILE.bot, references: [TRIP, NOTES] },
+};
+
+/** The bot has `files` its owner gave it, and one it is made with ends without those `left` out. */
+const giveFiles = (page: Page, files: (typeof TRIP)[], left: string[] = []) =>
+  page.evaluate(
+    ({ files, left }) => {
+      const w = window as unknown as { clawtrateFixture: ClawtrateBridge };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      w.clawtrateFixture.invoke = (async (command: BridgeCommand) => {
+        if (command.type === "readBotReference")
+          return files.find((file) => file.name === command.name);
+        const answer = (await invoke(command as never)) as { kind?: string };
+        if (command.type === "readBotExport")
+          return {
+            ...answer,
+            references: files.map(({ name, text }) => ({
+              name,
+              size: new TextEncoder().encode(text).length,
+            })),
+          };
+        return command.type === "importBot" && answer.kind === "made" && left.length > 0
+          ? { ...answer, notAdded: left }
+          : answer;
+      }) as ClawtrateBridge["invoke"];
+    },
+    { files, left },
+  );
+
+async function openExport(
+  page: Page,
+  query: string,
+  theme: "dark" | "light" = "dark",
+  given: (typeof TRIP)[] | null = null,
+) {
+  await openFixture(page, `${PIP}&${query}`, theme);
+  if (given !== null) await giveFiles(page, given);
   await page.getByRole("button", { name: "Export…" }).click();
   const dialog = page.getByTestId("export-bot");
   await expect(dialog.getByRole("heading", { name: "Export Pip" })).toBeVisible();
@@ -39,15 +85,12 @@ async function openExport(page: Page, query: string) {
   return dialog;
 }
 
-async function openImport(page: Page, query: string) {
+async function openImport(page: Page, query: string, theme: "dark" | "light" = "dark") {
   // Import a bot file is on the gateway's menu.
-  await openFixture(page, `gateway=on&scene=main&${query}`, "dark");
+  await openFixture(page, `gateway=on&scene=main&${query}`, theme);
   // At one pane the gateway's row is on the list.
   await showList(page);
-  await page
-    .getByRole("button", { name: /Open the gateway menu\.$/ })
-    .last()
-    .click();
+  await page.locator(".rail-footer .gateway-pill").last().click();
   await page.getByRole("menuitem", { name: "Import a bot file…" }).click();
   const dialog = page.getByTestId("import-bot");
   await expect(dialog.getByRole("heading", { name: "Import a bot" })).toBeVisible();
@@ -215,6 +258,80 @@ for (const size of SHOWN) {
   });
 }
 
+for (const size of SHOWN)
+  test.describe(`given files ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#3870: Export lists the files you gave the bot, none ticked, and shows a ticked one in full", async ({
+      page,
+    }) => {
+      const dialog = await openExport(page, "engine=on&access=admin&exportsave=ok", "dark", [
+        TRIP,
+        NOTES,
+      ]);
+      const given = dialog.getByTestId("export-given");
+      await expect(dialog.getByRole("heading", { name: "Files you gave Pip" })).toBeVisible();
+      await expect(given.getByRole("checkbox")).toHaveCount(2);
+      for (const box of await given.getByRole("checkbox").all())
+        await expect(box).not.toBeChecked();
+      const none = dialog.getByText("None of these files go with the export.");
+      await expect(none).toBeVisible();
+      const newer = dialog.getByText(
+        "A Clawtrate file with any of these opens only in this version of Clawtrate or a newer one.",
+      );
+      await expect(newer).toHaveCount(0);
+      await none.scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`export-bot-given-none-${size.name}.png`);
+
+      await given.getByRole("checkbox", { name: /packing-notes\.md/ }).check();
+      await expect(given.locator("pre")).toHaveText(NOTES.text);
+      await expect(none).toHaveCount(0);
+      await expect(newer).toBeVisible();
+      await given.scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`export-bot-given-${size.name}.png`);
+    });
+
+    test("#3870: Import shows a file's text as plain text, never a page, a picture or a link", async ({
+      page,
+    }) => {
+      const requests: string[] = [];
+      page.on("request", (request) => requests.push(request.url()));
+      const dialog = await openImport(page, "engine=on&access=admin");
+      await dialog.getByTestId("import-input").setInputFiles(asFile(COMES_WITH));
+      const given = dialog.getByTestId("import-given");
+      await expect(given.getByRole("heading", { name: "Files it comes with" })).toBeVisible();
+      await expect(given).toContainText(
+        "Wren reads these when they help, so look through them first. They can't change what Wren is allowed to do.",
+      );
+      await expect(given.locator("pre")).toHaveCount(0);
+      await given.getByRole("button", { name: "Show trip.txt" }).click();
+      expect(await given.locator("pre").textContent()).toBe(TRIP.text);
+      await expect(given.locator("img, a, iframe")).toHaveCount(0);
+      await given.scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`import-bot-given-${size.name}.png`);
+      expect(requests.filter((url) => url.startsWith(OUTSIDE))).toEqual([]);
+    });
+
+    test("#3870: a bot made without some of its files says which, and Open goes to it", async ({
+      page,
+    }) => {
+      const dialog = await openImport(page, "engine=on&access=admin");
+      await giveFiles(page, [], [TRIP.name, NOTES.name]);
+      await dialog.getByTestId("import-input").setInputFiles(asFile(COMES_WITH));
+      await dialog.getByTestId("import-add").click();
+      await expect(dialog.getByTestId("import-not-added")).toHaveText(
+        "Wren was made without trip.txt and packing-notes.md. Give them again from its Knowledge page.",
+      );
+      await settle(page);
+      await expect(page).toHaveScreenshot(`import-bot-not-added-${size.name}.png`);
+      await dialog.getByRole("button", { name: "Open", exact: true }).click();
+      await expect(dialog).toHaveCount(0);
+    });
+  });
+
 test.describe("behaviour", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
 
@@ -261,5 +378,27 @@ test.describe("behaviour", () => {
       "This file's picture is at an outside address.",
     );
     expect(requests.some((url) => url.includes("pictures.example.invalid"))).toBe(false);
+  });
+
+  test("#3870: files over 5 MB together keep Export from saving until one is unticked", async ({
+    page,
+  }) => {
+    const text = `${"a".repeat(99)}\n`.repeat(10_485);
+    const names = ["a.txt", "b.txt", "c.txt", "d.txt", "e.txt"];
+    const dialog = await openExport(
+      page,
+      "engine=on&access=admin&exportsave=ok",
+      "dark",
+      names.map((name) => ({ name, text })),
+    );
+    const save = dialog.getByTestId("export-save");
+    for (const name of names) await dialog.getByRole("checkbox", { name }).check();
+    await expect(dialog.getByTestId("export-too-large")).toHaveText(
+      "These files are over 5 MB together. Untick some to export.",
+    );
+    await expect(save).toBeDisabled();
+    await dialog.getByRole("checkbox", { name: "e.txt" }).uncheck();
+    await expect(dialog.getByTestId("export-too-large")).toHaveCount(0);
+    await expect(save).toBeEnabled();
   });
 });

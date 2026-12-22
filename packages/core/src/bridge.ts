@@ -1553,6 +1553,8 @@ export type BridgeCommand =
       withoutModel?: boolean;
       /** What the new bot is for, as the review's field has it. */
       job: string;
+      /** The review showed the files the file holds for the bot; without it, such a file is refused. */
+      references?: true;
     };
 
 /**
@@ -5007,6 +5009,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
         ...(command.withoutModel === undefined ? {} : { withoutModel: flag(command.withoutModel) }),
         job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
+        ...(command.references === true ? { references: true as const } : {}),
       };
     case "duplicateBot": {
       if (!Array.isArray(command.copy) || command.copy.length > COPY_ITEMS.length)

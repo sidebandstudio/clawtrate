@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 import {
   botFileName,
   MAX_BOT_FILE_BYTES,
+  MAX_BOT_FILE_GIVEN,
+  MAX_BOT_FILE_GIVEN_BYTES,
+  MAX_BOT_FILE_GIVEN_NAME,
   MAX_BOT_FILE_JOB_CHARS,
   MAX_BOT_FILE_PICTURE_CHARS,
   pictureProblem,
@@ -77,8 +80,8 @@ describe("F-265 the order a file is read in", () => {
   it("F-265 3, the format and its version", () => {
     expect(reason({ ...good(), format: "other.bot" })).toBe("It isn't a Clawtrate bot file.");
     expect(reason([1, 2])).toBe("It isn't a Clawtrate bot file.");
-    expect(reason({ ...good(), formatVersion: 3 })).toBe(
-      "Its format version is 3, and this version of Clawtrate reads version 1.",
+    expect(reason({ ...good(), formatVersion: 0 })).toBe(
+      "Its format version is 0, and this version of Clawtrate reads versions 1 and 2.",
     );
   });
 
@@ -239,5 +242,164 @@ describe("F-627 F-265 the job a file carries, untrusted", () => {
     // A file with no job has no such field: the version before this one still opens it.
     const older = JSON.parse(utf8Strict(writeBotFile({ ...file, job: null }))!);
     expect("job" in older.bot).toBe(false);
+  });
+});
+
+describe("#3870 the files an owner gave the bot, untrusted", () => {
+  const TRIP = { name: "trip.txt", text: "Departs 9:15 AM.\n" };
+  const withFiles = (references: unknown, formatVersion = 2) => ({
+    ...good(),
+    formatVersion,
+    bot: { ...good().bot, references },
+  });
+  /** Why a file with one good entry and `entry` is refused, all of it. */
+  const refused = (entry: unknown) => reason(withFiles([TRIP, entry]));
+  const named = (name: unknown) => refused({ name, text: "Notes.\n" });
+
+  it("#3870: a file's given files are read by name and text, as they were written", () => {
+    const text = "\ufeffA,B\r\n1,\t2\n<b>é🌱</b>";
+    const read = readBotFile(bytesOf(withFiles([TRIP, { name: "Prices-2026_a.csv", text }])));
+    expect(read.ok && read.file.references).toEqual([TRIP, { name: "Prices-2026_a.csv", text }]);
+  });
+
+  it("#3870: a name with a path, a hidden name or any character but a plain one refuses the file", () => {
+    for (const name of [
+      "../trip.csv",
+      "..",
+      "notes/trip.csv",
+      "notes\\trip.csv",
+      "/etc/hosts",
+      "C:trip.csv",
+      ".env",
+      "-trip.csv",
+      "my trip.csv",
+      "trip.csv ",
+      "tríp.csv",
+      "ｔrip.csv",
+    ])
+      expect(named(name), name).toBe(`It has a file named “${name}”, a name Clawtrate can't use.`);
+  });
+
+  it("#3870: a refused name is shown with no control or direction character of its own", () => {
+    expect(named("trip\u0000.csv")).toBe(
+      "It has a file named “trip .csv”, a name Clawtrate can't use.",
+    );
+    expect(named("trip\n.csv")).toBe(
+      "It has a file named “trip .csv”, a name Clawtrate can't use.",
+    );
+    expect(named("trip\u202evsc.exe")).toBe(
+      "It has a file named “trip vsc.exe”, a name Clawtrate can't use.",
+    );
+  });
+
+  it("#3870: a device's name or a half-written file's name refuses the file", () => {
+    for (const name of ["con", "NUL.txt", "Com1.csv", "lpt9", "trip.tmp"])
+      expect(named(name), name).toBe(`It has a file named “${name}”, a name Clawtrate can't use.`);
+    expect(named("console.txt")).toBeNull();
+  });
+
+  it("#3870: a name over 200 characters refuses the file, and one of 200 doesn't", () => {
+    expect(named("a".repeat(MAX_BOT_FILE_GIVEN_NAME + 1))).toBe(
+      `It has a file named “${"a".repeat(63)}…”, a name Clawtrate can't use.`,
+    );
+    expect(named("a".repeat(MAX_BOT_FILE_GIVEN_NAME))).toBeNull();
+  });
+
+  it("#3870: a file with no name, or one that isn't text, refuses the file", () => {
+    for (const name of [undefined, null, "", 7, ["trip.csv"]])
+      expect(named(name), String(name)).toBe("One of its files has no name.");
+  });
+
+  it("#3870: two files of one name, or names that differ only in capitals, refuse the file", () => {
+    expect(named("trip.txt")).toBe("It has two files named “trip.txt”.");
+    expect(named("Trip.TXT")).toBe(
+      "It has files named “trip.txt” and “Trip.TXT”, which differ only in capitals.",
+    );
+  });
+
+  it("#3870: a control character but a tab or a line break, or half a character, refuses the file", () => {
+    const says = (text: string) => refused({ name: "notes.md", text });
+    for (const text of ["a\u0000b", "a\u0007b", "a\u001bb", "a\u007fb", "a\u0085b", "a\ud800b"])
+      expect(says(text), JSON.stringify(text)).toBe(
+        "Its file “notes.md” holds a character Clawtrate can't read.",
+      );
+    expect(says("a\tb\r\nc")).toBeNull();
+  });
+
+  it("#3870: text that isn't there, or isn't text, refuses the file", () => {
+    expect(refused({ name: "notes.md" })).toBe("Its file “notes.md” has no text.");
+    expect(refused({ name: "notes.md", text: 7 })).toBe(
+      "Its file “notes.md” is a number, not text.",
+    );
+  });
+
+  it("#3870: more than 50 files refuse the file, and 50 don't", () => {
+    const many = (count: number) =>
+      reason(withFiles(Array.from({ length: count }, (_, n) => ({ name: `n${n}.txt`, text: "" }))));
+    expect(many(MAX_BOT_FILE_GIVEN)).toBeNull();
+    expect(many(MAX_BOT_FILE_GIVEN + 1)).toBe(
+      "It has 51 files for the bot, and a bot can be given at most 50.",
+    );
+  });
+
+  it("#3870: a file over 1 MB in its bytes refuses the file, and one of 1 MB doesn't", () => {
+    const sized = (text: string) => refused({ name: "notes.md", text });
+    expect(sized("a".repeat(MAX_BOT_FILE_GIVEN_BYTES))).toBeNull();
+    expect(sized("a".repeat(MAX_BOT_FILE_GIVEN_BYTES + 1))).toBe(
+      "Its file “notes.md” is larger than 1 MB.",
+    );
+    // Two bytes a character.
+    expect(sized("é".repeat(MAX_BOT_FILE_GIVEN_BYTES / 2 + 1))).toBe(
+      "Its file “notes.md” is larger than 1 MB.",
+    );
+  });
+
+  it("#3870: files that aren't a list, or an entry with a field of its own, refuse the file", () => {
+    expect(reason(withFiles({ "trip.txt": "Departs." }))).toBe(
+      "Its files are a set of fields, not a list.",
+    );
+    expect(reason(withFiles(null))).toBe("Its files are empty, not a list.");
+    expect(refused("trip.txt")).toBe("One of its files is text, not a set of fields.");
+    expect(refused({ name: "notes.md", text: "", path: "/tmp" })).toBe(
+      "It has a field Clawtrate doesn't read: “path”.",
+    );
+  });
+
+  it("#3870: a file of a later format than this version reads says to update Clawtrate", () => {
+    expect(reason({ ...withFiles([TRIP], 3), later: true })).toBe(
+      "This file needs a newer Clawtrate. Update Clawtrate, then try again.",
+    );
+  });
+
+  const file: BotFile = {
+    writtenBy: null,
+    name: "Wren",
+    label: null,
+    picture: null,
+    model: null,
+    effort: null,
+    job: null,
+    instructions: {},
+  };
+  const written = (each: BotFile) => JSON.parse(utf8Strict(writeBotFile(each))!);
+
+  it("#3870: a bot exported with none of them stays format version 1, as every version opens", () => {
+    const none = written({ ...file, references: [] });
+    expect(none.formatVersion).toBe(1);
+    expect("references" in none.bot).toBe(false);
+  });
+
+  it("#3870: only a file of format version 2 holds them", () => {
+    expect(reason(withFiles([TRIP], 1))).toBe(
+      "It has a field Clawtrate doesn't read: “references”.",
+    );
+    expect(written({ ...file, references: [TRIP] })).toMatchObject({
+      formatVersion: 2,
+      bot: { references: [TRIP] },
+    });
+    expect(readBotFile(writeBotFile({ ...file, references: [TRIP] }))).toEqual({
+      ok: true,
+      file: { ...file, references: [TRIP] },
+    });
   });
 });

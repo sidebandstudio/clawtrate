@@ -1,5 +1,8 @@
 // Duplicate, Export and Import a bot through the session, against a real engine in this process.
 import { randomUUID } from "node:crypto";
+import type * as Fs from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { AgentModel } from "@clawtrate/agents";
 import {
   AttachmentStore,
@@ -8,9 +11,21 @@ import {
   type BotFile,
   type BridgeSession,
 } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createEngineSession } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+/** What a test does as the engine opens a file. */
+const disk = vi.hoisted(() => ({ onOpen: undefined as ((path: string) => void) | undefined }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof Fs>();
+  const openSync = ((...args: Parameters<typeof fs.openSync>) => {
+    disk.onOpen?.(String(args[0]));
+    return fs.openSync(...args);
+  }) as typeof fs.openSync;
+  const mocked = { ...fs, openSync };
+  return { ...mocked, default: mocked };
+});
 
 const MODELS: AgentModel[] = [
   { id: "gpt-a", name: "GPT A", isDefault: true, efforts: ["low", "high"], fast: false },
@@ -26,14 +41,14 @@ class HostStore extends AttachmentStore {
   }
 }
 
-async function setUp() {
-  const { address } = await engine([], {
+async function setUp(options: Parameters<typeof peer>[1] = {}) {
+  const { address, home } = await engine([], {
     look: async () => ({ found: true, signedIn: true, models: MODELS }),
   });
-  const me = await peer(address);
+  const me = await peer(address, options);
   await until(me.client, (state) => state.accounts.models.some((each) => each.id === "gpt-a"));
   const store = new HostStore();
-  return { me, store, session: createEngineSession(me.client, { attachments: store }) };
+  return { me, home, store, session: createEngineSession(me.client, { attachments: store }) };
 }
 
 const read = (me: Peer) => ({
@@ -58,6 +73,28 @@ function attach(store: HostStore, file: BotFile): string {
 
 const importOf = (session: BridgeSession, me: Peer, attachmentId: string, name: string) =>
   session.apply({ type: "importBot", attachmentId, stamp: read(me), name, job: "" });
+
+/** The same, from a review that showed the files that come with the bot. */
+const importShown = (session: BridgeSession, me: Peer, attachmentId: string, name: string) =>
+  session.apply({
+    type: "importBot",
+    attachmentId,
+    stamp: read(me),
+    name,
+    job: "",
+    references: true,
+  });
+
+const TRIP = { name: "trip.txt", text: "Departs 9:15 AM.\n" };
+const PRICES = { name: "Prices.csv", text: "\ufeffA,B\r\n1,2\n" };
+const NOTES = { name: "notes.txt", text: "Bring the keys.\n" };
+
+/** The names of the files the bot has of those it was given, in order. */
+const has = async (me: Peer, botId: string) =>
+  (await me.apply({ type: "listBotReferences", botId })).files
+    .filter((file) => !file.missing)
+    .map((file) => file.name)
+    .sort();
 
 const FILE: BotFile = {
   writtenBy: "Clawtrate test",
@@ -107,6 +144,77 @@ describe("a bot copied, exported and imported on the engine", () => {
     expect(outcome.plan.botId).not.toBe(source);
     expect(await botNow(me, outcome.plan.botId)).toEqual(await botNow(me, source));
     expect(me.client.bot(outcome.plan.botId)?.name).toBe("Ada copy");
+  });
+
+  /** A bot Ada given `trip.txt`, which does `then` as a copy opens it, and Ada duplicated. */
+  async function givenAda(
+    then: (path: string) => void,
+    reshape?: (frame: Record<string, unknown>) => void,
+  ) {
+    const { address, home } = await engine([]);
+    const me = await peer(address, reshape && { reshape });
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    await me.client.call("bot.reference.add", { botId, name: "trip.txt", text: "Platform 4.\n" });
+    const path = join(home, "bots", botId, "references", "trip.txt");
+    disk.onOpen = (opened) => {
+      if (opened === path) then(path);
+    };
+    onTestFinished(() => {
+      disk.onOpen = undefined;
+    });
+    const duplicate = async () =>
+      me.apply({
+        type: "duplicateBot",
+        botId,
+        stamp: read(me),
+        name: "Ada copy",
+        copy: [],
+        job: "",
+      });
+    const names = () => me.client.state.bots.map((each) => each.name);
+    return { me, botId, duplicate, names };
+  }
+  const unreadable = () => {
+    throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+  };
+
+  it("#4243: a copy stopped by a file that can't be read names it and leaves no bot, and works once it is removed", async () => {
+    const { me, botId, duplicate, names } = await givenAda(unreadable);
+    expect(await duplicate()).toEqual({
+      kind: "not-sent",
+      message:
+        "trip.txt can't be read, so Ada wasn't copied. Remove it from Ada's Knowledge, or try again.",
+    });
+    expect(names()).toEqual(["Ada"]);
+
+    await me.client.call("bot.reference.remove", { botId, name: "trip.txt" });
+    expect(await duplicate()).toMatchObject({ kind: "made", plan: { name: "Ada copy" } });
+    await until(me.client, () => names().includes("Ada copy"));
+  });
+
+  it("#4243: a copy stopped by a file that changed names it and leaves no bot, and works when tried again", async () => {
+    let changed = false;
+    const { duplicate, names } = await givenAda((path) => {
+      if (!changed) appendFileSync(path, "Or 5.\n");
+      changed = true;
+    });
+    expect(await duplicate()).toEqual({
+      kind: "not-sent",
+      message: "trip.txt changed while Ada was being copied. Try again.",
+    });
+    expect(names()).toEqual(["Ada"]);
+    expect(await duplicate()).toMatchObject({ kind: "made" });
+  });
+
+  it("#4243: the file a failed copy names is one plain line, cut to what a file's name may take", async () => {
+    const { duplicate } = await givenAda(unreadable, (frame) => {
+      if (frame.t === "bot.purged")
+        frame.copy = { failure: "changed", file: `trip\u202e.txt\n${"x".repeat(200)}` };
+    });
+    expect(await duplicate()).toEqual({
+      kind: "not-sent",
+      message: `trip .txt ${"x".repeat(110)} changed while Ada was being copied. Try again.`,
+    });
   });
 
   it("imports what it exported as an equal bot", async () => {
@@ -243,5 +351,125 @@ describe("a bot copied, exported and imported on the engine", () => {
     const outcome = await importOf(session, me, attach(store, { ...FILE, label }), "Wren");
     if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
     expect((await botNow(me, outcome.plan.botId)).label).toBe(label.slice(0, 40).trim());
+  });
+
+  it("#3870: a bot exported and imported keeps the two files its owner gave it, and not one it wrote itself", async () => {
+    const { me, home, store, session } = await setUp();
+    const source = await bot(me, "Ada", "Helps with the garden.");
+    const folder = (botId: string) => join(home, "bots", botId, "references");
+    for (const { name, text } of [TRIP, PRICES])
+      await me.client.call("bot.reference.add", { botId: source, name, text });
+    writeFileSync(join(folder(source), "own.txt"), "The bot's own.\n");
+
+    const { references } = await me.apply({ type: "readBotExport", botId: source });
+    expect(references?.map((file) => file.name).sort()).toEqual(["Prices.csv", "trip.txt"]);
+    const texts = await Promise.all(
+      references!.map(({ name }) =>
+        me
+          .apply({ type: "readBotReference", botId: source, name })
+          .then(({ text }) => ({ name, text })),
+      ),
+    );
+    const outcome = await importShown(
+      session,
+      me,
+      attach(store, { ...FILE, references: texts }),
+      "Wren",
+    );
+    if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
+    expect(outcome.notAdded).toBeUndefined();
+    const { botId } = outcome.plan;
+    expect(await has(me, botId)).toEqual(["Prices.csv", "trip.txt"]);
+    expect(readdirSync(folder(botId)).sort()).toEqual(["Prices.csv", "trip.txt"]);
+    for (const { name, text } of [TRIP, PRICES])
+      expect(readFileSync(join(folder(botId), name), "utf8")).toBe(text);
+  });
+
+  it("#3870: an export doesn't offer a given file that has changed since or is gone", async () => {
+    const { me, home } = await setUp();
+    const source = await bot(me);
+    for (const { name, text } of [TRIP, PRICES])
+      await me.client.call("bot.reference.add", { botId: source, name, text });
+    appendFileSync(join(home, "bots", source, "references", TRIP.name), "Changed.\n");
+    const { references } = await me.apply({ type: "readBotExport", botId: source });
+    expect(references).toEqual([{ name: PRICES.name, size: Buffer.byteLength(PRICES.text) }]);
+  });
+
+  it("#3870: one bad entry refuses the whole file before a bot is made", async () => {
+    const { me, home, store, session } = await setUp();
+    await bot(me);
+    const before = readdirSync(join(home, "bots")).sort();
+    const { bot: fields, ...top } = JSON.parse(
+      Buffer.from(writeBotFile({ ...FILE, references: [TRIP] })).toString("utf8"),
+    );
+    const bad = { ...fields, references: [TRIP, { name: "../../escape.txt", text: "Out.\n" }] };
+    const bytes = Buffer.from(JSON.stringify({ ...top, bot: bad }));
+    const { id } = store.add(
+      { fileName: "bot.json", mimeType: "application/json" },
+      bytes.byteLength,
+      () => bytes.toString("base64"),
+    );
+    expect(await importShown(session, me, id, "Wren")).toEqual({
+      kind: "not-sent",
+      message:
+        "Clawtrate can't read this file. It has a file named “../../escape.txt”, a name Clawtrate can't use. Nothing in it was used.",
+    });
+    const sent = me.sockets.flatMap((each) => each.sent).map((frame) => frame.kind);
+    expect(sent.filter((kind) => kind === "bot.create")).toHaveLength(1);
+    expect(sent).not.toContain("bot.reference.add");
+    expect(readdirSync(join(home, "bots")).sort()).toEqual(before);
+    expect(existsSync(join(home, "escape.txt"))).toBe(false);
+  });
+
+  it("#3870: a review that doesn't show the files a bot comes with makes nothing, and says where to import it", async () => {
+    const { me, store, session } = await setUp();
+    await bot(me);
+    const before = me.client.state.bots.length;
+    const id = attach(store, { ...FILE, references: [TRIP] });
+    expect(await importOf(session, me, id, "Wren")).toEqual({
+      kind: "not-sent",
+      message: "This bot comes with files. Import it on your Mac.",
+    });
+    expect(me.client.state.bots).toHaveLength(before);
+  });
+
+  it("#3870: on an engine from before given files, an export offers none and an import names those it left out", async () => {
+    // Such an engine knows neither the read nor the call.
+    const { me, store, session } = await setUp({
+      rewrite: (frame) => {
+        if (String(frame.kind).startsWith("bot.reference")) frame.kind = "bot.unheard-of";
+      },
+    });
+    const source = await bot(me);
+    expect((await me.apply({ type: "readBotExport", botId: source })).references).toEqual([]);
+    const id = attach(store, { ...FILE, references: [TRIP, NOTES] });
+    expect(await importShown(session, me, id, "Wren")).toMatchObject({
+      kind: "made",
+      plan: { name: "Wren" },
+      notAdded: ["trip.txt", "notes.txt"],
+    });
+  });
+
+  it("#3870: an import whose connection goes part way has made the bot, and names the files it left out", async () => {
+    const { me, home, store, session } = await setUp({
+      withhold: (frame) =>
+        frame.kind === "bot.reference.add" &&
+        (frame.payload as { name: string }).name === NOTES.name,
+      reconnect: false,
+    });
+    await bot(me);
+    const id = attach(store, { ...FILE, references: [TRIP, NOTES, PRICES] });
+    const importing = importShown(session, me, id, "Wren");
+    // The second file never gets there: the connection ends with it on its way.
+    await vi.waitFor(() =>
+      expect(
+        me.sockets[0]!.sent.filter((frame) => frame.kind === "bot.reference.add"),
+      ).toHaveLength(2),
+    );
+    me.sockets[0]!.socket.terminate();
+    const outcome = await importing;
+    expect(outcome).toMatchObject({ kind: "made", notAdded: ["notes.txt", "Prices.csv"] });
+    if (outcome.kind !== "made") return;
+    expect(readdirSync(join(home, "bots", outcome.plan.botId, "references"))).toEqual(["trip.txt"]);
   });
 });
