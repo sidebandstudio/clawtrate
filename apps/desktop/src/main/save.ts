@@ -3,12 +3,15 @@
 // then read back. When a write fails, the target is read again before anything
 // is said about it: "unchanged" only when it still holds exactly its earlier
 // bytes. A file a bot handed over on the engine arrives a piece at a time and is
-// written the same way, each piece as it comes (`writePieces`).
+// written the same way, each piece as it comes (`writePieces`). A file saved
+// is marked as a download before it takes its name (`markDownloaded`), and a
+// saved name never starts with a dot (`safeFileName`).
 
+import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
 
-import type { SaveResult } from "@clawtrate/core";
+import { fitFileName, MAX_RAW_FILE_NAME_CHARS, type SaveResult } from "@clawtrate/core";
 
 export type { SaveResult };
 
@@ -44,23 +47,75 @@ const NOT_THE_FILE = "The file didn't load.";
 
 /** A file larger than this that was already at the target is not read to remember it. */
 export const MAX_REMEMBERED_BYTES = 64 * 1024 * 1024;
-/** The longest file name offered. */
-const MAX_NAME_CHARS = 255;
 
 const digest = (data: Uint8Array) => createHash("sha256").update(data).digest("hex");
 
-/** A name safe to offer in the save dialog: no folders, no control characters. */
+/**
+ * Format, ignorable and separator characters, the blank braille pattern and lone surrogates: they
+ * don't show, or turn the text's order.
+ */
+const UNSEEN = /[\p{Cf}\p{Default_Ignorable_Code_Point}\p{Cs}\p{Zl}\p{Zp}\u2800]/gu;
+
+/**
+ * A name safe to save under: its last part alone, never a folder; no character that doesn't show
+ * or that turns the text's order; control characters and those a file system refuses as "_"; no
+ * dot or space at its start, and one space for several, so its ending stays in view; at most
+ * `MAX_FILE_NAME_BYTES` UTF-8 bytes, cut between characters with its extension kept
+ * (`fitFileName`). "file" when nothing is left.
+ */
 export function safeFileName(raw: unknown): string {
-  const name = typeof raw === "string" ? raw : "";
-  const cleaned = basename(name.replaceAll("\\", "/"))
+  const name = typeof raw === "string" ? raw.slice(0, MAX_RAW_FILE_NAME_CHARS) : "";
+  const cleaned = basename(name.replace(UNSEEN, "").replaceAll("\\", "/"))
     .replace(/[<>:"|?*]/g, "_")
-    .replace(/./gu, (char) =>
-      char.charCodeAt(0) < 0x20 || char.charCodeAt(0) === 0x7f ? "_" : char,
-    )
-    .replace(/^\.+$/, "")
-    .trim()
-    .slice(0, MAX_NAME_CHARS);
-  return cleaned || "file";
+    .replace(/\p{Cc}/gu, "_")
+    .replace(/^[\s.]+/u, "")
+    .replace(/\s+/gu, " ")
+    .trim();
+  return cleaned ? fitFileName(cleaned) : "file";
+}
+
+/** Marks a file the save has written, before it takes its name. A save it rejects ends there. */
+export type Mark = (path: string) => Promise<void>;
+
+/** The longest the program that marks a saved file may take before it is given up. */
+export const MARK_TIMEOUT_MS = 2_000;
+
+/** Runs a program with its arguments, each its own, never through a shell. */
+export type RunProgram = (program: string, args: string[], timeoutMs: number) => Promise<void>;
+
+const runProgram: RunProgram = (program, args, timeoutMs) =>
+  new Promise((resolve, reject) => {
+    execFile(program, args, { timeout: timeoutMs }, (error) => (error ? reject(error) : resolve()));
+  });
+
+/** The mark macOS keeps on a downloaded file: from elsewhere, when, and the app that saved it. */
+export const downloadMark = (now: number) =>
+  `0081;${Math.floor(now / 1000).toString(16)};Clawtrate;`;
+
+/**
+ * Mark a saved file as a download, as macOS marks a file a browser saved: on macOS only, by
+ * `xattr` with the path as its own argument. Resolves once that ends, or after `limitMs`,
+ * and never rejects: a file system that can't hold the mark keeps the file.
+ */
+export function markDownloaded(
+  path: string,
+  run: RunProgram = runProgram,
+  platform: NodeJS.Platform = process.platform,
+  now = Date.now(),
+  limitMs = MARK_TIMEOUT_MS,
+): Promise<void> {
+  if (platform !== "darwin") return Promise.resolve();
+  const args = ["-w", "-s", "--", "com.apple.quarantine", downloadMark(now), path];
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, limitMs);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    Promise.resolve()
+      .then(() => run("/usr/bin/xattr", args, limitMs))
+      .then(done, done);
+  });
 }
 
 /** What is at `path` now: absent, a digest of its bytes, or present but not read. */
@@ -74,15 +129,22 @@ async function look(fs: SaveFs, path: string): Promise<"absent" | "unreadable" |
   }
 }
 
-/** A new name beside `target`, for the bytes until they are all there. */
+/**
+ * A new name beside `target`, for the bytes until they are all there: short whatever the target's
+ * name, so a name the disk takes is never refused for its file beside it.
+ */
 const besideOf = (target: string) =>
-  join(dirname(target), `.${basename(target)}.${randomBytes(6).toString("hex")}.part`);
+  join(dirname(target), `.${randomBytes(6).toString("hex")}.part`);
 
-/** Write `data` to `target` exactly, and say what is there afterwards when it fails. */
+/**
+ * Write `data` to `target` exactly, marked (`mark`) before it takes its name, and say what is
+ * there afterwards when it fails.
+ */
 export async function writeExactly(
   fs: SaveFs,
   target: string,
   data: Uint8Array,
+  mark: Mark,
 ): Promise<SaveResult> {
   const wanted = digest(data);
   const before = await look(fs, target);
@@ -90,6 +152,7 @@ export async function writeExactly(
   let failure: unknown = null;
   try {
     await fs.writeFile(temp, data, { flag: "wx", mode: 0o644 });
+    await mark(temp);
     await fs.rename(temp, target);
   } catch (error) {
     failure = error;
@@ -100,15 +163,16 @@ export async function writeExactly(
 
 /**
  * Write a file that arrives a piece at a time to `target`: each piece to a new file beside it as it
- * comes, moved over the target only once exactly `size` bytes have come, then read back. A piece
- * that fails, fewer bytes than `size` or more, and the file beside it is removed and the target is
- * as it was.
+ * comes, marked (`mark`) and moved over the target only once exactly `size` bytes have come, then
+ * read back. A piece that fails, fewer bytes than `size` or more, and the file beside it is removed
+ * and the target is as it was.
  */
 export async function writePieces(
   fs: PiecesFs,
   target: string,
   size: number,
   pieces: AsyncIterable<Uint8Array>,
+  mark: Mark,
 ): Promise<SaveResult> {
   const hash = createHash("sha256");
   const before = await look(fs, target);
@@ -130,6 +194,7 @@ export async function writePieces(
     } finally {
       await file.close();
     }
+    await mark(temp);
     await fs.rename(temp, target);
   } catch (error) {
     failure = error;
