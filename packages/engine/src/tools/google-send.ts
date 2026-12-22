@@ -24,7 +24,7 @@ function refusal(why: Exclude<GrantUse, "ask" | "allow"> | "changed", address: s
     case "stale":
       return `Your permission to send Gmail from ${address} was given before your agent changed or you were set up again, so it no longer applies. Only the owner can set it again.`;
     case "unconfirmed":
-      return `The identity of ${address} is not confirmed. The owner needs to reconnect it.`;
+      return `The identity of ${address} is not confirmed, so it can't be used. The owner can only disconnect it.`;
     case "disconnected":
       return `${address} is not connected. The owner needs to reconnect it.`;
     case "missing-scope":

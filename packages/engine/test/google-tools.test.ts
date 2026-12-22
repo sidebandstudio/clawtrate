@@ -250,7 +250,7 @@ it("#3634: an account whose identity is not confirmed refuses, even with a grant
   expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
     refused: true,
-    text: `The identity of ${DESK} is not confirmed. The owner needs to reconnect it.`,
+    text: `The identity of ${DESK} is not confirmed, so it can't be used. The owner can only disconnect it.`,
   });
   expect(s.history(desk)).toEqual([
     { botId: "bot-1", capability: "read", outcome: "blocked", count: 0 },

@@ -76,6 +76,7 @@ type Attempt = {
 const keys = promisify(generateKeyPair);
 const unavailable = "Connections cannot sign in yet.";
 const failed = "The account could not be updated.";
+const finishing = "Clawtrate is still finishing another account change. Try again in a moment.";
 
 /** `work`'s answer, unless `signal` stops this caller first: `work` itself goes on for others. */
 function waitFor<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -631,7 +632,8 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   // Never queue a second mutation behind one for an older version of the account.
   function exclusive(call: DirectCall, refreshes = false): DirectCall {
     return async (payload, signal, caller) => {
-      if (busy || closing.signal.aborted || signal.aborted) return { refused: failed };
+      if (closing.signal.aborted || signal.aborted) return { refused: failed };
+      if (busy) return { refused: finishing };
       // A use's refresh in flight holds back only the owner's own refresh of that account. A
       // disconnect or a sign-in goes ahead: the account's writes are one at a time (`inAccount`),
       // and the refresh's late answer is refused by the account's revision.
@@ -671,13 +673,15 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
       handler(payload, socket, caller).catch(() => ({ refused: failed }));
   }
   // One refresh per account, shared by every use of it that needs one; never while the owner's own
-  // change runs. It goes on for the others when one caller gives up, and gives none of them more
-  // than its own grant: each checks that again before the token is used.
+  // change runs, unless that is the removal of another account: `stopping` holds an account only
+  // while `busy` is its removal. It goes on for the others when one caller gives up, and gives none
+  // of them more than its own grant: each checks that again before the token is used.
   /** True once renewed; "keychain" when the Keychain couldn't be read for it; false otherwise. */
   function renew(id: string, force = false): Promise<boolean | "keychain"> {
     let going = renewing.get(id);
     if (going === undefined) {
-      if (busy || stopping.has(id) || closing.signal.aborted) return Promise.resolve(false);
+      if ((busy && !stopping.size) || stopping.has(id) || closing.signal.aborted)
+        return Promise.resolve(false);
       going = Promise.resolve()
         .then(() => update({ connectionId: id }, force, true))
         .then(

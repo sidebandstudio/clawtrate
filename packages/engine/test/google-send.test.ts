@@ -1596,6 +1596,70 @@ it("#4018: a Disconnect before Send closes the card, and a Send racing it from a
   );
 });
 
+it("#4018: while Google is still ending one account, an email approved on another renews its sign-in and goes", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  const harbour = await another(s);
+  s.fake.expires = 3600;
+  expect(s.grant("ask", "send", "ada", harbour).status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({ ...note, account: HARBOUR });
+  const request = await opened;
+  const revoking = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake.beforeRevoke = async () => {
+    revoking.resolve();
+    await answered.promise;
+  };
+  // On its own socket, so the Send below reads its own answer.
+  const asked = await s.question(s.desk, await ownerCalls(s.server.port));
+  const confirmed = asked.confirm();
+  await revoking.promise;
+  try {
+    expect(s.fake.refreshes).toBe(0);
+    expect(await s.send(request)).toMatchObject({ ok: true });
+    expect(await reply).toEqual({
+      text: `Sent the email from ${HARBOUR}. Gmail confirmed it.`,
+      error: false,
+    });
+    expect(s.fake.sent).toHaveLength(1);
+    expect(s.fake.refreshes).toBe(1);
+    expect(s.record.shell().connections!.find((row) => row.id === s.desk)).toMatchObject({
+      state: "needs-reconnect",
+      revokePending: true,
+      grants: [],
+    });
+  } finally {
+    answered.resolve();
+  }
+  expect(await confirmed).toEqual({ outcome: "disconnected" });
+  expect(s.fake.refreshes).toBe(1);
+});
+
+it("#4018: a Disconnect confirmed while another account change runs says to wait, and the same confirmation works after it", async () => {
+  const s = await setup();
+  const harbour = await another(s);
+  const revoking = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake.beforeRevoke = async () => {
+    revoking.resolve();
+    await answered.promise;
+  };
+  const first = (await s.question(s.desk, await ownerCalls(s.server.port))).confirm();
+  await revoking.promise;
+  const next = await s.question(harbour);
+  try {
+    await expect(next.confirm()).rejects.toThrow(
+      "Clawtrate is still finishing another account change. Try again in a moment.",
+    );
+  } finally {
+    answered.resolve();
+  }
+  expect(await first).toEqual({ outcome: "disconnected" });
+  expect(await next.confirm()).toEqual({ outcome: "disconnected" });
+});
+
 it("#4018: a Disconnect question with one waiting email names its bot and subject, and nothing else of it", async () => {
   const s = await setup();
   expect(s.grant("ask").status).toBe("accepted");
