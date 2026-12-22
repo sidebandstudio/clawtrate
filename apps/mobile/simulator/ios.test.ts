@@ -4479,14 +4479,17 @@ describe("the iOS app", () => {
           ...openBotTasks(pip),
           tap({ id: "bot-name", text: "Pip" }),
           waitFor({ id: "bot-profile" }, 20_000),
-          scrollTo({ id: "works-on" }, "DOWN", SETTINGS_SCROLL_MS),
+          // Runs on is the section's last row: both of its rows are in view once it is.
+          scrollTo({ id: "profile-runs-on" }, "DOWN", SETTINGS_SCROLL_MS),
           see(worksOn(computerLabel(here))),
           // On this engine's computer it runs on a subscription here, by its name.
           see({ id: "profile-runs-on", text: `${lit(`${RUNS_ON_WORDS.row}, `)}[^,]+` }),
           tap({ id: "works-on" }),
-          // The menu's items carry no id: each is a machine's name over its note.
-          waitFor({ text: `${lit(ENGINE_MACHINE)}[\\s\\S]*${lit(W.connected)}` }),
-          see({ text: `${lit(computerLabel(here))}[\\s\\S]*${lit(W.home)}` }),
+          // The menu's items carry no id: each is a machine's name over its note, which iOS may
+          // read with the name or on its own.
+          waitFor({ text: `${lit(ENGINE_MACHINE)}[\\s\\S]*` }),
+          see({ text: `(?:${lit(ENGINE_MACHINE)}[\\s\\S]*)?${lit(W.connected)}` }),
+          see({ text: `(?:${lit(computerLabel(here))}[\\s\\S]*)?${lit(W.home)}` }),
           still,
           capture("engine-works-on-menu", "dark"),
           tap({ text: `${lit(ENGINE_MACHINE)}[\\s\\S]*` }),

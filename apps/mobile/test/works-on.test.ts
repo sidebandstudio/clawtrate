@@ -241,10 +241,9 @@ describe("F-046: on iPhone, a bot's profile", () => {
       createElement(WhereItWorks, { bot: pip, state, section: { header: null, modifiers: [] } }),
     );
     expect(labelOf(byId("works-on"))).toBe("Works on, Garden Mac");
-    const picker = view!.root.find((node) => node.type === ("Picker" as never));
-    expect(picker.props.selection).toBe("");
-    const items = picker.children.map((item) => textOf(item as ReactTestInstance));
-    expect(items).toEqual([
+    const items = () => view!.root.findAll((node) => node.type === ("Toggle" as never));
+    expect(items().map((item) => item.props.isOn)).toEqual([true, false, false, false, false]);
+    expect(items().map((item) => textOf(item))).toEqual([
       `Garden Mac${W.home}`,
       `Spare laptop${W.connected}`,
       `Mac mini${W.connected}`,
@@ -254,7 +253,7 @@ describe("F-046: on iPhone, a bot's profile", () => {
     // Runs on, at home: its subscription here.
     expect(labelOf(byId("profile-runs-on"))).toBe("Runs on, Your ChatGPT plan");
 
-    await act(async () => picker.props.onSelectionChange("m-air"));
+    await act(async () => items()[1]!.props.onIsOnChange(true));
     expect(textOf(byId("move-bot-title"))).toBe("Move Pip to Spare laptop?");
     expect(textOf(byId("move-bot-lead"))).toBe(W.moveLead("Pip", "Spare laptop", "Garden Mac"));
     expect(labelOf(byId("move-bot-choice-claude"))).toBe(
@@ -264,12 +263,10 @@ describe("F-046: on iPhone, a bot's profile", () => {
     // Cancel moves nothing, and the menu marks where it works again.
     await act(async () => header("move-bot-cancel").props.onPress({ nativeEvent: {} }));
     expect(found("move-bot")).toHaveLength(0);
-    expect(view!.root.find((node) => node.type === ("Picker" as never)).props.selection).toBe("");
+    expect(items().map((item) => item.props.isOn)).toEqual([true, false, false, false, false]);
     expect(moves()).toEqual([]);
 
-    await act(async () =>
-      view!.root.find((node) => node.type === ("Picker" as never)).props.onSelectionChange("m-air"),
-    );
+    await act(async () => items()[1]!.props.onIsOnChange(true));
     await act(async () => header("move-bot-confirm").props.onPress({ nativeEvent: {} }));
     expect(moves()).toEqual([
       [

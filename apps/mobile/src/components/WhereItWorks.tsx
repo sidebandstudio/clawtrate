@@ -13,10 +13,10 @@ import {
   Image as UIImage,
   List,
   Menu,
-  Picker,
   Section,
   Spacer,
   Text as UIText,
+  Toggle,
   VStack,
 } from "@expo/ui/swift-ui";
 import {
@@ -27,9 +27,7 @@ import {
   foregroundStyle,
   listRowBackground,
   listStyle,
-  pickerStyle,
   scrollContentBackground,
-  tag,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
@@ -91,9 +89,9 @@ export function WhereItWorks({
   if (state.connection.engine !== true || !state.connection.canManage || machines.length === 0)
     return null;
   const choose = (id: string) => {
+    setTries((n) => n + 1);
     if (id === (bot.worksOn ?? HOME)) return;
     void Haptics.selectionAsync().catch(() => {});
-    setTries((n) => n + 1);
     setMoving(id === HOME ? null : id);
   };
   return (
@@ -116,27 +114,21 @@ export function WhereItWorks({
           }
           modifiers={[accessibilityLabel(`${W.row}, ${value}`)]}
         >
-          <Picker
-            label={W.row}
-            selection={bot.worksOn ?? HOME}
-            onSelectionChange={(id) => id !== null && choose(id)}
-            modifiers={[pickerStyle("inline")]}
-          >
-            {[
-              { id: HOME, name: home, note: W.home },
-              ...machines.map((each) => ({
-                id: each.id,
-                name: each.name,
-                note: machineNote(each),
-              })),
-            ].map((each) => (
-              // A menu item's second line is its subtitle.
-              <VStack key={each.id} modifiers={[tag(each.id)]}>
-                <UIText>{redact(each.name)}</UIText>
-                <UIText>{redact(each.note)}</UIText>
-              </VStack>
-            ))}
-          </Picker>
+          {[
+            { id: HOME, name: home, note: W.home },
+            ...machines.map((each) => ({ id: each.id, name: each.name, note: machineNote(each) })),
+          ].map((each) => (
+            // A toggle in a menu is a checkable item: its first text the title, its second the
+            // subtitle, which a picker's item drops.
+            <Toggle
+              key={each.id}
+              isOn={each.id === (bot.worksOn ?? HOME)}
+              onIsOnChange={() => choose(each.id)}
+            >
+              <UIText>{redact(each.name)}</UIText>
+              <UIText>{redact(each.note)}</UIText>
+            </Toggle>
+          ))}
         </Menu>
       </HStack>
       <UIButton
