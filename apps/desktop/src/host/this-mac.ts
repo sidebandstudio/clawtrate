@@ -857,7 +857,11 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       checking = null;
       tell();
     }));
-  /** A look that only tells what it found: it joins nothing. */
+  /**
+   * A press's look: it joins no engine the app holds no session with. A session from a typed code,
+   * whose engine has moved to another port, is made anew there as at a start (`moved`), while sharing
+   * is on: only that way can the press reach the engine, and Remove let go of the device.
+   */
   const refreshed = () => inLook(() => looked(null).finally(tell));
   const drawnNow = (drawn: BackgroundEngineDrawn) => {
     const now = shownOf(status, on);

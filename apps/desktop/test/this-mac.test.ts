@@ -1969,6 +1969,37 @@ describe("what the person can do about this Mac's background engine", () => {
     expect(await devices()).toEqual([]);
   });
 
+  it.each([true, false])(
+    "#4124: Remove after the engine moved, with a session from a typed code, leaves no device there (sharing on: %s)",
+    async (sharing) => {
+      const at = mac();
+      const first = await background(at.home);
+      await typed(at, first);
+      // It looks again by itself only long after the press.
+      const opened = await start(at, { retryFirstMs: 60_000 });
+      await connected(opened.client!);
+      const { press, restarts } = presses(opened.here);
+      await first.close();
+      await until(opened.client!.store, (state) => state.connection.status !== "connected");
+      const port = await freePort(first.port);
+      const moved = await background(at.home, { port, shares: sharing });
+      if (!sharing) await moved.owner.call("sharing.off", {});
+      expect(await sharingAt(at.home)).toBe(sharing);
+      const answer = await press.remove(drawn(opened.here));
+      if (sharing) expect(answer).toEqual({ kind: "done" });
+      else {
+        // What the screen showed isn't so any more. Nothing was asked for, and the next press removes it.
+        expect(answer).toEqual({ kind: "changed" });
+        expect(restarts()).toBe(0);
+        expect(await press.remove(drawn(opened.here))).toEqual({ kind: "done" });
+      }
+      expect(restarts()).toBe(1);
+      expect(await sharingAt(at.home)).toBe(sharing);
+      expect(await moved.devices()).toEqual([]);
+      expect(await keptAt(at)).toEqual([]);
+    },
+  );
+
   it("#4124: Open without them and Remove are refused beside the app's own bots, and nothing changes", async () => {
     const at = mac();
     await ownWithABot(at);
