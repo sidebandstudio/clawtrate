@@ -664,6 +664,7 @@ export function BotSettings({
           botId: bot.id,
           model: nextModel,
           effort: nextEffort,
+          shownEffort: binding.effort,
           stamp: await screenStamp(bridge, shownOn),
         });
         announce(nextModel !== model ? "Model saved" : EFFORT_SAVED);
