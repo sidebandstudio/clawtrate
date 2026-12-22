@@ -1279,8 +1279,11 @@ async function startInterface(): Promise<void> {
       command.type !== "useBotHome" &&
       command.type !== "retryBotHome" &&
       origin !== originOf(client.state)
-    )
+    ) {
+      // A Google sign-in or removal always answers with a kind.
+      if (isGoogleCommand(command)) return { kind: "failed" };
       throw new NotAvailable();
+    }
     const ids =
       "attachmentIds" in command
         ? command.attachmentIds

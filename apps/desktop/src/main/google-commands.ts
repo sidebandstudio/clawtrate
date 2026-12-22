@@ -76,7 +76,13 @@ const drawnOn = (stamp: HelloStamp, connection: ClawtrateState["connection"]) =>
  */
 export function googleCommands(side: GoogleSide) {
   /** The one sign-in under way, for the app. */
-  let signingIn: { stamp: HelloStamp; caller: () => boolean; stop: AbortController } | null = null;
+  let signingIn: {
+    stamp: HelloStamp;
+    caller: () => boolean;
+    stop: AbortController;
+    /** The engine's connection went and ended it: nobody cancelled. */
+    dropped: boolean;
+  } | null = null;
   /** The one question open, good once, for the page that asked it. */
   let question: {
     id: string;
@@ -86,22 +92,23 @@ export function googleCommands(side: GoogleSide) {
     outcome: Promise<{ kind: GoogleRemoval["kind"] }>;
   } | null = null;
 
+  /** This computer's own engine is still connected, with its owner there, on that connection. */
+  const connected = (stamp: HelloStamp) => {
+    const own = side.own();
+    return (
+      own !== null &&
+      own.connection.status === "connected" &&
+      own.connection.google !== undefined &&
+      drawnOn(stamp, own.connection)
+    );
+  };
   /**
    * Still the app's own page, on this computer's own engine as its owner there, connected, and the
    * very connection the window drew and draws now.
    */
   const held = (stamp: HelloStamp, caller: () => boolean) => {
-    const own = side.own();
     const shown = side.shown();
-    return (
-      caller() &&
-      own !== null &&
-      shown !== null &&
-      own.connection.status === "connected" &&
-      own.connection.google !== undefined &&
-      drawnOn(stamp, own.connection) &&
-      drawnOn(stamp, shown.connection)
-    );
+    return caller() && connected(stamp) && shown !== null && drawnOn(stamp, shown.connection);
   };
   /** The question open is forgotten: no answer is taken for it, and its removal ends as a no. */
   const forget = () => {
@@ -120,7 +127,7 @@ export function googleCommands(side: GoogleSide) {
     // One at a time: a second press is refused, never queued.
     if (host === null || signingIn !== null || !held(stamp, caller)) return { kind: "failed" };
     if (ask.kind !== "connect" && !listed(ask.connectionId)) return { kind: "failed" };
-    const mine = { stamp, caller, stop: new AbortController() };
+    const mine = { stamp, caller, stop: new AbortController(), dropped: false };
     signingIn = mine;
     try {
       const result: GoogleSignIn = await host.signIn(
@@ -128,6 +135,8 @@ export function googleCommands(side: GoogleSide) {
         { remote: false },
         mine.stop.signal,
       );
+      // The host says `cancelled` for every stop: this one was the engine's connection going.
+      if (result.kind === "cancelled" && mine.dropped) return { kind: "failed" };
       // Only the kind and the account's id, whatever else a result could carry.
       return "connectionId" in result
         ? { kind: result.kind, connectionId: result.connectionId }
@@ -241,7 +250,11 @@ export function googleCommands(side: GoogleSide) {
     },
     /** Ends the sign-in under way and forgets the question open, once either no longer holds. */
     check() {
-      if (signingIn !== null && !held(signingIn.stamp, signingIn.caller)) signingIn.stop.abort();
+      if (signingIn !== null && !held(signingIn.stamp, signingIn.caller)) {
+        // A Cancel, or the page going, came first: that is how it ended.
+        if (!signingIn.stop.signal.aborted) signingIn.dropped = !connected(signingIn.stamp);
+        signingIn.stop.abort();
+      }
       if (question !== null && !held(question.stamp, question.caller)) forget();
     },
   };

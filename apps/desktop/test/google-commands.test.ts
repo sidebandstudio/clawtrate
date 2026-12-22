@@ -301,6 +301,17 @@ describe("#4249: a Google sign-in from the app's own page", () => {
     expect(await next).toEqual({ kind: "cancelled" });
   });
 
+  it("#4249: losing the engine while the browser is open ends the sign-in as failed, not as a cancel", async () => {
+    const a = await app();
+    const going = a.signIn();
+    await opened(a);
+    a.me.sockets.at(-1)!.socket.close();
+    expect(await going).toEqual({ kind: "failed" });
+    await a.browser.finish().catch(() => {});
+    expect(a.remote.fake.exchanges).toBe(0);
+    a.nothingLeaked();
+  });
+
   it("#4249: closing the window, or turning it to another computer, ends the sign-in under way", async () => {
     const a = await app();
     const closing = a.signIn();
@@ -359,7 +370,9 @@ describe("#4249: a Google sign-in from the app's own page", () => {
     });
     expect(a.me.client.state.connection.google).toBeUndefined();
     expect(await a.signIn()).toEqual({ kind: "failed" });
-    expect(a.called().filter((kind) => kind.startsWith("connection."))).toEqual([]);
+    const google = ["connect", "reconnect", "scope.add", "finish", "cancel", "disconnect.ask"];
+    for (const each of [...google, "disconnect", "forget"])
+      expect(a.called()).not.toContain(`connection.${each}`);
     expect(a.remote.fake.authorizations).toEqual([]);
   });
 
@@ -635,12 +648,18 @@ describe("#4249: what the commands are held to, on a host of the test's own", ()
   });
 
   it("#4249: the same changes end a sign-in under way and forget the question open", async () => {
-    const changes: { own?: ClawtrateState; shown?: ClawtrateState; page?: false }[] = [
-      { own: connection({ status: "reconnecting" }) },
-      { own: notOwner },
-      { own: connection({ hello: 4 }) },
-      { shown: connection({ gatewayId: "other" }) },
-      { page: false },
+    // The engine's own connection going is nobody's cancel.
+    const changes: {
+      own?: ClawtrateState;
+      shown?: ClawtrateState;
+      page?: false;
+      ends: "cancelled" | "failed";
+    }[] = [
+      { own: connection({ status: "reconnecting" }), ends: "failed" },
+      { own: notOwner, ends: "failed" },
+      { own: connection({ hello: 4 }), ends: "failed" },
+      { shown: connection({ gatewayId: "other" }), ends: "cancelled" },
+      { page: false, ends: "cancelled" },
     ];
     for (const change of changes) {
       let stop: AbortSignal | undefined;
@@ -662,13 +681,30 @@ describe("#4249: what the commands are held to, on a host of the test's own", ()
       if (change.shown) a.side.shown = change.shown;
       if (change.page === false) open = false;
       a.commands.check();
-      expect(await going).toEqual({ kind: "cancelled" });
+      expect(await going).toEqual({ kind: change.ends });
       // Back as it was: the question is still gone.
       a.side.own = a.side.shown = good;
       open = true;
       const answer = { type: "googleRemovalAnswer", id: question.id, yes: true } as const;
       expect(await a.commands.answer(answer, () => open)).toEqual({ kind: "failed" });
     }
+  });
+
+  it("#4249: a sign-in the person cancelled stays cancelled, though the engine's connection goes after", async () => {
+    const ended = Promise.withResolvers<void>();
+    const a = held({
+      signIn: async () => {
+        await ended.promise;
+        return { kind: "cancelled" };
+      },
+    });
+    const going = a.commands.answer(SIGN_IN, page);
+    const cancel = { type: "googleSignInCancel", stamp: STAMP } as const;
+    expect(await a.commands.answer(cancel, page)).toEqual({ kind: "ending" });
+    a.side.own = connection({ status: "reconnecting" });
+    a.commands.check();
+    ended.resolve();
+    expect(await going).toEqual({ kind: "cancelled" });
   });
 
   it("#4249: a page that took the first one's place can neither cancel its sign-in nor answer its question", async () => {

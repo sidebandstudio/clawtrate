@@ -171,7 +171,7 @@ describe("#4249: what the engine offers for Google, in the state", () => {
     });
     // Only the groups this app knows, each once.
     const odd = { groups: ["drive", "calendar", "calendar"], disconnect: true };
-    expect(offered(welcome({ google: odd as Welcome["google"] }))).toEqual({
+    expect(offered(welcome({ google: odd as NonNullable<Welcome["google"]> }))).toEqual({
       groups: ["calendar"],
       disconnect: true,
     });
