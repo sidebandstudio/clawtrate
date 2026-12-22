@@ -34,13 +34,19 @@ const status = (value: unknown): WorkItemStatus | undefined =>
         ? "running"
         : undefined;
 
+const pathsOf = (locations: unknown): string[] =>
+  Array.isArray(locations)
+    ? locations.flatMap((location) => text(isRecord(location) ? location.path : undefined) ?? [])
+    : [];
+
 function changes(kind: WorkItemKind, locations: unknown): ChangedFile[] | undefined {
-  if (kind !== "file_change" || !Array.isArray(locations)) return undefined;
-  const paths = locations.flatMap(
-    (location) => text(isRecord(location) ? location.path : undefined) ?? [],
-  );
+  if (kind !== "file_change") return undefined;
+  const paths = pathsOf(locations);
   return paths.length === 0 ? undefined : paths.map((path) => ({ path, kind: "changed" }));
 }
+
+/** A read's title: it is recorded as Claude Code records one, its file as its detail. */
+const READ_TITLE = "Read";
 
 /** A question consumes text as it arrives, without building a transcript of the turn. */
 export type QuestionChunk = (kind: "message" | "thinking", text: string) => void;
@@ -119,8 +125,14 @@ export class TurnUpdates {
         // An update of a call never announced still shows, under what it says of itself.
         const known = this.#tools.get(callId);
         const kind = known?.kind ?? KINDS[text(update.kind) ?? ""] ?? "tool_call";
-        const title =
-          cleanText(text(update.title) ?? "", WORK_TITLE_MAX_CHARS) || known?.title || "Tool call";
+        const read =
+          kind === "tool_call" && (text(update.kind) === "read" || known?.title === READ_TITLE);
+        const title = read
+          ? READ_TITLE
+          : cleanText(text(update.title) ?? "", WORK_TITLE_MAX_CHARS) ||
+            known?.title ||
+            "Tool call";
+        const path = read ? (pathsOf(update.locations)[0] ?? known?.detail) : undefined;
         const fileChanges = changes(kind, update.locations) ?? known?.changes;
         const item: WorkItemEvent = {
           type: "work_item",
@@ -129,6 +141,7 @@ export class TurnUpdates {
           kind,
           status: status(update.status) ?? known?.status ?? "running",
           title,
+          ...(path === undefined ? {} : { detail: path }),
           ...(update.rawInput !== undefined
             ? { input: update.rawInput }
             : known?.input !== undefined
