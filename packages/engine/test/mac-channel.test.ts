@@ -117,7 +117,8 @@ it("#3348: an unanswered or canceled invitation cannot deliver input when an app
     if (reason === "timeout") vi.advanceTimersByTime(15000);
     if (reason === "gone") socket.destroy();
     if (reason === "aborted") engine.activity!(null);
-    expect(await pending).toEqual(failed);
+    // Only an app that never answered didn't open. Ending the run says nothing about it.
+    expect(await pending).toEqual(reason === "aborted" ? failed : { status: "unopened" });
     expect(socket.destroyed).toBe(true);
     expect(active.stop).toHaveBeenCalledTimes(reason === "aborted" ? 0 : 1);
     engine.activity!(active);
