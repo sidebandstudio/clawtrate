@@ -1655,6 +1655,18 @@ it("#4249: a browser that cannot open gives its own result and leaves no sign-in
   expect(s.fake.exchanges).toBe(1);
 });
 
+it("#4249: a browser that reports a failure after its return came still signs in", async () => {
+  const s = await setup();
+  const result = await signInGoogle(s.engine, connectAll, local, new AbortController().signal, {
+    ...s.browser,
+    async open(url: string) {
+      await s.browser.open(url);
+      throw new Error("private browser detail");
+    },
+  });
+  expect(result).toEqual({ kind: "connected", connectionId: s.current().id });
+});
+
 it("#4249: the first of Cancel and the sign-in deadline decides the result even if both arrive together", async () => {
   const s = await setup();
   for (const action of ["expire", "cancel"] as const) {
@@ -1709,6 +1721,24 @@ it("#4249: Connect with an account already connected names its row and leaves it
   expect(s.fake.revocations).toBe(0);
   expect(s.fake.exchanges).toBe(2);
 
+  // Google's own id decides, never the address: the same account under a new one is still this row.
+  s.fake.address = "renamed@example.com";
+  expect(await s.sign()).toEqual({ kind: "already-connected", connectionId: previous.id });
+  expect(writes).not.toHaveBeenCalled();
+  expect(s.record.shell().connections).toEqual([previous]);
+  s.fake.address = previous.address;
+
+  // An answer that names no row can't point to one.
+  const unnamed = {
+    call: (kind: string, payload: Frame) =>
+      host.call(kind, payload).catch((error: Refused) => {
+        throw Object.assign(new Error(error.message), { kind: error.kind });
+      }),
+  };
+  expect(
+    await signInGoogle(unnamed, connectAll, local, new AbortController().signal, s.browser),
+  ).toEqual({ kind: "failed" });
+
   // Another Google identity: no account, address or identity comes back, and nothing changes.
   const subject = s.fake.subject;
   s.fake.subject = randomUUID();
@@ -1758,16 +1788,27 @@ it("#4249: consent with no usable permission has its own result, and partial con
     grants: [],
   });
 
-  // Adding Calendar that comes back with nothing keeps the account and its credential as they were.
+  // Any change to it that comes back with nothing keeps the account and its credential as they were.
   expect(s.grant("read")).toBe("accepted");
-  const before = s.current();
-  const credential = await s.keychain.get(before.id);
-  s.fake.granted = [];
-  expect(
-    await sign({ kind: "connection.scope.add", connectionId: before.id, group: "calendar" }),
-  ).toEqual({ kind: "nothing-granted" });
-  expect(s.current()).toEqual(before);
-  expect(await s.keychain.get(before.id)).toEqual(credential);
+  const { id: connectionId } = s.current();
+  const keeps = async (request: Parameters<typeof signInGoogle>[1]) => {
+    const before = s.current();
+    const credential = await s.keychain.get(connectionId);
+    s.fake.granted = [];
+    expect(await sign(request)).toEqual({ kind: "nothing-granted" });
+    expect(s.current()).toEqual(before);
+    expect(await s.keychain.get(connectionId)).toEqual(credential);
+  };
+  const again = {
+    kind: "connection.reconnect",
+    connectionId,
+    groups: ["mail", "calendar"],
+  } as const;
+  await keeps({ kind: "connection.scope.add", connectionId, group: "calendar" });
+  await keeps(again);
+  s.fake.granted = undefined;
+  expect((await sign(again)).kind).toBe("connected");
+  await keeps({ kind: "connection.scope.remove", connectionId, group: "calendar" });
 });
 
 it("#4249: an answer lost after the finishing call went is unknown, never connected or failed", async () => {
@@ -1807,52 +1848,59 @@ function manualDeadline() {
   };
 }
 
-it("#4249: a start left unanswered past the time limit ends the sign-in, and its late attempt is ended without touching a later one", async () => {
-  const s = await setup();
-  const deadline = manualDeadline();
-  const release = Promise.withResolvers<void>();
-  const taken = Promise.withResolvers<{ id: string }>();
-  const disposed = Promise.withResolvers<unknown>();
-  const engine = {
-    call(kind: string, payload: Frame) {
-      const answer = s.engine.call(kind, payload);
-      if (kind === "connection.cancel") disposed.resolve(answer);
-      if (kind !== "connection.connect") return answer;
-      // The engine takes the start at once; its answer reaches the host only when released.
-      void answer.then((start) => taken.resolve(start as { id: string }));
-      return release.promise.then(() => answer);
-    },
-  };
-  const open = vi.fn(async () => {});
-  const signing = signInGoogle(engine, connectAll, local, new AbortController().signal, {
-    ...s.browser,
-    open,
-  });
-  const { id } = await taken.promise;
-  deadline.expire();
-  try {
-    expect(await signing).toEqual({ kind: "timed-out" });
-  } finally {
-    deadline.restore();
-  }
-  expect(open).not.toHaveBeenCalled();
+for (const [ending, kind] of [
+  ["the time limit", "timed-out"],
+  ["Cancel", "cancelled"],
+] as const) {
+  it(`#4249: a start left unanswered past ${ending} ends the sign-in, and its late attempt is ended without touching a later one`, async () => {
+    const s = await setup();
+    const deadline = manualDeadline();
+    const person = new AbortController();
+    const release = Promise.withResolvers<void>();
+    const taken = Promise.withResolvers<{ id: string }>();
+    const disposed = Promise.withResolvers<unknown>();
+    const engine = {
+      call(kind: string, payload: Frame) {
+        const answer = s.engine.call(kind, payload);
+        if (kind === "connection.cancel") disposed.resolve(answer);
+        if (kind !== "connection.connect") return answer;
+        // The engine takes the start at once; its answer reaches the host only when released.
+        void answer.then((start) => taken.resolve(start as { id: string }));
+        return release.promise.then(() => answer);
+      },
+    };
+    const open = vi.fn(async () => {});
+    const signing = signInGoogle(engine, connectAll, local, person.signal, {
+      ...s.browser,
+      open,
+    });
+    const { id } = await taken.promise;
+    if (kind === "cancelled") person.abort();
+    else deadline.expire();
+    try {
+      expect(await signing).toEqual({ kind });
+    } finally {
+      deadline.restore();
+    }
+    expect(open).not.toHaveBeenCalled();
 
-  // The late answer's attempt is cancelled by its own id as soon as it comes.
-  release.resolve();
-  expect(await disposed.promise).toEqual({});
-  expect(s.fake.exchanges).toBe(0);
-  expect(s.record.shell().connections).toEqual([]);
+    // The late answer's attempt is cancelled by its own id as soon as it comes.
+    release.resolve();
+    expect(await disposed.promise).toEqual({});
+    expect(s.fake.exchanges).toBe(0);
+    expect(s.record.shell().connections).toEqual([]);
 
-  // The same cancel coming again, late, cannot end the attempt that follows.
-  const result = await signInGoogle(s.engine, connectAll, local, new AbortController().signal, {
-    ...s.browser,
-    async open(url: string) {
-      await expect(s.engine.call("connection.cancel", { id })).rejects.toThrow();
-      await s.browser.open(url);
-    },
+    // The same cancel coming again, late, cannot end the attempt that follows.
+    const result = await signInGoogle(s.engine, connectAll, local, new AbortController().signal, {
+      ...s.browser,
+      async open(url: string) {
+        await expect(s.engine.call("connection.cancel", { id })).rejects.toThrow();
+        await s.browser.open(url);
+      },
+    });
+    expect(result).toEqual({ kind: "connected", connectionId: s.current().id });
   });
-  expect(result).toEqual({ kind: "connected", connectionId: s.current().id });
-});
+}
 
 it("#4249: a finishing answer withheld past Cancel or the time limit is unknown, whether or not the account was kept", async () => {
   const s = await setup();

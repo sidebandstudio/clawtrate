@@ -60,8 +60,9 @@ function returnCode(url: string, state: string) {
  * How a sign-in ended. `cancelled`: the owner's Cancel, Google's own denial or a declined handover.
  * `timed-out`: this host's five minutes ran out first. `browser-unavailable`: the browser could
  * not be opened. `already-connected`: Connect verified an account the engine already keeps, by
- * its row. `unknown`: the answer to the finishing write was lost, so read the account again before
- * saying what happened. None of them carries an address, a Google identity or a provider's words.
+ * its row. `unknown`: the answer to the finishing write was lost, or Cancel or the time limit came
+ * before it, so read the account again before saying what happened. None of them carries an address,
+ * a Google identity or a provider's words.
  */
 export type GoogleSignInResult =
   | { kind: "connected" | "already-connected"; connectionId: string }

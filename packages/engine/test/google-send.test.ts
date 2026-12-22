@@ -1672,6 +1672,7 @@ it("#4018: an account with no confirmed identity sends nothing, and the bot hear
   });
   expect(receipt.status).toBe("accepted");
   const harbour = s.record.view((view) => view.connectionFor(HARBOUR))!.id;
+  // Set on the bare record, as one kept from before the identity check. The engine refuses it now.
   expect(s.grant("ask", "send", "ada", harbour).status).toBe("accepted");
   const { call } = await s.working();
   expect(await call({ ...note, account: HARBOUR })).toEqual({
