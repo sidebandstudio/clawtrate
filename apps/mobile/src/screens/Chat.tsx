@@ -122,6 +122,7 @@ import {
 import { Outgoing } from "../components/Outgoing.tsx";
 import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { EngineLine } from "../components/EngineLine.tsx";
+import { BriefProposal } from "../components/BriefProposal.tsx";
 import { BotLine } from "../components/BotLine.tsx";
 import { SystemLine } from "../components/SystemLine.tsx";
 import { DraftCard } from "../components/DraftCard.tsx";
@@ -294,7 +295,7 @@ function redactRow(
       details: row.details && excerpt(row.details),
     };
   // Undo sends the line's own names: `BotLine` scrubs only what it shows.
-  if (row.kind === "bot-line") return row;
+  if (row.kind === "bot-line" || row.kind === "brief-proposal") return row;
   // Undo sends the item's own words: `MemoryReceipt` scrubs only what it shows.
   if (row.kind === "memory-receipt") return row;
   // The model is the gateway's text, and the record shows it.
@@ -818,6 +819,8 @@ function RowView({
       );
     case "engine-line":
       return <EngineLine words={row} />;
+    case "brief-proposal":
+      return <BriefProposal key={row.line.proposalId} row={row} taskKey={taskKey} />;
     case "bot-line":
       return <BotLine line={row.line} maker={row.maker} makerId={row.makerId} />;
     case "event":

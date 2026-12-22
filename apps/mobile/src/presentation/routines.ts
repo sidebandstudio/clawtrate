@@ -15,12 +15,26 @@ import {
   nextRunWords,
   nextRunZoneWords,
 } from "../../../../packages/ui/src/routines/words.ts";
-import { when } from "../../../../packages/ui/src/routines/schedule.ts";
+import { viewerZone, when } from "../../../../packages/ui/src/routines/schedule.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { switchNote } from "../../../../packages/ui/src/routines/refusals.ts";
 
 export const ROUTINES_BACK = "Back to routines";
 export const HISTORY_BACK = "Back to run history";
+
+export function allTimeZones(): string[] {
+  const intl = Intl as typeof Intl & {
+    supportedValuesOf?: (key: string) => string[];
+  };
+  if (typeof intl.supportedValuesOf === "function") {
+    try {
+      return intl.supportedValuesOf("timeZone");
+    } catch {
+      return [viewerZone()];
+    }
+  }
+  return [viewerZone()];
+}
 
 type Send = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
 

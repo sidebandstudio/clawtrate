@@ -316,6 +316,7 @@ export const ENGINE_CORRECTOR = "Keeps the club's meeting time right.";
 export const ENGINE_WAS = "The club meets on Mondays at noon.";
 export const ENGINE_NOW = "The club meets on Mondays at five.";
 export const ENGINE_CORRECTED = "I've corrected that.";
+export const ENGINE_PROPOSER = "Offers a weekday brief in this chat.";
 
 /** The job of a bot whose turn asks `ENGINE_WEEK` with the five long `ENGINE_WEEK_PLANS` and waits. */
 export const ENGINE_CHOOSER = "Plans the garden's week, and asks which plan to follow.";
@@ -404,6 +405,17 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
         say(ENGINE_LET_GO),
       ],
     ],
+  ],
+  [
+    ENGINE_PROPOSER,
+    ["08:00", "08:00", "08:30"].map((time): ScriptStep[] => [
+      {
+        type: "tool",
+        id: "propose-brief",
+        tool: "propose_brief",
+        input: { days: [1, 2, 3, 4, 5], time, time_zone: "America/New_York" },
+      },
+    ]),
   ],
   [
     ENGINE_CORRECTOR,
