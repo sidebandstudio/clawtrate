@@ -47,6 +47,7 @@ import {
   DETAIL_CHARS,
   KEPT_A_TURN,
   LINE_CHARS,
+  MACHINE_GONE,
   type MachineHub,
   MESSAGE_CHARS,
   NAME_CHARS,
@@ -2073,6 +2074,47 @@ const CUT_OFF = {
 };
 
 describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
+  it("#4482: the next message goes to the new link even before the previous one closes", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Done."] }]);
+    const at = await machineAndHome(agent);
+    await at.send("One.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+
+    const again = await connect(at.running.port);
+    again.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      credential: readWork(at.work).home!.token,
+    });
+    expect(await again.next()).toMatchObject({ t: "welcome" });
+    const work = (body: Payload) => again.send({ t: "work", body });
+    work({ kind: "agents", agents: { codex: agent.capabilities() } });
+    again.send({ t: "ping" });
+    await until(again, (frame) => frame.t === "pong");
+
+    await at.send("Two.");
+    await settle(() =>
+      expect(again.texts.some((text) => JSON.parse(text).body?.kind === "open")).toBe(true),
+    );
+    const next = async () => (await until(again, (frame) => frame.t === "work")).body as Payload;
+    const open = await next();
+    expect(open.kind).toBe("open");
+    work({ kind: "answer", id: open.id, ok: true });
+    const start = await next();
+    expect(start).toMatchObject({ call: "start", sid: open.sid, input: { text: "Two." } });
+    work({ kind: "answer", id: start.id, ok: true });
+    const event = {
+      type: "turn_ended",
+      turnId: (start.input as Payload).turnId,
+      outcome: "finished",
+    };
+    work({ kind: "event", sid: open.sid, event });
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "finished" }, { status: "finished" }]),
+    );
+    expect(agent.started).toHaveLength(1);
+  });
+
   it("#2532: a turn whose machine disconnects fails as not confirmed, never runs again, and the home says when it last heard from the machine", async () => {
     const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     const at = await machineAndHome(agent);
@@ -2505,6 +2547,29 @@ describe("the home's remote adapter", () => {
     expect(
       hub.adapter("machine-1", { botId: "pip", agent: "codex", subscription: "codex" }),
     ).toBeUndefined();
+  });
+
+  it("#4482: a session still opening on the old link stops waiting for it immediately", async () => {
+    const old = linked();
+    const opening = old.adapter.openSession(input);
+    linked(old.hub);
+    await expect(opening).rejects.toThrow(MACHINE_GONE);
+    expect(old.sent.at(-1)).toMatchObject({ call: "close", sid: old.sent[0]!.sid });
+  });
+
+  it("#4482: a run already sent finishes on its own link before its session closes", async () => {
+    const old = await opened();
+    await old.start("first");
+    const next = linked(old.hub);
+    expect(old.sent.at(-1)).toMatchObject({ call: "start" });
+    old.event({ type: "turn_ended", turnId: "first", outcome: "finished" });
+    expect(old.seen.slice(-2)).toMatchObject([
+      { type: "turn_ended", outcome: "finished" },
+      { type: "session", status: "closed" },
+    ]);
+    expect(old.sent.at(-1)).toMatchObject({ call: "close" });
+    await expect(old.adapter.openSession(input)).rejects.toThrow(MACHINE_GONE);
+    expect(next.sent).toEqual([]);
   });
 
   it("#2532: a session is cut off when its own link drops, though its machine linked again first", async () => {

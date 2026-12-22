@@ -445,6 +445,7 @@ interface Remote {
    */
   readonly tickets: Map<string, string>;
   emit(event: AgentEvent): void;
+  retire(): void;
   /**
    * Ends `turnId`, the turn it runs now, failed in `message`, and the session, there as here: its
    * program asked something that can't be shown, or not whole, or sent more than a turn takes.
@@ -655,6 +656,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
      */
     let conversation: string | undefined;
     let replaced = false;
+    let retiring = false;
     const endTurn = (): void => {
       remote.turn?.calls.abort();
       remote.turn = undefined;
@@ -704,14 +706,20 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           return;
         }
         for (const listener of [...listeners]) listener(event);
+        if (retiring && event.type === "turn_ended") remote.retire();
+      },
+      retire() {
+        // A run already sent can still finish on its own socket. No later run may reuse it.
+        retiring = true;
+        if (remote.turn !== undefined || state.status === "closed") return;
+        closeThere();
+        remote.emit({ type: "session", status: "closed" });
       },
       stop(turnId, message) {
         if (!isText(turnId) || turnId !== remote.turn?.id) return;
         const failure = { kind: "other" as const, message };
         remote.emit({ type: "turn_ended", turnId, outcome: "failed", failure });
-        // Its program waits on an answer there, or goes on sending: the session ends, there as here.
-        closeThere();
-        remote.emit({ type: "session", status: "closed" });
+        remote.retire();
       },
     };
     /** Asks the machine to close the session, whether or not it answers. */
@@ -743,9 +751,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         CALL_WAIT_MS,
         // Opened there after this side stopped waiting: nothing here runs it.
         closeThere,
+        remote.calls.signal,
       );
     } catch (error) {
       link.sessions.delete(sid);
+      if (retiring) throw new MachineGoneError();
       if (unanswered(error)) closeThere();
       throw error;
     }
@@ -858,7 +868,9 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         heard.push(now);
         return true;
       };
+      const previous = links.get(machineId);
       links.set(machineId, link);
+      if (previous) for (const remote of previous.sessions.values()) remote.retire();
       return {
         receive(body) {
           if (link.closed) return;
@@ -980,7 +992,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       return {
         kind: asked.agent,
         capabilities: () => link.agents[asked.agent] ?? NO_CAPABILITIES,
-        openSession: (input) => open(link, asked, input),
+        openSession: (input) =>
+          links.get(machineId) === link
+            ? open(link, asked, input)
+            : Promise.reject(new MachineGoneError()),
       };
     },
   };
