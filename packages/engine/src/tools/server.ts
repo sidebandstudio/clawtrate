@@ -37,7 +37,7 @@ import { googleTools } from "./google.ts";
 import { askQuestion } from "./ask-question.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { makeBot } from "./make-bot.ts";
-import { forgetTool, rememberTool, replaceMemoryTool } from "./memory.ts";
+import { forgetTool, MEMORY_TOOLS_ELSEWHERE, rememberTool, replaceMemoryTool } from "./memory.ts";
 import { PROFILE_FOLDER } from "../memory/index.ts";
 import { guardMark } from "../situation.ts";
 import { createFileStore, sweepUnused, taskFileReader, type FileStore } from "./files.ts";
@@ -99,11 +99,19 @@ export const TOOLS: readonly Tool[] = [
 ];
 
 /**
- * A session on another machine: only its own model, none of this engine's subscriptions, and no
- * make_bot, whose bot would work here with this engine's reach.
+ * A session on another machine: only its own model, none of this engine's subscriptions, no
+ * make_bot, whose bot would work here with this engine's reach, no send_file, which can't take a
+ * file from its folder there (`botFile`), and its own memory without the person's profile.
  */
 const TOOLS_ELSEWHERE: readonly Tool[] = [
-  ...TOOLS.filter((tool) => tool !== makeBot && !SETTINGS_TOOLS.includes(tool)),
+  ...TOOLS.filter(
+    (tool) =>
+      tool !== makeBot &&
+      tool !== sendFile &&
+      ![rememberTool, forgetTool, replaceMemoryTool].includes(tool) &&
+      !SETTINGS_TOOLS.includes(tool),
+  ),
+  ...MEMORY_TOOLS_ELSEWHERE,
   setOwnModel,
 ];
 

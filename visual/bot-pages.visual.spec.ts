@@ -1,7 +1,7 @@
 // Pages and code a bot handed over (#1370, slice 2): a page drawn in its frame under its
 // message, code highlighted with Copy and "Show all", a fenced block in a reply highlighted,
 // each state a page or code can be in, and the page open in the Work pane with Source beside
-// it. Dark, at 1440 and phone width. The scenes are in the gateway's own shapes
+// it. Dark, at 1440 and phone width. The scenes are the engine's record
 // (apps/desktop/src/fixture/bot-pages.ts); the fence itself is visual/page-fence.visual.spec.ts.
 import { test, type Page } from "@playwright/test";
 import { ARTIFACT_WORDS } from "../packages/ui/src/work/artifact.ts";

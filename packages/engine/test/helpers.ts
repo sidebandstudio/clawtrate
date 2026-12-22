@@ -7,7 +7,7 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
-/** No request named the work item it is for before migration 79. */
+/** No request named the work item it is for before migration 80. */
 export const BEFORE_REQUEST_ITEMS = "ALTER TABLE requests DROP COLUMN item_id;";
 /** No routine kept what a bot's own change to it replaced before migration 78. */
 export const BEFORE_ROUTINE_UNDO = `${BEFORE_REQUEST_ITEMS} ALTER TABLE check_ins DROP COLUMN undo_json;`;
@@ -40,7 +40,10 @@ export const BEFORE_CONNECTIONS = `${BEFORE_PROGRESS} DROP TABLE connection_log;
 export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
-/** A record from the release before the last migration (79): undoes that migration alone. */
+/**
+ * A record from the release before the last migration (80): undoes that migration alone. Migration
+ * 79 only widens a turn's failure kinds and a routine run's statuses, so it needs no undo.
+ */
 export const BEFORE_LAST_MIGRATION = BEFORE_REQUEST_ITEMS;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}

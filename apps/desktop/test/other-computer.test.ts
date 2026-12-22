@@ -927,7 +927,11 @@ describe("bots on another computer", () => {
     // A second Connect while the first is under way.
     const [one, two] = await Promise.all([runtime.connect(first), runtime.connect(second)]);
     expect(one).toEqual({ kind: "connected" });
-    expect(two).toEqual({ kind: "failed", name: "127.0.0.1" });
+    expect(two).toEqual({
+      kind: "failed",
+      name: "127.0.0.1",
+      reason: "A computer is being added or removed. Try again when that's done.",
+    });
   });
 
   it("makes a phone's code on the other engine", async () => {

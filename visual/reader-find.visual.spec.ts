@@ -5,7 +5,15 @@
 // kinds neither is offered for. The scene is apps/desktop/src/fixture/bot-files.ts, all made up.
 import { test, type Page } from "@playwright/test";
 import { READ_NOTES, READ_SCRIPT, LIMITS_NOTES } from "../apps/desktop/src/fixture/bot-files.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pressRowSettled,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -25,8 +33,7 @@ const wrapLines = (page: Page) => reader(page).getByRole("button", { name: "Wrap
 
 /** Open `name` in the pane and wait for its body, coloured when it is code. */
 async function show(page: Page, name: string, body: string, coloured = false) {
-  await opener(page, name).scrollIntoViewIfNeeded();
-  await opener(page, name).click();
+  await pressRowSettled(opener(page, name));
   await expect(reader(page)).toHaveAttribute("data-state", "content");
   await expect(reader(page)).toHaveAttribute("data-body", body);
   if (coloured) await expect(reader(page).locator(".code-view[data-highlighted]")).toBeVisible();
@@ -424,7 +431,8 @@ test.describe("reader find behaviour", () => {
   test("F-629 F-630: neither Find nor Wrap lines is offered for a picture or a page, and ⌘F there finds in the conversation; a PDF has Find over its pages and no Wrap lines", async ({
     page,
   }) => {
-    await open(page);
+    // A picture handed over as a file is a gateway's: the engine draws one in the conversation.
+    await openFixture(page, `gateway=on&scene=artifact-read&${OTTO_DISK}&panel=closed`, "dark");
     const none = async () => {
       await expect(reader(page).getByRole("heading")).toBeVisible();
       await expect(findButton(page)).toHaveCount(0);

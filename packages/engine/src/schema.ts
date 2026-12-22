@@ -1317,6 +1317,93 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 79,
+    // A turn cut off by its machine's disconnect fails as `machine-away`, and a routine whose bot's
+    // machine isn't connected is skipped as `skipped-away`: the three tables are made again with
+    // those allowed, as in 71 and 45.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE attempts_old AS SELECT * FROM turn_attempts;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'home-changed', 'auth-required',
+          'choice-needed', 'busy', 'machine-away', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER,
+        stop_reason TEXT CHECK (stop_reason IN ('limit')),
+        failure_detail TEXT,
+        subscription_id TEXT,
+        failure_choice TEXT,
+        works_on TEXT,
+        recovery_json TEXT
+      );
+      INSERT INTO turns SELECT * FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+      INSERT INTO turn_attempts SELECT * FROM attempts_old;
+      DROP TABLE attempts_old;
+      CREATE TABLE check_ins_v79 (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL,
+        schedule_json TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ('new-task', 'one-task')),
+        task_id TEXT,
+        enabled INTEGER NOT NULL,
+        paused_reason TEXT CHECK (paused_reason IN ('person', 'imported', 'bot-removed')),
+        next_run_at INTEGER,
+        last_run_at INTEGER,
+        last_status TEXT CHECK (last_status IN ('sent', 'skipped-missed', 'skipped-busy',
+          'skipped-too-soon', 'skipped-no-subscription', 'skipped-away', 'failed')),
+        last_error TEXT,
+        made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),
+        source_id TEXT UNIQUE,
+        created_at INTEGER NOT NULL,
+        started_by_task TEXT,
+        chain_depth INTEGER NOT NULL DEFAULT 0,
+        removed_at INTEGER,
+        change_id TEXT,
+        purpose TEXT,
+        reads_json TEXT,
+        deliver_json TEXT,
+        chain_json TEXT,
+        undo_json TEXT
+      );
+      INSERT INTO check_ins_v79 SELECT * FROM check_ins;
+      CREATE TABLE check_in_runs_v79 (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL REFERENCES check_ins_v79 (id),
+        slot INTEGER NOT NULL,
+        fired_at INTEGER NOT NULL,
+        task_id TEXT,
+        turn_id TEXT,
+        status TEXT NOT NULL CHECK (status IN ('sent', 'skipped-missed', 'skipped-busy',
+          'skipped-too-soon', 'skipped-no-subscription', 'skipped-away', 'failed')),
+        reason TEXT
+      );
+      INSERT INTO check_in_runs_v79 SELECT * FROM check_in_runs;
+      DROP TABLE check_in_runs;
+      DROP TABLE check_ins;
+      ALTER TABLE check_ins_v79 RENAME TO check_ins;
+      ALTER TABLE check_in_runs_v79 RENAME TO check_in_runs;
+      CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
+      CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
+    `,
+  },
+  {
+    version: 80,
     // The agent's work item an approval is for, by the id its item carries, when the agent named
     // it (`AgentRequest.itemId`). Null on every request before, and on any whose agent named none.
     sql: "ALTER TABLE requests ADD COLUMN item_id TEXT;",

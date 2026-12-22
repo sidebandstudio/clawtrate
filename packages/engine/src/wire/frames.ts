@@ -867,6 +867,10 @@ export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed
  * provider (`failureChoice`). It is about that choice alone: no subscription or agent is taken to be
  * signed out by it.
  */
+/**
+ * `machine-away`: the machine the turn ran on disconnected after it was given its input, so how it
+ * ended there isn't known (`cutOffLine`). It never runs again by itself.
+ */
 export type FailureKind =
   | "busy"
   | "usage-limit"
@@ -878,6 +882,7 @@ export type FailureKind =
   | "home-changed"
   | "auth-required"
   | "choice-needed"
+  | "machine-away"
   | "other";
 
 /**
