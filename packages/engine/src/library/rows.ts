@@ -11,10 +11,11 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { localPerson } from "../connections/record.ts";
-import { transaction } from "../schema.ts";
+import { readMeta, transaction, writeMeta } from "../schema.ts";
 import { folded } from "../bots/skills.ts";
 import { skillHash } from "../bots/skill-files.ts";
 import type { From } from "../turns/speaker.ts";
+import { libraryLeftKey } from "./forget.ts";
 
 /** How many skills the library holds, deleted ones aside. */
 export const LIBRARY_SKILLS_MAX = 200;
@@ -86,6 +87,32 @@ export interface ShareSkill {
   at: number;
 }
 
+/** A version as a bot's copy is held to it: the name of its folder and its `versionHash`. */
+export interface CopyVersion {
+  id: string;
+  name: string;
+  hash: string;
+}
+
+/** How a shared skill stands with one bot (`library_copies`). */
+export interface BotCopy {
+  skillId: string;
+  /** The skill isn't deleted and is switched on for the bot. */
+  on: boolean;
+  now: CopyVersion;
+  /** The version the bot's folder was last given, and one on its way there. */
+  has: CopyVersion | null;
+  placing: CopyVersion | null;
+}
+
+/** What a run began with of a skill: the version in the folder, and whether the copy differs from it. */
+export interface CopyRan {
+  skillId: string;
+  versionId: string | null;
+  /** Null when that can't be told. */
+  changed: boolean | null;
+}
+
 export interface LibraryRows {
   share(skill: ShareSkill): { skillId: string; versionId: string };
   /** A new version with `change(files)` as its files and `name` as its name, from `versionId`. */
@@ -109,9 +136,41 @@ export interface LibraryRows {
   clean(now: number, adding?: readonly LibraryFile[]): boolean;
   /** Whether a version's files hold the bytes with this hash. */
   used(hash: string): boolean;
+  /** The skills on for the bot or with a copy in its folder, those that leave it first. */
+  copyIds(botId: string): string[];
+  copy(skillId: string, botId: string): BotCopy;
+  files(versionId: string): LibraryFile[];
+  /** Whether any version's files are the ones with this `versionHash`. */
+  isVersion(hash: string): boolean;
+  /** The version on its way to the bot's folder, or null for none any more. */
+  placing(skillId: string, botId: string, versionId: string | null): void;
+  /** The bot's folder holds the version, whole. */
+  placed(skillId: string, botId: string, versionId: string): void;
+  /** A changed copy is about to move to the bot's archive under this name. */
+  archiving(skillId: string, botId: string, archivedAs: string): void;
+  /** The bot's folder holds no copy; where a changed one went stays. */
+  gone(skillId: string, botId: string): void;
+  /** A person took the copy out of the bot's folder: off for the bot, `archivedAs` what puts it back. */
+  takenOut(skillId: string, botId: string, archivedAs: string, from?: From, at?: number): void;
+  /** The skill whose copy was taken out as `archivedAs`. */
+  takenOutAs(botId: string, archivedAs: string): string | undefined;
+  /** What was taken out is back, as the bot's own. */
+  backAsOwn(skillId: string, botId: string): void;
+  /**
+   * Whether why a skill isn't as it should be is kept for the bot.
+   */
+  hasLeft(botId: string): boolean;
+  /**
+   * What the run `turnId` began with; `left` is why each skill that isn't as it should be isn't, by
+   * skill id, and without it what an earlier run left stands.
+   */
+  ran(botId: string, turnId: string, at: number, ran: CopyRan[], left?: Map<string, string>): void;
 }
 
-/** Each version not current and in no bot's folder that still has files, oldest out first. */
+/**
+ * Each version not current and in no bot's folder that still has files, oldest out first. A copy the
+ * bot or a person changed is no version's any more.
+ */
 function leftVersions(db: DatabaseSync): { id: string; leftAt: number }[] {
   const rows = db
     .prepare(
@@ -123,9 +182,9 @@ function leftVersions(db: DatabaseSync): { id: string; leftAt: number }[] {
        WHERE EXISTS (SELECT 1 FROM library_files f WHERE f.version_id = v.id)
          AND NOT (s.deleted = 0 AND s.version_id = v.id)
          AND v.id NOT IN (
-           SELECT version_id FROM library_copies WHERE version_id IS NOT NULL
-           UNION SELECT placing_id FROM library_copies WHERE placing_id IS NOT NULL
-           UNION SELECT ran_version_id FROM library_copies WHERE ran_version_id IS NOT NULL)
+           SELECT version_id FROM library_copies
+             WHERE version_id IS NOT NULL AND ran_changed IS NOT 1
+           UNION SELECT placing_id FROM library_copies WHERE placing_id IS NOT NULL)
        ORDER BY left_at, v.at, v.sequence`,
     )
     .all();
@@ -256,12 +315,12 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     ).run(skillId, botId, nextSequence(skillId), on ? 1 : 0, who.person, who.allowed, at);
   };
-  /** The bots a skill is on now, by the newest switch of each, among the bots ready here. */
+  /** The bots a skill is on now, by the newest switch of each, among the bots ready and working here. */
   const botsOn = (skillId: string): string[] =>
     db
       .prepare(
         `SELECT w.bot_id FROM library_switches w JOIN bots b ON b.id = w.bot_id
-         WHERE w.skill_id = ? AND b.status = 'ready' AND w.sequence = (SELECT MAX(sequence)
+         WHERE w.skill_id = ? AND b.status = 'ready' AND b.works_on IS NULL AND w.sequence = (SELECT MAX(sequence)
            FROM library_switches l WHERE l.skill_id = w.skill_id AND l.bot_id = w.bot_id)
            AND w.is_on = 1
          ORDER BY w.bot_id`,
@@ -272,6 +331,26 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
     const skill = skillRow(skillId);
     if (skill.deleted) throw new LibraryRefusal(SKILL_DELETED);
     return skill;
+  };
+  const versionOf = (id: unknown): CopyVersion | null => {
+    if (id == null) return null;
+    const row = db.prepare("SELECT name, hash FROM library_versions WHERE id = ?").get(String(id))!;
+    return { id: String(id), name: String(row.name), hash: String(row.hash) };
+  };
+  /** A copy's row that says nothing any more goes. */
+  const dropEmpty = (skillId: string, botId: string) =>
+    db
+      .prepare(
+        `DELETE FROM library_copies WHERE skill_id = ? AND bot_id = ? AND version_id IS NULL
+           AND placing_id IS NULL AND archived_as IS NULL`,
+      )
+      .run(skillId, botId);
+  const gone = (skillId: string, botId: string) => {
+    db.prepare(
+      `UPDATE library_copies SET version_id = NULL, placing_id = NULL, ran_version_id = NULL,
+         ran_changed = NULL, ran_turn_id = NULL, ran_at = NULL WHERE skill_id = ? AND bot_id = ?`,
+    ).run(skillId, botId);
+    dropEmpty(skillId, botId);
   };
   return {
     share({ name, files, fromBotId, botIds, from, at }) {
@@ -290,6 +369,15 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
         for (const botId of on) addSwitch(skillId, botId, true, who, at);
         // The bot it came from holds this version already, in its own folder.
         if (fromBotId !== undefined) {
+          // A deleted skill of that name may have left it there: it is this one's copy now.
+          const others = db
+            .prepare(
+              `SELECT DISTINCT c.skill_id FROM library_copies c
+               JOIN library_versions v ON v.id IN (c.version_id, c.placing_id)
+               WHERE c.bot_id = ? AND v.name = ?`,
+            )
+            .all(fromBotId, name);
+          for (const other of others) gone(String(other.skill_id), fromBotId);
           db.prepare(
             "INSERT INTO library_copies (skill_id, bot_id, version_id) VALUES (?, ?, ?)",
           ).run(skillId, fromBotId, versionId);
@@ -437,5 +525,97 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
     clean: (now, adding) => transaction(db, () => clean(now, adding)),
     used: (hash) =>
       db.prepare("SELECT 1 FROM library_files WHERE hash = ? LIMIT 1").get(hash) !== undefined,
+    copyIds: (botId) =>
+      db
+        .prepare(
+          `SELECT id FROM (SELECT s.id, s.name, s.deleted = 0 AND COALESCE((SELECT w.is_on
+               FROM library_switches w WHERE w.skill_id = s.id AND w.bot_id = ?1
+               ORDER BY w.sequence DESC LIMIT 1), 0) AS is_on,
+             EXISTS (SELECT 1 FROM library_copies c WHERE c.skill_id = s.id AND c.bot_id = ?1
+               AND (c.version_id IS NOT NULL OR c.placing_id IS NOT NULL)) AS held
+             FROM library_skills s) WHERE is_on = 1 OR held = 1 ORDER BY is_on, name`,
+        )
+        .all(botId)
+        .map((row) => String(row.id)),
+    copy(skillId, botId) {
+      const skill = skillRow(skillId);
+      const row = db
+        .prepare("SELECT * FROM library_copies WHERE skill_id = ? AND bot_id = ?")
+        .get(skillId, botId);
+      return {
+        skillId,
+        on: !skill.deleted && isOn(skillId, botId),
+        now: versionOf(skill.versionId)!,
+        has: versionOf(row?.version_id),
+        placing: versionOf(row?.placing_id),
+      };
+    },
+    files: filesOf,
+    isVersion: (hash) =>
+      db.prepare("SELECT 1 FROM library_versions WHERE hash = ? LIMIT 1").get(hash) !== undefined,
+    placing(skillId, botId, versionId) {
+      transaction(db, () => {
+        db.prepare(
+          `INSERT INTO library_copies (skill_id, bot_id, placing_id) VALUES (?, ?, ?)
+           ON CONFLICT (skill_id, bot_id) DO UPDATE SET placing_id = excluded.placing_id`,
+        ).run(skillId, botId, versionId);
+        dropEmpty(skillId, botId);
+      });
+    },
+    placed(skillId, botId, versionId) {
+      db.prepare(
+        `INSERT INTO library_copies (skill_id, bot_id, version_id) VALUES (?, ?, ?)
+         ON CONFLICT (skill_id, bot_id) DO UPDATE SET version_id = excluded.version_id,
+           placing_id = NULL, archived_as = NULL, ran_changed = NULL`,
+      ).run(skillId, botId, versionId);
+    },
+    archiving(skillId, botId, archivedAs) {
+      db.prepare("UPDATE library_copies SET archived_as = ? WHERE skill_id = ? AND bot_id = ?").run(
+        archivedAs,
+        skillId,
+        botId,
+      );
+    },
+    gone: (skillId, botId) => transaction(db, () => gone(skillId, botId)),
+    takenOut(skillId, botId, archivedAs, from, at = 0) {
+      transaction(db, () => {
+        if (isOn(skillId, botId)) addSwitch(skillId, botId, false, whoOf(db, from), at);
+        db.prepare(
+          "UPDATE library_copies SET archived_as = ? WHERE skill_id = ? AND bot_id = ?",
+        ).run(archivedAs, skillId, botId);
+        gone(skillId, botId);
+      });
+    },
+    takenOutAs(botId, archivedAs) {
+      const row = db
+        .prepare("SELECT skill_id FROM library_copies WHERE bot_id = ? AND archived_as = ?")
+        .get(botId, archivedAs);
+      return row === undefined ? undefined : String(row.skill_id);
+    },
+    backAsOwn(skillId, botId) {
+      transaction(db, () => {
+        db.prepare(
+          "UPDATE library_copies SET archived_as = NULL WHERE skill_id = ? AND bot_id = ?",
+        ).run(skillId, botId);
+        dropEmpty(skillId, botId);
+      });
+    },
+    hasLeft: (botId) => readMeta(db, libraryLeftKey(botId)) !== undefined,
+    ran(botId, turnId, at, ran, left) {
+      transaction(db, () => {
+        const set = db.prepare(
+          `UPDATE library_copies SET ran_version_id = ?, ran_changed = ?, ran_turn_id = ?, ran_at = ?
+           WHERE skill_id = ? AND bot_id = ?`,
+        );
+        for (const { skillId, versionId, changed } of ran) {
+          set.run(versionId, changed === null ? null : Number(changed), turnId, at, skillId, botId);
+        }
+        if (left === undefined) return;
+        const key = libraryLeftKey(botId);
+        const words = JSON.stringify(Object.fromEntries(left));
+        if (left.size === 0) db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+        else if (readMeta(db, key) !== words) writeMeta(db, key, words);
+      });
+    },
   };
 }

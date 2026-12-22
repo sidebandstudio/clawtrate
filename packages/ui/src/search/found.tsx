@@ -8,6 +8,7 @@ import { findRanges, HighlightClass, highlights } from "../Find.tsx";
 import { markJump } from "../folds.ts";
 import { cutBlocks } from "../work/code-lines.ts";
 import { foldCase } from "../work/reader-find.ts";
+import { itemOf } from "./rules.ts";
 
 /**
  * The element a search hit's item is drawn as, found by its id and never by its words: the message
@@ -72,19 +73,6 @@ function noteStandIn(
     ? items.find((each) => each.id === run.anchorItemId)
     : items.slice(0, at).findLast((each) => each.role === "user");
   return asked ? drawn(asked) : null;
-}
-
-/** The item of the record that holds `messageId`: by its own id, its row's, or a bubble's. */
-export function itemOf(
-  transcript: Transcript | undefined,
-  messageId: string,
-): TranscriptItem | undefined {
-  return transcript?.items.find(
-    (item) =>
-      item.id === messageId ||
-      item.messageId === messageId ||
-      item.blocks.some((block) => block.kind === "text" && block.messageId === messageId),
-  );
 }
 
 /**

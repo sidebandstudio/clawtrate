@@ -648,6 +648,7 @@ const runError = object<RunError>()({
   resetsAt: NUMBER,
   subscription: ID,
   choice: ID,
+  rules: FLAG,
   detail: text(MAX_ERROR_JSON_CHARS),
 });
 const runEnding = object<RunEnding>()({

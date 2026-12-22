@@ -82,6 +82,7 @@ import {
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
+  RULES_CHOICE,
   signInNeededLine,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
@@ -105,6 +106,7 @@ import {
   MACHINE_GONE,
   MachineGoneError,
   REMOTE_TURNS_OFF,
+  RulesNotHeldThereError,
   SENT_TOO_MUCH,
   type MachineHub,
 } from "../remote.ts";
@@ -327,6 +329,11 @@ export interface BotSkills {
   link(botId: string): readonly LeftSkill[];
   /** The bot's own skills now, as a turn begins and ends: one made or changed between is its. */
   read?(botId: string): ReadonlyMap<string, SeenSkill | null>;
+  /**
+   * Before a run's session opens: puts the skills shared with the bot in its folder, unless another
+   * run of the bot is going (`beside`). Undefined when none is; it never fails a run.
+   */
+  place?(botId: string, turnId: string, beside: boolean): Promise<void> | undefined;
 }
 
 /**
@@ -605,7 +612,7 @@ const failureOf = (error: unknown): Failure =>
       ? { kind: "home_changed" }
       : error instanceof SignInLineError
         ? { kind: "auth_required" }
-        : error instanceof RulesNotHeldError
+        : error instanceof RulesNotHeldError || error instanceof RulesNotHeldThereError
           ? { kind: "other", rulesNotHeld: true, message: error.message }
           : { kind: "other", message: reason(error) };
 
@@ -1153,13 +1160,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : isRulesNotHeld(failure)
             ? (line ?? failureText(failure?.message))
             : null;
-    // The model choice an authentication is asked for, or the one refused, one line.
+    // The model choice an authentication is asked for, or the one refused, one line; for a rule
+    // its agent can't be held to, the bot's rules.
     const choice =
       failure?.kind === "auth_required"
         ? failureText(failure.choice, MODEL_TEXT_MAX_CHARS)
         : failure?.kind === "model_refused"
           ? failureText(turn.model, MODEL_TEXT_MAX_CHARS)
-          : null;
+          : isRulesNotHeld(failure)
+            ? RULES_CHOICE
+            : null;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
@@ -1327,7 +1337,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   /** A turn ended by an error: the engine's own line as it is, any other error's words cleaned. */
   const failed = (turn: Running, error: unknown, agent?: string): void => {
-    if (error instanceof RulesNotHeldError && agent !== undefined)
+    if (
+      (error instanceof RulesNotHeldError || error instanceof RulesNotHeldThereError) &&
+      agent !== undefined
+    )
       keepUnheld(turn, agent, error.unheld);
     finish(
       turn,
@@ -2290,9 +2303,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         event.payload.turnId === turn.id,
     );
     if (began !== true) return;
+    const beside = [...active.values()].some(
+      (each) => record.view((state) => state.task(each.taskId)?.botId) === task.botId,
+    );
     active.set(turn.taskId, turn);
-    const seen = readSkills(task.botId);
-    if (seen !== undefined) turn.skillsBefore = { botId: task.botId, skills: seen };
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
     watchLimits();
@@ -2304,6 +2318,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         mustCommit(turn.taskId, `${turn.prefix}:brief`, "brief.hand", payload),
       );
     }
+    // Before its skills are looked at: what is put there now is nothing the turn learned.
+    const placing = machine === undefined && skills?.place?.(task.botId, turn.id, beside);
+    if (placing) {
+      await placing;
+      if (closing) throw new EngineClosingError();
+      if (turn.ended) return;
+    }
+    const seen = readSkills(task.botId);
+    if (seen !== undefined) turn.skillsBefore = { botId: task.botId, skills: seen };
     return give(turn, {
       task,
       messages,

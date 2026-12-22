@@ -40,6 +40,7 @@ import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
 import { copyFiles, type NamedFile } from "./put.ts";
+import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
 import { carried } from "../turns/speaker.ts";
 import { ownWritten, turnDepth } from "./written.ts";
 
@@ -583,6 +584,14 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const depth =
       (source === undefined ? (parent.startedBy?.depth ?? 0) : turnDepth(state, source)) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
+    // However deep, every task one message leads to counts for that message.
+    const firstMessageId = source && firstMessageOf(state, source);
+    if (
+      firstMessageId !== undefined &&
+      state.tasksStarted(firstMessageId) >= MAX_TASKS_PER_MESSAGE
+    ) {
+      return { refused: MESSAGE_FULL };
+    }
     // Last, so its chat says its runs are used only when that alone stopped this.
     const pastLimit = startPastLimit(state, target, command.at, {
       fromBot: fromBot !== undefined,
@@ -613,7 +622,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (message === undefined) throw new Error("A sent message has its event.");
     if (files.length) message.payload.copiedFromTask = parent.id;
     // It is the words of the turn that started it, whichever bot it goes to.
-    Object.assign(message.payload, carried(state, source?.id));
+    Object.assign(
+      message.payload,
+      carried(state, source?.id),
+      firstMessageId && { firstMessageId },
+    );
     // What did not fit is named in the new task, as a result's files that do not fit are.
     const leftLine: NewEvent[] = left.length
       ? [
@@ -646,6 +659,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
                 tool,
                 to: botId,
                 firstTurnId: message.payload.startsTurn,
+                firstMessageId,
                 ...(handoff && { handoff }),
                 ...(replyBack ? { replyBack } : {}),
               }),
@@ -708,6 +722,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       fromBot: botId,
       fromTask: source.taskId,
       ...carried(state, source.id),
+      firstMessageId: firstMessageOf(state, source),
     });
   },
 
@@ -974,6 +989,12 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       typeof firstTurnId === "string" ? firstTurnId : null,
       replyBack === true ? 1 : event.payload.handoff === "task" ? TASK_ONLY : 0,
     );
+    const { firstMessageId } = event.payload;
+    if (typeof firstMessageId !== "string") return;
+    db.prepare(
+      `INSERT INTO message_starts (first_message_id, tasks) VALUES (?, 1)
+       ON CONFLICT (first_message_id) DO UPDATE SET tasks = tasks + 1`,
+    ).run(firstMessageId);
   },
   "file.linked"(db, event) {
     const { fileId, pathHash } = event.payload;

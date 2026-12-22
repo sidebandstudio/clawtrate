@@ -232,6 +232,13 @@ const SQL_WORDS_OF = `SELECT person_id, allowed, id <> ?2 AND turn_id IS NULL AS
              OR (from_task IS NOT NULL
                AND handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
                AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = messages.id)))`;
+// A message sent into a turn stays `steered` in it once given; an answer given in one never is.
+const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM messages
+           WHERE task_id = ?1 AND (id = ?2
+             OR (by_client = 1 AND status = 'steered' AND handed_at IS NOT NULL
+               AND turn_id IN (SELECT value FROM json_each(?3))))
+           ORDER BY id = ?2, ordinal DESC LIMIT 1`;
+const SQL_TASKS_STARTED = "SELECT tasks FROM message_starts WHERE first_message_id = ?";
 const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
              JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
              JOIN json_each(messages.links_json) AS link
@@ -319,6 +326,13 @@ export function stateView(
       return stmt(db, SQL_WORDS_OF)
         .all(taskId, messageId, JSON.stringify(turnIds))
         .map((row) => ({ ...speakerFrom(row), late: row.late === 1 }));
+    },
+    firstMessage({ taskId, messageId }, turnIds) {
+      const row = stmt(db, SQL_FIRST_MESSAGE).get(taskId, messageId, JSON.stringify(turnIds));
+      return row === undefined ? messageId : String(row.first);
+    },
+    tasksStarted(id) {
+      return Number(stmt(db, SQL_TASKS_STARTED).get(id)?.tasks ?? 0);
     },
     ownerPerson() {
       return readMeta(db, LOCAL_PERSON) ?? null;
@@ -431,8 +445,8 @@ export const PROJECTORS: Record<string, Projector> = {
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
          reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
-         person_id, allowed, runs_used)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         person_id, allowed, runs_used, first_message_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -460,6 +474,7 @@ export const PROJECTORS: Record<string, Projector> = {
       missedRun == null ? null : JSON.stringify(missedRun),
       ...speakerColumns(db, event.payload.speaker),
       typeof runsUsed === "number" ? runsUsed : null,
+      typeof event.payload.firstMessageId === "string" ? event.payload.firstMessageId : null,
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);

@@ -2,7 +2,7 @@
 // files go in the engine's own `library/` folder first, once per content, by the code that keeps
 // handed-over files (`tools/files.ts`); then one commit records the version (`rows.ts`). A crash
 // between the two leaves bytes no row names, which the next cleaning removes, and nothing a person
-// sees. Nothing here writes in a bot's folder: copying a shared skill there comes later.
+// sees. Nothing here writes in a bot's folder: `copies.ts` does, as the bot's next run starts.
 import { join } from "node:path";
 import { BOT_FILE_MAX_BYTES, hasForbiddenControlCharacter, type Payload } from "../wire/frames.ts";
 import type { EngineRecord } from "../record.ts";
@@ -18,6 +18,7 @@ import {
   SKILL_DESCRIPTION_REFUSED,
   SKILL_NAME_REFUSED,
 } from "../bots/skill-edits.ts";
+import { createCopies, type LibraryCopies } from "./copies.ts";
 import {
   LIBRARY_SKILL_FILES_MAX,
   LibraryRefusal,
@@ -131,6 +132,8 @@ export interface Library {
   callers: Record<string, LibraryCall>;
   /** Runs the one rule for old text now, and removes the bytes no version holds. */
   clean(): void;
+  /** The shared skills in the bots' own folders. */
+  copies: LibraryCopies;
   close(): void;
 }
 
@@ -227,10 +230,15 @@ export function createLibrary(options: {
   tidy();
   const timer = setInterval(tidy, LIBRARY_CLEAN_EVERY_MS);
   timer.unref();
+  const copies = createCopies({ record, rows, botsRoot, store, now });
 
   return {
     clean,
-    close: () => clearInterval(timer),
+    copies,
+    close() {
+      clearInterval(timer);
+      copies.close();
+    },
     readers: {
       // The skills, by name, with their files and the bots each is on; `deleted` lists the deleted.
       "library.skills": answer((payload) => {

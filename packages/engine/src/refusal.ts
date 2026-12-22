@@ -18,6 +18,8 @@ export type RefusalReason =
   | "tunnel"
   /** `lan on` or `lan off`: the engine can't listen on the local network, or refused to. */
   | "lan"
+  /** `pair` run as root, and the engine couldn't confirm it was the computer's administrator. */
+  | "not-administrator"
   /** The tunnel took too long to answer; no code was made. */
   | "slow"
   /** The home's settings file can't be read or understood. */

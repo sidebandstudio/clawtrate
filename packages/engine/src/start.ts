@@ -25,7 +25,7 @@ import { PROFILE_FOLDER, watchMemory } from "./memory/index.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import type { WaitForYes } from "./devices/devices.ts";
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
-import { startControlSocket, type ControlSocket } from "./control.ts";
+import { startControlSocket, type ControlOptions, type ControlSocket } from "./control.ts";
 import { prepareHome } from "./home.ts";
 import { createServer as createNetServer, type Server as NetServer } from "node:net";
 
@@ -113,6 +113,8 @@ export interface StartEngineOptions {
    * already connected (`WaitForYes`); "never" without it.
    */
   waitForYes?: WaitForYes;
+  /** What the administrator types to let a device in with no yes (`servedCommand`). */
+  administratorCommand?: string;
   /** This engine's version; `ENGINE_VERSION`, but for tests. */
   version?: string;
   /**
@@ -166,7 +168,7 @@ export interface StartEngineOptions {
    * Listens on `<home>/control.sock` as well, where the person at this computer may make a code,
    * read the status and turn sharing off, as the owner. Only `serve` asks for it.
    */
-  control?: { platform: NodeJS.Platform };
+  control?: Pick<ControlOptions, "platform" | "proof">;
   /**
    * Lets the engine look at Tailscale on this computer and add or remove its own entry there
    * (`tunnel.on`, `tunnel.off`, `tunnel.look`), for an engine started for the person at this
@@ -836,7 +838,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       callers: {
         ...accounts.callers,
-        ...botCallers({ record, botsRoot, profile }),
+        ...botCallers({ record, botsRoot, profile, shared: library.copies }),
         ...library.callers,
         // A host may come without a view, so one that has it, or a virtual screen, takes this over.
         ...VIEW_UNAVAILABLE_CALLERS,
@@ -884,6 +886,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(machines && { machines }),
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
       ...(options.waitForYes && { waitForYes: options.waitForYes }),
+      ...(options.administratorCommand && {
+        administratorCommand: options.administratorCommand,
+      }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
       const fixed = kept ?? (fixedPort === undefined ? undefined : port);
@@ -897,18 +902,18 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // Only once the home's lock is held: a socket file left in the home is then this engine's.
     if (options.control !== undefined) {
       const { port, owner } = server;
-      const { platform } = options.control;
+      const { platform, proof } = options.control;
       control = await startControlSocket(
         folder,
         { port, engineId: record.engineId, owner, start, running: () => running, version },
-        { clock, platform },
+        { clock, platform, ...(proof && { proof }) },
       );
     }
     // Last, once nothing else can fail, and only on the engine an update ends on: what changes the
     // record and starts agents, a restart's turns put back first (`activation.ts`).
-    const made = { record, namer, tools };
+    const made = { record, namer, tools, shared: library.copies };
     const runWork = (): void => {
-      const { record, namer, tools } = made;
+      const { record, namer, tools, shared } = made;
       removeHalfMade(botsRoot);
       if (!checked) checkBots({ record, botsRoot, at: clock.now() });
       retireGatewayGuides(record, botsRoot, clock.now());
@@ -946,6 +951,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         skills: {
           link: (botId) => linkBotSkills(botsRoot, botId),
           read: (botId) => readSkills(botsRoot, botId),
+          place: shared.place,
         },
         ...(machines && { machines, machineName: names.machine }),
       });

@@ -378,6 +378,7 @@ function world(options: WorldOptions = {}) {
       const built = {
         version: opts.env?.CLAWTRATE_ENGINE_VERSION,
         team: opts.env?.CLAWTRATE_ENGINE_TEAM_ID,
+        computerLink: opts.env?.CLAWTRATE_ENGINE_TEAM_ID && 1,
       };
       writeFileSync(file, `// engine ${JSON.stringify(built)}\n`);
       return ok();

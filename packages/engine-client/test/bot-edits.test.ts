@@ -1,7 +1,7 @@
 // A change to one of a bot's lists sends only what the person added or removed, so what another
 // device changed in between stays: against a real engine in this process, two devices on it.
 import type { BridgeCommand, ConnectionState } from "@clawtrate/core";
-import { initialState } from "@clawtrate/core";
+import { initialState, parseBridgeCommand } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { welcomed } from "../src/fold/connection.ts";
@@ -176,6 +176,33 @@ describe("#4486: a change to a bot's list sends what the person changed", () => 
       { botId: ada, allowed: [] },
     ]);
   });
+
+  it.each([null, "low"])(
+    "#4609: a Mac model menu showing %s keeps the effort received before the press",
+    async (shown) => {
+      const { phone, mac, ada, send } = await twoDevices();
+      await send(mac, { type: "setBotModel", model: "gpt-a", effort: shown });
+      const choose = (model: string, effort: string | null) =>
+        mac.apply(
+          parseBridgeCommand({
+            type: "setBotModel",
+            botId: ada,
+            model,
+            effort,
+            shownEffort: shown,
+            stamp: stamp(mac.client),
+          }),
+        );
+      await send(phone, { type: "setBotEffort", effort: "high" });
+      await until(mac.client, () => mac.client.bot(ada)?.effort === "high");
+      await choose("gpt-b", shown);
+      await until(phone.client, () => phone.client.bot(ada)?.model === "gpt-b");
+      expect(phone.client.bot(ada)?.effort).toBe("high");
+      await choose("gpt-c", "medium");
+      await until(phone.client, () => phone.client.bot(ada)?.model === "gpt-c");
+      expect(phone.client.bot(ada)?.effort).toBe("medium");
+    },
+  );
 
   it("#4486: choosing a model keeps the effort another device just set, and sends one that changes", async () => {
     const two = await twoDevices();

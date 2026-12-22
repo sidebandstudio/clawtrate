@@ -1681,6 +1681,19 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         WHERE from_task IS NOT NULL;
     `,
   },
+  {
+    version: 95,
+    // The first message a message's work came from, and how many tasks each first message has
+    // started (`turns/first-message.ts`). Null for a message that is its own, as for every row
+    // from before. A row of the count names a message that may be gone.
+    sql: `
+      ALTER TABLE messages ADD COLUMN first_message_id TEXT;
+      CREATE TABLE message_starts (
+        first_message_id TEXT PRIMARY KEY,
+        tasks INTEGER NOT NULL
+      );
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

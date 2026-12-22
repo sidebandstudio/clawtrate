@@ -115,6 +115,19 @@ export class MachineGoneError extends Error {
     super(MACHINE_GONE);
   }
 }
+/**
+ * A call there its machine refused for a rule of the bot's that its program there can't be held to:
+ * its message is that machine's line, and `unheld` the tool servers it can't be held for. A machine
+ * from before says the reason alone.
+ */
+export class RulesNotHeldThereError extends Error {
+  readonly unheld: readonly string[];
+
+  constructor(line: string, unheld: readonly string[] = []) {
+    super(line);
+    this.unheld = unheld;
+  }
+}
 /** A machine bots work on whose name isn't known any more. */
 export const ITS_MACHINE = "The machine this bot works on";
 /** Why a turn there ended whose machine's socket closed before its end was known (#2532). */
@@ -966,7 +979,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               if (waiting === undefined) return;
               link.calls.delete(body.id as string);
               if (body.ok === true) return waiting.resolve(body.value);
-              waiting.reject(new Error(isText(body.reason) ? body.reason : "The machine refused."));
+              const reason = isText(body.reason) ? body.reason : "The machine refused.";
+              waiting.reject(
+                body.rulesNotHeld === true
+                  ? new RulesNotHeldThereError(
+                      reason,
+                      Array.isArray(body.unheld) ? body.unheld.filter(isText) : [],
+                    )
+                  : new Error(reason),
+              );
               return;
             }
             case "event": {

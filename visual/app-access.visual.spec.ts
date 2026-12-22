@@ -130,6 +130,56 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   }
 }
 
+test.describe("App access at phone width, with a long bot name", () => {
+  test.use({ ...contextFor(SIZES.find((each) => each.phone)!), reducedMotion: "reduce" });
+
+  test("#3689: the three permissions keep their places and are all in view, also in an account that offers only the calendar", async ({
+    page,
+  }) => {
+    const access = await appAccess(page, "calendar", "dark", false);
+    const bot = access.getByRole("combobox", { name: "Bot" });
+    const account = access.getByRole("combobox", { name: "Account" });
+    const switches = ["Read Gmail", "Save drafts", "Read calendar"].map((name) =>
+      access.getByRole("switch", { name, exact: true }),
+    );
+    await bot.selectOption({ label: "The allotment society's newsletter helper" });
+    /** What around the panel a person could scroll sideways, if anything. */
+    const sideways = () =>
+      access.evaluate((panel) => {
+        for (let at: Element | null = panel; at; at = at.parentElement) {
+          const scrolls = ["auto", "scroll"].includes(getComputedStyle(at).overflowX);
+          if (scrolls && at.scrollWidth > at.clientWidth) return at.className || at.tagName;
+        }
+        return null;
+      });
+    /** Where each switch is; each in view across, one under the other, and nothing to scroll to. */
+    const places = async () => {
+      const at = await Promise.all(switches.map((each) => each.boundingBox()));
+      for (const box of at) {
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+      }
+      expect(at.map((box) => box!.y)).toEqual(at.map((box) => box!.y).sort((a, b) => a - b));
+      expect(await sideways()).toBeNull();
+      return at.map((box) => Math.round(box!.x));
+    };
+    const before = await places();
+    for (const each of switches) await expect(each).toBeEnabled();
+
+    await account.selectOption({ label: "club@example.com" });
+    await expect(switches[0]!).toBeDisabled();
+    await expect(switches[1]!).toBeDisabled();
+    await expect(switches[2]!).toBeEnabled();
+    await expect(access.getByText("Connected without this permission.")).toHaveCount(2);
+    expect(await places()).toEqual(before);
+
+    // By the keyboard, the one that can be turned on.
+    await switches[2]!.focus();
+    await page.keyboard.press("Space");
+    await expect(switches[2]!).toHaveAttribute("aria-checked", "true");
+  });
+});
+
 test("#3635: a refused change says why and leaves the switch as it was", async ({ page }) => {
   const access = await appAccess(page, "failing", "dark");
   const gmail = access.getByRole("switch", { name: "Read Gmail", exact: true });

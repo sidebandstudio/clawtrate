@@ -242,9 +242,9 @@ export const BOT_COMMANDS = {
   },
   async setBotModel(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, effort } = command;
-    // The effort goes only when it changes: another device may have just set one.
-    const changed = client.bot(botId)?.effort === effort ? {} : { effort };
+    // A new effort can arrive after the menu was drawn. Older menus didn't send what they showed.
+    const { botId, effort, shownEffort = client.bot(botId)?.effort } = command;
+    const changed = shownEffort === effort ? {} : { effort };
     await client.command("bot.update", { botId, model: modelOf(command.model), ...changed });
   },
   async setBotEffort(command, { client }) {
