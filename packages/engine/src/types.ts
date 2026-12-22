@@ -294,6 +294,8 @@ export interface Handoff {
    * and its wait ended before the reply came.
    */
   replyLate: boolean;
+  /** A `start_task` that kept the work and its result in the task it started (`handoff: "task"`). */
+  taskOnly: boolean;
 }
 
 /** A link the person unlinked, by its message and the task it linked, with that task's name. */
