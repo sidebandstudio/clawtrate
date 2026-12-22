@@ -76,6 +76,7 @@ export function welcomed(
     proposalReceipts: frame.proposalReceipts === true,
     googleMail: frame.google?.groups.includes("mail") === true,
     pageRevisions: frame.pageRevisions === true,
+    botEdits: frame.botEdits === true,
     canAnswer: operate,
     canApprove: operate,
     canManage: frame.scopes.includes("manage"),

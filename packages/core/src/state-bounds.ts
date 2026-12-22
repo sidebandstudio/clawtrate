@@ -1412,6 +1412,7 @@ const connection = object<ConnectionState>()({
   proposalReceipts: FLAG,
   googleMail: FLAG,
   pageRevisions: FLAG,
+  botEdits: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,

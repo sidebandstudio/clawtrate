@@ -33,6 +33,7 @@ import {
   KNOWN_AGENTS,
   type BotAgent,
   type BotCommands,
+  type BotEdit,
   type ShellBot,
 } from "@clawtrate/engine/wire";
 import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
@@ -82,6 +83,12 @@ export function agentOf(provider: string): BotAgent {
 /** No model named: the agent's own default. */
 const modelOf = (model: string): string | null =>
   model === "" || model === DEFAULT_MODEL ? null : model;
+
+/** What turns the list `was` into `now`, for the engine to do to the list as it has it. */
+const listEdit = (was: readonly string[], now: readonly string[]) => ({
+  add: now.filter((each) => !was.includes(each)),
+  remove: was.filter((each) => !now.includes(each)),
+});
 
 /** An account that is no longer listed, or is another agent's. */
 export const ACCOUNT_GONE = "That account isn't listed any more.";
@@ -236,7 +243,9 @@ export const BOT_COMMANDS = {
   async setBotModel(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, effort } = command;
-    await client.command("bot.update", { botId, model: modelOf(command.model), effort });
+    // The effort goes only when it changes: another device may have just set one.
+    const changed = client.bot(botId)?.effort === effort ? {} : { effort };
+    await client.command("bot.update", { botId, model: modelOf(command.model), ...changed });
   },
   async setBotEffort(command, { client }) {
     heldTo(client, command.stamp);
@@ -252,11 +261,27 @@ export const BOT_COMMANDS = {
   },
   async setBotRules(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("bot.update", { botId: command.botId, rules: command.rules });
+    const { botId, rules } = command;
+    if (client.state.connection.botEdits !== true)
+      return void (await client.command("bot.update", { botId, rules }));
+    const was = client.bot(botId)?.rules;
+    const { writeOnly } = rules ?? {};
+    const filesChanged = JSON.stringify(writeOnly) !== JSON.stringify(was?.writeOnly);
+    const edit: BotEdit = {
+      rules: {
+        ...listEdit(was?.deny ?? [], rules?.deny ?? []),
+        ...(filesChanged && { writeOnly: writeOnly ?? null }),
+      },
+    };
+    await client.command("bot.update", { botId, edit });
   },
   async removeAllowedAction(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, action } = command;
+    if (client.state.connection.botEdits === true) {
+      const edit: BotEdit = { allowed: { remove: [action] } };
+      return void (await client.command("bot.update", { botId, edit }));
+    }
     const bot = client.bot(botId);
     if (bot === undefined) throw new Error("This bot no longer exists.");
     const allowed = (bot.allowed ?? []).filter(
@@ -283,7 +308,14 @@ export const BOT_COMMANDS = {
   },
   async setBotClosedTo(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("bot.update", { botId: command.botId, closedTo: command.closedTo });
+    const { botId, closedTo } = command;
+    const was = client.bot(botId)?.closedTo ?? [];
+    // "Every bot", "No bot" and a list made from "No bot" are the whole choice, never an edit of one.
+    const whole = closedTo === null || closedTo === "all" || was === "all";
+    if (whole || client.state.connection.botEdits !== true)
+      return void (await client.command("bot.update", { botId, closedTo }));
+    const edit: BotEdit = { closedTo: listEdit(was, closedTo) };
+    await client.command("bot.update", { botId, edit });
   },
   async changeBotAccount(command, { client }) {
     heldTo(client, command.stamp);

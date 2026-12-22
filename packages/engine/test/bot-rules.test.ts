@@ -14,9 +14,9 @@ import {
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { startEngine } from "../src/index.ts";
+import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { LEARN_TEXT, SKILL_TEXT } from "../src/situation.ts";
-import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
   for (;;) {
@@ -417,5 +417,110 @@ describe("#3548: a bot's rules on the engine", () => {
     const moved = await shownBot(peer, botId, (each) => each.agent === "claude");
     expect(moved.ruleStatus).toEqual({ deny: { mcp__docs: "bypassable" } });
     expect(moved.tools).toBeUndefined();
+  });
+});
+
+describe("#4486: a change to a bot's lists, put on them as they are when it arrives", () => {
+  async function adaWith(settings: Frame) {
+    const { peer, botId } = await engineWith("claude", new ScriptedAgent({ turns: [] }));
+    const update = (payload: Frame) => command(peer, "bot.update", { botId, ...payload });
+    expect(await update(settings)).toMatchObject({ ok: true });
+    return { update, bot: () => shownBot(peer, botId, () => true) };
+  }
+
+  it("#4486: the welcome says the engine takes them", async () => {
+    const engine = await startEngine({
+      home: join(tempDir("engine-bot-edits-"), "home"),
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+    });
+    onTestFinished(() => engine.close());
+    const peer = await connect(engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await peer.next()).toMatchObject({ t: "welcome", botEdits: true });
+  });
+
+  it("#4486: two rules added from the same list are both kept, and one already there or gone changes nothing", async () => {
+    const { update, bot } = await adaWith({ rules: { deny: ["mcp__mail"] } });
+    for (const rules of [
+      { add: ["web"] },
+      { add: ["shell"] },
+      { add: ["web"], remove: ["mcp__notes"] },
+    ])
+      expect(await update({ edit: { rules } })).toMatchObject({ ok: true });
+    expect((await bot()).rules).toEqual({ deny: ["mcp__mail", "web", "shell"] });
+  });
+
+  it("#4486: removing a rule leaves the files, removing the files leaves the rules, and the last gone leaves none", async () => {
+    const { update, bot } = await adaWith({
+      rules: { deny: ["web", "shell"], writeOnly: ["habits.md"] },
+    });
+    await update({ edit: { rules: { remove: ["web"] } } });
+    expect((await bot()).rules).toEqual({ deny: ["shell"], writeOnly: ["habits.md"] });
+    await update({ edit: { rules: { writeOnly: null } } });
+    expect((await bot()).rules).toEqual({ deny: ["shell"] });
+    await update({ edit: { rules: { remove: ["shell"] } } });
+    expect(await bot()).not.toHaveProperty("rules");
+  });
+
+  it("#4486: bots left out are added and removed one by one, and a bot closed to all stays so", async () => {
+    const { update, bot } = await adaWith({ closedTo: ["otto", "pip"] });
+    await update({ edit: { closedTo: { add: ["wren"] } } });
+    await update({ edit: { closedTo: { remove: ["otto"] } } });
+    expect((await bot()).closedTo).toEqual(["pip", "wren"]);
+    await update({ closedTo: "all" });
+    for (const closedTo of [{ add: ["otto"] }, { remove: ["pip"] }])
+      expect(await update({ edit: { closedTo } })).toMatchObject({ ok: true });
+    expect((await bot()).closedTo).toBe("all");
+  });
+
+  it("#4486: a list's limit holds once the change is made, in the words a whole list is refused with", async () => {
+    const names = (prefix: string) => Array.from({ length: 64 }, (_, at) => `${prefix}${at}`);
+    const [deny, closedTo] = [names("mcp__s"), names("bot-")];
+    const { update, bot } = await adaWith({ rules: { deny }, closedTo });
+    const refused = async (whole: Frame, edit: Frame) => {
+      const { ok, reason } = await update(whole);
+      expect({ ok, reason }).toEqual({ ok: false, reason: expect.any(String) });
+      expect(await update({ edit })).toMatchObject({ ok: false, reason });
+    };
+    await refused({ rules: { deny: [...deny, "web"] } }, { rules: { add: ["web"] } });
+    await refused({ closedTo: [...closedTo, "otto"] }, { closedTo: { add: ["otto"] } });
+    expect(await bot()).toMatchObject({ rules: { deny }, closedTo });
+    // One that is there already is no 65th, and one taken off makes room.
+    expect(
+      await update({
+        edit: { rules: { add: ["mcp__s1"] }, closedTo: { add: ["otto"], remove: ["bot-0"] } },
+      }),
+    ).toMatchObject({ ok: true });
+    expect(await bot()).toMatchObject({
+      rules: { deny },
+      closedTo: [...closedTo.slice(1), "otto"],
+    });
+  });
+
+  it("#4486: a whole list still replaces the list and null clears it, and a change of another shape is refused", async () => {
+    const { update, bot } = await adaWith({ rules: { deny: ["web"] }, closedTo: ["otto"] });
+    for (const edit of [
+      null,
+      [],
+      { label: "x" },
+      { rules: null },
+      { rules: { deny: ["shell"] } },
+      { rules: { add: "shell" } },
+      { closedTo: { writeOnly: [] } },
+      { allowed: { add: [] } },
+    ])
+      expect(await update({ edit }), JSON.stringify(edit)).toMatchObject({ ok: false });
+    expect(await update({ rules: null, edit: { rules: { add: ["shell"] } } })).toMatchObject({
+      ok: false,
+    });
+    expect(await bot()).toMatchObject({ rules: { deny: ["web"] }, closedTo: ["otto"] });
+    await update({ rules: { deny: ["shell"] }, closedTo: ["pip"] });
+    expect(await bot()).toMatchObject({ rules: { deny: ["shell"] }, closedTo: ["pip"] });
+    await update({ rules: null, closedTo: null });
+    const open = await bot();
+    expect(open).not.toHaveProperty("rules");
+    expect(open).not.toHaveProperty("closedTo");
   });
 });

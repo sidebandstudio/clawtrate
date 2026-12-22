@@ -191,6 +191,11 @@ export type ConnectionState = {
    */
   pageRevisions?: boolean;
   /**
+   * The engine takes what was added to or taken off a bot's list alone (its welcome's `botEdits`).
+   * False on an engine from before, which is sent the whole list.
+   */
+  botEdits?: boolean;
+  /**
    * True while the connection holds `operate`, so questions can be answered. On a gateway it is
    * `operator.questions`.
    */
