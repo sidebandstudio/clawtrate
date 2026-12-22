@@ -219,6 +219,54 @@ test("#3865 a page's localStorage starts with what the host gave back, and each 
   await expect(wrong.locator("output")).toHaveText("0");
 });
 
+test("#3925 what a page writes goes back once its handler has finished: both of its writes together, and those made before an error", async ({
+  page,
+}) => {
+  const app = await mount(page, {
+    html: `<button id="both">Save both</button><button id="break">Save and break</button><output></output><script>
+      const out = document.querySelector("output");
+      document.getElementById("both").addEventListener("click", () => {
+        localStorage.setItem("deposit", "on");
+        localStorage.setItem("total", "140");
+        out.textContent = "saved";
+      });
+      document.getElementById("break").addEventListener("click", () => {
+        localStorage.setItem("deposit", "off");
+        out.textContent = "broke";
+        throw new Error("one handler");
+      });
+    </script>`,
+  });
+  // Every set the page sends from here on, in order.
+  await page.evaluate(() =>
+    window.addEventListener("message", ({ data }) => {
+      if (data?.kept)
+        document.body.dataset.sets = (document.body.dataset.sets ?? "") + JSON.stringify(data.kept);
+    }),
+  );
+  const both = JSON.stringify([
+    ["deposit", "on"],
+    ["total", "140"],
+  ]);
+  await app.getByRole("button", { name: "Save both" }).click();
+  await expect(app.locator("output")).toHaveText("saved");
+  await expect(page.locator("body")).toHaveAttribute("data-sets", both);
+  await app.getByRole("button", { name: "Save and break" }).click();
+  await expect(app.locator("output")).toHaveText("broke");
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-sets",
+    both + both.replace('"on"', '"off"'),
+  );
+  await expect(page.locator("body")).not.toHaveAttribute("data-error");
+
+  // An error that stops the page as it starts: what it wrote goes back before that.
+  await mount(page, {
+    html: `<script>localStorage.setItem("deposit", "off");throw new Error("Cannot start")</script>`,
+  });
+  await expect(page.locator("body")).toHaveAttribute("data-error", /Cannot start/);
+  await expect(page.locator("body")).toHaveAttribute("data-kept", '[["deposit","off"]]');
+});
+
 test("#3918 a page's sessionStorage takes a large write at start, as it always has", async ({
   page,
 }) => {

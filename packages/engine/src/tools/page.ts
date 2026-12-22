@@ -92,7 +92,7 @@ const limits =
 // How a bot revises a page it published when the person sends edits to it (#3866). The person's
 // message holds only their edits; it replies to the page, and the engine names the page's id.
 const revising =
-  " A person's edits to a page you published here come as a reply to that page, which names its id. Revise the page: change only what the edits ask and keep the rest as it was. Publish it with render_page, giving revises that page's id, and it is drawn in place of that page. Keep the localStorage keys of the controls that stay: a revision drawn while the page is still open starts with what the person set there, as an expanded page does. A page met again after another conversation, a routine run or a reload starts over, so never count on what was set before.";
+  " A person's edits to a page you published here come as a reply to that page, which names its id. Revise the page: change only what the edits ask and keep the rest as it was. Publish it with render_page, giving revises that page's id, and it is drawn in place of that page. Keep the localStorage keys of the controls that stay: a revision drawn while the page is still open starts with what the person set there, as an expanded page does. A page met again after another conversation, a routine run or a reload may start over, so never count on what was set before.";
 
 export const previewPage = defineTool({
   name: "preview_page",
