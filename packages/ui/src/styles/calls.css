@@ -483,7 +483,8 @@ button.call-row-pill:hover {
   color: var(--accent);
 }
 
-.call-word[data-tone="working"] {
+.call-word[data-tone="working"],
+.call-word[data-tone="starting"] {
   color: var(--text-muted);
 }
 
@@ -584,6 +585,35 @@ button.call-row-pill:hover {
   color: var(--warn);
 }
 
+/* Who hears, with Stop reading beside it while a reply is read, or under it where both don't fit. */
+.call-under {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.call-under > .call-hears {
+  min-width: 0;
+}
+
+.call-stop-reading {
+  padding: 3px 12px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--button-fill);
+  box-shadow: inset 0 0 0 1px var(--border);
+  font-size: var(--text-sm);
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.call-stop-reading:hover {
+  background: var(--button-fill-hover);
+}
+
 /* Calling: a card in the middle of the chat until the call is on. */
 .call-calling {
   position: absolute;
@@ -635,6 +665,11 @@ button.call-row-pill:hover {
 
 .call-calling-state {
   font-size: var(--text-md);
+  color: var(--text-muted);
+}
+
+.call-calling-line {
+  font-size: var(--text-sm);
   color: var(--text-muted);
 }
 

@@ -23,6 +23,8 @@ import { CallLines, CallRowContext, type CallRowScope } from "./CallRow.tsx";
 import { CALL_OFF, createCallSession, METER_BARS, type CallView } from "./call-session.ts";
 import {
   botAnswering,
+  cutReplies,
+  unfinishedReplies,
   requestOpen,
   CALL_SCREEN_WORDS,
   CALL_WORDS,
@@ -41,6 +43,7 @@ export type CallScope = {
   start(): void;
   mute(): void;
   unmute(): void;
+  stopReading(): void;
   hangUp(): void;
   clearLine(): void;
   setDictating(active: boolean): void;
@@ -80,7 +83,7 @@ export function CallProvider({
   children: ReactNode;
 }) {
   const bridge = useBridge();
-  const { speech, voice } = bridge;
+  const { callSpeech: speech, voice } = bridge;
   const invokeRef = useRef(bridge.invoke.bind(bridge));
   useLayoutEffect(() => {
     invokeRef.current = bridge.invoke.bind(bridge);
@@ -125,14 +128,22 @@ export function CallProvider({
   const callId = view.phase === "off" ? null : view.callId;
   const working =
     !!currentRun(transcript) || !!transcript?.runs.some((run) => run.state === "queued");
+  const asking = !!transcript && requestOpen(transcript);
   const held = callId === null ? undefined : transcript?.calls?.find((call) => call.id === callId);
   const online = connection.status === "connected";
   useEffect(() => {
     if (!session || !on) return;
     if (!online) return session.made.disconnected();
     if (transcript && callId !== null)
-      session.made.sync({ call: held, replies: transcript.items, working });
-  }, [session, on, callId, held, transcript, working, online]);
+      session.made.sync({
+        call: held,
+        replies: transcript.items,
+        cut: cutReplies(transcript),
+        unfinished: unfinishedReplies(transcript),
+        working,
+        asking,
+      });
+  }, [session, on, callId, held, transcript, working, asking, online]);
   const [dictating, setDictating] = useState(false);
   const [sheet, setSheet] = useState(false);
   useEffect(() => {
@@ -159,6 +170,7 @@ export function CallProvider({
             },
             mute: () => session?.made.mute(),
             unmute: () => session?.made.unmute(),
+            stopReading: () => session?.made.stopSpeaking(),
             hangUp: () => session?.made.hangUp(),
             clearLine: () => session?.made.clearLine(),
             setDictating,
@@ -240,12 +252,17 @@ function Meter({ levels, rest }: { levels: readonly number[]; rest: boolean }) {
   );
 }
 
+/** It is the person's turn, and the microphone isn't on yet. */
+const turningOn = (view: On): boolean =>
+  !view.ready && !view.muted && !view.asking && view.phase === "listening";
+
 /** The state word of a call that is on. */
 function stateWord(view: On, bot: string): string {
   if (view.muted) return CALL_SCREEN_WORDS.muted;
   if (view.phase === "speaking") return CALL_SCREEN_WORDS.speaking;
+  if (view.asking) return CALL_SCREEN_WORDS.waiting;
   if (view.phase === "working") return CALL_SCREEN_WORDS.working(bot);
-  return CALL_SCREEN_WORDS.listening;
+  return turningOn(view) ? CALL_SCREEN_WORDS.moment : CALL_SCREEN_WORDS.listening;
 }
 
 /**
@@ -271,7 +288,7 @@ export function CallLayer({
   };
   return createPortal(
     view.phase === "calling" ? (
-      <CallingCard bot={bot} onHangUp={call.hangUp} />
+      <CallingCard bot={bot} ready={view.ready} onHangUp={call.hangUp} />
     ) : (
       <>
         <CallStrip
@@ -298,7 +315,7 @@ export function CallLayer({
   );
 }
 
-function CallingCard({ bot, onHangUp }: { bot: Bot; onHangUp: () => void }) {
+function CallingCard({ bot, ready, onHangUp }: { bot: Bot; ready: boolean; onHangUp: () => void }) {
   const hangUp = useRef<HTMLButtonElement>(null);
   useEffect(() => hangUp.current?.focus(), []);
   return (
@@ -312,9 +329,13 @@ function CallingCard({ bot, onHangUp }: { bot: Bot; onHangUp: () => void }) {
         <Avatar bot={bot} />
       </span>
       <b className="call-calling-name">{bot.name}</b>
+      {/* Announced only once the microphone is on. */}
       <span className="call-calling-state" role="status">
-        {CALL_SCREEN_WORDS.calling}
+        <span aria-hidden={!ready || undefined}>
+          {ready ? CALL_SCREEN_WORDS.calling : CALL_SCREEN_WORDS.moment}
+        </span>
       </span>
+      {!ready && <span className="call-calling-line">{CALL_SCREEN_WORDS.turningOn}</span>}
       <button
         ref={hangUp}
         type="button"
@@ -376,18 +397,25 @@ function CallStrip({
 }) {
   const word = stateWord(view, bot.name);
   const micName = useMemo(() => microphoneName(bot.name), [bot.name]);
-  const micLine = !view.muted
-    ? CALL_SCREEN_WORDS.hears
-    : answering
-      ? CALL_SCREEN_WORDS.mutedAnswering
-      : CALL_SCREEN_WORDS.mutedLine;
+  const starting = turningOn(view);
+  const hears = view.ready && !view.muted && !view.asking && view.phase === "listening";
+  const micLine = (name: string) =>
+    view.muted
+      ? answering
+        ? CALL_SCREEN_WORDS.mutedAnswering(name)
+        : CALL_SCREEN_WORDS.mutedLine(name)
+      : view.asking
+        ? CALL_SCREEN_WORDS.onCard
+        : starting
+          ? CALL_SCREEN_WORDS.turningOn
+          : hears
+            ? CALL_SCREEN_WORDS.hears(name)
+            : CALL_SCREEN_WORDS.answering(name);
   const [measureName, nameClipped] = useClippedText(bot.name);
   const visibleLine = micLine(micName);
   const [measureLine, lineClipped] = useClippedText(visibleLine);
-  const fullLine = micName === bot.name ? undefined : micLine(bot.name);
-  const rest = view.muted
-    ? view.phase !== "speaking"
-    : view.phase === "working" || view.phase === "calling";
+  const fullLine = visibleLine === micLine(bot.name) ? undefined : micLine(bot.name);
+  const rest = view.phase !== "speaking" && !hears;
   // The Clawling leans with the bot's voice while it speaks, and holds still otherwise.
   const still = stillMotion();
   const voice = view.phase === "speaking" && !still ? (view.levels.at(-1) ?? 0) : 0;
@@ -429,7 +457,16 @@ function CallStrip({
               <Elapsed since={view.since} />
             </span>
             <span aria-hidden="true"> · </span>
-            <span className="call-word" data-tone={view.muted ? "muted" : view.phase}>
+            <span
+              className="call-word"
+              data-tone={
+                view.muted || (view.asking && view.phase !== "speaking")
+                  ? "muted"
+                  : starting
+                    ? "starting"
+                    : view.phase
+              }
+            >
               {word}
             </span>
           </span>
@@ -468,25 +505,55 @@ function CallStrip({
           </button>
         </span>
       </div>
-      <p
-        className="call-hears"
-        role="status"
-        data-testid="call-hears"
-        data-muted={view.muted || undefined}
-        data-unbroken={!/\s/u.test(micName) || undefined}
-        title={fullLine ?? (lineClipped ? visibleLine : undefined)}
-      >
-        {!view.muted && <span className="call-hears-dot" aria-hidden="true" />}
-        <span
-          ref={measureLine}
-          className="call-hears-text"
-          aria-hidden={fullLine ? true : undefined}
+      <div className="call-under">
+        <p
+          className="call-hears"
+          role="status"
+          data-testid="call-hears"
+          data-muted={view.muted || undefined}
+          data-unbroken={(visibleLine.includes(micName) && !/\s/u.test(micName)) || undefined}
+          title={fullLine ?? (lineClipped ? visibleLine : undefined)}
         >
-          {visibleLine}
-        </span>
-        {fullLine && <span className="visually-hidden">{fullLine}</span>}
-      </p>
+          {hears && <span className="call-hears-dot" aria-hidden="true" />}
+          <span
+            ref={measureLine}
+            className="call-hears-text"
+            // Not announced while the microphone is on its way: the next line says it is on.
+            aria-hidden={fullLine || starting ? true : undefined}
+          >
+            {visibleLine}
+          </span>
+          {fullLine && <span className="visually-hidden">{fullLine}</span>}
+        </p>
+        {view.phase === "speaking" && <StopReading onStop={call.stopReading} />}
+      </div>
     </div>
+  );
+}
+
+/** Stops the reply being read aloud. It goes with the reading, and focus on it moves to the strip. */
+function StopReading({ onStop }: { onStop: () => void }) {
+  const button = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const own = button.current;
+    return () => {
+      if (own && document.activeElement === own)
+        own
+          .closest(".call-top")
+          ?.querySelector<HTMLButtonElement>(".call-controls [aria-pressed]")
+          ?.focus();
+    };
+  }, []);
+  return (
+    <button
+      ref={button}
+      type="button"
+      className="call-stop-reading"
+      data-testid="call-stop-reading"
+      onClick={onStop}
+    >
+      {CALL_SCREEN_WORDS.stopReading}
+    </button>
   );
 }
 
@@ -579,7 +646,10 @@ export function CallNote() {
   const line = view.line;
   if (line.kind === "refused")
     return (
-      <DictationNote line={line} openSettings={bridge.speech?.openSettings?.bind(bridge.speech)} />
+      <DictationNote
+        line={line}
+        openSettings={bridge.callSpeech?.openSettings?.bind(bridge.callSpeech)}
+      />
     );
   return (
     <p className="dictation-line" role="status" data-testid="call-line">

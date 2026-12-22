@@ -232,6 +232,49 @@ describe("#3340: a task's calls in the client's record", () => {
     expect(shown(record).calls?.[0]).toMatchObject({ subject: "Saying hello", feedback: null });
   });
 
+  it("#3665: say whose they are as the engine does, and nothing of it from an engine that doesn't", () => {
+    const started = (callId: string, more: Record<string, unknown>) =>
+      event("call.started", { callId, botId: "ada", speech: "local", ...more });
+    const record = applyEvents(
+      fromSnapshot(snapshot({ calls: [call("c1", 40, { yours: false }), call("c2", 41)] })),
+      [started("c3", { yours: false }), started("c4", { yours: true }), started("c5", {})],
+    );
+    expect(shown(record).calls?.map((each) => [each.id, each.yours])).toEqual([
+      ["c1", false],
+      ["c2", undefined],
+      ["c3", false],
+      ["c4", true],
+      ["c5", undefined],
+    ]);
+  });
+
+  // It passes without the change: it guards what `cutReplies` in the interface goes by.
+  it("#3665: a reply its turn was stopped in the middle of is drawn only then, on a stopped run that names it as cut", () => {
+    let record = applyEvents(fromSnapshot(snapshot({ calls: [call("c1", 40)] })), [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Tell me all of it",
+        ordinal: 1,
+        startsTurn: "turn-1",
+        call: { id: "c1" },
+      }),
+      event("turn.began", { turnId: "turn-1", canSteer: true }),
+      event("bot.message", {
+        messageId: "m2",
+        turnId: "turn-1",
+        text: "It began wi",
+        status: "streaming",
+        ordinal: 2,
+        call: { id: "c1" },
+      }),
+    ]);
+    expect(item(record, "m2")).toBeUndefined();
+    record = applyEvents(record, [event("turn.ended", { turnId: "turn-1", status: "stopped" })]);
+    expect(item(record, "m2")).toMatchObject({ callId: "c1", runId: "turn-1" });
+    expect(shown(record).runs.find((run) => run.id === "turn-1")?.state).toBe("stopped");
+  });
+
   it("#3340: makes the call incomplete when what was heard is told after it ended, and drops in at the right reply", () => {
     let record = fromSnapshot(
       snapshot({

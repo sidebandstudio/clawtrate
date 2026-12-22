@@ -527,6 +527,49 @@ describe("whose a call is", () => {
     expect(await each(phone.peer, owners)).toEqual(REFUSED);
   });
 
+  it("#3665: each device is told whether a call is its person's, as it starts, in the task and in older history", async () => {
+    const { record, taskId, me, phone, tablet } = await people();
+    await mark(me, tablet.id, true);
+    const peers = [phone.peer, tablet.peer, me];
+    /** The next frame of a kind each of them is sent. */
+    const each = (t: string) =>
+      Promise.all(
+        peers.map(async (peer) => {
+          for (;;) {
+            const frame = await peer.next();
+            if (frame.t === t) return frame as Frame & Record<string, unknown>;
+          }
+        }),
+      );
+    for (const peer of peers) peer.send({ t: "follow", stream: "task", taskId });
+    await each("task.snapshot");
+    // The owner's own app starts one, which the tablet marked as theirs shares.
+    const callId = String(run(record, "call.start", { taskId, speech: "local" }).receipt.made[0]);
+    const events = (await each("task.events")).map(
+      (frame) => (frame.events as { payload: Record<string, unknown> }[])[0]!.payload,
+    );
+    expect(events.map(({ callId: id, yours }) => [id, yours])).toEqual([
+      [callId, false],
+      [callId, true],
+      [callId, true],
+    ]);
+    run(record, "call.end", { callId });
+    const { events: later } = run(record, "message.send", { taskId, text: "Typed" }, 9000);
+    const yours = (calls: unknown) =>
+      (calls as { id: string; yours?: boolean }[]).map((call) => [call.id, call.yours]);
+    for (const peer of peers) peer.send({ t: "follow", stream: "task", taskId });
+    expect((await each("task.snapshot")).map((frame) => yours(frame.calls))).toEqual([
+      [[callId, false]],
+      [[callId, true]],
+      [[callId, true]],
+    ]);
+    const payload = { taskId, before: later[0]?.payload.messageId };
+    for (const peer of peers) peer.send({ t: "read", id: "older", kind: "task.history", payload });
+    expect(
+      (await each("answer")).map((frame) => yours((frame.value as { calls: unknown }).calls)),
+    ).toEqual([[[callId, false]], [[callId, true]], [[callId, true]]]);
+  });
+
   it("#3665: a call that isn't there is refused as one, whoever asks", async () => {
     const { phone, each } = await people();
     expect(await each(phone.peer, "no-call")).toEqual(Array<string>(4).fill(NO_CALL));

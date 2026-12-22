@@ -989,6 +989,8 @@ export type TaskCall = {
   pace: number;
   /** Good call or Bad call, once given. */
   feedback: "good" | "bad" | null;
+  /** False for someone else's call, which this device can't rate; absent when the engine doesn't say. */
+  yours?: boolean;
 };
 
 /**

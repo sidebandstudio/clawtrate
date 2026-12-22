@@ -139,6 +139,8 @@ function EndedRow({
     else opened.delete(call.id);
     setOpen(next);
   };
+  // Only the person on a call rates it. An engine that doesn't say whose it is leaves both.
+  const rated = call.yours !== false;
   // A press is one write: the feedback the record doesn't hold yet, or null to take it back.
   const rate = (feedback: "good" | "bad") =>
     void bridge
@@ -184,29 +186,33 @@ function EndedRow({
           )}
           <ChevronIcon className="call-row-chevron" />
         </button>
-        <span className="call-row-rule" aria-hidden="true" />
-        <button
-          type="button"
-          className="icon-button call-row-rate"
-          aria-label={CALL_WORDS.good}
-          title={CALL_WORDS.good}
-          aria-pressed={call.feedback === "good"}
-          disabled={!canOperate}
-          onClick={() => rate("good")}
-        >
-          <ThumbUpIcon />
-        </button>
-        <button
-          type="button"
-          className="icon-button call-row-rate"
-          aria-label={CALL_WORDS.bad}
-          title={CALL_WORDS.bad}
-          aria-pressed={call.feedback === "bad"}
-          disabled={!canOperate}
-          onClick={() => rate("bad")}
-        >
-          <ThumbDownIcon />
-        </button>
+        {rated && (
+          <>
+            <span className="call-row-rule" aria-hidden="true" />
+            <button
+              type="button"
+              className="icon-button call-row-rate"
+              aria-label={CALL_WORDS.good}
+              title={CALL_WORDS.good}
+              aria-pressed={call.feedback === "good"}
+              disabled={!canOperate}
+              onClick={() => rate("good")}
+            >
+              <ThumbUpIcon />
+            </button>
+            <button
+              type="button"
+              className="icon-button call-row-rate"
+              aria-label={CALL_WORDS.bad}
+              title={CALL_WORDS.bad}
+              aria-pressed={call.feedback === "bad"}
+              disabled={!canOperate}
+              onClick={() => rate("bad")}
+            >
+              <ThumbDownIcon />
+            </button>
+          </>
+        )}
       </div>
       {/* Opened by the row's button, and by Find or a jump to a line inside, which open the fold. */}
       <details

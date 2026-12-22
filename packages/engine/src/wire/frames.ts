@@ -292,6 +292,11 @@ export interface Call {
   /** How fast its replies were spoken, 1 being the voice's own pace. */
   pace: number;
   feedback: CallFeedback | null;
+  /**
+   * Whether the call is the person's this is sent to, who alone may end or rate it. The server
+   * adds it for each connection; absent from an engine before it.
+   */
+  yours?: boolean;
 }
 
 export interface MessageQuote {

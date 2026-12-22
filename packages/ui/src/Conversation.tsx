@@ -2355,7 +2355,7 @@ export function Conversation({
   // A file of this task in the reading view: its composer floats over the view (rule 6). The
   // composer is drawn once, into an element of its own that moves between its place here and the
   // view's slot, so it is never rebuilt: its files, chips, menu and focus stay as they were.
-  const { speech, voice } = useBridge();
+  const { callSpeech, voice } = useBridge();
   const readingSlot = useReadingAsk(connection.gatewayId, task?.key ?? "")?.slot ?? null;
   const [composerHost] = useState(() => {
     const host = document.createElement("div");
@@ -3322,7 +3322,7 @@ export function Conversation({
     </section>
   );
   // A call belongs to the task: another task is another scope, and leaving one hangs up.
-  return speech && voice && task && bot && !firstRun ? (
+  return callSpeech && voice && task && bot && !firstRun ? (
     <CallProvider
       key={task.key}
       taskKey={task.key}

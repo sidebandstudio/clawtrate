@@ -936,6 +936,7 @@ export const PROJECT: Record<string, Projector> = {
       voice: typeof payload.voice === "string" ? payload.voice : null,
       pace: typeof payload.pace === "number" ? payload.pace : 1,
       feedback: null,
+      ...(typeof payload.yours === "boolean" && { yours: payload.yours }),
     };
     const commandId = commandIdOf(event.commandId);
     return {

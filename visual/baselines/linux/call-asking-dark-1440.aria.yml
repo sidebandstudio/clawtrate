@@ -1,0 +1,119 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, working, 1 task, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 15 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Tidy the transcode cache, working": Tidy the transcode cache
+              - button "Settle Tidy the transcode cache" [disabled]
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Show 12 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Tidy the transcode cache. Show details.": Otto ·Tidy the transcode cache
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Tidy the transcode cache" [level=1]
+    - text: Today 4:45 PM
+    - group "You":
+      - paragraph: Is the archive disk still mounted?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - button "Call with OttoWhich folders fill the media box 2:00"
+    - button "Good call"
+    - button "Bad call"
+    - group
+    - button "Call with OttoHow old are the backups? 1:00"
+    - button "Good call"
+    - button "Bad call"
+    - group
+    - button "Call with OttoCheck whether the nightly copy finished, then tell me how… 1:00"
+    - button "Good call"
+    - button "Bad call"
+    - group
+    - button "Call with OttoLog rotation on rack-2 2:00"
+    - button "Good call" [pressed]
+    - button "Bad call"
+    - group
+    - text: Today 5:37 PM
+    - group "You":
+      - paragraph: Check that last night's backups finished, and tidy the transcode cache on media-box if it is still in /srv/media.
+    - button "On a call with Otto. Live transcript": On a call with Otto
+    - 'region "Otto asks: How long should I keep the cache in /srv/scratch before deleting it?"':
+      - heading "How long should I keep the cache in /srv/scratch before deleting it?" [level=2]
+      - button "Dismiss Otto's question"
+      - radiogroup "How long should I keep the cache in /srv/scratch before deleting it?":
+        - listitem:
+          - radio "A week Delete it next Monday"
+        - listitem:
+          - radio "A month"
+        - listitem:
+          - radio "Until I say so Keep it and remind me"
+        - listitem:
+          - radio "Delete it now"
+      - textbox "Type your own answer"
+      - button "Send this answer" [disabled]
+    - group "Otto, waiting for you.": Waiting for you
+    - status
+  - group "Call with Otto":
+    - text: Otto 0:00Waiting for you
+    - button "Transcript"
+    - button "Mute"
+    - button "Hang up"
+  - status: Not listening · answer on the card
+  - text: Otto asked you a question
+  - button "Review"
+  - button "Attach files"
+  - textbox "Type your answer, or pick one above"
+  - button "Stop Otto"
+  - 'button "On call: Call with Otto"': On call
+  - button "Send answer" [disabled]
+  - status
+- status

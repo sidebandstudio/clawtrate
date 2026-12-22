@@ -1,7 +1,7 @@
-// Speech on the device for a call with a task's bot. Listening is the speech source Dictate uses
-// (`speech.ts`), with one listening held for the whole call: each settled `words` it reports
+// Speech on the device for a call with a task's bot. Listening reports as Dictate's source does
+// (`speech.ts`), with one listening held from turn to turn: each settled `words` it reports
 // before the listening ends is one thing the person said, ended by a pause, and the words after it
-// start the next. Speaking is the voice source below: a reply's words read aloud, stopped at once,
+// start the next. While the bot works or its reply is read aloud the listening is paused. Speaking is the voice source below: a reply's words read aloud, stopped at once,
 // and how far the person heard them. The engine and the bot receive only text. The scripted
 // stand-ins below use only timers. They never use a microphone, recognizer or voice.
 import {
@@ -11,6 +11,23 @@ import {
   type SpeechListening,
   type SpeechSource,
 } from "./speech.ts";
+
+/** A call's listening: Dictate's, which can also stop hearing for a while and go on. */
+export type CallListening = SpeechListening & {
+  /**
+   * Hear nothing until `resume`, dropping the phrase being heard. `paused` is called once nothing
+   * more can be heard, also from inside `pause`: a reply read aloud after it is never taken for the
+   * person's words. It is never called once the listening has ended.
+   */
+  pause(paused: () => void): void;
+  /** Hear again, from a new phrase. */
+  resume(): void;
+};
+
+export type CallSpeechSource = Pick<SpeechSource, "openSettings"> & {
+  /** Ask the system for the microphone and speech recognition, the first time only, then listen. */
+  listen(report: (event: SpeechEvent) => void): CallListening;
+};
 
 /** What a voice reports while it reads words aloud, in order. */
 export type VoiceEvent =
@@ -141,11 +158,11 @@ const voiceLevel = (ms: number) =>
   0.22 + 0.7 * Math.abs(Math.sin(ms * 0.0131) * Math.sin(ms * 0.0047 + 1.3));
 
 /** A scripted listener for calls, with what a check reads back and the person's words to say. */
-export type ScriptedCallSpeech = SpeechSource & {
+export type ScriptedCallSpeech = CallSpeechSource & {
   /**
    * The person says `text` now, into the open listening: its words arrive a few at a time, with a
    * voice's level, then settle after a pause. Speaking again before the pause ends continues
-   * the same utterance. False when nothing listens.
+   * the same utterance. False when nothing listens, or the listening is paused.
    */
   say(text: string): boolean;
   /** How many times `listen` was called. */
@@ -156,6 +173,8 @@ export type ScriptedCallSpeech = SpeechSource & {
   readonly finishes: number;
   /** Whether the microphone is on: the system said yes, and the listening hasn't ended. */
   readonly microphoneOn: boolean;
+  /** Whether what is said now is heard: the microphone is on and not paused. */
+  readonly hearing: boolean;
 };
 
 /** How long the scripted listener takes per word the person says, and the pause that ends them. */
@@ -165,7 +184,8 @@ export const SAY_PAUSE_MS = 600;
 /**
  * By default the listener is ready or refused after 120 ms on the page clock. Set `readyAfterMs`
  * to zero for a report inside `listen`. The settled `firstWords`, if any, follow ready immediately.
- * `failAfter` stops the listening that long after ready. `onCancel` reports inside `cancel`.
+ * `failAfter` stops the listening that long after ready. `onCancel` reports inside `cancel`. A
+ * pause holds at once, or `pausedAfterMs` later.
  */
 export function scriptedCallSpeech({
   refuse,
@@ -173,12 +193,14 @@ export function scriptedCallSpeech({
   firstWords,
   onCancel = [],
   failAfter,
+  pausedAfterMs = 0,
 }: {
   refuse?: SpeechAccess;
   readyAfterMs?: number;
   firstWords?: string;
   onCancel?: readonly SpeechEvent[];
   failAfter?: { ms: number; message: string };
+  pausedAfterMs?: number;
 } = {}): ScriptedCallSpeech {
   let listens = 0;
   let cancels = 0;
@@ -189,7 +211,10 @@ export function scriptedCallSpeech({
     report: (event: SpeechEvent) => void;
     timers: Set<Timer>;
     utterance: string | null;
+    /** The next word, or the pause that ends them. */
+    word: Timer | undefined;
     pause: Timer | undefined;
+    paused: boolean;
   };
   let open: Open | null = null;
   const after = (mine: Open, ms: number, run: () => void) => {
@@ -207,11 +232,11 @@ export function scriptedCallSpeech({
     microphoneOn = false;
   };
   const emit = (mine: Open, event: SpeechEvent) => {
-    if (open === mine) mine.report(event);
+    if (open === mine && !mine.paused) mine.report(event);
   };
   // Read one word at a time. Another say can extend the text even inside a partial report.
   const nextWord = (mine: Open, start: number, beat = 1) => {
-    after(mine, SAY_WORD_MS, () => {
+    mine.word = after(mine, SAY_WORD_MS, () => {
       if (mine.utterance === null) return;
       const text = mine.utterance;
       const space = text.indexOf(" ", start);
@@ -230,10 +255,17 @@ export function scriptedCallSpeech({
     });
   };
   return {
-    listen(report): SpeechListening {
+    listen(report): CallListening {
       listens += 1;
       close();
-      const mine: Open = { report, timers: new Set(), utterance: null, pause: undefined };
+      const mine: Open = {
+        report,
+        timers: new Set(),
+        utterance: null,
+        word: undefined,
+        pause: undefined,
+        paused: false,
+      };
       open = mine;
       const start = () => {
         if (refuse) {
@@ -242,7 +274,8 @@ export function scriptedCallSpeech({
           return;
         }
         microphoneOn = true;
-        emit(mine, { kind: "ready" });
+        // Also while paused: the microphone is on, and nothing is heard.
+        report({ kind: "ready" });
         if (firstWords !== undefined) emit(mine, { kind: "words", text: firstWords, final: true });
         // A quiet room between words, now and then.
         const room = () =>
@@ -266,11 +299,30 @@ export function scriptedCallSpeech({
         close();
         if (how === "cancel") for (const event of onCancel) report(event);
       };
-      return { finish: end("finish"), cancel: end("cancel") };
+      return {
+        finish: end("finish"),
+        cancel: end("cancel"),
+        pause(paused) {
+          if (open !== mine) return;
+          mine.paused = true;
+          mine.utterance = null;
+          for (const timer of [mine.word, mine.pause]) {
+            if (timer === undefined) continue;
+            clearTimeout(timer);
+            mine.timers.delete(timer);
+          }
+          mine.word = mine.pause = undefined;
+          if (pausedAfterMs === 0) paused();
+          else after(mine, pausedAfterMs, paused);
+        },
+        resume() {
+          mine.paused = false;
+        },
+      };
     },
     say(text) {
       const mine = open;
-      if (!mine || !microphoneOn) return false;
+      if (!mine || !microphoneOn || mine.paused) return false;
       if (mine.utterance === null) {
         mine.utterance = text;
         nextWord(mine, 0);
@@ -297,6 +349,9 @@ export function scriptedCallSpeech({
     },
     get microphoneOn() {
       return microphoneOn;
+    },
+    get hearing() {
+      return microphoneOn && open?.paused === false;
     },
   };
 }
