@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { STOP_ASKING } from "../bots/stop-asking.ts";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
 import { GAVE_UP, REPLY_GIVEN, TASK_ONLY } from "./task-result.ts";
@@ -247,13 +248,14 @@ export const toRequest = (row: Row): AgentRequest => ({
 
 /**
  * What a request keeps beside its words, in `action_json`: its action, and the whole text its
- * words cut (`text`, `textCut`), which only an approval with no action has, and `ownerOnly`.
+ * words cut (`text`, `textCut`), which only an approval with no action has, `ownerOnly` and
+ * `stopAsking`.
  */
 function keptDetails(
   json: unknown,
-): Pick<AgentRequest, "action" | "text" | "textCut" | "ownerOnly"> {
+): Pick<AgentRequest, "action" | "text" | "textCut" | "ownerOnly" | "stopAsking"> {
   if (json == null) return {};
-  const { text, textCut, ownerOnly, ...action } = JSON.parse(String(json)) as Record<
+  const { text, textCut, ownerOnly, stopAsking, ...action } = JSON.parse(String(json)) as Record<
     string,
     unknown
   >;
@@ -262,19 +264,23 @@ function keptDetails(
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut: true as const } : {}),
     ...(ownerOnly === true ? { ownerOnly: true as const } : {}),
+    ...(stopAsking === "asked" || stopAsking === "changed" ? { stopAsking } : {}),
   };
 }
 
 /** `action_json` as `keptDetails` reads it, from a request's event. */
 function detailsJson(payload: Record<string, unknown>): string | null {
-  const { action, text, textCut, ownerOnly } = payload;
+  const { action, text, textCut, ownerOnly, stopAsking } = payload;
   const kept = {
     ...(typeof action === "object" && action !== null ? action : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut } : {}),
     ...(ownerOnly === true ? { ownerOnly } : {}),
+    // The engine's own mark: never from an action, which an agent's program words.
+    stopAsking,
   };
-  return Object.keys(kept).length === 0 ? null : JSON.stringify(kept);
+  const json = JSON.stringify(kept);
+  return json === "{}" ? null : json;
 }
 
 export const turnsOf = (db: DatabaseSync, taskId: string): Turn[] =>
@@ -310,6 +316,8 @@ type TurnView = Pick<
   | "request"
   | "personSpokeIn"
   | "openRequests"
+  | "stopAskingCard"
+  | "stopAskingRefused"
   | "sendingMail"
   | "unfinishedTurns"
   | "attempt"
@@ -459,6 +467,29 @@ export function turnView(db: DatabaseSync): TurnView {
                AND requests.kind = 'question' AND requests.status = 'answered'))`,
         )
         .get(turnId) !== undefined,
+    stopAskingCard(botId) {
+      const row = db
+        .prepare(
+          `SELECT requests.* FROM tasks JOIN requests ON requests.task_id = tasks.id
+           WHERE tasks.bot_id = ? AND requests.status = 'open'
+             AND json_extract(requests.action_json, '$.stopAsking') = 'asked' LIMIT 1`,
+        )
+        .get(botId);
+      return row === undefined ? undefined : toRequest(row);
+    },
+    // An answer to a question is a press, not something the person wrote.
+    stopAskingRefused: (taskId) =>
+      db
+        .prepare(
+          `SELECT 1 FROM requests WHERE task_id = ? AND status = 'answered'
+             AND json_extract(action_json, '$.stopAsking') = 'asked'
+             AND json_extract(answer_json, '$.optionId') <> ?
+             AND NOT EXISTS (SELECT 1 FROM messages WHERE messages.task_id = requests.task_id
+               AND messages.role = 'person' AND messages.by_client = 1
+               AND messages.answers_json IS NULL
+               AND messages.created_at >= requests.answered_at)`,
+        )
+        .get(taskId, STOP_ASKING) !== undefined,
     openRequests: (taskId) =>
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
@@ -1108,6 +1139,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     if (action?.mail !== undefined) {
       db.prepare("UPDATE requests SET action_json = ? WHERE turn_id = ? AND id = ?").run(
         JSON.stringify(action),
+        ...key,
+      );
+    }
+    // A change to the setting closed the card that asks to turn it off.
+    if (event.payload.stopAsking === "changed") {
+      db.prepare("UPDATE requests SET action_json = ? WHERE turn_id = ? AND id = ?").run(
+        detailsJson(event.payload),
         ...key,
       );
     }

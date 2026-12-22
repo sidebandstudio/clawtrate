@@ -188,6 +188,10 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         return { ...said, job: line.job, jobCut: line.jobCut === true };
       return said;
     }
+    case "asking-turned-off": {
+      const { botId, by, device } = line;
+      return { kind: line.kind, botId, by, ...(device === undefined ? {} : { device }) };
+    }
     case "run-setting-changed": {
       // The words name the level as the engine says it; what Undo puts back stays the engine's.
       const { botId, changeId, setting, undone } = line;

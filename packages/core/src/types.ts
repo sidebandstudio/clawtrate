@@ -507,6 +507,8 @@ export type TaskAsking = {
   ownerOnly?: true;
   /** Its run is still going, held by the answer; absent once that run has ended. */
   live?: true;
+  /** The bot asks to turn its own Ask before changes off (`ApprovalCard.stopAsking`). */
+  stopAsking?: true;
 };
 
 export type Task = {
@@ -1498,6 +1500,11 @@ export type EngineLine =
       jobCut?: boolean;
       undone: boolean;
     }
+  /**
+   * `asking-turned-off`: a person turned the task's bot's Ask before changes off on the card it
+   * asked with: the engine's owner, or a device not marked as theirs, by its name `device`.
+   */
+  | { kind: "asking-turned-off"; botId: string; by: "owner" | "device"; device?: string }
   /**
    * `run-setting-changed`: the task's bot changed how hard it thinks (`effort`), from the level
    * it had or the effort menu showed then (`from`) to `to`, or turned its own fast mode off

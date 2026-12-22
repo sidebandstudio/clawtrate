@@ -26,7 +26,14 @@ export const makeBot = defineTool({
   },
   async run({ name, job }, context) {
     const { botId, taskId } = context;
-    const result = context.commit("bot.make", { botId, taskId, name, job });
+    const asks = context.stillAsks?.(context.turnId) === true;
+    const result = context.commit("bot.make", {
+      botId,
+      taskId,
+      name,
+      job,
+      ...(asks && { asks }),
+    });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     const made = result.events.find((event) => event.kind === "bot.made")?.payload;
     const id = String(made?.botId);

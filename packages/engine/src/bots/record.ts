@@ -18,6 +18,7 @@ import {
 } from "@clawtrate/agents";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
+import { closedByChange } from "./stop-asking.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import type {
@@ -1180,6 +1181,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
           payload: { botId: row.id, set, ...(chosen !== undefined && { chosen }) },
         });
       }
+      // A card asking to turn it off stands for the setting as it was.
+      if ("permissions" in change && change.permissions !== row.permissions)
+        events.push(...closedByChange(state, row.id));
       if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
       events.push(...recordOnly);
       const to = {
@@ -1444,9 +1448,10 @@ const insertBot = (
 ): void => {
   db.prepare(
     `INSERT INTO bots (id, name, label, picture_json, agent, model, effort, fast, permissions,
-       created_at, status, subscription, bot_sequence, picture_rev)
+       created_at, status, subscription, bot_sequence, picture_rev, instructions_rev)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-       COALESCE((SELECT rev + 1 FROM purged_picture_revs WHERE bot_id = ?), 0) + ?)`,
+       COALESCE((SELECT rev + 1 FROM purged_picture_revs WHERE bot_id = ?), 0) + ?,
+       COALESCE((SELECT rev + 1 FROM purged_picture_revs WHERE bot_id = ?), 0))`,
   ).run(
     bot.id,
     bot.name,
@@ -1464,6 +1469,7 @@ const insertBot = (
     bot.id,
     // A bot found ready has its picture already; one being made has it when its work settles.
     status === "ready" && bot.picture !== null ? 1 : 0,
+    bot.id,
   );
 };
 
@@ -1804,9 +1810,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare(`DELETE FROM handoffs WHERE source_task_id IN (${TASKS})`).run(id);
     db.prepare(`DELETE FROM retries WHERE task_id IN (${TASKS})`).run(id);
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
-    // Kept, so a bot made later under its id counts on from it.
+    // The higher of its two counts, kept so a bot made later under its id counts on from it.
     db.prepare(
-      `INSERT INTO purged_picture_revs (bot_id, rev) SELECT id, picture_rev FROM bots WHERE id = ?
+      `INSERT INTO purged_picture_revs (bot_id, rev) SELECT id, MAX(picture_rev, instructions_rev)
+         FROM bots WHERE id = ?
        ON CONFLICT (bot_id) DO UPDATE SET rev = excluded.rev`,
     ).run(id);
     db.prepare("DELETE FROM bots WHERE id = ?").run(id);

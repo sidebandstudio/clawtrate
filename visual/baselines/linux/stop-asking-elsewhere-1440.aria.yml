@@ -1,0 +1,5 @@
+- region "Let Otto work without asking you first? Needs your answer.":
+  - heading "Let Otto work without asking you first?" [level=2]
+  - paragraph: From its next run, Otto changes things and runs commands without asking you. This run still asks. You can turn Ask before changes back on in Otto's settings.
+  - paragraph: Only someone who can change Otto's settings can allow this.
+  - button "Don't allow"

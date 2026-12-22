@@ -772,6 +772,73 @@ it("#4211: a call waiting for approval is its waiting card, then runs again once
   expect(shown.runs[0]!.steps).toMatchObject([{ status: "running", approvalId: "u4:0" }]);
 });
 
+describe("#4144: a bot's card asking to turn its Ask before changes off", () => {
+  const ids = { turnId: "u1", requestId: "asking-1" };
+  const card = {
+    ...ids,
+    kind: "approval",
+    prompt: "Let Ada work without asking you first?",
+    options: [
+      { id: "stop_asking", label: "Allow" },
+      { id: "decline", label: "Don't allow" },
+    ],
+  };
+  const opened = () =>
+    applyEvents(empty, [
+      event("turn.began", { turnId: ids.turnId, canSteer: false }),
+      event("request.changed", { ...card, status: "open", stopAsking: "asked" }),
+    ]);
+  const shown = (record: TaskRecord) => transcriptOf("t1", record, 5);
+
+  it("#4144: is drawn live as an approval with Allow and Don't allow, never always, each its own option", () => {
+    const record = opened();
+    expect(shown(record).questions).toEqual([]);
+    expect(shown(record).approvals).toMatchObject([
+      { status: "pending", stopAsking: "asked", allowedDecisions: ["allow-once", "deny"] },
+    ]);
+    const request = record.requests[0]!;
+    expect(optionFor(request, "allow-once")).toBe("stop_asking");
+    expect(optionFor(request, "deny")).toBe("decline");
+    expect(optionFor(request, "allow-always")).toBeUndefined();
+    // The same options on a request without the engine's mark are a question's.
+    const { stopAsking: _, ...plain } = request;
+    expect(drawnAs(plain)).toBe("question");
+  });
+
+  it("#4144: once settled, it says what the record holds: allowed, denied, or closed by a change", () => {
+    const answered = (optionId: string) =>
+      shown(applyEvents(opened(), [event("request.answered", { ...ids, answer: { optionId } })]))
+        .approvals;
+    expect(answered("stop_asking")).toMatchObject([{ status: "allowed", decision: "allow-once" }]);
+    expect(answered("decline")).toMatchObject([{ status: "denied", decision: "deny" }]);
+    const waiting = opened();
+    const changed = { ...card, status: "dismissed", stopAsking: "changed" };
+    const closed = applyEvents(waiting, [event("request.changed", changed)]);
+    expect(shown(closed).approvals).toMatchObject([{ status: "closed", stopAsking: "changed" }]);
+  });
+
+  it("#4144: its line is drawn from its fields, with no device where the engine named none", () => {
+    const said = (line: Record<string, unknown>) =>
+      shown(
+        applyEvents(empty, [
+          event("message.sent", {
+            messageId: "m1",
+            role: "system",
+            text: "Turned off.",
+            ordinal: 1,
+            line: { kind: "asking-turned-off", botId: "ada", ...line },
+          }),
+        ]),
+      ).items.map((item) => item.engineLine);
+    expect(said({ by: "device", device: "Kitchen iPad" })).toEqual([
+      { kind: "asking-turned-off", botId: "ada", by: "device", device: "Kitchen iPad" },
+    ]);
+    expect(said({ by: "device" })).toEqual([
+      { kind: "asking-turned-off", botId: "ada", by: "device" },
+    ]);
+  });
+});
+
 it("#3348: Allow on a saved Mac grant waits for the verified installation on that request", () => {
   const ids = { turnId: "u1", requestId: "mac" };
   const action = {

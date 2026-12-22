@@ -101,6 +101,8 @@ export interface ToolContext {
    * Absent, or not known, it has not.
    */
   ownerOnly?(turnId: string): boolean;
+  /** Whether the run still asks before changes after a card turned that off for the next one. */
+  stillAsks?(turnId: string | undefined): boolean;
 }
 
 /** What the tools use of the agents' programs: the same looks and sign-ins the app's calls run. */
