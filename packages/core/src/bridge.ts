@@ -1421,7 +1421,7 @@ export type BridgeCommand =
   /**
    * The owner takes away everything one bot has on one Google account, Ask included, on the
    * engine's state at `reviewed`. It names no ability: the engine takes what it holds, and answers
-   * with what went.
+   * with the access that went. It closes the bot's waiting emails too, which the answer leaves out.
    */
   | {
       type: "removeGoogleAccess";

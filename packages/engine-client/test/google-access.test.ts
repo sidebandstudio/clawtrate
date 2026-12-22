@@ -1125,7 +1125,7 @@ describe("the owner's Ask for sending, and Remove", () => {
     expect(d.accessOf(d.ledger)?.stored).toBe(true);
   });
 
-  it("#4026: Remove still works in a build that offers no sign-in group, on an account shown as unconfirmed", async () => {
+  it("#4026: Remove still works in a build that offers no sign-in group, on an account shown as unconfirmed and signed out", async () => {
     const d = await desk();
     await d.access("allow", "calendar-read");
     await d.send("ask");
@@ -1136,12 +1136,16 @@ describe("the owner's Ask for sending, and Remove", () => {
       reshape: (frame) => {
         if (frame.t !== "shell") return;
         for (const row of (frame.connections ?? []) as Record<string, unknown>[])
-          row.confirmed = false;
+          Object.assign(row, { confirmed: false, state: "needs-reconnect" });
       },
     });
     const { client } = viewer;
     const account = await until(client, (state) => state.connections?.accounts[0]);
-    expect(account).toMatchObject({ confirmed: false, grantsKnown: true });
+    expect(account).toMatchObject({
+      confirmed: false,
+      state: "needs-reconnect",
+      grantsKnown: true,
+    });
     expect(client.state.connection.googleMail).toBe(false);
     const { gatewayId, target, hello } = client.state.connection;
     const went = await viewer.apply({
