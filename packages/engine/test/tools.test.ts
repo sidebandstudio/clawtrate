@@ -2537,31 +2537,10 @@ if (process.argv[2] === "serve") {
       // The request that brings the first past the four that may be at work, and one more.
       if (n === 4 || n === 5) expect(await works()).toBe(true);
     }
-    await expect(works()).rejects.toThrow("429");
+    await expect(works()).rejects.toMatchObject({ code: 429 });
     stop.abort();
     await vi.waitFor(async () => expect(await works()).toBe(true));
     expect(open()).toHaveLength(MAX_CALLS_HELD);
-  });
-
-  it("#4255: a wait for another bot's reply ends with the turn that asked, though its program never closes the call", async () => {
-    const e = await engine();
-    const mine = await e.working("ada");
-    const { mcp } = await e.client(mine.token);
-    const sent = mcp.callTool({
-      name: "message_bot",
-      arguments: { bot: "Bo", message: "Wait for me", wait: true },
-    });
-    const started = () =>
-      e.record.shell().tasks.find((task) => task.botId === "bo" && !task.isMain);
-    await vi.waitFor(() =>
-      expect(e.record.snapshot(String(started()?.id)).turns[0]?.status).toBe("running"),
-    );
-    e.commit("turn.end", {
-      turnId: String(e.record.snapshot(mine.taskId).turns[0]?.id),
-      status: "stopped",
-    });
-    const { content } = (await sent) as { content: { text?: string }[] };
-    expect(content[0]?.text).toContain("Its reply did not come in time.");
   });
 
   it("F-587: requires a delivery choice and closes the starting turn even when the program loses the receipt", async () => {

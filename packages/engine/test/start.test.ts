@@ -329,8 +329,7 @@ describe("starting the engine", () => {
       });
     const answered = await call();
     expect(answered.status).toBe(200);
-    const last = (await answered.text()).split("\n").findLast((line) => line.startsWith("data: {"));
-    const { result } = JSON.parse(last!.slice("data: ".length)) as {
+    const { result } = (await answered.json()) as {
       result: { content: { text: string }[]; isError?: boolean };
     };
     expect(result.isError).toBeUndefined();

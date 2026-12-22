@@ -1473,9 +1473,9 @@ A task's saved conversation belongs to the folder too. Its agent session id is k
 
 `ask_question` waits for the person, `message_bot` with `wait` for another bot's reply, and an approval the engine puts up itself for its answer. That can take hours, and an agent program gives up a silent call after a minute or a few. So:
 
-- `/mcp` answers with an event stream. While a call is under way, the engine sends progress on it every 20 seconds (`PROGRESS_MS`) to a program that asked for progress. Such a program starts its own limit again each time.
+- `/mcp` answers in plain JSON, but a call that asks for its progress gets an event stream. While that call is under way, the engine sends progress on it every 20 seconds (`PROGRESS_MS`), and the program starts its own limit again each time.
 - Claude Code and Codex are given a limit of a day (`TOOL_CALL_LIMIT_MS`) for the `clawtrate` server alone, in their start options. A person's own limits stay as they are.
-- A call ends when its connection closes, when its session ends, and when its program sends `notifications/cancelled` for it and leaves the connection open. It also ends with the turn it was made in, so a wait lasts at most as long as the engine lets a run go on: 50 minutes, unless Settings says otherwise. A question then stays open, and its answer goes to the task as a message that starts a new run. A card for an email or for computer use closes.
+- A call ends when its connection closes, when its session ends, and when its program sends `notifications/cancelled` for it and leaves the connection open. A question's call also ends with its run, so a wait lasts at most as long as the engine lets a run go on: 50 minutes, unless Settings says otherwise. A question then stays open, and its answer goes to the task as a message that starts a new run. A card for an email or for computer use closes.
 - A session has at most 4 requests at work at once. A call that waits doesn't count, so the bot's other tools stay usable; with those that wait, a session holds at most 32 (`MAX_CALLS_HELD`). A note that a call was given up is read even then.
 - A session on another computer still gets one whole JSON answer, because its link carries a call's answer in one piece. OpenCode gives up a call there after a minute.
 

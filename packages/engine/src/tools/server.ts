@@ -81,8 +81,6 @@ export const MAX_TOOL_REQUEST_BYTES = 256 * 1024;
  */
 export const MAX_CALLS_IN_FLIGHT = 4;
 export const MAX_CALLS_HELD = 32;
-/** A note that a call was given up is read past those limits, up to this many bytes. */
-const MAX_NOTE_BYTES = 4096;
 /** How often a call under way says so to a program that asked for progress. */
 export const PROGRESS_MS = 20_000;
 /** One agent session holds at most this many tickets, or receipts, not yet taken; the oldest go. */
@@ -252,6 +250,32 @@ export function ticketToMeta(message: JSONRPCMessage): JSONRPCMessage {
   return { ...message, params: { ...params, arguments: rest, _meta: { ...meta, ...given } } };
 }
 
+/** What a request's body holds: `too-large` past `MAX_TOOL_REQUEST_BYTES`, undefined for no JSON. */
+async function bodyOf(request: IncomingMessage): Promise<unknown> {
+  const parts: Buffer[] = [];
+  let bytes = 0;
+  for await (const part of request as AsyncIterable<Buffer>) {
+    bytes += part.length;
+    if (bytes > MAX_TOOL_REQUEST_BYTES) return "too-large";
+    parts.push(part);
+  }
+  try {
+    return JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The parts of a message this endpoint reads before the MCP server does. */
+interface Asked {
+  method?: unknown;
+  params?: { requestId?: unknown; _meta?: { progressToken?: unknown } };
+}
+const messagesIn = (body: unknown): Asked[] =>
+  (Array.isArray(body) ? body : [body]).filter(
+    (each): each is Asked => typeof each === "object" && each !== null,
+  );
+
 /**
  * Says a call is still under way, again and again until the returned function is called, to a
  * program that asked for its progress: such a program starts its own limit again each time.
@@ -379,10 +403,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             resolve(event);
           };
           const aborted = () => done(undefined);
-          // Its own turn's end ends the wait too: nothing is left to take what it waited for.
           const stop = record.subscribe((event) => {
             if (match(event)) done(event);
-            else if (event.kind === "turn.ended" && event.taskId === grant.taskId) done(undefined);
           });
           if (signal.aborted) return aborted();
           signal.addEventListener("abort", aborted);
@@ -461,7 +483,6 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let existed: true | undefined;
         let placed: ((itemId: string) => void) | undefined;
         let isError = false;
-        // A machine's side of the link takes one whole answer, so nothing is sent there before it.
         const settled = grant.elsewhere ? undefined : saysUnderWay(extra);
         try {
           // Between acceptance and the program reporting the completed call, a parallel
@@ -563,23 +584,6 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     if (named.length === 1) named[0]!.abort.abort();
   };
 
-  /** Whether a request past the limits is a note that a call was given up: then it is taken. */
-  const tookNote = async (grant: Grant, request: IncomingMessage): Promise<boolean> => {
-    let body = "";
-    for await (const part of request) {
-      body += String(part);
-      if (body.length > MAX_NOTE_BYTES) return false;
-    }
-    try {
-      const { method, params } = JSON.parse(body) as { method?: unknown; params?: unknown };
-      if (method !== "notifications/cancelled") return false;
-      givenUp(grant, (params as { requestId?: unknown } | undefined)?.requestId);
-      return true;
-    } catch {
-      return false;
-    }
-  };
-
   const serve = async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
     const grant = closed ? undefined : authenticate(request.headers.authorization);
     // Nothing else is said to a caller without a live token.
@@ -588,10 +592,29 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     // Stateless: no stream of the server's own to open, no session to end.
     if (request.method !== "POST") return void response.writeHead(405, { Allow: "POST" }).end();
     const atWork = [...grant.calls].filter((each) => !each.waits).length;
-    if (atWork >= MAX_CALLS_IN_FLIGHT || grant.calls.size >= MAX_CALLS_HELD)
-      return void response.writeHead((await tookNote(grant, request)) ? 202 : 429).end();
+    const full = atWork >= MAX_CALLS_IN_FLIGHT || grant.calls.size >= MAX_CALLS_HELD;
     const call: Call = { abort: new AbortController(), waits: false };
-    grant.calls.add(call);
+    if (!full) grant.calls.add(call);
+    response.once("close", () => {
+      call.abort.abort();
+      grant.calls.delete(call);
+    });
+    // A token ended while the call ran closes its connection.
+    call.abort.signal.addEventListener("abort", () => {
+      if (!response.writableEnded) response.destroy();
+    });
+    const body = await bodyOf(request);
+    // Its session ended, or its program left, while it was read.
+    if (call.abort.signal.aborted) return;
+    const asked = messagesIn(body);
+    // A note that a call was given up is taken whatever else is in flight.
+    const notes = asked.filter(({ method }) => method === "notifications/cancelled");
+    for (const { params } of notes) givenUp(grant, params?.requestId);
+    if (full) {
+      const noted = notes.length > 0 && notes.length === asked.length;
+      return void response.writeHead(noted ? 202 : 429).end();
+    }
+    if (body === "too-large") return void response.writeHead(413).end();
     const server = new McpServer({ name: "clawtrate", version: ENGINE_VERSION });
     const context = contextFor(grant, call);
     const said = request.headers[CALL_TURN_HEADER];
@@ -602,32 +625,25 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       if (computer) register(server, computer.tool, context, grant, madeIn);
       for (const tool of google) register(server, tool, context, grant, madeIn);
     }
-    // An event stream, so a call that waits for a person or another bot has something to send
-    // meanwhile: a program gives up a connection that stays silent for minutes. Plain JSON across
-    // a machine's link, which carries one whole answer (`remote.ts`).
-    const transport = new StreamableHTTPServerTransport({
-      maxRequestBodySize: MAX_TOOL_REQUEST_BYTES,
-      enableJsonResponse: grant.elsewhere,
-    });
-    response.once("close", () => {
-      call.abort.abort();
-      grant.calls.delete(call);
-      void server.close().catch(() => {});
-    });
-    // A token ended while the call ran closes its connection.
-    call.abort.signal.addEventListener("abort", () => {
-      if (!response.writableEnded) response.destroy();
-    });
+    // Plain JSON, but for a call that asks for its progress: an event stream, so there is something
+    // to send while it waits, and its program doesn't give it up. A machine's link carries one
+    // whole answer, so nothing is sent there before it (`remote.ts`).
+    const streams =
+      !grant.elsewhere &&
+      asked.some(
+        ({ method, params }) =>
+          method === "tools/call" && params?._meta?.progressToken !== undefined,
+      );
+    const transport = new StreamableHTTPServerTransport({ enableJsonResponse: !streams });
+    response.once("close", () => void server.close().catch(() => {}));
     await server.connect(transport);
     const deliver = transport.onmessage;
     transport.onmessage = (message, extra) => {
-      if ("method" in message) {
-        if (message.method === "tools/call" && "id" in message) call.id = message.id;
-        if (message.method === "notifications/cancelled") givenUp(grant, message.params?.requestId);
-      }
+      if ("method" in message && message.method === "tools/call" && "id" in message)
+        call.id = message.id;
       deliver?.(ticketToMeta(message), extra);
     };
-    await transport.handleRequest(request, response);
+    await transport.handleRequest(request, response, body ?? {});
   };
 
   return {
