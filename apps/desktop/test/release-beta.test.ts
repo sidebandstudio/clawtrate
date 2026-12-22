@@ -1231,6 +1231,25 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
       }
   });
 
+  it("#4249: builds nothing for a client with no group it knows, naming the variable and no value", async () => {
+    for (const early of ["", "EARLY_"])
+      for (const groups of [undefined, "gmail"]) {
+        const name = `CLAWTRATE_RELEASE_GOOGLE_${early}`;
+        vi.stubEnv(`${name}CLIENT_ID`, "made-up-value");
+        vi.stubEnv(`${name}CLIENT_SECRET`, "made-up-value");
+        vi.stubEnv(`${name}GROUPS`, groups);
+        try {
+          const { runner, calls } = tools(builds(place.appDir));
+          expect(await stopped(() => prepare(runner, NOW, place))).toBe(
+            `${name}GROUPS names no group: ${name}CLIENT_ID is set, and Google sign-in needs mail, calendar or both. Nothing was built.`,
+          );
+          expect(calls.some((call) => call.command === process.execPath)).toBe(false);
+        } finally {
+          vi.unstubAllEnvs();
+        }
+      }
+  });
+
   it("builds nothing when the engine's feed is not this release's", async () => {
     const { runner, calls } = tools(builds(place.appDir));
     const other = standInEngine(TEAM);

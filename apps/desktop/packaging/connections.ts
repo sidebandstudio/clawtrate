@@ -1,4 +1,6 @@
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { nodeHeaders } from "./haptics.ts";
 
@@ -17,36 +19,46 @@ export const RELEASE_CONNECTION_VARIABLES = [
   "CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS",
 ] as const;
 
-/** Which variable a client id or its client secret lacks, by name and never with a value, or null. */
-export function missingConnectionVariable(env: NodeJS.ProcessEnv): string | null {
-  const [id, secret, , earlyId, earlySecret] = RELEASE_CONNECTION_VARIABLES;
-  for (const [one, other] of [
-    [id, secret],
-    [earlyId, earlySecret],
+/** The groups a list variable names that Google sign-in has. */
+const namedGroups = (list = ""): string[] =>
+  list
+    .split(",")
+    .map((value) => value.trim())
+    .filter((value) => value === "mail" || value === "calendar");
+
+/**
+ * What a client's settings lack, or null: a client id and its client secret come together, with at
+ * least one group. It names the variable to set and never prints a value.
+ */
+export function connectionVariableProblem(env: NodeJS.ProcessEnv): string | null {
+  const [id, secret, groups, earlyId, earlySecret, earlyGroups] = RELEASE_CONNECTION_VARIABLES;
+  for (const [client, word, list] of [
+    [id, secret, groups],
+    [earlyId, earlySecret, earlyGroups],
   ] as const) {
-    if (!env[one]?.trim() === !env[other]?.trim()) continue;
-    const [missing, given] = env[one]?.trim() ? [other, one] : [one, other];
-    return `${missing} is missing: ${given} is set, and Google sign-in needs both.`;
+    if (!env[client]?.trim() !== !env[word]?.trim()) {
+      const [missing, given] = env[client]?.trim() ? [word, client] : [client, word];
+      return `${missing} is missing: ${given} is set, and Google sign-in needs both.`;
+    }
+    if (env[client]?.trim() && !namedGroups(env[list]).length)
+      return `${list} names no group: ${client} is set, and Google sign-in needs mail, calendar or both.`;
   }
   return null;
 }
 
 /**
  * Only the release inputs go into the signed binary. Runtime environment variables have no effect.
- * Without a client id the text has no `clientSecret`, and without an early one no `early`. One
- * given without the other is refused.
+ * Without a client id the text has no `clientSecret`, and without an early one no `early`. A client
+ * that lacks one of its settings is refused.
  */
 export function releaseConnections(env: NodeJS.ProcessEnv): string {
-  const missing = missingConnectionVariable(env);
-  if (missing) throw new Error(missing);
+  const problem = connectionVariableProblem(env);
+  if (problem) throw new Error(problem);
   const [id, secret, groups, earlyId, earlySecret, earlyGroups] = RELEASE_CONNECTION_VARIABLES;
   const read = (client: string, word: string, list: string) => ({
     clientId: env[client]?.trim() ?? "",
     ...(env[word]?.trim() && { clientSecret: env[word].trim() }),
-    groups: (env[list] ?? "")
-      .split(",")
-      .map((value) => value.trim())
-      .filter((value) => value === "mail" || value === "calendar"),
+    groups: namedGroups(env[list]),
   });
   const early = read(earlyId, earlySecret, earlyGroups);
   return JSON.stringify({ ...read(id, secret, groups), ...(early.clientId && { early }) });
@@ -127,15 +139,21 @@ export function connectionsProblem(module: Uint8Array, expected: string): string
 }
 
 /**
- * One Node-API module for the app's utility process and the standalone Mac engine. The settings are
- * among the compiler's arguments, so neither its words nor the failed command are ever printed.
+ * One Node-API module for the app's utility process and the standalone Mac engine. The compiler
+ * reads the settings from a file only this user can read, gone once it ends, so its arguments never
+ * hold them. Its words can quote that file: they are hidden when the settings carry a client.
  */
 export function buildConnections(file: string, env: NodeJS.ProcessEnv): void {
   const settings = releaseConnections(env);
+  const { clientId, early } = JSON.parse(settings) as { clientId: string; early?: unknown };
+  const hidden = clientId !== "" || early !== undefined;
   const headers = nodeHeaders();
+  const folder = mkdtempSync(join(tmpdir(), "connections-build-"));
+  const define = join(folder, "settings.h");
   const args = [
     "clang",
-    "-DCLAWTRATE_CONNECTIONS=" + JSON.stringify(settings),
+    "-include",
+    define,
     "-fobjc-arc",
     "-Wall",
     "-Werror",
@@ -161,11 +179,19 @@ export function buildConnections(file: string, env: NodeJS.ProcessEnv): void {
     file,
   ];
   try {
-    execFileSync("/usr/bin/xcrun", args, { stdio: "ignore" });
+    writeFileSync(define, `#define CLAWTRATE_CONNECTIONS ${JSON.stringify(settings)}\n`, {
+      mode: 0o600,
+      flag: "wx",
+    });
+    execFileSync("/usr/bin/xcrun", args, hidden ? { stdio: "ignore" } : {});
   } catch (error) {
+    if (!hidden) throw error;
     const { status } = error as { status?: number | null };
     throw new Error(
       `connections.node could not be compiled (exit ${status ?? "unknown"}). To read the compiler's words, build without Google sign-in settings.`,
+      { cause: error },
     );
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
   }
 }

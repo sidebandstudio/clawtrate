@@ -1525,6 +1525,28 @@ describe("a signed package", () => {
     }
   });
 
+  it("#4249: a signed Mac engine isn't packaged for a client with no group it knows, and the refusal names the variable and no value", async () => {
+    for (const early of ["", "EARLY_"])
+      for (const groups of [undefined, "gmail"]) {
+        const name = `CLAWTRATE_RELEASE_GOOGLE_${early}`;
+        const w = world();
+        w.deps.env = {
+          ...w.deps.env,
+          [`${name}CLIENT_ID`]: "made-up-value",
+          [`${name}CLIENT_SECRET`]: "made-up-value",
+          [`${name}GROUPS`]: groups,
+        };
+        await expect(
+          packageEngine(parseOptions(["--version", VERSION], w.root), w.deps),
+        ).rejects.toThrow(
+          new Error(
+            `${name}GROUPS names no group: ${name}CLIENT_ID is set, and Google sign-in needs mail, calendar or both.`,
+          ),
+        );
+        expect(w.calls).toEqual([]);
+      }
+  });
+
   it("#3679: the release's app build compiles the same sign-in settings as this engine", async () => {
     // Made-up public settings, given to the release as the maintainer would.
     const settings = {

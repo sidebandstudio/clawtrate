@@ -694,7 +694,7 @@ Google gives a desktop client id a value it calls a client secret. It is in ever
 
 A build can carry a second Google client for people who test Google before it is offered. The engine uses it only when a regular file named `early-google` is in its own home as it starts, and the build's own client id is empty. A link or a folder doesn't count, and a build with its own client id ignores the file. No environment variable, command or call over the socket asks for it. With the file gone at the next start, sign-in is off again, and a saved account can still lose access or be disconnected.
 
-A saved sign-in belongs to the client id it was made with. Under a build with another one, the account becomes `needs-reconnect` at the start, or at its first use if the keychain couldn't be read then. The engine never uses that sign-in or sends it to be renewed.
+A saved sign-in belongs to the client id it was made with. Under a build with another one, the account becomes `needs-reconnect` at the start, or at its first use if the keychain couldn't be read then. The engine never uses that sign-in or sends it to be renewed. Every bot’s access to the account is then off until the owner turns it on again.
 
 Only an explicit owner command starts sign-in. Starting the engine or opening Settings leaves the browser closed. Only an owner socket can make these calls. An ordinary paired session, including one reached over SSH, cannot. The [desktop host](../apps/desktop/src/host/google.ts) binds a temporary listener on IPv4 loopback and starts one of the following calls with its port.
 
