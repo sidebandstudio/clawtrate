@@ -91,9 +91,32 @@ export function partLabel(words: string): string {
     : line;
 }
 
+/**
+ * Words to stand between “ and ”, their own double quotes made single, so the two around them are
+ * where they begin and end. A straight one closes the one open before it. With none open it opens,
+ * and after a digit it is inches.
+ */
+function insideQuotes(words: string): string {
+  let open = "";
+  return words.replace(/["＂“”„‟]/g, (mark, at: number) => {
+    if (mark === "„" || mark === "‟") {
+      open = mark;
+      return mark === "„" ? "‚" : "‛";
+    }
+    // It opens a quotation, or closes one that a low mark opened.
+    if (mark === "“") {
+      open = open === "„" ? "" : mark;
+      return "‘";
+    }
+    if (mark !== "”" && !open && /\d/.test(words[at - 1] ?? "")) return "″";
+    open = mark === "”" || open ? "" : mark;
+    return open ? "‘" : "’";
+  });
+}
+
 /** How the list and the request name a part: its kind, then its words in quotes. */
 export const partName = (part: PagePart) =>
-  part.label ? `${KIND_WORDS[part.kind]} “${part.label}”` : KIND_WORDS[part.kind];
+  part.label ? `${KIND_WORDS[part.kind]} “${insideQuotes(part.label)}”` : KIND_WORDS[part.kind];
 
 /**
  * The one message Apply sends: the page by its title, then each edit with the part it was marked
@@ -103,7 +126,7 @@ export const partName = (part: PagePart) =>
 export function editRequest(title: string, edits: readonly PageEdit[]): string {
   const count = edits.length === 1 ? "this edit" : `these ${edits.length} edits`;
   return [
-    `Revise “${title}” with ${count}:`,
+    `Revise “${insideQuotes(title)}” with ${count}:`,
     ...edits.map((edit, n) => `${n + 1}. ${partName(edit.part)}: ${edit.text.trim()}`),
   ].join("\n");
 }
@@ -278,9 +301,9 @@ export type EditRun = {
   /** Its message's own id, once the send or the record has said it. */
   messageId: string | null;
   /**
-   * Its notes are held as sent. Not while its send was never confirmed, or its answer can't be
-   * drawn: the person has them back, and it is only followed, in case it turns out to have
-   * arrived, or its answer comes back.
+   * Its notes are held as sent. Not while its send was never confirmed, once it was taken back, or
+   * while its answer can't be drawn: the person has them back, and it is only followed, in case it
+   * turns out to have arrived, or its answer comes back.
    */
   held: boolean;
   /** The page's versions from before the bot was given it. */
@@ -340,18 +363,17 @@ export function startEditRun(
 /**
  * What the send said: null when it didn't go, its message's id, or a null id when no answer came.
  * Sent again, a note is this request's: an earlier one that turns out to have arrived leaves it.
- * A request already over, taken back before its send answered, is left as it is: its notes may be
- * on their way again in another.
+ * One taken back before its send answered takes no note from a later one, and holds none.
  */
 export function settleEditRun(run: EditRun, sent: { messageId: string | null } | null) {
   if (!runs.includes(run)) return;
   if (sent === null) return endEditRun(run);
-  for (const other of runs)
-    if (other !== run) for (const note of run.notes) other.notes.delete(note);
+  for (const earlier of runs.slice(0, runs.indexOf(run)))
+    for (const note of run.notes) earlier.notes.delete(note);
   runs = runs.filter((other) => other === run || other.notes.size > 0);
   if (run.messageId === null) {
     run.messageId = sent.messageId;
-    run.held = sent.messageId !== null;
+    if (sent.messageId === null) run.held = false;
   }
   tell();
 }
@@ -359,10 +381,11 @@ export function settleEditRun(run: EditRun, sent: { messageId: string | null } |
 /** The request is over: its notes are listed again, unless it was applied. */
 export function endEditRun(run: EditRun, outcome?: { kind: EditOutcome["kind"]; latest: string }) {
   if (!runs.includes(run)) return;
+  // A note on its way again in a later request is that one's.
+  const later = runs.slice(runs.indexOf(run) + 1);
   runs = runs.filter((each) => each !== run);
-  // A note on its way again in another request is that one's.
   const own = ({ id }: MarkedEdit) =>
-    run.notes.has(id) && !runs.some((other) => other.notes.has(id));
+    run.notes.has(id) && !later.some((other) => other.notes.has(id));
   const count = listed.filter(own).length;
   if (outcome?.kind === "applied") listed = listed.filter((note) => !own(note));
   if (outcome && count > 0) outcomes.set(outcome.latest, { kind: outcome.kind, count });
@@ -395,7 +418,8 @@ export function followEditRuns(shown: string, conversation: Conversation, reopen
  * notes back. So does its turn ending when the version drawn next doesn't hold its edits, but then
  * it is still followed: an answer whose contents come back applies it. Its message being neither
  * waiting nor in the record gives them back as well: taken back before the bot had it, or, in a
- * long conversation opened much later, further back than what is loaded.
+ * long conversation opened much later, further back than what is loaded. That one is followed too:
+ * its message may have reached the bot after all, or load later.
  */
 function follow(run: EditRun, shown: string, conversation: Conversation, reopened: boolean) {
   const { items, outbox } = conversation;
@@ -412,7 +436,7 @@ function follow(run: EditRun, shown: string, conversation: Conversation, reopene
     return hold(run, true);
   }
   if (!asked) {
-    if (run.held && (run.seen || (reopened && run.messageId !== null))) endEditRun(run);
+    if (run.seen || (reopened && run.messageId !== null)) hold(run, false);
     return;
   }
   run.messageId = asked.id;
