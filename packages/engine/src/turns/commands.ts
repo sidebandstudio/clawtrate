@@ -872,6 +872,21 @@ function repliedBack(
   }
   if (handoff.replyLate) return { events: lateReply(state, handoff, turn, newId), effects: [] };
   if (!handoff.replyBack) return none;
+  return sentBack(state, handoff, turn, newId);
+}
+
+/**
+ * The reply of `turn`, its handoff's first, sent to the task that started it as a message from the
+ * bot it went to, keeping the task it came from, which starts a turn there. Nothing for a turn with
+ * no words, a task that is gone or archived, or one whose bot can't run.
+ */
+export function sentBack(
+  state: StateView,
+  handoff: Handoff,
+  turn: Turn,
+  newId: () => string,
+): Decided {
+  const none = { events: [], effects: [] };
   const source = state.task(handoff.sourceTaskId);
   if (source === undefined || source.archivedAt !== null) return none;
   // A retry waits there: a turn of the reply's own would cancel it. The retry is given it instead.
@@ -1531,7 +1546,7 @@ const RUNNER: Record<string, Decider> = {
             handed: turn.handed,
           },
         },
-        ...(status === "finished" ? [] : takenWaits(state, turn)),
+        ...(status === "finished" ? [] : waitsLeft(state, turn)),
         ...settledHandoff(state, turn, status),
         ...back.events,
       ],
@@ -1999,17 +2014,20 @@ function finishedDelegation(state: StateView, turn: Turn): NewEvent[] | undefine
 }
 
 /**
- * The replies a retry's calls waited for and took over from the turns it retries (`handoff.take`):
- * the retry's end is the wait's, whether or not its program closes the call, and so is the engine's.
- * Each comes back to the task by itself again.
+ * The replies to come late once a turn ends without finishing. A retry's calls waited for some and
+ * took them over from the turns it retries (`handoff.take`): the retry's end is the wait's, whether
+ * or not its program closes the call, and so is the engine's. Of others the program gave the call
+ * up (`gaveUp`): the run didn't go on, so they start none, and a retry can wait for them. Each
+ * comes back to the task by itself, with no turn.
  */
-const takenWaits = (state: StateView, turn: Turn): NewEvent[] =>
-  retriedTurns(state, turn)
+const waitsLeft = (state: StateView, turn: Turn): NewEvent[] =>
+  [turn.id, ...retriedTurns(state, turn)]
     .flatMap((id) => state.handoffsOf(id))
-    .filter(({ tool, replyBack, replyLate, turnId }) => {
+    .filter(({ tool, sourceTurnId, replyBack, replyLate, gaveUp, turnId }) => {
       const first = turnId === null ? undefined : state.turn(turnId)?.status;
       const under = first === "queued" || first === "running";
-      return tool === "message_bot" && !replyBack && !replyLate && under;
+      const taken = sourceTurnId !== turn.id && !replyBack && !replyLate;
+      return tool === "message_bot" && (taken || gaveUp) && under;
     })
     .map(({ taskId }) => ({ kind: "handoff.late", taskId: turn.taskId, payload: { taskId } }));
 
@@ -2037,7 +2055,7 @@ function endedByRestart(
         handed: turn.handed,
       },
     },
-    ...takenWaits(state, turn),
+    ...waitsLeft(state, turn),
     ...settledHandoff(state, turn, "stopped"),
   ];
 }

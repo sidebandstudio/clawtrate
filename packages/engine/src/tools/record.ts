@@ -9,10 +9,11 @@ import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
-import { TASK_ONLY } from "../turns/task-result.ts";
+import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
   lateReply,
+  sentBack,
   sendToTask,
   whyCommandRefused,
   whyNotRunnable,
@@ -39,6 +40,10 @@ import { copyFiles, type NamedFile } from "./put.ts";
 /** The reply of a handoff's first turn as it came back to the task that asked, once it has. */
 export const cameBack = (state: StateView, handoff: Handoff): Message | undefined =>
   state.messages(handoff.sourceTaskId).find((message) => message.fromTask === handoff.taskId);
+
+/** Whether the turn answers another bot's reply that came back to its task. */
+const answersReply = (state: StateView, turn: Turn): boolean =>
+  state.message(turn.messageId)?.fromTask !== undefined;
 
 /**
  * The files a handoff carries: those of the request its turn answers, then those of each steer of
@@ -369,22 +374,33 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
   /**
    * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
-   * task the call was made in when it comes, with no turn of its own. One that came already, its
-   * task's first turn finished, comes back now.
+   * task the call was made in when it comes, with no turn of its own. `gaveUpIn` is the turn whose
+   * program gave the call up: while that turn goes on, with no Stop asked for, the reply starts a
+   * turn there (`starts`), as one that was not waited for does, and under the same rule: never for
+   * a turn that itself answers a reply. One that came already, its task's first turn finished,
+   * comes back now.
    */
   "handoff.late"(state, command, newId) {
     const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
     const handoff = state.handoffOf(taskId);
     if (handoff?.tool !== "message_bot" || handoff.replyBack || handoff.replyLate) return NONE;
+    const { gaveUpIn } = command.payload;
+    const turn = typeof gaveUpIn === "string" ? state.turn(gaveUpIn) : undefined;
+    const starts =
+      turn?.taskId === handoff.sourceTaskId &&
+      turn.status === "running" &&
+      !turn.stopRequested &&
+      !answersReply(state, turn);
     const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
     if (first?.status === "queued" || first?.status === "running") {
-      const payload = { taskId };
+      const payload = { taskId, ...(starts && { starts }) };
       return {
         events: [{ kind: "handoff.late", taskId: handoff.sourceTaskId, payload }],
         effects: [],
       };
     }
     if (first?.status !== "finished") return NONE;
+    if (starts) return sentBack(state, handoff, first, newId);
     return { events: lateReply(state, handoff, first, newId), effects: [] };
   },
 
@@ -471,7 +487,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
     // A call that does not wait has the reply come back, unless the turn making it answers a reply
     // that came back: two bots never answer each other's replies on and on.
-    const answering = source && state.message(source.messageId)?.fromTask !== undefined;
+    const answering = source !== undefined && answersReply(state, source);
     const replyBack =
       handoff === "here" ||
       (tool === "message_bot" && command.payload.replyBack === true && !answering);
@@ -709,13 +725,20 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE bots SET can_use_mac = ? WHERE id = ?").run(Number(on), String(botId));
     if (!on) db.prepare("UPDATE tasks SET can_use_mac = 0 WHERE bot_id = ?").run(String(botId));
   },
-  /** With `late: false`, a call waits for the reply again, and it no longer comes back by itself. */
+  /**
+   * With `starts`, the reply comes back as one not waited for does, with a turn, unless the run
+   * then ends without finishing. With `late: false`, a call waits for the reply again, and it no
+   * longer comes back by itself.
+   */
   "handoff.late"(db, event) {
-    const [from, to] = event.payload.late === false ? [2, 0] : [0, 2];
-    db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ? AND reply_back = ?").run(
-      to!,
-      String(event.payload.taskId),
-      from!,
+    const { taskId, late, starts } = event.payload;
+    const change = late === false ? [0, 2, 2] : starts === true ? [GAVE_UP, 0, 0] : [2, 0, GAVE_UP];
+    const [to, from, or] = change as [number, number, number];
+    db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ? AND reply_back IN (?, ?)").run(
+      to,
+      String(taskId),
+      from,
+      or,
     );
   },
   "task.origin"(db, event) {

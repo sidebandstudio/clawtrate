@@ -43,7 +43,10 @@ export interface ToolContext {
   readonly files: Pick<FileStore, "hold" | "release">;
   /** Removes the stored files no task holds. */
   sweepFiles(): void;
-  /** Aborted when the call ends: the request closed, the token ended or the engine stopped. */
+  /**
+   * Aborted when the call ends: the request closed, the token ended or the engine stopped. Its
+   * reason is `SESSION_ENDED` when the token ended or the engine stopped.
+   */
   readonly signal: AbortSignal;
   /** Commits a command with the engine's own scope, under `id` when given, else one of its own. */
   commit(kind: string, payload: Payload, id?: string): CommitResult;
@@ -76,6 +79,9 @@ export interface ToolContext {
 
 /** What the tools use of the agents' programs: the same looks and sign-ins the app's calls run. */
 export type ToolPrograms = Pick<AgentWork, "list" | "signInOf" | "subscribe" | "callers">;
+
+/** Why a call's `signal` is aborted when its session ended, or the engine stopped, under it. */
+export const SESSION_ENDED = "session-ended";
 
 /** One turn starts at most this many tasks, with `start_task` and `message_bot` together. */
 export const MAX_TASKS_PER_TURN = 5;

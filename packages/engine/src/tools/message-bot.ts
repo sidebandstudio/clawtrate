@@ -5,7 +5,14 @@ import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { cameBack, MAX_TASK_CHAIN } from "./record.ts";
 import type { StoredEvent } from "../types.ts";
-import { defineTool, MAX_TASKS_PER_TURN, refuse, startCounted, type ToolContext } from "./tool.ts";
+import {
+  defineTool,
+  MAX_TASKS_PER_TURN,
+  refuse,
+  SESSION_ENDED,
+  startCounted,
+  type ToolContext,
+} from "./tool.ts";
 import { MAX_ASKED_BOT_CHARS, MAX_ASKED_CHARS } from "../wire/frames.ts";
 
 /** The other bot's reply that `message_bot` returns is cut to this many characters. */
@@ -88,7 +95,8 @@ export const messageBot = defineTool({
     "without, returns the new task's id at once, and the reply comes back " +
     "to this task as a message from that bot. When too many calls already wait, it returns the " +
     "id at once, says it did not wait, and the reply comes back the same way. A reply that comes " +
-    "after a wait ended comes back to this task too, and you see it on your next turn. A reply does not " +
+    "after a wait ended comes back to this task too: it starts a turn when your program gave the " +
+    "call up and your turn went on, and otherwise you see it on your next turn. A reply does not " +
     "come back to a turn that is itself answering a reply: wait for it there. Counts " +
     `against the ${MAX_TASKS_PER_TURN} tasks one turn can start; tasks started from tasks go at ` +
     `most ${MAX_TASK_CHAIN} deep.`,
@@ -127,10 +135,15 @@ export const messageBot = defineTool({
       }
       if (waited) {
         // Its first turn's end, or that turn cancelled before it started (by a Stop of this turn).
+        // A Stop of this call's own run ends the wait too. That run ending as it should doesn't: a
+        // helper of the bot's can still be waiting in the background then.
         ended = await context.nextEvent(
           (event) =>
             ((event.kind === "turn.ended" || event.kind === "turn.cancelled") &&
               event.payload.turnId === turnId) ||
+            (event.kind === "turn.stopping" &&
+              context.turnId !== undefined &&
+              event.payload.turnId === context.turnId) ||
             personWrote(context, event),
         );
       }
@@ -154,9 +167,12 @@ export const messageBot = defineTool({
       context.elsewhere && context.turnId !== undefined
         ? context.startedThisTurn(context.turnId)
         : undefined;
-    if (ended === undefined || !ended.kind.startsWith("turn.")) {
-      // The reply still comes back here when it comes, with no turn of its own.
-      context.commit("handoff.late", { taskId });
+    const itsTurn = ended?.kind === "turn.ended" || ended?.kind === "turn.cancelled";
+    if (ended === undefined || !itsTurn) {
+      // The reply still comes back here when it comes: with a run of its own when the program gave
+      // the call up and this run goes on, which the command checks, and else with none.
+      const gaveUp = ended === undefined && context.signal.reason !== SESSION_ENDED;
+      context.commit("handoff.late", { taskId, ...(gaveUp && { gaveUpIn: context.turnId }) });
       return naming(
         `${started} Its reply did not come in time. It comes back to this task when it does.`,
       );
