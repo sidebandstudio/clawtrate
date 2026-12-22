@@ -213,16 +213,14 @@ function drawnRow(
       };
     }
     case "queued": {
-      const wait = waitingComputer(machines, message.waitsFor);
+      // A file can't join this phone's draft, and a reply needs the message it answers.
+      const canEdit = on !== undefined && message.attachments.length === 0 && !message.replyToId;
+      const wait = waitingComputer(machines, message.waitsFor, canEdit);
       return {
         ...row,
         caption: wait?.label ?? W.queued,
         actions: [
-          // The engine takes a queued message back; a file it keeps can't join this phone's draft,
-          // and a reply's words would come back without the message it answers.
-          ...(on !== undefined && message.attachments.length === 0 && !message.replyToId
-            ? [{ label: "Edit", command: "takeBackMessage" } as const]
-            : []),
+          ...(canEdit ? [{ label: "Edit", command: "takeBackMessage" } as const] : []),
           ...(sendNow && !wait?.removed
             ? [{ label: sendName("steer"), command: "sendQueuedNow" } as const]
             : []),

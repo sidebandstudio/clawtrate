@@ -4574,7 +4574,9 @@ describe("the iOS app", () => {
           waitFor({ text: lit(W.needsSubscription("Pip", here)) }, 60_000),
           waitFor({
             id: "outgoing-waiting",
-            text: lit("And the roses?, That computer was removed. Choose where this bot works."),
+            text: lit(
+              "And the roses?, That computer is no longer in your list. Edit this message to send it where the bot works now, or cancel it.",
+            ),
           }),
           typeInto("composer-field", "Now the beans"),
           see({ id: "send", enabled: false }),

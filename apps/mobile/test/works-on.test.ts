@@ -421,13 +421,19 @@ describe("F-046: on iPhone, a chat", () => {
       withOutgoing([], transcript, true, "Pip", true, false, [], "Garden Mac", true, machines).find(
         (row) => row.kind === "outgoing",
       );
-    const removed = "That computer was removed. Choose where this bot works.";
+    const removed =
+      "That computer is no longer in your list. Edit this message to send it where the bot works now, or cancel it.";
     expect(message([])).toMatchObject({
       caption: removed,
       status: removed,
       actions: [{ command: "takeBackMessage" }, { command: "cancelQueued" }],
     });
     expect(spokenState(queued, true, null, true, false, "Garden Mac", [])).toBe(removed);
+    expect(
+      spokenState({ ...queued, replyToId: "prior" }, true, null, true, false, "Garden Mac", []),
+    ).toBe(
+      "That computer is no longer in your list, so this can't be sent. Cancel it and write it again.",
+    );
     expect(message([MACHINES[0]!])).toMatchObject({ caption: removed });
     expect(message(MACHINES)).toMatchObject({ caption: W.waitingFor("Studio") });
     expect(message(MACHINES.map((each) => ({ ...each, connected: true })))).toMatchObject({
