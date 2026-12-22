@@ -107,6 +107,8 @@ type Active = {
   disconnected?: boolean;
   endedWhileStarting?: TaskCall;
   sent?: SpokenSend;
+  /** Stops hearing the host end the call. */
+  unheard?: (() => void) | undefined;
   early: string[];
   taken: Set<string>;
   queue: Reply[];
@@ -231,6 +233,8 @@ export function createCallSession({
     current = null;
     release();
     const cut = silence(recorded ? null : callId);
+    mine.unheard?.();
+    speech.over?.();
     if (!recorded && callId !== null) {
       // None of the replies still waiting to be read was heard.
       const waiting = mine.queue.filter((reply) => heard(callId, reply, 0));
@@ -408,6 +412,9 @@ export function createCallSession({
         speaking: null,
         nudge: 0,
       });
+      mine.unheard = speech.onStopped?.((why) =>
+        end(mine, why === null ? { kind: "ended" } : { kind: "failed", message: why }),
+      );
       hear(mine);
     },
     mute() {

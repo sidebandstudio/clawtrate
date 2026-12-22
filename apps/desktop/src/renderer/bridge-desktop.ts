@@ -173,6 +173,7 @@ export async function createDesktopBridge(
     onChatLink: (listener) => api.onChatLink(listener),
     notifications: api.notifications,
     ...(api.speech ? { speech: api.speech } : {}),
+    ...(api.call ? { callSpeech: api.call.speech, voice: api.call.voice } : {}),
     ...(api.haptic ? { haptic: api.haptic } : {}),
     onThermalState: (listener) => api.onThermalState((raw) => listener(thermalStateOf(raw))),
     onLowPower: (listener) => api.onLowPower((raw) => listener(lowPowerOf(raw))),
