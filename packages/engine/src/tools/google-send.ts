@@ -270,14 +270,11 @@ export function sendGmail(use: GoogleUse) {
         }
         // From here to the request nothing is waited for, so nothing can come between these checks
         // and the email.
-        const pending = record.pendingMail.get(requestId);
+        const approvedBy = record.pendingMail.get(requestId)?.approvedBy;
         if (
           stopped() ||
-          !pending ||
-          (pending.approvedByDevice &&
-            (!pending.approvedByDevice() ||
-              record.view((s) => s.request(turnId, requestId!)?.action?.mail?.digest) !==
-                mail.digest))
+          (approvedBy !== "owner" && !approvedBy?.()) ||
+          record.view((s) => s.request(turnId, requestId!)?.action?.mail?.digest) !== mail.digest
         ) {
           mark("not-sent");
           log("failed");

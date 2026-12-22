@@ -560,22 +560,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             : undefined;
         const mail = request?.action?.mail;
         const chosen = (payload.answer as { optionId?: unknown } | null)?.optionId;
-        if (
-          request?.status === "open" &&
-          mail &&
-          chosen !== DECLINE &&
-          !connectedAccounts(scopes, deviceId)
-        ) {
-          const pending = record.pendingMail.get(request.id);
+        if (request?.status === "open" && mail && chosen !== DECLINE) {
+          const call = record.pendingMail.get(request.id);
+          const pending =
+            call?.turnId === request.turnId && call.digest === mail.digest ? call : undefined;
+          const owner = connectedAccounts(scopes, deviceId);
           const paired = deviceId !== undefined && devices.ownerApproval(deviceId);
           const permitted = () =>
             !!paired &&
             paired() &&
             pending !== undefined &&
-            pending.turnId === request.turnId &&
-            pending.digest === mail.digest &&
             record.view((state) => state.connectedHere(pending.connectionId));
-          if (!pending || chosen !== MAIL_SEND || !permitted()) {
+          if (!owner && (chosen !== MAIL_SEND || !permitted())) {
             if (chosen === MAIL_SEND) refusedSend(request, mail.from, deviceId);
             return {
               t: "result",
@@ -585,10 +581,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             };
           }
           // The normal answer check still requires this card's digest. Only the command
-          // that actually moved this request to sending may bind its device.
-          approved = () => {
-            pending.approvedByDevice = permitted;
-          };
+          // that actually moved this request to sending may record who approved it.
+          if (pending && chosen === MAIL_SEND) {
+            approved = () => {
+              pending.approvedBy = owner ? "owner" : permitted;
+            };
+          }
         }
       }
       if (kind === "request.answer") {

@@ -232,8 +232,12 @@ async function setup(
       requestId,
       reply,
       end: () => end.abort(),
-      /** The approval as the record takes it, before the call learns of it. */
-      approve: () => commit("mail.state", { turnId, requestId, state: "sending" }),
+      /** The owner's approval, before the call learns of it. */
+      approve: () => {
+        const { receipt } = commit("mail.state", { turnId, requestId, state: "sending" });
+        expect(receipt.status).toBe("accepted");
+        record.pendingMail.get(requestId)!.approvedBy = "owner";
+      },
       learn: () => learn({ optionId: "send" }),
     };
   };
@@ -354,6 +358,23 @@ async function setup(
 const raw = (text: string) => Buffer.from(text, "base64url").toString("utf8");
 
 const note = { to: ["ferry@example.com"], subject: "Hours", body: "Open at noon." };
+
+it("#4146: an email marked as sending without an approver never goes to Gmail", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId } = await s.working();
+  const asked = s.direct(taskId, note);
+  const { turnId, requestId } = asked;
+  const { receipt } = s.commit("mail.state", { turnId, requestId, state: "sending" });
+  expect(receipt.status).toBe("accepted");
+  expect(s.record.pendingMail.get(requestId)?.approvedBy).toBeUndefined();
+  asked.learn();
+  expect(await asked.reply).toEqual(HALTED);
+  expect(s.mailOf(taskId, requestId)?.state).toBe("not-sent");
+  expect(s.fake.sent).toHaveLength(0);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "failed", count: 0 }]);
+  expect(s.record.pendingMail.size).toBe(0);
+});
 
 it("#4146: a different account taking the same address never transfers approval or its log", async () => {
   const s = await setup({ away: "connection.connect" });

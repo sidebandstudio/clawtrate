@@ -90,7 +90,7 @@ export class EngineRecord {
       turnId: string;
       digest: string;
       connectionId: string;
-      approvedByDevice?: () => boolean;
+      approvedBy?: "owner" | (() => boolean);
     }
   >();
   /** Available only on a record opened with its own bots folder. */
