@@ -131,6 +131,10 @@ const upgrade = (
   },
 });
 
+/** A queued message's run: on the engine its turn's own id, on the gateway the message's. */
+const queuedRun = (transcript: Transcript, messageId: string) =>
+  transcript.outbox.find((each) => each.id === messageId)?.runId ?? messageId;
+
 function message(
   id: string,
   text: string,
@@ -1892,7 +1896,7 @@ export function liveCommand(
           each.id === command.messageId ? { ...each, status: "cancelled" } : each,
         ),
         runs: transcript.runs.map((each) =>
-          each.id === command.messageId && each.state === "queued"
+          each.id === queuedRun(transcript, command.messageId) && each.state === "queued"
             ? { ...each, state: "cancelled" }
             : each,
         ),
@@ -1906,7 +1910,9 @@ export function liveCommand(
             ? { ...each, status: "sent", mode: "steer", runId: "run-live" }
             : each,
         ),
-        runs: transcript.runs.filter((each) => each.id !== command.messageId),
+        runs: transcript.runs.filter(
+          (each) => each.id !== queuedRun(transcript, command.messageId),
+        ),
       }));
       return Promise.resolve();
     case "takeBackMessage": {
@@ -1921,7 +1927,7 @@ export function liveCommand(
           each.id === command.messageId ? { ...each, status: "cancelled" } : each,
         ),
         runs: transcript.runs.map((each) =>
-          each.id === command.messageId && each.state === "queued"
+          each.id === queuedRun(transcript, command.messageId) && each.state === "queued"
             ? { ...each, state: "cancelled" }
             : each,
         ),
@@ -2018,6 +2024,13 @@ export function liveCommand(
               .flatMap((block) => (block.kind === "text" ? [block.text] : []))
               .join(""),
             now,
+            {
+              attachments: (recorded.attachments ?? []).map((file) => ({
+                fileName: file.fileName,
+                mimeType: file.mimeType ?? "",
+                sizeBytes: file.sizeBytes ?? 0,
+              })),
+            },
           ));
       if (!original) return Promise.reject(new Error("That message is no longer held here."));
       const id = `msg-${Math.random().toString(36).slice(2, 8)}`;
