@@ -44,6 +44,13 @@
   background: var(--bg-scrim);
 }
 
+/* A sheet with another open over it, until that one closes: only the one in use shows, over one
+   scrim. A page stays in sight behind its sheets. */
+.b-dialog[data-under]:not([data-kind="page"]),
+.b-dialog[data-under]:not([data-kind="page"])::backdrop {
+  visibility: hidden;
+}
+
 .b-dialog[data-kind="settings"] {
   width: min(800px, calc(100vw - 48px));
   height: min(640px, calc(100dvh - 48px));
