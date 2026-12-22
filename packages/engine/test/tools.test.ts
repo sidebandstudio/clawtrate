@@ -88,10 +88,10 @@ import {
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
-/** A turn that waits until the test lets it go, then says "Done". */
-const HOLD: ScriptStep[] = [
+/** A turn that waits until the test lets it go, then says `text`. */
+const hold = (text = "Done"): ScriptStep[] => [
   { type: "pause", ms: 1 },
-  { type: "say", pieces: ["Done"] },
+  { type: "say", pieces: [text] },
 ];
 
 /** Resolves with the first committed event that matches. */
@@ -120,6 +120,8 @@ async function engine(
     /** The agent takes the engine's receipts on its calls (`engineReceipts`). */
     receipts?: boolean;
     canSteer?: boolean;
+    /** What each turn says once let go; "Done" when not given. */
+    says?: string;
   } = {},
 ) {
   const path = recordPath();
@@ -130,7 +132,7 @@ async function engine(
   let released = false;
   const held: (() => void)[] = [];
   const agent = new ScriptedAgent({
-    turns: Array.from({ length: 10 }, () => HOLD),
+    turns: Array.from({ length: 10 }, () => hold(options.says)),
     capabilities: { canSteer: options.canSteer ?? false },
     clock: {
       sleep: () =>
@@ -3991,6 +3993,43 @@ if (process.argv[2] === "serve") {
     expect(read.left_out).toBeGreaterThan(0);
     expect(read.messages.length + read.left_out).toBe(READ_TASK_MESSAGES);
     expect(read.messages.at(-1)?.text.startsWith(String(READ_TASK_MESSAGES - 1))).toBe(true);
+  });
+
+  /** Bo's reply `says`, as `message_bot` hands it to Ada. */
+  const replyOf = async (says: string) => {
+    const e = await engine({ says });
+    const { call } = await e.client((await e.working()).token);
+    const reply = call("message_bot", { bot: "Bo", message: "Write it", wait: true });
+    await vi.waitFor(() => expect(e.held).toHaveLength(2));
+    // Bo's turn ends; Ada's, which waits for it, runs on.
+    e.held.splice(1)[0]!();
+    return reply;
+  };
+  const LEFT_OUT = "\n[The rest is left out.]";
+
+  it.each([
+    ["two-unit emoji", "x", "\u{1fab4}", 7],
+    ["a family of joined emoji", "x", "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}", 1],
+    ["an emoji with a skin tone", "xx", "\u{1f44d}\u{1f3fd}", 3],
+    ["flags", "xx", "\u{1f1f8}\u{1f1ea}", 3],
+    ["a letter with its accents", "xx", "e\u0301\u0323", 4],
+    ["emoji that end at the limit", "", "\u{1fab4}", 8],
+  ])("#3977: a long tool result ends in whole characters: %s", async (_, before, char, kept) => {
+    // A reply holds at most 8,000 characters, so these are 16 units each: they leave the last 16.
+    const filled = `e${"\u0301".repeat(15)}`.repeat(MAX_TOOL_RESULT_CHARS / 16 - 1) + before;
+    expect(await replyOf(filled + char.repeat(20))).toEqual({
+      text: `${filled}${char.repeat(kept)}${LEFT_OUT}`,
+      error: false,
+    });
+  });
+
+  it("#3977: a tool result that is one endless character is still cut near the limit, between code points", async () => {
+    const endless = "\u{1f469}\u200d".repeat(30_000);
+    // The limit falls between the two halves of an emoji.
+    expect(await replyOf(endless)).toEqual({
+      text: `${endless.slice(0, MAX_TOOL_RESULT_CHARS - 1)}${LEFT_OUT}`,
+      error: false,
+    });
   });
 
   it("reports its own picture's outcome, not another change of its bot that settled first", async () => {
