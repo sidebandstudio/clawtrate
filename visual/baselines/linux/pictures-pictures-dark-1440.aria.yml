@@ -76,15 +76,15 @@
     - group "Otto":
       - paragraph: Here is the picture you asked for.
     - figure:
-      - 'button "Picture made from the description: A sun over a green hill, in flat solid colours"':
-        - 'img "Picture made from the description: A sun over a green hill, in flat solid colours"'
+      - button "A picture the bot handed over":
+        - img "A picture the bot handed over"
       - button "More"
       - status
     - toolbar "Actions for Otto's message":
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Worked 1 action
+    - group: Worked for 10s 1 action
     - status
   - button "Attach files"
   - textbox "Message Otto"
