@@ -4,6 +4,7 @@
 // does not run.
 
 import {
+  notCheckedLine,
   notHeldLine,
   RulesNotHeldError,
   ScriptedAgent,
@@ -300,6 +301,47 @@ describe("#3548: a bot's rules on the engine", () => {
       tools: ["mcp__mail"],
       ruleStatus: { deny: { mcp__docs: "bypassable", mcp__mail: "bypassable" } },
     });
+  });
+
+  it("#4320: a turn its bot's rules stopped keeps the line as its message and its detail, whatever stopped it", async () => {
+    const line = notHeldLine("Codex", ["using docs"]);
+    const unchecked = notCheckedLine("Codex", ["using docs"]);
+    const midway = { kind: "other" as const, rulesNotHeld: true as const, message: line };
+    const cases = [
+      // Before the run, by the engine itself: no rule about one tool holds on Codex.
+      { deny: "mcp__docs__read", message: notHeldLine("Codex", ["using docs's read"]) },
+      // Before the run, by its agent's program: it can't be held to it, or couldn't be asked.
+      { deny: "mcp__docs", message: line, thrown: new RulesNotHeldError(line, ["mcp__docs"]) },
+      { deny: "mcp__docs", message: unchecked, thrown: new RulesNotHeldError(unchecked) },
+      // During the run.
+      { deny: "mcp__docs", message: line, failure: midway },
+    ];
+    for (const { deny, message, thrown, failure } of cases) {
+      const agent = new ScriptedAgent({
+        turns: failure ? [[{ type: "end", outcome: "failed", failure }]] : [],
+      });
+      const { peer, botId } = await engineWith("codex", agent, () => {
+        if (thrown) throw thrown;
+      });
+      await command(peer, "bot.update", { botId, rules: { deny: [deny] } });
+      const taskId = made(await command(peer, "task.create", { botId, title: "Notes" }));
+      await command(peer, "message.send", { taskId, text: "Hello" });
+      expect((await ended(peer, taskId)).turns).toMatchObject([
+        { status: "failed", failureKind: "other", failureMessage: message, failureDetail: message },
+      ]);
+    }
+  });
+
+  it("#4320: any other failure of a bot with rules has no detail", async () => {
+    const failure = { kind: "other" as const, message: "It stopped." };
+    const agent = new ScriptedAgent({ turns: [[{ type: "end", outcome: "failed", failure }]] });
+    const { peer, botId } = await engineWith("codex", agent);
+    await command(peer, "bot.update", { botId, rules: { deny: ["mcp__docs"] } });
+    const taskId = made(await command(peer, "task.create", { botId, title: "Notes" }));
+    await command(peer, "message.send", { taskId, text: "Hello" });
+    const [turn] = (await ended(peer, taskId)).turns as Frame[];
+    expect(turn).toMatchObject({ failureKind: "other", failureMessage: "It stopped." });
+    expect(turn).not.toHaveProperty("failureDetail");
   });
 
   it("#4320: a bot stopped before Codex ever reported its servers says which rule isn't held", async () => {

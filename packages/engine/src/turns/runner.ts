@@ -464,6 +464,10 @@ function choiceFor(
 const isTooLong = (failure: Failure | undefined): boolean =>
   failure?.kind === "other" && failure.tooLong === true;
 
+/** Whether the turn's failure is a rule of its bot's that its agent's program can't be held to. */
+const isRulesNotHeld = (failure: Failure | undefined): boolean =>
+  failure?.kind === "other" && failure.rulesNotHeld === true;
+
 /** Name the agent that ran this turn even if the bot later changes subscriptions. */
 function failureLine(agent: string, failure: Failure | undefined): string | undefined {
   if (failure?.kind === "busy") return `${agentNames[agent] ?? "The agent"} is busy right now`;
@@ -586,7 +590,9 @@ const failureOf = (error: unknown): Failure =>
       ? { kind: "home_changed" }
       : error instanceof SignInLineError
         ? { kind: "auth_required" }
-        : { kind: "other", message: reason(error) };
+        : error instanceof RulesNotHeldError
+          ? { kind: "other", rulesNotHeld: true, message: error.message }
+          : { kind: "other", message: reason(error) };
 
 /**
  * Whether a task's saved conversation goes on in the folder its subscription is confirmed on now
@@ -1069,7 +1075,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         ? failureText(failure.message)
         : isTooLong(failure)
           ? (failureText(failure?.message) ?? line ?? null)
-          : null;
+          : isRulesNotHeld(failure)
+            ? (line ?? failureText(failure?.message))
+            : null;
     // The model choice an authentication is asked for, or the one refused, one line.
     const choice =
       failure?.kind === "auth_required"
@@ -2125,7 +2133,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // A bot never runs without its rules: one its agent's program can't hold stops the turn.
     const cannot = bot.botRules ? unenforced(bot.botRules, RULES_ENFORCED[bot.agent] ?? []) : [];
     if (cannot.length > 0) {
-      return finish(turn, "failed", { kind: "other" }, rulesNotHeldLine(bot.agent, cannot));
+      const line = rulesNotHeldLine(bot.agent, cannot);
+      return finish(turn, "failed", { kind: "other", rulesNotHeld: true }, line);
     }
     const { canSteer } = adapter.capabilities();
     const subscription = bot.subscription ?? bot.agent;

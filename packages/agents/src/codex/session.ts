@@ -317,7 +317,8 @@ export class CodexSession implements AgentSession {
     this.#toolServers.add(name);
     this.#reportTools();
     const { message } = this.#notHeld;
-    if (this.#turn) this.#end(this.#turn, { failure: { kind: "other", message } });
+    if (this.#turn)
+      this.#end(this.#turn, { failure: { kind: "other", rulesNotHeld: true, message } });
     void this.close();
   }
 

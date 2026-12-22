@@ -619,6 +619,8 @@ export type TurnFailure =
    * `tooLong`: the program said its conversation no longer fits its model. A mark on `other`, not a
    * kind of its own, so an engine from before it takes a machine's failure as it always did.
    * `acted`, beside it: the program did something in the turn that none of the turn's events show.
+   * `rulesNotHeld`: the program can't be held to a rule of the bot's, or couldn't be asked, and
+   * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
    */
   | {
       readonly kind: "other";
@@ -626,6 +628,7 @@ export type TurnFailure =
       readonly requestLimit?: true;
       readonly tooLong?: true;
       readonly acted?: true;
+      readonly rulesNotHeld?: true;
     }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the

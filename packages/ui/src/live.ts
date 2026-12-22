@@ -1390,7 +1390,8 @@ export const REASON_UNDER_DETAILS = "The reason is under Details.";
 
 /**
  * On the engine, a failure of no kind of its own whose message is the engine's line, saying what to
- * do instead: a conversation too long to go on. The program's own words are beside it.
+ * do instead: a conversation too long to go on, or a rule the bot's agent can't be held to. The
+ * program's own words, or that line again, are beside it.
  */
 const saysWhatToDo = (run: Run): boolean =>
   run.error?.kind === "other" && run.error.detail !== undefined;
@@ -1458,10 +1459,13 @@ export function turnErrorOf(
   const engine = connection?.engine === true;
   // No message is known to have started it: said to be for an earlier one, with no Try again.
   const earlier = forEarlierMessage(run, transcript);
-  const notRun =
+  const instead =
+    engine && (ending.kind === "failed" || ending.kind === "not-run") && saysWhatToDo(run);
+  const words =
     ending.kind === "not-run" || ending.kind === "not-started"
       ? notRunWords(ending, bot, earlier, connection)
       : null;
+  const notRun = words && instead ? { ...words, reason: run.error!.message, ways: [] } : words;
   // A message the gateway couldn't run while the task was still being set up is a race of its own
   // (#1314): a second one is no sign that sending again won't help, and says the same.
   const repeated =
@@ -1471,7 +1475,6 @@ export function turnErrorOf(
     repeatedNotRun(run, transcript.runs, transcript.items);
   const cause = ending.kind === "not-run" ? ending.cause : null;
   const busy = engine && ending.kind === "failed" && run.error?.kind === "busy";
-  const instead = engine && ending.kind === "failed" && saysWhatToDo(run);
   // The app's own limit and the gateway's are worded apart: each says who ended the turn.
   const title = notRun
     ? notRun.title
@@ -1490,7 +1493,8 @@ export function turnErrorOf(
       ? retry
       : null;
   const reason = notRun
-    ? cause?.kind === "other" &&
+    ? !instead &&
+      cause?.kind === "other" &&
       namesModel(cause) &&
       (repeated || !resend) &&
       !run.retryGatewayChanged

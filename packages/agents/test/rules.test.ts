@@ -588,7 +588,7 @@ describe("#4320: a rule about a tool server on Codex", () => {
       "This bot's rules are not enforced on Codex: using codex_apps. Change its rules or what it runs on.";
     expect(await play.events.until(ended)).toMatchObject({
       outcome: "failed",
-      failure: { kind: "other", message },
+      failure: { kind: "other", rulesNotHeld: true, message },
     });
     await play.events.until(closed);
     expect(play.stops()).toBe(1);
