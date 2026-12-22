@@ -106,7 +106,9 @@ describe("F-565: the line a task a bot started shows", () => {
 describe("F-565: the brief a task a bot started begins with", () => {
   it("F-565: is drawn as the bot's brief, named for it, not as the person's message", () => {
     const starter = starterOf(started, [pip], { pip: [main] })!;
-    const markup = html(createElement(BriefTurn, { text: "Compare the two routes.", starter }));
+    const markup = html(
+      createElement(BriefTurn, { text: "Compare the two routes.", messageId: "m-1", starter }),
+    );
     expect(markup).toContain('data-role="brief"');
     expect(markup).toContain('<figcaption class="brief-head">');
     expect(text(markup)).toBe("Pip's briefCompare the two routes.");
@@ -116,7 +118,7 @@ describe("F-565: the brief a task a bot started begins with", () => {
 
   it("F-565: without a listed bot it is still the bot's brief, by its id, without an avatar", () => {
     const starter = starterOf(started, [], {})!;
-    const markup = html(createElement(BriefTurn, { text: "Go.", starter }));
+    const markup = html(createElement(BriefTurn, { text: "Go.", messageId: "m-1", starter }));
     expect(text(markup)).toBe("pip's briefGo.");
     expect(markup).not.toContain('class="avatar"');
   });
