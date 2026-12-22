@@ -11,6 +11,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type { Effect, EngineRecord } from "../src/index.ts";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { createTurnRunner, Live, subscriptionDeciders } from "../src/index.ts";
+import { ATTEMPT_INTRO, HISTORY_CLOSE, HISTORY_OPEN } from "../src/turns/handoff.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { BEFORE_RETRIES, recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve } from "./socket.ts";
@@ -1037,5 +1038,84 @@ describe("a retry whose conversation is too long for its agent", () => {
     } finally {
       await runner.close();
     }
+  });
+});
+
+describe("a retry in a new conversation", () => {
+  it("#4390: is given what its first attempt said and was sent, marked as an earlier attempt, and each once", async () => {
+    const e = retries();
+    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    const say = (turnId: string, text: string) =>
+      e.ok("turn.message", { turnId, messageId: randomUUID(), text, whole: true });
+    e.ok("message.send", { taskId, text: "The launch is on Friday" });
+    const before = e.record().snapshot(taskId).turns[0]!.id;
+    e.ok("turn.begin", { turnId: before, subscriptionId: "codex" });
+    e.ok("turn.hand", { turnId: before, told: [] });
+    say(before, "Noted.");
+    e.ok("turn.end", { turnId: before, status: "finished" });
+
+    // The first attempt: half done, sent something on the way, given a reply that came back late.
+    e.ok("message.send", { taskId, text: "Read the note" });
+    const first = e.record().snapshot(taskId).turns.at(-1)!;
+    e.ok("turn.begin", { turnId: first.id, subscriptionId: "codex", canSteer: true });
+    e.ok("turn.hand", { turnId: first.id, told: [] });
+    say(first.id, "Page one is read.");
+    const sent = e.ok("message.send", { taskId, text: "Skip page two" });
+    e.ok("message.hand", { messageId: String(sent.events[0]!.payload.messageId) });
+    // The agent took it: no worker runs here to say so.
+    e.raw("UPDATE effects SET status = 'succeeded' WHERE kind = 'turn.steer'");
+    e.raw(
+      `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, from_bot, from_task, handed_at)
+       SELECT 'late-reply', task_id, 'person', 'Build 41.', 'sent', created_at, ordinal + 100, 'bo', 'task-of-bo', handed_at
+       FROM messages WHERE id = ?`,
+      first.messageId,
+    );
+    e.ok("turn.end", {
+      turnId: first.id,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "The usage limit was reached.",
+      resetsAt: RESET,
+    });
+    e.ok("turn.retry.schedule", { turnId: first.id });
+    const retryTurnId = String((await e.fire(first.id))?.events[1]?.payload.turnId);
+
+    const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Read."] }]] });
+    const clock = manualClock();
+    clock.advance(RESET + 50);
+    const folder = tempDir("retry-bot-");
+    const runner = createTurnRunner({
+      record: e.record(),
+      clock,
+      live: new Live(),
+      agents: new Map([["codex", agent]]),
+      resolveBot: async () => ({
+        agent: "codex",
+        folder,
+        subscription: "codex",
+        instructions: "Be brief.",
+      }),
+    });
+    try {
+      await runner.handlers["turn.start"]!({
+        payload: { turnId: retryTurnId },
+        taskId,
+      } as unknown as Effect);
+    } finally {
+      await runner.close();
+    }
+    expect(e.turnOf(taskId, retryTurnId)).toMatchObject({ status: "finished" });
+    const prompt = agent.prompts[0]!;
+    const history = prompt.slice(prompt.indexOf(HISTORY_OPEN), prompt.indexOf(HISTORY_CLOSE));
+    expect(history).toContain(ATTEMPT_INTRO);
+    expect(history).toMatch(/\[You, in an earlier attempt, [\d :-]+\]\nPage one is read\./u);
+    expect(history).toMatch(/\[The person, in an earlier attempt, [\d :-]+\]\nSkip page two/u);
+    // What came before is not of the attempt.
+    expect(history).toMatch(/\[The person, [\d :-]+\]\nThe launch is on Friday/u);
+    expect(history).toMatch(/\[You, [\d :-]+\]\nNoted\./u);
+    for (const words of ["Page one is read.", "Skip page two", "Build 41.", "Read the note"]) {
+      expect(prompt.split(words), words).toHaveLength(2);
+    }
+    expect(prompt.endsWith("Read the note")).toBe(true);
   });
 });

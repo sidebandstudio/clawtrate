@@ -312,6 +312,7 @@ type TurnView = Pick<
   | "turnStart"
   | "turnOutput"
   | "didAnything"
+  | "waitingMessages"
 >;
 
 export function turnView(db: DatabaseSync): TurnView {
@@ -525,6 +526,18 @@ export function turnView(db: DatabaseSync): TurnView {
              OR EXISTS (SELECT 1 FROM handoffs WHERE handoffs.source_turn_id = turns.id))`,
         )
         .get(turnId) !== undefined,
+    waitingMessages: (taskId) =>
+      new Set(
+        db
+          .prepare(
+            `SELECT message_id AS id FROM turns WHERE task_id = ? AND status = 'queued'
+             UNION SELECT json_extract(payload_json, '$.messageId') FROM effects
+               WHERE kind = 'turn.steer' AND status IN ('pending', 'running')
+                 AND json_extract(payload_json, '$.taskId') = ?`,
+          )
+          .all(taskId, taskId)
+          .map((row) => String(row.id)),
+      ),
     turnStart(turnId) {
       const row = db
         .prepare(

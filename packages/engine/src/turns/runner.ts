@@ -621,8 +621,6 @@ interface Held {
   history?: string | undefined;
   /** It was opened with the conversation so far to hand over. */
   readonly carries: boolean;
-  /** Its conversation has not been handed the conversation so far: it is new, or was owed it. */
-  owes: boolean;
   /** It goes on with a conversation that began new and was never handed it: it is given as a note. */
   readonly resumedOwing: boolean;
   /** An ordinary turn has taken the conversation so far. */
@@ -828,12 +826,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   } = options;
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
-  /**
-   * Tasks whose agent conversation began new and closed before an ordinary turn was handed the
-   * conversation so far (its first turns ran a command, or never reached the program): the session
-   * that goes on with it hands it over.
-   */
-  const owed = new Set<string>();
   /** The zone a handoff's times are told in, the situation's: checked once. */
   const timeZone = usableTimeZone(
     clock.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -1013,7 +1005,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   const closeSession = (taskId: string, held: Held): Promise<void> => {
     if (sessions.get(taskId) === held) sessions.delete(taskId);
-    if (held.owes && held.history !== undefined && !deleted(taskId)) owed.add(taskId);
     held.closeIdle?.();
     held.revoke?.();
     const ended = held.session.close().catch(() => {});
@@ -1363,6 +1354,29 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (messageIds.length > 0) report(turn, "turn.progress", { messageIds, progress });
   };
 
+  /** The one id the line about a new conversation is said under. */
+  const lineId = (taskId: string, conversation: string) => `fresh:${taskId}:${conversation}`;
+  const owedLineId = (taskId: string, conversation: string) =>
+    `fresh-owed:${taskId}:${conversation}`;
+  const owedHistoryId = (taskId: string, conversation: string) =>
+    `history-owed:${taskId}:${conversation}`;
+  /**
+   * What a conversation that began new is still owed, by the record: the conversation so far, until
+   * an ordinary turn takes it (its first turns ran a command, or never reached the program), and
+   * then its line, until its first answer. A session that goes on with it gives it what it is owed,
+   * after a restart too.
+   */
+  const owedTo = (taskId: string, conversation: string): "history" | "line" | undefined => {
+    const ids = [lineId, owedLineId, owedHistoryId].map(
+      (idOf) => `${REPORT_ID_PREFIX}${idOf(taskId, conversation)}`,
+    );
+    const decided = record.decided(ids);
+    const [said, line, history] = ids.map((id) => decided.has(id));
+    if (said) return undefined;
+    if (line) return "line";
+    return history ? "history" : undefined;
+  };
+
   const onSession = (taskId: string, held: Held, event: SessionEvent): void => {
     if (event.status === "closed") {
       if (sessions.get(taskId) === held) void closeSession(taskId, held);
@@ -1386,7 +1400,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (event.conversationGone === true) {
       held.gone = true;
       held.holds = false;
-      held.owes = true;
+      // Found out only after a turn took it, as Claude Code does: its adapter gives the new one all of it.
+      held.tookHistory = held.carries && held.history === undefined;
+      held.carriedTo = undefined;
     }
     const id = event.agentSessionId;
     if (id === undefined) return;
@@ -1399,6 +1415,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const again = id === held.sessionId;
     if (again && event.model === undefined) return;
     held.sessionId = id;
+    const isNew = !again && (held.gone || held.moved || (held.fresh && held.carries));
+    // Kept before the conversation is the task's: a restart never goes on with it unaware.
+    if (isNew && held.carries && !held.tookHistory) {
+      commitAs(taskId, owedHistoryId(taskId, id), "turn.history.owed", { taskId });
+    }
     const { model, effort, tier } = event;
     const key =
       model === undefined
@@ -1418,12 +1439,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     });
     // A new conversation where one was before: the task says whether what was said went with it,
     // that it did only once a turn has taken it.
-    if (!again && (held.gone || held.moved || (held.fresh && held.carries))) {
+    if (isNew) {
       held.moved = false;
       held.gone = false;
       held.fresh = false;
       if (!held.carries) {
-        commitAs(taskId, `fresh:${taskId}:${id}`, "turn.line", {
+        commitAs(taskId, lineId(taskId, id), "turn.line", {
           taskId,
           text: FRESH_CONVERSATION_LINE,
         });
@@ -1437,15 +1458,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /**
    * The task's line that its new conversation has what was said, once a turn has taken it. A turn
    * that went on in one by itself says it only with its first answer there: that one may be too long
-   * as well, and the turn's card would then say the opposite.
+   * as well, and the turn's card would then say the opposite. Stopped before that answer, it is
+   * owed until the conversation gives one, in another session or after a restart too.
    */
   const sayCarried = (taskId: string, held: Held): void => {
     const id = held.carriedTo;
     if (id === undefined || !held.tookHistory) return;
     const turn = active.get(taskId);
-    if (turn?.session === held && !turn.answered && wentAfresh(turn.id)) return;
+    const waits = turn?.session === held && !turn.answered;
+    if (waits && (wentAfresh(turn.id) || owedTo(taskId, id) === "line")) {
+      commitAs(taskId, owedLineId(taskId, id), "turn.line.owed", { taskId });
+      return;
+    }
     held.carriedTo = undefined;
-    commitAs(taskId, `fresh:${taskId}:${id}`, "turn.line", {
+    commitAs(taskId, lineId(taskId, id), "turn.line", {
       taskId,
       text: carriedOnLine(held.agent),
     });
@@ -1815,7 +1841,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         }
         const sessionId = moved ? null : saved.id;
         const botId = task.botId;
-        const owing = resume !== null && owed.has(task.id);
+        const isOwed = resume === null ? undefined : owedTo(task.id, resume);
+        const owesLine = isOwed === "line";
         const kept: Held = {
           session,
           home: openedIn,
@@ -1833,9 +1860,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           holds: resume !== null,
           history,
           carries: history !== undefined,
-          owes: resume === null || owing,
-          resumedOwing: owing,
-          tookHistory: false,
+          resumedOwing: isOwed === "history",
+          tookHistory: owesLine,
+          ...(owesLine && resume !== null && { carriedTo: resume }),
           sessionId,
           choice,
           unnamed: randomUUID(),
@@ -2117,6 +2144,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // gives them, and they count as given from then on.
       const late = command ? [] : record.view((state) => state.lateReplies(turn.id));
       const replies = late.map((each) => each.id);
+      const givenBefore = late.some((each) => record.view((state) => state.given(each.id)));
       // The attempt is `sending` in this commit, flushed before the input goes: a restart from
       // here on never gives it again.
       mustCommit(turn.taskId, `${turn.prefix}:handed`, "turn.hand", {
@@ -2130,7 +2158,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const links = turnLinks(record, held, message.links);
       // A command's turn gives the program its words first, so the next ordinary turn hands it
       // over. A conversation that goes on is given it only as a note: its agent gives it no history.
-      const history = command ? undefined : held.history;
+      // An earlier attempt was given some of the late replies: they go once, not in the history too.
+      const history = command
+        ? undefined
+        : held.history !== undefined && givenBefore
+          ? taskHandoff(record, {
+              taskId: task.id,
+              before: message.id,
+              timeZone,
+              readTask: held.revoke !== undefined,
+              elsewhere,
+              without: new Set(replies),
+            })
+          : held.history;
       const owing = history !== undefined && held.resumedOwing;
       // Another bot's brief, or its reply that came back, goes in a handoff of its own, ahead of
       // the note: never that bot's conversation.
@@ -2203,8 +2243,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const taken = turn.session === held && !(turn.ended && !turn.answered);
       if (history !== undefined && taken) {
         held.history = undefined;
-        held.owes = false;
-        owed.delete(turn.taskId);
         held.tookHistory = true;
         // A conversation that began new and was owed it says so now, as one new here does.
         if (owing) held.carriedTo ??= held.sessionId ?? held.unnamed;
