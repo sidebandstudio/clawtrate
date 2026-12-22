@@ -12,14 +12,17 @@ declare const window: {
   addEventListener(name: "click", handler: (event: Click) => void, capture: true): void;
 };
 
-/** Consume a real press on Dictate once, during that click only (including keyboard activation). */
-export function dictatePress() {
+/**
+ * Consume a real press on Dictate, or on its switch with `testId` "dictate-switch", once, during
+ * that click only (including keyboard activation).
+ */
+export function dictatePress(testId = "dictate") {
   let press: Click | undefined;
   window.addEventListener(
     "click",
     (event) => {
       press =
-        event.isTrusted && event.target?.closest?.('button[data-testid="dictate"]')
+        event.isTrusted && event.target?.closest?.(`button[data-testid="${testId}"]`)
           ? event
           : undefined;
     },
@@ -32,8 +35,24 @@ export function dictatePress() {
   };
 }
 
-/** One callback in the isolated world. The page never sees an IPC event or chooses a session. */
-export function desktopSpeech(ipc: IpcRenderer, pressed: () => boolean): SpeechSource {
+/**
+ * One callback in the isolated world. The page never sees an IPC event or chooses a session. The
+ * switch is the main process's: this keeps its latest word, off until it answers.
+ */
+export function desktopSpeech(
+  ipc: IpcRenderer,
+  pressed: () => boolean,
+  switched: () => boolean,
+): SpeechSource {
+  let on = false;
+  const changed = new Set<() => void>();
+  ipc.on("clawtrate:dictate-choice", (_event, value: unknown) => {
+    if (typeof value !== "boolean") return;
+    on = value;
+    // A copy: a page may listen anew while it is told.
+    for (const listener of [...changed]) listener();
+  });
+  ipc.send("clawtrate:dictate", "choice");
   let sequence = 0;
   let active: { id: number; report: (event: SpeechEvent) => void; finishing: boolean } | undefined;
   let hidden: (() => void) | undefined;
@@ -87,6 +106,18 @@ export function desktopSpeech(ipc: IpcRenderer, pressed: () => boolean): SpeechS
     openSettings(what) {
       if (what === "speech" || what === "microphone")
         ipc.send("clawtrate:dictate", "settings", what);
+    },
+    choice: {
+      on: () => on,
+      set(next) {
+        if (typeof next === "boolean" && switched()) ipc.send("clawtrate:dictate", "switch", next);
+      },
+      subscribe(listener) {
+        changed.add(listener);
+        return () => {
+          changed.delete(listener);
+        };
+      },
     },
   };
 }

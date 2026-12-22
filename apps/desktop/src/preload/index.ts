@@ -177,7 +177,7 @@ let homeId: string | undefined;
 const api: DesktopHostApi = {
   platform: process.platform,
   ...(process.platform === "darwin" && process.argv.includes("--clawtrate-dictate-ready")
-    ? { speech: desktopSpeech(ipcRenderer, dictatePress()) }
+    ? { speech: desktopSpeech(ipcRenderer, dictatePress(), dictatePress("dictate-switch")) }
     : {}),
   zoomFactor: () => webFrame.getZoomFactor(),
   notifications: {

@@ -71,7 +71,7 @@ import {
   placeWords,
   type DictationView,
 } from "./dictation.ts";
-import { DictationBar, DictationNote } from "./Dictation.tsx";
+import { DictationBar, DictationNote, useSpeechOn } from "./Dictation.tsx";
 import {
   composerFor,
   couldNotStart,
@@ -872,7 +872,8 @@ export function Composer({
   const sendRef = useRef<HTMLButtonElement>(null);
   // Dictate, where the host turns speech into text on this device: the bar stands in for the row
   // until Done puts the words where the caret was, or Discard or Esc drops them. Nothing is sent.
-  const speech = bridge.speech;
+  // Where Dictate is the person's choice, it is offered only while their switch is on.
+  const speech = useSpeechOn(bridge.speech) ? bridge.speech : undefined;
   const [dictating, setDictating] = useState<DictationView>(OFF);
   const doneRef = useRef<HTMLButtonElement>(null);
   const dictatedAt = useRef({ start: 0, end: 0 });

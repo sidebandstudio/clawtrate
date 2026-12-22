@@ -1,8 +1,16 @@
 // The composer's dictation bar, the line above it that says where the words go, and the line under
 // the composer after one that couldn't go on. Only the level moves with the voice, by transform
 // alone, and the line above fades in; under reduced motion both are still.
-import type { SpeechAccess } from "@clawtrate/core";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import type { SpeechAccess, SpeechSource } from "@clawtrate/core";
+import {
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type RefObject,
+} from "react";
 import { CheckIcon, CloseIcon } from "./icons.tsx";
 import {
   DICTATION_WORDS,
@@ -12,6 +20,18 @@ import {
   type DictationView,
 } from "./dictation.ts";
 import { stillMotion } from "./rail-motion.ts";
+
+const noChoice = () => () => {};
+
+/**
+ * Whether the host's speech is on: where Dictate is the person's choice, only while their switch is
+ * on; on any other source, always.
+ */
+export function useSpeechOn(speech: SpeechSource | undefined): boolean {
+  const choice = speech?.choice;
+  const on = () => choice?.on() ?? true;
+  return useSyncExternalStore(choice?.subscribe ?? noChoice, on, on);
+}
 
 /** A bar with no voice yet: a dot. */
 const REST = 0.1;
@@ -164,7 +184,7 @@ export function DictationNote({
           )}
         </>
       ) : (
-        DICTATION_WORDS.failed(line.message)
+        DICTATION_WORDS.failed(line.message, line.started)
       )}
     </p>
   );
