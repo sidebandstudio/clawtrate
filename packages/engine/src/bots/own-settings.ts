@@ -200,9 +200,10 @@ export const OWN_SETTING_DECIDERS: Record<string, Decider> = {
    * The engine's, once `undoSetting` put a file back, or for asking, to put it back: its line says
    * so. Asking's names what it was before (`before`) and what the change left (`after`), and puts it
    * back with `bot.update` in the same commit, while the bot's permissions are still `after`.
+   * `begun` names the newer changes a file's Undo finds undone too (`SettingChange.begun`).
    */
   "bot.setting.undo"(state, command, newId) {
-    const { changeId, messageId, before, after } = command.payload;
+    const { changeId, messageId, before, after, begun } = command.payload;
     const message = typeof messageId === "string" ? state.message(messageId) : undefined;
     const line = message?.line;
     if (line?.kind !== "bot-setting-changed" || line.changeId !== changeId || line.undone) {
@@ -213,7 +214,11 @@ export const OWN_SETTING_DECIDERS: Record<string, Decider> = {
       taskId: message!.taskId,
       payload: { changeId, messageId },
     };
-    if (line.setting !== "asking") return { events: [undone], effects: [] };
+    if (line.setting !== "asking") {
+      const newer = (begun as SettingChange["begun"] | undefined) ?? [];
+      const events = newer.map(({ taskId, ...payload }) => ({ ...undone, taskId, payload }));
+      return { events: [undone, ...events], effects: [] };
+    }
     const botId = String(line.botId);
     if (typeof before !== "string" || state.bot(botId)?.permissions !== after) {
       return { refused: SETTING_CHANGED_SINCE };
@@ -282,6 +287,11 @@ export interface SettingChange {
   after: string;
   /** The write its latest Undo put the file back with (`isBotFileWrite`), once one began. */
   undoing: string | undefined;
+  /**
+   * The newer changes of the same setting whose own Undo began and never marked its line. Once this
+   * one can be undone, what it left is there again, so nothing of theirs is: they are undone too.
+   */
+  begun: { changeId: string; messageId: string; taskId: string }[];
 }
 
 export const OWN_SETTING_READERS: Record<string, Reader> = {
@@ -291,6 +301,14 @@ export const OWN_SETTING_READERS: Record<string, Reader> = {
       .get(String(payload.changeId));
     if (row === undefined) return { refused: SETTING_NOTHING_TO_UNDO };
     const [after, undoing] = String(row.after).split(" ");
+    const begun = db
+      .prepare(
+        `SELECT id, message_id, task_id FROM setting_changes
+         WHERE bot_id = ? AND setting = ? AND undone = 0 AND instr(after, ' ') > 0
+           AND rowid > (SELECT rowid FROM setting_changes WHERE id = ?)
+         ORDER BY rowid`,
+      )
+      .all(String(row.bot_id), String(row.setting), String(row.id));
     return {
       value: {
         botId: String(row.bot_id),
@@ -299,6 +317,11 @@ export const OWN_SETTING_READERS: Record<string, Reader> = {
         before: row.before_text == null ? null : String(row.before_text),
         after: after!,
         undoing,
+        begun: begun.map((each) => ({
+          changeId: String(each.id),
+          messageId: String(each.message_id),
+          taskId: String(each.task_id),
+        })),
       } satisfies SettingChange,
     };
   },
@@ -342,7 +365,9 @@ function putBack(botsRoot: string, change: SettingChange, writing: (write: strin
  * is not. Its line is marked undone: for asking, in the commit that puts it back. A file is put back
  * first, so an Undo can stop between the two: Undo again only marks the line, while the file is
  * still the very one that Undo wrote. The same text written by anything later is another write, and
- * refused. `UndoUnfinished` when the file or the record failed: Undo again may work.
+ * refused. A newer change whose Undo stopped there is marked with the older one it is undone with,
+ * as nothing could finish it after. `UndoUnfinished` when the file or the record failed: Undo again
+ * may work.
  */
 export function undoSetting(
   record: EngineRecord,
@@ -366,6 +391,7 @@ export function undoSetting(
   } else {
     const writing = (write: string) => void commit("bot.setting.undoing", { changeId, write });
     finishing(() => putBack(botsRoot, change, writing));
+    payload.begun = change.begun;
   }
   const undone = finishing(() => commit("bot.setting.undo", payload));
   if (undone.receipt.status === "refused") {

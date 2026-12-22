@@ -192,6 +192,7 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         // None applies once undone where the model offers no level now.
         ...(line.fromShown === null ? {} : { from: line.fromShown }),
         to: line.to,
+        ...(line.from === null ? {} : { back: line.from }),
         undone,
       };
     }

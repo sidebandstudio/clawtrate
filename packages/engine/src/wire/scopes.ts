@@ -145,6 +145,8 @@ const MAC_CALLS = {
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // What this connection's app understands, said before a task is sent to it: it gives nothing.
   "connection.understands": "read",
+  // That a task this connection follows is only held, not read: a reply there is left unread.
+  "task.unseen": "read",
   "connection.connect": "owner",
   "connection.reconnect": "owner",
   "connection.scope.add": "owner",
@@ -207,6 +209,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // control socket, which any program of this user on this computer can open.
   "machine.code.create": "manage",
   "machine.remove": "manage",
+  // Lets a linked machine bring its own engine's bots here for a while: a person's consent here.
+  "machine.move.allow": "manage",
   // A device's own push address, set or cleared by that device's socket alone.
   "device.push.set": "read",
   "device.push.clear": "read",

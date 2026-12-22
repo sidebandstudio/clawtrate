@@ -12,7 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import type { ChatFile, Transcript, TranscriptItem } from "@clawtrate/core";
 import { useClawtrateState } from "../bridge.tsx";
-import { HandedNote, useHandedText } from "../HandedPreview.tsx";
+import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
@@ -374,11 +374,12 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
   if (id !== null && first !== id)
     return versionStarted(id) ? <RevisedHere first={first!} title={titleOf(file)} /> : null;
   const versions = id === null ? [] : versionsOf(files, id);
-  const current = versions.filter((each) => !versionFailed(each.artifactId!)).at(-1) ?? file;
+  const offered = versions.filter((each) => !versionFailed(each.artifactId!));
   return (
     <PageSheet
       {...props}
-      file={current}
+      file={offered.at(-1) ?? file}
+      earlier={offered.slice(0, -1)}
       first={id}
       latest={versions.at(-1)?.artifactId ?? null}
       transcript={transcript}
@@ -407,9 +408,41 @@ function RevisedHere({ first, title }: { first: string; title: string }) {
   );
 }
 
+/** A version's text, as `useHandedText` reads it, keeping whether its contents are gone. */
+function useVersionText(
+  taskKey: string,
+  file: ChatFile,
+  wanted: boolean,
+): [HandedRead, () => void] {
+  const [read, retry] = useHandedText(taskKey, file, wanted);
+  const id = file.artifactId;
+  const found = read.status === "shown" || (read.status === "failed" && read.gone === true);
+  const isGone = read.status === "failed";
+  useEffect(() => {
+    if (id !== null && found) goneVersion(id, isGone);
+  }, [id, found, isGone]);
+  return [read, retry];
+}
+/** Whether a read ended without the page's text. */
+const notRead = (file: ChatFile, read: HandedRead) => handedNote(file.name, read, "page") !== null;
+const NONE: readonly string[] = [];
+
+type Drawable = { file: ChatFile; text: string };
+const didNotStart = ({ file }: Drawable) => versionFailed(file.artifactId ?? "");
+/** A version drawn, and the one it took the place of, with the height that one had. */
+type Drawn = Drawable & {
+  begun?: PageValues;
+  start?: PageValues;
+  before?: Drawable & { height: number };
+};
+/** The version to draw again once `drawn` didn't start. One that didn't start either is none. */
+const wayBack = (drawn: Drawn) =>
+  drawn.before && didNotStart(drawn) && !didNotStart(drawn.before) ? drawn.before : undefined;
+
 function PageSheet({
   taskKey,
   file,
+  earlier,
   first,
   latest,
   transcript,
@@ -417,8 +450,10 @@ function PageSheet({
   ...tools
 }: {
   taskKey: string;
-  /** The version drawn: the latest that didn't fail, of the page that begins with `first`. */
+  /** The version asked for: the latest that didn't fail, of the page that begins with `first`. */
   file: ChatFile;
+  /** Those before it that didn't fail, oldest first: the last that can be read stands in for it. */
+  earlier: readonly ChatFile[];
   first: string | null;
   /** The page's latest version, also when it failed. */
   latest: string | null;
@@ -428,7 +463,7 @@ function PageSheet({
 } & PageTools) {
   const [visible, watch] = useOnScreen<HTMLDivElement>();
   const [expanded, setExpanded] = useState(false);
-  const [read, retry] = useHandedText(taskKey, file, visible || expanded);
+  const [read, retry] = useVersionText(taskKey, file, visible || expanded);
   // Use the same initial viewport as preview_page for full-height layouts.
   // Pages with natural height shrink or grow to fit after the first paint.
   const [height, setHeight] = useState(720);
@@ -439,33 +474,48 @@ function PageSheet({
   // stays, so a revision replaces the page only once it can be drawn, and begins with the values
   // of the frame it replaces (`begun`), read here while that frame still holds them. One that
   // didn't start may have written over its own: whatever takes its place begins as it did.
-  // `start` is those values until this version starts or is restarted. `room` is the height of the
-  // version it took the place of, kept for that one if this one doesn't start.
-  const [drawn, setDrawn] = useState<{
-    file: ChatFile;
-    text: string;
-    begun?: PageValues;
-    start?: PageValues;
-    room?: number;
-  } | null>(() => (read.status === "shown" ? { file, text: read.text } : null));
-  if (
-    read.status === "shown" &&
-    (drawn?.file.artifactId !== file.artifactId || drawn.text !== read.text)
-  ) {
+  // `start` is those values until this version starts or is restarted. `before` is the version it
+  // took the place of, kept with its text: if this one doesn't start, that one is drawn again
+  // without being read again.
+  const [drawn, setDrawn] = useState<Drawn | null>(() =>
+    read.status === "shown" ? { file, text: read.text } : null,
+  );
+  // While the version asked for can't be read, the last one before it that can is drawn, so the
+  // page is the same whether the chat stayed open or was opened again. `unread` are those tried.
+  const [unread, setUnread] = useState(NONE);
+  const missing = notRead(file, read) && drawn?.file.artifactId !== file.artifactId;
+  if (!missing && unread.length > 0) setUnread(NONE);
+  const nearest = missing ? earlier.findLast((each) => !unread.includes(each.artifactId!)) : null;
+  const instead = nearest && nearest.artifactId !== drawn?.file.artifactId ? nearest : null;
+  const [insteadRead, retryInstead] = useVersionText(
+    taskKey,
+    instead ?? file,
+    instead !== null && (visible || expanded),
+  );
+  if (instead && notRead(instead, insteadRead)) setUnread([...unread, instead.artifactId!]);
+  // Without one, the last that can be read is sought.
+  const back = drawn ? wayBack(drawn) : undefined;
+  const ready: Drawable | undefined =
+    read.status === "shown"
+      ? { file, text: read.text }
+      : (back ??
+        (instead && insteadRead.status === "shown"
+          ? { file: instead, text: insteadRead.text }
+          : undefined));
+  if (ready && (drawn?.file.artifactId !== ready.file.artifactId || drawn.text !== ready.text)) {
     const old = drawn?.file.artifactId;
-    if (!old || old === file.artifactId) setDrawn({ ...drawn, file, text: read.text });
+    if (!old || old === ready.file.artifactId) setDrawn({ ...drawn, ...ready });
     else {
-      const failed = versionFailed(old);
+      const failed = didNotStart(drawn);
       const begun = failed ? drawn.begun : pageValues(pageResult(taskKey, old));
-      const room = failed ? drawn.room : height;
-      setDrawn({
-        file,
-        text: read.text,
-        ...(begun && { begun, start: begun }),
-        ...(room !== undefined && { room }),
-      });
+      const before = failed ? drawn.before : { file: drawn.file, text: drawn.text, height };
+      setDrawn({ ...ready, ...(begun && { begun, start: begun }), ...(before && { before }) });
     }
   }
+  const again = () => {
+    retry();
+    retryInstead();
+  };
   const seedUsed = () =>
     setDrawn((now) => {
       if (!now?.start) return now;
@@ -502,11 +552,6 @@ function PageSheet({
   useEffect(() => {
     if (version !== null) return () => dropEmptyDraft(version);
   }, [version]);
-  // A version the engine no longer keeps will never be drawn: a request it answers waits no more.
-  const goneId = read.status === "failed" && read.gone ? file.artifactId : null;
-  useEffect(() => {
-    if (goneId !== null) goneVersion(goneId);
-  }, [goneId]);
   const run = version === null ? null : editRunOf(version);
   const outcome = latest === null ? null : editOutcomeOf(latest);
   // After each draw: a request ends with what the record says and with the version drawn starting.
@@ -541,7 +586,7 @@ function PageSheet({
       ? PAGE_EDIT_WORDS.applied(outcome.count)
       : outcome
         ? PAGE_EDIT_WORDS.noPage
-        : latest !== null && versionFailed(latest)
+        : latest !== null && versionFailed(latest) && version !== null && !versionFailed(version)
           ? PAGE_EDIT_WORDS.notStarted
           : null;
   // The conversation must keep its keyboard shortcuts when this is inline.
@@ -704,9 +749,8 @@ function PageSheet({
                           if (version !== null) startVersion(version);
                         }}
                         onFailed={() => {
-                          if (version === null || version === first) return undefined;
-                          failVersion(version);
-                          return versionFailed(version) ? drawn.room : undefined;
+                          if (version !== null && version !== first) failVersion(version);
+                          return wayBack(drawn)?.height;
                         }}
                       />
                       {editable && (marking || pins.length > 0 || chosen) && (
@@ -720,11 +764,11 @@ function PageSheet({
                   )}
                 </div>
               ) : (
-                <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
+                <HandedNote name={file.name} read={read} kind="page" onRetry={again} />
               )}
               {/* A version that couldn't be read leaves the one before it drawn, and says so. */}
               {drawn !== null && drawn.file.artifactId !== file.artifactId && (
-                <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
+                <HandedNote name={file.name} read={read} kind="page" onRetry={again} />
               )}
               {note && version !== null && (
                 <PageNote

@@ -1,7 +1,13 @@
 // The words of Export <Bot> and Import a bot (file-words.ts, F-049, F-265): what the file will
 // hold, as written; each way a save ends as the host reported it; the review's rows, a file left
 // out, the model and effort this gateway lists or doesn't; and the refusal wrapper. Made up.
-import type { BotExportRead, BotFile, ImportModelCheck } from "@clawtrate/core";
+import {
+  madeWithout,
+  mayBeWithout,
+  type BotExportRead,
+  type BotFile,
+  type ImportModelCheck,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   exportFacts,
@@ -273,6 +279,36 @@ describe("F-627 F-049 the job in the file", () => {
   it("F-627 a job changed on the gateway is a change to review before saving", () => {
     expect(shownBytesKey(read(), [])).not.toBe(
       shownBytesKey(read({ job: "Waters the plants." }), []),
+    );
+  });
+});
+
+describe("#3870 the files an owner gave the bot", () => {
+  it("#3870: a reload that changes a chosen file, or the bot no longer has it, is a change to review", () => {
+    const before = shownBytesKey(read(), [], [{ name: "trip.txt", text: "9:15" }]);
+    expect(shownBytesKey(read(), [], [{ name: "trip.txt", text: "9:15" }])).toBe(before);
+    expect(shownBytesKey(read(), [], [{ name: "trip.txt", text: "9:45" }])).not.toBe(before);
+    expect(shownBytesKey(read(), [], [])).not.toBe(before);
+  });
+
+  it("#3870: a bot made without some of its files says which, one or several", () => {
+    expect(madeWithout("Wren", ["trip.txt"])).toBe(
+      "Wren was made without trip.txt. Give it again from its Knowledge page.",
+    );
+    expect(madeWithout("Wren", ["trip.txt", "notes.txt"])).toBe(
+      "Wren was made without trip.txt and notes.txt. Give them again from its Knowledge page.",
+    );
+    expect(madeWithout("Wren", ["a.txt", "b.txt", "c.txt"])).toBe(
+      "Wren was made without a.txt, b.txt and c.txt. Give them again from its Knowledge page.",
+    );
+  });
+
+  it("#3870: a bot that may have the files after all isn't said to be without them", () => {
+    expect(mayBeWithout("Wren", ["trip.txt"])).toBe(
+      "Wren was made, but trip.txt may not have been added. Look on its Knowledge page.",
+    );
+    expect(mayBeWithout("Wren", ["trip.txt", "notes.txt"])).toBe(
+      "Wren was made, but trip.txt and notes.txt may not have been added. Look on its Knowledge page.",
     );
   });
 });

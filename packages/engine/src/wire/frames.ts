@@ -622,7 +622,8 @@ export type TaskLine =
    * `runs-on-changed`: the task's bot moved the bot `botId` (itself or another, named `bot` then,
    * one line) from what it ran on (`from`) to `to`, with its `set_bot_model` tool, in the one
    * `bot.update` the bot's settings send. `bot.runs-on.undo` naming `changeId` puts `from` back
-   * while the bot still runs on `to`; `undone` once it has.
+   * while the bot still runs on `to` and no newer change of it stands; `undone` once it has.
+   * `replacedBy` is the engine's own, as on `run-setting-changed`.
    */
   | {
       kind: "runs-on-changed";
@@ -632,6 +633,7 @@ export type TaskLine =
       from: RunsOnLine;
       to: RunsOnLine;
       undone: boolean;
+      replacedBy?: string;
     }
   /**
    * `subscription-checked`: the task's bot signed in the agent `agent`'s subscription (`signed-in`,
@@ -1296,6 +1298,11 @@ export interface AgentRequest {
   answeredAt?: number;
   /** An approval open when the engine restarted, which the restart closed. */
   closedByRestart?: true;
+  /**
+   * The work item an approval is for (`WorkItem.id` in the same turn), when its agent named it:
+   * Codex's command or file change, Claude Code's tool call. None on any other request.
+   */
+  itemId?: string;
 }
 
 /**
@@ -2590,7 +2597,20 @@ export type ServerFrame =
       /** To a machine whose session has ended: this engine, and that session. */
       ended?: { engineId: string; machineId: string };
     }
-  | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
+  | {
+      t: "result";
+      id: string;
+      ok: true;
+      committed: boolean;
+      sequence: number;
+      made: string[];
+      /**
+       * When the engine took the command; a repeat under its id is answered with the first one's.
+       * A bot `bot.create` made has it as its `createdAt`, which a bot made later under the same
+       * id never has. Absent from an engine before it.
+       */
+      at?: number;
+    }
   /**
    * A refused command. `taskId`, when it was refused for one task it named (a link of
    * `message.send` that cannot be made), is that task's id as the command sent it. `kind`, when the

@@ -6,22 +6,47 @@
 import { MAX_SAVE_BYTES, NOT_OPEN_IN_VIEW } from "@clawtrate/core";
 import { fileTooLarge, NOT_CONNECTED } from "@clawtrate/engine-client";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
+import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   ALREADY_SAVING,
+  downloadMark,
   HANDED_SAVE_STALLED,
+  MARK_TIMEOUT_MS,
   safeFileName,
   untilStopped,
   writeExactly,
   writePieces,
+  type Mark,
+  type RunProgram,
   type SaveFs,
 } from "../src/main/save.ts";
+import type * as Save from "../src/main/save.ts";
 import type * as LowPower from "../src/main/low-power.ts";
+
+/**
+ * Each file the main process marked as a download, in order, with what it held then: its own mark
+ * stands in here.
+ */
+const marks = vi.hoisted(() => [] as Array<{ path: string; held: Buffer | null }>);
+/** What happens while the next file is marked. */
+const marking = vi.hoisted(() => ({ during: undefined as (() => void) | undefined }));
+vi.mock("../src/main/save.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof Save>()),
+  markDownloaded: async (path: string) => {
+    const fs = await import("node:fs");
+    marks.push({ path, held: fs.existsSync(path) ? fs.readFileSync(path) : null });
+    marking.during?.();
+    marking.during = undefined;
+  },
+}));
+/** The mark as it is, for its own checks. */
+const { markDownloaded } = await vi.importActual<typeof Save>("../src/main/save.ts");
 
 type Chosen = { canceled: boolean; filePath?: string };
 const electron = vi.hoisted(() => ({
@@ -151,6 +176,8 @@ vi.mock("../src/engine/process.ts", async (importOriginal) => {
 });
 
 const real: SaveFs = { readFile, writeFile, rename, rm, stat };
+/** A save whose check isn't about the mark: it marks nothing. */
+const noMark: Mark = async () => {};
 const dirs: string[] = [];
 const folder = () => {
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-save-"));
@@ -167,7 +194,10 @@ describe("saving a file the Work pane holds", () => {
     const dir = folder();
     const target = join(dir, "usage.png");
     writeFileSync(target, "older bytes");
-    expect(await writeExactly(real, target, bytes)).toEqual({ status: "saved", name: "usage.png" });
+    expect(await writeExactly(real, target, bytes, noMark)).toEqual({
+      status: "saved",
+      name: "usage.png",
+    });
     expect(new Uint8Array(readFileSync(target))).toEqual(bytes);
   });
 
@@ -176,7 +206,7 @@ describe("saving a file the Work pane holds", () => {
     const target = join(dir, "notes.md");
     writeFileSync(target, "earlier");
     const failing: SaveFs = { ...real, rename: async () => Promise.reject(new Error("disk full")) };
-    expect(await writeExactly(failing, target, bytes)).toEqual({
+    expect(await writeExactly(failing, target, bytes, noMark)).toEqual({
       status: "failed",
       message: "disk full",
       target: "unchanged",
@@ -195,7 +225,7 @@ describe("saving a file the Work pane holds", () => {
         throw new Error("interrupted");
       },
     };
-    expect(await writeExactly(partial, target, bytes)).toMatchObject({
+    expect(await writeExactly(partial, target, bytes, noMark)).toMatchObject({
       status: "failed",
       target: "unknown",
     });
@@ -207,7 +237,7 @@ describe("saving a file the Work pane holds", () => {
       ...real,
       writeFile: async () => Promise.reject(new Error("read-only")),
     };
-    expect(await writeExactly(failing, join(dir, "a.md"), bytes)).toMatchObject({
+    expect(await writeExactly(failing, join(dir, "a.md"), bytes, noMark)).toMatchObject({
       status: "failed",
       target: "absent",
     });
@@ -224,10 +254,72 @@ describe("saving a file the Work pane holds", () => {
       join(dir, "a.bin"),
       4,
       untilStopped(never, new AbortController().signal, 10),
+      noMark,
     );
     expect(result).toEqual({ status: "failed", message: HANDED_SAVE_STALLED, target: "absent" });
     expect(HANDED_SAVE_STALLED).toBe("The file stopped arriving.");
     expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("#4313: a saved file is marked before it takes its name, over an older file too", async () => {
+    const dir = folder();
+    const target = join(dir, "notes.md");
+    writeFileSync(target, "older");
+    const seen: Array<{ name: string; held: string; there: string }> = [];
+    const mark: Mark = async (path) => {
+      seen.push({
+        name: basename(path),
+        held: readFileSync(path, "utf8"),
+        there: readFileSync(target, "utf8"),
+      });
+    };
+    const data = new TextEncoder().encode("newer");
+    expect(await writeExactly(real, target, data, mark)).toEqual({
+      status: "saved",
+      name: "notes.md",
+    });
+    expect(
+      await writePieces(
+        { ...real, open },
+        target,
+        6,
+        (async function* () {
+          yield new TextEncoder().encode("pie");
+          yield new TextEncoder().encode("ces");
+        })(),
+        mark,
+      ),
+    ).toEqual({ status: "saved", name: "notes.md" });
+    // Each time the file beside it, whole, while the older file still stood under the name.
+    expect(seen).toEqual([
+      { name: expect.stringMatching(/^\.[0-9a-f]{12}\.part$/), held: "newer", there: "older" },
+      { name: expect.stringMatching(/^\.[0-9a-f]{12}\.part$/), held: "pieces", there: "newer" },
+    ]);
+    expect(readFileSync(target, "utf8")).toBe("pieces");
+    expect(readdirSync(dir)).toEqual(["notes.md"]);
+  });
+
+  it("#4313: a file saves under a name of 255 bytes", async () => {
+    const dir = folder();
+    const name = `${"a".repeat(251)}.bin`;
+    expect(Buffer.byteLength(name)).toBe(255);
+    expect(safeFileName(name)).toBe(name);
+    expect(await writeExactly(real, join(dir, name), bytes, noMark)).toEqual({
+      status: "saved",
+      name,
+    });
+    const other = `${"b".repeat(251)}.bin`;
+    const pieces = (async function* () {
+      yield bytes;
+    })();
+    expect(
+      await writePieces({ ...real, open }, join(dir, other), bytes.length, pieces, noMark),
+    ).toEqual({
+      status: "saved",
+      name: other,
+    });
+    expect(readdirSync(dir).sort()).toEqual([name, other]);
+    expect(new Uint8Array(readFileSync(join(dir, other)))).toEqual(bytes);
   });
 
   it("offers a plain file name, never a folder", () => {
@@ -236,6 +328,111 @@ describe("saving a file the Work pane holds", () => {
     expect(safeFileName("..")).toBe("file");
     expect(safeFileName(42)).toBe("file");
   });
+
+  it("#4313: a saved name never starts with a dot", () => {
+    expect(safeFileName(".env")).toBe("env");
+    expect(safeFileName("...notes.txt")).toBe("notes.txt");
+    expect(safeFileName(" . plan.md")).toBe("plan.md");
+    expect(safeFileName("folder/.profile")).toBe("profile");
+    expect(safeFileName("\uFEFF.txt")).toBe("txt");
+    expect(safeFileName(". .")).toBe("file");
+  });
+
+  it("#4313: a saved name holds only characters that show, in their written order", () => {
+    // Direction marks, overrides and isolates, zero-width characters and other format characters.
+    expect(safeFileName("notes\u202Edraft.txt")).toBe("notesdraft.txt");
+    expect(safeFileName("\u2066report\u2069\u200E.pdf")).toBe("report.pdf");
+    expect(safeFileName("a\u200Bb\u200Dc\u00ADd.md")).toBe("abcd.md");
+    // Letters and signs drawn as nothing, one of them ahead of a dot.
+    expect(safeFileName("\u3164.env")).toBe("env");
+    expect(safeFileName("plan\u2800\uFFA0\u115F.md")).toBe("plan.md");
+    // Line and paragraph separators, and lone halves of a pair.
+    expect(safeFileName("a\u2028b\u2029c\uD800.md")).toBe("abc.md");
+    // Every control character, a line break and the C1 range included, shows as "_".
+    expect(safeFileName("line\nbreak\u0085.txt")).toBe("line_break_.txt");
+    expect(safeFileName("\u202E\u200B")).toBe("file");
+  });
+
+  it("#4313: a run of spaces in a saved name is one space, so its ending stays in view", () => {
+    expect(safeFileName(`invoice.pdf${" ".repeat(60)}.txt`)).toBe("invoice.pdf .txt");
+    expect(safeFileName("a \u00A0\u3000 b.md")).toBe("a b.md");
+  });
+
+  it("#4313: a long saved name is cut by bytes between characters, and keeps its extension", () => {
+    const accented = safeFileName(`${"é".repeat(200)}.pdf`);
+    expect(accented).toBe(`${"é".repeat(124)}….pdf`);
+    expect(Buffer.byteLength(accented)).toBe(255);
+    const faces = safeFileName(`${"😀".repeat(100)}.txt`);
+    expect(faces).toBe(`${"😀".repeat(62)}….txt`);
+    expect(Buffer.byteLength(faces)).toBeLessThanOrEqual(255);
+    expect(safeFileName(`${"a".repeat(255)}.md`)).toBe(`${"a".repeat(249)}….md`);
+    expect(safeFileName(`${"b".repeat(255)}`)).toBe("b".repeat(255));
+  });
+
+  it("#4313: files saved from a chat are marked as downloads by xattr, the path its own argument, on macOS only", async () => {
+    const runs: Array<{ program: string; args: string[]; timeoutMs: number }> = [];
+    const run: RunProgram = async (program, args, timeoutMs) => {
+      runs.push({ program, args, timeoutMs });
+    };
+    const path = "/Volumes/Disk/-plan (1) $x.txt";
+    const at = Date.UTC(2026, 11, 22, 12);
+    await markDownloaded(path, run, "darwin", at);
+    expect(runs).toEqual([
+      {
+        program: "/usr/bin/xattr",
+        args: ["-w", "-s", "--", "com.apple.quarantine", downloadMark(at), path],
+        timeoutMs: MARK_TIMEOUT_MS,
+      },
+    ]);
+    expect(downloadMark(at)).toBe(`0081;${(at / 1000).toString(16)};Clawtrate;`);
+    for (const platform of ["linux", "win32"] as const) await markDownloaded(path, run, platform);
+    expect(runs).toHaveLength(1);
+  });
+
+  it("#4313: a file system that can't hold the mark keeps the file, and a stuck mark is given up", async () => {
+    await expect(
+      markDownloaded("/a.txt", async () => Promise.reject(new Error("not supported")), "darwin"),
+    ).resolves.toBeUndefined();
+    await expect(
+      markDownloaded(
+        "/a.txt",
+        () => {
+          throw new Error("no such program");
+        },
+        "darwin",
+      ),
+    ).resolves.toBeUndefined();
+    vi.useFakeTimers();
+    try {
+      let ended = false;
+      const stuck = markDownloaded("/a.txt", () => new Promise(() => {}), "darwin").then(() => {
+        ended = true;
+      });
+      await vi.advanceTimersByTimeAsync(MARK_TIMEOUT_MS - 1);
+      expect(ended).toBe(false);
+      await vi.advanceTimersByTimeAsync(1);
+      await stuck;
+      expect(ended).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.runIf(process.platform === "darwin")(
+    "#4313: on macOS, a file saved in a folder carries the download mark",
+    async () => {
+      const dir = folder();
+      const target = join(dir, "saved.txt");
+      writeFileSync(target, "saved");
+      // A busy computer may start the program late: this check waits longer than a save does.
+      await markDownloaded(target, undefined, undefined, undefined, 60_000);
+      const mark = execFileSync("/usr/bin/xattr", ["-p", "com.apple.quarantine", target], {
+        encoding: "utf8",
+      }).trim();
+      expect(mark).toMatch(/^0081;[0-9a-f]+;Clawtrate;$/);
+      expect(readFileSync(target, "utf8")).toBe("saved");
+    },
+  );
 });
 
 describe("the main process's save handler", () => {
@@ -281,6 +478,29 @@ describe("the main process's save handler", () => {
     answer({ canceled: false, filePath: join(dir, "chosen.png") });
     expect(await pending).toEqual({ status: "saved", name: "chosen.png" });
     expect(readFileSync(join(dir, "chosen.png")).equals(bytes)).toBe(true);
+  });
+
+  it("#4313: files saved from a chat are marked as downloads; nothing is marked when nothing was saved", async () => {
+    const dir = folder();
+    marks.length = 0;
+    const saved = save(page(), "a.bin", supplied().buffer);
+    await dialogOpened();
+    answer({ canceled: false, filePath: join(dir, "a.bin") });
+    expect(await saved).toEqual({ status: "saved", name: "a.bin" });
+    // The file beside it, holding every byte, before it took the name.
+    expect(marks).toHaveLength(1);
+    expect(dirname(marks[0]!.path)).toBe(dir);
+    expect(marks[0]!.held?.equals(supplied())).toBe(true);
+    expect(readdirSync(dir)).toEqual(["a.bin"]);
+    const cancelled = save(page(), "b.bin", supplied().buffer);
+    await dialogOpened();
+    answer({ canceled: true });
+    expect(await cancelled).toEqual({ status: "cancelled" });
+    const failed = save(page(), "c.bin", supplied().buffer);
+    await dialogOpened();
+    answer({ canceled: false, filePath: join(dir, "missing", "c.bin") });
+    expect(await failed).toMatchObject({ status: "failed", target: "absent" });
+    expect(marks).toHaveLength(1);
   });
 
   it("F-319: refuses more than the largest content a reader sends, before any dialog", async () => {
@@ -489,6 +709,44 @@ describe("the main process's save handler", () => {
         expect(readdirSync(dir), why).toEqual(["kept.bin"]);
         expect(readFileSync(target, "utf8"), why).toBe("earlier");
       }
+    });
+
+    it("#4313: a file a bot handed over, once saved, is marked as a download", async () => {
+      const pieces = [piece(9, 4)];
+      serving(9, pieces);
+      const dir = folder();
+      marks.length = 0;
+      const pending = saveHanded(await opened(), named(".plan\u202Edraft.md"));
+      await dialogOpened();
+      expect(electron.dialogs[0]!.options.defaultPath).toBe(join(electron.appDir, "plandraft.md"));
+      answer({ canceled: false, filePath: join(dir, "plandraft.md") });
+      expect(await pending).toEqual({ status: "saved", name: "plandraft.md" });
+      expect(marks).toHaveLength(1);
+      expect(dirname(marks[0]!.path)).toBe(dir);
+      expect(marks[0]!.held?.equals(Buffer.from(pieces[0]!))).toBe(true);
+      expect(readdirSync(dir)).toEqual(["plandraft.md"]);
+      const failing = serving(8, [piece(4, 1), new Error("The disk went away.")]);
+      const stopped = saveHanded(await opened(), named());
+      await dialogOpened();
+      answer({ canceled: false, filePath: join(dir, "kept.bin") });
+      expect(await stopped).toMatchObject({ status: "failed", target: "absent" });
+      expect(failing.reads()).toBe(2);
+      expect(marks).toHaveLength(1);
+    });
+
+    it("#4313: a window that closes while its file is marked leaves the target as it was", async () => {
+      serving(4, [piece(4, 1)]);
+      const dir = folder();
+      const target = join(dir, "kept.bin");
+      writeFileSync(target, "earlier");
+      const sender = await opened();
+      const pending = saveHanded(sender, named());
+      await dialogOpened();
+      marking.during = () => sender.emit("destroyed");
+      answer({ canceled: false, filePath: target });
+      expect(await pending).toEqual({ status: "cancelled" });
+      expect(readdirSync(dir)).toEqual(["kept.bin"]);
+      expect(readFileSync(target, "utf8")).toBe("earlier");
     });
 
     it("reads nothing when the dialog is cancelled", async () => {

@@ -354,7 +354,8 @@ export type BridgeCommand =
   | { type: "helpClose" }
   /**
    * Hold a task open for this view. `preview`: only to look at it (Search's preview), never the
-   * task the view has open, which the desktop app keeps as a machine's open chat.
+   * task the view has open, which the desktop app keeps as a machine's open chat. Nobody reads a
+   * task held only so: a reply there is left unread until a view opens it as its own (#4268).
    */
   | { type: "openSession"; key: string; preview?: true }
   | { type: "closeSession"; key: string }
@@ -1151,7 +1152,8 @@ export type BridgeCommand =
   | { type: "undoLearnedSkill"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
    * On the engine: put back what a bot ran on before another bot's Clawtrate tool moved it, its
-   * `runs-on-changed` line's `changeId`. Refused once the bot runs on something else again.
+   * `runs-on-changed` line's `changeId`. Refused once the bot runs on something else
+   * again, or any of it was chosen again.
    */
   | { type: "undoRunsOn"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
@@ -1553,6 +1555,8 @@ export type BridgeCommand =
       withoutModel?: boolean;
       /** What the new bot is for, as the review's field has it. */
       job: string;
+      /** The review showed the files the file holds for the bot; without it, such a file is refused. */
+      references?: true;
     };
 
 /**
@@ -5007,6 +5011,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         name: shortText(command.name, MAX_SHOWN_NAME_CHARS, "name"),
         ...(command.withoutModel === undefined ? {} : { withoutModel: flag(command.withoutModel) }),
         job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job"),
+        ...(command.references === true ? { references: true as const } : {}),
       };
     case "duplicateBot": {
       if (!Array.isArray(command.copy) || command.copy.length > COPY_ITEMS.length)

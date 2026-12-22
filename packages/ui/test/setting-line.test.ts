@@ -21,6 +21,7 @@ const { create, act } = createRequire(import.meta.url)(
 
 const state = {
   connection: { status: "connected", canAdmin: true, gatewayId: "engine-a", target: 1 },
+  accounts: { bindings: [] as { botId: string; levels?: string[] }[] },
 };
 /** Each Undo sent, held until the test answers it. */
 const sent: { command: unknown; answer(): void; refuse(words: string, kind?: string): void }[] = [];
@@ -52,6 +53,7 @@ afterEach(async () => {
   if (tree) await act(() => tree!.unmount());
   tree = null;
   sent.length = 0;
+  state.accounts.bindings = [];
 });
 const show = () =>
   act(() => {
@@ -105,5 +107,53 @@ describe("#4239: Undo on a bot's change to its own settings", () => {
       "Ada changed its instructions. Undo didn't go through: There is nothing to undo.",
     );
     expect(button()).toBeUndefined();
+  });
+});
+
+describe("#4279: Undo of how hard a bot thinks, on a level its model doesn't offer", () => {
+  type Effort = Extract<EngineLine, { kind: "run-setting-changed" }>;
+  const effort: Effort = {
+    kind: "run-setting-changed",
+    botId: "ada",
+    changeId: "c2",
+    setting: "effort",
+    from: "max",
+    to: "high",
+    back: "max",
+    undone: false,
+  };
+  /** The line drawn again with what the bot's model offers now. */
+  const offering = (levels: string[] | undefined, line: Effort = effort) => {
+    state.accounts.bindings = [
+      { botId: "bo", levels: [] },
+      { botId: "ada", ...(levels === undefined ? {} : { levels }) },
+    ];
+    return act(() => {
+      const element = createElement(SettingLine, { line, bot: "Ada" });
+      if (tree === null) tree = create(element);
+      else tree.update(element);
+    });
+  };
+
+  it("#4279: the line doesn't offer Undo while the model doesn't offer the level it would set, and does once it does", async () => {
+    await offering(["low", "high"]);
+    expect(said()).toBe("Ada changed how hard it thinks from Max to High.");
+    expect(button()).toBeUndefined();
+    await offering(["low", "high", "max"]);
+    expect(button()).toBeDefined();
+    await offering([]);
+    expect(button()).toBeUndefined();
+    // Nothing known of its levels says nothing against it.
+    await offering(undefined);
+    expect(button()).toBeDefined();
+  });
+
+  it("#4279: a change from no level set, and fast mode turned off, keep Undo whatever the model offers", async () => {
+    const { back: _back, ...unset } = effort;
+    await offering(["low", "high"], unset);
+    expect(button()).toBeDefined();
+    const { from: _from, to: _to, ...fast } = unset;
+    await offering([], { ...fast, setting: "fast" });
+    expect(button()).toBeDefined();
   });
 });
