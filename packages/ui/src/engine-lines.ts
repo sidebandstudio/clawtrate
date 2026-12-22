@@ -73,7 +73,7 @@ export type RoutineLineParts = { before: string; name: string; after: string };
 /** A kind of schedule, as a routine's line says it runs. */
 const ROUTINE_KIND_WORDS: Record<NonNullable<RoutineLine["kinds"]>["to"], string> = {
   once: "once",
-  every: "every so often",
+  every: "at a set interval",
   days: "on set days each week",
   cron: "on a custom schedule",
 };

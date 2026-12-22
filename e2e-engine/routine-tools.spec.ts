@@ -213,11 +213,9 @@ for (const [width, height, bot] of [
     const second = await briefIn(botId, chat, "Second brief");
     await line.getByRole("button", { name: "Undo" }).click();
     await expect(line.getByRole("status")).toHaveText(
-      new RegExp(
-        `^${bot} removed the routine “Weekday brief”\\. Undo didn't go through: The chat its ` +
-          'briefs go to has another brief routine now, "Second brief"\\. Delete that one, and ' +
-          "Undo works again until \\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2} \\(Europe/Berlin\\)\\.$",
-      ),
+      `${bot} removed the routine “Weekday brief”. Undo didn't go through: The chat its briefs go ` +
+        "to has another brief routine now, “Second brief”. Delete that one, and Undo works again. " +
+        "A removed routine can be put back for an hour.",
     );
     await expect(line.getByRole("button")).toHaveText(["Undo"]);
     expect(await read(first.id)).toBeNull();
@@ -261,7 +259,7 @@ for (const [width, height, bot] of [
     });
     await expect(transcript(page).getByTestId("engine-line").getByRole("status")).toHaveText(
       `${name} changed when the routine “Harbour tide” runs: now on set days each week, instead ` +
-        "of every so often.",
+        "of at a set interval.",
     );
     expect((await read(routine.id))?.schedule).toMatchObject({ expr: "30 7 * * 1,4" });
   });

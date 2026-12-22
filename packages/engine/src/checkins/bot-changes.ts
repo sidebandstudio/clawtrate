@@ -57,7 +57,7 @@ const UNDOES: Record<RoutineChange, string> = {
 /** A kind of schedule, as a line says a routine runs. */
 const KIND_WORDS: Record<RoutineScheduleKind, string> = {
   once: "once",
-  every: "every so often",
+  every: "at a set interval",
   days: "on set days each week",
   cron: "on a custom schedule",
 };
@@ -107,7 +107,7 @@ function tooSoon(state: StateView, checkIn: CheckIn, schedule: Schedule, at: num
     `That would run "${checkIn.name}" at ${clockTime(next, zone)}, less than ` +
     `${BOT_MIN_EVERY_MS / 60_000} minutes after its last run at ${clockTime(last, zone)}. A ` +
     `routine you change runs no sooner than ${BOT_MIN_EVERY_MS / 60_000} minutes after its ` +
-    "last run."
+    "last run. The person can set a sooner time on the Routines page."
   );
 }
 
@@ -243,22 +243,22 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
 /**
  * Why Undo of the removal `line` waits on the person, when what keeps the routine from being put
  * back is something made since: the bot's places, full again, or another brief for its chat. Says
- * that deleting it lets Undo work, and until when the routine is kept; `undo-blocked`, so the line
+ * that deleting it lets Undo work, and how long a routine is kept; `undo-blocked`, so the line
  * keeps its Undo. Undefined once the routine is no longer kept, or nothing is in the way.
  */
 function blockedUndo(state: StateView, line: Line, at: number): Decision | undefined {
   const removed = state.removedCheckIn(line.checkInId);
   const removedAt = state.removedAt(line.checkInId);
   if (removed === undefined || removedAt === undefined) return undefined;
-  const kept = removedAt + REMOVED_KEEP_MS;
-  const inTheWay = at < kept ? restoreBlocked(state, removed) : undefined;
+  const kept = at < removedAt + REMOVED_KEEP_MS;
+  const inTheWay = kept ? restoreBlocked(state, removed) : undefined;
   if (inTheWay === undefined) return undefined;
-  const again = `and Undo works again until ${clockTime(kept, lineZone(removed.schedule))}.`;
+  const again = "and Undo works again. A removed routine can be put back for an hour.";
   const refused =
     inTheWay === "full"
       ? `${state.bot(removed.botId)?.name ?? "This bot"} has already set up ${MAX_BOT_CHECKINS} ` +
         `routines, the most it can. Delete one of them, ${again}`
-      : `The chat its briefs go to has another brief routine now, "${inTheWay.name}". Delete ` +
+      : `The chat its briefs go to has another brief routine now, “${inTheWay.name}”. Delete ` +
         `that one, ${again}`;
   return { refused, refusedKind: "undo-blocked" };
 }

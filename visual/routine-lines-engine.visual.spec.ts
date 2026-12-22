@@ -146,8 +146,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const changed = { ...schedule!, kinds: { from: "once", to: "days" } } as EngineLine;
         const found = await withLines(page, [changed, removed!], theme);
         const refusal =
-          'The chat its briefs go to has another brief routine now, "Evening brief". Delete that ' +
-          "one, and Undo works again until 2026-12-21 14:00 (Europe/Berlin).";
+          "The chat its briefs go to has another brief routine now, “Evening brief”. Delete that one, " +
+          "and Undo works again. A removed routine can be put back for an hour.";
         await undoAnswers(page, refusal, "undo-blocked");
         await found.nth(1).getByRole("button", { name: /^Undo/ }).click();
         await expect(found.getByRole("status")).toHaveText([

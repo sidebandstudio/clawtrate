@@ -653,7 +653,7 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
       status: "refused",
       error:
         "Ada has already set up 10 routines, the most it can. Delete one of them, and Undo works " +
-        "again until 2026-12-21 14:00 (Europe/Berlin).",
+        "again. A removed routine can be put back for an hour.",
       refusedKind: "undo-blocked",
     });
     expect(e.checkIn(made[0]!)).toBeUndefined();
@@ -674,8 +674,8 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
     expect(refused).toMatchObject({
       status: "refused",
       error:
-        'The chat its briefs go to has another brief routine now, "Evening brief". Delete that ' +
-        "one, and Undo works again until 2026-12-21 14:00 (Europe/Berlin).",
+        "The chat its briefs go to has another brief routine now, “Evening brief”. Delete that " +
+        "one, and Undo works again. A removed routine can be put back for an hour.",
       refusedKind: "undo-blocked",
     });
     // The Routines page's own Undo of a delete keeps its words.
@@ -702,11 +702,11 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
     });
   });
 
-  it("#4168: a change of schedule that changes its kind says so in its line: from once, every so often or a custom schedule to set days", async () => {
+  it("#4168: a change of schedule that changes its kind says so in its line: from once, a set interval or a custom schedule to set days", async () => {
     const e = await engine();
     const cases = [
       ["Once", { kind: "once", at: NOON + 2 * HOUR }, "once"],
-      ["Interval", { kind: "every", ms: 30 * 60_000, anchor: NOON }, "every so often"],
+      ["Interval", { kind: "every", ms: 30 * 60_000, anchor: NOON }, "at a set interval"],
       [
         "Custom",
         { kind: "cron", expression: "*/30 9-17 * * 1-5", timeZone: "Europe/Berlin" },
@@ -840,7 +840,7 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
       text:
         'That would run "Morning tide" at 2026-12-21 13:05 (Europe/Berlin), less than 10 minutes ' +
         `after its last run at ${BERLIN_1300}. A routine you change runs no sooner than 10 minutes ` +
-        "after its last run.",
+        "after its last run. The person can set a sooner time on the Routines page.",
       error: true,
     });
     expect(e.checkIn(id)?.schedule).toEqual(DAILY_8);

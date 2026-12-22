@@ -5,8 +5,8 @@ import { describe, expect, it } from "vitest";
 import { bridgeError, refusalFields, refusedActiveRun, refusedUndoBlocked } from "../src/index.ts";
 
 const WORDS =
-  "Ada has already set up 10 routines, the most it can. Delete one of them, and Undo works again " +
-  "until 2026-12-21 14:00 (Europe/Berlin).";
+  "Ada has already set up 10 routines, the most it can. Delete one of them, and Undo works again. " +
+  "A removed routine can be put back for an hour.";
 
 describe("refusedUndoBlocked", () => {
   it("#4168: is true only for the field, never for the words", () => {

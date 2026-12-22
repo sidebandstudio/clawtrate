@@ -27,7 +27,7 @@ describe("a routine line's words", () => {
       "Tern changed when the routine “Harbour tide” runs: now on set days each week, instead of once.",
     );
     expect(said("every", "days")).toBe(
-      "Tern changed when the routine “Harbour tide” runs: now on set days each week, instead of every so often.",
+      "Tern changed when the routine “Harbour tide” runs: now on set days each week, instead of at a set interval.",
     );
     expect(said("cron", "days")).toBe(
       "Tern changed when the routine “Harbour tide” runs: now on set days each week, instead of on a custom schedule.",
@@ -36,7 +36,7 @@ describe("a routine line's words", () => {
       "Tern changed when the routine “Harbour tide” runs: now once, instead of on set days each week.",
     );
     expect(said("days", "every")).toBe(
-      "Tern changed when the routine “Harbour tide” runs: now every so often, instead of on set days each week.",
+      "Tern changed when the routine “Harbour tide” runs: now at a set interval, instead of on set days each week.",
     );
   });
 
