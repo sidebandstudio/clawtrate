@@ -1580,6 +1580,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       before: messageId,
       timeZone,
       readTask: granted !== undefined,
+      elsewhere,
     });
     const opened = adapter.openSession({
       cwd: bot.folder,
