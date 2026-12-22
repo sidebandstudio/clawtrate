@@ -1495,6 +1495,8 @@ const connection = object<ConnectionState>()({
     version: NAME,
     why: ENUM,
     sharing: FLAG,
+    service: FLAG,
+    launcher: FLAG,
     offer: ENUM,
     app: ENUM,
   }),

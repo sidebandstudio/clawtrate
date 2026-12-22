@@ -876,6 +876,7 @@ async function startOnEngine(): Promise<boolean> {
         await import("../host/this-mac.ts")
       ).openThisMac({
         home: background,
+        personHome: app.getPath("home"),
         own: home,
         notes: join(app.getPath("userData"), "this-mac"),
         store: computers,

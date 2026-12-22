@@ -1384,7 +1384,7 @@ export function WayInRow({ connection }: { connection: ConnectionState }) {
  * pressing must not press that: whatever had the keyboard and is still on screen keeps it, and the
  * card is said by `announce` instead; what went with the chat gives it to the card's title.
  */
-function useFocusOnShow(focus: boolean, announce: (text: string) => void) {
+export function useFocusOnShow(focus: boolean, announce: (text: string) => void) {
   const main = useRef<HTMLButtonElement>(null);
   const title = useRef<HTMLSpanElement>(null);
   // Read as the card is first drawn, while the chat it takes the place of is still there.
@@ -1526,7 +1526,7 @@ export function WaitCard({
 }
 
 /** The three characters the loader shows, the app's own pink Lantern, blue Clawling and yellow Shellfolk. */
-const CREW: Array<{ choice: AvatarChoice; variation: AvatarVariation }> = [
+export const CREW: Array<{ choice: AvatarChoice; variation: AvatarVariation }> = [
   { choice: firstChoice("lantern", "pink"), variation: { gaze: [0.75, 0.18], blink: 1800 } },
   { choice: firstChoice("clawling", "blue"), variation: { gaze: [0, 0.18], blink: 0 } },
   { choice: firstChoice("shellfolk", "yellow"), variation: { gaze: [-0.7, 0.18], blink: 3600 } },

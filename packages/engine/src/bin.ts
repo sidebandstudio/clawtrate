@@ -19,6 +19,7 @@ import { spawnSetUpProgram } from "./agents/setup.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { GoogleOptions } from "./connections/accounts.ts";
 import { askControl } from "./control.ts";
+import { macUnitFolder } from "./control-client.ts";
 import { SCHEMA_VERSION } from "./schema.ts";
 import { macGoogle } from "./connections/mac.ts";
 import { packagedMac } from "./mac/packaged.ts";
@@ -294,9 +295,7 @@ function unitFolderOf(platform: NodeJS.Platform, personHome: string): string {
   const config = process.env.XDG_CONFIG_HOME?.startsWith("/")
     ? process.env.XDG_CONFIG_HOME
     : join(personHome, ".config");
-  return platform === "darwin"
-    ? join(personHome, "Library", "LaunchAgents")
-    : join(config, "systemd", "user");
+  return platform === "darwin" ? macUnitFolder(personHome) : join(config, "systemd", "user");
 }
 
 /** The system's own service programs: run here alone, never in a test. */

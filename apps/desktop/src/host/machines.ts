@@ -67,6 +67,7 @@ import {
   BUSY,
   calledBy,
   codeBusy,
+  homeHere,
   JOIN_WAIT_MS,
   LIST_WAIT_MS,
   listAtLaunch,
@@ -636,7 +637,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       machine === null ? local : { ...local, connection: { ...local.connection, machine } };
     if (machines.length === 0) return other;
     const homes = base.botHomes ?? [
-      botHome(base.botHomeId!, here.computer ?? "this computer", "here", true, base),
+      homeHere(base.botHomeId!, here.computer ?? "this computer", true, base),
     ];
     let state = initialState;
     const machineHomes = machines.map((each) => {

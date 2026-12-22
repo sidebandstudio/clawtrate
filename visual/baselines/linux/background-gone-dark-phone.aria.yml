@@ -1,0 +1,18 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - status:
+    - heading "Your bots on this Mac can't be found" [level=2]
+    - paragraph: The folder they were in was removed or replaced.
+  - button "Open without them"
+  - button "Routines"
+  - button "This Mac, not connected."
+  - button "Settings"
+- status
