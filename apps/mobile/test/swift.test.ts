@@ -1,7 +1,17 @@
-import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { execFile, execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { readFileSync, unlinkSync } from "node:fs";
+import { createServer } from "node:https";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { WebSocketServer } from "ws";
+import {
+  LAN_CERT_FILE,
+  LAN_FOLDER,
+  makeLanMaterial,
+} from "../../../packages/engine/src/lan/key.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 
 // Compile the app's source and its fixture together. Only the PDF fixture
@@ -19,6 +29,76 @@ function swift(source: string, fixture: string, argument?: string, timeout = 30_
 }
 
 describe.runIf(process.platform === "darwin")("the iPhone app's Swift", () => {
+  it("#4216: the phone accepts a renewed Wi-Fi certificate but sends nothing to a different key or redirect", async () => {
+    const home = tempDir("iphone-wifi-");
+    const material = async () => {
+      const result = await makeLanMaterial({
+        home,
+        openssl: () => "/usr/bin/openssl",
+        signal: new AbortController().signal,
+      });
+      if ("refused" in result) throw new Error(result.refused);
+      return result;
+    };
+    const first = await material();
+    unlinkSync(join(home, LAN_FOLDER, LAN_CERT_FILE));
+    const renewed = await material();
+    expect(renewed.pin).toBe(first.pin);
+    expect(renewed.cert).not.toBe(first.cert);
+
+    // A fresh connection for each hello, including two with the wrong pin at this same address.
+    const server = createServer({ ...first, minVersion: "TLSv1.3" });
+    const sockets = new WebSocketServer({ noServer: true });
+    const received: string[] = [];
+    const upgrades: string[] = [];
+    server.on("upgrade", (request, stream, head) => {
+      upgrades.push(request.url!);
+      if (upgrades.length === 3) {
+        stream.end("HTTP/1.1 302 Found\r\nLocation: /elsewhere\r\nContent-Length: 0\r\n\r\n");
+        return;
+      }
+      sockets.handleUpgrade(request, stream, head, (socket) => {
+        socket.on("error", () => {});
+        socket.on("message", (message) => {
+          received.push(message.toString());
+          server.setSecureContext({ ...renewed, minVersion: "TLSv1.3" });
+          socket.send("heard");
+        });
+      });
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const url = `wss://127.0.0.1:${(server.address() as AddressInfo).port}/ws`;
+      const read = (file: string) => readFileSync(new URL(file, import.meta.url), "utf8");
+      const source = read("../modules/clawtrate-fetch/ios/ClawtrateSetupSockets.swift");
+      const fixture = read("./fixtures/engine-pin.swift");
+      const lines = await new Promise<string>((resolve, reject) => {
+        const child = execFile(
+          "xcrun",
+          ["swift", "-", url, first.pin],
+          { timeout: 90_000, env: { ...process.env, TMPDIR: home, TMP: home, TEMP: home } },
+          (error, stdout) => (error ? reject(error) : resolve(stdout)),
+        );
+        child.stdin!.end(source + "\n" + fixture);
+      });
+      expect(lines.trim().split(/\r?\n/)).toEqual([
+        "pair heard",
+        "resume heard",
+        "wrong-pair failed",
+        "wrong-resume failed",
+        "redirect failed",
+      ]);
+      expect(received).toEqual(["pair", "resume"]);
+      expect(upgrades).toEqual(["/ws", "/ws", "/ws"]);
+    } finally {
+      for (const socket of sockets.clients) socket.terminate();
+      sockets.close();
+      server.closeAllConnections();
+      server.close();
+    }
+  }, 100_000);
+
   // briefs.test.ts checks the vector against the engine's sealBrief.
   it("F-724: the extension opens the engine's sealed brief, and leaves one it can't open", () => {
     const vector = new URL("./fixtures/brief-vector.json", import.meta.url);
