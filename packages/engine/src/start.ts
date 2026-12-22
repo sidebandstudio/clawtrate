@@ -619,8 +619,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       retireAtCommit(folder, version, options.programRoot);
     }
     // Before any app is let in, and while no call of this process can send: an email the process
-    // that ended left sending had no answer from Gmail recorded, and ends as not confirmed.
-    if (record.view((state) => state.sendingMail().length > 0))
+    // that ended left sending had no answer from Gmail recorded, and ends as not confirmed. A card
+    // it left waiting has no call to send it, and closes unanswered.
+    if (record.view((state) => state.sendingMail().length + state.unansweredMail().length > 0))
       record.commit({
         id: `mail-restarted:${randomUUID()}`,
         kind: "mail.restarted",

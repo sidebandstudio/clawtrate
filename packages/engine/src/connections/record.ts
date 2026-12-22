@@ -416,13 +416,16 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
   /**
    * At start, before any app is let in: an email the record holds as sending had its call end with
    * the process before Gmail's answer was recorded. It may have gone, so it is never sent again:
-   * it ends as not confirmed.
+   * it ends as not confirmed. A card still waiting lost its call with the process, so nothing is
+   * left to send it: it closes unanswered, as when its call ends, and takes no Send.
    */
   "mail.restarted"(state, { at }) {
     const events = state.sendingMail().map((request) => {
       const mail = request.action!.mail!;
       return mailChanged(request, mail, "unconfirmed", at);
     });
+    for (const request of state.unansweredMail())
+      events.push(mailChanged(request, request.action!.mail!, "waiting", at));
     return { events, effects: [] };
   },
 
