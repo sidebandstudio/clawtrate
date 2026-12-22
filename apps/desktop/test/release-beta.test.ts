@@ -27,7 +27,17 @@ import { OUTPUT_VARIABLE, packageOutput } from "../packaging/output.ts";
 import { builderConfig } from "../packaging/config.ts";
 import { basename, dirname, join } from "node:path";
 import type * as Fs from "node:fs";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 
 // Two calls a test can make fail, to show what a setup step that fails
@@ -42,6 +52,7 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 const realFs = await vi.importActual<typeof Fs>("node:fs");
 import {
+  dispatchSite,
   buildEnvironment,
   main,
   nextBeta,
@@ -2175,6 +2186,72 @@ describe("publishing", () => {
     ).toBe(
       `Could not start the Site workflow. Start it on main (gh workflow run site.yml --repo sidebandstudio/clawtrate --ref main) signed in with Actions write access, which starting a workflow needs, then check ${BETA_FEED_URL}.`,
     );
+  });
+
+  /** GitHub's answer once the account's requests are used up, until `reset`, in seconds. */
+  const LIMITED = fail(
+    "HTTP 403: API rate limit exceeded for user ID 1. (https://api.github.com/)",
+  );
+  const limited = (reset: number | null) =>
+    fail(
+      "gh: API rate limit exceeded for user ID 1. (HTTP 403)",
+      `HTTP/2.0 403 Forbidden\r\nContent-Type: application/json\r\nX-Ratelimit-Remaining: 0\r\n${
+        reset === null ? "" : `X-Ratelimit-Reset: ${reset}\r\n`
+      }\r\n{"message":"API rate limit exceeded for user ID 1."}`,
+    );
+  const LIMIT = "gh api -i repos/sidebandstudio/clawtrate/actions/workflows/site.yml";
+  /** Refuses to start the site `times` times, for the request limit. */
+  const refusing = (runner: Run, times: number, reset: () => number | null): Run => {
+    let left = times;
+    return (command, args, options) => {
+      const line = [command, ...args].join(" ");
+      if (line === LIMIT) return limited(reset());
+      const answer = runner(command, args, options);
+      return line === DISPATCH && left-- > 0 ? LIMITED : answer;
+    };
+  };
+  const seconds = () => Math.floor(Date.now() / 1000);
+
+  it("#4502: starts the site once GitHub takes requests again after its request limit, and repeats nothing else", async () => {
+    const hub = github(dir);
+    await publish(refusing(hub.runner, 1, seconds), VERSION, record, net, place.staging, null);
+    expect(dispatched(hub.calls)).toHaveLength(2);
+    const lines = hub.calls.map((call) => call.join(" "));
+    expect(lines.filter((line) => line.startsWith("gh release create"))).toHaveLength(1);
+    expect(lines.filter((line) => line.includes("--draft=false"))).toHaveLength(1);
+    expect(output.join("\n")).toContain("GitHub takes no more requests from this account until ");
+    expect(output).toContain("Started the Site workflow on main.");
+  });
+
+  it("#4502: waits for the time GitHub gives for its request limit, not less", async () => {
+    vi.useFakeTimers({ now: Date.UTC(2026, 11, 22, 14, 43), toFake: ["setTimeout", "Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const hub = github(dir);
+    const reset = seconds() + 18 * 60;
+    const started = dispatchSite(
+      refusing(hub.runner, 1, () => reset),
+      net,
+    );
+    await vi.advanceTimersByTimeAsync(18 * 60_000 - 1);
+    expect(dispatched(hub.calls)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(net.rereadMs + 1);
+    await started;
+    expect(dispatched(hub.calls)).toHaveLength(2);
+    expect(output.join("\n")).toContain("until 2026-12-22T15:01:00.000Z");
+  });
+
+  it("#4502: stops as before when GitHub's request limit gives no time within the hour, or doesn't end", async () => {
+    for (const [times, reset, tries] of [
+      [1, () => null, 1],
+      [1, () => seconds() + 2 * 60 * 60, 1],
+      [9, seconds, 4],
+    ] as const) {
+      const hub = github(dir);
+      expect(await stopped(() => dispatchSite(refusing(hub.runner, times, reset), net))).toMatch(
+        /^Could not start the Site workflow\./,
+      );
+      expect(dispatched(hub.calls)).toHaveLength(tries);
+    }
   });
 
   it("reads the release back after making it public, whatever the command answered", async () => {
