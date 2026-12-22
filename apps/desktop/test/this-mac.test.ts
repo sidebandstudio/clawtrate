@@ -1357,6 +1357,8 @@ describe("each state the background engine can be in", () => {
 
   it("#4124: the app joins by itself once an engine that was starting opens", async () => {
     const at = mac();
+    // It ran here before and keeps its sharing on: off for a moment, it would only be offered.
+    await (await background(at.home)).close();
     const starting = await standIn(at.home, () => ({ ok: false, reason: "settling" }));
     const { here, client } = await start(at);
     expect(here.status().engine).toEqual({ state: "starting", version: null });
@@ -1633,11 +1635,13 @@ describe("what the windows are told of this Mac's background engine", () => {
         ...more,
       });
       onTestFinished(() => runtime.client.stop());
-      return runtime.client.state;
+      return runtime.client;
     };
     // Switched off, the main process gives it nothing of this Mac.
-    const off = await windows({});
-    const none = await windows({ left: started.here.left, background: started.here });
+    const without = await windows({});
+    const beside = await windows({ left: started.here.left, background: started.here });
+    // Both read at one moment: the app's own engine is still telling them more.
+    const [off, none] = [without.state, beside.state];
     expect(none).toStrictEqual(off);
     expect(off.botHomes!.map(({ name }) => name)).toEqual([
       local.client.state.connection.computer,
