@@ -1701,6 +1701,8 @@ export type WorkMachine = {
   connected: boolean;
   lastSeenAt: number;
   agents?: { agent: string; state: EngineAgent["state"] }[];
+  /** It brings its own engine's bots to this one now; an older engine never says so. */
+  bringing?: true;
 };
 
 /** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */
