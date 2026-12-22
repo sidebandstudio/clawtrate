@@ -1,6 +1,12 @@
 // The words of Settings › Connections: each Google account, what each bot may do on it, and
 // today's attempts. Few and plain; a person is named "the owner".
-import type { Bot, GoogleAbility, GoogleAccount, GoogleActivity } from "@clawtrate/core";
+import type {
+  Bot,
+  GoogleAbility,
+  GoogleAccount,
+  GoogleActivity,
+  GoogleSendActivity,
+} from "@clawtrate/core";
 
 export const ACCESS_WORDS = {
   section: "Connections",
@@ -159,6 +165,10 @@ export const allowedFor = (account: GoogleAccount, botId: string): GoogleAbility
 export const renewFor = (account: GoogleAccount, botId: string): GoogleAbility[] =>
   ABILITY_ORDER.filter((ability) => accessOf(account, botId)?.renew.includes(ability));
 
+/** The bot has access on the account that is in effect: something allowed, or sending on Ask. */
+export const hasAccess = (account: GoogleAccount, botId: string): boolean =>
+  allowedFor(account, botId).length > 0 || sendOf(account, botId) === "ask";
+
 /** The bot holds something on the account, whatever its value: Remove has something to take. */
 export const holds = (account: GoogleAccount, botId: string): boolean =>
   accessOf(account, botId)?.stored === true;
@@ -172,6 +182,10 @@ export function changeFailed(error: unknown): string {
   const lost = error instanceof Error && error.name === "OutcomeUnknownError";
   return lost || /didn't confirm|Lost the preview host/.test(text) ? ACCESS_WORDS.unknown : text;
 }
+
+/** What an attempt was, as its row names it. */
+export const attemptName = (ability: GoogleAbility | GoogleSendActivity["ability"]): string =>
+  ability === "send" ? ACCESS_WORDS.send : ABILITY_WORDS[ability].name;
 
 /** An attempt's outcome, as its row says it. Ask is refused at use. */
 export function outcomeWord(outcome: GoogleActivity["outcome"]): {
@@ -200,5 +214,8 @@ export function startOfDay(now: number): number {
 }
 
 /** Today's attempts, newest first. */
-export const todays = <Row extends GoogleActivity>(activity: readonly Row[], now: number): Row[] =>
+export const todays = <Row extends Pick<GoogleActivity, "id" | "at">>(
+  activity: readonly Row[],
+  now: number,
+): Row[] =>
   activity.filter((each) => each.at >= startOfDay(now)).sort((a, b) => b.at - a.at || b.id - a.id);

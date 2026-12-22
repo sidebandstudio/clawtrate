@@ -17,7 +17,15 @@ import {
 import { Avatar } from "../Avatar.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
-import { CheckIcon, CloseIcon, EditIcon, LockIcon, PersonIcon, ShieldIcon } from "../icons.tsx";
+import {
+  CheckIcon,
+  CloseIcon,
+  EditIcon,
+  LockIcon,
+  MoreIcon,
+  PersonIcon,
+  ShieldIcon,
+} from "../icons.tsx";
 import {
   SettingsCard,
   SettingsGroup,
@@ -228,7 +236,11 @@ export function AbilityRows({
           </div>
         );
       })}
-      {send ? <SendRow account={account} bot={bot} busy={busy} {...send} /> : <SendUnavailable />}
+      {send ? (
+        <SendRow account={account} bot={bot} busy={busy} {...send} />
+      ) : (
+        <SendUnavailable asks={sendOf(account, bot.id) === "ask"} />
+      )}
     </>
   );
 }
@@ -264,7 +276,7 @@ export function AccessEnd({
       ) : (
         <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
       )}
-      {send && (mayAsk(account, send.canAsk) || sendOf(account, bot.id) === "ask") && (
+      {((send && mayAsk(account, send.canAsk)) || sendOf(account, bot.id) === "ask") && (
         <p className="cx-line cx-lock">
           <LockIcon />
           {ACCESS_WORDS.approveLine}
@@ -346,7 +358,42 @@ function BotTabs({
   );
 }
 
-/** Remove {bot}'s access. Gone with what it removed: the keyboard goes to the bot's tab. */
+/** A button that goes with what it acts on: the keyboard on it goes to the bot's tab. */
+function useLandOnTab(ref: RefObject<HTMLButtonElement | null>, accountId: string | null) {
+  useLayoutEffect(() => {
+    const button = ref.current;
+    return () => {
+      if (button && document.activeElement === button) queueMicrotask(() => landOnTab(accountId));
+    };
+  }, [ref, accountId]);
+}
+
+/** "…", while it holds something. */
+export function MoreButton({
+  buttonRef,
+  accountId,
+  onPress,
+}: {
+  buttonRef: RefObject<HTMLButtonElement | null>;
+  accountId: string | null;
+  onPress: () => void;
+}) {
+  useLandOnTab(buttonRef, accountId);
+  return (
+    <button
+      ref={buttonRef}
+      type="button"
+      className="icon-button cx-more-button"
+      aria-label={ACCESS_WORDS.more}
+      aria-haspopup="dialog"
+      onClick={onPress}
+    >
+      <MoreIcon />
+    </button>
+  );
+}
+
+/** Remove {bot}'s access. */
 function RemoveButton({
   name,
   accountId,
@@ -359,12 +406,7 @@ function RemoveButton({
   onPress: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  useLayoutEffect(() => {
-    const button = ref.current;
-    return () => {
-      if (button && document.activeElement === button) queueMicrotask(() => landOnTab(accountId));
-    };
-  }, [accountId]);
+  useLandOnTab(ref, accountId);
   return (
     <button
       ref={ref}

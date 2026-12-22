@@ -73,21 +73,28 @@
 }
 
 /* A page inside a section: its way back, named by the section, above the title. */
-.sp-title-row[data-backline] {
-  flex-wrap: wrap;
+.b-section-head.sp-title-row[data-backline] {
+  row-gap: 0;
+}
+
+/* Ends the way back's line, which stays only as wide as its words. */
+.sp-title-row[data-backline]::before {
+  content: "";
+  flex: 0 0 100%;
+  order: -1;
 }
 
 .sp-title-row[data-backline] > .b-back {
   display: inline-flex;
-  flex-basis: 100%;
+  order: -2;
   justify-content: flex-start;
   gap: 5px;
   width: auto;
-  max-width: max-content;
   height: auto;
   min-height: 29px;
-  margin: 0 0 4px -3px;
+  margin: 0 0 18px -3px;
   padding: 0 6px 0 3px;
+  border-radius: 8px;
   font-size: var(--text-md);
   color: var(--text-muted);
 }
