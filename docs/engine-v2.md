@@ -50,6 +50,8 @@ Clawtrate may hold a Google sign-in. A routine can run with the app closed, so t
 
 Only the owner changes grants. Each new bot starts with everything Off on every account. The engine refuses a request unless Google gave Clawtrate the scope on that account and the owner gave that bot the grant for that action. It never tries another account. For every attempt, even a refusal, the access log records the time, bot, account, action and outcome. It holds no mail or event contents.
 
+Settings gives one access change thirty seconds in all, through each step's answer and the engine's record of it. After that it sends no further step and never repeats one. The change may still have been made, so Settings says so and shows only what the engine recorded.
+
 For [Google sign-in](https://developers.google.com/identity/openid-connect/openid-connect), request `openid` and `email`. Match the account by Google’s stable subject (`sub`). Show the verified email address to the person. Do not request `profile` or read mail or events to establish identity. These identity scopes give a bot no access to Gmail or Calendar.
 
 On reconnect or a change to permissions, verify the same subject before replacing credentials or carrying over grants. The same account can change its address. A different account with the old address cannot inherit its grants. If the subject is missing or different, or Google has not verified the address, leave the existing connection and grants alone.

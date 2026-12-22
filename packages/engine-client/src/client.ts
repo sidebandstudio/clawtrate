@@ -204,8 +204,10 @@ export interface EngineClient extends HostClient {
    * its connection ends before the answer, on a drop, a silence, another engine or the end of the
    * client, it fails with `OutcomeUnknownError`, with the ids it made when only the shell was
    * lost. Used for import starts and settles, and to avoid starting a call again on reconnect.
+   * Once `signal` aborts it never goes, and one that went ends the same way, whether it waited for
+   * its answer or for the shell: neither, coming later, does anything for it.
    */
-  commandOnce(kind: string, payload: Payload, id: string): Promise<Committed>;
+  commandOnce(kind: string, payload: Payload, id: string, signal?: AbortSignal): Promise<Committed>;
   call(kind: string, payload: Payload): Promise<unknown>;
   /**
    * Follows a task for one more opener; the first one asks the engine for it. An `unseen` opener
@@ -877,18 +879,29 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
 
   /** A command's answer once the shell shows what it did: a stream's frame comes on its own. */
   // An answer the shell never caught up to is unknown, but the ids it made are kept with it.
-  const reached = (committed: Committed): Promise<Committed> =>
+  const reached = (committed: Committed, signal?: AbortSignal): Promise<Committed> =>
     committed.sequence <= shellSequence
       ? Promise.resolve(committed)
       : new Promise((resolve, reject) => {
-          const done = () => resolve(committed);
-          const fail = (error: unknown) =>
+          const done = () => {
+            signal?.removeEventListener("abort", giveUp);
+            resolve(committed);
+          };
+          const fail = (error: unknown) => {
+            signal?.removeEventListener("abort", giveUp);
             reject(
               error instanceof OutcomeUnknownError
                 ? new OutcomeUnknownError(error.message, committed.made)
                 : error,
             );
-          reaching.add({ sequence: committed.sequence, done, fail });
+          };
+          const wait = { sequence: committed.sequence, done, fail };
+          reaching.add(wait);
+          const giveUp = () => {
+            if (reaching.delete(wait)) fail(new OutcomeUnknownError());
+          };
+          if (signal?.aborted) giveUp();
+          else signal?.addEventListener("abort", giveUp, { once: true });
         });
 
   /** The socket a request goes out on now, or null when there is no engine to send it to. */
@@ -1110,10 +1123,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (!client.sendsNow()) return null;
       return tracked(requests.add("read", kind, payload, sender(), undefined, true));
     },
-    commandOnce(kind, payload, id) {
+    commandOnce(kind, payload, id, signal) {
+      if (signal?.aborted) return Promise.reject(new OutcomeUnknownError());
       if (!client.sendsNow()) return Promise.reject(new Error(NOT_CONNECTED));
-      const asked = requests.addOnce(kind, payload, id, sender()) as Promise<Committed>;
-      return tracked(asked.then(reached));
+      const asked = requests.addOnce(kind, payload, id, sender(), signal) as Promise<Committed>;
+      return tracked(asked.then((committed) => reached(committed, signal)));
     },
     call: (kind, payload) => tracked(requests.add("call", kind, payload, sender())),
     follow(taskId, unseen = false) {
