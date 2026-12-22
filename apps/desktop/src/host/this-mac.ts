@@ -881,7 +881,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       reconnect: false,
     });
     void client.connect({ url: engineUrl(kept.host) });
-    return revokeDevice(client, kept.device.id, REVOKE_WAIT_MS);
+    return revokeDevice(client, [kept.device.id], REVOKE_WAIT_MS);
   };
   const forgetWithout = () => {
     if (mark !== null && notes.clearWithout()) mark = null;
