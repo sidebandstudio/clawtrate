@@ -490,3 +490,57 @@ it("#4229: a page's name shows with the credentials this host holds scrubbed out
     "tok-example",
   );
 });
+
+it("#4229: after iOS ends the page's process, the next revision loads the page anew and starts there", async () => {
+  vi.useFakeTimers();
+  try {
+    const [first, second] = [version("ended-1"), version("ended-2", "ended-1")];
+    chat.set(items(first));
+    const page = await mount(first);
+    await page.say({ ready: true });
+    await page.say({ height: 240 });
+    await page.say({ started: true });
+    await act(async () => page.view().props.onContentProcessDidTerminate());
+    expect(page.button("interactive-page-failed").props.children).toBe(PAGE_WORDS.stopped);
+
+    await act(async () => chat.set(items(first, second)));
+    const row = await mount(second);
+    // Nothing goes to the page that is gone, and the revision isn't timed while it loads anew.
+    expect(web.reloads).toBe(1);
+    await act(async () => void vi.advanceTimersByTime(10_000));
+    expect(opens()).toEqual([opened("ended-1")]);
+    await page.say({ ready: true });
+    expect(opens()).toEqual([opened("ended-1"), opened("ended-2")]);
+    await page.say({ started: true });
+    expect(row.button("interactive-page-revised")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#4229: a revision that was only slow is tried again when its chat is opened again", async () => {
+  vi.useFakeTimers();
+  try {
+    const [first, second] = [version("again-1"), version("again-2", "again-1")];
+    chat.set(items(first));
+    const before = await mount(first);
+    await before.say({ ready: true });
+    await before.say({ height: 240 });
+    await before.say({ started: true });
+    await act(async () => chat.set(items(first, second)));
+    await act(async () => void vi.advanceTimersByTime(10_000));
+    expect(opens().at(-1)).toBe(opened("again-1"));
+
+    // The chat is closed, then opened again.
+    await act(async () => renders.splice(0).forEach((drawn) => drawn.unmount()));
+    web.injected = [];
+    const page = await mount(first);
+    const row = await mount(second);
+    await page.say({ ready: true });
+    expect(opens()).toEqual([opened("again-2")]);
+    await page.say({ started: true });
+    expect(row.button("interactive-page-revised")).toBeTruthy();
+  } finally {
+    vi.useRealTimers();
+  }
+});

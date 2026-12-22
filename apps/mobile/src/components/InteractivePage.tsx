@@ -25,6 +25,7 @@ import {
   offeredVersions,
   PAGE_EDIT_WORDS,
   pageFiles,
+  retryVersion,
   startVersion,
   useEditsTick,
   versionFailed,
@@ -92,11 +93,17 @@ export default function InteractivePage(props: Props) {
     [items, redact],
   );
   const first = firstVersion(files, file.artifactId);
+  const versions = versionsOf(files, first);
+  // A revision that was only slow to start is tried again when its page is drawn anew, as when
+  // its chat opens again.
+  useEffect(() => {
+    if (first === file.artifactId) for (const each of versions) retryVersion(each.artifactId!);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the page is drawn
+  }, []);
   if (first !== file.artifactId)
     return versionStarted(file.artifactId) ? (
       <RevisedHere first={first} title={redact(titleOf(file))} />
     ) : null;
-  const versions = versionsOf(files, first);
   const ids = offeredVersions(versions.map((each) => each.artifactId!));
   const offered = versions.filter((each) => ids.includes(each.artifactId!));
   return (
@@ -178,6 +185,8 @@ function PageSheet({
   const [started, setStarted] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
+  // The version drawn when iOS ended the page's process: the next one drawn loads the page anew.
+  const [lostOn, setLostOn] = useState<string | null>(null);
   const web = useRef<WebView>(null);
 
   useEffect(() => {
@@ -236,7 +245,7 @@ function PageSheet({
   useEffect(() => {
     if (!ready || shown === null || failure !== null || started) return;
     const timer = setTimeout(
-      () => (unproven === null ? setSlow(true) : failVersion(unproven)),
+      () => (unproven === null ? setSlow(true) : failVersion(unproven, true)),
       10_000,
     );
     return () => clearTimeout(timer);
@@ -271,6 +280,7 @@ function PageSheet({
     }
     if (data.ready === true) {
       setStarted(false);
+      setLostOn(null);
       setReady(true);
     } else if (data.escape === true) setExpanded(false);
     // What a version replaced said last, still on its way, is never the next one's.
@@ -286,6 +296,13 @@ function PageSheet({
       setHeight(Math.min(16000, Math.max(80, Math.ceil(data.height))));
     }
   };
+  useEffect(() => {
+    if (lostOn === null || version === lostOn) return;
+    setLostOn(null);
+    setFailure(null);
+    setSlow(false);
+    web.current?.reload();
+  }, [lostOn, version]);
   const restart = () => {
     setFailure(null);
     setStarted(false);
@@ -425,7 +442,11 @@ function PageSheet({
             onShouldStartLoadWithRequest={refuseNavigation}
             onMessage={message}
             onError={() => setFailure(PAGE_WORDS.stopped)}
-            onContentProcessDidTerminate={() => setFailure(PAGE_WORDS.stopped)}
+            onContentProcessDidTerminate={() => {
+              setReady(false);
+              setLostOn(version);
+              setFailure(PAGE_WORDS.stopped);
+            }}
             javaScriptEnabled
             javaScriptCanOpenWindowsAutomatically={false}
             setSupportMultipleWindows={false}
