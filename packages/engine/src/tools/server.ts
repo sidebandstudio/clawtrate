@@ -201,6 +201,8 @@ interface Grant {
   readonly onCall: ((call: EngineCall) => void) | undefined;
   /** A request has come with this session's token: its program reached the engine's tools. */
   heard: boolean;
+  /** How many calls of the engine's tools it ran for this session. */
+  ran: number;
   /**
    * The session runs on a machine bots work on: that machine's program holds the bot's rules, and
    * so does this endpoint, as a machine can call it on its own.
@@ -530,6 +532,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         input: Record<string, unknown>,
         extra: RequestHandlerExtra<ServerRequest, ServerNotification>,
       ) => {
+        grant.ran += 1;
         // A call with its ticket is the engine's own from here, for the item the ticket was made
         // for: it is marked before it runs, whatever it then answers.
         const claim = take(grant.tickets, proofIn(extra._meta, ENGINE_TICKET));
@@ -735,6 +738,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         receipts: calls.receipts === true ? new Map() : undefined,
         onCall: calls.engineCall,
         heard: false,
+        ran: 0,
         elsewhere: calls.elsewhere === true,
       };
       grants.set(hash.toString("hex"), grant);
@@ -750,6 +754,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           if (grants.get(hash.toString("hex")) === grant) end(grant);
         },
         heard: () => grant.heard,
+        ran: () => grant.ran,
         redeem(turnId, receipt, itemId) {
           const taken = take(grant.receipts, receipt);
           if (taken?.turnId !== turnId) return undefined;

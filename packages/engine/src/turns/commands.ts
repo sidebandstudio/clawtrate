@@ -1521,6 +1521,21 @@ const RUNNER: Record<string, Decider> = {
     return { events: [{ kind: "turn.handed", taskId: turn.taskId, payload }], effects: [] };
   },
 
+  /**
+   * The turn's agent said its conversation is too long to go on: the turn goes on in a new one,
+   * unless it did anything, was asked to stop, or may no longer go (its task archived, its time
+   * limit passed). Once a turn: the runner sends it under one id a turn, which is decided once,
+   * restarts included.
+   */
+  "turn.afresh"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    const attempt = turn && state.attempt(turn.id);
+    if (turn?.status !== "running" || attempt?.phase !== "sending") return NOTHING;
+    if (!mayGoAgain(state, turn, command.at) || state.didAnything(turn.id)) return NOTHING;
+    const payload = { turnId: turn.id, generation: attempt.generation + 1 };
+    return { events: [{ kind: "turn.afresh", taskId: turn.taskId, payload }], effects: [] };
+  },
+
   /** A steered message is being given to the agent's program. */
   "message.hand"(state, command) {
     const message = state.message(text(command, "messageId") ?? "");
@@ -1553,7 +1568,7 @@ const RUNNER: Record<string, Decider> = {
       if (events) return { events, effects: [] };
     }
     const detail =
-      (failureKind === "model-refused" || failureKind === "busy") &&
+      (failureKind === "model-refused" || failureKind === "busy" || failureKind === "other") &&
       typeof failureDetail === "string"
         ? { failureDetail }
         : {};

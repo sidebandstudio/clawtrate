@@ -598,7 +598,18 @@ export type TurnFailure =
       readonly kind: "not_found" | "not_signed_in" | "process_ended" | "busy";
       readonly message?: string;
     }
-  | { readonly kind: "other"; readonly message?: string; readonly requestLimit?: true }
+  /**
+   * `tooLong`: the program said its conversation no longer fits its model. A mark on `other`, not a
+   * kind of its own, so an engine from before it takes a machine's failure as it always did.
+   * `acted`, beside it: the program did something in the turn that none of the turn's events show.
+   */
+  | {
+      readonly kind: "other";
+      readonly message?: string;
+      readonly requestLimit?: true;
+      readonly tooLong?: true;
+      readonly acted?: true;
+    }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the
    * exact one confirmed when the prompt was sent: that attempt's, not a sign-out of the program.

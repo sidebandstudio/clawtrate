@@ -177,8 +177,21 @@ function itemEvents(
     ];
   }
   const view = workItem(item, completed, hide, engineServer, receipts);
-  return view ? [{ type: "work_item", turnId: turn.id, id: item.id, ...view }] : [];
+  if (view) return [{ type: "work_item", turnId: turn.id, id: item.id, ...view }];
+  if (!DOES_NOTHING.has(item.type)) turn.acted = true;
+  return [];
 }
+
+/**
+ * The items not shown that do nothing: what Codex was given, and its shortening of its own
+ * conversation. Any other one may have done something, a sub-agent's work or a type newer than this
+ * app, so the harmless are named here, never the others.
+ */
+const DOES_NOTHING: ReadonlySet<string> = new Set([
+  "userMessage",
+  "hookPrompt",
+  "contextCompaction",
+] satisfies ThreadItem["type"][]);
 
 /**
  * How Codex's warning begins when a feature still under development is on. The adapter turns one

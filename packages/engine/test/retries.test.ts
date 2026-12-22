@@ -961,3 +961,81 @@ describe("the folder a turn began in, kept only while the turn is (B76)", () => 
     });
   }
 });
+
+describe("a retry whose conversation is too long for its agent", () => {
+  it("#4332: goes on once in a new conversation, handed what was said, and its first attempt keeps its card", async () => {
+    const e = retries();
+    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    // A turn that finished in the conversation the task goes on with.
+    e.ok("message.send", { taskId, text: "Remember the launch is on Friday" });
+    const first = e.record().snapshot(taskId).turns[0]!.id;
+    e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+    e.ok("turn.hand", { turnId: first, told: [] });
+    e.ok("turn.session", {
+      taskId,
+      agentSessionId: "conversation-full",
+      subscriptionId: "codex",
+      home: null,
+    });
+    e.ok("turn.message", { turnId: first, messageId: randomUUID(), text: "Noted.", whole: true });
+    e.ok("turn.end", { turnId: first, status: "finished" });
+    e.ok("message.send", { taskId, text: "Read the note" });
+    const limited = e.record().snapshot(taskId).turns.at(-1)!.id;
+    e.stopOnLimit(taskId, limited);
+    e.ok("turn.retry.schedule", { turnId: limited });
+    const retryTurnId = String((await e.fire(limited))?.events[1]?.payload.turnId);
+
+    const capabilities = { canResumeAfterRestart: true };
+    const full = new ScriptedAgent({
+      turns: [[{ type: "end", outcome: "failed", failure: { kind: "other", tooLong: true } }]],
+      capabilities,
+    });
+    const fresh = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["Read."] }]],
+      sessionId: "conversation-new",
+      capabilities,
+    });
+    const clock = manualClock();
+    clock.advance(RESET + 50);
+    const folder = tempDir("retry-bot-");
+    const runner = createTurnRunner({
+      record: e.record(),
+      clock,
+      live: new Live(),
+      agents: new Map([
+        [
+          "codex",
+          {
+            kind: full.kind,
+            capabilities: () => full.capabilities(),
+            openSession: (input) => (full.opened.length === 0 ? full : fresh).openSession(input),
+          },
+        ],
+      ]),
+      resolveBot: async () => ({
+        agent: "codex",
+        folder,
+        subscription: "codex",
+        instructions: "Be brief.",
+      }),
+    });
+    try {
+      await runner.handlers["turn.start"]!({
+        payload: { turnId: retryTurnId },
+        taskId,
+      } as unknown as Effect);
+      expect(full.opened.map((each) => each.resumeSessionId)).toEqual(["conversation-full"]);
+      expect(fresh.opened).toHaveLength(1);
+      expect(fresh.opened[0]).not.toHaveProperty("resumeSessionId");
+      expect(fresh.prompts[0]).toContain("Remember the launch is on Friday");
+      expect(fresh.prompts[0]?.endsWith("Read the note")).toBe(true);
+      expect(e.turnOf(taskId, retryTurnId)).toMatchObject({ status: "finished" });
+      expect(e.turnOf(taskId, limited)).toMatchObject({
+        status: "failed",
+        failureKind: "usage-limit",
+      });
+    } finally {
+      await runner.close();
+    }
+  });
+});

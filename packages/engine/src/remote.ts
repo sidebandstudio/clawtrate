@@ -263,6 +263,8 @@ function fitsEvent(event: Members): boolean {
         FAILURES.has(failure.kind as string) &&
         ["message", "resetsAt", "choice"].every((key) => maybe(failure[key], isText)) &&
         maybe(failure.requestLimit, (flag) => flag === true) &&
+        maybe(failure.tooLong, (flag) => flag === true) &&
+        maybe(failure.acted, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
     }

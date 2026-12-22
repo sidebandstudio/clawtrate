@@ -119,6 +119,7 @@ export {
   TURN_LIMIT_CHECK_MS,
   SESSION_OPEN_WAIT_MS,
   STREAM_WRITE_MS,
+  tooLongLine,
   type BotSetup,
   type BotSkills,
   type ToolGrants,
