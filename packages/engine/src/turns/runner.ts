@@ -11,9 +11,11 @@ import {
   notHeldLine,
   RULES_ENFORCED,
   isAboutServer,
+  ruleKind,
   RulesNotHeldError,
   CantAnswerOnlyError,
   CantAskEveryTimeError,
+  serverForm,
   SignInNeededError,
   TOOL_SERVER_NAME,
   unenforced,
@@ -801,6 +803,8 @@ interface Running {
   whenStarted: Promise<void>;
   markStarted: () => void;
   stopRequested: boolean;
+  /** Ends the opening of its session: a Stop, or the engine closing. */
+  readonly opening: AbortController;
   ended: boolean;
   /** The turn ended, or left its session to go on in a new one (`left`). */
   whenEnded: Promise<void>;
@@ -900,6 +904,7 @@ function newRunning(id: string, taskId: string): Running {
     answered: false,
     ...newMarks(),
     stopRequested: false,
+    opening: new AbortController(),
     ended: false,
     asking: new Map(),
     going: new Set(),
@@ -1437,13 +1442,18 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const botId = bot.id;
     // A list counts only where it says what can't be held.
     const known = bot.tools?.agent === agent && bot.tools.unheld ? bot.tools : undefined;
+    const isTool = (pattern: string) => ruleKind(pattern) === "tool";
+    const unheldTools = [...(known?.unheldTools ?? []), ...unheld.filter(isTool).map(serverForm)];
     reportTools(turn.taskId, {
       botId,
       agent,
       tools: (known?.tools ?? []).filter(
-        (each) => !unheld.some((pattern) => isAboutServer(pattern, each)),
+        (each) =>
+          !unheld.some((pattern) => isAboutServer(pattern, each)) &&
+          !(isTool(each) && unheldTools.includes(serverForm(each))),
       ),
-      unheld: [...(known?.unheld ?? []), ...unheld],
+      unheld: [...(known?.unheld ?? []), ...unheld.filter((pattern) => !isTool(pattern))],
+      ...(unheldTools.length > 0 && { unheldTools }),
     });
   };
 
@@ -1934,6 +1944,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         agent: held.agent,
         tools: [...event.tools],
         ...(event.unheld && { unheld: [...event.unheld] }),
+        ...(event.unheldTools && { unheldTools: [...event.unheldTools] }),
       });
     }
     const turn = active.get(taskId);
@@ -2309,6 +2320,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         },
       }),
       ...(secrets.length === 0 ? {} : { secrets }),
+      signal: turn.opening.signal,
     };
     const opened = adapter.openSession(
       ownFolder === undefined
@@ -2852,11 +2864,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
     } catch (error) {
       if (error instanceof MachineGoneError && !turn.sending) return waitsAgain(turn);
-      if (!(error instanceof EngineClosingError)) return failed(turn, error, bot.agent);
+      // Its session was still opening when a Stop or the engine closing ended that.
+      const cut = turn.session === undefined && turn.opening.signal.aborted;
+      if (cut && turn.stopRequested) return finish(turn, "stopped");
+      if (!cut && !(error instanceof EngineClosingError)) return failed(turn, error, bot.agent);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
       // start put back, and the next start runs it (`turns/recovery.ts`).
       if (turn.sending) finish(turn, "stopped");
-      throw error;
+      throw cut ? new EngineClosingError() : error;
     }
     await whenEnded;
     const { left } = turn;
@@ -2907,6 +2922,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const turn = runningFor(effect.payload);
       if (turn === undefined) return undefined;
       turn.stopRequested = true;
+      turn.opening.abort();
       awaitStop(turn);
       if (turn.started) interrupt(turn);
       return undefined;
@@ -3086,6 +3102,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       for (const turn of active.values()) {
         dropEcho(turn);
         writeUnwritten(turn);
+        turn.opening.abort();
       }
       let cancel = () => {};
       const giveUp = new Promise<void>(

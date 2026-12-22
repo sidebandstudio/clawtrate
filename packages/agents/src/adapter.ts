@@ -137,6 +137,11 @@ export interface OpenSessionInput {
    */
   readonly beforeActing?: () => void;
   /**
+   * Ends the opening: an adapter that hears it closes what it started, and `openSession` fails. It
+   * says nothing of a session that has opened.
+   */
+  readonly signal?: AbortSignal;
+  /**
    * With `toolServer`: the engine's own words for a card about a call of one of its tools, from
    * what only the engine knows, such as a bot's current name; undefined leaves the adapter's own.
    */
@@ -690,6 +695,8 @@ export interface ToolsEvent {
   readonly tools: readonly string[];
   /** There, even if empty, from an agent whose program can hold a rule for some servers only. */
   readonly unheld?: readonly string[];
+  /** Tools of its servers no rule can take away alone, each in `serverForm`; left out for none. */
+  readonly unheldTools?: readonly string[];
 }
 
 export type TurnFailure =

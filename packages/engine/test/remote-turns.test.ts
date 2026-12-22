@@ -1876,6 +1876,47 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     });
   });
 
+  it("#4320: a rule about one tool goes to the program there, and home hears which tools it can't hold one for", async () => {
+    const tools = ["mcp__mail", "mcp__mail__read"];
+    const report = { type: "tools" as const, tools, unheld: [], unheldTools: ["mcp__mail__a_b"] };
+    const agent = scripted([report, { type: "say", pieces: ["Hi."] }]);
+    const at = await machineAndHome(agent);
+    const rules = { deny: ["mcp__mail__read", "mcp__mail__a-b"] };
+    expect(await command(at.me, "bot.update", { botId: at.botId, rules })).toMatchObject({
+      ok: true,
+    });
+    await at.send("Hello.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    expect(agent.opened[0]!.rules).toEqual(rules);
+    expect(await botNow(at.me, "Pip")).toMatchObject({
+      tools,
+      ruleStatus: { deny: { mcp__mail__read: "bypassable", "mcp__mail__a-b": "not-enforced" } },
+    });
+  });
+
+  it("#4320: a Stop ends a turn whose session is still opening there at once, and it is closed once it opens", async () => {
+    const opens = Promise.withResolvers<void>();
+    const inner = scripted([{ type: "say", pieces: ["Never."] }]);
+    const close = vi.fn();
+    const openSession = vi.fn(async (input: OpenSessionInput) => {
+      await opens.promise;
+      const session = await inner.openSession(input);
+      session.subscribe(
+        (event) => event.type === "session" && event.status === "closed" && close(),
+      );
+      return session;
+    });
+    const capabilities = () => inner.capabilities();
+    const at = await machineAndHome({ kind: "scripted", capabilities, openSession });
+    await at.send("Hello.");
+    await settle(() => expect(openSession).toHaveBeenCalledOnce());
+    const [turn] = await at.turns();
+    expect(await command(at.me, "turn.stop", { turnId: turn!.id })).toMatchObject({ ok: true });
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "stopped" }]));
+    opens.resolve();
+    await settle(() => expect(close).toHaveBeenCalled());
+  });
+
   it("#2531: a session there is told only of the bots its bot can message", async () => {
     const agent = scripted([{ type: "say", pieces: ["Hi."] }]);
     const there: string[] = [];
