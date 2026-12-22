@@ -238,7 +238,8 @@ export function SentFiles({
   return (
     <>
       {files.length > 0 && (
-        <div className="sent-files" data-testid="sent-files">
+        // A new message's pictures start over rather than keep another message's states.
+        <div key={messageKey} className="sent-files" data-testid="sent-files">
           {files.map((file, index) =>
             isDrawnPictureSize(file.mimeType, file.sizeBytes) ? (
               <SentPicture

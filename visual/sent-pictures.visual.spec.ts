@@ -467,7 +467,7 @@ for (const [size, theme] of [
 
 test.describe("sent pictures with other files", () => {
   test.use(contextFor(WIDE));
-  test("F-557: a video, a picture, a PDF and another file stay above the words in the order chosen while sending, once delivered and on reopening; the picture keeps its attachment index", async ({
+  test("#4640: a video, a picture, a PDF and another file stay above the words in the order chosen while sending, once delivered and on reopening; the picture keeps its attachment index", async ({
     page,
   }) => {
     await openFixture(
@@ -514,5 +514,49 @@ test.describe("sent pictures with other files", () => {
     await showList(page);
     await page.getByTestId("task").filter({ hasText: "Disk almost full" }).click();
     await check(false);
+  });
+});
+
+test.describe("sent files and their message's actions", () => {
+  test.use({ ...contextFor(WIDE), viewport: { width: 390, height: 844 } });
+  test("#4640: in a narrow window, a wide message's actions cover none of the files above its words", async ({
+    page,
+  }) => {
+    await open(page, "pictures-sent-back", "dark");
+    const text =
+      "Please look at the plan and tell me which shelves in the garage we should clear out first.";
+    await captioned(
+      page,
+      {
+        name: "wide",
+        files: [
+          { fileName: "clip.mp4", mimeType: "video/mp4", sizeBytes: 4_096 },
+          {
+            fileName: "garage-shelves-plan-for-the-long-weekend-final-version.pdf",
+            mimeType: "application/pdf",
+            sizeBytes: 3_072,
+          },
+        ],
+        text,
+      },
+      false,
+    );
+    const turn = page.getByTestId("transcript-turn").filter({ hasText: text });
+    await turn.locator(".bubble").hover();
+    const bar = turn.getByTestId("message-actions");
+    await expect(bar).toHaveCSS("opacity", "1");
+    await expect(bar).toHaveAttribute("style", /top:/);
+    const covered = await turn.evaluate((element) => {
+      const at = element.querySelector('[data-testid="message-actions"]')!.getBoundingClientRect();
+      return [...element.querySelectorAll(".sent-files > *")]
+        .filter((file) => {
+          const box = file.getBoundingClientRect();
+          return (
+            at.right > box.left && at.left < box.right && at.bottom > box.top && at.top < box.bottom
+          );
+        })
+        .map((file) => file.textContent);
+    });
+    expect(covered).toEqual([]);
   });
 });

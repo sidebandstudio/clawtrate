@@ -81,7 +81,7 @@ describe("F-557: your files on your message", () => {
     expect(html).not.toContain("<img");
   });
 
-  it("F-557: every file sits above your words in the order sent, a video, a picture, a PDF and another file alike, each once", () => {
+  it("#4640: every file sits above your words in the order sent, a video, a picture, a PDF and another file alike, each once", () => {
     const names = ["clip.mp4", "shot.png", "report.pdf", "notes.txt"];
     const { html, kinds } = render([clip, shot, report, notes], "m1:user", "Look at these");
     expect(kinds).toEqual(["sent-file", "sent-picture:loading", "sent-file", "sent-file"]);
@@ -92,7 +92,7 @@ describe("F-557: your files on your message", () => {
     expect(html.match(/data-testid="sent-files"/g)).toHaveLength(1);
   });
 
-  it("F-557: words with no files are drawn as they are", () => {
+  it("#4640: words with no files are drawn as they are", () => {
     expect(render([], "m1:user", "Just words").html).toBe('<div class="bubble">Just words</div>');
   });
 

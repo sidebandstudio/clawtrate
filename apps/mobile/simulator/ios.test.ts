@@ -1327,8 +1327,8 @@ describe("the iOS app", () => {
         20_000,
       );
       await shoot("sent-picture-engine");
-      // One message on its side: every file above the words in the order sent, the picture and
-      // then the PDF, with the words directly beneath them.
+      // #4640: one message on its side: every file above the words in the order sent, the
+      // picture and then the PDF, with the words directly beneath them.
       const drawn = await layout();
       const picture = drawn.get("sent-picture")?.find((each) => each.text === alt);
       const pdf = drawn.get("sent-file")?.find((each) => each.text.startsWith("plan.pdf"));
@@ -3625,7 +3625,7 @@ describe("the iOS app", () => {
       onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Vetch"]));
       const [vetch] = await engineBots(engine.url, engine.credential, ["Vetch"], ENGINE_NOTER);
       const key = await engineTask(engine.url, engine.credential, vetch!, "Sent file");
-      // A file sent from the owner's other client, under the message that carried it.
+      // A file sent from the owner's other client, above the words of the message that carried it.
       await engineSendFiles(engine.url, engine.credential, key, "Here are the field notes.", [
         {
           name: "field-notes.md",

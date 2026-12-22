@@ -300,7 +300,12 @@ export function SentFiles({
   return (
     <>
       {files.length > 0 && (
-        <View testID="sent-files" style={{ alignSelf: "stretch", alignItems: "flex-end", gap: 6 }}>
+        // A new message's pictures start over rather than keep another message's states.
+        <View
+          key={messageKey}
+          testID="sent-files"
+          style={{ alignSelf: "stretch", alignItems: "flex-end", gap: 6 }}
+        >
           {files.map((file, index) =>
             drawsAsPicture(file) ? (
               <SentPicture

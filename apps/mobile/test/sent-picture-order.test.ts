@@ -80,7 +80,7 @@ const drawn = () =>
     )
     .map((n) => (n.props.accessibilityLabel as string).replace(/, \d+ KB$/, ""));
 
-it("F-557: every file comes above your words in the order sent, pictures, videos, PDFs and the rest alike, while its pictures load and once they are shown", async () => {
+it("#4640: every file comes above your words in the order sent, pictures, videos, PDFs and the rest alike, while its pictures load and once they are shown", async () => {
   let finish!: () => void;
   const loaded = new Promise<void>((resolve) => (finish = resolve));
   load.mockImplementation(
@@ -117,7 +117,7 @@ it("F-557: every file comes above your words in the order sent, pictures, videos
   expect(tree!.root.find((n) => n.props.testID === "picture-viewer")).toBeDefined();
 });
 
-it("F-557: a picture whose read failed is read again by Try again and shows in its own place", async () => {
+it("#4640: a picture whose read failed is read again by Try again and shows in its own place", async () => {
   let reads = 0;
   load.mockImplementation(
     async (_send, _source, _stamp, { index }: { index: number }): Promise<SentPictureShown> =>
@@ -143,7 +143,7 @@ it("F-557: a picture whose read failed is read again by Try again and shows in i
   error.mockRestore();
 });
 
-it("F-557: files with no words keep the order they were sent in", async () => {
+it("#4640: files with no words keep the order they were sent in", async () => {
   load.mockResolvedValue({ status: "shown", uri: "data:x" });
   await show(false);
   expect(drawn()).toEqual([
