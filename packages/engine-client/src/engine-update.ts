@@ -102,6 +102,8 @@ export function createEngineUpdates(options: {
   let cancelTimer = (): void => {};
   /** The update's call was cut off with the connection: a welcome then says how it went. */
   let dropped = false;
+  /** What the engine's last shell said: its update, from this device or another, waits for bots. */
+  let engineWaits = false;
 
   const phase = () => store.get().engineUpdate?.phase;
   const waitsForBots = () => {
@@ -163,7 +165,7 @@ export function createEngineUpdates(options: {
 
   const send = () => {
     // Now, while the engine's update waits for its bots: the wait ends, and the restart is next.
-    const hurry = now && waitsForBots();
+    const hurry = now && engineWaits;
     const mine = nextStep();
     from = store.get().connection.serverVersion ?? "";
     sentTo = startId;
@@ -229,6 +231,7 @@ export function createEngineUpdates(options: {
     },
     welcomed(id, version) {
       startId = id;
+      engineWaits = false;
       if (!dropped) return;
       // The same start: the drop was not its restart, and the update may still run there, which a
       // second call joins. A new start says by its version whether the update took.
@@ -244,6 +247,7 @@ export function createEngineUpdates(options: {
       nextStep();
     },
     waits(on) {
+      engineWaits = on;
       if (phase() !== "updating" || on === waitsForBots()) return;
       // Its wait ended, or a device asked for now: the restart is next.
       set(on ? { phase: "updating", waitsForBots: true } : { phase: "restarting" });

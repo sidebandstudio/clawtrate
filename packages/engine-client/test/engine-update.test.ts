@@ -642,9 +642,11 @@ describe("through the session", () => {
         (state) => state.engineUpdate?.phase === "updating" && state.engineUpdate,
       ),
     ).toEqual({ phase: "updating", waitsForBots: true });
+    // Another device, which did not start the update, says the restart is next once it asks for now.
     const other = await peer(first.address);
-    await connected(other.client);
+    await until(other.client, (state) => state.bots.length > 0);
     await other.apply({ type: "updateEngine", now: true });
+    expect(other.client.state.engineUpdate).toEqual({ phase: "restarting" });
     await until(me.client, (state) => state.engineUpdate?.phase === "restarting");
     expect(await asked()).toMatchObject({ ok: true, turnsRunning: false });
     answers[0]!('{"refused":"no-feed"}\n');
