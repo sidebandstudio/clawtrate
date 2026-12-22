@@ -15,7 +15,6 @@ import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
   lateReply,
-  LEFT_ITS_MACHINE,
   replyRun,
   sendToTask,
   whyCommandRefused,
@@ -39,7 +38,7 @@ import { nameInLine } from "../bots/make.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
-import { OTHER_COMPUTER, retriedTurns } from "./tool.ts";
+import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
 import { copyFiles, type NamedFile } from "./put.ts";
 import { carried } from "../turns/speaker.ts";
 import { ownWritten, turnDepth } from "./written.ts";
@@ -572,7 +571,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     // The turn keeps its computer even if the person moves the bot while it runs.
     const machine = source === undefined ? state.bot(parent.botId)?.worksOn : source.worksOn;
     if (machine != null && machine !== target.worksOn) {
-      return { refused: fromBot === undefined ? LEFT_ITS_MACHINE : OTHER_COMPUTER };
+      return { refused: fromBot === undefined ? MOVED_DURING_RUN : OTHER_COMPUTER };
     }
     // Refused as `message.send` refuses one, before anything is kept: a new task has no model.
     const unrunnable =
@@ -691,7 +690,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       return { refused: WRITE_REFUSED.stopped };
     }
     if (source.worksOn !== undefined && source.worksOn !== state.bot(botId)?.worksOn) {
-      return { refused: LEFT_ITS_MACHINE };
+      return { refused: MOVED_DURING_RUN };
     }
     // A new message there would take the place of the retry the person asked for.
     if (state.pendingRetries({ taskId: target.id }).length > 0) {
@@ -725,6 +724,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       return { refused: "That task is not yours." };
     }
     if (task.archivedAt !== null) return { refused: "This task is archived." };
+    const turn = state.runningTurn(task.id);
+    if (turn?.worksOn !== undefined && turn.worksOn !== bot.worksOn)
+      return { refused: MOVED_DURING_RUN };
     // The tasks its runs make are started by this one, and held to the same chain.
     const depth = (task.startedBy?.depth ?? 0) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
@@ -781,7 +783,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       askedFor: personBegan(state, state.runningTurn(task.id)),
     };
     // Its runs carry the words of the turn that scheduled it.
-    const speaker = carried(state, state.runningTurn(task.id)?.id);
+    const speaker = carried(state, turn?.id);
     const events: NewEvent[] = [{ kind: "checkin.created", payload: { checkIn, ...speaker } }];
     const first = clockTime(Number(checkIn.nextRunAt), lineZone(schedule));
     const line =

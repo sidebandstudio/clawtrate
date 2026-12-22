@@ -2351,7 +2351,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         message,
         timeZone,
         readTask: held.revoke !== undefined,
-        elsewhere,
+        machine: held.machine,
       });
       const lateHandoff =
         late.length === 0
@@ -2359,7 +2359,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : lateRepliesHandoff(record, {
               replies: late,
               timeZone,
-              readReplies: elsewhere && held.revoke !== undefined,
+              readRepliesFrom: held.revoke !== undefined ? held.machine : undefined,
             });
       // And told, as its input goes, what the record holds now of what was frozen: never more.
       const briefRoutine = message.checkInId === null ? undefined : handedBrief(record, briefIds);

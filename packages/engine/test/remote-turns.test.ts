@@ -482,6 +482,7 @@ async function withWork(agent: ScriptedAgent, local = false, adaThere?: AgentAda
       : {
           kind: "scripted",
           capabilities: () => agent.capabilities(),
+          look: async () => ({ found: true, signedIn: true }),
           openSession: (input) =>
             (input.cwd.endsWith(there[0]!) ? adaThere : agent).openSession(input),
         };
@@ -632,9 +633,23 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(instructions).toContain("Ada");
     expect.soft(instructions).not.toContain("Tracks shipments.");
     await command(at.me, "bot.create", { name: "Otto", job: "Plans routes.", agent: "codex" });
+    const fern = await command(at.me, "bot.create", {
+      name: "Fern",
+      job: "Checks dates.",
+      agent: "codex",
+    });
+    expect(
+      await command(at.me, "bot.relocate", {
+        botId: (fern.made as string[])[0]!,
+        worksOn: at.machineId,
+        subscription: "codex",
+      }),
+    ).toMatchObject({ ok: true });
     await at.send("Again.");
     await settle(() => expect(agent.started).toHaveLength(2));
     const note = agent.started[1]!.context;
+    expect(note).toContain("Fern");
+    expect(note).not.toContain("Checks dates.");
     expect(note).not.toContain("Otto");
     expect(note).not.toContain("Plans routes.");
   });
