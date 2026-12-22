@@ -958,8 +958,6 @@ export class AcpSession implements AgentSession {
     let ask: AcpAsk;
     if (method === "session/request_permission") {
       ask = permissionAsk(params, this.#agent.name, this.#agent.permissionKinds);
-      // ACP can give only a display title. It can't establish which files a grant would cover.
-      if (this.#input.workSettings !== undefined) return this.#rpc.respond(id, ask.cancelled);
     } else if (method === "elicitation/create")
       ask = elicitationAsk(params, this.#agent.name, this.#agent.questionForm);
     else return this.#rpc.respondError(id, ACP_ERRORS.methodNotFound, `${method} is not supported`);
@@ -969,6 +967,12 @@ export class AcpSession implements AgentSession {
       // Nobody can answer it outside the running turn: declined at once, and said.
       this.#rpc.respond(id, ask.cancelled);
       const text = `${this.#agent.name} asked something outside a turn: "${ask.parts[0]!.prompt}". It was declined.`;
+      return this.#emit({ type: "notice", notice: { kind: "warning", text } });
+    }
+    // ACP's display title and optional locations can't establish what a grant would cover.
+    if (method === "session/request_permission" && this.#input.workSettings !== undefined) {
+      this.#rpc.respond(id, ask.cancelled);
+      const text = `This computer couldn't check the access ${this.#agent.name} requested, so it declined.`;
       return this.#emit({ type: "notice", notice: { kind: "warning", text } });
     }
     for (const event of this.#asks.add(id, ask, turn.id)) this.#emit(event);

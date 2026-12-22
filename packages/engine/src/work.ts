@@ -163,7 +163,7 @@ export const ASKED_TOO_MUCH =
   "The bot asked something too long to send to the engine it works for, so its turn was stopped.";
 /** Why a turn there ended when its program asked to change this computer's own work settings. */
 export const CHANGES_WORK =
-  "The machine stopped this run because the request could change its work settings.";
+  "The machine stopped this run because it couldn't verify that the requested access was safe for its work settings.";
 /** ...and of a turn, a steer or an answer its program wouldn't take. */
 export const PROGRAM_REFUSED = "The bot's program on the machine it works on didn't take that.";
 /** At most this many sessions run here for the home, on one link and in all. */

@@ -6,7 +6,12 @@ import type { Recording } from "../../src/index.ts";
 import { notificationEffect } from "../../src/codex/notifications.ts";
 import { describeAsk, ownSettingsRefusal } from "../../src/codex/requests.ts";
 import { newTurn } from "../../src/codex/turn.ts";
-import { OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
+import {
+  COMMAND_MAX_CHARS,
+  OWN_SETTINGS_REFUSAL,
+  WORK_SETTINGS_REFUSAL,
+  OwnSettings,
+} from "../../src/settings-files.ts";
 import { loadRecording } from "../recordings.ts";
 import { closed, ended, playCodex, recordedText } from "./replay.ts";
 
@@ -53,6 +58,22 @@ function retargeted(
 }
 
 describe("in ask, the Codex adapter", () => {
+  it("#4484: only the working computer declines a command too long to check locally", () => {
+    const folder = botFolder();
+    const work = new OwnSettings(folder, undefined, [join(folder, "..", "work.json")]);
+    const command = "x".repeat(COMMAND_MAX_CHARS + 1);
+    const refusal = (own: OwnSettings) =>
+      ownSettingsRefusal(
+        "item/commandExecution/requestApproval",
+        { command, cwd: join(folder, "..") },
+        own,
+        folder,
+        () => undefined,
+      );
+    expect(refusal(work)).toEqual({ decision: "decline" });
+    expect(refusal(new OwnSettings(folder))).toBeUndefined();
+  });
+
   it("#4484: declines a change to the working computer's settings before sending any request", async () => {
     const folder = botFolder();
     const file = join(folder, "..", "work.json");
@@ -81,7 +102,7 @@ describe("in ask, the Codex adapter", () => {
         "file_change_declined",
         folder,
         [],
-        { decision: { denied: { rejection: OWN_SETTINGS_REFUSAL } } },
+        { decision: { denied: { rejection: WORK_SETTINGS_REFUSAL } } },
         {
           method: "applyPatchApproval",
           params: {

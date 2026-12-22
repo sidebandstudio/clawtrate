@@ -30,7 +30,7 @@ import type {
 import { isFileInside, isPathInside } from "../paths.ts";
 import { ruleRefusal, WRITE_TOOLS } from "../rule-check.ts";
 import { type Blocked, type BotRules, refusalText } from "../rules.ts";
-import { OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
+import { OWN_SETTINGS_REFUSAL, WORK_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
 import {
   cardDetails,
   engineCard,
@@ -91,6 +91,8 @@ export class Asks {
   readonly #folder: string | undefined;
   readonly #own: OwnSettings | undefined;
   readonly #working: boolean;
+  // Only the hook gives the folder. Keep it for the permission callback and its later answer.
+  readonly #toolFolders = new Map<string, string>();
   readonly #engine: EngineServer | undefined;
   readonly #rules: BotRules | undefined;
   /** What the rules refused of each call, and by which rule, by its `tool_use_id`, until taken. */
@@ -195,10 +197,13 @@ export class Asks {
       found = "unchecked";
     }
     if (found === "refused" || (found === "unchecked" && this.#working)) {
+      if (this.#working) return deny(OWN_SETTINGS_BLOCKED, WORK_SETTINGS_REFUSAL);
       return this.#asking
         ? deny(OWN_SETTINGS_BLOCKED, OWN_SETTINGS_REFUSAL)
         : deny(OWN_SETTINGS_BLOCKED);
     }
+    if (this.#working && this.#asking && event === "PreToolUse" && input.cwd !== this.#folder)
+      this.#toolFolders.set(input.tool_use_id, input.cwd);
     if (found === "unchecked" && event === "PreToolUse" && this.#asking) {
       return { hookSpecificOutput: { hookEventName: event, permissionDecision: "ask" } };
     }
@@ -242,9 +247,15 @@ export class Asks {
     if ((!this.#asking && !this.#working) || this.#readsHanded(toolName, input)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
-    const found = this.#refusal(turnId, toolName, input);
+    const cwd = this.#toolFolders.get(toolUseID);
+    this.#toolFolders.delete(toolUseID);
+    const found = this.#refusal(turnId, toolName, input, cwd);
     if (found === "refused" || (found === "unchecked" && this.#working)) {
-      return { behavior: "deny", message: OWN_SETTINGS_REFUSAL, toolUseID };
+      return {
+        behavior: "deny",
+        message: this.#working ? WORK_SETTINGS_REFUSAL : OWN_SETTINGS_REFUSAL,
+        toolUseID,
+      };
     }
     if (!this.#asking) return { behavior: "allow", updatedInput: input, toolUseID };
     const unchecked = found === "unchecked";
@@ -288,8 +299,8 @@ export class Asks {
             { itemId: toolUseID, ...cardDetails(engineTool, input) },
           );
     const answer = await this.#wait(event, false, options.signal);
-    if (this.#working && this.#refusal(turnId, toolName, input) !== undefined)
-      return { behavior: "deny", message: OWN_SETTINGS_REFUSAL, toolUseID };
+    if (this.#working && this.#refusal(turnId, toolName, input, cwd) !== undefined)
+      return { behavior: "deny", message: WORK_SETTINGS_REFUSAL, toolUseID };
     const choice = answer && "optionId" in answer ? answer.optionId : DECLINE;
     if (choice === ALLOW_ONCE.id) {
       return {
@@ -366,6 +377,7 @@ export class Asks {
     if (own === undefined || folder === undefined) return undefined;
     if (turnId !== this.#ownTurn) {
       this.#ownTurn = turnId;
+      this.#toolFolders.clear();
       own.refresh();
     }
     const cwds = cwd === undefined || cwd === folder ? [folder] : [folder, cwd];

@@ -10,6 +10,8 @@ import { type Lookups, SYSTEM_LOOKUPS, sameEntry, systemPath } from "./paths.ts"
 export const OWN_SETTINGS_RULE = "In asks-first mode you can't change your own settings files.";
 /** What a refused write or command is answered: the rule, and where a look at one still works. */
 export const OWN_SETTINGS_REFUSAL = `${OWN_SETTINGS_RULE} Use your read tool to look at one.`;
+export const WORK_SETTINGS_REFUSAL =
+  "This computer couldn't rule out a change to its work settings.";
 
 /**
  * Each kind, by its place in the bot's folder. One that does not exist yet is listed too: making
@@ -71,6 +73,7 @@ export class OwnSettings {
   #ids = new Set<string>();
   /** The last names of the listed places, folded. */
   readonly #names: ReadonlySet<string>;
+  readonly #workNames: ReadonlySet<string>;
   readonly #files: readonly string[];
   readonly #userHome: string | undefined;
 
@@ -84,12 +87,17 @@ export class OwnSettings {
     this.#folder = folder;
     this.#look = look;
     this.#files = [...OWN_SETTINGS.map((parts) => join(folder, ...parts)), ...workFiles];
+    this.#workNames = new Set(workFiles.map((file) => folded(basename(file))));
     this.#names = new Set(this.#files.map((file) => folded(basename(file))));
     this.refresh();
   }
 
   get folder(): string {
     return this.#folder;
+  }
+
+  get working(): boolean {
+    return this.#workNames.size > 0;
   }
 
   refresh(): void {
@@ -156,9 +164,24 @@ export class OwnSettings {
       },
     };
     try {
-      for (const word of commandWords(command)) {
-        for (const cwd of new Set(cwds)) {
-          if (this.#named(fromFolder(cwd, word, this.#userHome), look)) return "named";
+      const words = commandWords(command);
+      const folders = new Set(cwds);
+      // After a folder change a relative name can no longer be checked from the starting folder.
+      const moves = this.working && words.some((word) => /^(?:cd|pushd|popd)$/iu.test(word));
+      for (const word of words) {
+        if (moves && this.#workNames.has(folded(basename(word)))) return "unchecked";
+        for (const cwd of folders) {
+          const given = this.working
+            ? word.replace(/^\$(?:PWD|\{PWD\})(?=\/|$)/u, () => cwd)
+            : word;
+          const path = fromFolder(cwd, given, this.#userHome);
+          if (this.#named(path, look)) return "named";
+          if (
+            this.working &&
+            /[?*[{]/u.test(basename(word)) &&
+            (moves || this.path(dirname(path), cwd, look))
+          )
+            return "unchecked";
         }
       }
       return "none";

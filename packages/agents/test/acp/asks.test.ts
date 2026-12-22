@@ -45,6 +45,9 @@ describe("a permission request", () => {
     const reply = await acp.ask("session/request_permission", PERMISSION, 7);
     expect(reply.result).toEqual({ outcome: { outcome: "cancelled" } });
     expect(heard.of("request")).toEqual([]);
+    expect(heard.of("notice")).toMatchObject([
+      { notice: { kind: "warning", text: expect.stringContaining("couldn't check") } },
+    ]);
     await session.close();
   });
 
