@@ -20,6 +20,7 @@ import { messageQuotes } from "./quotes.ts";
 import { askedOfCall, keptInput } from "./call-asked.ts";
 import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
+import { firstMessageOf } from "./first-message.ts";
 import { carried } from "./speaker.ts";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
@@ -276,6 +277,8 @@ export function sendToTask(
     botId?: string;
     /** Who the words the engine carries are from (`turns/speaker.ts`). */
     speaker?: Payload;
+    /** The first message the engine's own message came from (`turns/first-message.ts`). */
+    firstMessageId?: string;
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -327,6 +330,12 @@ const answering = (request: AgentRequest) => ({
   answers: { turnId: request.turnId, requestId: request.id },
 });
 
+/** The first message of the turn that asked, which an answer keeps: it is no new message. */
+function firstOfAsked(state: StateView, request: AgentRequest): { firstMessageId?: string } {
+  const turn = state.turn(request.turnId);
+  return turn === undefined ? {} : { firstMessageId: firstMessageOf(state, turn) };
+}
+
 /** The answer to a question whose turn has ended, sent as a new message: questions never expire. */
 function answerAsMessage(
   state: StateView,
@@ -367,6 +376,7 @@ function answerAsMessage(
   return sendToTask(state, request.taskId, body, newId, {
     byClient: true,
     ...answering(request),
+    ...firstOfAsked(state, request),
   });
 }
 
@@ -392,6 +402,7 @@ function answerInTurn(
     callsBefore: state.callCount(request.turnId),
     byClient: true,
     ...answering(request),
+    ...firstOfAsked(state, request),
   };
   return [
     { kind: "message.sent", taskId: request.taskId, payload },
@@ -992,6 +1003,8 @@ export function replyRun(
     fromBot: handoff.botId,
     fromTask: turn.taskId,
     ...carried(state, turn.id),
+    // The task's own: what the person sent into that turn is asked there, not here.
+    firstMessageId: state.firstMessage(turn, []),
   });
 }
 

@@ -18,7 +18,7 @@ import { ScriptedAgent } from "@clawtrate/agents";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/start.ts";
-import { recordAt } from "./helpers.ts";
+import { recordAt, WITHOUT_FIRST_MESSAGES } from "./helpers.ts";
 import { recordData, waitedHandoff } from "./waited-handoff.ts";
 
 /** What main at 5b24d9b8ec, whose last migration is 74, wrote for the same hand-off. */
@@ -135,6 +135,7 @@ describe("a record taken back to an earlier schema (#3871)", () => {
           WHERE kind = 'item.changed';
       `);
       withoutSpeakers(db);
+      db.exec(WITHOUT_FIRST_MESSAGES);
       expect(withoutNews(db)).toEqual(["item.changed", "handoff.target"]);
       recordAt(db, 74);
       expect(recordData(db, home)).toEqual(RELEASE_74);
@@ -160,6 +161,7 @@ describe("a record taken back to an earlier schema (#3871)", () => {
     const { db } = await written();
     try {
       withoutSpeakers(db);
+      db.exec(WITHOUT_FIRST_MESSAGES);
       const counts = () => db.prepare("SELECT instructions_rev FROM bots ORDER BY rowid").all();
       expect(counts().every((row) => row.instructions_rev === 0)).toBe(true);
       db.exec("UPDATE bots SET instructions_rev = 1 WHERE rowid = (SELECT min(rowid) FROM bots)");
