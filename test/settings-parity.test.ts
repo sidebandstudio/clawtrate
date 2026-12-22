@@ -295,9 +295,9 @@ const DEVICE = [
     type: "createAppearanceStore",
   },
 ] as const;
-// The host's other parts on the bridge, which change no setting: what the host is, and what a call
-// listens and speaks with.
-const NOT_SETTINGS = ["callSpeech", "info", "voice"];
+// The host's other parts on the bridge, which change no setting: what the host is, what a call
+// listens and speaks with, and what macOS has given the app, which only the person changes there.
+const NOT_SETTINGS = ["callSpeech", "info", "macPermissions", "voice"];
 // How many device changes still wait for a tool, as `NOT_YET` counts the bridge's.
 const DEVICE_NOT_YET = 16;
 
