@@ -258,11 +258,16 @@ describe("the words of the engine's lines", () => {
     const imports = source.match(/^import .*$/gm) ?? [];
     expect(imports).toEqual([
       'import type { EngineLine, RunsOnSide } from "@clawtrate/core";',
+      'import { askingTurnedOffWords } from "./cards/stop-asking-words.ts";',
       'import { blockedWords } from "./bots/rule-words.ts";',
       'import { ENGINE_AGENT_NAMES, levelWord, namedSubscription, planInSentence } from "./bots/words.ts";',
     ]);
     expect(source).not.toMatch(/\b(document|window|declare)\b/);
-    for (const file of ["../src/bots/rule-words.ts", "../src/bots/words.ts"]) {
+    for (const file of [
+      "../src/bots/rule-words.ts",
+      "../src/bots/words.ts",
+      "../src/cards/stop-asking-words.ts",
+    ]) {
       const words = readFileSync(new URL(file, import.meta.url), "utf8");
       expect(words, file).not.toMatch(/\b(document|window|declare|react)\b/);
     }

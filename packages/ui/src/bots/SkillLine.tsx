@@ -2,7 +2,7 @@
 // skill: <name>" or "Updated the skill <name>", and Undo. Undo archives on the engine; once the
 // record says so, the row says what it did, on every device. The words are the phone's too
 // (`skillLineWords`).
-import { gatewayStamp, type EngineLine } from "@clawtrate/core";
+import { gatewayStamp, refusedUndoUnfinished, type EngineLine } from "@clawtrate/core";
 import { useState } from "react";
 import { ClawtrateMark } from "../actions/ClawtrateMark.tsx";
 import "../actions/actions.css";
@@ -35,6 +35,7 @@ export function SkillLine({ line }: { line: Extract<EngineLine, { kind: "skill-l
           setPressed({
             changeId,
             refused: error instanceof Error ? error.message : String(error),
+            again: refusedUndoUnfinished(error),
           }),
       );
   };

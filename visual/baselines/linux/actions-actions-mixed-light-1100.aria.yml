@@ -82,7 +82,7 @@
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group: "Commands · 3 calls 1 failed: couldn't run mv Waiting for you"
-    - group: Worked 8 actions 1 failed 1 unavailable
+    - group: Worked 8 actions 1 unavailable
     - status
   - button "Attach files"
   - textbox "Message Otto"

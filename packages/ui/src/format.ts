@@ -69,6 +69,14 @@ export function shortDay(timestamp: number): string {
   return dayOfMonth(timestamp);
 }
 
+const dayAndYear = dateFormat({ month: "short", day: "numeric", year: "numeric" });
+
+/** A day in a list that may go back years: "Dec 17", and "Dec 17, 2025" in another year. */
+export function listDay(timestamp: number, now = Date.now()): string {
+  const sameYear = new Date(timestamp).getFullYear() === new Date(now).getFullYear();
+  return sameYear ? dayOfMonth(timestamp) : dayAndYear(timestamp);
+}
+
 export function clockTime(timestamp: number | null): string {
   return timestamp === null ? "" : clock(timestamp);
 }

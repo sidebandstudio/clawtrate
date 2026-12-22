@@ -787,19 +787,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`engine-action-card-cold-dark-${size.name}.png`);
     });
 
-    test("with commands hidden, the run line stays after the reply and its list opens under it", async ({
+    test("#3888: with commands hidden, the reply has no run line after it and none of its actions", async ({
       page,
     }) => {
       await onTurn(page, record(true), "hide");
-      const line = transcript(page).getByTestId("run-line");
-      await line.locator("summary").first().click();
-      const listed = line.getByText("Ran a command");
-      await expect(listed).toBeVisible();
       const reply = transcript(page).locator(".bubble", { hasText: REPLY });
       await expect(reply).toHaveCount(1);
-      const replyEnd = await reply.evaluate((node) => node.getBoundingClientRect().bottom);
-      const lineTop = await line.evaluate((node) => node.getBoundingClientRect().top);
-      expect(lineTop).toBeGreaterThan(replyEnd);
+      await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
+      await expect(transcript(page).locator("details.card.action")).toHaveCount(0);
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-action-card-hidden-dark-${size.name}.png`);
@@ -830,8 +825,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("F-726: a make_bot call refused outside Otto's main chat offers to open it, and opens it", async ({
       page,
     }) => {
+      // With commands hidden there is no run line (#3888): the failed call the run ended on stays
+      // in view on its own.
       await onTurn(page, refused(REFUSED), "hide");
-      await transcript(page).getByTestId("run-line").locator(":scope > summary").click();
+      await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
       const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-bot"]');
       await card.locator(":scope > summary").click();
       const open = card.getByRole("button", { name: "Open chat with Otto" });
@@ -1295,7 +1292,7 @@ for (const [size, theme] of [
       await expect(card).toContainText("The reason is under Details.");
     });
 
-    test("a run that ends on a failed call keeps that call in view with its error and Try again; the rest fold", async ({
+    test("#3888: a run that ends on a failed call keeps that call in view with its error and Try again; the rest fold under a line with no failed count", async ({
       page,
     }) => {
       await onTurn(page, titledTools("failed"), "show", theme);
@@ -1308,7 +1305,8 @@ for (const [size, theme] of [
       await expect(failed.locator(":scope > summary")).toContainText(FAILED_RENDER);
       await expect(transcript(page).getByRole("button", { name: "Try again" })).toBeVisible();
       const summary = transcript(page).locator("details.run-line[data-fold] > summary");
-      await expect(summary).toHaveAccessibleName("2 actions · 0:04 · 1 failed");
+      await expect(summary).toHaveAccessibleName("2 actions · 0:04");
+      await expect(summary).not.toContainText("failed");
       await shot(page, `engine-tool-row-failed-${theme}-${size.name}.png`);
       await summary.click();
       await expect(

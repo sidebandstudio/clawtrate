@@ -80,7 +80,6 @@
       - button "Open ferry.txt": ferry.txt
       - text: ","
       - button "Open museum.txt": museum.txt
-    - group: Worked for 4s 5 actions
     - status
   - button "Attach files"
   - textbox "Message Otto"

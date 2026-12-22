@@ -330,6 +330,26 @@ describe("a Clawtrate tool row's title", () => {
     });
   });
 
+  it.each([
+    ["schedule_check_in", "Scheduled a routine", "Already scheduled a routine"],
+    ["send_file", "Sent a file", "Already sent a file"],
+    ["render_page", "Rendered an HTML page", "Already rendered an HTML page"],
+    ["start_brief", "Gathered your brief", "Already gathered your brief"],
+    ["publish_brief", "Wrote your brief", "Already wrote your brief"],
+    ["propose_brief", "Proposed a brief", "Already proposed a brief"],
+  ])(
+    "#4233: a retry's %s that found what the first run made says it was there",
+    (tool, made, found) => {
+      expect(row(tool)?.done).toBe(made);
+      // Only what the finished row says changes.
+      expect(row(tool, undefined, { existed: true })).toMatchObject({
+        running: row(tool)!.running,
+        done: found,
+        title: null,
+      });
+    },
+  );
+
   it("#3190: is never read from the call's arguments or result", () => {
     const args = { title: "Tide tables" };
     expect(row("render_page", undefined, { args })?.running).toBe("Rendering an HTML page");

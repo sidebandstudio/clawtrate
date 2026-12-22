@@ -11,6 +11,7 @@ import { selectionAsync } from "expo-haptics";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngineSocket } from "@clawtrate/engine-client";
+import { welcomed } from "../../../packages/engine-client/src/fold/connection.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
@@ -896,6 +897,36 @@ describe("F-207: a tapped notification", () => {
         },
       });
     });
+
+  it("#4509: two computers joined over Tailscale are called by their names, not Machine 1 and Machine 2", () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const paired = (name: string, host: string) => {
+      const connection = welcomed(
+        initialState.connection,
+        {
+          t: "welcome",
+          protocol: 1,
+          engineId: name,
+          startId: "s",
+          version: "0.0.0",
+          scopes: ["read", "operate", "manage"],
+          computer: { host: name, os: "macOS 26.1", arch: "arm64" },
+        },
+        1,
+      );
+      return {
+        machines,
+        client: { state: { ...initialState, connection } },
+        engineSession: { host, computer: connection.computer },
+        redact: (text: string) => text,
+      } as unknown as Runtime;
+    };
+    machines.set([
+      paired("studio.local", "studio.example.ts.net"),
+      paired("mini.local", "mini.example.ts.net"),
+    ]);
+    expect(machines.get().map(machineLabel)).toEqual(["studio.local", "mini.local"]);
+  });
 
   it("#3721: Home, Settings and taps distinguish identical bot and task IDs on same-named machines", async () => {
     const machines = createStore<readonly Runtime[]>([]);

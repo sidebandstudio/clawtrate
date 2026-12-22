@@ -188,7 +188,7 @@ export interface Devices {
 /** `setTimeout` takes no longer wait; a later expiry is waited for in turns. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
-const isMachine = (session: { scopes: readonly Scope[] }): boolean =>
+export const isMachine = (session: { scopes: readonly Scope[] }): boolean =>
   session.scopes.includes("work");
 
 export function createDevices(options: DevicesOptions): Devices {

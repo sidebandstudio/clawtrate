@@ -10,6 +10,7 @@ import {
   type RequestOption,
   runsWithNoCard,
 } from "@clawtrate/agents";
+import { usableTimeZone } from "../situation.ts";
 import type { StateView } from "../types.ts";
 import { DECLINE } from "../turns/commands.ts";
 import { isOffered } from "../wire/frames.ts";
@@ -80,6 +81,8 @@ function cardWords(
         ? state.bot(botId)
         : undefined;
   return engineToolPrompt(tool, input, {
+    // The zone the engine runs in, and tells the bot the time in.
+    timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
     ...(bot && { botName: bot.name }),
     ...(routine?.botId === botId && { routineName: routine.name }),
     ...(task?.botId === botId && { taskTitle: task.title }),

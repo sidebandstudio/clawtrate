@@ -148,7 +148,7 @@ export const WorkPanel = memo(function WorkPanel({
   fileRequest: FileRequest | null;
   /** A file a bot handed over, to open in Files (work-pane.md, section 13). */
   artifactRequest?: ArtifactRequest | null;
-  onShowInChat: (stepId: string, from: { path: string }) => void;
+  onShowInChat: ((stepId: string, from: { path: string }) => void) | null;
   /** "Show in chat" on a handed-over file: its row in the conversation. */
   onShowArtifact?: (rowId: string) => void;
   onFilePath: (path: string | null) => void;
@@ -161,7 +161,7 @@ export const WorkPanel = memo(function WorkPanel({
   computer: ComputerState | undefined;
   connection: ConnectionState;
   interactive: boolean;
-  onShowStep: (stepId: string) => void;
+  onShowStep: ((stepId: string) => void) | null;
   onShowQuestion: (questionId?: string) => void;
   onRequestAccess: (() => void) | null;
   /** Delete bot…, from the bot's settings. */

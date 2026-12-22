@@ -3,6 +3,7 @@
 // whatever changed since the session was last told.
 import { join } from "node:path";
 import { isClosedTo } from "./bots/bot.ts";
+import type { BotRow } from "./bots/record.ts";
 import {
   BOT_ENGINE_FILES,
   BOT_OWN_FILES,
@@ -114,7 +115,7 @@ export const NOTE_CLOSE = mark("clawtrate-note").close;
 export const guardMark = guardMarks;
 
 /** A fact as one line of data: spaces for line breaks, no control or format character, no mark. */
-const data = (text: string): string =>
+export const data = (text: string): string =>
   guardMark(
     text
       .replace(/\s+/gu, " ")
@@ -320,17 +321,27 @@ export function usableTimeZone(zone: string | undefined): string {
   return "UTC";
 }
 
+/** The same recipients go in the session's instructions, later notes and approval cards. */
+export const botsToAsk = (bots: readonly BotRow[], botId: string, machine: string | undefined) =>
+  bots.filter(
+    (bot) =>
+      bot.id !== botId &&
+      bot.status !== "removed" &&
+      !isClosedTo(bot.closedTo, botId) &&
+      (machine === undefined || bot.worksOn === machine),
+  );
+
 /** What the runner asks of the situation: the start text of a task's session, and each turn's note. */
 export interface Situation {
   /**
    * The session's start text, the bot's own text first, in its parts, and what it tells.
-   * `elsewhere`: the bot works on another machine.
+   * `machine`: where this turn runs, absent at home.
    */
   start(
     task: Task,
     messages: readonly Message[],
     bot: BotSetup,
-    elsewhere?: boolean,
+    machine?: string,
   ): { text: string; parts: ContextPart[]; told: Told };
   /**
    * The note ahead of a turn's message, from the task as it is now, what the session knows once it
@@ -340,7 +351,7 @@ export interface Situation {
   note(
     task: Task,
     told: Told | undefined,
-    elsewhere: boolean,
+    machine: string | undefined,
     title?: string,
   ): { context: string; told: Told; unlinked?: readonly UntoldUnlink[] };
 }
@@ -362,12 +373,9 @@ export function createSituation(options: {
       return "";
     }
   };
-  const told = (task: Task, elsewhere: boolean): Told => {
-    const bots = record.view((state) => state.bots()).filter((bot) => bot.status !== "removed");
-    // A bot closed to this one is not told of, so it is not asked to message it.
-    const others = bots.filter(
-      (bot) => bot.id !== task.botId && !isClosedTo(bot.closedTo, task.botId),
-    );
+  const told = (task: Task, machine: string | undefined): Told => {
+    const bots = record.view((state) => state.bots());
+    const others = botsToAsk(bots, task.botId, machine);
     return {
       name: bots.find((bot) => bot.id === task.botId)?.name ?? task.botId,
       title: task.title,
@@ -375,7 +383,7 @@ export function createSituation(options: {
       // Only those that are told have their job read.
       others: others.map((bot, index) => ({
         name: bot.name,
-        job: !elsewhere && index < OTHERS_SHOWN ? jobOf(bot.id) : "",
+        job: machine === undefined && index < OTHERS_SHOWN ? jobOf(bot.id) : "",
       })),
     };
   };
@@ -393,8 +401,9 @@ export function createSituation(options: {
     return { by: "check-in", name };
   };
   return {
-    start(task, messages, bot, elsewhere = false) {
-      const facts = told(task, elsewhere);
+    start(task, messages, bot, machine) {
+      const elsewhere = machine !== undefined;
+      const facts = told(task, machine);
       const text = buildSituation({
         ...facts,
         ...(!elsewhere && { folder: bot.folder }),
@@ -427,14 +436,14 @@ export function createSituation(options: {
       ];
       return { text: joinParts(parts), parts, told: facts };
     },
-    note(task, last, elsewhere, title) {
+    note(task, last, machine, title) {
       // The task as it is now: its title may have changed while the session opened.
       const now = record.snapshot(task.id, 1).task ?? task;
-      const current = told(title === undefined ? now : { ...now, title }, elsewhere);
+      const current = told(title === undefined ? now : { ...now, title }, machine);
       const unlinked = record.view((state) =>
         state
           .untoldUnlinks(task.id)
-          .filter((link) => !elsewhere || state.task(link.taskId)?.botId === task.botId),
+          .filter((link) => machine === undefined || state.task(link.taskId)?.botId === task.botId),
       );
       const context = buildTurnNote({
         now: clock.now(),

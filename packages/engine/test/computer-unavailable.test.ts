@@ -164,3 +164,41 @@ it("#4179: a Linux virtual screen still answers its own view to the owner and a 
       value: { status: "display", working: true, control: false },
     });
 });
+
+it.each<[string, Partial<StartEngineOptions>]>([
+  [
+    "a Mac",
+    {
+      control: { platform: "darwin" },
+      computerHost: { perform: vi.fn(), close: vi.fn(), preview: vi.fn() },
+    },
+  ],
+  [
+    "a virtual screen",
+    {
+      control: { platform: "linux" },
+      env: { CLAWTRATE_VIRTUAL_SCREEN: ":99", DISPLAY: ":99", XAUTHORITY: "/missing/authority" },
+    },
+  ],
+])("#4488: a refusal names the computer as the welcome does, with %s", async (_, options) => {
+  const { me, welcomes } = await working({
+    computer: { host: "studio", os: "macOS", arch: "arm64" },
+    ...options,
+  });
+  expect(welcomes[1]).toMatchObject({ computer: { host: "studio" } });
+  expect(await call(me, "computer.view", { taskId: "none", full: true })).toEqual({
+    refused: "This task isn't on studio.",
+  });
+});
+
+it("#4509: an engine's welcome gives its computer's full name, and its sentences leave .local out", async () => {
+  const { me, welcomes } = await working({
+    computer: { host: "studio.local", os: "macOS", arch: "arm64" },
+    control: { platform: "darwin" },
+    computerHost: { perform: vi.fn(), close: vi.fn(), preview: vi.fn() },
+  });
+  expect(welcomes[1]).toMatchObject({ computer: { host: "studio.local" } });
+  expect(await call(me, "computer.view", { taskId: "none", full: true })).toEqual({
+    refused: "This task isn't on studio.",
+  });
+});

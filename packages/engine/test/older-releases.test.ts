@@ -59,21 +59,25 @@ describe("the released apps checked against this engine", () => {
     const kinds = source.indexOf("describe.each(BEFORE_RETRIES)");
     const questions = source.indexOf("describe.each(DESIGNERS)");
     const rows = source.indexOf("describe.each(ROWS)");
+    const cards = source.indexOf("describe.each(CARDS)");
     const all = source.indexOf("describe.each(PINNED)");
     expect(kinds).toBeGreaterThan(0);
     expect(questions).toBeGreaterThan(kinds);
     expect(rows).toBeGreaterThan(questions);
-    expect(all).toBeGreaterThan(rows);
+    expect(cards).toBeGreaterThan(rows);
+    expect(all).toBeGreaterThan(cards);
     const count = (text: string) => text.match(/^ {4}it\(/gm)?.length ?? 0;
     const earlier = releases.filter((each) => !each.asks && !each.rowsOnly && !each.briefsOnly);
     const designers = releases.filter((each) => each.asks);
     const shown = releases.filter((each) => each.asks || each.rowsOnly);
+    const carded = releases.filter((each) => each.asks || each.rowsOnly || each.briefsOnly);
     expect(designers.length).toBeGreaterThan(0);
     const expected =
       earlier.filter((each) => !each.kindsOnly).length * count(source.slice(0, kinds)) +
       earlier.length * count(source.slice(kinds, questions)) +
       designers.length * count(source.slice(questions, rows)) +
-      shown.length * count(source.slice(rows, all)) +
+      shown.length * count(source.slice(rows, cards)) +
+      carded.length * count(source.slice(cards, all)) +
       releases.length * count(source.slice(all));
     expect(expected).toBeGreaterThan(0);
     expect(step).toContain(

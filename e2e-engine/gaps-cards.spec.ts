@@ -212,9 +212,10 @@ test.describe("approvals", () => {
       // Rules lists it in words; Remove has the bot ask again.
       await line.getByRole("button", { name: "Rules" }).click();
       const allowed = page.getByTestId("bot-allowed");
-      await expect(allowed.getByRole("listitem")).toHaveText([
-        `Run a command${SPRINKLER.command}Remove`,
-      ]);
+      await expect(allowed.getByRole("listitem")).toHaveText([/^Run a command.*Remove$/u]);
+      await expect(allowed.locator(".b-allowed-call")).toHaveText(SPRINKLER.command);
+      // The engine says when it was allowed: today, in this test.
+      await expect(allowed.locator(".b-allowed-at")).toHaveText(/^\p{L}+ \d+$/u);
       await allowed
         .getByRole("button", { name: `Remove Run a command: ${SPRINKLER.command}` })
         .click();
@@ -678,7 +679,8 @@ test("F-726: a bot asked for a new bot in another of its tasks makes none, and t
   page,
 }) => {
   await seedBot(own.url, "Chiffchaff");
-  await openMain(page, "Chiffchaff");
+  // The run line shows only with Show commands on (#3888).
+  await openMain(page, "Chiffchaff", `${own.url}&commands=show`);
   await page.getByRole("button", { name: "New task with Chiffchaff", exact: true }).click();
   const current = page
     .getByRole("list", { name: "Chiffchaff's tasks" })
@@ -688,7 +690,7 @@ test("F-726: a bot asked for a new bot in another of its tasks makes none, and t
   await expect(said(page, "I can make a new bot only from my main chat.")).toHaveCount(1);
   await expect(botRow(page, "Bittern")).toHaveCount(0);
 
-  // Commands are hidden by default: the call is listed under its run's line.
+  // The bot's own tool folds the call under its run's line.
   const line = transcript(page).getByTestId("run-line").last();
   await line.locator(":scope > summary").click();
   const card = transcript(page).locator('[data-testid="tool-call"][data-call="make-here"]');
@@ -707,8 +709,8 @@ test.describe("calls of another tool server's tools", () => {
     transcript(page).locator(`[data-testid="tool-call"][data-call="${call}"]`);
 
   /**
-   * The latest turn's steps, listed under the line its run left once that line is opened:
-   * commands are hidden by default, so a finished turn draws its steps only there.
+   * The latest turn's line, opened. These checks show commands, since only then does a finished
+   * turn draw its steps, in place, and its line (#3888).
    */
   async function openLastRun(page: Page) {
     const line = transcript(page).getByTestId("run-line").last();
@@ -726,7 +728,7 @@ test.describe("calls of another tool server's tools", () => {
     page,
   }) => {
     await seedBot(own.url, "Wryneck");
-    await openMain(page, "Wryneck");
+    await openMain(page, "Wryneck", `${own.url}&commands=show`);
     await send(page, "Please call the coder");
     await expect(said(page, "The coder has it.")).toHaveCount(1);
     for (const reloaded of [false, true]) {
@@ -757,7 +759,7 @@ test.describe("calls of another tool server's tools", () => {
     page,
   }) => {
     await seedBot(own.url, "Siskin");
-    await openMain(page, "Siskin");
+    await openMain(page, "Siskin", `${own.url}&commands=show`);
     await send(page, "Please make a slow call");
     // Let go once the agent's script has reached its pause, with its call running.
     await expect.poll(() => own.pausing()).toBe(1);

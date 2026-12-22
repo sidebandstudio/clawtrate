@@ -74,23 +74,10 @@
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group:
-      - text: 2 actions 0:09
-      - group:
-        - img "Clawtrate"
-        - text: Remembered “Keep the media box disk under 80% full.”
-        - paragraph:
-          - button "Forget “Keep the media box disk under 80% full.”": Forget
-        - paragraph: Result
-        - button "Copy result"
-        - text: "Remembered in your memory: Keep the media box disk under 80% full."
-      - group:
-        - img "Clawtrate"
-        - text: Already remembered “Run the checks before opening a pull request.”
-        - paragraph: Result
-        - button "Copy result"
-        - text: "Remembered in your memory: Run the checks before opening a pull request."
+      - text: Remembered “Keep the media box disk under 80% full.”
+      - paragraph: "Remembered in your memory: Keep the media box disk under 80% full."
       - paragraph:
-        - button "Copy run id"
+        - button "Forget “Keep the media box disk under 80% full.”": Forget
     - status
   - button "Attach files"
   - textbox "Message Otto"

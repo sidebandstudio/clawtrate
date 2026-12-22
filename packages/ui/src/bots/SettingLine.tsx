@@ -7,6 +7,7 @@
 import { gatewayStamp, refusedUndoUnfinished, type EngineLine } from "@clawtrate/core";
 import { useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { askingTurnedOffWords } from "../cards/stop-asking-words.ts";
 import { FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import {
   addedLineWords,
@@ -273,6 +274,29 @@ export function SettingLine({
           </button>
         </div>
       )}
+    </section>
+  );
+}
+
+/** A person turned the bot's Ask before changes off, on the card it asked with (#4144): no Undo. */
+export function AskingOffLine({
+  line,
+  bot,
+}: {
+  line: Extract<EngineLine, { kind: "asking-turned-off" }>;
+  bot: string;
+}) {
+  const { connection } = useClawtrateState();
+  return (
+    <section
+      className="c-composer-note name-line engine-note"
+      data-tone="neutral"
+      aria-label={`${bot}'s settings`}
+      data-testid="engine-line"
+    >
+      <p className="name-line-words" role="status">
+        {askingTurnedOffWords(line, bot, connection.scopes.includes("owner"))}
+      </p>
     </section>
   );
 }

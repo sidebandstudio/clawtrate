@@ -15,6 +15,7 @@ import { codexLaunch } from "../src/codex/launch.ts";
 import {
   CARD_NAME_MAX_CHARS,
   CARD_TEXT_MAX_CHARS,
+  CARD_TIME_MAX_CHARS,
   CARD_WORDS_MAX_CHARS,
   cardText,
   engineToolPrompt,
@@ -38,12 +39,12 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
   [
     "make_bot",
     { name: "Scout", job: "Watches the nightly build." },
-    "Make a bot named Scout: Watches the nightly build, also asking first",
+    'Make a bot named "Scout" that asks before changes: Watches the nightly build.',
   ],
   [
     "schedule_check_in",
     { text: "Look at the open issues", every_minutes: 30 },
-    "Schedule a routine: Look at the open issues, every 30 minutes",
+    "Schedule a routine, every 30 minutes: Look at the open issues",
   ],
   [
     "set_bot_model",
@@ -64,7 +65,7 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
       time: "08:00",
       time_zone: "Europe/Berlin",
     },
-    "Change when a routine runs: on Monday and Friday at 08:00 (Europe/Berlin)",
+    "Change when a routine runs: Mondays and Fridays at 8:00 AM Berlin",
   ],
   [
     "change_routine_message",
@@ -92,27 +93,144 @@ describe("a card for one of the engine's tools", () => {
   it("says what the bot wants to do, from the call's input", () => {
     for (const [tool, input, words] of ASKING) expect(engineToolPrompt(tool, input)).toBe(words);
     expect(engineToolPrompt("make_bot", { name: "Scout" })).toBe(
-      "Make a bot named Scout, also asking first",
+      'Make a bot named "Scout" that asks before changes',
     );
     const at = { text: "Wish them luck", at: "2026-12-24T09:00:00+01:00" };
     expect(engineToolPrompt("schedule_check_in", at)).toBe(
-      "Schedule a routine: Wish them luck, at 2026-12-24T09:00:00+01:00",
+      "Schedule a routine, once, Dec 24, 2026 at 8:00 AM UTC: Wish them luck",
     );
     const named = { text: "Look at the build", every_minutes: 60, name: "Hourly\nbuild" };
     expect(engineToolPrompt("schedule_check_in", { ...named, new_task_each_time: true })).toBe(
-      'Schedule a routine "Hourly build": Look at the build, every 60 minutes, a new task each time',
+      'Schedule a routine "Hourly build", every hour, a new task each time: Look at the build',
     );
     expect(engineToolPrompt("schedule_check_in", { ...named, new_task_each_time: false })).toBe(
-      'Schedule a routine "Hourly build": Look at the build, every 60 minutes',
+      'Schedule a routine "Hourly build", every hour: Look at the build',
     );
     expect(engineToolPrompt("schedule_check_in", { name: "  ", new_task_each_time: true })).toBe(
       "Schedule a routine, a new task each time",
     );
     const cron = { text: "Standup notes", cron: "0 8 * * 1-5", time_zone: "Europe/Berlin" };
     expect(engineToolPrompt("schedule_check_in", cron)).toBe(
-      "Schedule a routine: Standup notes, on 0 8 * * 1-5 (Europe/Berlin)",
+      "Schedule a routine, weekdays at 8:00 AM Berlin: Standup notes",
     );
     expect(engineToolPrompt("tidy_folder", { folder: "out", depth: 2 })).toBe("Tidy folder: out");
+  });
+
+  it("#4345: says when a new routine runs in the Routines page's words, and the city its time is in", () => {
+    // The card's words for when, the same whether its text is short or cut.
+    const runs = (when: Record<string, unknown>, timeZone?: string) => {
+      const known = timeZone === undefined ? {} : { timeZone };
+      const card = (text: string) =>
+        engineToolPrompt("schedule_check_in", { ...when, text }, known);
+      const words = card("Standup").slice("Schedule a routine, ".length, -": Standup".length);
+      expect(card("Standup")).toBe(`Schedule a routine, ${words}: Standup`);
+      const long = "x".repeat(CARD_WORDS_MAX_CHARS);
+      expect(card(`${long}x`)).toBe(`Schedule a routine, ${words}: ${long}…`);
+      return words;
+    };
+    for (const [cron, words] of [
+      ["30 7 * * *", "every day at 7:30 AM"],
+      ["0 17 * * 0,6", "weekends at 5:00 PM"],
+      ["0 9 * * mon,thu", "Mondays and Thursdays at 9:00 AM"],
+      // Neither is one time on days of the week.
+      ["*/15 9-17 * * 1-5", "on */15 9-17 * * 1-5"],
+      ["0 9 1 * *", "on 0 9 1 * *"],
+      // Days past the bound of what a card shows are read too.
+      [`0 9 * * ${"1,".repeat(CARD_TIME_MAX_CHARS)}5`, "Mondays and Fridays at 9:00 AM"],
+    ] as const) {
+      const berlin = { cron, time_zone: "Europe/Berlin" };
+      // Its own zone's, whatever the engine's is; with none of its own it runs in the engine's.
+      for (const here of ["Europe/Berlin", "UTC", undefined])
+        expect(runs(berlin, here)).toBe(`${words} Berlin`);
+      expect(runs({ cron }, "America/New_York")).toBe(`${words} New York`);
+      expect(runs({ cron, time_zone: "UTC" }, "Europe/Berlin")).toBe(`${words} UTC`);
+    }
+    for (const [every_minutes, words] of [
+      [1, "every minute"],
+      [90, "every 90 minutes"],
+      [120, "every 2 hours"],
+      [1440, "every day"],
+    ] as const)
+      expect(runs({ every_minutes }, "Europe/Berlin")).toBe(words);
+    const at = "2026-12-24T09:00:00+01:00";
+    expect(runs({ at }, "Europe/Berlin")).toBe("once, Dec 24, 2026 at 9:00 AM Berlin");
+    // A session on another computer isn't told the engine's zone: its card tells the time in UTC.
+    for (const here of ["UTC", undefined])
+      expect(runs({ at }, here)).toBe("once, Dec 24, 2026 at 8:00 AM UTC");
+    // Times the tool refuses are not put in words.
+    for (const refused of ["tomorrow", "2026-12-24T09:00"])
+      expect(runs({ at: refused }, "UTC")).toBe(`at ${refused}`);
+  });
+
+  it("#4345: puts what the engine says before the bot's own text, whatever its length", () => {
+    const text = "Read the tide tables. ".repeat(20);
+    const cards = [
+      [
+        "schedule_check_in",
+        { name: "Harbour tide", text, cron: "0 8 * * 1-5", new_task_each_time: true },
+        'Schedule a routine "Harbour tide", weekdays at 8:00 AM, a new task each time: ',
+      ],
+      [
+        "make_bot",
+        { name: "Bittern", job: text },
+        'Make a bot named "Bittern" that asks before changes: ',
+      ],
+      ["make_bot", { job: text }, "Make a bot that asks before changes: "],
+      [
+        "message_task",
+        { task_id: "t-1", message: text },
+        "Send a message to its task “Garden plan”: ",
+      ],
+      ["start_task", { message: text }, "Start a new task of its own: "],
+      ["message_bot", { bot: "Ada", message: text }, 'Message "Ada": '],
+      ["change_routine_message", { message: text }, "Change the message of a routine: "],
+      ["tidy_folder", { folder: text }, "Tidy folder: "],
+    ] as const;
+    for (const [tool, input, ours] of cards) {
+      const words = engineToolPrompt(tool, input, { taskTitle: "Garden plan" });
+      expect(words.startsWith(`${ours}Read the tide tables. Read`), words).toBe(true);
+      expect(words.endsWith("…"), words).toBe(true);
+    }
+  });
+
+  it("#4345: writes a quotation mark in a name as an apostrophe, so none ends the name early", () => {
+    const marks = ['"', '""', "''", "\u2019\u2019", "'\"", "\u201C", "\u201D", "\u00AB", "\u00BB"];
+    for (const mark of [...marks, ..."\u02BA\u05F4\u2033\u2036\u275E\u3003\u300D\u301E\uFF02"]) {
+      const name = `Tide${mark} now${mark}`;
+      const shown = "Tide' now'";
+      for (const [tool, words] of [
+        ["make_bot", `Make a bot named "${shown}" that asks before changes`],
+        ["schedule_check_in", `Schedule a routine "${shown}"`],
+        ["resume_routine", `Turn the routine "${shown}" back on`],
+        ["change_routine_schedule", `Change when the routine "${shown}" runs`],
+        ["change_routine_message", `Change the message of the routine "${shown}"`],
+        ["message_task", `Send a message to its task “${shown}”`],
+      ] as const) {
+        const known = { routineName: name, taskTitle: name };
+        expect(engineToolPrompt(tool, { name }, known)).toBe(words);
+      }
+    }
+  });
+
+  it("#4345: an apostrophe in a name stays as it was typed", () => {
+    for (const name of ["Ada's tide", "Ada\u2019s tide", "Rock 'n' roll"])
+      expect(engineToolPrompt("make_bot", { name })).toBe(
+        `Make a bot named "${name}" that asks before changes`,
+      );
+  });
+
+  it("#4345: a zone that is only an offset is told as its real offset from UTC", () => {
+    for (const [time_zone, words] of [
+      ["Etc/GMT+5", "UTC-5"],
+      ["Etc/GMT-3", "UTC+3"],
+      ["Etc/GMT+0", "UTC"],
+      ["Etc/UTC", "UTC"],
+    ] as const) {
+      const input = { text: "Look", cron: "0 8 * * *", time_zone };
+      expect(engineToolPrompt("schedule_check_in", input)).toBe(
+        `Schedule a routine, every day at 8:00 AM ${words}: Look`,
+      );
+    }
   });
 
   it("#4118: names the routine a change is for, and says when it would run or its new message", () => {
@@ -123,19 +241,20 @@ describe("a card for one of the engine's tools", () => {
     const runs = (days: unknown, more: Record<string, unknown> = {}) =>
       card("change_routine_schedule", { days, time: "08:30", time_zone: "Europe/Berlin", ...more });
     const changed = 'Change when the routine "Morning tide" runs';
-    const at = "at 08:30 (Europe/Berlin)";
+    const at = "at 8:30 AM Berlin";
     expect(runs(ROUTINE_DAYS)).toBe(`${changed}: every day ${at}`);
-    expect(runs(ROUTINE_DAYS.slice(1, 6))).toBe(`${changed}: on weekdays ${at}`);
+    expect(runs(ROUTINE_DAYS.slice(1, 6))).toBe(`${changed}: weekdays ${at}`);
     expect(runs(["friday", "monday", "wednesday"])).toBe(
-      `${changed}: on Monday, Wednesday and Friday ${at}`,
+      `${changed}: Mondays, Wednesdays and Fridays ${at}`,
     );
-    expect(runs(["sunday"])).toBe(`${changed}: on Sunday ${at}`);
+    expect(runs(["sunday"])).toBe(`${changed}: Sundays ${at}`);
     // Times the tool refuses are not put in words.
     for (const refused of [
       runs([]),
       runs(["today"]),
       runs("monday"),
       runs(["monday"], { time: 8 }),
+      runs(["monday"], { time: "24:00" }),
     ])
       expect(refused).toBe(changed);
     expect(card("change_routine_message", { message: "Check the wind.\nThen the tide." })).toBe(
@@ -188,7 +307,7 @@ describe("a card for one of the engine's tools", () => {
   it("still says something with its fields missing, and is never the bare title", () => {
     expect(engineToolPrompt("message_bot", {})).toBe("Message a bot");
     expect(engineToolPrompt("message_bot", { bot: "  ", message: 4 })).toBe("Message a bot");
-    expect(engineToolPrompt("make_bot", {})).toBe("Make a bot, also asking first");
+    expect(engineToolPrompt("make_bot", {})).toBe("Make a bot that asks before changes");
     expect(engineToolPrompt("schedule_check_in", {})).toBe("Schedule a routine");
     expect(engineToolPrompt("set_bot_model", {})).toBe("Change what it runs on: a model");
     expect(engineToolPrompt("sign_in_agent", {})).toBe(
@@ -210,7 +329,7 @@ describe("a card for one of the engine's tools", () => {
       `Message "${"B".repeat(CARD_NAME_MAX_CHARS - 1)}…": ${"word ".repeat(CARD_WORDS_MAX_CHARS / 5 - 1)}word…`,
     );
     const broken = engineToolPrompt("make_bot", { name: "Sc\nout‮", job: "one\r\ntwo\u0007" });
-    expect(broken).toBe("Make a bot named Sc out: one two, also asking first");
+    expect(broken).toBe('Make a bot named "Sc out" that asks before changes: one two');
     const longest = engineToolPrompt("schedule_check_in", {
       name: "n".repeat(500),
       text: "t".repeat(500),
@@ -218,8 +337,8 @@ describe("a card for one of the engine's tools", () => {
       new_task_each_time: true,
     });
     expect(longest).toBe(
-      `Schedule a routine "${"n".repeat(CARD_NAME_MAX_CHARS - 1)}…": ${"t".repeat(CARD_WORDS_MAX_CHARS)}…, ` +
-        `at ${"a".repeat(CARD_NAME_MAX_CHARS - 1)}…, a new task each time`,
+      `Schedule a routine "${"n".repeat(CARD_NAME_MAX_CHARS - 1)}…", ` +
+        `at ${"a".repeat(CARD_NAME_MAX_CHARS - 1)}…, a new task each time: ${"t".repeat(CARD_WORDS_MAX_CHARS)}…`,
     );
     // A name as long as the bound is said whole.
     const whole = "B".repeat(CARD_NAME_MAX_CHARS);
@@ -227,10 +346,10 @@ describe("a card for one of the engine's tools", () => {
     // And so is every time a cron expression lists.
     const listed = Array.from({ length: 60 }, (_, minute) => minute).join(",");
     expect(engineToolPrompt("schedule_check_in", { text: "Look", cron: `${listed} 8 * * *` })).toBe(
-      `Schedule a routine: Look, on ${listed} 8 * * *`,
+      `Schedule a routine, on ${listed} 8 * * *: Look`,
     );
     const unbroken = engineToolPrompt("schedule_check_in", { text: "x".repeat(500), cron: "* *" });
-    expect(unbroken).toBe(`Schedule a routine: ${"x".repeat(CARD_WORDS_MAX_CHARS)}…, on * *`);
+    expect(unbroken).toBe(`Schedule a routine, on * *: ${"x".repeat(CARD_WORDS_MAX_CHARS)}…`);
   });
 });
 

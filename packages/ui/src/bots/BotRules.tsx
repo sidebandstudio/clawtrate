@@ -14,11 +14,11 @@ import { useEffect, useState } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { AllowedList } from "./AllowedList.tsx";
 import { StateDot } from "./parts.tsx";
 import {
   ALLOWED_LABEL,
   allowedLead,
-  allowedRow,
   ONLY_FILES_LABEL,
   ONLY_FILES_LINE,
   RULES_APART,
@@ -166,31 +166,15 @@ export function BotRules({
       {bot.allowed !== undefined && (
         <>
           <h4 className="b-group">{ALLOWED_LABEL}</h4>
-          <p className="b-hint">{allowedLead(name)}</p>
-          <ul className="facts b-rules" aria-label={ALLOWED_LABEL} data-testid="bot-allowed">
-            {bot.allowed.map((action) => {
-              const row = allowedRow(action);
-              return (
-                <li key={`${action.kind}:${row.detail}`} className="b-row">
-                  <span className="b-row-main">
-                    <span>{row.title}</span>
-                    <small className="b-allowed-call">{row.detail}</small>
-                  </span>
-                  <button
-                    type="button"
-                    className="button"
-                    data-variant="quiet"
-                    data-size="sm"
-                    aria-label={`Remove ${row.title}: ${row.detail}`}
-                    disabled={off}
-                    onClick={() => run(() => remove(action))}
-                  >
-                    Remove
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          <p className="b-hint">{allowedLead(name, bot.permissions !== "full")}</p>
+          <AllowedList
+            bot={bot}
+            label={ALLOWED_LABEL}
+            className="facts b-rules"
+            testId="bot-allowed"
+            off={off}
+            onRemove={(action) => run(() => remove(action))}
+          />
         </>
       )}
       <h4 className="b-group">Add a rule</h4>

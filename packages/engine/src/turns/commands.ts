@@ -1,4 +1,6 @@
 import {
+  ALLOW_ALWAYS,
+  ALLOW_LASTING,
   ALLOW_ONCE,
   ALLOWED_LIST_CHARS,
   ALLOWED_MAX,
@@ -11,6 +13,7 @@ import {
   sameAllowed,
 } from "@clawtrate/agents";
 import { runsCommand } from "../bots/agent-commands.ts";
+import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { mailChanged } from "../connections/record.ts";
 import { messageQuotes } from "./quotes.ts";
@@ -438,6 +441,16 @@ const requestOf = (state: StateView, command: Command): AgentRequest | undefined
 /** The option that sends an email a bot asks to send (`send_gmail`); `DECLINE` is its other. */
 export const MAIL_SEND = "send";
 
+/**
+ * Whether the option would have the agent keep an allowance of its own, which nobody could see or
+ * take back here. An older app still sends one: the agent is told "once" instead. This Mac's
+ * consent is the engine's own request, so its "Always allow" stands.
+ */
+const keepsItsOwn = (request: AgentRequest, optionId: unknown): boolean =>
+  request.kind === "approval" &&
+  request.action?.computer === undefined &&
+  ALLOW_LASTING.has(optionId as string);
+
 function answerOf(command: Command, request: AgentRequest): Answer | undefined {
   const given = command.payload.answer;
   if (typeof given !== "object" || given === null) return undefined;
@@ -463,7 +476,9 @@ function answerOf(command: Command, request: AgentRequest): Answer | undefined {
       return undefined;
   } else if (command.payload.installClawtrate !== undefined) return undefined;
   if (typeof optionId === "string" && request.options.some((option) => option.id === optionId)) {
-    return { optionId };
+    if (!keepsItsOwn(request, optionId)) return { optionId };
+    const once = request.options.find((option) => ALLOW_ONCE.has(option.id));
+    return once && { optionId: once.id };
   }
   return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;
 }
@@ -485,6 +500,20 @@ const respond = (
   payload: { taskId: request.taskId, turnId: request.turnId, requestId: request.id, answer },
   ...diesOnMachine(state, request.turnId),
 });
+
+/** The answer to a bot's card asking to turn its Ask before changes off, given to its call too. */
+function answeredStopAsking(
+  state: StateView,
+  command: Command,
+  request: AgentRequest,
+  answer: { optionId: string },
+  newId: () => string,
+): ReturnType<Decider> {
+  const decided = answerStopAsking(state, command, request, answer, newId);
+  return "refused" in decided
+    ? decided
+    : { ...decided, effects: [...decided.effects, respond(state, request, answer)] };
+}
 
 const NOT_FOR_GOOD = "That approval can't be allowed for good.";
 const allowedFull = (name: string) =>
@@ -1328,6 +1357,14 @@ const PERSON: Record<string, Decider> = {
         return { refused: "That question is no longer open." };
     }
     if (state.task(request.taskId)?.archivedAt !== null) return { refused: ARCHIVED };
+    if (request.stopAsking !== undefined) {
+      const given = answerOf(command, request);
+      if (given === undefined || !("optionId" in given))
+        return { refused: "That is not an answer to the question." };
+      if ((command.payload.answer as { always?: unknown }).always !== undefined)
+        return { refused: NOT_FOR_GOOD };
+      return answeredStopAsking(state, command, request, given, newId);
+    }
     if (mail !== undefined) {
       const { always } = (command.payload.answer ?? {}) as Record<string, unknown>;
       if (always !== undefined) return { refused: NOT_FOR_GOOD };
@@ -1335,9 +1372,20 @@ const PERSON: Record<string, Decider> = {
     }
     const answer = answerOf(command, request);
     if (answer === undefined) return { refused: "That is not an answer to the question." };
-    const always = (command.payload.answer as { always?: unknown }).always === true;
-    const forGood = always ? allowingForGood(state, request, answer) : { events: [] };
-    if ("refused" in forGood) return forGood;
+    const given = command.payload.answer as { optionId?: unknown; always?: unknown };
+    // An older app's "always" goes on the bot's list where it can, and counts as once where not.
+    // "For this session" always counts as once: it was never a yes for good.
+    const older = given.always !== true && keepsItsOwn(request, given.optionId);
+    const asked =
+      given.always === true ||
+      (older &&
+        given.optionId === ALLOW_ALWAYS &&
+        command.from !== undefined &&
+        command.from.allowed !== "operate");
+    const listed = asked ? allowingForGood(state, request, answer) : { events: [] };
+    if ("refused" in listed && !older) return listed;
+    const always = asked && !("refused" in listed);
+    const forGood = "refused" in listed ? { events: [] } : listed;
     const answered: NewEvent = {
       kind: "request.answered",
       taskId: request.taskId,
@@ -1381,10 +1429,13 @@ const PERSON: Record<string, Decider> = {
     return { events: [answered, ...forGood.events, ...after.events], effects: after.effects };
   },
 
-  "request.skip"(state, command) {
+  "request.skip"(state, command, newId) {
     const request = requestOf(state, command);
     if (request === undefined) return { refused: "That question does not exist." };
     if (request.status !== "open") return { refused: "That question is no longer open." };
+    // Skipped, it stays on, as its other option says.
+    if (request.stopAsking !== undefined)
+      return answeredStopAsking(state, command, request, { optionId: DECLINE }, newId);
     const skipped: NewEvent = {
       kind: "request.skipped",
       taskId: request.taskId,
@@ -1786,7 +1837,11 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
-    const { text: given, textCut, ownerOnly } = command.payload;
+    const { text: given, textCut, ownerOnly, stopAsking } = command.payload;
+    if (stopAsking === "asked" && status === "open") {
+      const why = stopAskingRefusal(state, turn);
+      if (why !== undefined) return { refused: why };
+    }
     const standing = standingAnswer(state, turn.taskId, command.payload);
     // The whole text an approval's words cut, kept as given within its bound, or not at all.
     const whole =
@@ -1804,6 +1859,7 @@ const RUNNER: Record<string, Decider> = {
       ...(typeof itemId === "string" ? { itemId } : {}),
       ...whole,
       ...(ownerOnly === true && { ownerOnly }),
+      ...(stopAsking === "asked" && { stopAsking }),
     };
     const changed: NewEvent = { kind: "request.changed", taskId: turn.taskId, payload };
     if (standing === undefined) {
@@ -1944,6 +2000,8 @@ const RUNNER: Record<string, Decider> = {
     const request = requestOf(state, command);
     const answer = request?.answer as Answer | null | undefined;
     if (request?.status !== "answered" || answer == null) return NOTHING;
+    // Its answer did all it does as it was given.
+    if (request.stopAsking !== undefined) return NOTHING;
     // The answer stays as it was taken; a bot that can't run now is given no turn for it, and
     // nothing is sent again. An archived task's is set aside for its next turn (`answerAsMessage`).
     if (

@@ -47,6 +47,14 @@ import {
   runsWithNoCard,
   type EngineServer,
 } from "../engine-tools.ts";
+import {
+  canTurnOff,
+  deniedWords,
+  isAboutServer,
+  notHeldLine,
+  RulesNotHeldError,
+  serverForm,
+} from "../rules.ts";
 import { OwnSettings } from "../settings-files.ts";
 import { notificationEffect, type ConversationUsed } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
@@ -96,7 +104,14 @@ export class CodexSession implements AgentSession {
   readonly #windows = new Map<string, LimitWindow>();
   /** The limits last reported, so an update that changes nothing reports nothing. */
   #shownLimits = "";
+  /** The tool servers Codex has named, and those the bot's rules turned off, by their own names. */
   readonly #toolServers = new Set<string>();
+  /** The person's own servers, which a rule can turn off; undefined until they are read. */
+  #ownServers: readonly string[] | undefined;
+  #readingServers = false;
+  #toolsReported = false;
+  /** Codex started a tool server the bot's rules deny. */
+  #notHeld: RulesNotHeldError | undefined;
   /** Notices said before anyone listened, at most `UNHEARD_NOTICES`, for the first listener. */
   #unheard: AgentEvent[] = [];
 
@@ -105,6 +120,7 @@ export class CodexSession implements AgentSession {
     input: OpenSessionInput,
     clock: Clock = SYSTEM_CLOCK,
     receipts = false,
+    ownServers?: readonly string[],
   ) {
     this.#clock = clock;
     this.#receipts = receipts;
@@ -113,6 +129,10 @@ export class CodexSession implements AgentSession {
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
     this.#own = input.permissionMode === "ask" ? new OwnSettings(input.cwd) : undefined;
     this.#engine = engineServer(input);
+    this.#ownServers = ownServers;
+    // A server the rules turn off is not named, and stays one a rule can name.
+    for (const name of ownServers ?? [])
+      if (this.#ruleAbout(name) !== undefined) this.#toolServers.add(name);
     this.#rpc = new Rpc(
       process.transport,
       {
@@ -134,13 +154,14 @@ export class CodexSession implements AgentSession {
     try {
       await handshake(this.#rpc, version);
       const { threadId, gone, ran } = await openConversation(this.#rpc, this.#input);
+      if (this.#notHeld) throw this.#notHeld;
       this.#threadId = threadId;
       this.#resumed = Boolean(this.#input.resumeSessionId) && !gone;
       const said = gone ? { conversationGone: true as const } : {};
       this.#emit({ type: "session", status: "ready", agentSessionId: threadId, ...said, ...ran });
     } catch (error) {
       await this.close();
-      throw this.#error(error);
+      throw this.#notHeld ?? this.#error(error);
     }
   }
 
@@ -157,11 +178,13 @@ export class CodexSession implements AgentSession {
     }
     for (const notice of this.#unheard.splice(0)) listener(notice);
     // Codex names its tool servers as the conversation starts, before anyone listens.
-    if (this.#toolServers.size > 0) listener(this.#toolsEvent());
+    const tools = this.#toolServers.size > 0 ? this.#toolsEvent() : undefined;
+    if (tools !== undefined) listener(tools);
     return () => this.#listeners.delete(listener);
   }
 
   async startTurn(input: TurnInput): Promise<void> {
+    if (this.#notHeld) throw this.#notHeld;
     if (this.#state.status !== "ready" || !this.#threadId)
       throw new Error("the session is not ready");
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
@@ -265,20 +288,77 @@ export class CodexSession implements AgentSession {
 
   /**
    * Reports the session's tool servers, as `mcp__<server>`, once more each time Codex names a new
-   * one starting: it names no tools of theirs, and its own are not named at all.
+   * one starting: it names no tools of theirs, and its own are not named at all. One that is turned
+   * off is never named, so one the bot's rules deny is one they don't hold: nothing goes on.
    */
   #toolServerSeen(params: unknown) {
     const { name, threadId } = (params ?? {}) as { name?: unknown; threadId?: unknown };
+    if (typeof name !== "string" || name === "") return;
+    const pattern = this.#ruleAbout(name);
+    if (pattern !== undefined) return this.#ruleNotHeld(pattern, name);
     if (typeof threadId === "string" && this.#threadId !== null && threadId !== this.#threadId)
       return;
-    if (typeof name !== "string" || name === "" || name === this.#engine?.name) return;
-    if (this.#toolServers.has(name)) return;
+    if (name === this.#engine?.name || this.#toolServers.has(name)) return;
     this.#toolServers.add(name);
-    if (this.#listeners.size > 0) this.#emit(this.#toolsEvent());
+    if (this.#ownServers === undefined) void this.#readServers();
+    else this.#reportTools();
   }
 
-  #toolsEvent(): AgentEvent {
-    return { type: "tools", tools: [...this.#toolServers].map((each) => `mcp__${each}`) };
+  /** The bot's rule about the tool server `name`, or none. */
+  #ruleAbout(name: string): string | undefined {
+    return this.#input.rules?.deny.find((pattern) => isAboutServer(pattern, name));
+  }
+
+  /** Ends the running turn, if any, and the session; one still opening, or a turn's start, fails. */
+  #ruleNotHeld(pattern: string, name: string) {
+    this.#notHeld ??= new RulesNotHeldError(notHeldLine("Codex", [deniedWords(pattern)]), [
+      pattern,
+    ]);
+    this.#toolServers.add(name);
+    this.#reportTools();
+    const { message } = this.#notHeld;
+    if (this.#turn)
+      this.#end(this.#turn, { failure: { kind: "other", rulesNotHeld: true, message } });
+    void this.close();
+  }
+
+  /** Asks Codex, once, for the person's own servers. When it doesn't say, none is reported. */
+  async #readServers() {
+    if (this.#readingServers) return;
+    this.#readingServers = true;
+    const answer = await this.#rpc
+      .request<{ config?: { mcp_servers?: unknown } } | null>("config/read", {
+        cwd: this.#input.cwd,
+        includeLayers: false,
+      })
+      .catch(() => undefined);
+    const servers = answer?.config?.mcp_servers;
+    if (typeof servers !== "object" || servers === null) return;
+    this.#ownServers = Object.keys(servers);
+    this.#reportTools();
+  }
+
+  #reportTools() {
+    const event = this.#toolsEvent();
+    if (event !== undefined && this.#listeners.size > 0) this.#emit(event);
+  }
+
+  /** What a rule can take away and what it can't, once it is known which are the person's own. */
+  #toolsEvent(): AgentEvent | undefined {
+    const own = this.#ownServers;
+    if (own === undefined) return undefined;
+    this.#toolsReported = true;
+    const denied = this.#notHeld?.unheld ?? [];
+    const seen = [...this.#toolServers];
+    const holds = (name: string) =>
+      own.includes(name) &&
+      canTurnOff(name, seen) &&
+      !denied.some((pattern) => isAboutServer(pattern, name));
+    return {
+      type: "tools",
+      tools: seen.filter(holds).map((name) => `mcp__${name}`),
+      unheld: [...new Set(seen.filter((name) => !holds(name)).map(serverForm))],
+    };
   }
 
   #stop(turn: Turn): Promise<void> {
@@ -536,6 +616,8 @@ export class CodexSession implements AgentSession {
     if (turn.codexId) this.#endedTurns.add(turn.codexId);
     turn.forget();
     this.#asks.forget(turn);
+    // Codex named no server at all: a list kept from before is out of date.
+    if ("outcome" in ending && !this.#toolsReported) this.#reportTools();
     for (const event of this.#open.settle(turn.id)) this.#emit(event);
     this.#emit(
       "failure" in ending

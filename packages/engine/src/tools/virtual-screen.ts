@@ -12,6 +12,7 @@ const capture = promisify(execFile);
 export function virtualScreen(
   env: Readonly<Record<string, string>>,
   record: ToolContext["record"],
+  name?: () => string | undefined,
 ) {
   const { DISPLAY, XAUTHORITY } = env;
   if (
@@ -59,7 +60,7 @@ export function virtualScreen(
   };
 
   // Only the read goes on the wire. This screen owns no input session or permission switches.
-  return computerView({ preview }, () => undefined).callers(record, (taskId) =>
+  return computerView({ preview }, () => undefined, undefined, name).callers(record, (taskId) =>
     record.view((state) => state.runningTurn(taskId) !== undefined),
   )["computer.view"];
 }

@@ -31,13 +31,17 @@ export const ENGINE_SEND_LIMITS: SendLimits = {
 
 /**
  * The computer the engine's bots run on, as the app says it. The engine's owner is on that
- * computer: "this Mac" or "this PC". A paired app is on another, said by its name.
+ * computer: "this Mac" or "this PC". A paired app is on another, said by its name, which `shown` may
+ * shorten.
  */
-export function computerOf(frame: Pick<Welcome, "scopes" | "computer">): string {
+export function computerOf(
+  frame: Pick<Welcome, "scopes" | "computer">,
+  shown: (name: string) => string = (name) => name,
+): string {
   const { computer } = frame;
   if (computer === undefined) return "this computer";
   // A name of nothing would read "Not on ".
-  if (!frame.scopes.includes("owner")) return computer.host.trim() || "this computer";
+  if (!frame.scopes.includes("owner")) return shown(computer.host.trim()) || "this computer";
   if (computer.os.startsWith("macOS")) return "this Mac";
   if (computer.os.startsWith("Windows")) return "this PC";
   return "this computer";
@@ -48,6 +52,7 @@ export function welcomed(
   frame: Welcome,
   now: number,
   sendLimits: SendLimits | null = null,
+  shown?: (name: string) => string,
 ): ConnectionState {
   const operate = frame.scopes.includes("operate");
   return {
@@ -81,8 +86,8 @@ export function welcomed(
     paired: true,
     engine: true,
     sendLimits,
-    computer: computerOf(frame),
-    // The screens say the address when the engine gives no name.
+    computer: computerOf(frame, shown),
+    // In full: it is compared and kept. The screens say the address when the engine gives no name.
     gatewayName: frame.computer?.host.trim() || null,
   };
 }

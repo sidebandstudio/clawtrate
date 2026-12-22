@@ -14,6 +14,7 @@ import type { Payload } from "../types.ts";
 import type { ToolContext } from "./tool.ts";
 import type { computerActivity } from "./computer-activity.ts";
 import { viewerAction } from "./computer-actions.ts";
+import { computerWords } from "./computer-words.ts";
 
 // An input must reach the driver while the picture is current. A stalled viewer hands back
 // even if its socket is still open (for example, after a renderer crash).
@@ -53,6 +54,8 @@ export function computerView(
   host: Pick<ComputerHost, "preview" | "controller" | "installation"> | null,
   pause: () => Promise<ComputerResult> | undefined,
   activity?: ReturnType<typeof computerActivity>,
+  /** What a sentence calls the engine's computer now. */
+  name?: () => string | undefined,
 ) {
   let held: Hold | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -184,7 +187,7 @@ export function computerView(
         socket.aborted
       )
         return unavailable;
-      if (!local(taskId)) return { refused: "This task isn't on this machine." };
+      if (!local(taskId)) return { refused: computerWords(name?.()).otherTask };
       const current = session;
       if (!current || stoppedTurns.has(taskId)) return ended;
       // Starting a view must never wake a missing app or retire a waiting Allow card.

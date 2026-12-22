@@ -588,10 +588,12 @@ describe("Settings' parts on the engine", () => {
     expect(engine.map(([, name]) => name)).toEqual([
       "Your plan",
       "Subscriptions",
+      "Allowed without asking",
       "Computers",
       "General",
       "Appearance",
       "Updates",
+      "Advanced",
     ]);
     // Your plan counts no tokens on the engine: found by its name alone.
     expect(engine[0]![2]).toBeNull();

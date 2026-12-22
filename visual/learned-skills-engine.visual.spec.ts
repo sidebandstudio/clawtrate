@@ -1,13 +1,14 @@
 // The skills a bot learned in a turn on the engine, against approved baselines, dark, at 1440 and
 // at phone width: "Learned a skill: tide-table" and "Updated the skill packing-list" as finished
-// Clawtrate tool rows with Undo; then both undone, as the record says it. The items are the engine
+// Clawtrate tool rows with Undo; both without it, when the engine could not undo them; then both
+// undone, as the record says it. The items are the engine
 // client's (packages/engine-client/src/fold/transcript.ts); Undo's answer is the fixture's.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, EngineLine } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
 import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
-const lines = (undone: boolean): EngineLine[] => [
+const lines = (undone: boolean, more: { noUndo?: true } = {}): EngineLine[] => [
   {
     kind: "skill-learned",
     botId: "otto",
@@ -15,6 +16,7 @@ const lines = (undone: boolean): EngineLine[] => [
     name: "tide-table",
     change: "made",
     undone,
+    ...more,
   },
   {
     kind: "skill-learned",
@@ -23,11 +25,12 @@ const lines = (undone: boolean): EngineLine[] => [
     name: "packing-list",
     change: "changed",
     undone,
+    ...more,
   },
 ];
 
 /** The lines after the task's last message. */
-async function withLines(page: Page, undone: boolean) {
+async function withLines(page: Page, undone: boolean, more: { noUndo?: true } = {}) {
   await openFixture(page, OPEN);
   await onEngine(page);
   await page.evaluate(
@@ -54,7 +57,7 @@ async function withLines(page: Page, undone: boolean) {
         };
       });
     },
-    { task: TASK, lines: lines(undone) },
+    { task: TASK, lines: lines(undone, more) },
   );
   const shown = page.getByTestId("engine-line");
   await expect(shown).toHaveCount(2);
@@ -90,6 +93,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-learned-skills-dark-${size.name}.png`);
+    });
+
+    test("#4491: a new skill and an updated one too large to undo, each a row without Undo", async ({
+      page,
+    }) => {
+      const shown = await withLines(page, false, { noUndo: true });
+      await expect(shown).toHaveText([
+        "Learned a skill: tide-table",
+        "Updated the skill packing-list",
+      ]);
+      await expect(shown.getByRole("button")).toHaveCount(0);
+      await shown.last().scrollIntoViewIfNeeded();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`engine-learned-skills-no-undo-dark-${size.name}.png`);
     });
 
     test("#3559: both undone, as the record says", async ({ page }) => {

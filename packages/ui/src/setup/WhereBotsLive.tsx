@@ -6,6 +6,7 @@
 import type { FoundMachine, GatewayBefore, MachineRun } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { BackgroundEngineCard } from "../BackgroundEngine.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -138,6 +139,7 @@ export function MachinesList({
   return (
     <div className="fr-page">
       <Welcome title={W.welcome} lead={W.lead} gateway={before !== undefined} />
+      <BackgroundEngineCard size="sm" />
       <div className="fr-part">
         <h3>{W.part}</h3>
         <span className="fr-note">{W.more}</span>

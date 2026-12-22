@@ -5,10 +5,11 @@
 
 /**
  * A bot's rules, set by a person with `bot.update` and kept in the engine's record alone.
- * `deny` names what the bot may not use: `shell` (running commands), `web` (searching and fetching
- * pages), `mcp__<server>` (every tool of a tool server), `mcp__<server>__<tool>` (one of them), or
- * one of the agent program's own tools by its name, such as `Write`. `writeOnly`, when given, is
- * the only files the bot may change, as paths in its folder; a folder takes in what is below it.
+ * `deny` names what the bot may not use: `shell` (running commands), `web` (its agent program's own
+ * tools that go online), `mcp__<server>` (every tool of a tool server), `mcp__<server>__<tool>`
+ * (one of them), or one of the agent program's own tools by its name, such as `Write`. `writeOnly`,
+ * when given, is the only files the bot may change, as paths in its folder; a folder takes in what
+ * is below it.
  */
 export interface BotRules {
   readonly deny: readonly string[];
@@ -80,6 +81,37 @@ export function serverOf(pattern: string): { server: string; tool?: string } {
 }
 
 /**
+ * The one form a tool server's name, or a rule about a whole server, is compared in: as Codex
+ * starts the names of its tools, with each character but a letter, a digit or `_` as `_`, and in
+ * one case.
+ */
+export const serverForm = (name: string): string =>
+  `mcp__${name
+    .replace(/^mcp__/u, "")
+    .replace(/[^A-Za-z0-9_]/gu, "_")
+    .toLowerCase()}`;
+
+/**
+ * Whether the rule `pattern` is about the tool server `name` on Codex, however either is spelled:
+ * its tools' names start as the rule does, so `mcp__my` is about `my__docs` too.
+ */
+export const isAboutServer = (pattern: string, name: string): boolean =>
+  ruleKind(pattern) === "server" && `${serverForm(name)}__`.startsWith(`${serverForm(pattern)}__`);
+
+/**
+ * Whether a program that turns off a whole server by its name can be held to a rule for `name`:
+ * the rule can be written, and is about no other of `servers`.
+ */
+export function canTurnOff(name: string, servers: readonly string[]): boolean {
+  const pattern = `mcp__${name}`;
+  return (
+    isRulePattern(pattern) &&
+    ruleKind(pattern) === "server" &&
+    servers.every((each) => each === name || !isAboutServer(pattern, each))
+  );
+}
+
+/**
  * `value` as a bot's rules: null when it sets none (null, or nothing denied and no `writeOnly`),
  * or why it is refused. A `writeOnly` path is relative to the bot's folder and never leaves it.
  */
@@ -120,12 +152,17 @@ function isInFolder(path: string): boolean {
 export const FILE_TOOLS: readonly string[] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 
 /**
- * Each rule's status on an agent program that enforces the kinds `enforced`. Nothing is
+ * Each rule's status on an agent program that enforces the kinds `enforced`, less the tool servers
+ * `unheld` (`ToolsEvent.unheld`). Nothing is
  * `enforced` while the bot may write any file: neither `writeOnly` nor a denial of every file tool
  * holds its writes, so it could change what its program runs next time, its shell back on included.
  * Past that, only `shell` is `enforced` while the shell is allowed.
  */
-export function ruleStatuses(rules: BotRules, enforced: readonly RuleKind[]): RuleStatuses {
+export function ruleStatuses(
+  rules: BotRules,
+  enforced: readonly RuleKind[],
+  unheld: readonly string[] = [],
+): RuleStatuses {
   const shellHeld = enforced.includes("shell") && rules.deny.includes("shell");
   const writesHeld =
     (enforced.includes("write-only") && rules.writeOnly !== undefined) ||
@@ -137,7 +174,14 @@ export function ruleStatuses(rules: BotRules, enforced: readonly RuleKind[]): Ru
         ? "enforced"
         : "bypassable";
   return {
-    deny: Object.fromEntries(rules.deny.map((pattern) => [pattern, status(ruleKind(pattern))])),
+    deny: Object.fromEntries(
+      rules.deny.map((pattern) => [
+        pattern,
+        unheld.some((each) => isAboutServer(pattern, each))
+          ? "not-enforced"
+          : status(ruleKind(pattern)),
+      ]),
+    ),
     ...(rules.writeOnly === undefined ? {} : { writeOnly: status("write-only") }),
   };
 }
@@ -153,19 +197,182 @@ export function unenforced(rules: BotRules, enforced: readonly RuleKind[]): stri
   ];
 }
 
+/** Why a bot does not run: `program` can't hold the rules `cannot` names, in plain words. */
+export const notHeldLine = (program: string, cannot: readonly string[]): string =>
+  `This bot's rules are not enforced on ${program}: ${cannot.join(", ")}. ` +
+  "Change its rules or what it runs on.";
+
+/** The same, when `program` could not be asked whether it can hold them. */
+export const notCheckedLine = (program: string, rules: readonly string[]): string =>
+  `This bot's rules can't be checked on ${program}: ${rules.join(", ")}. ` +
+  "Try again, or change its rules or what it runs on.";
+
+/**
+ * The agent's program can't be held to the bot's rules, found as its session opened or ran. Its
+ * message is the line for the person; `unheld` has the patterns the program can't hold, none when
+ * it could not be asked.
+ */
+export class RulesNotHeldError extends Error {
+  override readonly name = "RulesNotHeldError";
+  readonly unheld: readonly string[];
+
+  constructor(line: string, unheld: readonly string[] = []) {
+    super(line);
+    this.unheld = unheld;
+  }
+}
+
 /** What the agent program calls running a command, as Claude Code names its tools. */
 export const SHELL_TOOLS: ReadonlySet<string> = new Set(["Bash", "PowerShell", "Monitor"]);
-/** What it calls reaching the web. */
-export const WEB_TOOLS: ReadonlySet<string> = new Set(["WebFetch", "WebSearch"]);
+/**
+ * Its tools that go online, whatever they are asked: to a site, or to a service that keeps, shares
+ * or runs something for the person. First the ones the SDK's `BUILTIN_TOOL_NAMES` lists, then the
+ * ones only the program and its tools reference name. `Workflow` and `REPL` run a script that can
+ * start or call something the hook doesn't see, and `Config` can connect the session to the service.
+ */
+export const WEB_TOOLS: ReadonlySet<string> = new Set([
+  "Artifact",
+  "ClaudeDesign",
+  "ListAgents",
+  "Projects",
+  "PushNotification",
+  "ReadNotifications",
+  "RemoteTrigger",
+  "SendUserFile",
+  "ShareOnboardingGuide",
+  "WebFetch",
+  "WebSearch",
+  "Workflow",
+  "propose_skills",
+  "ArtifactCheck",
+  "ArtifactComments",
+  "ArtifactData",
+  "CodeHost",
+  "Config",
+  "DesignSync",
+  "ListConnectors",
+  "ListPlugins",
+  "ListSkills",
+  "REPL",
+  "SavePlugin",
+  "SearchMcpRegistry",
+  "SearchPlugins",
+  "SearchSkills",
+  "SendFile",
+  "SendToProject",
+  "SendToProjectContext",
+  "SuggestConnectors",
+  "SuggestPluginInstall",
+  "SuggestSkills",
+]);
+/** What the names of its browser's tools, and of its cloud sessions' tools, start with. */
+const ONLINE_SERVERS = ["mcp__claude-in-chrome__", "mcp__claude-code-remote__"];
 
-/** The pattern of `deny` that refuses the tool `tool`, by Claude Code's name for it, or none. */
-export function denyingRule(deny: readonly string[], tool: string): string | undefined {
+type ToolInput = Readonly<Record<string, unknown>>;
+
+/** A helper runs on this machine, in its folder or a worktree; anywhere else is online. */
+const startsElsewhere = ({ isolation }: ToolInput) => isolation != null && isolation !== "worktree";
+/** The bot's own conversation and its helpers' ids. A name may be another session's, anywhere. */
+const OWN_HELPER = /^(?:main|a[0-9a-f]{16})$/u;
+
+/** Its tools that go online only for some calls, by whether one with this input does. */
+export const SOMETIMES_ONLINE: ReadonlyMap<string, (input: ToolInput) => boolean> = new Map([
+  ["Agent", startsElsewhere],
+  // What `Agent` was called before.
+  ["Task", startsElsewhere],
+  ["Monitor", ({ ws }: ToolInput) => ws != null],
+  ["SendMessage", ({ to }: ToolInput) => typeof to !== "string" || !OWN_HELPER.test(to)],
+  // Its files are uploaded, for the person to open on another device. `Brief` was its name before.
+  ["SendUserMessage", ({ attachments }: ToolInput) => attachments != null],
+  ["Brief", ({ attachments }: ToolInput) => attachments != null],
+]);
+
+/**
+ * Its tools that stay on the machine. `Bash` and `PowerShell` are the shell's rule instead, and the
+ * tools that read a tool server's resources sit here, not under that server's rule. Making a
+ * worktree may fetch from the repository's own remote, as a command can.
+ */
+export const LOCAL_TOOLS: ReadonlySet<string> = new Set([
+  "AgentOutputTool",
+  "AskUserQuestion",
+  "Bash",
+  "BashOutputTool",
+  "CronCreate",
+  "CronDelete",
+  "CronList",
+  "DeferredToolPlaceholder",
+  "Edit",
+  "EndConversation",
+  "EnterPlanMode",
+  "EnterWorktree",
+  "ExitPlanMode",
+  "ExitWorktree",
+  "Glob",
+  "Grep",
+  "KillShell",
+  "LSP",
+  "ListMcpResourcesTool",
+  "McpEvents",
+  "MultiEdit",
+  "NotebookEdit",
+  "OfferChromeSetup",
+  "PowerShell",
+  "ProposeGoal",
+  "Read",
+  "ReadMcpResourceDirTool",
+  "ReadMcpResourceTool",
+  "RefreshMcpTools",
+  "ReportFindings",
+  "ScheduleWakeup",
+  "SendFeedback",
+  "SetGoal",
+  "ShowOnboardingRolePicker",
+  "Skill",
+  "StructuredOutput",
+  "SubagentHandback",
+  "TaskCreate",
+  "TaskGet",
+  "TaskList",
+  "TaskOutput",
+  "TaskStop",
+  "TaskUpdate",
+  "TeamCreate",
+  "TeamDelete",
+  "TodoWrite",
+  "ToolSearch",
+  "WaitForMcpServers",
+  "Write",
+]);
+
+/** Whether a call of `tool` with `input` goes online; without `input`, whether every call does. */
+export function goesOnline(tool: string, input?: ToolInput): boolean {
+  const sometimes = SOMETIMES_ONLINE.get(tool);
+  if (sometimes !== undefined) return input !== undefined && sometimes(input);
+  return WEB_TOOLS.has(tool) || ONLINE_SERVERS.some((server) => tool.startsWith(server));
+}
+
+/** Whether `tool` is one of the agent program's own that none of the lists above has. */
+const isUnknown = (tool: string): boolean =>
+  !tool.startsWith("mcp__") &&
+  !WEB_TOOLS.has(tool) &&
+  !SOMETIMES_ONLINE.has(tool) &&
+  !LOCAL_TOOLS.has(tool);
+
+/**
+ * The pattern of `deny` that refuses a call of `tool`, by Claude Code's name for it, with `input`;
+ * or none. `web` refuses a tool of the program's own that the engine doesn't know, too.
+ */
+export function denyingRule(
+  deny: readonly string[],
+  tool: string,
+  input?: ToolInput,
+): string | undefined {
   return deny.find((pattern) => {
     switch (ruleKind(pattern)) {
       case "shell":
         return SHELL_TOOLS.has(tool);
       case "web":
-        return WEB_TOOLS.has(tool);
+        return goesOnline(tool, input) || isUnknown(tool);
       case "server":
         return tool.startsWith(`${pattern}__`);
       default:
@@ -183,6 +390,23 @@ export function deniedWords(pattern: string): string {
   const { server, tool } = serverOf(pattern);
   return tool === undefined ? `using ${server}` : `using ${server}'s ${tool}`;
 }
+
+/**
+ * The program's own tools the web rule blocks not because a call of theirs went online, but because
+ * the engine can't see what they start or connect (`Workflow` and `REPL` run a script, `Config` can
+ * connect the session). Their row names the tool, as an unknown one's does, since "the web" isn't
+ * what happened.
+ */
+export const OPAQUE_ONLINE: ReadonlySet<string> = new Set(["Workflow", "REPL", "Config"]);
+
+/**
+ * What a call of `tool` that `pattern` refuses would have done: a tool the engine doesn't know, or
+ * one the web rule blocks for what it can't see (`OPAQUE_ONLINE`), goes by its name.
+ */
+export const refusedWords = (pattern: string, tool: string): string =>
+  pattern === "web" && (isUnknown(tool) || OPAQUE_ONLINE.has(tool))
+    ? `using ${tool}`
+    : deniedWords(pattern);
 
 /** What the agent is told of a refused call. */
 export const refusalText = (words: string): string => `Not allowed for this bot: ${words}.`;
@@ -212,6 +436,19 @@ export type AllowedAction =
 
 /** Each agent's option that allows a call once: Claude Code's, Codex's and Codex's older one. */
 export const ALLOW_ONCE: ReadonlySet<string> = new Set(["allow_once", "accept", "approved"]);
+
+/** Claude Code's option that allows for good. */
+export const ALLOW_ALWAYS = "always_allow";
+
+/**
+ * Each agent's option that has it keep an allowance of its own: Claude Code's for good, and Codex's
+ * two for as long as its session.
+ */
+export const ALLOW_LASTING: ReadonlySet<string> = new Set([
+  ALLOW_ALWAYS,
+  "acceptForSession",
+  "approved_for_session",
+]);
 
 /** At most this many allowed actions are kept for a bot. */
 export const ALLOWED_MAX = 64;
@@ -264,7 +501,8 @@ export const sameAllowed = (a: AllowedAction, b: AllowedAction): boolean =>
 /**
  * Whether the bot's rules hold an allowed action back: a command while the shell is denied, a tool
  * its rules deny, and any file change while its writes are limited or a file tool is denied. A
- * standing answer never gets past a rule.
+ * standing answer never gets past a rule. One for a tool of `SOMETIMES_ONLINE` covers only its calls
+ * that stay on the machine (`approvalAction`), so the web rule leaves it be.
  */
 export function ruledOut(rules: BotRules | null | undefined, allowed: AllowedAction): boolean {
   if (rules == null) return false;

@@ -1,8 +1,7 @@
 // A bot changes its own settings from its chat (#4094), through the engine's tools: its job and its
 // instructions are written as Settings writes them, each with its own line and Undo, and the bot
 // says what it read back. Every open view of them, in another window too, reads them again at once.
-// The bot turns Ask before changes on, and is refused when it tries to turn it off: that is the
-// person's alone. The engine is one of this file's own (recording-engine.ts), whose scripted agents
+// The bot turns Ask before changes on, and only asks the person to turn it off. The engine is one of this file's own (recording-engine.ts), whose scripted agents
 // play the web host's scripts.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -148,7 +147,7 @@ test("#4094: a bot with no job sets its job in its main conversation, and the li
   await other.close();
 });
 
-test("#4094: a bot turns Ask before changes on from its chat, and is refused when it tries to turn it off", async ({
+test("#4094 #3888: a bot turns Ask before changes on from its chat, asks on a card to turn it off, and its command shows only with Show commands on", async ({
   page,
 }) => {
   const botId = await seedBot(own.url, "Wren");
@@ -172,18 +171,31 @@ test("#4094: a bot turns Ask before changes on from its chat, and is refused whe
   // Read on another socket than the page's: polled, as it hears the change on its own.
   await expect.poll(() => permissions(botId)).toBe("ask");
 
-  // Off is the person's alone: the call is refused, said in its row, and nothing changes.
+  // With Show commands off, the bot's words and its settings line are all there is of the turn-on
+  // call: its row isn't drawn (#3888).
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByTestId("tool-call")).toHaveCount(0);
+
+  // Off is the person's to decide: the bot asks them on a card (stop-asking.spec.ts), and a no
+  // changes nothing.
   const composer = page.getByTestId("composer-input");
   await composer.fill("ask before changes off");
   await composer.press("Enter");
-  const refused = page.getByTestId("transcript").getByTestId("tool-call").last();
-  await expect(refused).toHaveAttribute("data-status", "failed");
-  await expect(refused.locator(":scope > summary")).toHaveAccessibleDescription(
-    /^Only the person can turn Ask before changes off, with its switch in your settings\. Nothing was changed\./,
-  );
-  await expect(page.getByTestId("approval-card")).toHaveCount(0);
+  const card = page.getByTestId("approval-card");
+  await card.getByRole("button", { name: "Don't allow" }).click();
+  await expect(card).toHaveAttribute("data-state", "denied");
   await expect(page.getByRole("region", { name: "Wren's settings" })).toHaveCount(1);
   expect(permissions(botId)).toBe("ask");
+
+  // With Show commands on, the turn-on call's row is drawn (#3888).
+  const shown = new URL(own.url);
+  shown.searchParams.set("commands", "show");
+  await page.goto(shown.toString());
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Wren(,|$)/ })
+    .click();
+  await expect(transcript.getByTestId("tool-call").first()).toBeVisible();
 
   // Undo is the person's, and turns it off.
   const on = settingsLine(page, "Wren", 0);

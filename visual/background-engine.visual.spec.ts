@@ -1,0 +1,1002 @@
+// This Mac's background engine (#4124), as the desktop app on a Mac draws it: the cover in place of
+// a chat while the app is on its bots and they can't be shown, each state at 1440 and at phone
+// width; the card that offers to connect beside the app's own engine, on the first-run page and in
+// Settings › Computers; and what each button sends and each answer shows. The host is the
+// fixture's (`?background=`, `background-engine.ts`); every version here is made up.
+import { test, type Locator, type Page } from "@playwright/test";
+import {
+  BACKGROUND_ENGINE_SAYS,
+  type BridgeCommand,
+  type ClawtrateState,
+  type EngineAgent,
+} from "../packages/core/src/index.ts";
+import {
+  contextFor,
+  expect,
+  hold,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  release,
+  reloadFixture,
+  settingsPage,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
+
+const ON = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
+const FIRST = "scene=first-bot&access=admin&accounts=none";
+const PROGRAM = "~/.local/bin/clawtrate-engine";
+
+type Fixture = {
+  sent: BridgeCommand[];
+  setState(change: (state: ClawtrateState) => ClawtrateState): void;
+  getState(): ClawtrateState;
+};
+/** The background engine commands the window sent, in order. */
+const sent = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter((command) =>
+      command.type.startsWith("backgroundEngine"),
+    ),
+  );
+const presses = async (page: Page) =>
+  (await sent(page)).filter((command) => command.type !== "backgroundEngineCheck");
+
+/** Changes what the host told the window of the background engine. */
+const tell = (page: Page, engine: NonNullable<ClawtrateState["connection"]["backgroundEngine"]>) =>
+  page.evaluate((engine) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, backgroundEngine: engine },
+    }));
+  }, engine);
+
+/** What every press ends in from now on. */
+const answers = (page: Page, kind: "working" | "busy" | "failed" | "done") =>
+  page.evaluate(
+    ({ kind, message }) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      };
+      const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+      clawtrateFixture.invoke = async (command) => {
+        const said = await invoke(command);
+        return command.type === "backgroundEngineConnect" ? { kind, message } : said;
+      };
+    },
+    { kind, message: BACKGROUND_ENGINE_SAYS.pressing },
+  );
+
+/** The rail's foot: this Mac, and what is so of the engine there. */
+const foot = (page: Page) => page.locator(".gateway-pill");
+
+/**
+ * The host's connection to the engine there went, as it tells the window: each try there is a new
+ * target. `change`: what else is so of it.
+ */
+const drop = (
+  page: Page,
+  engine: NonNullable<ClawtrateState["connection"]["backgroundEngine"]>,
+  change: Partial<ClawtrateState["connection"]> = {},
+) =>
+  page.evaluate(
+    ({ engine, change }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          status: "reconnecting",
+          target: state.connection.target + 1,
+          ...change,
+          backgroundEngine: engine,
+        },
+      }));
+    },
+    { engine, change },
+  );
+
+/** The app on the background bots, read in this window, with Otto's chat open. */
+async function ready(page: Page, answer?: string) {
+  await openFixture(page, `${ON}&${query("ready", answer)}`);
+  const field = page.getByTestId("composer-input");
+  await expect(field).toBeVisible();
+  return field;
+}
+
+const query = (background: string, answer?: string) =>
+  `background=${background}${answer ? `&backgroundanswer=${answer}` : ""}`;
+
+/** The app on the background bots, with what the host found there: the cover. */
+async function cover(page: Page, background: string, theme?: Theme, answer?: string) {
+  await openFixture(page, `${ON}&${query(background, answer)}`, theme);
+  const screen = page.getByTestId("background-screen");
+  await expect(screen).toBeVisible();
+  return screen;
+}
+
+const AGENTS: EngineAgent[] = [
+  {
+    agent: "claude",
+    state: "not-signed-in",
+    canInstall: true,
+    canSignIn: true,
+    installCommand: null,
+    installing: false,
+    installUnfinished: false,
+    signingIn: false,
+    lastSignIn: null,
+  },
+];
+
+/**
+ * The first run on the app's own engine, as its owner, with no machines found (the fixture's host
+ * answers no such read of its own) and the agents it may set up.
+ */
+async function startFirstRun(page: Page) {
+  await page.evaluate((agents) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: Fixture & { invoke(command: { type: string }): Promise<unknown> };
+    };
+    const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+    clawtrateFixture.invoke = (command) =>
+      command.type === "machinesFound" ? Promise.resolve([]) : invoke(command);
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      engineAgents: agents,
+      connection: {
+        ...state.connection,
+        engine: true,
+        computer: "this Mac",
+        scopes: ["read", "operate", "manage", "owner"],
+      },
+    }));
+  }, AGENTS);
+}
+
+/** The app on an empty engine of its own, beside the background one: the first-run page. */
+async function firstRun(page: Page, background: string, theme?: Theme, answer?: string) {
+  await openFixture(page, `${FIRST}&${query(`${background}-beside`, answer)}`, theme);
+  await startFirstRun(page);
+  const shown = page.getByTestId("where-bots-live");
+  await expect(shown.getByRole("heading", { name: "Welcome to Clawtrate" })).toBeVisible();
+  return shown;
+}
+
+/** The app on its own engine with its bots, beside the background one: Settings › Computers. */
+async function computers(page: Page, background: string, theme?: Theme, answer?: string) {
+  await openFixture(page, `${ON}&${query(`${background}-beside`, answer)}`, theme);
+  await expect(page.getByTestId("background-screen")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await settings
+    .getByRole("button", { name: /^Computers/ })
+    .first()
+    .click();
+  await expect(settings.getByTestId("machines")).toBeVisible();
+  return settings;
+}
+
+/** Each state the cover shows, its words, command and buttons, and what the rail's foot says. */
+const STATES: {
+  name: string;
+  foot: string;
+  title: string;
+  line: string | null;
+  command?: string;
+  buttons: string[];
+}[] = [
+  {
+    name: "starting",
+    foot: "Connecting to this Mac…",
+    title: "Loading your bots",
+    line: "They're starting on this Mac.",
+    buttons: [],
+  },
+  {
+    name: "loading",
+    foot: "Connecting to this Mac…",
+    title: "Loading your bots",
+    line: "They're starting on this Mac.",
+    buttons: [],
+  },
+  {
+    name: "no-answer",
+    foot: "Connecting to this Mac…",
+    title: "Your bots on this Mac aren't responding",
+    line: "Clawtrate keeps trying. If this goes on, restart this Mac.",
+    buttons: ["Try now", "Open without them"],
+  },
+  {
+    name: "stopped-both",
+    foot: "Not running",
+    title: "Your bots on this Mac aren't running",
+    line: "To start them, restart this Mac. Or run this in Terminal:",
+    command: `${PROGRAM} service install`,
+    buttons: ["Try again", "Open without them"],
+  },
+  {
+    name: "stopped-launcher",
+    foot: "Not running",
+    title: "Your bots on this Mac aren't running",
+    line: "To start them, run this in Terminal:",
+    command: `${PROGRAM} service install`,
+    buttons: ["Try again", "Open without them"],
+  },
+  {
+    name: "stopped-service",
+    foot: "Not running",
+    title: "Your bots on this Mac aren't running",
+    line: "To start them, restart this Mac.",
+    buttons: ["Try again", "Open without them"],
+  },
+  {
+    name: "stopped-neither",
+    foot: "Not running",
+    title: "Your bots on this Mac aren't running",
+    line: null,
+    buttons: ["Try again", "Open without them"],
+  },
+  {
+    name: "held",
+    foot: "Not connected",
+    title: "Your bots on this Mac couldn't finish updating",
+    line: "To see why and how to go back, run this in Terminal:",
+    command: `${PROGRAM} status`,
+    buttons: ["Try again", "Open without them"],
+  },
+  {
+    name: "too-old",
+    foot: "Not connected",
+    title: "Your bots on this Mac need an update",
+    line: "They run version 1.4.0. To update, run this in Terminal:",
+    command: `${PROGRAM} update`,
+    buttons: ["Try again", "Open without them"],
+  },
+  {
+    name: "too-new",
+    foot: "Not connected",
+    title: "Clawtrate needs an update",
+    line: "Your bots on this Mac run version 1.6.0. This app is ",
+    buttons: ["Check for updates", "Open without them"],
+  },
+  {
+    name: "gone",
+    foot: "Not connected",
+    title: "Your bots on this Mac can't be found",
+    line: "The folder they were in was removed or replaced.",
+    buttons: ["Open without them"],
+  },
+];
+
+const OFFER = "Clawtrate also runs in the background on this Mac";
+const SHARING =
+  "Sharing is off there. Connecting turns it on, so phones and other apps can connect with a setup code.";
+
+/** Each offer the card shows: its grey line and its one button. */
+const OFFERS: { name: string; line: string | null; button: string }[] = [
+  {
+    name: "device-removed",
+    line: "This app was removed from it, so you can't see its bots here.",
+    button: "Connect again",
+  },
+  { name: "computer-removed", line: "You removed it from this app.", button: "Connect again" },
+  { name: "opened-without", line: "You opened Clawtrate without it.", button: "Connect again" },
+  { name: "unfinished", line: "The last connection didn't work.", button: "Connect again" },
+  {
+    name: "session-unreadable",
+    line: "The last connection didn't work.",
+    button: "Connect again",
+  },
+  { name: "sharing-off", line: SHARING, button: "Turn on sharing and connect" },
+  { name: "device-removed-sharing-off", line: SHARING, button: "Turn on sharing and connect" },
+  {
+    name: "no-secure-storage",
+    line: "This Mac's keychain isn't available, so the connection can't be saved.",
+    button: "Try again",
+  },
+  { name: "bare", line: null, button: "Connect" },
+];
+
+/** A row's buttons, by their names, in the order the keyboard reaches them. */
+const buttonNames = (where: Locator) =>
+  where
+    .getByRole("button")
+    .evaluateAll((buttons) =>
+      buttons.map((button) => button.getAttribute("aria-label") ?? button.textContent?.trim()),
+    );
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`This Mac's background engine at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    for (const state of STATES)
+      test(`#4124: the cover says ${state.name}, with its words and its buttons`, async ({
+        page,
+      }) => {
+        const screen = await cover(page, state.name);
+        await expect(screen.getByRole("heading")).toHaveText(state.title);
+        const status = screen.getByRole("status").first();
+        if (state.line === null) await expect(status).toHaveText(state.title);
+        else await expect(status).toContainText(state.line);
+        if (state.command) await expect(screen.locator("code")).toHaveText(state.command);
+        else await expect(screen.locator("code")).toHaveCount(0);
+        const names = (await buttonNames(screen)).filter((name) => name !== "Copy command");
+        expect(names).toEqual(state.buttons);
+        await expect(foot(page)).toContainText(state.foot);
+        // The app's frame stays, and the keyboard stays where it was.
+        await expect(page.getByRole("button", { name: /^Settings/ })).toBeVisible();
+        await expect(screen.locator(":focus")).toHaveCount(0);
+        await picture(page, `background-${state.name}-dark-${size.name}.png`);
+      });
+
+    test("#4124: the cover says it isn't running, light", async ({ page }) => {
+      await cover(page, "stopped-both", "light");
+      await picture(page, `background-stopped-both-light-${size.name}.png`);
+    });
+
+    test("#4124: the cover says the bots are starting, light", async ({ page }) => {
+      await cover(page, "starting", "light");
+      await picture(page, `background-starting-light-${size.name}.png`);
+    });
+
+    for (const offer of OFFERS)
+      test(`#4124: the first-run page offers to connect: ${offer.name}`, async ({ page }) => {
+        const shown = await firstRun(page, offer.name);
+        const card = shown.getByTestId("background-engine");
+        await expect(card.locator(".settings-card-title")).toHaveText(OFFER);
+        if (offer.line === null) await expect(card.locator("small")).toHaveCount(0);
+        else await expect(card.locator("small")).toHaveText(offer.line);
+        expect(await buttonNames(card)).toEqual([offer.button]);
+        await picture(page, `background-offer-${offer.name}-dark-${size.name}.png`);
+      });
+
+    test("#4124: the first-run page offers to connect, light", async ({ page }) => {
+      await firstRun(page, "device-removed", "light");
+      await picture(page, `background-offer-device-removed-light-${size.name}.png`);
+    });
+
+    test("#4124: the first-run page says why when the bots there aren't running", async ({
+      page,
+    }) => {
+      const shown = await firstRun(page, "stopped-both");
+      const card = shown.getByTestId("background-engine");
+      await expect(card.locator(".settings-card-title")).toHaveText(
+        "Your bots on this Mac aren't running",
+      );
+      await expect(card.locator("code")).toHaveText(`${PROGRAM} service install`);
+      // Beside the app's own engine, Open without them is already so.
+      expect((await buttonNames(card)).filter((name) => name !== "Copy command")).toEqual([
+        "Try again",
+      ]);
+      await picture(page, `background-first-run-stopped-both-dark-${size.name}.png`);
+    });
+
+    test("#4124: the cover offers to connect once this app was removed there", async ({ page }) => {
+      const screen = await cover(page, "device-removed");
+      const card = screen.getByTestId("background-engine");
+      await expect(card.locator(".settings-card-title")).toHaveText(OFFER);
+      expect(await buttonNames(card)).toEqual(["Open without them", "Connect again"]);
+      await expect(foot(page)).toContainText("Not connected");
+      // The keyboard starts on the card: on its button; at phone width, where the cover moves into
+      // the one pane as the window first draws, on its title, as the ended cover's hook does then.
+      if (size.phone) await expect(card.locator(":focus")).toHaveCount(1);
+      else await expect(card.getByRole("button", { name: "Connect again" })).toBeFocused();
+      // On the title it shows no box: nobody used the keyboard.
+      await card.locator(".settings-card-title").focus();
+      await expect(card.locator(".settings-card-title")).toHaveCSS("outline-style", "none");
+      await picture(page, `background-cover-device-removed-dark-${size.name}.png`);
+    });
+
+    test("#4124: the cover offers to connect once this app was removed there, light", async ({
+      page,
+    }) => {
+      await cover(page, "device-removed", "light");
+      await picture(page, `background-cover-device-removed-light-${size.name}.png`);
+    });
+
+    test("#4124: Settings › Computers offers to connect beside the app's own bots", async ({
+      page,
+    }) => {
+      const settings = await computers(page, "sharing-off");
+      const card = settings.getByTestId("background-engine");
+      await expect(card.locator("small")).toHaveText(SHARING);
+      await picture(page, `background-computers-sharing-off-dark-${size.name}.png`);
+    });
+
+    test("#4124: Settings › Computers offers to connect beside the app's own bots, light", async ({
+      page,
+    }) => {
+      await computers(page, "sharing-off", "light");
+      await picture(page, `background-computers-sharing-off-light-${size.name}.png`);
+    });
+  });
+}
+
+/** What the engine there can be in while its bots are on screen, and what the foot says. */
+const CHAT_STAYS: {
+  engine: NonNullable<ClawtrateState["connection"]["backgroundEngine"]>;
+  foot: string;
+}[] = [
+  { engine: { state: "starting", app: "on" }, foot: "Connecting to this Mac…" },
+  { engine: { state: "no-answer", app: "on" }, foot: "Connecting to this Mac…" },
+  { engine: { state: "stopped", service: true, launcher: true, app: "on" }, foot: "Not running" },
+  { engine: { state: "held", why: "failing", app: "on" }, foot: "Not connected" },
+  { engine: { state: "too-old", version: "1.4.0", app: "on" }, foot: "Not connected" },
+  { engine: { state: "too-new", version: "1.6.0", app: "on" }, foot: "Not connected" },
+  { engine: { state: "gone", app: "on" }, foot: "Not connected" },
+];
+const OPEN = { state: "open", version: "1.5.0", sharing: true, app: "on" } as const;
+const ENDED = {
+  status: "error",
+  error: { code: "DEVICE_SESSION_ENDED", message: "This device was removed.", hint: null },
+} as const;
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`This Mac's background bots on screen at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#4124: a chat stays through a restart of the engine, with what was typed", async ({
+      page,
+    }) => {
+      const field = await ready(page);
+      await field.fill("Half a question");
+      // The same field all along: a chat drawn again would have another.
+      await field.evaluate((element) => ((element as HTMLElement).dataset.kept = "yes"));
+      for (const { engine, foot: words } of CHAT_STAYS) {
+        await drop(page, engine);
+        // At phone width the foot is in the list, behind the chat.
+        await expect(foot(page)).toContainText(words);
+        await expect(page.getByTestId("background-screen")).toHaveCount(0);
+        await expect(field).toBeVisible();
+        await expect(field).toHaveValue("Half a question");
+        await expect(field).toHaveAttribute("data-kept", "yes");
+        if (engine.state === "starting")
+          await picture(page, `background-chat-stays-dark-${size.name}.png`);
+      }
+      await drop(page, OPEN, { status: "connected" });
+      await expect(page.getByTestId("background-screen")).toHaveCount(0);
+      await expect(field).toHaveValue("Half a question");
+      await expect(field).toHaveAttribute("data-kept", "yes");
+    });
+
+    test("#4124: a connection the engine ended covers the chat, and keeps what was typed for the next one", async ({
+      page,
+    }) => {
+      const field = await ready(page);
+      await field.fill("Half a question");
+      await drop(page, { ...OPEN, offer: "device-removed" }, ENDED);
+      const card = page.getByTestId("background-screen").getByTestId("background-engine");
+      await expect(card.locator("small")).toHaveText(
+        "This app was removed from it, so you can't see its bots here.",
+      );
+      // None of its bots shows any more.
+      await expect(field).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Otto" })).toHaveCount(0);
+      await expect(foot(page)).toContainText("Not connected");
+      await card.getByRole("button", { name: "Connect again" }).click();
+      await expect
+        .poll(async () => (await presses(page)).at(-1)?.type)
+        .toBe("backgroundEngineConnect");
+      // Clawtrate restarts on it.
+      await reloadFixture(page);
+      await expect(page.getByTestId("composer-input")).toHaveValue("Half a question");
+    });
+  });
+}
+
+test.describe("When this Mac's background bots count as on screen", () => {
+  test.use(contextFor(SIZES[0]!));
+
+  test("#4124: an engine with no bots keeps its page through a restart", async ({ page }) => {
+    await ready(page);
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({ ...state, bots: [], tasksByBot: {} }));
+    });
+    const first = page.getByRole("heading", { name: "Set up your first bot" });
+    await expect(first).toBeVisible();
+    // Nothing is tried while it is stopped: the target stays until the host connects again.
+    const target = await page.evaluate(
+      () =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.getState().connection
+          .target,
+    );
+    await drop(page, { state: "stopped", app: "on" }, { target });
+    await expect(foot(page)).toContainText("Not running");
+    await expect(first).toBeVisible();
+    await expect(page.getByTestId("background-screen")).toHaveCount(0);
+    // It connects again, its bots not read yet: neither a cover nor the connection's own screen.
+    await drop(page, OPEN, { status: "connecting" });
+    await expect(foot(page)).toContainText("Connecting to this Mac…");
+    await expect(page.getByTestId("background-screen")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Conversation" })).toBeVisible();
+  });
+
+  test("#4124: a window opened while the engine is stopped says so, whatever another window read", async ({
+    page,
+  }) => {
+    const screen = await cover(page, "stopped-both");
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const { gatewayId, target, connectedAt } = state.connection;
+        const read = { gatewayId, target, connectedAt };
+        return {
+          ...state,
+          bots: [
+            {
+              id: "otto",
+              name: "Otto",
+              emoji: null,
+              avatarUrl: null,
+              theme: null,
+              model: null,
+              isDefault: false,
+            },
+          ],
+          discovery: { ...state.discovery, tasksRead: read, botsRead: read },
+        };
+      });
+    });
+    await expect(screen.getByRole("heading")).toHaveText("Your bots on this Mac aren't running");
+    // Read here once it runs, they stay when it stops again.
+    await drop(page, OPEN, { status: "connected" });
+    await expect(screen).toHaveCount(0);
+    await drop(page, { state: "stopped", app: "on" });
+    await expect(foot(page)).toContainText("Not running");
+    await expect(screen).toHaveCount(0);
+  });
+
+  test("#4124: a start on a view kept of the bots is covered until it was on screen", async ({
+    page,
+  }) => {
+    await ready(page);
+    const saved = { at: 0, url: null, engineId: "kept", tasks: [], covers: [] };
+    const keep = (engine: Parameters<typeof drop>[1]) =>
+      drop(page, engine, { saved } as unknown as Partial<ClawtrateState["connection"]>);
+    // As a window that starts on it has it: nothing read live.
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        discovery: { ...state.discovery, tasksRead: null, botsRead: null },
+        connection: {
+          ...state.connection,
+          status: "reconnecting",
+          backgroundEngine: { state: "stopped", app: "beside" },
+        },
+      }));
+    });
+    await keep({ state: "stopped", app: "on" });
+    const screen = page.getByTestId("background-screen");
+    await expect(screen).toBeVisible();
+    await keep(OPEN);
+    await expect(screen).toHaveCount(0);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+    await keep({ state: "stopped", app: "on" });
+    await expect(foot(page)).toContainText("Not running");
+    await expect(screen).toHaveCount(0);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+  });
+
+  test("#4124: bots left for another computer's stay when they are back, stopped meanwhile", async ({
+    page,
+  }) => {
+    await ready(page);
+    const other = { name: "studio", host: "studio.example.com", current: true, here: "this Mac" };
+    await drop(page, OPEN, { status: "connected", otherComputer: other });
+    await drop(page, { state: "stopped", app: "on" }, { ...ENDED, otherComputer: other });
+    await drop(
+      page,
+      { state: "stopped", app: "on" },
+      { otherComputer: { ...other, current: false }, error: null },
+    );
+    await expect(foot(page)).toContainText("Not running");
+    await expect(page.getByTestId("background-screen")).toHaveCount(0);
+    await expect(page.getByTestId("composer-input")).toBeVisible();
+  });
+});
+
+test.describe("Where the card for this Mac's background engine stands", () => {
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+    test.describe(size.name, () => {
+      test.use(contextFor(size));
+
+      test("#4124: the first-run page keeps its own space above the card, and its button size", async ({
+        page,
+      }) => {
+        const shown = await firstRun(page, "device-removed");
+        const box = async (of: Locator) => (await of.boundingBox())!;
+        const hero = await box(shown.locator(".fr-hero"));
+        const card = await box(shown.getByTestId("background-engine"));
+        const part = await box(shown.locator(".fr-part").first());
+        expect(card.y - hero.y - hero.height).toBeCloseTo(part.y - card.y - card.height, 0);
+        if (size.phone)
+          expect((await box(shown.getByRole("button", { name: "Connect again" }))).height).toBe(
+            (await box(shown.getByRole("button", { name: "Use this Mac" }))).height,
+          );
+      });
+
+      test("#4124: in Settings › Computers the card is as far from the heading as the first card is without it", async ({
+        page,
+      }) => {
+        const settings = await computers(page, "bare");
+        const top = async (card: Locator) => {
+          const heading = (await settings
+            .getByRole("heading", { name: "Computers" })
+            .last()
+            .boundingBox())!;
+          return (await card.boundingBox())!.y - heading.y - heading.height;
+        };
+        const card = settings.getByTestId("background-engine");
+        const above = await top(card);
+        await tell(page, { ...OPEN, app: "on" });
+        await expect(card).toHaveCount(0);
+        const today = await top(settings.getByTestId("machines"));
+        expect(above).toBe(today);
+      });
+    });
+});
+
+test.describe("What this Mac's background engine's buttons do", () => {
+  test.use(contextFor(SIZES[0]!));
+
+  test("#4124: a screen looks once as it opens, and a press never sends that look", async ({
+    page,
+  }) => {
+    const screen = await cover(page, "stopped-both");
+    await expect.poll(() => sent(page)).toEqual([{ type: "backgroundEngineCheck" }]);
+    await screen.getByRole("button", { name: "Try again" }).click();
+    await expect
+      .poll(() => sent(page))
+      .toEqual([{ type: "backgroundEngineCheck" }, { type: "backgroundEngineLook" }]);
+  });
+
+  test("#4124: Try now and Try again look again, and Open without them sends what was drawn", async ({
+    page,
+  }) => {
+    let screen = await cover(page, "no-answer", undefined, "changed");
+    await screen.getByRole("button", { name: "Try now" }).click();
+    await expect.poll(() => presses(page)).toEqual([{ type: "backgroundEngineLook" }]);
+    await screen.getByRole("button", { name: "Open without them" }).click();
+    await expect
+      .poll(() => presses(page))
+      .toEqual([
+        { type: "backgroundEngineLook" },
+        { type: "backgroundEngineWithout", drawn: { state: "no-answer", app: "on" } },
+      ]);
+    screen = await cover(page, "held", undefined, "changed");
+    await screen.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(() => presses(page)).toEqual([{ type: "backgroundEngineLook" }]);
+  });
+
+  test("#4124: Check for updates opens Settings › Updates and sends nothing", async ({ page }) => {
+    const screen = await cover(page, "too-new");
+    await screen.getByRole("button", { name: "Check for updates" }).click();
+    const settings = settingsPage(page);
+    await expect(settings.getByRole("heading", { name: "Updates" }).first()).toBeVisible();
+    expect(await presses(page)).toEqual([]);
+  });
+
+  test("#4124: Connect again and Turn on sharing and connect send what the card drew", async ({
+    page,
+  }) => {
+    let shown = await firstRun(page, "opened-without", undefined, "changed");
+    await shown.getByRole("button", { name: "Connect again" }).click();
+    await expect
+      .poll(() => presses(page))
+      .toEqual([
+        {
+          type: "backgroundEngineConnect",
+          drawn: { state: "open", offer: "opened-without", app: "beside" },
+          sharing: false,
+        },
+      ]);
+    shown = await firstRun(page, "device-removed-sharing-off", undefined, "changed");
+    await shown.getByRole("button", { name: "Turn on sharing and connect" }).click();
+    await expect
+      .poll(() => presses(page))
+      .toEqual([
+        {
+          type: "backgroundEngineConnect",
+          drawn: { state: "open", offer: "device-removed", app: "beside" },
+          sharing: true,
+        },
+      ]);
+  });
+
+  test("#4124: the keychain's Try again and the bare offer's Connect look again", async ({
+    page,
+  }) => {
+    let shown = await firstRun(page, "no-secure-storage", undefined, "changed");
+    await shown.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(() => presses(page)).toEqual([{ type: "backgroundEngineLook" }]);
+    shown = await firstRun(page, "bare", undefined, "changed");
+    await shown.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect.poll(() => presses(page)).toEqual([{ type: "backgroundEngineLook" }]);
+  });
+
+  test("#4124: while a press runs its button shows it, and a second press does nothing", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "device-removed", undefined, "failed");
+    const button = shown.getByRole("button", { name: "Connect again" });
+    await hold(page);
+    await button.click();
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    // Pressed anyway: an aria-disabled button still takes a click.
+    await button.click({ force: true });
+    expect(await presses(page)).toHaveLength(1);
+    await release(page);
+    await expect(shown.getByRole("button", { name: "Try again" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+  });
+
+  test("#4124: done keeps the button pressed until the window goes, and nothing flashes", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "device-removed", undefined, "done");
+    const button = shown.getByRole("button", { name: "Connect again" });
+    await button.click();
+    await expect.poll(() => presses(page)).toHaveLength(1);
+    // Joined: the host takes the offer away, and the restart follows.
+    await tell(page, { state: "open", version: "1.5.0", sharing: true, app: "beside" });
+    await expect(shown.getByTestId("background-engine").locator("small")).toHaveText(
+      "This app was removed from it, so you can't see its bots here.",
+    );
+    await expect(button).toHaveAttribute("aria-disabled", "true");
+    // Pressed anyway: an aria-disabled button still takes a click.
+    await button.click({ force: true });
+    expect(await presses(page)).toHaveLength(1);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("#4124: changed draws the new state and says nothing more", async ({ page }) => {
+    const shown = await firstRun(page, "device-removed", undefined, "changed");
+    await hold(page);
+    await shown.getByRole("button", { name: "Connect again" }).click();
+    await tell(page, { state: "stopped", service: true, launcher: false, app: "beside" });
+    await release(page);
+    const card = shown.getByTestId("background-engine");
+    await expect(card.locator(".settings-card-title")).toHaveText(
+      "Your bots on this Mac aren't running",
+    );
+    await expect(card.locator("small")).toHaveText("To start them, restart this Mac.");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+
+  test("#4124: sharing-off turns the card into Turn on sharing and connect", async ({ page }) => {
+    const shown = await firstRun(page, "unfinished", undefined, "sharing-off");
+    await shown.getByRole("button", { name: "Connect again" }).click();
+    const card = shown.getByTestId("background-engine");
+    await expect(card.locator("small")).toHaveText(SHARING);
+    await card.getByRole("button", { name: "Turn on sharing and connect" }).click();
+    await expect
+      .poll(async () => (await presses(page)).at(-1))
+      .toEqual({
+        type: "backgroundEngineConnect",
+        drawn: { state: "open", offer: "unfinished", app: "beside" },
+        sharing: true,
+      });
+  });
+
+  test("#4124: failed says to try again, and Try again sends the same press", async ({ page }) => {
+    const shown = await firstRun(page, "computer-removed", undefined, "failed");
+    await shown.getByRole("button", { name: "Connect again" }).click();
+    await expect(page.getByRole("alert")).toHaveText("Couldn't connect. Press Try again.");
+    await shown.getByRole("button", { name: "Try again" }).click();
+    const connect = {
+      type: "backgroundEngineConnect",
+      drawn: { state: "open", offer: "computer-removed", app: "beside" },
+      sharing: false,
+    };
+    await expect.poll(() => presses(page)).toEqual([connect, connect]);
+  });
+
+  test("#4124: a press after one that failed says how it ended too, and keeps its button", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "device-removed", undefined, "failed");
+    const card = shown.getByTestId("background-engine");
+    const alert = page.getByRole("alert");
+    const again = card.getByRole("button", { name: "Try again" });
+    const failed = "Couldn't connect. Press Try again.";
+    await card.getByRole("button", { name: "Connect again" }).click();
+    await expect(alert).toHaveText(failed);
+    // The words go while it runs, and its button stays.
+    await hold(page);
+    await again.click();
+    await expect(alert).toHaveCount(0);
+    await expect(again).toHaveAttribute("aria-disabled", "true");
+    await release(page);
+    await expect(alert).toHaveText(failed);
+    for (const [answer, says] of [
+      ["working", "One of your bots is working. Try again once it's done."],
+      ["busy", BACKGROUND_ENGINE_SAYS.pressing],
+      ["failed", failed],
+    ] as const) {
+      await answers(page, answer);
+      await again.click();
+      await expect(alert).toHaveText(says);
+      await expect(again).not.toHaveAttribute("aria-disabled");
+    }
+    // Done: the button stays pressed until Clawtrate restarts.
+    await answers(page, "done");
+    await again.click();
+    await expect(alert).toHaveCount(0);
+    await expect(again).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("#4124: Turn on sharing and connect that fails says so, and Try again still turns it on", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "unfinished", undefined, "sharing-off");
+    const card = shown.getByTestId("background-engine");
+    await card.getByRole("button", { name: "Connect again" }).click();
+    const turnOn = card.getByRole("button", { name: "Turn on sharing and connect" });
+    await expect(turnOn).toBeVisible();
+    await answers(page, "busy");
+    await turnOn.click();
+    await expect(page.getByRole("alert")).toHaveText(BACKGROUND_ENGINE_SAYS.pressing);
+    await answers(page, "failed");
+    await turnOn.click();
+    await expect(page.getByRole("alert")).toHaveText("Couldn't connect. Press Try again.");
+    await expect(card.locator("small")).toHaveText(SHARING);
+    await card.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(() => presses(page)).toHaveLength(4);
+    expect((await presses(page)).at(-1)).toMatchObject({ sharing: true });
+    await expect(page.getByRole("alert")).toHaveText("Couldn't connect. Press Try again.");
+  });
+
+  test("#4124: busy and refused say the host's words for why nothing was done", async ({
+    page,
+  }) => {
+    const screen = await cover(page, "stopped-service", undefined, "busy");
+    await screen.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("alert")).toHaveText(BACKGROUND_ENGINE_SAYS.pressing);
+    const shown = await firstRun(page, "device-removed", undefined, "refused");
+    const button = shown.getByRole("button", { name: "Connect again" });
+    await button.click();
+    await expect(page.getByRole("alert")).toHaveText(BACKGROUND_ENGINE_SAYS["not-offered"]);
+    await expect(button).not.toHaveAttribute("aria-disabled");
+  });
+
+  test("#4124: Open without them that failed says so, and stays the one button that sends it", async ({
+    page,
+  }) => {
+    const screen = await cover(page, "no-answer", undefined, "failed");
+    await screen.getByRole("button", { name: "Open without them" }).click();
+    await expect(page.getByRole("alert")).toHaveText("That didn't work. Try again.");
+    expect(await buttonNames(screen)).toEqual(["Try now", "Open without them"]);
+    await screen.getByRole("button", { name: "Try now" }).click();
+    await expect
+      .poll(async () => (await presses(page)).map(({ type }) => type))
+      .toEqual(["backgroundEngineWithout", "backgroundEngineLook"]);
+    const gone = await cover(page, "gone", undefined, "failed");
+    await gone.getByRole("button", { name: "Open without them" }).click();
+    await expect(page.getByRole("alert")).toHaveText("That didn't work. Try again.");
+    expect(await buttonNames(gone)).toEqual(["Open without them"]);
+  });
+
+  test("#4124: done on the cover keeps its button pressed until the window goes", async ({
+    page,
+  }) => {
+    const screen = await cover(page, "device-removed", undefined, "done");
+    await screen.getByRole("button", { name: "Open without them" }).click();
+    await expect.poll(() => presses(page)).toHaveLength(1);
+    // The host notes the choice before it restarts.
+    await tell(page, { ...OPEN, offer: "opened-without" });
+    await expect(foot(page)).toContainText("Not connected");
+    await expect(screen.locator("small")).toHaveText(
+      "This app was removed from it, so you can't see its bots here.",
+    );
+    await expect(screen.getByRole("button", { name: "Open without them" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  test("#4124: working says a bot works, and the button can be pressed again", async ({ page }) => {
+    const shown = await firstRun(page, "device-removed", undefined, "working");
+    const button = shown.getByRole("button", { name: "Connect again" });
+    await button.click();
+    await expect.poll(() => presses(page)).toHaveLength(1);
+    await expect(button).not.toHaveAttribute("aria-disabled");
+    await expect(page.getByRole("alert")).toHaveText(
+      "One of your bots is working. Try again once it's done.",
+    );
+  });
+
+  test("#4124: the cover closes by itself when the bots answer", async ({ page }) => {
+    const screen = await cover(page, "stopped-both");
+    await tell(page, { state: "open", version: "1.5.0", sharing: true, app: "on" });
+    // Open, its bots not read yet: still the cover, loading.
+    await expect(screen.getByRole("heading")).toHaveText("Loading your bots");
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        bots: [
+          {
+            id: "otto",
+            name: "Otto",
+            emoji: null,
+            avatarUrl: null,
+            theme: null,
+            model: null,
+            isDefault: false,
+          },
+        ],
+        connection: { ...state.connection, status: "connected" },
+        discovery: { ...state.discovery, status: "ready" },
+      }));
+    });
+    await expect(page.getByTestId("background-screen")).toHaveCount(0);
+    await expect(page.getByText("Otto").first()).toBeVisible();
+  });
+
+  test("#4124: the offer's cover takes the keyboard, and Escape leaves it as it is", async ({
+    page,
+  }) => {
+    const screen = await cover(page, "computer-removed");
+    await expect(screen.getByRole("button", { name: "Connect again" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(screen.getByRole("button", { name: "Connect again" })).toBeFocused();
+    await expect(screen).toBeVisible();
+  });
+
+  test("#4124: a state's cover leaves the keyboard where it was, and Escape leaves it as it is", async ({
+    page,
+  }) => {
+    const screen = await cover(page, "stopped-both");
+    await expect(screen.locator(":focus")).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(screen).toBeVisible();
+    // The keyboard reaches Copy, then the filled button, then the grey one.
+    expect(await buttonNames(screen)).toEqual(["Copy command", "Try again", "Open without them"]);
+  });
+
+  test("#4124: beside the app's own bots there's no cover, and a listed engine has no card", async ({
+    page,
+  }) => {
+    await openFixture(page, `${ON}&background=stopped-both-beside`);
+    await expect(page.getByTestId("background-screen")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Otto" }).first()).toBeVisible();
+    const settings = await computers(page, "bare");
+    await expect(settings.getByTestId("background-engine")).toBeVisible();
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        botHomes: [
+          {
+            id: "here",
+            kind: "here",
+            name: "this Mac",
+            current: true,
+            connected: true,
+            bots: state.bots,
+            tasksByBot: state.tasksByBot,
+          } as unknown as NonNullable<ClawtrateState["botHomes"]>[number],
+        ],
+      }));
+    });
+    await expect(settings.getByTestId("background-engine")).toHaveCount(0);
+  });
+
+  test("#4124: with nothing found here, nothing of it shows and nothing is asked", async ({
+    page,
+  }) => {
+    await openFixture(page, `${FIRST}&other=connected`);
+    await startFirstRun(page);
+    await expect(
+      page.getByTestId("where-bots-live").getByRole("heading", { name: "Welcome to Clawtrate" }),
+    ).toBeVisible();
+    await expect(page.getByTestId("background-engine")).toHaveCount(0);
+    expect(await sent(page)).toEqual([]);
+  });
+});
