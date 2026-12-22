@@ -205,16 +205,34 @@ it("#3227: a page that stops says so, closes its full screen, and can be tried a
   expect(drawn.root.findAllByProps({ testID: "interactive-page-failed" })).toHaveLength(0);
 });
 
-it("#3227: a page that never says it started is reported after ten seconds", async () => {
+it("#4288: a page held past the limit says it hasn't started yet, and is shown once it starts", async () => {
   vi.useFakeTimers();
   try {
-    const { button, say } = await mount();
+    const { button, say, height, drawn } = await mount();
+    const notes = () =>
+      drawn.root.findAllByProps({ testID: "interactive-page-failed" }).map((n) => n.props.children);
     await say({ ready: true });
     expect(button("interactive-page-expand").props.disabled).toBe(true);
-    await act(async () => {
-      vi.advanceTimersByTime(10_000);
-    });
-    expect(button("interactive-page-failed").props.children).toBe(PAGE_WORDS.notStarted);
+    await act(async () => void vi.advanceTimersByTime(10_000));
+    expect(notes()).toEqual([PAGE_WORDS.notYet]);
+    // Still starting at its size, in the same WebView.
+    expect(height()).toBe(720);
+    expect({ mounts: web.mounts, unmounts: web.unmounts }).toEqual({ mounts: 1, unmounts: 0 });
+
+    // Try again loads it afresh, with its full time again.
+    await act(async () => button("interactive-page-retry").props.onPress({ nativeEvent: {} }));
+    expect(web.reloads).toBe(1);
+    expect(notes()).toEqual([]);
+    await say({ ready: true });
+    await act(async () => void vi.advanceTimersByTime(10_000));
+    expect(notes()).toEqual([PAGE_WORDS.notYet]);
+
+    await say({ height: 300 });
+    expect(notes()).toEqual([]);
+    expect(drawn.root.findAllByProps({ testID: "interactive-page-loading" })).toHaveLength(0);
+    expect(height()).toBe(300);
+    expect(button("interactive-page-box").props.style.opacity).toBe(1);
+    expect(button("interactive-page-expand").props.disabled).toBe(false);
   } finally {
     vi.useRealTimers();
   }
