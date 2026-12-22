@@ -318,11 +318,15 @@ export class EngineRoom implements EnginePort {
         return null;
       }
       case "end": {
-        const link = kept.get<Link>(`link:${String(frame.linkId)}`);
-        if (!link) return null;
-        // Nothing is delivered from now on, also when the installation can't be told yet.
-        kept.delete(`link:${String(frame.linkId)}`);
-        await this.#parts.installation(link.installationId).end(this.#id, frame.linkId as string);
+        const linkId = String(frame.linkId);
+        const link = kept.get<Link>(`link:${linkId}`);
+        if (link) {
+          // Nothing is delivered from now on, also when the installation can't be told yet.
+          kept.put(`ending:${linkId}`, link);
+          kept.delete(`link:${linkId}`);
+          this.#wake(this.#parts.now() + MINUTE);
+        }
+        await this.#end(linkId);
         return null;
       }
       case "cancel": {
@@ -336,6 +340,15 @@ export class EngineRoom implements EnginePort {
       default:
         throw new Refused("refused");
     }
+  }
+
+  /** Tells the installation that a link is over, and keeps that in mind until it has it. */
+  async #end(linkId: string): Promise<void> {
+    const { kept } = this.#host;
+    const ending = kept.get<Link>(`ending:${linkId}`);
+    if (!ending) return;
+    await this.#parts.installation(ending.installationId).end(this.#id, linkId);
+    kept.delete(`ending:${linkId}`);
   }
 
   #start(service: unknown): ChatStarted {
@@ -692,6 +705,10 @@ export class EngineRoom implements EnginePort {
       if (until <= now) kept.delete(name);
       else next = Math.min(next, until);
     for (const [, { until }] of kept.list<Request>("request:")) next = Math.min(next, until);
+    for (const [name] of kept.list("ending:")) {
+      next = Math.min(next, now + 5 * MINUTE);
+      this.#host.background(this.#end(name.slice("ending:".length)).catch(() => {}));
+    }
     if (next < Infinity) this.#wake(Math.max(next, now + 1_000));
   }
 }
