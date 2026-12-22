@@ -457,17 +457,18 @@ export function turnView(db: DatabaseSync): TurnView {
       const row = db.prepare("SELECT * FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id);
       return row === undefined ? undefined : toRequest(row);
     },
-    personSpokeIn: (turnId) =>
+    personSpokeIn: (turnId, after = -1) =>
       db
         .prepare(
           `SELECT 1 FROM turns WHERE id = ? AND (
              EXISTS (SELECT 1 FROM messages WHERE messages.task_id = turns.task_id
                AND messages.turn_id = turns.id AND messages.status = 'steered'
-               AND messages.by_client = 1 AND messages.handed_at IS NOT NULL)
+               AND messages.by_client = 1 AND messages.handed_at > ?)
              OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id
-               AND requests.kind = 'question' AND requests.status = 'answered'))`,
+               AND requests.kind = 'question' AND requests.status = 'answered'
+               AND COALESCE(requests.answered_at, 0) > ?))`,
         )
-        .get(turnId) !== undefined,
+        .get(turnId, after, after) !== undefined,
     stopAskingCard(botId) {
       const row = db
         .prepare(

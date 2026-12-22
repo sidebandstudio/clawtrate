@@ -1,7 +1,9 @@
 // A bot's use of a connected Google account. Each call names the account, and the engine checks
 // this bot's grant for that capability on it at the moment of use, before each request to Google.
 // Every attempt on a known account, allowed or refused, goes in its access history, which keeps
-// no content. Nothing here sends mail: `send_gmail` (google-send.ts) asks the person first.
+// no content. Nothing here sends mail: `send_gmail` (google-send.ts) asks the person first. A run
+// tried again after a usage limit saves no draft the runs before it saved already, and no run saves
+// again one Gmail never confirmed in it or in those, until the person has spoken since.
 import { z } from "zod";
 import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
 import type { GrantUse } from "../connections/record.ts";
@@ -12,10 +14,24 @@ import {
   MAX_EVENTS,
   MAX_MESSAGES,
 } from "../connections/google-api.ts";
+import type { StateView } from "../types.ts";
 import type { ConnectionCapability } from "../wire/frames.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { sendGmail, wordsMay } from "./google-send.ts";
-import { defineTool, refuse, ToolRefusal, type Tool, type ToolContext } from "./tool.ts";
+import {
+  askedIn,
+  askId,
+  attempts,
+  defineTool,
+  madeAlready,
+  madeBefore,
+  nextAskId,
+  refuse,
+  ToolRefusal,
+  unlessSpoken,
+  type Tool,
+  type ToolContext,
+} from "./tool.ts";
 
 type Ability = Extract<ConnectionCapability, "calendar-read" | "read" | "draft">;
 
@@ -353,9 +369,72 @@ function draftedTo(people: readonly string[]): string {
   return `${first.length > room ? `${first.slice(0, room - 1)}…` : first}${rest}`;
 }
 
-const saveDraft = (use: GoogleUse) =>
-  defineTool({
-    name: "save_gmail_draft",
+const DRAFT_TOOL = "save_gmail_draft";
+
+interface DraftWords {
+  account: string;
+  to: string[];
+  cc?: string[] | undefined;
+  subject: string;
+  body: string;
+}
+
+/** The id Gmail's answer to the draft that went under `id` is kept by: a yes or a no. */
+const answerId = (id: string) => `${id}:answer`;
+
+/**
+ * Each time the turn's request for the draft `same` went to Gmail, by the id it went under, and
+ * what Gmail said. With no answer kept, as when its call was cut off or its engine stopped, the
+ * draft may be there.
+ */
+const draftsIn = (state: StateView, turnId: string, same: unknown) =>
+  askedIn(state, DRAFT_TOOL, turnId, same).made.map((_, n) => {
+    const id = askId(DRAFT_TOOL, turnId, same, n + 1);
+    const said = state.receipt(answerId(id))?.made[0];
+    return { id, said, at: state.receipt(id)!.acceptedAt };
+  });
+
+function saveDraft(use: GoogleUse) {
+  // Each draft a call is at work on, by its task and words. The same one waits for it, so a call
+  // of a retry knows what became of a draft its earlier run left with Gmail.
+  const going = new Map<string, Promise<void>>();
+
+  /**
+   * The account the call names, and what makes two drafts of the task the same one: the account,
+   * To, Cc, the subject and the text, to the character and in order.
+   */
+  const wordsOf = (context: ToolContext, { account, to, cc = [], subject, body }: DraftWords) => {
+    const connection = context.record.view((state) => {
+      const found = state.connectionFor(account.trim());
+      return found && state.connection(found.id);
+    });
+    const same = [connection?.id, to, cc, subject, body];
+    return { connection, same, key: JSON.stringify([context.taskId, same]) };
+  };
+
+  /** The drafts an attempt saved, none once the person has spoken in a later one. */
+  const saved = ({ taskId }: ToolContext, same: unknown) =>
+    unlessSpoken(taskId, (state, turnId) =>
+      draftsIn(state, turnId, same).filter(({ said }) => said === "saved"),
+    );
+
+  /**
+   * Whether Gmail never said what became of the draft in this run or one it retries. What the
+   * person says after it lifts this, in the same run too: they may ask to save it again.
+   */
+  const mayBeThere = ({ record, taskId }: ToolContext, same: unknown): boolean => {
+    const unknown = unlessSpoken(taskId, (state, turnId) =>
+      draftsIn(state, turnId, same).filter(
+        ({ said, at }) => said === undefined && !state.personSpokeIn(turnId, at),
+      ),
+    );
+    return record.view((state) =>
+      attempts(state, taskId).some((turnId) => unknown(state, turnId).length > 0),
+    );
+  };
+
+  return defineTool({
+    name: DRAFT_TOOL,
     description:
       "Saves a plain-text draft in a connected Google account's Gmail, if the owner allowed you " +
       "to save Gmail drafts on it. It never sends: the owner reviews the draft in Gmail and " +
@@ -368,31 +447,74 @@ const saveDraft = (use: GoogleUse) =>
       subject: z.string().max(300).describe("The subject."),
       body: z.string().max(20_000).describe("The text of the message."),
     },
-    async run({ account: address, to, cc, subject, body }, context) {
+    // While the same draft is still with Gmail nothing is known yet, so the call is asked about.
+    doneBefore(input, context) {
+      const { connection, same, key } = wordsOf(context, input);
+      return (
+        connection !== undefined &&
+        !going.has(key) &&
+        wordsMay(context, connection.id) &&
+        (mayBeThere(context, same) || madeAlready(context, saved(context, same)) !== undefined)
+      );
+    },
+    async run(input, context) {
+      const { account: address, to, cc, subject, body } = input;
       const raw = draftMessage({ to, cc, subject, body });
       const invalid =
         raw === undefined
           ? "Each address must be a plain address, such as name@example.com."
           : undefined;
       const title = draftedTo([...to, ...(cc ?? [])]);
-      const text = await using(
-        context,
-        use,
-        "draft",
-        address,
-        async (access, named) => {
-          await use.api.draft(await access(), raw!, context.signal);
-          return {
-            text: `Saved a draft on ${named}. It is not sent. The owner can review and send it in Gmail.`,
-            count: 1,
-          };
-        },
-        invalid,
-        title,
-      );
-      return { text, title };
+      const done = (named: string) =>
+        `Saved a draft on ${named}. It is not sent. The owner can review and send it in Gmail.`;
+      const { connection, same, key } = wordsOf(context, input);
+      const running = () => context.record.view((state) => state.runningTurn(context.taskId))?.id;
+      const during = running();
+      while (going.has(key)) await going.get(key);
+      // The run ended while its call waited: it saves nothing in whatever runs there now.
+      const over = running() !== during;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      going.set(key, promise);
+      // The id this draft's request went to Gmail under, in a turn.
+      let id: string | undefined;
+      const mark = (state: "saving" | "saved" | "refused", as: string) =>
+        context.commit("draft.state", { state }, as);
+      try {
+        const known = connection !== undefined && wordsMay(context, connection.id);
+        const maybe = known && (over || mayBeThere(context, same));
+        if (known && !maybe && madeBefore(context, saved(context, same)))
+          return { text: done(connection.address), existed: true };
+        const text = await using(
+          context,
+          use,
+          "draft",
+          address,
+          async (access, named) => {
+            const token = await access();
+            // Before the request, so one nothing more is heard of is known to have gone. A call
+            // that ended by now sends none.
+            if (!context.signal.aborted) id = nextAskId(context, DRAFT_TOOL, same);
+            if (id !== undefined) mark("saving", id);
+            await use.api.draft(token, raw!, context.signal);
+            if (id !== undefined) mark("saved", answerId(id));
+            return { text: done(named), count: 1 };
+          },
+          invalid ?? (maybe ? DRAFT_UNCONFIRMED : undefined),
+          title,
+        );
+        return { text, title };
+      } catch (error) {
+        // A refusal with no title: Gmail said no (`using`).
+        if (id !== undefined && error instanceof ToolRefusal && error.title === undefined)
+          mark("refused", answerId(id));
+        throw error;
+      } finally {
+        going.delete(key);
+        resolve();
+      }
     },
   });
+}
 
 /** The tools for the groups sign-in is configured for; none without configuration. */
 export function googleTools(use: GoogleUse | undefined): Tool[] {

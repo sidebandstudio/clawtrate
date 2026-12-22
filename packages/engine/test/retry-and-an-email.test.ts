@@ -1,7 +1,8 @@
 // An email a run asked to send, and that run tried again after a usage limit (#4233): one email,
 // one card that can be answered, and never sent twice. Nor is one Gmail never confirmed asked about
-// again in its run. Against a whole engine on a manual clock and
-// a stand-in for Google: the test calls `send_gmail` as the agent's program would, the run stops on
+// again in its run. And a draft a run saved in Gmail (#4504): the retry saves no second one. Against
+// a whole engine on a manual clock and a stand-in for Google: the test calls the tools as the
+// agent's program would, the run stops on
 // a usage limit when the test says, and the person has it tried again.
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -66,8 +67,11 @@ function gate() {
   return { wait, reached: reached.promise, open: () => open.resolve() };
 }
 
-/** An engine with a ready bot, Ada, that may ask to send from the owner's account. */
-async function engine() {
+/**
+ * An engine with a ready bot, Ada, that may ask to send from the owner's account. `steps`, what
+ * each of its runs does before it waits.
+ */
+async function engine({ permissions = "full", steps = [] as ScriptStep[] } = {}) {
   const remote = await googleServer();
   onTestFinished(remote.close);
   remote.fake.address = DESK;
@@ -80,7 +84,7 @@ async function engine() {
   let session: { url: string; bearerToken: string } | undefined;
   let limit: string | undefined;
   let interrupt = async (): Promise<void> => {};
-  const script: ScriptStep[] = [{ type: "pause", ms: 1 }];
+  const script: ScriptStep[] = [...steps, { type: "pause", ms: 1 }];
   // It takes a message into the run at work.
   const capabilities = { canSteer: true };
   const adapter: AgentAdapter = {
@@ -170,7 +174,7 @@ async function engine() {
     name: "Ada",
     job: "",
     agent: "codex",
-    permissions: "full",
+    permissions,
   })) as [string];
   await soon(async () =>
     expect((await shown("shell")).bots).toContainEqual(
@@ -186,11 +190,15 @@ async function engine() {
       remote.browser,
     );
   await signIn({ kind: "connection.connect", groups: ["mail"] });
-  const account = async () => ((await shown("shell")).connections as Frame[])[0]!;
-  const connectionId = String((await account()).id);
-  const grant = async (mode: "ask" | "off") => {
+  /** The id of the account now at `address`. */
+  const accountAt = async (address: string) =>
+    String(
+      ((await shown("shell")).connections as Frame[]).find((each) => each.address === address)!.id,
+    );
+  const connectionId = await accountAt(DESK);
+  const grant = async (mode: "ask" | "allow" | "off", capability = "send", of = connectionId) => {
     const reviewed = (await shown("shell")).sequence;
-    await command("grant.set", { connectionId, botId, capability: "send", mode, reviewed });
+    await command("grant.set", { connectionId: of, botId, capability, mode, reviewed });
   };
   await grant("ask");
   const [taskId] = (await command("task.create", { botId })) as [string];
@@ -256,8 +264,8 @@ async function engine() {
     );
     expect(await turns()).toHaveLength(length);
   };
-  /** One call of `send_gmail` in the run that works now, left open until it is answered. */
-  const call = async (email: Frame = EMAIL): Promise<Told> => {
+  /** One call of a tool in the run that works now, left open until it is answered. */
+  const call = async (email: Frame = EMAIL, name = "send_gmail"): Promise<Told> => {
     const { url, bearerToken } = session!;
     const mcp = new Client({ name: "test", version: "1" });
     await mcp.connect(
@@ -267,7 +275,7 @@ async function engine() {
     );
     onTestFinished(() => mcp.close());
     const result = await mcp.callTool({
-      name: "send_gmail",
+      name,
       arguments: { account: DESK, ...email },
     });
     const text = (result.content as { text: string }[])[0]?.text ?? "";
@@ -313,9 +321,12 @@ async function engine() {
     grant,
     command,
     signIn,
+    accountAt,
     connectionId,
     taskId,
     turns,
+    items: async () => (await shown("task", taskId)).items as Frame[],
+    requests: async () => (await shown("task", taskId)).requests as Frame[],
     states: async () => (await cards()).map((each) => each.mail.state),
     /** A call that asks, and the email it asked for sent. */
     async sends(email: Frame = EMAIL) {
@@ -1074,6 +1085,463 @@ describe("an email, a retry and a restart (#4233)", () => {
   });
 });
 
+const DRAFT = {
+  to: ["ferry@example.com", "pier@example.com"],
+  cc: ["crew@example.com"],
+  subject: "Hours",
+  body: "Open at noon.",
+};
+const SAVED = {
+  text: `Saved a draft on ${DESK}. It is not sent. The owner can review and send it in Gmail.`,
+  error: false,
+};
+const MAYBE = {
+  text: "Gmail didn't say whether it saved the draft, so check Drafts in Gmail.\nDon't save it again unless the person asks.",
+  error: true,
+};
+const REFUSED = { text: `Google refused the request on ${DESK}.`, error: true };
+
+/** An engine whose bot may save drafts in the owner's account. */
+async function drafter(options?: Parameters<typeof engine>[0]) {
+  const e = await engine(options);
+  await e.grant("allow", "draft");
+  const draft = (words: Frame = DRAFT) => e.call(words, "save_gmail_draft");
+  return {
+    ...e,
+    draft,
+    /** The call saves one draft in Gmail. */
+    async saves(words: Frame = DRAFT) {
+      const { length } = e.fake.drafts;
+      expect(await draft(words)).toEqual({ ...SAVED, text: expect.any(String) });
+      expect(e.fake.drafts).toHaveLength(length + 1);
+    },
+    /**
+     * The call is told `told` and nothing reaches Gmail. The account's history gets a row only for
+     * a refusal.
+     */
+    async told(told: Told, words: Frame = DRAFT) {
+      const [api, history] = [e.fake.api.length, await e.history()];
+      expect(await draft(words)).toEqual(told);
+      expect(e.fake.api).toHaveLength(api);
+      expect(await e.history()).toEqual(told.error ? ["blocked", ...history] : history);
+    },
+    /** The call's draft is saved in Gmail, and its answer is lost. */
+    async loses(words: Frame = DRAFT) {
+      e.fake.dropDraft = true;
+      expect(await draft(words)).toEqual(MAYBE);
+      e.fake.dropDraft = false;
+    },
+    /** The limit, and the run tried again. */
+    async again() {
+      await e.limit();
+      await e.retry();
+    },
+  };
+}
+
+describe("a draft the run before a retry saved in Gmail (#4504)", () => {
+  it("#4504: the retry saves no second draft, and the bot gets the answer it had", async () => {
+    const e = await drafter();
+    await e.run();
+    await e.saves();
+    await e.again();
+    await e.told(SAVED);
+    expect(e.fake.drafts).toHaveLength(1);
+    // Nor does the retry after it, by the account's address in another case.
+    await e.again();
+    await e.told(SAVED, { ...DRAFT, account: DESK.toUpperCase() });
+    expect(e.fake.drafts).toHaveLength(1);
+  });
+
+  it("#4504: a draft with any one difference is another draft, and is saved", async () => {
+    const e = await drafter();
+    await e.run();
+    await e.saves();
+    await e.again();
+    for (const change of [
+      { to: ["ferry@example.com", "dock@example.com"] },
+      { to: ["pier@example.com", "ferry@example.com"] },
+      { cc: ["mate@example.com"] },
+      { to: [...DRAFT.to, ...DRAFT.cc], cc: [] },
+      { subject: "Hours." },
+      { body: "open at noon." },
+    ])
+      await e.saves({ ...DRAFT, ...change });
+    // None of them stands for the first one, which is still found.
+    await e.told(SAVED);
+  });
+
+  it("#4504: the same draft on another account is saved, and one on an account renamed since is found", async () => {
+    const e = await drafter();
+    await e.run();
+    await e.saves();
+    await e.limit();
+    const harbour = "harbour@example.com";
+    Object.assign(e.fake, { address: harbour, subject: "another-account" });
+    await e.signIn({ kind: "connection.connect", groups: ["mail"] });
+    await e.grant("allow", "draft", await e.accountAt(harbour));
+    await e.retry();
+    await e.saves({ ...DRAFT, account: harbour });
+    await e.limit();
+    const pier = "pier@example.com";
+    e.fake.address = pier;
+    await e.signIn({
+      kind: "connection.reconnect",
+      connectionId: await e.accountAt(harbour),
+      groups: ["mail"],
+    });
+    await e.retry();
+    // The same mailbox, so the draft is there.
+    await e.told({ ...SAVED, text: SAVED.text.replace(DESK, pier) }, { ...DRAFT, account: pier });
+    expect(e.fake.drafts).toHaveLength(2);
+  });
+
+  it("#4504: a draft saved twice on purpose is found once for each, and a third is saved", async () => {
+    const e = await drafter();
+    await e.run();
+    await e.saves();
+    await e.saves();
+    await e.again();
+    await e.told(SAVED);
+    await e.told(SAVED);
+    await e.saves();
+    expect(e.fake.drafts).toHaveLength(3);
+  });
+
+  it("#4504: a saved draft is found with the permission off, the account gone or the engine restarted since", async () => {
+    const e = await drafter();
+    await e.run();
+    await e.saves();
+    await e.saves();
+    await e.limit();
+    await e.grant("off", "draft");
+    await e.restart();
+    await e.retry();
+    await e.told(SAVED);
+    await e.disconnect();
+    await e.told(SAVED);
+  });
+
+  it("#4504: a run moved to another subscription finds the draft too", async () => {
+    const e = await drafter();
+    const [work] = await e.command("subscription.add", {
+      agent: "codex",
+      name: "Work",
+      home: tempDir("engine-retry-draft-work-"),
+    });
+    await e.run();
+    await e.saves();
+    await e.limit();
+    await e.move(work!);
+    await e.told(SAVED);
+    expect(e.fake.drafts).toHaveLength(1);
+  });
+
+  it("#4504: the retry's row is kept as one that found its draft already there", async () => {
+    const input = { account: DESK, ...DRAFT };
+    const step: ScriptStep = { type: "tool", id: "draft", tool: "save_gmail_draft", input };
+    const e = await drafter({ steps: [step] });
+    const row = (turnId: string) =>
+      soon(async () => {
+        const item = (await e.items()).find((each) => each.turnId === turnId)!;
+        expect(item).toMatchObject({ status: "completed", engineTool: "save_gmail_draft" });
+        return item;
+      });
+    const first = await row(await e.run());
+    expect(first).toMatchObject({ engineTitle: "ferry@example.com and 2 others" });
+    expect(first).not.toHaveProperty("existed");
+    await e.limit();
+    const second = await row(await e.retry());
+    expect(second).toMatchObject({ existed: true });
+    expect(second).not.toHaveProperty("engineTitle");
+    expect(e.fake.drafts).toHaveLength(1);
+  });
+
+  it("#4504: a draft Gmail refused is asked anew", async () => {
+    const e = await drafter();
+    await e.run();
+    e.fake.apiStatus = 403;
+    expect(await e.draft()).toEqual(REFUSED);
+    e.fake.apiStatus = 200;
+    await e.again();
+    await e.saves();
+    // And that one is found by the next retry.
+    await e.again();
+    await e.told(SAVED);
+    expect(e.fake.drafts).toHaveLength(1);
+  });
+
+  it("#4504: a draft refused before it reached Gmail is asked anew", async () => {
+    const e = await drafter();
+    await e.grant("off", "draft");
+    await e.run();
+    expect((await e.draft()).error).toBe(true);
+    await e.grant("allow", "draft");
+    await e.again();
+    await e.saves();
+    await e.again();
+    await e.told(SAVED);
+  });
+
+  it("#4504: with someone else's words in the run, the retry is refused as ever and told nothing of the draft", async () => {
+    const e = await drafter();
+    await e.run();
+    await e.saves();
+    await e.again();
+    await e.told(SAVED);
+    await e.limit();
+    // A stand-in for someone else's words, written into the run's message, as no team exists yet.
+    await e.restart(() => {
+      const db = new DatabaseSync(join(e.home, "record.sqlite"));
+      db.prepare("UPDATE messages SET person_id = 'someone-else' WHERE role = 'person'").run();
+      db.close();
+    });
+    await e.retry();
+    await e.told({
+      text: "Someone other than the person who connected this account spoke in this task, so you may not save Gmail drafts on it here.",
+      error: true,
+    });
+  });
+
+  it("#4504: neither the account's history nor what ties a draft to its run holds a word of it", async () => {
+    const e = await drafter();
+    await e.run();
+    await e.saves();
+    await e.again();
+    await e.told(SAVED);
+    const log = JSON.stringify(await e.log());
+    await e.restart(() => {
+      const db = new DatabaseSync(join(e.home, "record.sqlite"));
+      const kept = db.prepare("SELECT * FROM receipts WHERE kind = 'draft.state'").all();
+      db.close();
+      expect(kept).toHaveLength(2);
+      for (const words of [...DRAFT.to, ...DRAFT.cc, DRAFT.subject, DRAFT.body])
+        expect(log + JSON.stringify(kept)).not.toContain(words);
+    });
+  });
+});
+
+describe("a draft Gmail never confirmed (#4504)", () => {
+  it("#4504: it is not saved again in that run or its retries, however often the bot asks", async () => {
+    const e = await drafter();
+    await e.run();
+    await e.loses();
+    await e.told(MAYBE);
+    await e.again();
+    await e.told(MAYBE);
+    await e.told(MAYBE);
+    // Another draft is not held by it.
+    await e.saves({ ...DRAFT, subject: "Tides" });
+    await e.again();
+    await e.told(MAYBE);
+    expect(e.fake.drafts).toHaveLength(2);
+  });
+
+  it("#4504: a fault at Gmail leaves it unknown too, also when the same draft was saved once before", async () => {
+    const e = await drafter();
+    await e.run();
+    await e.saves();
+    e.fake.apiStatus = 503;
+    expect(await e.draft()).toEqual(MAYBE);
+    e.fake.apiStatus = 200;
+    await e.again();
+    await e.told(MAYBE);
+    expect(e.fake.drafts).toHaveLength(1);
+  });
+
+  it("#4504: one with Gmail when the engine restarts is unknown to the retry", async () => {
+    const e = await drafter();
+    const answering = gate();
+    e.fake.beforeApi = answering.wait;
+    await e.run();
+    e.draft().catch(() => {});
+    await answering.reached;
+    await e.limit();
+    await e.restart();
+    await e.retry();
+    await e.told(MAYBE);
+  });
+
+  it("#4504: one the engine could not record as saved is unknown to the retry", async () => {
+    const e = await drafter();
+    await e.run();
+    const spy = failing(({ payload }) => payload.state === "saved", "draft.state");
+    expect(await e.draft()).toEqual(MAYBE);
+    spy.mockRestore();
+    await e.again();
+    await e.told(MAYBE);
+    expect(e.fake.drafts).toHaveLength(1);
+  });
+
+  for (const [what, status, told] of [
+    ["saved it", 200, SAVED],
+    ["did not say", 503, MAYBE],
+    ["refused it", 403, undefined],
+  ] as const)
+    it(`#4504: one still with Gmail at the limit is waited for, and once Gmail ${what} the retry ${told ? "is told so" : "saves it"}`, async () => {
+      const e = await drafter();
+      const answering = gate();
+      e.fake.beforeApi = answering.wait;
+      await e.run();
+      const first = e.draft();
+      await answering.reached;
+      await e.again();
+      const second = e.draft();
+      // A later call is answered, so the second one has come by now.
+      expect((await e.draft({ ...DRAFT, account: "nobody@example.com" })).error).toBe(true);
+      expect(e.fake.api).toHaveLength(1);
+      e.fake.beforeApi = async () => {
+        e.fake.apiStatus = 200;
+      };
+      e.fake.apiStatus = status;
+      answering.open();
+      expect(await first).toEqual(told ?? REFUSED);
+      expect(await second).toEqual(told ?? SAVED);
+      expect(e.fake.drafts).toHaveLength(told === MAYBE ? 0 : 1);
+    });
+
+  it("#4504: a retry that ended while its call waited saves nothing in the run after it", async () => {
+    const e = await drafter();
+    const answering = gate();
+    e.fake.beforeApi = answering.wait;
+    await e.run();
+    const first = e.draft();
+    await answering.reached;
+    await e.again();
+    const second = e.draft();
+    expect((await e.draft({ ...DRAFT, account: "nobody@example.com" })).error).toBe(true);
+    await e.limit();
+    await e.run();
+    answering.open();
+    expect(await first).toEqual(SAVED);
+    expect(await second).toEqual(MAYBE);
+    expect(e.fake.drafts).toHaveLength(1);
+  });
+});
+
+describe("the person writes after a draft (#4504)", () => {
+  it("#4504: once the person writes in the retry, the draft is saved again, whether Gmail saved the first or never said", async () => {
+    const e = await drafter();
+    const tides = { ...DRAFT, subject: "Tides" };
+    await e.run();
+    await e.saves();
+    await e.loses(tides);
+    await e.again();
+    await e.says("I deleted them. Save both again.");
+    await e.saves();
+    await e.saves(tides);
+    // What was saved since is found by the next retry.
+    await e.again();
+    await e.told(SAVED);
+    await e.told(SAVED, tides);
+  });
+
+  it("#4504: what the person wrote in a retry still counts in the next one", async () => {
+    const e = await drafter();
+    const tides = { ...DRAFT, subject: "Tides" };
+    await e.run();
+    await e.saves();
+    await e.loses(tides);
+    await e.again();
+    await e.says("I deleted them. Save both again.");
+    await e.again();
+    await e.saves();
+    await e.saves(tides);
+    // And what was saved since stands in the one after.
+    await e.again();
+    await e.told(SAVED);
+    await e.told(SAVED, tides);
+  });
+
+  it("#4504: the person's own message after the run starts afresh", async () => {
+    const e = await drafter();
+    const tides = { ...DRAFT, subject: "Tides" };
+    await e.run();
+    await e.saves();
+    await e.loses(tides);
+    await e.again();
+    await e.told(SAVED);
+    await e.told(MAYBE, tides);
+    await e.limit();
+    await e.run();
+    await e.saves();
+    await e.saves(tides);
+  });
+
+  it("#4504: a draft Gmail never confirmed is saved again in its own run only for what the person writes after it", async () => {
+    const e = await drafter();
+    await e.run();
+    await e.says("And be quick.");
+    e.clock.advance(1);
+    await e.loses();
+    await e.told(MAYBE);
+    e.clock.advance(1);
+    await e.says("It is not in Drafts. Save it again.");
+    await e.saves();
+  });
+});
+
+describe("a bot that asks before changes, and a draft (#4504)", () => {
+  /** The person's yes to the newest card, once there are `count`. */
+  const allows = async (e: Engine, count: number) => {
+    const { turnId, id } = await soon(async () => {
+      const held = await e.requests();
+      expect(held).toHaveLength(count);
+      expect(held.at(-1)).toMatchObject({ status: "open" });
+      return held.at(-1)!;
+    });
+    await e.command("request.answer", {
+      turnId,
+      requestId: id,
+      answer: { optionId: "allow_once" },
+    });
+  };
+
+  it("#4504: nobody is asked about a draft that is there or may be, and any other is asked about", async () => {
+    const e = await drafter({ permissions: "ask" });
+    const tides = { ...DRAFT, subject: "Tides" };
+    await e.run();
+    const first = e.draft();
+    await allows(e, 1);
+    expect(await first).toEqual(SAVED);
+    const lost = e.loses(tides);
+    await allows(e, 2);
+    await lost;
+    await e.again();
+    await e.told(SAVED);
+    await e.told(MAYBE, tides);
+    expect(await e.requests()).toHaveLength(2);
+    const another = e.draft();
+    await allows(e, 3);
+    expect(await another).toEqual(SAVED);
+  });
+
+  it("#4504: a draft still with Gmail at the limit is asked about, so none is saved without a yes", async () => {
+    const e = await drafter({ permissions: "ask" });
+    const answering = gate();
+    e.fake.beforeApi = answering.wait;
+    await e.run();
+    const first = e.draft();
+    await allows(e, 1);
+    await answering.reached;
+    await e.again();
+    const second = e.draft();
+    await allows(e, 2);
+    e.fake.beforeApi = async () => {
+      e.fake.apiStatus = 200;
+    };
+    e.fake.apiStatus = 403;
+    answering.open();
+    expect(await first).toEqual(REFUSED);
+    expect(await second).toEqual(SAVED);
+    expect(e.fake.drafts).toHaveLength(1);
+    // The one with a yes is there now: the next retry asks nobody.
+    await e.again();
+    await e.told(SAVED);
+    expect(await e.requests()).toHaveLength(2);
+  });
+});
+
 /** The waits for what became of an email, each held until the test ends it. */
 function heldWaits() {
   const held: (() => void)[] = [];
@@ -1089,14 +1557,17 @@ function heldWaits() {
   return { held, restore: () => spy.mockRestore() };
 }
 
-/** The record can't write what became of an email where `match` says so. */
-function failing(match: (command: { payload: Record<string, unknown> }) => boolean) {
+/** The record can't write what became of an email, or of a draft, where `match` says so. */
+function failing(
+  match: (command: { payload: Record<string, unknown> }) => boolean,
+  kind = "mail.state",
+) {
   const real = EngineRecord.prototype.commit;
   const spy = vi.spyOn(EngineRecord.prototype, "commit").mockImplementation(function (
     this: EngineRecord,
     ...given: Parameters<EngineRecord["commit"]>
   ) {
-    if (given[0].kind === "mail.state" && match(given[0]))
+    if (given[0].kind === kind && match(given[0]))
       throw new Error("The record could not be written.");
     return real.apply(this, given);
   });
