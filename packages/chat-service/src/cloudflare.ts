@@ -23,6 +23,8 @@ export interface ObjectState {
   waitUntil(work: Promise<unknown>): void;
   acceptWebSocket(socket: WorkerSocket): void;
   getWebSockets(): WorkerSocket[];
+  /** A `WebSocketRequestResponsePair`: that one message is answered while the object rests. */
+  setWebSocketAutoResponse(pair: unknown): void;
 }
 export interface ObjectNamespace {
   idFromName(name: string): unknown;

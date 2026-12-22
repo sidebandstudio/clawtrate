@@ -197,8 +197,11 @@ export type ChatDelivery = ChatServicePlace & {
     /** The app was removed there, or its sign-in ended. The link is over at the service. */
     | { kind: "removed"; why: ChatEnded }
   );
-/** Post and Don't post stand on a card, "Start a new chat" on an offer. */
-export type ChatPress = "post" | "dont" | "new-chat";
+/**
+ * Post and Don't post stand on a card, "Start a new chat" on an offer. `see` stands on the line of
+ * a mention in a Discord server: the engine sends that card again, with the press's own `reply`.
+ */
+export type ChatPress = "post" | "dont" | "new-chat" | "see";
 export interface ChatGot {
   t: "got";
   linkId: string;
@@ -275,7 +278,9 @@ export interface ChatSend {
     | { as: "files"; files: string[] }
     /**
      * Shown to the linked person alone, with Post and Don't post. In the place itself when the
-     * thread has no reply yet, as nobody would find it there.
+     * thread has no reply yet, as nobody would find it there. Discord can show someone something
+     * alone only after they pressed: without a `reply` everyone there sees a fixed line with "See
+     * it", and the text goes no further.
      */
     | { as: "card"; card: string; text: string; note?: string }
     /**

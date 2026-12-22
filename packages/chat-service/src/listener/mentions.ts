@@ -1,0 +1,511 @@
+// One person's mentions in servers and their direct messages, as their Discord room answers them
+// through the listener. Discord can show a person something alone only after they pressed a button.
+// So a server sees fixed lines and nothing else until that person chose Post: that it works, that
+// an answer is ready with "See it", or that there is none. Kept are the ids of those lines and of
+// the threads the app opened, never a word or a name.
+import {
+  CHAT_PART_MAX,
+  CHAT_TEXT_MAX_BYTES,
+  utf8Length,
+  type ChatDelivery,
+  type ChatPress,
+  type ChatSend,
+  type ChatSendOutcome,
+  type ChatServiceFile,
+} from "@clawtrate/core";
+import { cardId, outcome, pressOf, wait, type Link } from "../installation-room.ts";
+import { KEEP_MS, MINUTE } from "../room.ts";
+import type { Delivered, Parts, RoomHost } from "../room.ts";
+import { record, type CallAnswer } from "../slack.ts";
+import { LINES } from "../words.ts";
+import { CONTENT_MAX, snowflake, type Button, type Heard, type ListenerCall } from "./protocol.ts";
+
+/** A quick engine's own answer comes first, so nothing shows "working" that isn't. */
+const QUICK_MS = 250;
+/** Discord takes answers to a press this long, so the copy one person sees is over by then. */
+const COPY_MS = 15 * MINUTE;
+/** "Done" may come just before the card, and a card may go just before its posts. */
+export const REST_MS = 2_000;
+const TOLD_MS = 60 * MINUTE;
+const MAX_THREADS = 500;
+
+/** The app's line in a thread that says something runs. One that says why nothing does stays. */
+interface Line {
+  linkId: string;
+  thread: string;
+  at: number;
+  message: string | null;
+  shows: "working" | "waiting" | "done";
+  /** In the person's direct conversation, where a line that is over just goes. */
+  direct: boolean;
+}
+/** The line of an answer that waits for its person. */
+interface Card {
+  linkId: string;
+  thread: string;
+  at: number;
+  message: string | null;
+  /** Its button is gone: nobody answered in time. */
+  over?: boolean;
+  seen?: number;
+  dont?: boolean;
+  settled?: number;
+  posted?: boolean;
+}
+interface Offer {
+  linkId: string;
+  thread: string;
+  at: number;
+  message: string;
+}
+
+/** What `DiscordRoom` lends of itself. */
+export interface Room {
+  parts: Parts;
+  host: RoomHost;
+  link(placeId: string, senderId: string): Link | undefined;
+  links(): Link[];
+  first(id: string): boolean;
+  events(linkId: string): boolean;
+  named(files: unknown[]): ChatServiceFile[];
+  hand(link: Link, delivery: Omit<ChatDelivery, "service">): Promise<Delivered>;
+  drop(link: Link): void;
+  turn<T>(lane: string, work: () => Promise<T>): Promise<T>;
+  once(call: () => Promise<CallAnswer>): Promise<CallAnswer>;
+  plan(time: number): void;
+  /** Takes away the copy that a press's token showed. */
+  takeBack(token: string): Promise<unknown>;
+}
+export interface Pressed {
+  link: Link;
+  threadId: string;
+  what: { kind: "press"; card: string; press: ChatPress } | { kind: "stop" };
+}
+
+const lineKey = (linkId: string, thread: string) => `line:${linkId}:${thread}`;
+const cardKey = (card: string) => `card:${card}`;
+const threadKey = (thread: string) => `thread:${thread}`;
+const lane = (linkId: string, thread: string) => `${linkId} ${thread}`;
+/** Discord writes the person's name there. No post of the app's notifies anyone. */
+const named = (user: string) => `<@${user}>`;
+const failed = (why: Extract<ChatSendOutcome, { outcome: "failed" }>["why"]): ChatSendOutcome => ({
+  outcome: "failed",
+  why,
+});
+
+export class Mentions {
+  readonly #room: Room;
+  /** The token of the press that showed a card's copy last. In memory alone. */
+  readonly #copies = new Map<string, { token: string; until: number }>();
+
+  constructor(room: Room) {
+    this.#room = room;
+  }
+  get #kept() {
+    return this.#room.host.kept;
+  }
+  #now(): number {
+    return this.#room.parts.now();
+  }
+  #call(call: ListenerCall): Promise<CallAnswer> {
+    return this.#room.once(() =>
+      this.#room.parts.listener.call(call).catch(() => ({ ok: null }) as const),
+    );
+  }
+
+  // --- In --------------------------------------------------------------------------------------
+
+  /** Taken once this returns; the work goes on after. */
+  heard(message: Heard): void {
+    const { id, user, channel, server } = message;
+    const room = this.#room;
+    if (!room.first(id)) return;
+    const known = server !== null && this.#kept.get<{ placeId: string }>(threadKey(channel));
+    const link = room.link(server === null ? user : known ? known.placeId : channel, user);
+    const theirs = link && (server === null || link.workspaceId === server);
+    room.host.background(
+      theirs ? this.#take(link, message, Boolean(known)) : this.#stranger(message),
+    );
+  }
+
+  /** One line an hour for someone with no link here. In a server everyone can read it. */
+  async #stranger({ user, channel, server }: Heard): Promise<void> {
+    const now = this.#now();
+    const before = this.#kept.get<{ at: number }>("told:");
+    if (before && before.at + TOLD_MS > now) return;
+    this.#kept.put("told:", { at: now });
+    this.#room.plan(now + TOLD_MS);
+    const content = server === null ? LINES.notLinked() : LINES.serverNotLinked(named(user));
+    await this.#call({ call: "post", channel, content });
+  }
+
+  async #take(link: Link, message: Heard, inThread: boolean): Promise<void> {
+    const { id, user, channel, server } = message;
+    const { linkId } = link;
+    // A thread Discord opens under a message has that message's id.
+    const thread = server === null || inThread ? channel : id;
+    if (server !== null && !inThread) {
+      const name = link.face.name;
+      const made = await this.#call({ call: "thread", channel, message: id, name });
+      // Without a thread there is nowhere to answer, so nothing runs.
+      if (made.ok === false)
+        return void (await this.#call({ call: "post", channel, content: LINES.noThread() }));
+    }
+    this.#keepThread(thread, link.placeId);
+    const says = (content: string) =>
+      this.#room.turn(lane(linkId, thread), () => this.#say(linkId, thread, content));
+    const bot = link.face.name;
+    const no = (line: (bot: string) => string) =>
+      says(server === null ? line(bot) : LINES.serverNot(named(user)));
+    if (!this.#room.events(linkId)) return no(LINES.busy);
+    if (utf8Length(message.text) > CHAT_TEXT_MAX_BYTES) return no(LINES.refused);
+
+    const files = this.#room.named(message.files);
+    const words = { text: message.text, files };
+    const answer = this.#room.hand(link, {
+      t: "event",
+      installationId: `discord:${user}`,
+      workspaceId: link.workspaceId,
+      placeId: link.placeId,
+      senderId: user,
+      audience: server === null ? "private" : "shared",
+      linkId,
+      eventId: id,
+      sentAt: Number(BigInt(id) >> 22n) + 1_420_070_400_000,
+      threadId: thread,
+      ...(message.forwarded
+        ? { kind: "ask", ...words, own: false, question: "" }
+        : { kind: "message", ...words }),
+    });
+    const quick = await Promise.race([answer, wait(QUICK_MS).then(() => null)]);
+    if (quick === null || quick === "running")
+      await this.#room.turn(lane(linkId, thread), () => this.#newLine(link, thread, "working"));
+    const result = quick ?? (await answer);
+    if (result === "running") return;
+    if (result === "not-linked") this.#room.drop(link);
+    // The engine had it before, or answered it by itself.
+    if (result === "duplicate")
+      return void (
+        quick === null &&
+        (await this.#room.turn(lane(linkId, thread), () => this.#clear(linkId, thread)))
+      );
+    if (result === "waiting")
+      return this.#room.turn(lane(linkId, thread), () => this.#newLine(link, thread, "waiting"));
+    return no(
+      {
+        refused: LINES.refused,
+        full: LINES.busy,
+        gone: LINES.gone,
+        "not-linked": LINES.gone,
+        away: LINES.unreachable,
+        silent: LINES.unreachable,
+      }[result],
+    );
+  }
+
+  #keepThread(thread: string, placeId: string): void {
+    this.#kept.put(threadKey(thread), { placeId, at: this.#now() });
+    const all = this.#kept.list<{ at: number }>("thread:");
+    if (all.length <= MAX_THREADS) return;
+    const [oldest] = all.toSorted(([, a], [, b]) => a.at - b.at);
+    this.#kept.delete(oldest![0]);
+  }
+
+  /**
+   * What a press is about when it is on one of these lines or copies. `not-yours` is for everyone
+   * but the person who asked, and `over` for a card or thread whose link has ended.
+   */
+  pressed(
+    action: Record<string, unknown>,
+    token: string,
+  ): Pressed | "not-yours" | "over" | undefined {
+    const custom = record(action.data)?.custom_id;
+    if (action.type !== 3 || typeof custom !== "string") return undefined;
+    const [name, id = ""] = custom.split(" ");
+    const linkOf = (find: (link: Link) => boolean) => this.#room.links().find(find);
+    if (name === "stop") {
+      const thread = this.#kept.get<{ placeId: string }>(threadKey(id));
+      if (!thread) return "not-yours";
+      const link = linkOf((one) => one.placeId === thread.placeId);
+      return link ? { link, threadId: id, what: { kind: "stop" } } : "over";
+    }
+    const press = pressOf(name);
+    const card = this.#kept.get<Card>(cardKey(id));
+    if (!press || !card) return press === "see" ? "not-yours" : undefined;
+    const link = linkOf((one) => one.linkId === card.linkId);
+    if (!link) return "over";
+    const message = record(action.message)?.id;
+    const now = this.#now();
+    if (press === "see") {
+      // Discord may not have said which message it made of the line.
+      const line = card.message ?? (snowflake(message) ? message : null);
+      this.#kept.put(cardKey(id), { ...card, message: line, seen: now } satisfies Card);
+      const until = now + COPY_MS;
+      for (const [one, copy] of this.#copies) if (copy.until <= now) this.#copies.delete(one);
+      this.#copies.set(id, { token, until });
+      this.#room.plan(until);
+    } else if (press === "dont")
+      this.#kept.put(cardKey(id), { ...card, dont: true } satisfies Card);
+    return { link, threadId: card.thread, what: { kind: "press", card: id, press } };
+  }
+
+  // --- Lines -------------------------------------------------------------------------------------
+
+  #text(link: Link, shows: "working" | "waiting"): string {
+    if (link.audience === "private") return LINES[shows](link.face.name);
+    return shows === "working" ? LINES.serverWorking() : LINES.serverWaiting(named(link.senderId));
+  }
+
+  /** A line under what was said last. The one before it goes. */
+  async #newLine(link: Link, thread: string, shows: "working" | "waiting"): Promise<void> {
+    const { linkId } = link;
+    const key = lineKey(linkId, thread);
+    await this.#clear(linkId, thread);
+    const now = this.#now();
+    const direct = link.audience === "private";
+    const line: Line = { linkId, thread, at: now, message: null, shows, direct };
+    this.#kept.put(key, line);
+    this.#room.plan(now + KEEP_MS);
+    const answer = await this.#show(thread, null, this.#text(link, shows), stopOf(thread, shows));
+    if (answer.ok === false) this.#kept.delete(key);
+    else if (answer.ok) this.#kept.put(key, { ...line, message: idOf(answer) } satisfies Line);
+  }
+  /** Why nothing runs, or that a new chat began. It stays as it is. */
+  async #say(linkId: string, thread: string, content: string): Promise<void> {
+    await this.#clear(linkId, thread);
+    await this.#show(thread, null, content);
+  }
+  /** Changes a message in place, or posts a new one where there is none. */
+  async #show(channel: string, message: string | null, content: string, button?: Button) {
+    const what = { channel, content, ...(button && { button }) };
+    if (message !== null) {
+      const answer = await this.#call({ call: "edit", message, ...what });
+      // Someone took the message away there.
+      if (answer.ok !== false || answer.why !== "place-gone") return answer;
+    }
+    return this.#call({ call: "post", ...what });
+  }
+  async #clear(linkId: string, thread: string): Promise<void> {
+    const line = this.#kept.get<Line>(lineKey(linkId, thread));
+    this.#kept.delete(lineKey(linkId, thread));
+    await this.#remove(line);
+  }
+  async #remove(line: { thread: string; message: string | null } | undefined): Promise<void> {
+    if (line?.message)
+      await this.#call({ call: "remove", channel: line.thread, message: line.message });
+  }
+  async #noAnswer({ thread, message }: { thread: string; message: string | null }): Promise<void> {
+    if (message !== null)
+      await this.#call({ call: "edit", channel: thread, message, content: LINES.noAnswer() });
+  }
+
+  // --- Out -------------------------------------------------------------------------------------
+
+  /** A send with no address of its own: it goes to the thread or the direct conversation. */
+  async post(link: Link, { threadId: thread, what }: ChatSend): Promise<ChatSendOutcome> {
+    const known = this.#kept.get<{ placeId: string }>(threadKey(thread));
+    // An engine posts nowhere but where its person was heard.
+    if (known?.placeId !== link.placeId) return failed("refused");
+    const shared = link.audience === "shared";
+    const { linkId } = link;
+    switch (what.as) {
+      case "post": {
+        if (typeof what.text !== "string" || what.text.trim() === "") return failed("refused");
+        if (what.text.length > CHAT_PART_MAX.discord) return failed("too-long");
+        const answer = await this.#call({ call: "post", channel: thread, content: what.text });
+        if (answer.ok !== false) await this.posted(link, thread);
+        return outcome(answer);
+      }
+      case "card": {
+        if (!shared || !cardId(what.card) || typeof what.text !== "string")
+          return failed("refused");
+        const note = typeof what.note === "string" ? what.note.length + 4 : 0;
+        if (what.text.length > CHAT_PART_MAX.discord || what.text.length + note > CONTENT_MAX)
+          return failed("too-long");
+        const now = this.#now();
+        const line = this.#kept.get<Line>(lineKey(linkId, thread));
+        const again = this.#kept.get<Card>(cardKey(what.card));
+        const message = again?.message ?? line?.message ?? null;
+        const card: Card = { linkId, thread, at: now, message };
+        this.#kept.put(cardKey(what.card), card);
+        this.#room.plan(now + KEEP_MS);
+        const text = LINES.ready(named(link.senderId));
+        const answer = await this.#show(thread, message, text, { press: "see", id: what.card });
+        if (answer.ok === false) this.#kept.delete(cardKey(what.card));
+        else this.#kept.delete(lineKey(linkId, thread));
+        if (answer.ok) {
+          const newest = this.#kept.get<Card>(cardKey(what.card)) ?? card;
+          this.#kept.put(cardKey(what.card), { ...newest, message: idOf(answer) } satisfies Card);
+        }
+        return outcome(answer);
+      }
+      case "offer": {
+        if (!cardId(what.card) || typeof what.text !== "string") return failed("refused");
+        // Its line is for one person, and everyone reads this one.
+        if (shared) {
+          await this.#say(linkId, thread, LINES.serverNewChat());
+          return { outcome: "posted" };
+        }
+        if (what.text.length > CONTENT_MAX) return failed("too-long");
+        const button = { press: "new-chat", id: what.card } as const;
+        const answer = await this.#show(thread, null, what.text, button);
+        const message = answer.ok ? idOf(answer) : null;
+        if (message !== null) {
+          const offer: Offer = { linkId, thread, at: this.#now(), message };
+          this.#kept.put(`offer:${what.card}`, offer);
+          this.#room.plan(offer.at + KEEP_MS);
+        }
+        return outcome(answer);
+      }
+      case "card-gone": {
+        if (!cardId(what.card)) return failed("refused");
+        if (shared) return this.gone(what.card);
+        const offer = this.#kept.get<Offer>(`offer:${what.card}`);
+        if (!offer) return failed("too-late");
+        this.#kept.delete(`offer:${what.card}`);
+        const at = { channel: offer.thread, message: offer.message };
+        return outcome(
+          await this.#call(
+            typeof what.text === "string" && what.text.trim() !== ""
+              ? { call: "edit", ...at, content: what.text.slice(0, CONTENT_MAX) }
+              : { call: "remove", ...at },
+          ),
+        );
+      }
+      case "status":
+        return this.#status(link, thread, what.status);
+      default:
+        return failed("refused");
+    }
+  }
+
+  async #status(
+    link: Link,
+    thread: string,
+    status: "working" | "waiting" | "done",
+  ): Promise<ChatSendOutcome> {
+    const { linkId } = link;
+    const key = lineKey(linkId, thread);
+    const line = this.#kept.get<Line>(key);
+    if (status === "done") {
+      if (!line || line.shows === "done") return { outcome: "posted" };
+      if (link.audience === "private") await this.#clear(linkId, thread);
+      else {
+        this.#kept.put(key, { ...line, shows: "done", at: this.#now() } satisfies Line);
+        this.#later(linkId, thread);
+      }
+      return { outcome: "posted" };
+    }
+    if (line?.shows === status) return { outcome: "posted" };
+    if (!line) await this.#newLine(link, thread, status);
+    else {
+      this.#kept.put(key, { ...line, shows: status, at: this.#now() } satisfies Line);
+      const text = this.#text(link, status);
+      const answer = await this.#show(thread, line.message, text, stopOf(thread, status));
+      if (answer.ok)
+        this.#kept.put(key, { ...line, shows: status, message: idOf(answer) } satisfies Line);
+    }
+    return { outcome: "posted" };
+  }
+
+  /** Something of the bot's went to everyone there, so its line has done its work. */
+  async posted({ linkId, audience }: Link, thread: string): Promise<void> {
+    if (audience === "private") return this.#clear(linkId, thread);
+    for (const [key, card] of this.#kept.list<Card>("card:")) {
+      if (card.linkId !== linkId || card.thread !== thread) continue;
+      // Settled before it was posted: this post is what became of it.
+      if (card.settled === undefined)
+        this.#kept.put(key, { ...card, posted: true } satisfies Card);
+      else {
+        this.#kept.delete(key);
+        await this.#remove(card);
+      }
+    }
+  }
+
+  /** A card is settled, here or in Clawtrate. Whether it was posted is seen from the posts. */
+  async gone(id: string): Promise<ChatSendOutcome> {
+    const key = cardKey(id);
+    const card = this.#kept.get<Card>(key);
+    if (!card) return failed("too-late");
+    const copy = this.#copies.get(id);
+    this.#copies.delete(id);
+    if (copy && copy.until > this.#now()) await this.#room.takeBack(copy.token);
+    if (card.posted || card.dont) {
+      this.#kept.delete(key);
+      await (card.posted ? this.#remove(card) : this.#noAnswer(card));
+    } else {
+      this.#kept.put(key, { ...card, settled: this.#now() } satisfies Card);
+      this.#later(card.linkId, card.thread);
+    }
+    return { outcome: "posted" };
+  }
+
+  // --- What goes in time -------------------------------------------------------------------------
+
+  /** Says that there is no answer, unless one comes at once. */
+  #later(linkId: string, thread: string): void {
+    this.#room.plan(this.#now() + REST_MS);
+    this.#room.host.background(
+      wait(REST_MS).then(() =>
+        this.#room.turn(lane(linkId, thread), () => this.#lastWords(linkId, thread)),
+      ),
+    );
+  }
+
+  /** Brings every line whose time has come to its last words, and forgets what ended. */
+  async tidy(): Promise<void> {
+    const now = this.#now();
+    const links = this.#room.links();
+    const lanes = new Map<string, () => Promise<void>>();
+    for (const [, { linkId, thread }] of [
+      ...this.#kept.list<Card>("card:"),
+      ...this.#kept.list<Line>("line:"),
+    ])
+      lanes.set(lane(linkId, thread), () => this.#lastWords(linkId, thread));
+    for (const [key, { placeId }] of this.#kept.list<{ placeId: string }>("thread:"))
+      if (!links.some((link) => link.placeId === placeId)) this.#kept.delete(key);
+    for (const [key, { linkId, at }] of this.#kept.list<Offer>("offer:"))
+      if (!links.some((link) => link.linkId === linkId) || at + KEEP_MS <= now)
+        this.#kept.delete(key);
+    await Promise.all([...lanes].map(([name, work]) => this.#room.turn(name, work)));
+  }
+
+  async #lastWords(linkId: string, thread: string): Promise<void> {
+    const now = this.#now();
+    const linked = this.#room.links().some((link) => link.linkId === linkId);
+    let next = Infinity;
+    const last: (() => Promise<void>)[] = [];
+    for (const [key, card] of this.#kept.list<Card>("card:")) {
+      if (card.linkId !== linkId || card.thread !== thread) continue;
+      const settled = card.settled === undefined ? Infinity : card.settled + REST_MS;
+      const over = card.seen === undefined || card.over ? Infinity : card.seen + COPY_MS;
+      const end = Math.min(settled, card.at + KEEP_MS);
+      if (!linked || end <= now) this.#kept.delete(key);
+      else {
+        // It can still be posted from Clawtrate, and then its line goes.
+        if (over <= now) this.#kept.put(key, { ...card, over: true } satisfies Card);
+        next = Math.min(next, end, over <= now ? Infinity : over);
+      }
+      if ((!linked || Math.min(end, over) <= now) && !card.over)
+        last.push(() => this.#noAnswer(card));
+    }
+    const key = lineKey(linkId, thread);
+    const line = this.#kept.get<Line>(key);
+    if (line) {
+      const end = line.at + (line.shows === "done" ? REST_MS : KEEP_MS);
+      if (linked && end > now) next = Math.min(next, end);
+      else {
+        this.#kept.delete(key);
+        last.push(() => (line.direct ? this.#remove(line) : this.#noAnswer(line)));
+      }
+    }
+    if (next < Infinity) this.#room.plan(Math.max(next, now + 1_000));
+    for (const work of last) await work();
+  }
+}
+
+const idOf = (answer: CallAnswer): string | null =>
+  answer.ok && snowflake(answer.value.id) ? answer.value.id : null;
+const stopOf = (thread: string, shows: Line["shows"]): Button | undefined =>
+  shows === "working" ? { press: "stop", id: thread } : undefined;

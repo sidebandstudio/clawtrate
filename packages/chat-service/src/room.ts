@@ -12,6 +12,8 @@ import type {
   ChatServicePlace,
 } from "@clawtrate/core";
 import type { Seal } from "./crypto.ts";
+import type { Heard, ListenerCall } from "./listener/protocol.ts";
+import type { CallAnswer } from "./slack.ts";
 
 /** A room's own small store. Each call is done, and lasting, when it returns. */
 export interface Kept {
@@ -27,7 +29,13 @@ export interface Settings {
   /** The service's own origin, https on every real host. */
   origin: string;
   slack?: { clientId: string; clientSecret: string; signingSecret: string };
-  discord?: { applicationId: string; publicKey: string; clientSecret: string };
+  discord?: {
+    applicationId: string;
+    publicKey: string;
+    clientSecret: string;
+    /** The listener's own public key. Without it Discord's mentions and messages aren't heard. */
+    listenerKey?: string;
+  };
 }
 
 export interface Parts {
@@ -39,6 +47,7 @@ export interface Parts {
   log(line: string): void;
   engine(id: string): EnginePort;
   installation(id: string): InstallationPort;
+  listener: ListenerPort;
 }
 
 export interface RoomHost {
@@ -114,6 +123,8 @@ export interface InstallationPort {
     interaction: unknown,
     signed: { body: string; signature: string; timestamp: string },
   ): Promise<object | null>;
+  /** A mention or a direct message, from the listener. Taken once it returns. */
+  discordHeard(message: Heard): Promise<void>;
   /** The person took the app away at the service, at this time. */
   removed(at: number): Promise<void>;
   /** Where a file named by a delivery is read, for the one request that asks. */
@@ -134,6 +145,11 @@ export interface InstallationPort {
     name: string,
     size: number,
   ): Promise<{ url: string; payload: string } | null>;
+}
+
+/** Discord through the bot login, which only the listener holds. */
+export interface ListenerPort {
+  call(call: ListenerCall): Promise<CallAnswer>;
 }
 
 export const MINUTE = 60_000;

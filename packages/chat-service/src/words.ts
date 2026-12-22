@@ -17,6 +17,21 @@ export const LINES = {
   post: () => "Post",
   dont: () => "Don't post",
   "new-chat": () => "Start a new chat",
+  see: () => "See it",
+  stop: () => "Stop",
+  notYours: () => "This is for the person who asked.",
+  // In a Discord server everyone reads these, so they say nothing of the bot, its work or the
+  // reason. `person` stands for their Discord name.
+  serverWorking: () => "Working on it",
+  ready: (person: string) => `The answer is ready. Only ${person} can look at it first.`,
+  noAnswer: () => "No answer was posted.",
+  serverWaiting: (person: string) => `This waits for ${person} in Clawtrate.`,
+  serverNot: (person: string) => `This won't run. ${person} can see why in Clawtrate.`,
+  serverNotLinked: (person: string) =>
+    `No bot of yours is linked here, ${person}. You can link one in Clawtrate, in Settings.`,
+  serverNewChat: () => "New chat. Ask again here.",
+  noThread: () =>
+    "Clawtrate can't open a thread here. Someone who runs this server can allow it.",
 } as const;
 
 export const PAGES = {

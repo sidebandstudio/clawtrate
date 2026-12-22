@@ -12,6 +12,7 @@ import {
   createInstallationRoom,
   EngineRoom,
   engineIdOf,
+  ListenerRoom,
   type InstallationRoom,
   type Kept,
   type Parts,
@@ -19,6 +20,7 @@ import {
   type RoomSocket,
   type Settings,
 } from "../src/handler.ts";
+import { LISTENER_PATH } from "../src/listener/protocol.ts";
 
 export interface NodeHost {
   port: number;
@@ -126,6 +128,12 @@ export async function startNodeHost(options: {
     log,
     engine: (id) => far(() => engine(id).room),
     installation: (id) => far(() => installation(id)),
+    listener: far(() => listener.room),
+  };
+  const listening = new Set<RoomSocket>();
+  const listener = {
+    room: new ListenerRoom(parts, { ...host("listener"), sockets: () => [...listening] }),
+    sockets: listening,
   };
   const handler = createHandler(parts);
 
@@ -142,14 +150,19 @@ export async function startNodeHost(options: {
   });
   const sockets = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
   server.on("upgrade", (request, socket, head) => {
-    const id = engineIdOf(new URL(request.url ?? "/", settings.origin).pathname);
-    if (!id) return socket.destroy();
+    const { pathname } = new URL(request.url ?? "/", settings.origin);
+    const listens = pathname === LISTENER_PATH && settings.discord?.listenerKey !== undefined;
+    const id = engineIdOf(pathname);
+    if (!id && !listens) return socket.destroy();
     sockets.handleUpgrade(request, socket, head, (made) => {
-      const own = engine(id);
+      const own = listens ? listener : engine(id!);
       const one = roomSocket(made);
       own.sockets.add(one);
       made.on("error", () => {});
-      made.on("close", () => own.sockets.delete(one));
+      made.on("close", () => {
+        if (own === listener && !closed) listener.room.closed(one);
+        own.sockets.delete(one);
+      });
       made.on("message", (data, binary) => {
         const work = own.room
           .message(one, binary ? data : data.toString())
@@ -172,7 +185,8 @@ export async function startNodeHost(options: {
         if (time > now()) continue;
         wakes.delete(room);
         const [kind, id] = room.split(" ") as [string, string];
-        await (kind === "engine" ? engine(id).room : installation(id)).wake();
+        if (kind === "listener") await listener.room.wake();
+        else await (kind === "engine" ? engine(id).room : installation(id)).wake();
       }
     },
     everything: () =>

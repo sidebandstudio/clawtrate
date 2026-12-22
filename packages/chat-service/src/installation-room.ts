@@ -15,6 +15,7 @@ import type {
 import { KEEP_MS, MINUTE, minuteLimit } from "./room.ts";
 import type { Delivered, FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import type { CallAnswer } from "./slack.ts";
+import type { Heard } from "./listener/protocol.ts";
 
 export const EVENTS_A_MINUTE = 30;
 /** The longest a service may ask to wait before the one second try. */
@@ -91,6 +92,7 @@ export abstract class InstallationRoom implements InstallationPort {
   ): Promise<object | null> {
     return null;
   }
+  async discordHeard(_: Heard): Promise<void> {}
   async discordFile(
     ..._: Parameters<InstallationPort["discordFile"]>
   ): Promise<null | { url: string; payload: string }> {
@@ -256,16 +258,15 @@ export abstract class InstallationRoom implements InstallationPort {
   async send(engineId: string, send: ChatSend): Promise<ChatSendOutcome> {
     const link = this.find(engineId, send.linkId);
     if (!link) return { outcome: "failed", why: "not-linked" };
-    const lane = `${link.linkId} ${send.threadId}`;
-    const before = this.#lanes.get(lane) ?? Promise.resolve();
-    return this.join(
-      lane,
-      before.then(() => {
-        // It may have ended, or have a new face, since this began to wait its turn.
-        const now = this.find(engineId, send.linkId);
-        return now ? this.post(now, send) : { outcome: "failed", why: "not-linked" };
-      }),
-    );
+    return this.turn(`${link.linkId} ${send.threadId}`, async () => {
+      // It may have ended, or have a new face, since this began to wait its turn.
+      const now = this.find(engineId, send.linkId);
+      return now ? this.post(now, send) : { outcome: "failed", why: "not-linked" };
+    });
+  }
+  /** Begins once everything before it in this lane is done. */
+  protected turn<T>(lane: string, work: () => Promise<T>): Promise<T> {
+    return this.join(lane, (this.#lanes.get(lane) ?? Promise.resolve()).then(work));
   }
   /** Once more only where the service said that it took nothing, and only while there is time. */
   protected async once(call: () => Promise<CallAnswer>): Promise<CallAnswer> {
@@ -318,6 +319,6 @@ export const outcome = (answer: CallAnswer): ChatSendOutcome =>
 
 /** What stands on a button of ours, or null for anything else. */
 export const pressOf = (value: unknown): ChatPress | null =>
-  value === "post" || value === "dont" || value === "new-chat" ? value : null;
+  value === "post" || value === "dont" || value === "new-chat" || value === "see" ? value : null;
 export const cardId = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(value);

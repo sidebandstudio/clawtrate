@@ -8,15 +8,18 @@ import {
   createInstallationRoom,
   EngineRoom,
   engineIdOf,
+  ListenerRoom,
   type EnginePort,
   type Handler,
   type InstallationPort,
   type Kept,
+  type ListenerPort,
   type Parts,
   type RoomHost,
   type RoomSocket,
   type SocketState,
 } from "./handler.ts";
+import { LISTENER_PATH, PING, PONG } from "./listener/protocol.ts";
 
 /** The host's settings, by name. Only the host holds a value. */
 export interface Env {
@@ -28,11 +31,15 @@ export interface Env {
   DISCORD_APPLICATION_ID?: string;
   DISCORD_PUBLIC_KEY?: string;
   DISCORD_CLIENT_SECRET?: string;
+  DISCORD_LISTENER_KEY?: string;
   ENGINES: ObjectNamespace;
   INSTALLATIONS: ObjectNamespace;
+  LISTENER: ObjectNamespace;
 }
 
 const ROOM = "x-clawtrate-room";
+/** The listener's one room. */
+const LISTENER = "listener";
 const ENGINE_CALLS = [
   "beginFileSend",
   "deliver",
@@ -43,8 +50,10 @@ const ENGINE_CALLS = [
   "placeSeen",
   "returned",
 ] as const satisfies (keyof EnginePort)[];
+const LISTENER_CALLS = ["call"] as const satisfies (keyof ListenerPort)[];
 const INSTALLATION_CALLS = [
   "discordFile",
+  "discordHeard",
   "discordInteraction",
   "end",
   "face",
@@ -90,6 +99,7 @@ function partsOf(env: Env): Parts {
     DISCORD_APPLICATION_ID: applicationId,
     DISCORD_PUBLIC_KEY: publicKey,
     DISCORD_CLIENT_SECRET: discordSecret,
+    DISCORD_LISTENER_KEY: listenerKey,
   } = env;
   return {
     settings: {
@@ -98,7 +108,14 @@ function partsOf(env: Env): Parts {
         ? { slack: { clientId, clientSecret, signingSecret } }
         : {}),
       ...(applicationId && publicKey && discordSecret
-        ? { discord: { applicationId, publicKey, clientSecret: discordSecret } }
+        ? {
+            discord: {
+              applicationId,
+              publicKey,
+              clientSecret: discordSecret,
+              ...(listenerKey && { listenerKey }),
+            },
+          }
         : {}),
     },
     seal: createSeal(env.CHAT_SEAL_KEY),
@@ -108,6 +125,7 @@ function partsOf(env: Env): Parts {
     log: (line) => console.log(line),
     engine: (id) => far<EnginePort>(env.ENGINES, id, ENGINE_CALLS),
     installation: (id) => far<InstallationPort>(env.INSTALLATIONS, id, INSTALLATION_CALLS),
+    listener: far<ListenerPort>(env.LISTENER, LISTENER, LISTENER_CALLS),
   };
 }
 
@@ -150,13 +168,20 @@ abstract class RoomObject<Room extends { wake(): Promise<void> }> {
   }
 }
 
-export class EngineObject extends RoomObject<EngineRoom> {
+interface SocketRoom {
+  wake(): Promise<void>;
+  opened(socket: RoomSocket): void;
+  message(socket: RoomSocket, data: unknown): Promise<void>;
+  closed?(socket: RoomSocket): void;
+}
+/** An object at the far end of sockets, for the calls of other rooms too. */
+abstract class SocketObject<Room extends SocketRoom> extends RoomObject<Room> {
+  protected abstract readonly calls: readonly string[];
   /** One wrapper for each socket, so that a room can tell them apart. */
   readonly #sockets = new WeakMap<WorkerSocket, RoomSocket>();
 
-  protected make(id: string, parts: Parts, host: RoomHost): EngineRoom {
-    const sockets = () => this.state.getWebSockets().map((socket) => this.#wrap(socket));
-    return new EngineRoom(id, parts, { ...host, sockets });
+  protected sockets(): RoomSocket[] {
+    return this.state.getWebSockets().map((socket) => this.#wrap(socket));
   }
   #wrap(socket: WorkerSocket): RoomSocket {
     let made = this.#sockets.get(socket);
@@ -178,7 +203,7 @@ export class EngineObject extends RoomObject<EngineRoom> {
 
   async fetch(request: Request): Promise<Response> {
     const room = this.room(request)!;
-    if (new URL(request.url).pathname !== "/socket") return answerCall(room, ENGINE_CALLS, request);
+    if (new URL(request.url).pathname !== "/socket") return answerCall(room, this.calls, request);
     const { WebSocketPair } = globalThis as unknown as {
       WebSocketPair: new () => Record<0 | 1, WorkerSocket>;
     };
@@ -191,7 +216,27 @@ export class EngineObject extends RoomObject<EngineRoom> {
     await this.room()?.message(this.#wrap(socket), data);
   }
   async webSocketClose(socket: WorkerSocket): Promise<void> {
+    this.room()?.closed?.(this.#wrap(socket));
     socket.close();
+  }
+}
+
+export class EngineObject extends SocketObject<EngineRoom> {
+  protected readonly calls = ENGINE_CALLS;
+  protected make(id: string, parts: Parts, host: RoomHost): EngineRoom {
+    return new EngineRoom(id, parts, { ...host, sockets: () => this.sockets() });
+  }
+}
+
+export class ListenerObject extends SocketObject<ListenerRoom> {
+  protected readonly calls = LISTENER_CALLS;
+  protected make(_: string, parts: Parts, host: RoomHost): ListenerRoom {
+    // Answered by the runtime itself, so the object can rest between two messages.
+    const { WebSocketRequestResponsePair: Pair } = globalThis as unknown as {
+      WebSocketRequestResponsePair: new (request: string, response: string) => unknown;
+    };
+    this.state.setWebSocketAutoResponse(new Pair(PING, PONG));
+    return new ListenerRoom(parts, { ...host, sockets: () => this.sockets() });
   }
 }
 
@@ -208,11 +253,14 @@ let handler: Handler | undefined;
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const id = engineIdOf(new URL(request.url).pathname);
+    const { pathname } = new URL(request.url);
+    const listens = pathname === LISTENER_PATH && Boolean(env.DISCORD_LISTENER_KEY);
+    const id = listens ? LISTENER : engineIdOf(pathname);
     if (id !== null) {
       if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
         return new Response(null, { status: 426 });
-      return env.ENGINES.get(env.ENGINES.idFromName(id)).fetch("https://room/socket", {
+      const rooms = listens ? env.LISTENER : env.ENGINES;
+      return rooms.get(rooms.idFromName(id)).fetch("https://room/socket", {
         headers: { upgrade: "websocket", [ROOM]: id },
       });
     }

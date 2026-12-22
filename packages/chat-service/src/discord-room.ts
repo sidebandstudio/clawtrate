@@ -32,6 +32,8 @@ import {
   type Hold,
   type Link,
 } from "./installation-room.ts";
+import { Mentions } from "./listener/mentions.ts";
+import type { Heard } from "./listener/protocol.ts";
 import { KEEP_MS, MINUTE } from "./room.ts";
 import type { FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import { record, stableId } from "./slack.ts";
@@ -53,14 +55,39 @@ interface First {
 
 export class DiscordRoom extends InstallationRoom {
   protected readonly service = "discord";
-  protected override readonly keeps = { "seen:": KEEP_MS, "first:": TOKEN_MS };
+  protected override readonly keeps = { "seen:": KEEP_MS, "first:": TOKEN_MS, "told:": 60 * MINUTE };
   readonly #discord: Discord;
   /** Discord's addresses of the files a delivery named. They hold names, so only in memory. */
   readonly #files = new Map<string, { url: string; until: number }>();
 
+  /** Mentions in servers and direct messages, which come and go through the listener. */
+  readonly #mentions: Mentions;
+
   constructor(id: string, parts: Parts, host: RoomHost) {
     super(id, parts, host);
     this.#discord = createDiscord(parts.fetch);
+    this.#mentions = new Mentions({
+      parts,
+      host,
+      link: (placeId, senderId) => this.at(placeId, senderId),
+      links: () => host.kept.list<Link>("link:").map(([, link]) => link),
+      first: (one) => this.first(one),
+      events: (linkId) => this.events(linkId),
+      named: (files) => this.#named(files),
+      hand: (link, delivery) =>
+        this.hand(link.engineId, { ...delivery, service: "discord" } as ChatDelivery),
+      drop: (link) => this.drop(link),
+      turn: (lane, work) => this.turn(lane, work),
+      once: (call) => this.once(call),
+      plan: (time) => this.plan(time),
+      takeBack: (token) => this.#answer("remove", token),
+    });
+  }
+  override async discordHeard(message: Heard): Promise<void> {
+    if (this.id === `discord:${message.user}`) this.#mentions.heard(message);
+  }
+  protected override async leave(): Promise<void> {
+    this.host.background(this.#mentions.tidy());
   }
 
   async install(
@@ -81,6 +108,7 @@ export class DiscordRoom extends InstallationRoom {
     // An older removal says nothing about a link made since.
     if (this.host.kept.list<Link>("link:").every(([, link]) => link.at <= at))
       this.endAll("app-removed");
+    await this.leave();
   }
 
   // --- In --------------------------------------------------------------------------------------
@@ -107,16 +135,21 @@ export class DiscordRoom extends InstallationRoom {
       const chosen = await this.choose(hold, channel, workspace, now);
       return say(chosen ? LINES.chosen() : LINES.chosenElsewhere());
     }
-    const link = this.at(channel, user) ?? this.at(user, user);
+    // On a line in a server, where anyone can press.
+    const pressed = this.#mentions.pressed(action, token);
+    if (pressed === "not-yours") return say(LINES.notYours());
+    if (pressed === "over") return say(LINES.settled());
+    const link = pressed?.link ?? this.at(channel, user) ?? this.at(user, user);
     if (!link) return say(LINES.notLinked());
-    const what = this.#what(action, data);
+    const what = pressed?.what ?? this.#what(action, data);
     if (!what) return null;
     const bot = link.face.name;
     if (!this.events(link.linkId)) return say(LINES.busy(bot));
     if ("text" in what && utf8Length(what.text) > CHAT_TEXT_MAX_BYTES)
       return say(LINES.refused(bot));
     const until = now + TOKEN_MS;
-    const press = what.kind === "press";
+    // "See it" is answered with a new message to this person alone, as a command is.
+    const press = what.kind === "stop" || (what.kind === "press" && what.press !== "see");
     this.#stands(token, {
       at: now,
       shows: press ? "post" : "thinking",
@@ -130,7 +163,7 @@ export class DiscordRoom extends InstallationRoom {
         linkId: link.linkId,
         eventId: id,
         sentAt: now,
-        threadId: id,
+        threadId: pressed?.threadId ?? id,
         reply: { token, until },
         signed,
         ...what,
@@ -196,6 +229,8 @@ export class DiscordRoom extends InstallationRoom {
     if (result === "running") return;
     if (result === "not-linked") this.drop(link);
     if (result === "duplicate" && delivery.kind !== "press") return;
+    // Whatever the engine says to a stop, what ran there has stopped.
+    if (delivery.kind === "stop" && result !== "away" && result !== "silent") return;
     const line = {
       waiting: LINES.waiting,
       refused: LINES.refused,
@@ -243,6 +278,7 @@ export class DiscordRoom extends InstallationRoom {
 
   protected async post(link: Link, send: ChatSend): Promise<ChatSendOutcome> {
     const { what } = send;
+    if (send.reply === undefined) return this.#mentions.post(link, send);
     // Without the command's token there is no way to answer it.
     const token = commandToken(send.reply);
     if (!token) return { outcome: "failed", why: "too-late" };
@@ -255,11 +291,11 @@ export class DiscordRoom extends InstallationRoom {
           return { outcome: "failed", why: "refused" };
         if (what.text.length > CHAT_PART_MAX.discord) return { outcome: "failed", why: "too-long" };
         // The first answer of a command is private, so what everyone sees never goes there.
-        return outcome(
-          link.audience === "private"
-            ? await this.#toThem(token, "post", what.text)
-            : await this.once(() => this.#answer("follow", token, quiet(what.text))),
-        );
+        if (link.audience === "private")
+          return outcome(await this.#toThem(token, "post", what.text));
+        const answer = await this.once(() => this.#answer("follow", token, quiet(what.text)));
+        if (answer.ok !== false) await this.#mentions.posted(link, send.threadId);
+        return outcome(answer);
       }
       case "card": {
         if (!cardId(what.card) || typeof what.text !== "string")
@@ -285,6 +321,7 @@ export class DiscordRoom extends InstallationRoom {
         );
       }
       case "card-gone":
+        await this.#mentions.gone(what.card);
         // With a press's own token the first answer is the message its button stands on.
         if (stands.card !== what.card) return { outcome: "failed", why: "too-late" };
         return outcome(

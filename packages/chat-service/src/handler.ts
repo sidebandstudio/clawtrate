@@ -18,6 +18,7 @@ import { record, stableId } from "./slack.ts";
 import { PAGES } from "./words.ts";
 
 export { EngineRoom, type RoomSocket, type SocketState } from "./engine-room.ts";
+export { ListenerRoom } from "./listener/listener-room.ts";
 export type { InstallationRoom } from "./installation-room.ts";
 export type * from "./room.ts";
 
