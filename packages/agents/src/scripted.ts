@@ -513,6 +513,17 @@ interface ToolCallResult {
   readonly content: readonly unknown[];
 }
 
+/** A POST's answer: its body, or in an event stream the last event, after any progress. */
+function answerIn(type: string | null, body: string): Record<string, unknown> {
+  const last = type?.startsWith("text/event-stream")
+    ? body
+        .split("\n")
+        .findLast((line) => line.startsWith("data: {"))
+        ?.slice("data: ".length)
+    : body;
+  return JSON.parse(last ?? "{}") as Record<string, unknown>;
+}
+
 /**
  * One call of a tool over MCP's HTTP transport, as an agent's program makes it: `initialize`, its
  * `initialized` notice, then `tools/call`, each a POST with the session's bearer token.
@@ -542,7 +553,7 @@ async function callTool(
     });
     if (response.status === 202) return null;
     if (!response.ok) throw new Error(`The tool server answered ${response.status}.`);
-    const answer = (await response.json()) as Record<string, unknown>;
+    const answer = answerIn(response.headers.get("content-type"), await response.text());
     const error = answer.error as { message?: unknown } | undefined;
     if (error !== undefined) throw new Error(`The tool server refused: ${String(error.message)}`);
     return (answer.result ?? {}) as Record<string, unknown>;

@@ -79,7 +79,7 @@ import {
   LATE_REPLIES_INTRO,
 } from "../src/turns/handoff.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
-import { CALL_TURN_HEADER, NOT_ITS_TURN } from "../src/tools/server.ts";
+import { CALL_TURN_HEADER, NOT_ITS_TURN, PROGRESS_MS } from "../src/tools/server.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
@@ -2417,6 +2417,121 @@ if (process.argv[2] === "serve") {
     const { messages, turns } = e.record.snapshot(taskId);
     expect(messages.map((message) => message.text)).toContain('Answer to "Which day?": Monday');
     expect(turns.map((turn) => turn.status)).toEqual(["finished", "finished"]);
+  });
+
+  it("#4255: a call that waits for a person says it is still under way, so its program keeps waiting", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { mcp } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const told: number[] = [];
+    let heard = () => {};
+    const reply = mcp.callTool(
+      { name: "ask_question", arguments: { question: "Which day?", options: ["Monday"] } },
+      undefined,
+      { onprogress: ({ progress }) => void (told.push(progress), heard()) },
+    );
+    const { payload } = await asked;
+    for (let n = 0; n < 3; n += 1) {
+      const next = new Promise<void>((resolve) => (heard = resolve));
+      vi.advanceTimersByTime(PROGRESS_MS);
+      await next;
+    }
+    expect(told).toEqual([1, 2, 3]);
+    e.commit("request.answer", {
+      turnId: payload.turnId,
+      requestId: payload.requestId,
+      answer: { optionId: "option-1" },
+    });
+    expect((await reply).content).toEqual([{ type: "text", text: "Monday" }]);
+    // Given in the call, it is not sent again as a message once the turn ends.
+    e.release();
+    await e.worker.drain();
+    const { messages, turns } = e.record.snapshot(taskId);
+    expect(messages.filter(({ text }) => text.startsWith("Answer to"))).toHaveLength(0);
+    expect(turns).toHaveLength(1);
+  });
+
+  it("#4255: a call its program gives up with its connection left open ends: the question stays open, and its answer comes once, as a message", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { mcp } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const stop = new AbortController();
+    const reply = mcp.callTool(
+      { name: "ask_question", arguments: { question: "Which day?", options: ["Monday"] } },
+      undefined,
+      { signal: stop.signal },
+    );
+    const { payload } = await asked;
+    // The program only says it gave the call up; the engine closes the connection it left open.
+    const ended = e.closed.at(-1);
+    stop.abort();
+    await expect(reply).rejects.toThrow();
+    await ended;
+    expect(e.record.snapshot(taskId).requests.at(-1)?.status).toBe("open");
+
+    e.commit("request.answer", {
+      turnId: payload.turnId,
+      requestId: payload.requestId,
+      answer: { optionId: "option-1" },
+    });
+    e.release();
+    await e.worker.drain();
+    const { messages, turns } = e.record.snapshot(taskId);
+    expect(messages.filter(({ text }) => text === 'Answer to "Which day?": Monday')).toHaveLength(
+      1,
+    );
+    expect(turns.map((turn) => turn.status)).toEqual(["finished", "finished"]);
+  });
+
+  it("#4255: a call given up by an id two calls of the session carry ends neither", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    // Two clients count their calls the same way, so both waiting calls have one id.
+    const [one, two] = [await e.client(token), await e.client(token)];
+    const stop = new AbortController();
+    const open = () => e.record.snapshot(taskId).requests.filter(({ status }) => status === "open");
+    const given = one.mcp.callTool(
+      { name: "ask_question", arguments: { question: "Which day?" } },
+      undefined,
+      { signal: stop.signal },
+    );
+    await vi.waitFor(() => expect(open()).toHaveLength(1));
+    const kept = two.call("ask_question", { question: "Which hour?" });
+    await vi.waitFor(() => expect(open()).toHaveLength(2));
+    stop.abort();
+    await expect(given).rejects.toThrow();
+    const hour = open().find(({ prompt }) => prompt === "Which hour?")!;
+    e.commit("request.answer", {
+      turnId: hour.turnId,
+      requestId: hour.id,
+      answer: { text: "Nine." },
+    });
+    expect(await kept).toEqual({ text: "The person answered: Nine.", error: false });
+  });
+
+  it("#4255: a wait for another bot's reply ends with the turn that asked, though its program never closes the call", async () => {
+    const e = await engine();
+    const mine = await e.working("ada");
+    const { mcp } = await e.client(mine.token);
+    const sent = mcp.callTool({
+      name: "message_bot",
+      arguments: { bot: "Bo", message: "Wait for me", wait: true },
+    });
+    const started = () =>
+      e.record.shell().tasks.find((task) => task.botId === "bo" && !task.isMain);
+    await vi.waitFor(() =>
+      expect(e.record.snapshot(String(started()?.id)).turns[0]?.status).toBe("running"),
+    );
+    e.commit("turn.end", {
+      turnId: String(e.record.snapshot(mine.taskId).turns[0]?.id),
+      status: "stopped",
+    });
+    const { content } = (await sent) as { content: { text?: string }[] };
+    expect(content[0]?.text).toContain("Its reply did not come in time.");
   });
 
   it("F-587: requires a delivery choice and closes the starting turn even when the program loses the receipt", async () => {

@@ -7,6 +7,12 @@ import { cleanText } from "./text.ts";
 
 /** The name each program knows the engine's own tool server by. */
 export const TOOL_SERVER_NAME = "clawtrate";
+/**
+ * How long a program is told to wait for an answer from the engine's tool server, where it takes a
+ * limit for one server: a day. A person's answer can take that long, and a program's own limit is
+ * minutes.
+ */
+export const TOOL_CALL_LIMIT_MS = 24 * 60 * 60_000;
 
 /**
  * How a call of the engine's tool that started a task names it: a `resource_link` in its result
