@@ -231,6 +231,16 @@ async function freePort(): Promise<number> {
 // Only fixtures that can use any port get a second choice. Another listener
 // can claim the first after freePort closes it. Explicit and remembered ports
 // go straight to serveIn, including the tests of the engine's refusal.
+async function onFreePort<T>(start: (port: number) => Promise<T>, choose = freePort) {
+  const port = await choose();
+  try {
+    return await start(port);
+  } catch (error) {
+    if (!(error instanceof PortTakenError) || error.port !== port) throw error;
+    return start(await choose());
+  }
+}
+
 async function serveHere(
   personHome: string,
   home?: string,
@@ -239,7 +249,7 @@ async function serveHere(
     lan,
     env,
     workHome,
-    choose = freePort,
+    choose,
   }: {
     tunnel?: TunnelStarter;
     lan?: LanSetUp;
@@ -249,15 +259,10 @@ async function serveHere(
   } = {},
 ) {
   const args = home === undefined ? [] : ["--home", home];
-  const start = (port: number) =>
-    serveIn(personHome, [...args, "--port", String(port)], tunnel, lan, env, workHome);
-  const port = await choose();
-  try {
-    return await start(port);
-  } catch (error) {
-    if (!(error instanceof PortTakenError) || error.port !== port) throw error;
-    return start(await choose());
-  }
+  return onFreePort(
+    (port) => serveIn(personHome, [...args, "--port", String(port)], tunnel, lan, env, workHome),
+    choose,
+  );
 }
 
 /** Writes `text` to the socket at `path` and resolves with all it is sent before it closes. */
@@ -470,10 +475,11 @@ describe("serve's output", () => {
    * once its standard input ends. What it says on each output is kept, and `alive` waits for a
    * step, failing with how the process ended if it ends first.
    */
-  function serveProcess(personHome: string, home: string, port: number) {
+  async function serveProcess(personHome: string, home: string, port: number) {
     const source = [
       'import { ScriptedAgent } from "@clawtrate/agents";',
       "const { runServe } = await import(process.env.CLAWTRATE_SERVE_SOURCE);",
+      'const { PortTakenError, PORT_TAKEN_EXIT } = await import(new URL("./start.ts", process.env.CLAWTRATE_SERVE_SOURCE));',
       "const { CLAWTRATE_HOME: home, CLAWTRATE_PORT: port, CLAWTRATE_PERSON: personHome } = process.env;",
       "const stop = new AbortController();",
       'process.stdin.on("end", () => stop.abort()).resume();',
@@ -487,6 +493,9 @@ describe("serve's output", () => {
       "  stdout: process.stdout,",
       "  stop: stop.signal,",
       "  makeSecret: () => process.env.CLAWTRATE_SECRET,",
+      "}).catch((error) => {",
+      "  if (error instanceof PortTakenError && error.port === Number(port)) process.exit(PORT_TAKEN_EXIT);",
+      "  throw error;",
       "});",
       "await closed;",
       "process.exit(0);",
@@ -504,7 +513,12 @@ describe("serve's output", () => {
       stdio: ["pipe", "pipe", "pipe"],
     });
     const said = { out: "", err: "" };
-    child.stdout.on("data", (data: Buffer) => (said.out += String(data)));
+    const listening = new Promise<void>((resolve) => {
+      child.stdout.on("data", (data: Buffer) => {
+        said.out += String(data);
+        if (said.out.includes(`clawtrate-engine pair --home ${home}\n`)) resolve();
+      });
+    });
     child.stderr.on("data", (data: Buffer) => (said.err += String(data)));
     const ended = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
       child.once("close", (code, signal) => resolve({ code, signal })),
@@ -517,10 +531,12 @@ describe("serve's output", () => {
       Promise.race([
         step,
         ended.then(({ code, signal }) => {
+          if (code === PORT_TAKEN_EXIT) throw new PortTakenError(port);
           throw new Error(`serve ended (${code ?? signal}): ${said.err}`);
         }),
       ]);
-    return { child, said, ended, alive };
+    await alive(listening);
+    return { child, said, ended, alive, port };
   }
 
   let ids = 0;
@@ -553,10 +569,19 @@ describe("serve's output", () => {
 
   const sha256 = (bytes: Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
-  /** Resolves once `ready` holds, looking every few milliseconds. */
-  async function settled(ready: () => boolean): Promise<void> {
-    while (!ready()) await new Promise((resolve) => setTimeout(resolve, 5));
-  }
+  it("#4559: the output check starts its own process on another port if the first was taken", async () => {
+    const { personHome, home } = homes();
+    const blocker = createServer();
+    await new Promise<void>((resolve) => blocker.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => void blocker.close());
+    const { port } = blocker.address() as { port: number };
+    const choose = vi.fn(freePort).mockResolvedValueOnce(port);
+    const serving = await onFreePort((next) => serveProcess(personHome, home, next), choose);
+    expect(serving.port).not.toBe(port);
+    expect(choose).toHaveBeenCalledTimes(2);
+    serving.child.stdin.end();
+    expect(await serving.ended).toEqual({ code: 0, signal: null });
+  });
 
   it("goes on once the reader of its output has closed, having said a file it can't remove once a sweep", async () => {
     const { personHome, home } = homes();
@@ -565,9 +590,8 @@ describe("serve's output", () => {
     const folder = join(home, "files", "f".repeat(64));
     mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "inside.txt"), "made-up\n");
-    const port = await freePort();
-    const serving = serveProcess(personHome, home, port);
-    const { said, alive } = serving;
+    const serving = await onFreePort((port) => serveProcess(personHome, home, port));
+    const { said, alive, port } = serving;
     // Its start's sweep says the line once, with nothing of the folder, before the lines it always
     // says.
     const started = [
@@ -577,7 +601,6 @@ describe("serve's output", () => {
       `To let a device in, run: clawtrate-engine pair --home ${home}`,
       "",
     ].join("\n");
-    await alive(settled(() => said.out.length >= started.length));
     expect(said.out).toBe(started);
     // Then the reader closes, and each line written there after fails in the system's own pipe.
     const closed = new Promise((resolve) => serving.child.stdout.once("close", resolve));
