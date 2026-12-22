@@ -9,6 +9,9 @@ const pair = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const key = { ...pair.publicKey.export({ format: "jwk" }), alg: "RS256", use: "sig", kid: "test" };
 const encoded = (data: unknown) => Buffer.from(JSON.stringify(data)).toString("base64url");
 
+/** The largest message Gmail's upload address takes: `mediaUpload.maxSize` of its send. */
+export const MAX_UPLOAD_BYTES = 36_700_160;
+
 /** The subject a recipient reads in `raw`, Gmail's form of a message: unfolded and decoded. */
 export function subjectRead(raw: string): string {
   const message = Buffer.from(raw, "base64url").toString("utf8");
@@ -58,7 +61,10 @@ export async function googleServer() {
     drafts: [] as string[],
     /** Drops the connection once a draft is saved, before any answer, as a network failure does. */
     dropDraft: false,
-    /** Each message Gmail's send took, raw, and what it answers: the sent message by default. */
+    /**
+     * Each message Gmail's send took, raw, and what it answers: the sent message by default. One
+     * sent to the upload address is kept in the same form.
+     */
     sent: [] as string[],
     sendAnswer: undefined as Record<string, unknown> | undefined,
     /** Drops the connection once a send is taken, before any answer, as a network failure does. */
@@ -108,7 +114,7 @@ export async function googleServer() {
       return;
     }
     if (url.pathname === "/keys") return send(200, { keys: [key] });
-    if (url.pathname.startsWith("/calendar/") || url.pathname.startsWith("/gmail/")) {
+    if (/^\/(?:calendar|gmail|upload\/gmail)\//.test(url.pathname)) {
       fake.api.push(`${req.method} ${url.pathname}`);
       const held = [...access.values()].map((token) => `Bearer ${token}`);
       if (!held.includes(req.headers.authorization ?? "")) return send(401, {});
@@ -134,10 +140,21 @@ export async function googleServer() {
       }
       if (req.method === "GET" && url.pathname.startsWith("/gmail/v1/users/me/messages/"))
         return find(fake.messages);
-      if (req.method === "POST" && url.pathname === "/gmail/v1/users/me/messages/send") {
-        let body = "";
-        for await (const chunk of req) body += chunk;
-        fake.sent.push((JSON.parse(body) as { raw: string }).raw);
+      const upload = url.pathname === "/upload/gmail/v1/users/me/messages/send";
+      if (
+        req.method === "POST" &&
+        (upload || url.pathname === "/gmail/v1/users/me/messages/send")
+      ) {
+        const chunks: Buffer[] = [];
+        for await (const chunk of req) chunks.push(chunk as Buffer);
+        const body = Buffer.concat(chunks);
+        if (upload) {
+          // As Gmail's discovery document says its upload takes one: the message itself.
+          if (url.search !== "?uploadType=media") return send(400, {});
+          if (!req.headers["content-type"]?.startsWith("message/")) return send(400, {});
+          if (body.length > MAX_UPLOAD_BYTES) return send(413, {});
+          fake.sent.push(body.toString("base64url"));
+        } else fake.sent.push((JSON.parse(body.toString()) as { raw: string }).raw);
         if (fake.dropSend) return void req.socket.destroy();
         if (fake.holdSend) return;
         return send(200, fake.sendAnswer ?? { id: "sent-" + fake.sent.length, threadId: "thread" });
@@ -242,6 +259,12 @@ export async function googleServer() {
   }
   return {
     fake,
+    /** An access token this server takes, for a test of Google's addresses with no sign-in. */
+    token() {
+      const token = "access-" + randomUUID();
+      access.set(fake.subject, token);
+      return token;
+    },
     google: { testOrigin, clientId, groups: ["mail", "calendar"] as const, keychain },
     redirect,
     browser: {
