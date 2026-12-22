@@ -4,7 +4,6 @@
 // (packages/engine-client/src/fold/transcript.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
-import { stopAskingRequest } from "../packages/engine/src/bots/stop-asking.ts";
 import type { AgentRequest, Message, TaskLine } from "../packages/engine/src/wire/frames.ts";
 import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
@@ -13,7 +12,15 @@ import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const AT = NOW.getTime();
 const OWNER = ["read", "operate", "manage", "owner"];
-const { requestId, prompt, options } = stopAskingRequest("turn-1", "asking-1", "Otto");
+/** The card's request as the engine makes it (`stopAskingRequest`); the app draws words of its own. */
+const REQUEST = {
+  id: "asking-1",
+  prompt: "Let Otto work without asking you first?",
+  options: [
+    { id: "stop_asking", label: "Allow" },
+    { id: "decline", label: "Don't allow" },
+  ],
+};
 
 const message = (fields: Partial<Message> & Pick<Message, "id" | "role" | "text">): Message => ({
   taskId: TASK,
@@ -75,12 +82,10 @@ function record(card: Partial<AgentRequest>, by?: "owner"): TaskRecord {
     items: [],
     requests: [
       {
-        id: requestId,
+        ...REQUEST,
         taskId: TASK,
         turnId: "turn-1",
         kind: "approval",
-        prompt,
-        options,
         status: "open",
         answer: null,
         createdAt: AT - 50_000,
