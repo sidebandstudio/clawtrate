@@ -9,6 +9,7 @@ import {
   utf8Bytes,
   EDIT_PERSONALITY,
   jobDigest,
+  MADE_THEN_REMOVED,
   NEEDS_A_JOB,
   renamedElsewhere,
   gatewayStamp,
@@ -131,9 +132,17 @@ export function untilBot(
   });
 }
 
-/** Resolves once the engine has made the bot, or rejects when it failed to. */
-export async function made(client: EngineClient, botId: string): Promise<void> {
-  const bot = await untilBot(client, botId, (now) => now?.status !== "creating");
+/**
+ * Resolves once the engine has made the bot, or rejects when it failed to or was removed since.
+ * `at`, when the engine's receipt says when it made the bot (#4268): then one not listed was
+ * deleted for good, and one listed under its id as made at another time is another bot.
+ */
+export async function made(client: EngineClient, botId: string, at?: number): Promise<void> {
+  const other = (bot: ShellBot) => at !== undefined && bot.createdAt !== at;
+  const bot = await untilBot(client, botId, (now) => now?.status !== "creating" || other(now));
+  if (bot === undefined ? at !== undefined : bot.status === "removed" || other(bot)) {
+    throw new Error(MADE_THEN_REMOVED);
+  }
   if (bot?.status !== "ready") {
     throw new Error(
       bot === undefined ? "The bot was not made." : `The bot was not made (${bot.failure}).`,
@@ -194,13 +203,13 @@ export const BOT_COMMANDS = {
     };
     // Under the Create's own id (#3734), the engine answers a second try with the first one's
     // receipt: the bot it made, or its refusal.
-    const { made: ids } =
+    const { made: ids, at } =
       command.commandId === undefined
         ? await client.command("bot.create", payload)
         : await client.commandOnce("bot.create", payload, command.commandId);
     const botId = ids[0]!;
     // The reservation survives a failed folder write or a lost connection while waiting for it.
-    await made(client, botId).catch((error: Error) => {
+    await made(client, botId, at).catch((error: Error) => {
       throw Object.assign(error, { made: ids });
     });
     const createdAt = client.bot(botId)?.createdAt;
@@ -277,7 +286,7 @@ export const BOT_COMMANDS = {
     heldTo(client, command.stamp);
     const { botId, worksOn, account } = command;
     const { subscription } = runsOn(client, account, account.split(":")[0]!);
-    await client.command("bot.move", { botId, worksOn, subscription });
+    await client.command("bot.relocate", { botId, worksOn, subscription });
   },
 
   async readBotInstructions(command, { client }) {

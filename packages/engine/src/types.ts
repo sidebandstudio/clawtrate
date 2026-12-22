@@ -235,7 +235,8 @@ export interface StateView
   /**
    * The replies the turn gives the agent's program with its message, oldest first: those that came
    * back to its task with no turn of their own, before its message, and that no turn gave yet. A
-   * retry is given every one there by now, and again those the attempt before it was given.
+   * retry is given every one there by now, and again those the attempt before it was given. The
+   * person's answers an archive set aside (`setAside`) go the same way.
    */
   lateReplies(turnId: string): Message[];
   request(turnId: string, id: string): AgentRequest | undefined;

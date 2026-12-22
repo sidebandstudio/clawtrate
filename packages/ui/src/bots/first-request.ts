@@ -9,6 +9,7 @@
 import {
   CHANGED_WHILE_CHOOSING,
   HostReplyLost,
+  MADE_THEN_REMOVED,
   MAX_MESSAGE_CHARS,
   randomId,
   type AccountsState,
@@ -54,6 +55,15 @@ export const askLabel = (count: number, bot: string) =>
 /** Said above Create when the last Create's answer never came. */
 export const unconfirmedWords = (bot: string) =>
   `Couldn't confirm ${bot} was made. Try again: if it was, ${bot} opens and no second one is made.`;
+
+/**
+ * Said above Create when a Create made no bot (`said`, the reason). One tried again after its
+ * answer was lost may find the bot it made removed since (#4268): then it says that instead.
+ */
+export const createRefusedWords = (bot: string, said: string) =>
+  said.includes(MADE_THEN_REMOVED)
+    ? `${bot} was made, then removed.`
+    : `Couldn't create ${bot}. ${said}`;
 
 /** Said there instead while the subscription or model that Create was sent with can't be used. */
 export const choiceGoneWords = (bot: string) =>

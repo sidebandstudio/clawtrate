@@ -1298,6 +1298,11 @@ export interface AgentRequest {
   answeredAt?: number;
   /** An approval open when the engine restarted, which the restart closed. */
   closedByRestart?: true;
+  /**
+   * The work item an approval is for (`WorkItem.id` in the same turn), when its agent named it:
+   * Codex's command or file change, Claude Code's tool call. None on any other request.
+   */
+  itemId?: string;
 }
 
 /**
@@ -1726,7 +1731,7 @@ export interface ShellBot {
   worksOn?: string;
   /**
    * There only for a bot back from a machine with no subscription chosen here: it starts nothing
-   * until a `bot.update` or `bot.move` names one.
+   * until a `bot.update` or `bot.relocate` names one.
    */
   needsSubscription?: true;
 }
@@ -2628,7 +2633,20 @@ export type ServerFrame =
       /** To a machine whose session has ended: this engine, and that session. */
       ended?: { engineId: string; machineId: string };
     }
-  | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
+  | {
+      t: "result";
+      id: string;
+      ok: true;
+      committed: boolean;
+      sequence: number;
+      made: string[];
+      /**
+       * When the engine took the command; a repeat under its id is answered with the first one's.
+       * A bot `bot.create` made has it as its `createdAt`, which a bot made later under the same
+       * id never has. Absent from an engine before it.
+       */
+      at?: number;
+    }
   /**
    * A refused command. `taskId`, when it was refused for one task it named (a link of
    * `message.send` that cannot be made), is that task's id as the command sent it. `kind`, when the

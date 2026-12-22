@@ -401,7 +401,8 @@ const CHAT_FIXED = "A routine's chat is chosen when it is made.";
 /**
  * The task a new brief routine's runs go to (`taskId`), or why it is refused: only a brief whose
  * runs stay in one task names one, and only the person's own open task of the same bot that no
- * other brief routine goes to. Anything else is refused.
+ * other brief routine goes to. An imported routine whose runs stayed in one task keeps it, while it
+ * is an open task of the same bot. Anything else is refused.
  */
 function chatOf(
   state: StateView,
@@ -409,14 +410,16 @@ function chatOf(
   botId: string,
   brief: boolean,
   target: CheckInTarget,
+  imported: boolean,
 ): string | { refused: string } {
   const taskId = payload.taskId;
-  if (!brief) return { refused: CHAT_ONLY_BRIEF };
+  if (!brief && !imported) return { refused: CHAT_ONLY_BRIEF };
   if (target !== "one-task") return { refused: CHAT_ONE_TASK };
   const task = typeof taskId === "string" && taskId !== "" ? state.task(taskId) : undefined;
   if (task === undefined) return { refused: CHAT_GONE };
   if (task.botId !== botId) return { refused: CHAT_OTHER_BOT };
   if (task.archivedAt !== null) return { refused: CHAT_ARCHIVED };
+  if (!brief) return task.id;
   if (task.startedBy !== null) return { refused: CHAT_STARTED_BY_BOT };
   if (state.briefOfTask(task.id) !== undefined) return { refused: CHAT_HAS_BRIEF };
   return task.id;
@@ -500,7 +503,8 @@ export function createCheckIn(
   // A brief routine whose runs stay in one task may name that task: the person's own chat.
   let chat: string | null = null;
   if ("taskId" in payload) {
-    const named = chatOf(state, payload, botId, brief.purpose === "brief", fields.target!);
+    const isBrief = brief.purpose === "brief";
+    const named = chatOf(state, payload, botId, isBrief, fields.target!, sourceId !== null);
     if (typeof named !== "string") return named;
     chat = named;
   }

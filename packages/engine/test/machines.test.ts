@@ -1476,7 +1476,7 @@ describe("after a machine is removed", () => {
     const run = working(work, { agents });
     const pip = await newBot(at.me, "Pip");
     const move = (subscription: string, worksOn: string | null = machineId) =>
-      command(at.me, "bot.move", { botId: pip.botId, worksOn, subscription });
+      command(at.me, "bot.relocate", { botId: pip.botId, worksOn, subscription });
     const bot = async () => (await shellOf(at.me)).bots.find((each) => each.id === pip.botId)!;
     // Linked, with each of its agents' own sign-ins said.
     const codex = options.codexThere === true ? "ready" : "not-signed-in";
@@ -1744,7 +1744,11 @@ describe("after a machine is removed", () => {
     expect(await shellsAfter(machine, off.me)).toEqual([]);
     off.me.send({ t: "unfollow", stream: "shell" });
     expect(
-      await command(off.me, "bot.move", { botId: at.botId, worksOn: null, subscription: "codex" }),
+      await command(off.me, "bot.relocate", {
+        botId: at.botId,
+        worksOn: null,
+        subscription: "codex",
+      }),
     ).toMatchObject({ ok: true });
     expect((await shellOf(off.me)).bots.find((bot) => bot.id === at.botId)).not.toHaveProperty(
       "worksOn",

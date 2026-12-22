@@ -2206,6 +2206,30 @@ describe("the home's remote adapter", () => {
     ]);
   });
 
+  it("#4211: passes on the item a machine's approval names, and drops one named by no short name", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const session = await opening;
+    const seen: AgentEvent[] = [];
+    session.subscribe((event) => seen.push(event));
+    const asked = (id: string, itemId: unknown) => ({
+      type: "request",
+      turnId: "t1",
+      id,
+      kind: "approval",
+      prompt: "ls",
+      options: [],
+      status: "open",
+      itemId,
+    });
+    link.receive({ kind: "event", sid: open.sid, event: asked("r1", "exec-1") });
+    link.receive({ kind: "event", sid: open.sid, event: asked("r2", "n".repeat(NAME_CHARS + 1)) });
+    link.receive({ kind: "event", sid: open.sid, event: asked("r3", 7) });
+    expect(seen.filter((event) => event.type === "request")).toEqual([asked("r1", "exec-1")]);
+  });
+
   it("#2531: keeps what a machine says outside a turn small: one conversation a session, short names, few reports a minute", async () => {
     const { sent, link, adapter } = linked();
     const opening = adapter.openSession(input);

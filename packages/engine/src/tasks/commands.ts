@@ -1,7 +1,7 @@
 import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
-import { goneHandoffs, stopTurn } from "../turns/commands.ts";
+import { goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
@@ -98,12 +98,19 @@ function notifySender(
     : [];
 }
 
-/** Stops what the task has running or queued, each as `turn.stop` does. */
+/**
+ * Stops what the task has running or queued, each as `turn.stop` does, but an answer about to run:
+ * that is set aside, its question kept answered, never taken back (`setAside`).
+ */
 function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effects: NewEffect[] } {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
   for (const turn of state.activeTurns(taskId)) {
-    const stopped = stopTurn(turn);
+    const answer =
+      turn.status === "queued" &&
+      turn.retryOf === undefined &&
+      state.message(turn.messageId)?.answers !== undefined;
+    const stopped = answer ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
     events.push(...stopped.events);
     effects.push(...stopped.effects);
   }

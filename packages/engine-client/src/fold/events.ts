@@ -607,6 +607,9 @@ export const PROJECT: Record<string, Projector> = {
   },
   "turn.cancelled"(record, event) {
     const turnId = text(event.payload, "turnId");
+    const turns = record.turns.filter((turn) => turn.id !== turnId);
+    // An answer an archive set aside stays, its question answered, as the engine keeps it.
+    if (event.payload.answerKept === true) return { ...record, turns };
     const messageId = text(event.payload, "messageId");
     const answers = record.messages.find((message) => message.id === messageId)?.answers;
     // An answer the agent never had: its question is open again, as the engine's projector keeps it.
@@ -620,7 +623,7 @@ export const PROJECT: Record<string, Projector> = {
           });
     return {
       ...reopened,
-      turns: record.turns.filter((turn) => turn.id !== turnId),
+      turns,
       messages: record.messages.filter((message) => message.id !== messageId),
     };
   },
@@ -804,6 +807,7 @@ export const PROJECT: Record<string, Projector> = {
         answer: null,
         createdAt: event.occurredAt,
         ...(payload.action === undefined ? {} : { action: payload.action as RequestAction }),
+        ...(typeof payload.itemId === "string" ? { itemId: payload.itemId } : {}),
       };
       next = { ...record, requests: [...record.requests, request] };
     } else if (action?.mail !== undefined) {

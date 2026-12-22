@@ -130,8 +130,6 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "run-waiting",
-    // On the gateway until the engine links an approval to the call it waits on (#4211).
-    query: "&gateway=on",
     rows: "F-292",
     ready: (page) => expect(page.getByTestId("needs-you")).toBeVisible(),
   },

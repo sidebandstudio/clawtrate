@@ -92,6 +92,7 @@ describe("the engine's server", () => {
       committed: true,
       sequence: 1,
       made: ["id-1"],
+      at: expect.any(Number),
     });
     peer.send(create);
     expect(await peer.next()).toEqual({ ...first, committed: false });

@@ -7,8 +7,10 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** No request named the work item it is for before migration 82. */
+export const BEFORE_REQUEST_ITEMS = "ALTER TABLE requests DROP COLUMN item_id;";
 /** Before a disconnect could wait for Google, no account carried a pending removal. */
-export const BEFORE_PENDING_REMOVAL = "ALTER TABLE connections DROP COLUMN revoke_pending;";
+export const BEFORE_PENDING_REMOVAL = `${BEFORE_REQUEST_ITEMS} ALTER TABLE connections DROP COLUMN revoke_pending;`;
 /** Before personal devices, the record did not say which pairings belonged to the owner. */
 export const BEFORE_OWNER_DEVICES = `${BEFORE_PENDING_REMOVAL} ALTER TABLE devices DROP COLUMN owner_device;`;
 /** No routine kept what a bot's own change to it replaced before migration 78. */
@@ -43,7 +45,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_PENDING_REMOVAL;
+export const BEFORE_LAST_MIGRATION = BEFORE_REQUEST_ITEMS;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

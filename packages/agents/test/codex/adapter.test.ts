@@ -593,6 +593,18 @@ describe("the Codex adapter", () => {
     });
   });
 
+  it("#4211: an approval names the command it waits on, by its item's id", async () => {
+    const play = playCodex("process_ended");
+    const session = await play.open({ permissionMode: "ask" });
+    await session.startTurn(turn("Check the tool server answers."));
+    const request = (await play.events.until(asked)) as RequestEvent;
+    const [command] = play.events.of("work_item");
+    expect(command).toMatchObject({ kind: "command", status: "running" });
+    expect(request.itemId).toBe(command!.id);
+    await play.events.until(closed);
+    play.player.finish();
+  });
+
   it("stops the turn and the process when the session closes mid-turn", async () => {
     const play = playCodex("process_ended", { holdAt: ["item/commandExecution/requestApproval"] });
     const session = await play.open({ permissionMode: "ask" });

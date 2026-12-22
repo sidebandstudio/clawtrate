@@ -227,6 +227,8 @@ export type OwnerCall =
 
 /** The call by which a connection says what its app understands, before a task is sent to it. */
 const UNDERSTANDS = "connection.understands";
+/** The call by which a connection says no one reads a task it follows, or reads it again. */
+const UNSEEN = "task.unseen";
 
 interface Connection {
   /** A cursor belongs to one socket, including across reconnects of the same device. */
@@ -248,6 +250,11 @@ interface Connection {
   tasks: Map<string, number>;
   /** Each followed task's unfollow of `live`. */
   live: Map<string, () => void>;
+  /**
+   * The tasks it said no one reads (`task.unseen`), such as a chat held open out of sight: its
+   * follow of one leaves a reply in it unread.
+   */
+  unseen: Set<string>;
   /** The size of the last frame sent while nothing was waiting: it may still be going out. */
   inFlight: number;
   /** Aborts when the socket closes: a call still running for it is ended. */
@@ -656,7 +663,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const given =
         kind === "call.start"
           ? { ...payload, startedBy: deviceId ?? null }
-          : kind === "bot.move"
+          : kind === "bot.relocate"
             ? { ...payload, there: thereNow(payload.worksOn) }
             : payload;
       const { committed, receipt } = record.commit({
@@ -699,8 +706,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(refusedKind !== null && { kind: refusedKind }),
         };
       }
-      const { resultSequence: sequence, made } = receipt;
-      return { t: "result", id, ok: true, committed, sequence, made };
+      const { resultSequence: sequence, made, acceptedAt: at } = receipt;
+      return { t: "result", id, ok: true, committed, sequence, made, at };
     } catch (error) {
       lastError = error;
       return { t: "result", id, ok: false, reason: "failed" };
@@ -837,6 +844,30 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
   };
 
+  /**
+   * `task.unseen { taskId, unseen }`: whether this connection's follow of a task it follows counts
+   * as someone reading it. Kept until it unfollows the task.
+   */
+  const unseen = (
+    connection: Connection,
+    scopes: readonly Scope[],
+    frame: ClientFrame & { t: "call" },
+  ): ServerFrame => {
+    const { id, payload } = frame;
+    if (!scopes.includes(callScope(UNSEEN)!)) {
+      return { t: "answer", id, ok: false, reason: "not allowed" };
+    }
+    const { taskId } = payload;
+    if (typeof taskId !== "string" || typeof payload.unseen !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
+    if (!connection.tasks.has(taskId))
+      return { t: "answer", id, ok: false, reason: "not followed" };
+    if (payload.unseen) connection.unseen.add(taskId);
+    else connection.unseen.delete(taskId);
+    return { t: "answer", id, ok: true, value: null };
+  };
+
   // One live.follow subscription per followed task, stringifying each streaming piece once across
   // all connections watching that task.
   const liveChannels = new Map<string, { followers: Set<Connection>; unfollow: () => void }>();
@@ -919,6 +950,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
 
   const unfollowTask = (connection: Connection, taskId: string): void => {
     connection.tasks.delete(taskId);
+    connection.unseen.delete(taskId);
     connection.live.get(taskId)?.();
     connection.live.delete(taskId);
   };
@@ -1007,7 +1039,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       .subscriptions.filter((each) => programs?.signInOf(each)?.state === "ready")
       .map((each) => each.id);
   /**
-   * What `bot.move` finds where it would move a bot, as the command comes: for a machine bots work
+   * What `bot.relocate` finds where it would move a bot, as the command comes: for a machine bots work
    * on, its name, whether it runs turns and is linked, whether it has said its sign-ins, and the
    * agents signed in there, each by its kind as the one sign-in a machine runs; for this engine
    * (null), its own signed-in subscriptions.
@@ -1090,6 +1122,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       routineGuards: true,
       proposalReceipts: true,
       pageRevisions: true,
+      // A machine's own bots may be moved here on its link (`move.ts`).
+      ...(scopes.includes("work") && { moves: true as const }),
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
       ...(options.macComputer &&
         scopes.includes("manage") && {
@@ -1178,7 +1212,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // A move onto a machine is judged on its sign-ins as it says them now, so it looks first:
         // one signed out there since it last said is seen (#2534).
         const { worksOn } = frame.payload;
-        const onto = frame.kind === "bot.move" && typeof worksOn === "string" ? worksOn : undefined;
+        const onto =
+          frame.kind === "bot.relocate" && typeof worksOn === "string" ? worksOn : undefined;
         if (onto === undefined || machines === undefined || !scopes.includes("manage"))
           return answer();
         return void machines.look(onto).then(() => {
@@ -1189,6 +1224,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       case "call": {
         if (frame.t === "call" && frame.kind === UNDERSTANDS) {
           return send(connection, understands(connection, scopes, frame));
+        }
+        if (frame.t === "call" && frame.kind === UNSEEN) {
+          return send(connection, unseen(connection, scopes, frame));
         }
         // A page of a task's history is a task sent, in the connection's view.
         const history = frame.t === "read" && frame.kind === "task.history";
@@ -1282,6 +1320,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       shell: false,
       tasks: new Map(),
       live: new Map(),
+      unseen: new Set(),
       inFlight: 0,
       gone: new AbortController(),
       answered: true,
@@ -1469,7 +1508,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const local = `${name.includes(":") ? `[${name}]` : name}:${address.port}`.toLowerCase();
   tools?.listening(`http://${local}${MCP_PATH}`);
 
-  /** A bot's whole message or an open request, in a task no socket follows, leaves it unread. */
+  /**
+   * A bot's whole message or an open request, in a task no socket follows, or only one that said
+   * no one reads it (`task.unseen`), leaves it unread.
+   */
   const markUnread = (event: StoredEvent): void => {
     const { taskId } = event;
     const arrived =
@@ -1479,7 +1521,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           (event.kind === "message.sent" && event.payload.role === "bot"))) ||
       (event.kind === "request.changed" && event.payload.status === "open");
     if (!arrived || taskId === null) return;
-    if ([...connections].some((connection) => connection.tasks.has(taskId))) return;
+    const reads = (connection: Connection) =>
+      connection.tasks.has(taskId) && !connection.unseen.has(taskId);
+    if ([...connections].some(reads)) return;
     try {
       record.commit({
         id: `${REPORT_ID_PREFIX}unread:${event.eventId}`,

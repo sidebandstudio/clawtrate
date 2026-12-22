@@ -1120,7 +1120,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
             : agent;
       // On another machine only a move, which checks the sign-in there, changes what it runs on;
       // the one it runs on, named again, changes nothing and is no choice made here.
-      const there = row.worksOn !== null && command.kind !== "bot.move";
+      const there = row.worksOn !== null && command.kind !== "bot.relocate";
       if (there && (agent !== row.agent || (named !== undefined && named !== row.subscription))) {
         return { refused: onAMachineLine(row.name) };
       }
@@ -1193,7 +1193,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
    * sign-in of each agent, named by the agent's kind, so a name matching one here never chooses.
    * A turn under way finishes where it started, and one waiting stays bound where it was sent.
    */
-  "bot.move": (state, command, newId) =>
+  "bot.relocate": (state, command, newId) =>
     decide(() => {
       const { worksOn, subscription } = command.payload;
       const there = (command.payload.there ?? {}) as {
@@ -1234,7 +1234,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const payload = { botId: row.id, subscription: found.id, ...other, ...model };
       const update = BOT_DECIDERS["bot.update"]!(state, { ...command, payload }, newId);
       if ("refused" in update) return update;
-      const moved = { kind: "bot.moved", payload: { botId: row.id, worksOn } };
+      const moved = { kind: "bot.relocated", payload: { botId: row.id, worksOn } };
       return { ...update, events: [...update.events, moved] };
     }),
 
@@ -1633,7 +1633,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready", event.sequence),
   // Chosen only at home: a machine's sign-in shares its agent's kind with this engine's own, and
   // a bot back from a machine never comes back on it as though it were chosen here.
-  "bot.moved"(db, event) {
+  "bot.relocated"(db, event) {
     const { botId, worksOn } = event.payload;
     const there = typeof worksOn === "string";
     db.prepare("UPDATE bots SET works_on = ?, subscription_chosen = ? WHERE id = ?").run(

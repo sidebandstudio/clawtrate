@@ -48,7 +48,7 @@ import type {
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { briefRunText, freezeBrief, handedBrief } from "../briefs/state.ts";
-import { REMOTE_TURNS_OFF, worksElsewhere } from "../bots/bot.ts";
+import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import { learnedSkills, type SeenSkill } from "../bots/learned.ts";
@@ -81,6 +81,7 @@ import {
   KEPT_A_TURN,
   MACHINE_GONE,
   MachineGoneError,
+  REMOTE_TURNS_OFF,
   SENT_TOO_MUCH,
   type MachineHub,
 } from "../remote.ts";
@@ -1485,7 +1486,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return;
       }
       case "request": {
-        const { id: requestId, kind, prompt, options: choices, status, action } = event;
+        const { id: requestId, kind, prompt, options: choices, status, action, itemId } = event;
         if (status === "open") turn.asking.add(requestId);
         else turn.asking.delete(requestId);
         report(turn, "turn.request", {
@@ -1495,6 +1496,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           options: [...choices],
           status,
           ...(action === undefined ? {} : { action }),
+          ...(itemId === undefined ? {} : { itemId }),
         });
         return;
       }

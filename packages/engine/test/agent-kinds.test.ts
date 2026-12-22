@@ -587,6 +587,7 @@ describe("migration 35", () => {
       action_json: null,
       answered_at: null,
       closed_by_restart: null,
+      item_id: null,
     }));
     expect(kept(after)).toEqual([unreplied, untimed, unasked]);
     expect(after.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });
