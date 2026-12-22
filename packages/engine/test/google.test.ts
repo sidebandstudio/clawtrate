@@ -759,8 +759,9 @@ it("#3633: disconnect asks once, revokes before deleting and clears the grants e
   vi.spyOn(s.keychain, "delete").mockRejectedValueOnce(new Error("locked"));
   expect(await disconnect()).toEqual({ kind: "credential-kept" });
   expect(s.current()).toMatchObject({ state: "needs-reconnect", revokePending: true, grants: [] });
+  // Google already ended it, but its answer now is only that this sign-in is invalid.
   s.fake.revokeStatus = 400;
-  expect(await disconnect()).toEqual({ kind: "disconnected" });
+  expect(await disconnect()).toEqual({ kind: "removed-here" });
   expect(await s.keychain.get(id)).toBeUndefined();
   expect(s.current()).toMatchObject({ state: "disconnected", scopes: [], grants: [] });
   expect(s.current()).not.toHaveProperty("revokePending");
@@ -1578,10 +1579,6 @@ it("#4018: a sign-in Google revoked but this computer couldn't delete stays pend
   await s.sign();
   const second = s.record.shell().connections!.find((row) => row.id !== id)!.id;
   const kept = await s.keychain.get(second);
-  // Removing here is only for a revocation Google hasn't confirmed.
-  await expect(
-    forgetGoogle(s.engine, id, s.record.shell().sequence, async () => true),
-  ).rejects.toThrow();
   vi.spyOn(s.keychain, "delete").mockRejectedValueOnce(new Error("locked"));
   expect(await disconnectGoogle(s.engine, id, s.record.shell().sequence, async () => true)).toEqual(
     { kind: "credential-kept" },
@@ -1628,7 +1625,6 @@ it("#4018: a confirmation works only for the action it was asked for, so Disconn
   const answer = (kind: string, confirmation: string) =>
     s.engine.call(kind, { connectionId: id, reviewed: reviewed(), confirmation, confirmed: true });
   await expect(ask()).rejects.toThrow("The account could not be updated.");
-  await expect(ask("forget")).rejects.toThrow("The account has changed.");
   s.fake.revokeStatus = 503;
   expect(await disconnectGoogle(s.engine, id, reviewed(), async () => true)).toEqual({
     kind: "google-unconfirmed",
@@ -1639,7 +1635,7 @@ it("#4018: a confirmation works only for the action it was asked for, so Disconn
   expect(s.fake.revocations).toBe(1);
   expect(await s.keychain.get(id)).toEqual(token);
   expect(s.current()).toMatchObject({ state: "needs-reconnect", revokePending: true });
-  s.fake.revokeStatus = 400;
+  s.fake.revokeStatus = 200;
   expect(await answer("connection.disconnect", await ask("disconnect"))).toEqual({
     outcome: "disconnected",
   });
@@ -1677,13 +1673,6 @@ it("#4018: signing in again while a revocation is pending replaces the sign-in a
       confirmed: true,
     }),
   ).rejects.toThrow();
-  await expect(
-    s.engine.call("connection.disconnect.ask", {
-      connectionId: id,
-      reviewed: s.record.shell().sequence,
-      action: "forget",
-    }),
-  ).rejects.toThrow("The account has changed.");
   expect(s.fake.revocations).toBe(1);
   expect(await s.keychain.get(id)).toEqual(fresh);
   expect(s.current().grants).toEqual([]);
@@ -2172,32 +2161,177 @@ it("#4249: a finishing answer withheld past Cancel or the time limit is unknown,
   expect(s.fake.exchanges).toBe(2);
 });
 
-it("#4249: Connect with a disconnected account names its row, which stays disconnected until signed in again", async () => {
+it("#4249: Connect with a disconnected account names its row, which no bot can use until signed in again", async () => {
   const s = await setup();
   await s.sign();
   const id = s.current().id;
   expect(s.grant("read")).toBe("accepted");
-  expect(await disconnectGoogle(s.engine, id, s.record.shell().sequence, async () => true)).toEqual(
-    {
-      kind: "disconnected",
-    },
-  );
-  const disconnected = s.current();
-  expect(disconnected).toMatchObject({ state: "disconnected", scopes: [], grants: [] });
-  const writes = vi.spyOn(s.keychain, "set");
+  await disconnectGoogle(s.engine, id, s.record.shell().sequence, async () => true);
+  expect(s.current()).toMatchObject({ state: "disconnected", scopes: [], grants: [] });
   expect(await s.sign()).toEqual({ kind: "already-connected", connectionId: id });
-  expect(s.current()).toEqual(disconnected);
-  expect(writes).not.toHaveBeenCalled();
-  expect(await s.keychain.get(id)).toBeUndefined();
-  expect(s.fake.revocations).toBe(1);
+  expect(s.current()).toMatchObject({ state: "needs-reconnect", scopes: [], grants: [] });
+  await expect(s.accounts.use!.access(id, new AbortController().signal)).rejects.toThrow();
   // Signing in again on that row is what connects it, with every bot still off.
   const again = { kind: "connection.reconnect", connectionId: id, groups: ["mail"] } as const;
   expect(await s.sign(again)).toEqual({ kind: "connected", connectionId: id });
   expect(s.current()).toMatchObject({ state: "connected", grants: [] });
   expect(s.current()).not.toHaveProperty("revokePending");
+  expect(s.record.shell().connections).toHaveLength(1);
 });
 
-it("#4249: Connect finds a pending removal without reviving access or replacing the sign-in kept for a retry", async () => {
+it("#4283: after Connect with a disconnected account the owner can end what Google kept, at Google or only on this computer, and Google is asked only when chosen", async () => {
+  const s = await setup();
+  await s.sign();
+  const id = s.current().id;
+  const remove = (how: typeof disconnectGoogle | typeof forgetGoogle) =>
+    how(s.engine, id, s.record.shell().sequence, async () => true);
+  await remove(disconnectGoogle);
+  expect(s.fake.revocations).toBe(1);
+
+  expect((await s.sign()).kind).toBe("already-connected");
+  expect(s.current()).toMatchObject({ state: "needs-reconnect", revokePending: true, grants: [] });
+  const kept = await s.keychain.get(id);
+  expect(kept).toBeDefined();
+  expect(s.fake.revocations).toBe(1);
+  expect(await remove(disconnectGoogle)).toEqual({ kind: "disconnected" });
+  expect(s.fake.revoked.at(-1)).toBe(kept!.refresh);
+  expect(s.fake.revocations).toBe(2);
+
+  await s.sign();
+  expect(await s.keychain.get(id)).toBeDefined();
+  expect(await remove(forgetGoogle)).toEqual({ kind: "removed-here" });
+  expect(s.fake.revocations).toBe(2);
+  expect(s.current()).toMatchObject({ state: "disconnected", scopes: [], grants: [] });
+  expect(s.current()).not.toHaveProperty("revokePending");
+  expect(await s.keychain.get(id)).toBeUndefined();
+
+  // The keychain can't keep it: the account still says Google lists Clawtrate, and removing it
+  // never claims that Google confirmed.
+  vi.spyOn(s.keychain, "set").mockRejectedValueOnce(new Error("locked"));
+  expect(await s.sign()).toEqual({ kind: "already-connected", connectionId: id });
+  expect(s.current()).toMatchObject({ state: "needs-reconnect", revokePending: true });
+  expect(await remove(disconnectGoogle)).toEqual({ kind: "removed-here" });
+  expect(s.fake.revocations).toBe(2);
+});
+
+it("#4283: Disconnect says Google confirmed only when Google ended the access, never because the sign-in here was already invalid", async () => {
+  const s = await setup();
+  await s.sign();
+  const id = s.current().id;
+  const remove = () => disconnectGoogle(s.engine, id, s.record.shell().sequence, async () => true);
+  // As after a changed password: this one is dead, and Google may still list Clawtrate.
+  s.fake.revokeStatus = 400;
+  expect(await remove()).toEqual({ kind: "removed-here" });
+  expect(s.current()).toMatchObject({ state: "disconnected", scopes: [], grants: [] });
+  expect(s.current()).not.toHaveProperty("revokePending");
+  expect(await s.keychain.get(id)).toBeUndefined();
+  s.fake.revokeStatus = 200;
+  await s.sign({ kind: "connection.reconnect", connectionId: id, groups: ["mail"] });
+  expect(await remove()).toEqual({ kind: "disconnected" });
+  expect(s.fake.revocations).toBe(2);
+});
+
+for (const [how, remove] of [
+  ["Disconnect", disconnectGoogle],
+  ["removing it only on this computer", forgetGoogle],
+] as const)
+  it(`#4283: ${how} confirmed while Google answers a Connect of the same account ends the newest sign-in with it`, async () => {
+    const s = await setup();
+    await s.sign();
+    const id = s.current().id;
+    const first = await s.keychain.get(id);
+    const exchanging = Promise.withResolvers<void>();
+    const answered = Promise.withResolvers<void>();
+    onTestFinished(() => answered.resolve());
+    s.fake.beforeExchange = async () => {
+      exchanging.resolve();
+      await answered.promise;
+    };
+    const signing = s.sign();
+    await exchanging.promise;
+    const other = s.calls(await owner(s.server.port));
+    const removing = remove(other, id, s.record.shell().sequence, async () => true);
+    await vi.waitFor(() => expect(s.current().revokePending).toBe(true));
+    answered.resolve();
+    expect((await signing).kind).toBe("already-connected");
+    expect((await removing).kind).toBe(remove === forgetGoogle ? "removed-here" : "disconnected");
+    // Google is asked once, for the newest one, or never.
+    expect(s.fake.revoked).toHaveLength(remove === forgetGoogle ? 0 : 1);
+    expect(s.fake.revoked).not.toContain(first!.refresh);
+    expect(s.current()).toMatchObject({ state: "disconnected", grants: [] });
+    expect(await s.keychain.get(id)).toBeUndefined();
+  });
+
+it("#4283: choosing another account that is disconnected here while signing in again on one lets the owner end that one too", async () => {
+  const s = await setup();
+  await s.sign();
+  const id = s.current().id;
+  await disconnectGoogle(s.engine, id, s.record.shell().sequence, async () => true);
+  const { address, subject } = s.fake;
+  s.fake.address = "second@example.com";
+  s.fake.subject = randomUUID();
+  await s.sign();
+  const row = (one: boolean) =>
+    s.record.shell().connections!.find((each) => (each.id === id) === one)!;
+  const second = row(false);
+  Object.assign(s.fake, { address, subject });
+  const again = {
+    kind: "connection.reconnect",
+    connectionId: second.id,
+    groups: ["mail"],
+  } as const;
+  expect(await s.sign(again)).toEqual({ kind: "account-mismatch" });
+  expect(row(false)).toEqual(second);
+  expect(row(true)).toMatchObject({ state: "needs-reconnect", revokePending: true, grants: [] });
+  const kept = await s.keychain.get(id);
+  expect(await disconnectGoogle(s.engine, id, s.record.shell().sequence, async () => true)).toEqual(
+    { kind: "disconnected" },
+  );
+  expect(s.fake.revoked.at(-1)).toBe(kept!.refresh);
+});
+
+it("#4283: Connect with an account that needs signing in again leaves its row as it was, and only the owner's Disconnect reads the newest sign-in, which asks Google to end it", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  await s.sign();
+  const id = s.current().id;
+  const first = await s.keychain.get(id);
+  s.fake.refreshStatus = 401;
+  await expect(s.engine.call("connection.refresh", { connectionId: id })).rejects.toThrow();
+  const listed = s.current();
+  expect(listed.state).toBe("needs-reconnect");
+  s.fake.refreshStatus = 200;
+  expect(await s.sign()).toEqual({ kind: "already-connected", connectionId: id });
+  expect(s.current()).toEqual(listed);
+  const newest = await s.keychain.get(id);
+  expect(newest?.refresh).not.toBe(first?.refresh);
+
+  // No bot's use, refresh or start of the engine reads it.
+  const read = vi.spyOn(s.keychain, "get");
+  const refreshes = s.fake.refreshes;
+  const unused = async (on: Pick<typeof s, "accounts" | "engine">) => {
+    const { signal } = new AbortController();
+    await expect(on.accounts.use!.access(id, signal)).rejects.toThrow();
+    await on.accounts.use!.recheck(id, signal, newest!.access);
+    await expect(on.engine.call("connection.refresh", { connectionId: id })).rejects.toThrow();
+  };
+  await unused(s);
+  const again = await s.restart();
+  await unused(again);
+  expect(read).not.toHaveBeenCalled();
+  expect(s.fake.refreshes).toBe(refreshes);
+  expect(again.record.shell().connections).toEqual([listed]);
+  expect(s.fake.revoked).toEqual([]);
+
+  const reviewed = again.record.shell().sequence;
+  expect(await disconnectGoogle(again.engine, id, reviewed, async () => true)).toEqual({
+    kind: "disconnected",
+  });
+  expect(s.fake.revoked).toEqual([newest?.refresh]);
+  expect(await s.keychain.get(id)).toBeUndefined();
+});
+
+it("#4249: Connect finds a pending removal without reviving access, and the retry ends the newest sign-in", async () => {
   const s = await setup();
   await s.sign();
   const id = s.current().id;
@@ -2214,6 +2348,12 @@ it("#4249: Connect finds a pending removal without reviving access or replacing 
   expect(pending).toMatchObject({ state: "needs-reconnect", revokePending: true, grants: [] });
   expect(await s.sign()).toEqual({ kind: "already-connected", connectionId: id });
   expect(s.current()).toEqual(pending);
-  expect(await s.keychain.get(id)).toEqual(kept);
+  const newest = await s.keychain.get(id);
+  expect(newest?.refresh).not.toBe(kept?.refresh);
   expect(s.fake.revocations).toBe(1);
+  s.fake.revokeStatus = 200;
+  expect(await disconnectGoogle(s.engine, id, s.record.shell().sequence, async () => true)).toEqual(
+    { kind: "disconnected" },
+  );
+  expect(s.fake.revoked.at(-1)).toBe(newest?.refresh);
 });

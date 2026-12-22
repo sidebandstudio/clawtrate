@@ -146,17 +146,21 @@ export function googleProvider(clientId: string, testOrigin?: string) {
       );
       return { scopes: granted, value: { ...value, address: previous.address } };
     },
+    /**
+     * True once Google ends the account's access. False if this sign-in was already invalid, which
+     * says nothing of the access: it can stop working by itself, or a newer one can hold it.
+     */
     async revoke(value: GoogleToken, signal: AbortSignal) {
       const response = await request("revoke", signal, {
         method: "POST",
         body: new URLSearchParams({ token: value.refresh }),
       });
-      if (response.status === 200) return;
+      if (response.status === 200) return true;
       if (
         response.status === 400 &&
         ((await response.json()) as { error?: unknown }).error === "invalid_token"
       )
-        return;
+        return false;
       throw new Error();
     },
   };
