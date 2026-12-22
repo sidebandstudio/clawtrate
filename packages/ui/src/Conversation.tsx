@@ -239,7 +239,8 @@ const Turn = memo(function Turn({
   /** Who started the task, for the brief it wrote (F-565). */
   starter?: Starter | null;
 }) {
-  if (item.brief && starter) return <BriefTurn text={itemText(item)} starter={starter} />;
+  if (item.brief && starter)
+    return <BriefTurn text={itemText(item)} messageId={item.messageId} starter={starter} />;
   const role = item.role === "user" ? "user" : "assistant";
   const time = role === "user" && item.timestamp !== null ? fullDate(item.timestamp) : undefined;
   return (

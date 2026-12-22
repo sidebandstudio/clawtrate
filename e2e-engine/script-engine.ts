@@ -36,6 +36,9 @@ export const SAID = {
   done: "All done.",
   notes: "That file does not exist, so the step failed. I will carry on without it.",
   readTask: "I read the task you gave me.",
+  /** What a bot says before it reads its own task, and once it has. */
+  readOwnFirst: "Before I answer, I look at this task.",
+  readOwn: "This task is up to date.",
   started: "I'll start a task for the hedge.",
   startedSlow: "I started a task for the path.",
   draftAfter: "Want it shorter?",
@@ -181,6 +184,15 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
         changes: [{ path: "notes/scratch.md", kind: "made" }],
       }),
       { type: "say", pieces: [SAID.narrationLast] },
+    ];
+  // A note before a Clawtrate tool, held open after it until the check calls `release`: the note is
+  // folded under the live row, then under the run's line.
+  if (/\bcheck this task slowly\b/i.test(text))
+    return [
+      { type: "say", pieces: [SAID.readOwnFirst] },
+      { type: "tool", id: "check-own", tool: "read_task", input: {} },
+      { type: "pause", ms: 1 },
+      { type: "say", pieces: [SAID.readOwn] },
     ];
   // A Clawtrate tool, then a file change: the run's steps fold under its line once it ends.
   if (/\bread this task, then write the plan\b/i.test(text))

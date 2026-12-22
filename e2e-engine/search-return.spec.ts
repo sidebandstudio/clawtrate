@@ -6,10 +6,10 @@
 // CLAWTRATE_SEARCH_PICTURES set to a folder, the results and the message landed on are also saved
 // there as pictures: at 1440 wide and at phone width, dark and then light. A message taller than
 // the chat is landed on at its top, its ring going when its chat is left; a message hit on a file
-// delivery lands on the delivery; a hit only in a sent quote rings the whole message; and a hit in
-// a bot-started task's brief, or in a progress note inside a folded run, opens its chat without
-// landing on it (#4046).
-import { expect, test, type Page } from "@playwright/test";
+// delivery lands on the delivery; a hit only in a sent quote rings the whole message; a hit in a
+// bot-started task's brief lands on the brief; and a hit in a progress note inside a folded run opens
+// the fold and lands on the note, whether the run has ended or goes on (#4046).
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { randomBytes } from "node:crypto";
 import { HEDGE, SAID, startScriptEngine, type ScriptEngine } from "./script-engine.ts";
 import { seedBot, seedTask } from "./seed.ts";
@@ -398,9 +398,30 @@ test("#3876: a hit only in a sent quote rings the whole message, the quote and i
   expect(await ringed(landed.getByText("What is there?", { exact: true }))).toBe(true);
 });
 
-test("#3876: a hit in a bot-started task's brief opens its chat without landing on it (#4046)", async ({
-  page,
-}) => {
+/** The item landed on, whole between the header and the composer, and the one thing ringed. */
+async function landedWhole(page: Page, item: Locator) {
+  await expect(palette(page)).toHaveCount(0);
+  await expect(item).toHaveAttribute("data-found", "ring");
+  await expect(page.locator(".transcript [data-found-ring]")).toHaveCount(1);
+  expect(await item.evaluate((element) => element.matches("[data-found-ring]"))).toBe(true);
+  const header = (await page.locator(".conversation-header").boundingBox())!;
+  const view = (await transcript(page).boundingBox())!;
+  const box = (await item.boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
+  expect(box.y + box.height).toBeLessThanOrEqual(view.y + view.height);
+}
+
+/** At phone width, from the chat's end, the same result opened again from the words Search kept. */
+async function landsAtPhoneWidth(page: Page, item: Locator) {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await transcript(page).evaluate((view) => view.scrollTo({ top: view.scrollHeight }));
+  await expect(item).not.toBeInViewport();
+  await again(page);
+  await messageRows(page).click();
+  await landedWhole(page, item);
+}
+
+test("#4046: a hit in a bot-started task's brief lands on the brief, ringed", async ({ page }) => {
   const bot = await seedBot(own.url, "Briar");
   await seedTask(own.url, bot, "Garden plans");
   await openBot(page, "Briar", "Garden plans");
@@ -414,16 +435,18 @@ test("#3876: a hit in a bot-started task's brief opens its chat without landing 
   await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
   await say(page, "Give me the long answer again", () => expect(longEnds(page)).toHaveCount(2));
   await expect(brief).not.toBeInViewport();
+  await composer(page).fill(DRAFT);
   await search(page, "hedge along the lane");
   await expect(messageRows(page)).toHaveCount(1);
   await messageRows(page).click();
-  await expect(palette(page)).toHaveCount(0);
+  await landedWhole(page, brief);
   await expect(page.locator(".title-pill-task")).toHaveText(HEDGE.title);
-  await expect(transcript(page)).toBeVisible();
-  await expect(marks(page)).toHaveCount(0);
+  await expect(composer(page)).toHaveValue(DRAFT);
+  await picture(page, "search-brief");
+  await landsAtPhoneWidth(page, brief);
 });
 
-test("#3876: a hit in a progress note inside a folded run opens its chat without landing on it (#4046)", async ({
+test("#4046: a hit in a progress note inside a folded run opens the run and lands on the note, ringed", async ({
   page,
 }) => {
   await seedBot(own.url, "Fern");
@@ -434,13 +457,49 @@ test("#3876: a hit in a progress note inside a folded run opens its chat without
   own.release();
   await expect(transcript(page).getByText(SAID.narrationLast, { exact: true })).toHaveCount(1);
   await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
-  const run = transcript(page).getByTestId("run-line").filter({ hasText: SAID.narrationFirst });
+  const run = transcript(page).getByTestId("run-line").filter({ hasText: SAID.narrationMiddle });
   await expect(run).toHaveCount(1);
-  await expect(run.locator(".run-note").filter({ hasText: SAID.narrationFirst })).toBeHidden();
-  await search(page, SAID.narrationFirst);
+  const note = run.locator(".run-note").filter({ hasText: SAID.narrationMiddle });
+  await expect(note).toBeHidden();
+  await search(page, SAID.narrationMiddle);
   await expect(messageRows(page)).toHaveCount(1);
   await messageRows(page).click();
-  await expect(palette(page)).toHaveCount(0);
-  await expect(transcript(page)).toBeVisible();
-  await expect(marks(page)).toHaveCount(0);
+  await landedWhole(page, note);
+  await expect(run).toHaveAttribute("open", "");
+  await picture(page, "search-note");
+  await landsAtPhoneWidth(page, note);
+  // Closed by hand, the run opens again for the same result.
+  await run.locator("summary").first().click();
+  await expect(note).toBeHidden();
+  await again(page);
+  await messageRows(page).click();
+  await landedWhole(page, note);
+});
+
+test("#4046: a hit in a progress note folded under a run still going opens its live row, then its line once it ends", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Sorrel");
+  await openBot(page, "Sorrel");
+  await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
+  await composer(page).fill("Please check this task slowly");
+  await composer(page).press("Enter");
+  const panel = page.getByTestId("status-panel");
+  const live = panel.locator(".run-note").filter({ hasText: SAID.readOwnFirst });
+  await expect(live).toHaveCount(1);
+  await expect(live).toBeHidden();
+  await search(page, SAID.readOwnFirst);
+  await expect(messageRows(page)).toHaveCount(1);
+  await messageRows(page).click();
+  await landedWhole(page, live);
+  await expect(page.getByTestId("status-line")).toHaveAttribute("aria-expanded", "true");
+  own.release();
+  await expect(transcript(page).getByText(SAID.readOwn, { exact: true })).toHaveCount(1);
+  await expect(panel).toHaveCount(0);
+  const run = transcript(page).getByTestId("run-line").filter({ hasText: SAID.readOwnFirst });
+  const note = run.locator(".run-note").filter({ hasText: SAID.readOwnFirst });
+  await expect(note).toBeHidden();
+  await again(page);
+  await messageRows(page).click();
+  await landedWhole(page, note);
 });
