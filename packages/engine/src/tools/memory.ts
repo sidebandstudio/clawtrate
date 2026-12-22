@@ -8,7 +8,7 @@ import {
   type MemoryPlace,
 } from "../memory/index.ts";
 import type { MemoryScope, MemorySource } from "../wire/frames.ts";
-import { defineTool, refuse, type ToolContext } from "./tool.ts";
+import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
 
 const SCOPE = z
   .enum(["personal", "bot", "task"])
@@ -16,6 +16,10 @@ const SCOPE = z
     "personal: the person's profile, for what is true of the person, which each of their bots " +
       "that uses it is given; bot: your own memory, MEMORY.md; task: notes for this task alone.",
   );
+
+const SCOPE_ELSEWHERE = z
+  .enum(["bot", "task"])
+  .describe("bot: your own memory, MEMORY.md; task: notes for this task alone.");
 
 const WHERE: Record<MemoryScope, string> = {
   personal: "the person's profile",
@@ -143,3 +147,20 @@ export const replaceMemoryTool = defineTool({
     };
   },
 });
+
+/**
+ * The memory tools as a session on another computer has them: no personal scope, as the person's
+ * profile stays on this one (#2531).
+ */
+export const MEMORY_TOOLS_ELSEWHERE: readonly Tool[] = [
+  {
+    ...rememberTool,
+    description:
+      "Saves one thing to remember, in a scope: bot for what you should know next time, task for " +
+      "what matters only in this task. Each is given to you at the start of your turns. Returns " +
+      "the text as saved, that it was already there, or why it was refused.",
+    input: { ...rememberTool.input, scope: SCOPE_ELSEWHERE },
+  },
+  { ...forgetTool, input: { ...forgetTool.input, scope: SCOPE_ELSEWHERE } },
+  { ...replaceMemoryTool, input: { ...replaceMemoryTool.input, scope: SCOPE_ELSEWHERE } },
+];
