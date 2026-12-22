@@ -152,6 +152,8 @@ test("#3857: a trip file given to a bot answers the train time, opens as given, 
   // with a message, and its row claims no time a turn had it.
   await expect(has(page)).not.toContainText("Otto gets it with your next message.");
   await expect(row(page, "trip.txt").locator(".kn-line")).toHaveText("File · For Otto");
+  // Nothing is said under the list.
+  await expect(has(page).locator(":scope > p")).toHaveCount(0);
   await openKnowledge(page);
   await expect(row(page, "trip.txt").locator(".kn-line")).toHaveText("File · For Otto");
 
@@ -308,4 +310,55 @@ test("#3857: a file that's gone from the bot's folder fails to open, says what t
   await picture(page, "9-missing-remove", missing);
   await confirm.getByRole("button", { name: "Remove file" }).click();
   await expect(row(page, "notes.txt")).toHaveCount(0);
+});
+
+test("#3857: the list, open beside the chat, is read again on the bot's next turn", async ({
+  page,
+}) => {
+  const folder = join(own.home, "bots", botId);
+  await page.goto(own.url);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Otto(,|$)/ })
+    .click();
+  await openKnowledge(page);
+  await knowledge(page)
+    .getByRole("radio", { name: /^Use this file/ })
+    .click();
+  await addFile(page, "tickets.txt", "Coach C, seat 14.\n");
+  await knowledge(page).getByRole("button", { name: "Add to Otto" }).click();
+  await expect(row(page, "tickets.txt")).toBeVisible();
+  await expect(row(page, "tickets.txt")).not.toHaveAttribute("data-missing", "");
+  // Taken out of the folder outside Clawtrate. Nothing on the page is touched: the next turn
+  // alone reads the list again.
+  rmSync(join(folder, "references", "tickets.txt"));
+  await composer(page).fill("Say hello");
+  await composer(page).press("Enter");
+  await expect(row(page, "tickets.txt")).toHaveAttribute("data-missing", "");
+  await expect(row(page, "tickets.txt")).toContainText("tickets.txt isn't in Otto's files now.");
+  await picture(page, "11-read-again", row(page, "tickets.txt"));
+});
+
+test("#3857: a name the bot already has is refused in the engine's words, and the list keeps one file", async ({
+  page,
+}) => {
+  await page.goto(own.url);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Otto(,|$)/ })
+    .click();
+  await openKnowledge(page);
+  await knowledge(page)
+    .getByRole("radio", { name: /^Use this file/ })
+    .click();
+  await addFile(page, "hotel.txt", "Check in after 3 PM.\n");
+  await knowledge(page).getByRole("button", { name: "Add to Otto" }).click();
+  await expect(row(page, "hotel.txt")).toBeVisible();
+  await addFile(page, "hotel.txt", "Check out by 11 AM.\n");
+  await knowledge(page).getByRole("button", { name: "Add to Otto" }).click();
+  await expect(knowledge(page).getByRole("alert")).toHaveText(
+    "This bot already has a file named hotel.txt. Remove it first, or give yours another name.",
+  );
+  await expect(row(page, "hotel.txt")).toHaveCount(1);
+  await picture(page, "12-name-taken", knowledge(page).getByRole("alert"));
 });

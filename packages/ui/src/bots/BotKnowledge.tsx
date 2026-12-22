@@ -2,9 +2,10 @@
 // reference, a text file or a passage, and chooses how the bot takes it. Use this file puts it in
 // the bot's files, Remember this saves it to its memory in the scope chosen, and Follow these steps
 // makes one of its skills; each says where it came from. Below, what the bot has of what it was
-// given, each with whom it is for, where it came from and when a turn last had it. Removing a file
-// leaves what was remembered from it, and the other way round. Nothing here grants anything:
-// what the bot may do is its Permissions, which the engine enforces.
+// given, each with whom it is for and where it came from. Removing a file leaves what was
+// remembered from it, and the other way round. Someone who may only read sees the list, with
+// nothing to give or remove. Nothing here grants anything: what the bot may do is its
+// Permissions, which the engine enforces.
 import type { BotReferences, ConnectionState, MemoryScope, ReferenceOrigin } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
@@ -55,7 +56,6 @@ import {
   REMOVE_STEPS,
   REMOVE_THIS_MEMORY,
   removedLine,
-  removeFailed,
   removeFileLine,
   removeMemoryLine,
   removeMissingLine,
@@ -177,6 +177,9 @@ export function KnowledgePage({
     file === null ? { kind: "passage" } : { kind: "file", name: file };
   const shownStepsName = stepsName ?? stepsNameOf(file);
   const shownWhen = stepsWhen ?? firstLine(text);
+  // What the chosen way can't do. A word, not a hook, but named like one: the lint's rules of
+  // hooks want it called on every render, not only when the give form is drawn.
+  const limit = useLimit(use, name);
 
   const choose = async (picked: File | undefined) => {
     setError(null);
@@ -243,10 +246,11 @@ export function KnowledgePage({
       setStepsName(null);
       setStepsWhen(null);
       if (picker.current) picker.current.value = "";
-      setReads((n) => n + 1);
     } catch (failure) {
       setError(message(failure));
     } finally {
+      // Refused or not, the list is what the engine has now.
+      setReads((n) => n + 1);
       setBusy(false);
     }
   };
@@ -301,11 +305,12 @@ export function KnowledgePage({
       announce(what.kind === "memory" ? MEMORY_REMOVED : removedLine(what.name));
       setConfirm(null);
       setOptions(null);
-      setReads((n) => n + 1);
       listHead.current?.focus();
     } catch (failure) {
-      setError(what.kind === "file" ? removeFailed(what.name) : message(failure));
+      setError(message(failure));
     } finally {
+      // Refused or not, the list is what the engine has now.
+      setReads((n) => n + 1);
       setBusy(false);
     }
   };
@@ -387,194 +392,196 @@ export function KnowledgePage({
         </h3>
       </div>
 
-      <section aria-labelledby={`${ids}-give`}>
-        <h4 className="b-group" id={`${ids}-give`}>
-          {giveHeading(name)}
-        </h4>
-        <ul className="b-choices kn-uses" role="radiogroup" aria-labelledby={`${ids}-give`}>
-          {uses(name).map((each) => (
-            <li key={each.use}>
-              <button
-                type="button"
-                className="b-choice"
-                role="radio"
-                aria-checked={use === each.use}
-                data-use={each.use}
-                onClick={() => {
-                  setUse(each.use);
-                  setError(null);
-                  setDone(null);
-                }}
-              >
-                <span className="kn-badge" aria-hidden="true">
-                  {each.use === "file" ? (
-                    <FileIcon />
-                  ) : each.use === "memory" ? (
-                    <BookmarkIcon />
-                  ) : (
-                    <RepeatIcon />
-                  )}
-                </span>
-                <span className="b-choice-text">
-                  <span className="b-choice-title">{each.title}</span>
-                  <span className="b-choice-sub">{each.line}</span>
-                </span>
-                <CheckIcon className="b-tick" aria-hidden="true" />
-              </button>
-            </li>
-          ))}
-        </ul>
-
-        <div className="kn-form">
-          <div className="b-actions">
-            <input
-              ref={picker}
-              type="file"
-              className="kn-picker"
-              accept=".txt,.md,.markdown,.csv,.json,.text,text/plain,text/markdown,text/csv"
-              aria-label={ADD_FILE}
-              aria-hidden="true"
-              tabIndex={-1}
-              onChange={(event) => void choose(event.target.files?.[0])}
-            />
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              disabled={!admin || busy}
-              onClick={() => picker.current?.click()}
-            >
-              <UploadIcon aria-hidden="true" />
-              {ADD_FILE}
-            </button>
-            {file !== null && (
-              <span className="kn-chip" data-testid="knowledge-chosen">
-                <FileIcon aria-hidden="true" />
-                <span>{file}</span>
+      {admin && (
+        <section aria-labelledby={`${ids}-give`}>
+          <h4 className="b-group" id={`${ids}-give`}>
+            {giveHeading(name)}
+          </h4>
+          <ul className="b-choices kn-uses" role="radiogroup" aria-labelledby={`${ids}-give`}>
+            {uses(name).map((each) => (
+              <li key={each.use}>
                 <button
                   type="button"
-                  className="icon-button"
-                  data-variant="quiet"
-                  data-size="sm"
-                  aria-label={clearFile(file)}
+                  className="b-choice"
+                  role="radio"
+                  aria-checked={use === each.use}
+                  data-use={each.use}
                   onClick={() => {
-                    setFile(null);
-                    setText("");
-                    if (picker.current) picker.current.value = "";
+                    setUse(each.use);
+                    setError(null);
+                    setDone(null);
                   }}
                 >
-                  <CloseIcon />
+                  <span className="kn-badge" aria-hidden="true">
+                    {each.use === "file" ? (
+                      <FileIcon />
+                    ) : each.use === "memory" ? (
+                      <BookmarkIcon />
+                    ) : (
+                      <RepeatIcon />
+                    )}
+                  </span>
+                  <span className="b-choice-text">
+                    <span className="b-choice-title">{each.title}</span>
+                    <span className="b-choice-sub">{each.line}</span>
+                  </span>
+                  <CheckIcon className="b-tick" aria-hidden="true" />
                 </button>
-              </span>
-            )}
-          </div>
-          <label className="b-field">
-            <span>{TEXT_LABEL}</span>
-            <textarea
-              className="input kn-text"
-              value={text}
-              placeholder={TEXT_PLACEHOLDER}
-              disabled={!admin || busy}
-              onChange={(event) => {
-                setText(event.target.value);
-                setDone(null);
-              }}
-            />
-          </label>
-          {use === "file" && file === null && (
-            <label className="b-field">
-              <span>{FILE_NAME}</span>
+              </li>
+            ))}
+          </ul>
+
+          <div className="kn-form">
+            <div className="b-actions">
               <input
-                className="input"
-                type="text"
-                value={fileName}
-                maxLength={120}
-                disabled={!admin || busy}
-                onChange={(event) => setFileName(event.target.value)}
+                ref={picker}
+                type="file"
+                className="kn-picker"
+                accept=".txt,.md,.markdown,.csv,.json,.text,text/plain,text/markdown,text/csv"
+                aria-label={ADD_FILE}
+                aria-hidden="true"
+                tabIndex={-1}
+                onChange={(event) => void choose(event.target.files?.[0])}
+              />
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                disabled={busy}
+                onClick={() => picker.current?.click()}
+              >
+                <UploadIcon aria-hidden="true" />
+                {ADD_FILE}
+              </button>
+              {file !== null && (
+                <span className="kn-chip" data-testid="knowledge-chosen">
+                  <FileIcon aria-hidden="true" />
+                  <span>{file}</span>
+                  <button
+                    type="button"
+                    className="icon-button"
+                    data-variant="quiet"
+                    data-size="sm"
+                    aria-label={clearFile(file)}
+                    onClick={() => {
+                      setFile(null);
+                      setText("");
+                      if (picker.current) picker.current.value = "";
+                    }}
+                  >
+                    <CloseIcon />
+                  </button>
+                </span>
+              )}
+            </div>
+            <label className="b-field">
+              <span>{TEXT_LABEL}</span>
+              <textarea
+                className="input kn-text"
+                value={text}
+                placeholder={TEXT_PLACEHOLDER}
+                disabled={busy}
+                onChange={(event) => {
+                  setText(event.target.value);
+                  setDone(null);
+                }}
               />
             </label>
-          )}
-          {use === "memory" && (
-            <div role="radiogroup" aria-labelledby={`${ids}-scope`}>
-              <h4 className="b-group" id={`${ids}-scope`}>
-                {KEEP_IN}
-              </h4>
-              <ul className="b-choices">
-                {scopeChoices(name)
-                  .filter((each) => each.scope === "bot" || usesProfile)
-                  .map((each) => (
-                    <li key={each.scope}>
-                      <button
-                        type="button"
-                        className="b-choice"
-                        role="radio"
-                        aria-checked={scope === each.scope}
-                        onClick={() => setScope(each.scope)}
-                      >
-                        <span className="b-choice-text">
-                          <span className="b-choice-title">{each.title}</span>
-                          <span className="b-choice-sub">{each.line}</span>
-                        </span>
-                        <CheckIcon className="b-tick" aria-hidden="true" />
-                      </button>
-                    </li>
-                  ))}
-              </ul>
-            </div>
-          )}
-          {use === "steps" && (
-            <>
+            {use === "file" && file === null && (
               <label className="b-field">
-                <span>{STEPS_NAME}</span>
+                <span>{FILE_NAME}</span>
                 <input
                   className="input"
                   type="text"
-                  value={shownStepsName}
+                  value={fileName}
                   maxLength={120}
-                  disabled={!admin || busy}
-                  onChange={(event) => setStepsName(event.target.value)}
+                  disabled={busy}
+                  onChange={(event) => setFileName(event.target.value)}
                 />
               </label>
-              <label className="b-field">
-                <span>{STEPS_WHEN}</span>
-                <input
-                  className="input"
-                  type="text"
-                  value={shownWhen}
-                  maxLength={1024}
-                  placeholder={STEPS_WHEN_PLACEHOLDER}
-                  disabled={!admin || busy}
-                  onChange={(event) => setStepsWhen(event.target.value)}
-                />
-              </label>
-            </>
-          )}
-          <p className="b-hint">{useLimit(use, name)}</p>
-          <div className="b-actions kn-give">
-            <button
-              type="button"
-              className="button"
-              data-variant="primary"
-              data-size="sm"
-              disabled={!admin || busy}
-              onClick={() => void give()}
-            >
-              {giveButton(use, name)}
-            </button>
+            )}
+            {use === "memory" && (
+              <div role="radiogroup" aria-labelledby={`${ids}-scope`}>
+                <h4 className="b-group" id={`${ids}-scope`}>
+                  {KEEP_IN}
+                </h4>
+                <ul className="b-choices">
+                  {scopeChoices(name)
+                    .filter((each) => each.scope === "bot" || usesProfile)
+                    .map((each) => (
+                      <li key={each.scope}>
+                        <button
+                          type="button"
+                          className="b-choice"
+                          role="radio"
+                          aria-checked={scope === each.scope}
+                          onClick={() => setScope(each.scope)}
+                        >
+                          <span className="b-choice-text">
+                            <span className="b-choice-title">{each.title}</span>
+                            <span className="b-choice-sub">{each.line}</span>
+                          </span>
+                          <CheckIcon className="b-tick" aria-hidden="true" />
+                        </button>
+                      </li>
+                    ))}
+                </ul>
+              </div>
+            )}
+            {use === "steps" && (
+              <>
+                <label className="b-field">
+                  <span>{STEPS_NAME}</span>
+                  <input
+                    className="input"
+                    type="text"
+                    value={shownStepsName}
+                    maxLength={120}
+                    disabled={busy}
+                    onChange={(event) => setStepsName(event.target.value)}
+                  />
+                </label>
+                <label className="b-field">
+                  <span>{STEPS_WHEN}</span>
+                  <input
+                    className="input"
+                    type="text"
+                    value={shownWhen}
+                    maxLength={1024}
+                    placeholder={STEPS_WHEN_PLACEHOLDER}
+                    disabled={busy}
+                    onChange={(event) => setStepsWhen(event.target.value)}
+                  />
+                </label>
+              </>
+            )}
+            <p className="b-hint">{limit}</p>
+            <div className="b-actions kn-give">
+              <button
+                type="button"
+                className="button"
+                data-variant="primary"
+                data-size="sm"
+                disabled={busy}
+                onClick={() => void give()}
+              >
+                {giveButton(use, name)}
+              </button>
+            </div>
+            {error && confirm === null && (
+              <p className="b-field-error" role="alert">
+                {error}
+              </p>
+            )}
+            {done && (
+              <p className="b-hint kn-done" role="status">
+                <CheckIcon aria-hidden="true" />
+                {done}
+              </p>
+            )}
           </div>
-          {error && confirm === null && (
-            <p className="b-field-error" role="alert">
-              {error}
-            </p>
-          )}
-          {done && (
-            <p className="b-hint kn-done" role="status">
-              <CheckIcon aria-hidden="true" />
-              {done}
-            </p>
-          )}
-        </div>
-      </section>
+        </section>
+      )}
 
       <section aria-labelledby={`${ids}-has`} data-testid="knowledge-has">
         <h4 className="b-group" id={`${ids}-has`} ref={listHead} tabIndex={-1}>
@@ -625,7 +632,7 @@ export function KnowledgePage({
                         </span>
                       )}
                     </span>
-                    {optionsButton(key, each.name)}
+                    {(admin || !each.missing) && optionsButton(key, each.name)}
                   </div>
                   {options === key && (
                     <div className="b-actions kn-end kn-options">
@@ -640,19 +647,20 @@ export function KnowledgePage({
                           {VIEW_FILE}
                         </button>
                       )}
-                      <button
-                        type="button"
-                        className="button"
-                        data-size="sm"
-                        disabled={!admin}
-                        onClick={() => {
-                          setError(null);
-                          setConfirm({ kind: "file", name: each.name });
-                        }}
-                      >
-                        <TrashIcon aria-hidden="true" />
-                        {REMOVE}
-                      </button>
+                      {admin && (
+                        <button
+                          type="button"
+                          className="button"
+                          data-size="sm"
+                          onClick={() => {
+                            setError(null);
+                            setConfirm({ kind: "file", name: each.name });
+                          }}
+                        >
+                          <TrashIcon aria-hidden="true" />
+                          {REMOVE}
+                        </button>
+                      )}
                     </div>
                   )}
                   {confirm?.kind === "file" &&
@@ -694,7 +702,7 @@ export function KnowledgePage({
                         <span className="kn-line">{fileGoneLine(fromFile)}</span>
                       )}
                     </span>
-                    {optionsButton(key, each.text.slice(0, 40))}
+                    {admin && optionsButton(key, each.text.slice(0, 40))}
                   </div>
                   {options === key && (
                     <div className="b-actions kn-end kn-options">
@@ -702,7 +710,6 @@ export function KnowledgePage({
                         type="button"
                         className="button"
                         data-size="sm"
-                        disabled={!admin}
                         onClick={() => {
                           setError(null);
                           setConfirm({ kind: "memory", id: each.id, from: each.from });
@@ -739,7 +746,7 @@ export function KnowledgePage({
                       <b>{each.name}</b>
                       <span className="kn-line">{rowLine(STEPS_KIND, name, each.from)}</span>
                     </span>
-                    {optionsButton(key, each.name)}
+                    {admin && optionsButton(key, each.name)}
                   </div>
                   {options === key && (
                     <div className="b-actions kn-end kn-options">
@@ -747,7 +754,6 @@ export function KnowledgePage({
                         type="button"
                         className="button"
                         data-size="sm"
-                        disabled={!admin}
                         onClick={() => {
                           setError(null);
                           setConfirm({ kind: "steps", name: each.name });

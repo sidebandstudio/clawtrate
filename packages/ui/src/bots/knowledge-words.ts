@@ -121,8 +121,6 @@ export const removeMemoryLine = (bot: string, file: string | null) =>
 export const removeMissingLine = (bot: string) =>
   `This takes it off the list. Nothing in ${bot}'s files changes.`;
 export const removeStepsLine = (bot: string) => `${bot} stops following these steps.`;
-/** A removal whose file couldn't be deleted: it is still the bot's. */
-export const removeFailed = (name: string) => `Couldn't remove ${name}. Try again.`;
 export const removedLine = (name: string) => `Removed ${name}.`;
 export const MEMORY_REMOVED = "Memory removed.";
 /** A memory whose file was removed: said under it, so it isn't taken for the file. */

@@ -1,7 +1,6 @@
 // What a person gave a bot on the fixture's engine (#3857), kept in memory as the engine keeps it:
 // the files in each bot's `references/`, and the skills made from a reference. Its memory items
-// saved from one are the fixture's memory, listed with where each came from. No turn runs here,
-// so nothing has been given to a turn yet.
+// saved from one are the fixture's memory, listed with where each came from.
 import type { BotReferences, BridgeCommand, MemoryItems, ReferenceOrigin } from "@clawtrate/core";
 
 type ReferenceCommand = Extract<

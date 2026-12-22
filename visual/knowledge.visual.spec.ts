@@ -1,8 +1,9 @@
 // A bot's Knowledge page in its Settings on the engine (#3857), at 1440 and at phone width, light
 // and dark: the three ways to give a reference, Use this file chosen, with what each can't do and
 // the line on suggestions and Permissions; then what the bot has once a file, a memory from it and
-// steps were given, each with whom it's for, where it came from and that no turn has had it yet.
-// The fixture's engine keeps them in memory (apps/desktop/src/fixture/references.ts).
+// steps were given, each with whom it's for and where it came from. Someone who may only read sees
+// the list with nothing to give or remove. The fixture's engine keeps them in memory
+// (apps/desktop/src/fixture/references.ts).
 import { test, type Page } from "@playwright/test";
 import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
@@ -52,7 +53,7 @@ for (const size of sizes)
         await expect(page).toHaveScreenshot(`knowledge-choice-${theme}-${size.name}.png`);
       });
 
-      test("#3857: what the bot has, a file, a memory from it and steps, each with whom it's for, where it came from and when it was last given", async ({
+      test("#3857: what the bot has, a file, a memory from it and steps, each with whom it's for and where it came from", async ({
         page,
       }) => {
         await openFixture(page, PANE, theme);
@@ -143,5 +144,61 @@ for (const size of sizes)
         await page.mouse.move(0, 0);
         await settle(page);
         await expect(page).toHaveScreenshot(`knowledge-missing-${theme}-${size.name}.png`);
+      });
+
+      test("#3857: someone who may only read sees what the bot has, with nothing to give or remove", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE.replace("access=admin", "access=read"), theme);
+        await onEngine(page);
+        // What the engine lists for Otto: a file, a memory from it and steps.
+        await page.evaluate(() => {
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+            }
+          ).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) =>
+            command.type !== "listBotReferences"
+              ? invoke(command)
+              : {
+                  files: [{ name: "trip.txt", size: 64, addedAt: 1 }],
+                  memory: [
+                    {
+                      id: "aisle",
+                      scope: "bot",
+                      text: "Prefers an aisle seat.",
+                      from: { kind: "file", name: "trip.txt" },
+                      updatedAt: 1,
+                    },
+                  ],
+                  steps: [
+                    {
+                      name: "before-a-trip",
+                      description: "Before a trip",
+                      from: { kind: "passage" },
+                      addedAt: 1,
+                    },
+                  ],
+                };
+        });
+        await openKnowledge(page);
+        const has = knowledge(page).getByTestId("knowledge-has");
+        await expect(has.locator("[data-kind]")).toHaveText([
+          "trip.txtFile · For Otto",
+          "Prefers an aisle seat.Remembered · For Otto · From trip.txt",
+          "before-a-tripSteps · For Otto · From text you pasted",
+        ]);
+        await expect(knowledge(page).getByRole("radiogroup")).toHaveCount(0);
+        await expect(knowledge(page).getByRole("button", { name: "Add a file" })).toHaveCount(0);
+        // The file still opens; nothing is removed.
+        await expect(has.getByRole("button", { name: /^Options for/ })).toHaveCount(1);
+        await has.getByRole("button", { name: "Options for trip.txt" }).click();
+        await expect(has.getByRole("button", { name: "View file" })).toBeVisible();
+        await expect(knowledge(page).getByRole("button", { name: "Remove" })).toHaveCount(0);
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`knowledge-read-only-${theme}-${size.name}.png`);
       });
     });
