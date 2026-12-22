@@ -7,6 +7,7 @@ import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { googleAccounts, type GoogleUse } from "../src/connections/accounts.ts";
+import { draftMessage, mailMessage } from "../src/connections/google-api.ts";
 import {
   connectedAccounts,
   ConnectionPerson,
@@ -1138,6 +1139,189 @@ it("#4108: a family emoji, a coloured one and a Persian word reach the card and 
   expect((await reply).error).toBe(false);
   expect(subjectRead(s.fake.sent[0]!)).toBe(words);
   expect(bodyRead(s.fake.sent[0]!)).toBe(words);
+});
+
+it("#4177: a long run of joiners in a subject and a body is cut to one emoji mark and one joiner, and Persian words and joined emoji stay whole", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  // A family, a heart on fire (a mark, then a joiner), an eye in a speech bubble (a second mark at its end), a
+  // flag with a skin-toned hand beside it, and a Persian word parted by U+200C.
+  const whole = [
+    "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}",
+    "\u2764\ufe0f\u200d\u{1f525}",
+    "\u{1f441}\ufe0f\u200d\u{1f5e8}\ufe0f",
+    "\u{1f3f3}\ufe0f\u200d\u{1f308} \u{1f44b}\u{1f3fd}",
+    "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+  ].join(" ");
+  const written = [
+    "Six\u200d\u200c\u200d\u200c\u200d\u200c",
+    // Parted by characters that are dropped, the joiners are one run all the same.
+    "o\u200c\u200b\u200c\u00ad\u200cclock",
+    // Marks and joiners mixed: the first of each, the mark first.
+    "\u2764\u200d\ufe0f\ufe0e\u200d\ufe0f\u{1f525}",
+    `${"\ufe0f".repeat(40)}${"\u200d".repeat(40)}.`,
+    whole,
+  ].join(" ");
+  const shown = [
+    "Six\u200d",
+    "o\u200cclock",
+    "\u2764\ufe0f\u200d\u{1f525}",
+    "\ufe0f\u200d.",
+    whole,
+  ].join(" ");
+  const opened = s.asked(taskId);
+  const reply = call({ to: ["ferry@example.com"], subject: written, body: written });
+  const request = await opened;
+  const { mail } = request.payload.action as { mail: MailSend };
+  expect(mail).toMatchObject({ subject: shown, body: shown });
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  // The email that goes is the one the card shows.
+  expect(subjectRead(s.fake.sent[0]!)).toBe(shown);
+  expect(bodyRead(s.fake.sent[0]!)).toBe(shown);
+  expect(createHash("sha256").update(Buffer.from(s.fake.sent[0]!, "base64url")).digest("hex")).toBe(
+    mail.digest,
+  );
+});
+
+/**
+ * The header fields of a message as RFC 5322 reads them: the head ends at the first empty line, a
+ * line break before white space is unfolded (section 2.2.3), and a field is its name, a colon and
+ * its value. Also each line of the head as it stands.
+ */
+function headRead(message: string) {
+  const head = message.slice(0, message.indexOf("\r\n\r\n"));
+  const fields = new Map<string, string>();
+  for (const field of head.replace(/\r\n(?=[ \t])/g, "").split("\r\n")) {
+    const colon = field.indexOf(":");
+    expect(fields.has(field.slice(0, colon))).toBe(false);
+    fields.set(field.slice(0, colon), field.slice(colon + 1).trim());
+  }
+  /** A list of plain addresses (section 3.4): each between commas, with the white space around. */
+  const addresses = (name: string) =>
+    fields
+      .get(name)
+      ?.split(",")
+      .map((each) => each.trim());
+  return { fields, addresses, lines: head.split("\r\n") };
+}
+
+/** A plain address of `length` characters, numbered `n`. */
+function longAddress(n: number, length: number) {
+  const local = `r${n}`.padEnd(Math.min(64, length - 14), "x");
+  const labels: string[] = [];
+  for (let rest = length - local.length - 13; rest > 0; rest -= 64)
+    labels.push("d".repeat(Math.min(63, rest)));
+  const address = `${local}@${[...labels, "example.com"].join(".")}`;
+  expect(address).toHaveLength(length);
+  return address;
+}
+
+it("#4177: long To, Cc and Bcc lists are folded between addresses, in an email and a draft, and read back whole", () => {
+  // Long enough together that To on one line goes past the 998 characters a mail service takes.
+  const to = Array.from({ length: 14 }, (_, n) => longAddress(n, n % 2 ? 120 : 30));
+  const cc = Array.from({ length: 3 }, (_, n) => longAddress(n + 14, 30));
+  const bcc = Array.from({ length: 3 }, (_, n) => longAddress(n + 17, 30));
+  const all = [...to, ...cc, ...bcc];
+  expect(`To: ${to.join(", ")}`.length).toBeGreaterThan(998);
+  const sent = mailMessage({ from: DESK, to, cc, bcc, subject: "Harbour supper", body: "Hi." })!;
+  const draft = draftMessage({ to, cc: [...cc, ...bcc], subject: "Harbour supper", body: "Hi." })!;
+  for (const [message, lists] of [
+    [raw(sent.raw), { To: to, Cc: cc, Bcc: bcc }],
+    [raw(draft), { To: to, Cc: [...cc, ...bcc] }],
+  ] as const) {
+    const head = headRead(message);
+    // Every address, in order, once, in the field it was given for.
+    for (const [name, list] of Object.entries(lists)) expect(head.addresses(name)).toEqual(list);
+    expect(head.fields.get("Subject")).toBe("Harbour supper");
+    let folded = 0;
+    for (const line of head.lines) {
+      // Each line of a list holds whole addresses only, within 78 characters, or one alone.
+      const list = /^(?:(?:To|Cc|Bcc):)?( .*)/.exec(line)?.[1];
+      if (list === undefined) continue;
+      if (line.startsWith(" ")) folded++;
+      const held = list.split(",").map((each) => each.trim());
+      for (const each of held.filter(Boolean)) expect(all).toContain(each);
+      if (line.length > 78) expect(held.filter(Boolean)).toHaveLength(1);
+    }
+    expect(folded).toBeGreaterThanOrEqual(Object.keys(lists).length);
+  }
+  // The card's digest is of the folded message, the one that goes.
+  expect(createHash("sha256").update(Buffer.from(sent.raw, "base64url")).digest("hex")).toBe(
+    sent.digest,
+  );
+});
+
+it("#4177: one very long address has a line to itself, within the 998 a mail service takes", () => {
+  const long = longAddress(1, 254);
+  expect(long).toHaveLength(254);
+  const to = ["ferry@example.com", long, "dock@example.com"];
+  for (const message of [
+    raw(mailMessage({ from: DESK, to, cc: [], bcc: [long], subject: "Hi", body: "Hi." })!.raw),
+    raw(draftMessage({ to, cc: [long], subject: "Hi", body: "Hi." })!),
+  ]) {
+    const head = headRead(message);
+    expect(head.addresses("To")).toEqual(to);
+    expect(head.addresses("Cc") ?? head.addresses("Bcc")).toEqual([long]);
+    expect(head.lines).toContain(`To: ferry@example.com,`);
+    expect(head.lines).toContain(` ${long},`);
+    expect(head.lines).toContain(` dock@example.com`);
+    for (const line of head.lines) expect(line.length).toBeLessThanOrEqual(998);
+  }
+});
+
+it("#4177: a subject at the edge of the first line keeps every line within 76 characters, with Subject: in the first", () => {
+  // RFC 2047 section 2: a line that holds an encoded word is at most 76 characters.
+  for (const subject of [
+    "Café ".repeat(8).trim(),
+    "é".repeat(22),
+    "Harbour supper at the café, six",
+  ]) {
+    for (const message of [
+      raw(
+        mailMessage({
+          from: DESK,
+          to: ["ferry@example.com"],
+          cc: [],
+          bcc: [],
+          subject,
+          body: "Hi.",
+        })!.raw,
+      ),
+      raw(draftMessage({ to: ["ferry@example.com"], subject, body: "Hi." })!),
+    ]) {
+      const lines = headRead(message).lines;
+      const first = lines.findIndex((line) => line.startsWith("Subject: "));
+      for (const line of lines.slice(first)) {
+        if (line !== lines[first] && !line.startsWith(" ")) break;
+        expect(line.length).toBeLessThanOrEqual(76);
+      }
+      expect(subjectRead(Buffer.from(message).toString("base64url"))).toBe(subject);
+    }
+  }
+});
+
+it("#4177: an email to a long list goes folded, to every address the card shows, as the card's digest names it", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const to = Array.from({ length: 12 }, (_, n) => longAddress(n, 60));
+  const bcc = Array.from({ length: 8 }, (_, n) => longAddress(n + 12, 60));
+  const opened = s.asked(taskId);
+  const reply = call({ to, bcc, subject: "Harbour supper", body: "Hello." });
+  const request = await opened;
+  const { mail } = request.payload.action as { mail: MailSend };
+  expect(mail).toMatchObject({ to, cc: [], bcc });
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  const head = headRead(raw(s.fake.sent[0]!));
+  expect(head.addresses("To")).toEqual(mail.to);
+  expect(head.addresses("Bcc")).toEqual(mail.bcc);
+  expect(head.lines.every((line) => line.length <= 78)).toBe(true);
+  expect(createHash("sha256").update(Buffer.from(s.fake.sent[0]!, "base64url")).digest("hex")).toBe(
+    mail.digest,
+  );
 });
 
 /** A stand-in that holds the account's sign-in, before it is read or once it is, until let go. */
