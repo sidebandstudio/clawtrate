@@ -16,6 +16,7 @@ import {
   isDrawnPictureSize,
   isTerminal,
   type MessageReaction,
+  type LimitLowered,
   type MissedRun,
   MAX_HISTORY_ITEMS,
   MAX_SHOWN_NAME_CHARS,
@@ -262,6 +263,17 @@ function briefOf(record: TaskRecord): string | null {
     ? first.id
     : null;
 }
+
+/** A bot's own change to its daily run limit, as its line is drawn. */
+const loweredOf = ({ kind, botId, changeId, from, to, undone }: Lowered): LimitLowered => ({
+  kind,
+  botId,
+  changeId,
+  ...(from === null ? {} : { from }),
+  to,
+  undone,
+});
+type Lowered = NonNullable<Message["limitLowered"]>;
 
 /** One item a stored message: the same message object always gives the same item. */
 const items = new WeakMap<Message, TranscriptItem>();
@@ -511,6 +523,9 @@ function itemOf(
     ...handedOf(message),
     ...(missedRun === null ? {} : { missedRun }),
     ...(role === "system" && isCount(message.runsUsed) ? { runsUsed: message.runsUsed } : {}),
+    ...(message.limitLowered === undefined
+      ? {}
+      : { limitLowered: loweredOf(message.limitLowered) }),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),

@@ -126,6 +126,21 @@ export interface Message {
    * `line`, as `missedRun` is.
    */
   runsUsed?: number;
+  /**
+   * On the line that says its bot lowered its own daily run limit with `set_run_limit`, or set a
+   * first one (`from` null), in the one `bot.update` the bot's settings send. Separate from `line`,
+   * as `missedRun` is. `bot.run-setting.undo` naming `changeId` puts `from` back while no newer
+   * change of the limit stands; `undone` once it has. `replacedBy` is as on `run-setting-changed`.
+   */
+  limitLowered?: {
+    kind: "run-limit-lowered";
+    botId: string;
+    changeId: string;
+    from: number | null;
+    to: number;
+    undone: boolean;
+    replacedBy?: string;
+  };
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
@@ -1819,8 +1834,8 @@ export interface ShellBot {
   closedTo?: BotClosedTo;
   /**
    * How many runs it may have in a day, 1 to `RUNS_A_DAY_MAX`, as a person set it with
-   * `bot.update`; null for no limit. Absent from an engine that has none to set. `bot.runs` says how
-   * many it has had.
+   * `bot.update` or the bot did when asked (`limitLowered`); null for no limit. Absent from an
+   * engine that has none to set. `bot.runs` says how many it has had.
    */
   runsADay?: number | null;
   /**

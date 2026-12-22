@@ -124,7 +124,7 @@ export const LINE_COMMANDS = {
     const { botId, changeId } = command;
     await undoCall(client, "bot.setting.undo", { botId, changeId });
   },
-  // One write in the engine, as a move's: the effort or fast mode is the record's from that
+  // One write in the engine, as a move's: the effort, fast mode or limit is the record's from that
   // commit, and its line says it is undone in the same one.
   async undoRunSetting(command, { client }) {
     heldTo(client, command.stamp);

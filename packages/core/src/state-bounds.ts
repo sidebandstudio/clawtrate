@@ -267,6 +267,7 @@ import type {
   EngineLine,
   ProposalReceipt,
   RunsOnSide,
+  LimitLowered,
   MissedRun,
   MessageReaction,
   PairingRequest,
@@ -1229,6 +1230,14 @@ const missedRun = object<MissedRun>()({
   timeZone: NAME,
   wallAt: NUMBER,
 });
+const limitLowered = object<LimitLowered>()({
+  kind: ENUM,
+  botId: ID,
+  changeId: ID,
+  from: NUMBER,
+  to: NUMBER,
+  undone: FLAG,
+});
 const item = flagged<TranscriptItem>()({
   id: ID,
   role: ENUM,
@@ -1266,6 +1275,7 @@ const item = flagged<TranscriptItem>()({
   engineLine,
   missedRun,
   runsUsed: NUMBER,
+  limitLowered,
   followsCall: ID,
   answers: object<AnsweredQuestion>()({ id: ID, question: text(MAX_QUESTION_CHARS) }),
   callId: ID,

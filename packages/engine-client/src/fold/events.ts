@@ -296,6 +296,9 @@ export const PROJECT: Record<string, Projector> = {
         missedRun: payload.missedRun as NonNullable<Message["missedRun"]>,
       }),
       ...(typeof payload.runsUsed === "number" && { runsUsed: payload.runsUsed }),
+      ...(payload.limitLowered != null && {
+        limitLowered: payload.limitLowered as NonNullable<Message["limitLowered"]>,
+      }),
       line:
         typeof payload.line === "object" && payload.line !== null
           ? (payload.line as Message["line"])
@@ -502,12 +505,20 @@ export const PROJECT: Record<string, Projector> = {
   // says none, and the line keeps the one it named.
   "bot.run-setting.undone": (record, event) => {
     const { fromShown } = event.payload;
-    return lineUndone(
+    const changeId = text(event.payload, "changeId");
+    const undone = lineUndone(
       record,
-      (line) =>
-        line.kind === "run-setting-changed" && line.changeId === text(event.payload, "changeId"),
+      (line) => line.kind === "run-setting-changed" && line.changeId === changeId,
       typeof fromShown === "string" || fromShown === null ? { fromShown } : {},
     );
+    return {
+      ...undone,
+      messages: change(
+        undone.messages,
+        (message) => message.limitLowered?.changeId === changeId,
+        (message) => ({ ...message, limitLowered: { ...message.limitLowered!, undone: true } }),
+      ),
+    };
   },
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),

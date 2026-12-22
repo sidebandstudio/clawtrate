@@ -5,7 +5,9 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CheckIn, CheckInRun, EngineRecord } from "../src/index.ts";
+import { SETTING_CHANGED_SINCE, SETTING_NOTHING_TO_UNDO } from "../src/bots/own-settings.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
+import { setRunLimit } from "../src/tools/run-settings.ts";
 import { startTask } from "../src/tools/start-task.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import { dayOf } from "../src/turns/run-limit.ts";
@@ -639,6 +641,166 @@ describe("a one-time routine past its bot's daily run limit", () => {
       schedule: { kind: "once", at: e.now() + 3 * HOUR },
     });
     expect(asked()).toBe(true);
+  });
+});
+
+describe("a bot's own change to its daily run limit", () => {
+  /** Otto sets its limit in the run `from`, as its tool does: what it answers, or why it can't. */
+  const lowers = async (e: Engine, from: Started, runs: number, by = "otto") => {
+    try {
+      return await setRunLimit.run({ runs_a_day: runs }, e.tools(by, from));
+    } catch (error) {
+      return { refused: (error as Error).message };
+    }
+  };
+  /** Otto's limit now. */
+  const now = (e: Engine) => e.record().view((state) => state.bot("otto"))!.runsADay;
+  /** The lines in Otto's main chat that say it changed its limit. */
+  const lines = (e: Engine) =>
+    e
+      .record()
+      .snapshot(e.main())
+      .messages.filter((message) => message.limitLowered !== undefined);
+  const undo = (e: Engine, line: number, botId = "otto") =>
+    e.send("bot.run-setting.undo", { botId, changeId: lines(e)[line]!.limitLowered!.changeId })
+      .receipt;
+  const ONLY_LOWER = (limit: number) =>
+    `Only the person can raise your daily run limit or turn it off, in your settings. It is ${limit} now. Nothing was changed.`;
+  const NOT_ASKED =
+    "You can lower your daily run limit only when the person asks you to in the chat. Nothing was changed.";
+
+  it("#4319: asked in the chat, it lowers its limit at once or sets a first one, says so in a line, and is told what it used", async () => {
+    const e = engine();
+    e.ran(2);
+    const from = e.asked();
+    expect(await lowers(e, from, 20)).toBe(
+      "Your daily run limit is now 20. You have used 3 today.",
+    );
+    expect(await lowers(e, from, 3)).toBe(
+      "Your daily run limit is now 3. You have used 3 today, so routines and other bots can't start you again until tomorrow.",
+    );
+    expect(now(e)).toBe(3);
+    const line = { botId: "otto", changeId: expect.any(String), undone: false };
+    // An app from before shows the text: `line` is null.
+    expect(lines(e)).toMatchObject([
+      {
+        role: "system",
+        text: "Otto set its daily run limit to 20.",
+        line: null,
+        limitLowered: { ...line, from: null, to: 20 },
+      },
+      {
+        role: "system",
+        text: "Otto lowered its daily run limit from 20 to 3.",
+        line: null,
+        limitLowered: { ...line, from: 20, to: 3 },
+      },
+    ]);
+    // As the person's own change, it cuts nothing that goes on, and the next routine is skipped.
+    e.end(from.turnId);
+    expect(e.fire(e.routine(HOURLY)).status).toBe("skipped-run-limit");
+  });
+
+  it("#4319: it never raises its limit, its own lowering included, and the same number changes nothing", async () => {
+    const e = engine();
+    e.limit(20);
+    const from = e.asked();
+    expect(await lowers(e, from, 21)).toEqual({ refused: ONLY_LOWER(20) });
+    expect(await lowers(e, from, 20)).toBe(
+      "Your daily run limit is already 20. Nothing was changed.",
+    );
+    expect(lines(e)).toEqual([]);
+    await lowers(e, from, 10);
+    expect(await lowers(e, from, 20)).toEqual({ refused: ONLY_LOWER(10) });
+    expect(now(e)).toBe(10);
+    expect(lines(e)).toHaveLength(1);
+    expect(commandScope("bot.run-setting.change")).toBeUndefined();
+  });
+
+  it("#4319: asked to turn its limit off, it is told only the person can", async () => {
+    const e = engine();
+    const from = e.asked();
+    expect(await lowers(e, from, 0)).toBe(
+      "Your daily run limit is already off. Nothing was changed.",
+    );
+    e.limit(20);
+    expect(await lowers(e, from, 0)).toEqual({ refused: ONLY_LOWER(20) });
+    expect(now(e)).toBe(20);
+  });
+
+  it("#4319: a late call of a routine's run doesn't change it in the person's run that follows", async () => {
+    const e = engine();
+    e.limit(20);
+    const run = e.fire(e.routine(HOURLY, { target: "one-task" }));
+    const routine = { taskId: run.taskId!, turnId: run.turnId! };
+    e.begin(routine.turnId);
+    const sent = e.commit("message.send", { taskId: routine.taskId, text: "Ten is plenty" });
+    const theirs = { taskId: routine.taskId, turnId: e.begun(sent.events) };
+    e.end(routine.turnId);
+    e.begin(theirs.turnId);
+    expect(await lowers(e, routine, 12)).toEqual({ refused: NOT_ASKED });
+    expect(now(e)).toBe(20);
+    await lowers(e, theirs, 12);
+    expect(now(e)).toBe(12);
+  });
+
+  it("#4319: only a run the person's own message began may lower it, not a routine's, another bot's or one a person wrote into", async () => {
+    const e = engine();
+    e.limit(20);
+    const run = e.fire(e.routine(HOURLY, { target: "one-task" }));
+    const routine = { taskId: run.taskId!, turnId: run.turnId! };
+    e.commit("turn.begin", { turnId: routine.turnId, canSteer: true });
+    e.commit("turn.hand", { turnId: routine.turnId });
+    expect(await lowers(e, routine, 10)).toEqual({ refused: NOT_ASKED });
+    const joined = e.commit("message.send", { taskId: routine.taskId, text: "Ten is plenty" });
+    expect(joined.events[0]?.payload).toMatchObject({ turnId: routine.turnId, status: "steered" });
+    expect(await lowers(e, routine, 10)).toEqual({ refused: NOT_ASKED });
+
+    const fern = e.asked("fern");
+    const startedBy = { botId: "fern", ...fern, tool: "message_bot" };
+    const theirs = e.commit("task.start", { botId: "otto", text: "Ten is plenty", startedBy });
+    const there = { taskId: String(theirs.events[0]?.taskId), turnId: e.begun(theirs.events) };
+    e.begin(there.turnId);
+    expect(await lowers(e, there, 10)).toEqual({ refused: NOT_ASKED });
+    expect(now(e)).toBe(20);
+
+    // A run that has ended may change nothing either; the person's own, going, does.
+    const from = e.asked();
+    e.end(from.turnId);
+    expect(await lowers(e, from, 10)).toEqual({ refused: NOT_ASKED });
+    expect(lines(e)).toEqual([]);
+    await lowers(e, e.asked(), 10);
+    expect(now(e)).toBe(10);
+  });
+
+  it("#4319: Undo puts back what was there before each line, newest first, and off where there was none", async () => {
+    const e = engine();
+    const from = e.asked();
+    for (const runs of [20, 10, 5]) await lowers(e, from, runs);
+    expect(commandScope("bot.run-setting.undo")).toBe("manage");
+    expect(undo(e, 0)).toMatchObject({ status: "refused", error: SETTING_CHANGED_SINCE });
+    expect(undo(e, 2, "fern")).toMatchObject({ status: "refused", error: SETTING_NOTHING_TO_UNDO });
+    for (const [line, back] of [
+      [2, 10],
+      [1, 20],
+      [0, null],
+    ] as const) {
+      expect(undo(e, line).status).toBe("accepted");
+      expect(now(e)).toBe(back);
+      expect(lines(e)[line]!.limitLowered!.undone).toBe(true);
+      expect(undo(e, line)).toMatchObject({ status: "refused", error: SETTING_NOTHING_TO_UNDO });
+    }
+  });
+
+  it("#4319: Undo never replaces what a person set since, even the same number again", async () => {
+    const e = engine();
+    e.limit(20);
+    await lowers(e, e.asked(), 10);
+    e.limit(15);
+    e.limit(10);
+    expect(undo(e, 0)).toMatchObject({ status: "refused", error: SETTING_CHANGED_SINCE });
+    expect(now(e)).toBe(10);
+    expect(lines(e)[0]!.limitLowered!.undone).toBe(false);
   });
 });
 

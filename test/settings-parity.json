@@ -11,6 +11,7 @@
     "setBotJob": "set_job",
     "setBotModel": "set_bot_model",
     "setBotPermissions": "set_asking",
+    "setBotRunLimit": "set_run_limit",
     "signInAgent": "sign_in_agent",
     "writeBotInstruction": "set_instructions"
   },
@@ -110,7 +111,6 @@
     "moveBots",
     "removeBotReference",
     "sendAgentSignInCode",
-    "setBotRunLimit",
     "setGoogleAccess",
     "undoBotName",
     "workCode",

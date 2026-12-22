@@ -56,7 +56,8 @@ const NOT_YET = 57;
 
 interface Parity {
   // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
-  // the person turns it off; `set_fast_mode` turns fast mode off, and only the person turns it on.
+  // the person turns it off; `set_fast_mode` turns fast mode off, and only the person turns it on;
+  // `set_run_limit` lowers the daily run limit, and only the person raises it or turns it off.
   readonly tools: Readonly<Record<string, string>>;
   readonly notYet: readonly string[];
   readonly reads: readonly string[];

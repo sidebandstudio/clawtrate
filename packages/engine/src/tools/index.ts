@@ -76,7 +76,8 @@ const toolsRules = (elsewhere: boolean) =>
   "The clawtrate tools act on the app for you: rename_bot and set_bot_picture change your own " +
   "name and picture; set_job and set_instructions change your own job and instructions, and " +
   "set_asking turns your own Ask before changes on; set_effort changes your own effort, and " +
-  "set_fast_mode turns your own fast mode off, never on; " +
+  "set_fast_mode turns your own fast mode off, never on; set_run_limit lowers your own daily run " +
+  "limit when the person asks you to, never raises it; " +
   (elsewhere ? "" : "send_file hands the person a file from your folder in this task; ") +
   "ask_question asks the person something and waits for the answer; start_task starts a new " +
   "task of yours; message_bot sends a message to another bot; read_task reads one of your tasks, " +

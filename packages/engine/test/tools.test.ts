@@ -2313,6 +2313,7 @@ if (process.argv[2] === "serve") {
       "set_asking",
       "set_effort",
       "set_fast_mode",
+      "set_run_limit",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
@@ -2403,6 +2404,39 @@ if (process.argv[2] === "serve") {
     expect(past.text).not.toBe(none.text);
     expect(e.record.snapshot(taskId).requests).toEqual([]);
     expect(await card("set_effort", { effort: "high" })).toBe("Change how hard Ada thinks: High");
+  });
+
+  it("#4319: a bot that asks first lowers its daily run limit with no card when asked in the chat, and not in a routine's run", async () => {
+    const e = await engine({ asks: true });
+    const limit = () => e.record.view((state) => state.bot("ada")?.runsADay);
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    expect(await call("set_run_limit", { runs_a_day: 10 })).toEqual({
+      text: "Your daily run limit is now 10. You have used 1 today.",
+      error: false,
+    });
+    expect(limit()).toBe(10);
+    expect(e.record.snapshot(taskId).requests).toEqual([]);
+    expect(await call("set_run_limit", { runs_a_day: 0 })).toEqual({
+      text: "Only the person can raise your daily run limit or turn it off, in your settings. It is 10 now. Nothing was changed.",
+      error: true,
+    });
+
+    const routine = {
+      botId: "ada",
+      name: "Morning",
+      text: "Plan the day",
+      schedule: { kind: "once", at: 86_400_000 },
+    };
+    const checkInId = String(e.commit("checkin.create", routine).receipt.made[0]);
+    const ran = e.commit("checkin.run", { checkInId });
+    const there = String(ran.events.find((event) => event.kind === "message.sent")?.taskId);
+    const later = await e.client(await e.sessionOf(there));
+    expect(await later.call("set_run_limit", { runs_a_day: 5 })).toEqual({
+      text: "You can lower your daily run limit only when the person asks you to in the chat. Nothing was changed.",
+      error: true,
+    });
+    expect(limit()).toBe(10);
   });
 
   it("refuses its own bot a name another bot has, with the sentence a person's rename gets", async () => {

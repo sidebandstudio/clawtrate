@@ -808,6 +808,19 @@ export type MissedRun = {
   wallAt: number | null;
 };
 
+/**
+ * A bot's own change to its daily run limit, as its line says it: lowered from `from` to `to`, or a
+ * first one, with no `from`. `undoRunSetting` naming `changeId` puts back what was there.
+ */
+export type LimitLowered = {
+  kind: "run-limit-lowered";
+  botId: string;
+  changeId: string;
+  from?: number;
+  to: number;
+  undone: boolean;
+};
+
 export type TranscriptItem = {
   /** Stable display key. */
   id: string;
@@ -942,6 +955,8 @@ export type TranscriptItem = {
   missedRun?: MissedRun;
   /** On the engine, a line that says the bot has used this many runs, its limit for the day. */
   runsUsed?: number;
+  /** On the engine, a line that says the bot lowered its own daily run limit; its text is in blocks. */
+  limitLowered?: LimitLowered;
   /**
    * On the engine, a bot's message, a person's answer to its question, or a person's steer, that
    * came after some of its turn's calls: the last of them, by its call id. History draws the calls
