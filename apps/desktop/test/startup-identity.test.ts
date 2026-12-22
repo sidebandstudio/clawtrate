@@ -463,6 +463,9 @@ describe("this Mac's background engine as the app starts", () => {
     const stop = vi.fn(async () => {});
     const openThisMac = vi.fn(async ({ store }: { home: string; own: string; store: unknown }) => ({
       status: () => ({ engine: { state: "open" }, joined, offer: null }),
+      shown: () => ({ state: "open", app: joined ? "on" : "beside" }),
+      engineId: "engine",
+      follow: () => {},
       engine: joined
         ? {
             started: Promise.resolve(
