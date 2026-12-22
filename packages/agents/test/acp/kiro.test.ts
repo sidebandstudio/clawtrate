@@ -244,6 +244,7 @@ describe("a Kiro session", () => {
           { id: "reject", label: "Deny" },
         ],
         status: "open",
+        itemId: "t1:tool:c1",
       },
     ]);
     await expect(
