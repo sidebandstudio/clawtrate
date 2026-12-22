@@ -135,6 +135,7 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
+    - group: Wants to run a command Waiting for you
     - region "Otto wants to run a command. Needs approval.":
       - heading "Otto wants to run a command" [level=2]
       - group: Details

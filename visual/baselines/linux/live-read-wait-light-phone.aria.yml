@@ -76,6 +76,7 @@
       - paragraph: Can you check the backup log from last night too?
     - toolbar "Actions for your message":
       - button "More for your message"
+    - group: Wants to run a command Waiting for approval
     - region "Otto wants to run a command. Needs approval.":
       - heading "Otto wants to run a command" [level=2]
       - group: Details
