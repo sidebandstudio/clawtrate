@@ -786,7 +786,7 @@ describe("the owner's devices", () => {
     const first = await serve(record, { clock: manualClock() });
     expect(await markDevice(await owner(first.port), id, true)).toEqual({ value: null });
     await first.close();
-    const ownerSecret = randomBytes(32).toString("hex");
+    const ownerSecret = SECRET + randomBytes(32).toString("base64url");
     const server = await serve(record, { clock: manualClock(), host: "0.0.0.0", ownerSecret });
     const { peer, frame } = await hello(server.port, ownerSecret);
     expect(frame).toMatchObject({ t: "welcome", scopes: expect.arrayContaining(["owner"]) });
