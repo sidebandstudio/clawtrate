@@ -7,6 +7,7 @@ import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
+import { MOVE_PROJECTORS } from "./move.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
@@ -484,6 +485,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...RUN_SETTING_PROJECTORS,
   ...BOT_COMMANDS_PROJECTORS,
   ...IMPORT_PROJECTORS,
+  ...MOVE_PROJECTORS,
   ...TOOL_PROJECTORS,
   // A retry's change can remove its own queued turn: the task's status follows.
   ...Object.fromEntries(

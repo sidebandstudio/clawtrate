@@ -1031,6 +1031,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       routineGuards: true,
       proposalReceipts: true,
       pageRevisions: true,
+      // A machine's own bots may be moved here on its link (`move.ts`).
+      ...(scopes.includes("work") && { moves: true as const }),
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
       ...(options.macComputer &&
         scopes.includes("manage") && {
