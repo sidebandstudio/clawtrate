@@ -1,12 +1,11 @@
 // This Mac's background engine (#4124): which words show for each state and offer the host tells the
 // window, with the app on its bots and beside an engine of its own, and what each button does.
-import type { BackgroundEngine, ConnectionState } from "@clawtrate/core";
+import { connectionEnded, type BackgroundEngine, type ConnectionState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   backgroundFoot,
   backgroundRow,
   botsOnScreen,
-  connectionEnded,
   isBareOffer,
 } from "../src/background-engine.ts";
 

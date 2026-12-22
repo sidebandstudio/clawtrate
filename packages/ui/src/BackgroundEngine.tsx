@@ -3,12 +3,13 @@
 // (on the first-run page and in Settings › Computers). Each draws `backgroundRow`, looks once as it
 // opens, and sends what it drew when a button is pressed; the host answers.
 
-import type {
-  BackgroundEngine,
-  BackgroundEngineAnswer,
-  BackgroundEngineDrawn,
-  BridgeCommand,
-  ClawtrateState,
+import {
+  connectionEnded,
+  type BackgroundEngine,
+  type BackgroundEngineAnswer,
+  type BackgroundEngineDrawn,
+  type BridgeCommand,
+  type ClawtrateState,
 } from "@clawtrate/core";
 import { useContext, useEffect, useRef, useState, type Ref } from "react";
 import { Creature } from "./Avatar.tsx";
@@ -21,7 +22,6 @@ import {
   BACKGROUND_WORDS as W,
   backgroundRow,
   botsOnScreen,
-  connectionEnded,
   isBareOffer,
   type BackgroundButton,
   type BackgroundRow,
@@ -69,7 +69,13 @@ const sameWords = (a: BackgroundRow | null, b: BackgroundRow) =>
   a !== null && a.title === b.title && a.line === b.line && a.main?.label === b.main?.label;
 
 /** What a press ended in that the screen keeps saying, until the next press or new words. */
-type Said = { row: BackgroundRow; words?: string; again?: BackgroundButton; sharing?: true };
+type Said = {
+  /** The row as the state gives it, without what an answer changed in it. */
+  row: BackgroundRow;
+  words?: string | undefined;
+  again?: BackgroundButton;
+  sharing?: true;
+};
 
 /**
  * The row to draw and its presses. While a press runs, the row it was pressed on stays, with its
@@ -110,8 +116,10 @@ function usePresses(engine: BackgroundEngine | undefined, row: BackgroundRow | n
   const press = (button: BackgroundButton) => {
     if (running.current || (keep && !held.under)) return;
     if (button.send === "updates") return openSettings?.("updates");
-    if (engine === undefined || shown === null) return;
-    const on = shown;
+    if (engine === undefined || drawn === null) return;
+    const on = drawn;
+    // What earlier answers changed in it stays, but for the words.
+    const still: Said = { ...saying, row: on, words: undefined };
     const what: BackgroundEngineDrawn = {
       state: engine.state,
       app: engine.app,
@@ -124,7 +132,7 @@ function usePresses(engine: BackgroundEngine | undefined, row: BackgroundRow | n
           ? { type: "backgroundEngineConnect", drawn: what, sharing: button.sharing }
           : { type: "backgroundEngineWithout", drawn: what };
     running.current = true;
-    setSaid(null);
+    setSaid(still);
     setHeld({ row: on, button, under: true });
     const settle = (answer: BackgroundEngineAnswer | null) => {
       running.current = false;
@@ -132,7 +140,7 @@ function usePresses(engine: BackgroundEngine | undefined, row: BackgroundRow | n
       setHeld(null);
       if (answer === null || answer.kind === "failed")
         setSaid({
-          row: on,
+          ...still,
           // Open without them stays its own button, and is never what the filled one sends.
           ...(button.send === "without"
             ? { words: W.withoutFailed }
@@ -140,9 +148,10 @@ function usePresses(engine: BackgroundEngine | undefined, row: BackgroundRow | n
         });
       // The host's own words for a press that did nothing.
       else if (answer.kind === "busy" || answer.kind === "refused")
-        setSaid({ row: on, words: answer.message });
-      else if (answer.kind === "working") setSaid({ row: on, words: W.working });
+        setSaid({ ...still, words: answer.message });
+      else if (answer.kind === "working") setSaid({ ...still, words: W.working });
       else if (answer.kind === "sharing-off") setSaid({ row: on, sharing: true });
+      else setSaid(null);
     };
     bridge.invoke(command).then(settle, () => settle(null));
   };

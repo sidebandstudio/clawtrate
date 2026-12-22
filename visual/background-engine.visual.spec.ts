@@ -53,6 +53,22 @@ const tell = (page: Page, engine: NonNullable<ClawtrateState["connection"]["back
     }));
   }, engine);
 
+/** What every press ends in from now on. */
+const answers = (page: Page, kind: "working" | "busy" | "failed" | "done") =>
+  page.evaluate(
+    ({ kind, message }) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      };
+      const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+      clawtrateFixture.invoke = async (command) => {
+        const said = await invoke(command);
+        return command.type === "backgroundEngineConnect" ? { kind, message } : said;
+      };
+    },
+    { kind, message: BACKGROUND_ENGINE_SAYS.pressing },
+  );
+
 /** The rail's foot: this Mac, and what is so of the engine there. */
 const foot = (page: Page) => page.locator(".gateway-pill");
 
@@ -779,6 +795,61 @@ test.describe("What this Mac's background engine's buttons do", () => {
       sharing: false,
     };
     await expect.poll(() => presses(page)).toEqual([connect, connect]);
+  });
+
+  test("#4124: a press after one that failed says how it ended too, and keeps its button", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "device-removed", undefined, "failed");
+    const card = shown.getByTestId("background-engine");
+    const alert = page.getByRole("alert");
+    const again = card.getByRole("button", { name: "Try again" });
+    const failed = "Couldn't connect. Press Try again.";
+    await card.getByRole("button", { name: "Connect again" }).click();
+    await expect(alert).toHaveText(failed);
+    // The words go while it runs, and its button stays.
+    await hold(page);
+    await again.click();
+    await expect(alert).toHaveCount(0);
+    await expect(again).toHaveAttribute("aria-disabled", "true");
+    await release(page);
+    await expect(alert).toHaveText(failed);
+    for (const [answer, says] of [
+      ["working", "One of your bots is working. Try again once it's done."],
+      ["busy", BACKGROUND_ENGINE_SAYS.pressing],
+      ["failed", failed],
+    ] as const) {
+      await answers(page, answer);
+      await again.click();
+      await expect(alert).toHaveText(says);
+      await expect(again).not.toHaveAttribute("aria-disabled");
+    }
+    // Done: the button stays pressed until Clawtrate restarts.
+    await answers(page, "done");
+    await again.click();
+    await expect(alert).toHaveCount(0);
+    await expect(again).toHaveAttribute("aria-disabled", "true");
+  });
+
+  test("#4124: Turn on sharing and connect that fails says so, and Try again still turns it on", async ({
+    page,
+  }) => {
+    const shown = await firstRun(page, "unfinished", undefined, "sharing-off");
+    const card = shown.getByTestId("background-engine");
+    await card.getByRole("button", { name: "Connect again" }).click();
+    const turnOn = card.getByRole("button", { name: "Turn on sharing and connect" });
+    await expect(turnOn).toBeVisible();
+    await answers(page, "busy");
+    await turnOn.click();
+    await expect(page.getByRole("alert")).toHaveText(BACKGROUND_ENGINE_SAYS.pressing);
+    await answers(page, "failed");
+    await turnOn.click();
+    await expect(page.getByRole("alert")).toHaveText("Couldn't connect. Press Try again.");
+    await expect(card.locator("small")).toHaveText(SHARING);
+    await card.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(() => presses(page)).toHaveLength(4);
+    expect((await presses(page)).at(-1)).toMatchObject({ sharing: true });
+    await expect(page.getByRole("alert")).toHaveText("Couldn't connect. Press Try again.");
   });
 
   test("#4124: busy and refused say the host's words for why nothing was done", async ({

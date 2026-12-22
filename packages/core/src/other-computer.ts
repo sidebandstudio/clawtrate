@@ -2,6 +2,8 @@
 // with the bots of one other computer's engine, paired by the setup link a phone uses. The host
 // holds the paired session and answers these; a window only says what was pressed.
 
+import type { ConnectionState } from "./types.ts";
+
 /** The other computer the host remembers, on the connection the window draws. */
 export type OtherComputer = {
   /** What the app calls it: the name its engine reports, else its address without the port. */
@@ -50,6 +52,22 @@ export type BackgroundEngine = {
   /** The app is open on its bots (`on`), or on an engine of its own beside it (`beside`). */
   app: "on" | "beside";
 };
+
+/**
+ * Whether this Mac's background engine ended this app's connection there: removed there, or in this
+ * app. Its bots may not be shown any more: the host lists none of them, and a cover takes the place
+ * of a chat that is on screen.
+ */
+export const connectionEnded = ({
+  backgroundEngine: engine,
+  error,
+  otherComputer,
+}: ConnectionState): boolean =>
+  engine?.app === "on" &&
+  (engine.offer === "device-removed" ||
+    engine.offer === "computer-removed" ||
+    // The error is another computer's while that one is in use.
+    (error?.code === "DEVICE_SESSION_ENDED" && !otherComputer?.current));
 
 /** What a screen drew of the background engine when the person pressed one of its buttons. */
 export type BackgroundEngineDrawn = Pick<BackgroundEngine, "state" | "offer" | "app">;

@@ -12,6 +12,7 @@ import {
   type EngineClient,
   type EngineSocket,
 } from "@clawtrate/engine-client";
+import type { Transport } from "@clawtrate/machines";
 import {
   chmodSync,
   existsSync,
@@ -40,6 +41,7 @@ import {
   withOtherComputer,
   type KeptComputer,
 } from "../src/host/other-computer.ts";
+import { withMachines } from "../src/host/machines.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { dialSameComputer } from "../src/host/same-computer.ts";
 import {
@@ -1636,6 +1638,70 @@ describe("what the windows are told of this Mac's background engine", () => {
       });
       expect(started.here.status().engine).toEqual({ state, version });
       expect(told((await windowsOn(started)).get())).toEqual({ state, version, app: "on" });
+    },
+  );
+
+  it.each([
+    ["added by code and in use", "code"],
+    ["added by code and not in use", "code"],
+    ["added over SSH and not in use", "ssh"],
+  ] as const)(
+    "#4124: once the engine removed this app, no list has its bots, with another computer %s",
+    async (how, kind) => {
+      const at = mac();
+      const { owner, devices } = await background(at.home);
+      await createBot(owner, "Otto");
+      const other = await background(join(at.run, "other"));
+      await createBot(other.owner, "Ada");
+      const { code } = (await other.owner.call("device.code.create", {})) as { code: string };
+      const host = `127.0.0.1:${other.port}`;
+      const started = await start(at);
+      await connected(started.client!);
+      const computers = await withOtherComputer({
+        local: await started.here.engine!.started,
+        store: started.here.store,
+        open: (url) => dial(url),
+        deviceName: "Studio Mac",
+        left: started.here.left,
+        background: started.here,
+        revokeWaitMs: 500,
+      });
+      onTestFinished(() => computers.client.stop());
+      let store = computers.client.store;
+      if (kind === "code") {
+        expect(await computers.connect(engineLink(host, code))).toEqual({ kind: "connected" });
+        await until(store, ({ botHomes }) => botHomes?.[1]?.bots.length === 1);
+      } else {
+        // One kept over SSH, with no session left, so nothing dials it: only its place in the list
+        // matters here.
+        const machines = await withMachines({
+          computers,
+          transport: {} as Transport,
+          store: {
+            load: async () => ({
+              name: "office",
+              device: { id: "d-1", token: "" },
+              current: false,
+            }),
+            save: async () => true,
+          },
+          pkg: null,
+          deviceName: "Studio Mac",
+        });
+        onTestFinished(() => machines.close());
+        store = machines.client.store;
+      }
+      const here = () => store.get().botHomes!.find((home) => home.kind === "here")!;
+      await vi.waitFor(() => expect(here().bots.map((bot) => bot.name)).toEqual(["Otto"]));
+      const elsewhere = how === "added by code and in use";
+      if (kind === "code" && !elsewhere) computers.useBotHome(here().id);
+      expect(here().current).toBe(!elsewhere);
+      await owner.call("device.revoke", { deviceId: (await devices())[0]!.id });
+      await until(store, (state) => told(state)?.offer === "device-removed");
+      expect(here()).toMatchObject({ connected: false, ended: true, bots: [], tasksByBot: {} });
+      // The other computer's stay.
+      if (kind === "code")
+        expect(store.get().botHomes![1]!.bots.map((bot) => bot.name)).toEqual(["Ada"]);
     },
   );
 

@@ -1,4 +1,9 @@
-import type { ConnectionError, HelpSubject, HostInfo } from "@clawtrate/core";
+import {
+  connectionEnded,
+  type ConnectionError,
+  type HelpSubject,
+  type HostInfo,
+} from "@clawtrate/core";
 import {
   machineView,
   OtherComputerCover,
@@ -22,7 +27,6 @@ import { appearanceStore } from "./appearance/store.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { designerSession } from "./appearance/designer/session.ts";
 import { designerProgress } from "./appearance/designer/progress.ts";
-import { connectionEnded } from "./background-engine.ts";
 import { screenFor } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";

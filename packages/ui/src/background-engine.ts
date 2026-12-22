@@ -2,7 +2,7 @@
 // of them show for what the host told the window (`connection.backgroundEngine`). The screens are
 // in `BackgroundEngine.tsx`; the host answers each press (`backgroundEngine*` commands).
 
-import type { BackgroundEngine, ConnectionState } from "@clawtrate/core";
+import { connectionEnded, type BackgroundEngine, type ConnectionState } from "@clawtrate/core";
 
 /** The engine's program as an install keeps it: the full path, which every Mac finds. */
 export const ENGINE_PROGRAM = "~/.local/bin/clawtrate-engine";
@@ -175,21 +175,6 @@ export function backgroundRow(
   if (on) return read ? null : stateRow({ ...engine, state: "starting" }, on, app);
   return listed ? null : offerRow(engine);
 }
-
-/**
- * Whether the engine ended this app's connection there: removed there, or in this app. Its bots may
- * not be shown any more, so its cover takes the place of a chat that is on screen.
- */
-export const connectionEnded = ({
-  backgroundEngine: engine,
-  error,
-  otherComputer,
-}: ConnectionState): boolean =>
-  engine?.app === "on" &&
-  (engine.offer === "device-removed" ||
-    engine.offer === "computer-removed" ||
-    // The error is another computer's while that one is in use.
-    (error?.code === "DEVICE_SESSION_ENDED" && !otherComputer?.current));
 
 /**
  * Whether this Mac's background bots are on screen in this window, given whether they `were`. They
