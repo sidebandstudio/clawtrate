@@ -1,0 +1,8 @@
+- status
+- region "box":
+  - button "Back to Computers"
+  - heading "box" [level=3]
+  - text: Over SSH Connecting…
+  - button "Remove Clawtrate from box…"
+  - status
+- status

@@ -322,13 +322,13 @@ export type BridgeCommand =
   | { type: "machinesFound" }
   // `by`: the window that pressed a setup, so another window can say one runs.
   | { type: "machineAdd"; name: string; by?: string }
-  | { type: "machineConnectAgain"; by?: string }
   // `homeId`: the machine's own, among several; without it, the one in use.
+  | { type: "machineConnectAgain"; by?: string; homeId?: string }
   | { type: "machineRemove"; homeId?: string }
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
   | { type: "machinePhoneRemove"; deviceId: string }
-  | { type: "machineVerify" }
+  | { type: "machineVerify"; homeId?: string }
   /**
    * The devices let in to the engine in use (`paired-devices.ts`), answered by the desktop host on
    * that engine: read the list, then rename or remove one device of it, carrying where the list
@@ -1579,7 +1579,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   sharingOff: SharingOff;
   machinesFound: FoundMachine[];
   machineAdd: void;
-  machineConnectAgain: void;
+  machineConnectAgain: MachineResult;
   machineRemove: MachineResult;
   machineForget: MachineResult;
   machineUse: void;
@@ -4119,13 +4119,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         deviceId: deviceIdOf(command.deviceId),
       };
     case "machineConnectAgain":
-      return { type: command.type, ...byOf(command.by) };
+      return {
+        type: command.type,
+        ...byOf(command.by),
+        ...(command.homeId === undefined
+          ? {}
+          : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
+      };
     case "machineRemove":
     case "machineForget":
+    case "machineVerify":
       if (command.homeId === undefined) return { type: command.type };
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "machinesFound":
-    case "machineVerify":
       return { type: command.type };
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];
