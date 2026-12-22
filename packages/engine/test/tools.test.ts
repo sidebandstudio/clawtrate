@@ -2207,6 +2207,8 @@ if (process.argv[2] === "serve") {
       "start_task",
       "message_bot",
       "read_task",
+      "list_tasks",
+      "message_task",
       "schedule_check_in",
       "list_routines",
       "pause_routine",
@@ -4005,7 +4007,7 @@ if (process.argv[2] === "serve") {
       ).toBe(false);
     }
     expect((await call("message_bot", { bot: "Bo", message: "Hi" })).error).toBe(false);
-    const limit = `This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`;
+    const limit = `This turn has already started or sent to ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`;
     expect(await call("message_bot", { bot: "Bo", message: "Hi again" })).toEqual({
       text: limit,
       error: true,

@@ -344,6 +344,12 @@ describe("the action an opened live row is on", () => {
     );
   });
 
+  it("#4327: names the task a message went to, or a task, and the tasks it listed", () => {
+    expect(facts(ownCall("message_task", "Garden plan"))).toBe("Garden plan. Done.");
+    expect(facts(ownCall("message_task"))).toBe("A task. Done.");
+    expect(facts(ownCall("list_tasks"))).toBe("Tasks. Done.");
+  });
+
   it("keeps a command's whole line in bold", () => {
     const command = call(
       "exec",

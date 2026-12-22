@@ -88,9 +88,12 @@ const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
  * Reads the days the Routines page reads: numbers, names, ranges, lists and steps.
  */
 function plainDays(days: string): number[] | undefined {
-  const numbered = days.replace(/sun|mon|tue|wed|thu|fri|sat/gi, (name) =>
-    String(DAY_NAMES.indexOf(name.toLowerCase())),
-  );
+  // A range that ends on Sunday ends on 7, as the cron library reads it.
+  const numbered = days
+    .replace(/-sun/gi, "-7")
+    .replace(/sun|mon|tue|wed|thu|fri|sat/gi, (name) =>
+      String(DAY_NAMES.indexOf(name.toLowerCase())),
+    );
   const found = new Set<number>();
   for (const part of numbered.split(",")) {
     const range = /^(?:[*?]|0*([0-7])(?:-0*([0-7]))?)(?:\/0*([1-9]\d*))?$/.exec(part);

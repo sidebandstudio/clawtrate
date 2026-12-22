@@ -2120,6 +2120,78 @@ describe.each(ROWS)(
   },
 );
 
+describe.each(ROWS)(
+  "$tag, showing a message a bot sent itself from another task of its own",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4327: it is drawn as a message from the bot, whose task it was written in it opens, and the call that sent it as an ordinary call, nothing thrown", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      // Ada starts a task of its own with start_task, which runs and ends.
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId: own, text: "Plan the garden" });
+      const adaTurn = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: adaTurn, subscriptionId: "codex" });
+      const startedBy = { botId: "ada", taskId: own, turnId: adaTurn, tool: "start_task" };
+      const start = { botId: "ada", text: "Draw the beds.", title: "Garden plan", startedBy };
+      const garden = String(e.ok("task.start", start).events[0]?.taskId);
+      e.ok("turn.end", { turnId: adaTurn, status: "finished" });
+      const first = e.turns(garden)[0]!.id;
+      e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      // From another task of Ada's, message_task sends to it, and its turn runs there.
+      const other = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId: other, text: "Order the seeds" });
+      const otherTurn = e.turns(other)[0]!.id;
+      e.ok("turn.begin", { turnId: otherTurn, subscriptionId: "codex" });
+      const from = { taskId: other, turnId: otherTurn };
+      e.ok("task.write", { botId: "ada", taskId: garden, text: "Water the beds.", from });
+      e.ok("turn.item", {
+        turnId: otherTurn,
+        itemId: "call-1",
+        kind: "tool_call",
+        status: "completed",
+        title: "message_task",
+        engineTool: "message_task",
+        engineTitle: "Garden plan",
+      });
+      e.ok("turn.end", { turnId: otherTurn, status: "finished" });
+      const written = e.turns(garden).at(-1)!;
+      e.ok("turn.begin", { turnId: written.id, subscriptionId: "codex" });
+      e.ok("turn.message", { turnId: written.id, messageId: "ada-1", text: "Done.", whole: true });
+      e.ok("turn.end", { turnId: written.id, status: "finished" });
+      expect(e.record().snapshot(garden).messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ text: "Water the beds.", fromBot: "ada", fromTask: other }),
+        ]),
+      );
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, garden);
+      await holding(older);
+      const seen = await details(older, (got) => got.senders.length > 0);
+      expect(seen.thrown).toEqual([]);
+      // The bot's own message, from the bot, opening the task it was written in; the brief that
+      // started the task is never one.
+      expect(seen.senders).toEqual([{ label: "Ada", agent: "ada", from: other }]);
+      const shown = await older.look((got) => got.runs.some((run) => run.id === written.id));
+      expect(shown.runs.find((run) => run.id === written.id)).toMatchObject({
+        state: "completed",
+      });
+
+      // The task that sent it: the call is an ordinary call, never a Messaged card.
+      const sender = await app(dir, port, other);
+      await holding(sender);
+      const there = await details(sender, (got) => got.calls.length > 0);
+      expect(there.thrown).toEqual([]);
+      for (const call of there.calls) expect(call.card).toBe(false);
+      expect(there.calls.every((call) => call.messaged === null)).toBe(true);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+      expect(sender.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A brief asked for in chat has no routine. Every client must keep the whole reply, including
 // when three full briefs exceed the 48 rows a client that understands briefs keeps in history.
 describe.each(PINNED)(

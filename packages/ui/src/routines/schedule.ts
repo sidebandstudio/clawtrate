@@ -13,17 +13,20 @@ import {
   type RoutineRun,
   type RoutineSchedule,
 } from "@clawtrate/core";
+import {
+  cronWords,
+  everyWords,
+  onceWords,
+  parseCron,
+  zoneCity,
+  type Cron,
+} from "@clawtrate/engine/schedule-words";
+
+export { parseCron, zoneCity, type Cron };
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 export const DAY = 24 * HOUR;
-const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-/** "America/New_York" → "New York". */
-export function zoneCity(tz: string): string {
-  if (tz === "UTC" || tz === "Etc/UTC") return "UTC";
-  return (tz.split("/").at(-1) ?? tz).replaceAll("_", " ");
-}
 
 /** Minutes since midnight on the wall clock in `tz`: where a time sits on a day's hour scale. */
 export function wallMinutes(ms: number, tz: string): number {
@@ -179,77 +182,6 @@ export function routineZone(schedule: RoutineSchedule): string | null {
   return schedule.tz ?? (schedule.kind === "at" ? viewerZone() : null);
 }
 
-type Field = { values: Set<number>; any: boolean };
-
-/** One cron field: `*`, `n`, `a-b`, lists, and steps. Null for anything else (names, `L`, `#`, `?`). */
-function field(text: string, min: number, max: number): Field | null {
-  const values = new Set<number>();
-  for (const part of text.split(",")) {
-    const match = /^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/u.exec(part);
-    if (!match) return null;
-    const [, range, step] = match;
-    const [from, to] =
-      range === "*"
-        ? [min, max]
-        : range!.includes("-")
-          ? range!.split("-").map(Number)
-          : [Number(range), Number(range)];
-    const by = step ? Number(step) : 1;
-    if (from! < min || to! > max || from! > to! || by < 1) return null;
-    for (let value = from!; value <= to!; value += by) values.add(value);
-  }
-  return { values, any: text === "*" };
-}
-
-export type Cron = { minute: Field; hour: Field; dom: Field; month: Field; dow: Field };
-
-/** A five-field cron expression this client can read, or null. */
-export function parseCron(expr: string): Cron | null {
-  const fields = expr.trim().split(/\s+/u);
-  if (fields.length !== 5) return null;
-  const [minute, hour, dom, month, dowText] = fields as [string, string, string, string, string];
-  const weekdays = dowText.replace(/sun|mon|tue|wed|thu|fri|sat/giu, (name) =>
-    String(DAYS.findIndex((day) => day.slice(0, 3).toLowerCase() === name.toLowerCase())),
-  );
-  const dow = field(weekdays.replaceAll("?", "*"), 0, 7);
-  const parsed = {
-    minute: field(minute, 0, 59),
-    hour: field(hour, 0, 23),
-    dom: field(dom.replaceAll("?", "*"), 1, 31),
-    month: field(month, 1, 12),
-    dow,
-  };
-  if (!parsed.minute || !parsed.hour || !parsed.dom || !parsed.month || !dow) return null;
-  // Croner expands ? to all days but counts the field as restricted for day matching.
-  if (dom === "?") parsed.dom.any = false;
-  if (dowText === "?") dow.any = false;
-  if (dow.values.has(7)) dow.values.add(0);
-  return parsed as Cron;
-}
-
-const timeOf = (hour: number, minute: number) => clock(Date.UTC(2000, 0, 1, hour, minute), "UTC");
-
-const plural = (count: number, unit: string) => (count === 1 ? unit : `${count} ${unit}s`);
-
-/** "every 30 minutes", "every 2 hours", "every day". */
-function everyWords(everyMs: number): string {
-  if (everyMs % DAY === 0) return `every ${plural(everyMs / DAY, "day")}`;
-  if (everyMs % HOUR === 0) return `every ${plural(everyMs / HOUR, "hour")}`;
-  if (everyMs % MINUTE === 0) return `every ${plural(everyMs / MINUTE, "minute")}`;
-  return `every ${plural(Math.round(everyMs / 1000), "second")}`;
-}
-
-function cronDays(dow: Field): string | null {
-  const days = [...dow.values].filter((day) => day !== 7).sort();
-  const key = days.join(",");
-  if (dow.any || key === "0,1,2,3,4,5,6") return "every day";
-  if (key === "1,2,3,4,5") return "weekdays";
-  if (key === "0,6") return "weekends";
-  const names = days.map((day) => `${DAYS[day]}s`);
-  if (names.length === 1) return names[0]!;
-  return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-}
-
 /**
  * The schedule in words, without its zone: "Weekdays at 8:00 AM", "Every 30
  * minutes", "Once, Jan 1, 2035 at 9:00 AM". `written` is set when a cron
@@ -264,32 +196,11 @@ export function scheduleWords(schedule: RoutineSchedule): { text: string; writte
       const tz = routineZone(schedule)!;
       const ms = Date.parse(schedule.at!);
       if (Number.isNaN(ms)) return { text: `Once, at ${schedule.at}`, written: true };
-      const date = new Intl.DateTimeFormat("en-US", {
-        timeZone: tz,
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      }).format(ms);
-      return { text: `Once, ${date} at ${clock(ms, tz)}`, written: false };
+      return { text: capital(onceWords(ms, tz)), written: false };
     }
     case "cron": {
-      const cron = parseCron(schedule.expr!);
-      if (
-        cron &&
-        cron.minute.values.size === 1 &&
-        cron.hour.values.size === 1 &&
-        !cron.minute.any &&
-        !cron.hour.any &&
-        cron.dom.any &&
-        cron.month.any
-      ) {
-        const days = cronDays(cron.dow);
-        if (days)
-          return {
-            text: `${capital(days)} at ${timeOf([...cron.hour.values][0]!, [...cron.minute.values][0]!)}`,
-            written: false,
-          };
-      }
+      const words = cronWords(schedule.expr!);
+      if (words !== null) return { text: capital(words), written: false };
       return { text: schedule.expr!, written: true };
     }
     default:

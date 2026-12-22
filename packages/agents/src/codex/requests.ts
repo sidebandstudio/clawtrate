@@ -243,16 +243,14 @@ export const APPROVE_TOOL_CALL = { action: "accept", content: {}, _meta: null };
  * What a request from Codex asks, or null for a method this adapter does not answer. With `own`
  * (asking, the bot's listed places), a root to grant that would let the bot write one is not
  * offered for the session: the change is allowed once. A call of the engine's own tool
- * (`engine`, its server) says what the bot wants to do, from the call's input; `count`, for
- * `start_task`, which of the running turn's it is. `changed`, the files a file change item is
- * changing, by its id, as its item named them.
+ * (`engine`, its server) says what the bot wants to do, from the call's input. `changed`, the files
+ * a file change item is changing, by its id, as its item named them.
  */
 export function describeAsk(
   method: string,
   params: unknown,
   own?: OwnSettings,
   engine?: EngineServer,
-  count?: number,
   changed?: (itemId: string) => readonly string[] | undefined,
 ): CodexAsk | null {
   const grantsOwn = (root: string | null | undefined) =>
@@ -349,7 +347,7 @@ export function describeAsk(
       const prompt =
         call === undefined
           ? lines(p.message, p.mode === "url" ? p.url : null)
-          : engineCard(engine!, call.tool, call.input, count);
+          : engineCard(engine!, call.tool, call.input);
       // The engine's own tools already say what they do; another server's says which tool.
       const tool = call === undefined ? toolCall(p)?.tool : undefined;
       const part = approval(

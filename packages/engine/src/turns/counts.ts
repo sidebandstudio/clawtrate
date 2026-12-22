@@ -13,7 +13,7 @@ const SOURCES: readonly WorkCountRow["source"][] = ["person", "routine", "bot", 
 
 const GROUPS = `tasks.bot_id AS bot_id, messages.check_in_id AS check_in_id,
   CASE WHEN messages.check_in_id IS NOT NULL THEN 'routine'
-    WHEN messages.from_bot IS NOT NULL THEN 'bot'
+    WHEN messages.from_bot IS NOT NULL AND messages.from_bot <> tasks.bot_id THEN 'bot'
     WHEN messages.by_client = 1 THEN 'person'
     ELSE 'other' END AS source`;
 
@@ -55,7 +55,8 @@ const useRow = (row: Row): WorkUseRow => ({
 export const WORK_COUNT_READERS: Record<string, Reader> = {
   /**
    * One row for each bot, routine and source that had a run since `since`: a routine's message,
-   * another bot's, a person's sent from an app, or another (a bot's own task, the engine's own).
+   * another bot's, a person's sent from an app, or another (a bot's own task, a message a bot
+   * sent from another task of its own, the engine's own).
    * With `use`, one for each task, subscription, machine and unit of cost among those, with what
    * its runs used. A run without a row in `turn_usage` ended before this record kept any, had
    * nothing reported, or ended with nothing given to its program, which then used nothing.

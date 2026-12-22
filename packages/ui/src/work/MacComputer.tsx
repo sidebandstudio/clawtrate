@@ -1,6 +1,8 @@
 import { randomId, type HelloStamp, type MacInput, type MacView } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { useBridge } from "../bridge.tsx";
+import { StateDot } from "../bots/parts.tsx";
+import type { WorkPlace } from "../bots/works-on-words.ts";
 import { atStart } from "../format.ts";
 import { BackIcon, ScreenIcon } from "../icons.tsx";
 import { MacDesktop } from "./MacDesktop.tsx";
@@ -14,6 +16,23 @@ function stateOf(view: MacView | null) {
   if (view.status === "recording") return "No access";
   if (view.status === "failed") return "Unavailable";
   return view.working ? "Working" : "Idle";
+}
+
+/** The Computer tab's first row: the computer the bot works on, and whether it's connected. */
+export function ComputerPlace({ place }: { place: WorkPlace }) {
+  return (
+    <div className="facts computer-place" data-testid="computer-place">
+      <div className="settings-card-row">
+        <span className="settings-card-text">
+          <span className="settings-card-title" title={place.name}>
+            {place.name}
+          </span>
+          {place.seen && <small>{place.seen}</small>}
+        </span>
+        <StateDot tone={place.connected ? "ok" : "danger"} word={place.state} />
+      </div>
+    </div>
+  );
 }
 
 /** The preview is kept only here, for as long as this tab of this task is visible. */

@@ -157,6 +157,8 @@
     "start_task",
     "message_bot",
     "read_task",
+    "list_tasks",
+    "message_task",
     "schedule_check_in",
     "list_routines",
     "pause_routine",

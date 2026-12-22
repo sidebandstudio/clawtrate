@@ -25,6 +25,7 @@ import {
 export const CALL_SETTLED = "That call was cancelled before it started.";
 export const CALL_NOT_SETTLEABLE = "That isn't a call start that can be settled.";
 export const NO_CALL = "That call does not exist.";
+export const CALL_NOT_YOURS = "Only the person on this call can do that.";
 export const CALL_OVER = "That call has ended.";
 export const CALL_ON_IN_TASK = "This chat already has a call on.";
 export const CALL_ON_HERE = "This device is already on a call.";
@@ -50,6 +51,8 @@ export interface CallView {
   liveCallBy(startedBy: string | null): LiveCall | undefined;
   /** Every call that is on. */
   liveCalls(): LiveCall[];
+  /** Who started a call, on or over, as `LiveCall.startedBy`; undefined for no such call. */
+  callStartedBy(id: string): string | null | undefined;
   /**
    * The call a turn's words came from: its message's, or the newest of the person's steers in it
    * that came from one and was handed to the agent (`message.hand`). A steer never given to it, as
@@ -109,6 +112,10 @@ export function callView(db: DatabaseSync): CallView {
     },
     liveCalls() {
       return db.prepare("SELECT * FROM calls WHERE ended IS NULL ORDER BY rowid").all().map(toLive);
+    },
+    callStartedBy(id) {
+      const row = db.prepare("SELECT started_by FROM calls WHERE id = ?").get(id);
+      return row === undefined ? undefined : row.started_by == null ? null : String(row.started_by);
     },
     hasStreamingCallReply(taskId, turnId) {
       // Most tasks have never had a call. Check the task's call index before touching its messages.
@@ -241,6 +248,17 @@ function ending(state: StateView, call: Call, ended: CallEnd, incomplete: boolea
     effects: said ? [{ kind: "call.name", payload: { callId: call.id }, diesWithAgent: true }] : [],
   };
 }
+
+/** What a client does on a call it names, beside a message said in it: only its person may. */
+const ON_A_CALL: ReadonlySet<string> = new Set(["call.end", "call.heard", "call.feedback"]);
+
+/** The call a client's command would act on or be said in, by its id; null for none. */
+export const callNamed = (kind: string, payload: Record<string, unknown>): string | null =>
+  kind === "message.send"
+    ? callOf(payload.call)
+    : ON_A_CALL.has(kind)
+      ? (text(payload, "callId") ?? null)
+      : null;
 
 const NOTHING = { events: [], effects: [] };
 

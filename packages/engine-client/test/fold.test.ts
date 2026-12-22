@@ -2528,6 +2528,19 @@ describe("a task a bot started with start_task", () => {
       ]);
     });
 
+    it("#4476: with the brief removed, the person's message there is theirs, live and in a snapshot", () => {
+      const sent = (messageId: string, ordinal: number, more: Record<string, unknown> = {}) =>
+        event("message.sent", { messageId, role: "person", text: "Hi", ordinal, ...more });
+      const theirs = [["m2", false, "person", true]];
+      const live = applyEvents(record([]), [
+        sent("m1", 1, { startsTurn: "u1" }),
+        event("turn.cancelled", { turnId: "u1", messageId: "m1" }),
+        sent("m2", 2, { byClient: true }),
+      ]);
+      expect(whose(live)).toEqual(theirs);
+      expect(whose(record(live.messages as Message[]))).toEqual(theirs);
+    });
+
     it("F-565: never waits in the person's outbox while its turn is queued", () => {
       const queued = applyEvents(record([]), [
         event("message.sent", {

@@ -73,7 +73,10 @@ export interface ToolContext {
    * when `MAX_WAITING_CALLS` already wait.
    */
   holdWait(): (() => void) | undefined;
-  /** The tasks this token's turn has started so far, with `start_task` and `message_bot`. */
+  /**
+   * The tasks this token's turn has started so far, with `start_task` and `message_bot`; `count`
+   * counts its sends with `message_task` too.
+   */
   startedThisTurn(turnId: string): {
     count: number;
     handedOff?: boolean;
@@ -109,7 +112,10 @@ export type ToolPrograms = Pick<
 /** Why a call's signal aborts when its session's token ends, or the engine stops. */
 export const SESSION_ENDED = "session-ended";
 
-/** One turn starts at most this many tasks, with `start_task` and `message_bot` together. */
+/**
+ * One turn starts or sends to at most this many tasks, with `start_task`, `message_bot` and
+ * `message_task` together.
+ */
 export const MAX_TASKS_PER_TURN = 5;
 
 /** The tools that start a task of a bot, as a started task's binding names them. */
@@ -277,10 +283,13 @@ function foundStarted(
   });
 }
 
-/** Why the running turn `turnId` can start no more tasks; undefined while it can. */
-function startsLeft(context: ToolContext, turnId: string): string | undefined {
+/**
+ * Why the running turn `turnId` can start or send to no more tasks; undefined while it can. Its
+ * `start_task`, `message_bot` and `message_task` calls count together.
+ */
+export function startsLeft(context: ToolContext, turnId: string): string | undefined {
   return context.startedThisTurn(turnId).count >= MAX_TASKS_PER_TURN
-    ? `This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`
+    ? `This turn has already started or sent to ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`
     : undefined;
 }
 
@@ -367,6 +376,11 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
    * can change while a card is up.
    */
   refusal?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): string | undefined;
+  /**
+   * Whether a call would find what an earlier attempt of its turn did already, and so do nothing
+   * (`madeAlready`): nobody is asked about it, and it isn't counted for a card. It only reads.
+   */
+  doneBefore?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): boolean;
   /** It puts up a card of its own for what it does, so no other card is shown for its calls. */
   readonly ownCard?: true;
 }
@@ -376,7 +390,7 @@ export const defineTool = <Shape extends z.ZodRawShape>(tool: Tool<Shape>): Tool
   tool as unknown as Tool;
 
 /** Why a tool that acts in the running turn can't, when its task has none. */
-const NO_TURN = "This task has no turn running.";
+export const NO_TURN = "This task has no turn running.";
 
 /** The running turn of the token's task, or a refusal. */
 export function runningTurn(context: ToolContext): string {

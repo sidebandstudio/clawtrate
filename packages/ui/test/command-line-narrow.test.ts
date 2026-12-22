@@ -134,6 +134,8 @@ describe("the engine's own tool rows", () => {
     ["start_task", "start a task", "Starting a task", "Started a task"],
     ["message_bot", "message a bot", "Messaging a bot", "Messaged a bot"],
     ["read_task", "read a task", "Reading a task", "Read a task"],
+    ["list_tasks", "list tasks", "Listing tasks", "Listed tasks"],
+    ["message_task", "message a task", "Messaging a task", "Messaged a task"],
     ["schedule_check_in", "schedule a routine", "Scheduling a routine", "Scheduled a routine"],
     ["make_bot", "create a bot", "Creating a bot", "Created a bot"],
     ["computer", "use the computer", "Using the computer", "Used the computer"],

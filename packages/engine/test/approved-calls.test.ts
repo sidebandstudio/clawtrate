@@ -26,6 +26,8 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import { onceWords, zoneCity } from "../src/checkins/schedule-words.ts";
+import { usableTimeZone } from "../src/situation.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED, TOO_LONG } from "../src/tools/asking.ts";
 import { MAX_BOT_CHECKINS } from "../src/tools/record.ts";
 import { MAX_TASKS_PER_TURN, type ToolPrograms } from "../src/tools/tool.ts";
@@ -40,7 +42,12 @@ const CAME_OVER =
   "Routines page. Nothing was changed.";
 const NOT_OPEN = "That question is no longer open.";
 const HANDED_OFF = "This turn handed off its work.";
-const MOST_TASKS = `This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`;
+const MOST_TASKS = `This turn has already started or sent to ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`;
+
+const ARCHIVED = "That task is archived, so nothing can be sent to it.";
+const NOT_STARTED =
+  "You didn't start that task, so you can't send to it. You can send only to a task you started " +
+  "with start_task.";
 
 /** Monday 21 December 2026, 12:00 UTC. */
 const NOON = Date.UTC(2026, 11, 21, 12, 0);
@@ -48,6 +55,7 @@ const DAILY_8 = { kind: "cron", expression: "0 8 * * *", timeZone: "Europe/Berli
 const HOLD: ScriptStep = { type: "pause", ms: 1 };
 const MESSAGE = { bot: "Bo", message: "The tide tables changed." };
 const TASK = { handoff: "background", message: "Water the beds." };
+const GARDEN = { ...TASK, title: "Garden plan" };
 
 /** Codex as its last look on this computer found it: two models a bot can be moved to. */
 const PROGRAMS = {
@@ -423,14 +431,83 @@ describe("#4168: a bot that asks waits for the person's yes before a call", () =
     expect(await e.call("start_task", TASK)).toMatchObject({ error: false });
     expect(e.cards()).toEqual([]);
     const second = await e.asked("start_task", TASK);
-    expect(second.card.prompt).toBe("Start a 2nd task of its own this turn: Water the beds.");
+    expect(second.card.prompt).toBe("Start a new task of its own: Water the beds.");
     e.answer(second.card.id, "decline");
     expect(await second.said).toEqual(refused(DECLINED));
     const third = await e.asked("start_task", TASK);
-    expect(third.card.prompt).toBe("Start a 3rd task of its own this turn: Water the beds.");
+    expect(third.card.prompt).toBe("Start a new task of its own: Water the beds.");
     e.answer(third.card.id, "allow_once");
     expect(await third.said).toMatchObject({ error: false });
     expect(e.started("ada")).toHaveLength(2);
+  });
+
+  it("#4327: a turn's first of start_task and message_task runs with no card and each later one of either asks, naming the task as it is called now", async () => {
+    const e = await engine();
+    expect(await e.call("start_task", GARDEN)).toMatchObject({ error: false });
+    const [garden] = e.started("ada");
+    const send = { task_id: garden!.id, message: "Order the seeds." };
+    const sent = () =>
+      e.record
+        .snapshot(garden!.id)
+        .messages.map((message) => message.text)
+        .slice(1);
+    // Listing its tasks never asks, and is not counted.
+    expect(await e.call("list_tasks", {})).toMatchObject({ error: false });
+    expect(e.cards()).toEqual([]);
+    const second = await e.asked("message_task", send);
+    expect(second.card.prompt).toBe("Send a message to its task “Garden plan”: Order the seeds.");
+    expect(sent()).toEqual([]);
+    e.answer(second.card.id, "allow_once");
+    expect(await second.said).toEqual({ text: `Sent to task ${garden!.id}.`, error: false });
+    expect(sent()).toEqual(["Order the seeds."]);
+    const third = await e.asked("start_task", TASK);
+    expect(third.card.prompt).toBe("Start a new task of its own: Water the beds.");
+    e.answer(third.card.id, "decline");
+    expect(await third.said).toEqual(refused(DECLINED));
+    e.commit("task.rename", { taskId: garden!.id, title: "Spring beds" });
+    const long = `${"Order the seeds. ".repeat(20)}\nThen water them.`;
+    const fourth = await e.asked("message_task", { ...send, message: long });
+    expect(fourth.card.prompt).toMatch(
+      /^Send a message to its task “Spring beds”: Order the seeds\./,
+    );
+    expect(fourth.card).toMatchObject({ text: long });
+    e.answer(fourth.card.id, "decline");
+    expect(await fourth.said).toEqual(refused(DECLINED));
+    expect(sent()).toEqual(["Order the seeds."]);
+  });
+
+  it("#4327: a yes to a message holds when its task is given another title while the card is up", async () => {
+    const e = await engine();
+    expect(await e.call("start_task", GARDEN)).toMatchObject({ error: false });
+    const [garden] = e.started("ada");
+    const send = { task_id: garden!.id, message: "Order the seeds." };
+    const { card: up, said } = await e.asked("message_task", send);
+    expect(up.prompt).toBe("Send a message to its task “Garden plan”: Order the seeds.");
+    e.commit("task.rename", { taskId: garden!.id, title: "Spring beds" });
+    e.answer(up.id, "allow_once");
+    expect(await said).toEqual({ text: `Sent to task ${garden!.id}.`, error: false });
+    const { messages } = e.record.snapshot(garden!.id);
+    expect(messages.at(-1)).toMatchObject({ text: "Order the seeds.", fromBot: "ada" });
+  });
+
+  it("#4327: a turn whose first is a message to its task sends it with no card, and the task it starts next asks", async () => {
+    const e = await engine();
+    // One an earlier turn of hers started.
+    const other = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    const began = until(e.record, (event) => event.kind === "turn.began" && event.taskId === other);
+    e.commit("message.send", { taskId: other, text: "Plan the garden" });
+    await began;
+    const { id: turnId } = e.record.snapshot(other).turns[0]!;
+    const startedBy = { botId: "ada", taskId: other, turnId, tool: "start_task" };
+    const start = { botId: "ada", text: "Draw the beds.", title: "Garden plan", startedBy };
+    const garden = String(e.commit("task.start", start).events[0]?.taskId);
+    const send = { task_id: garden, message: "Order the seeds." };
+    expect(await e.call("message_task", send)).toMatchObject({ error: false });
+    expect(e.cards()).toEqual([]);
+    const next = await e.asked("start_task", TASK);
+    expect(next.card.prompt).toBe("Start a new task of its own: Water the beds.");
+    e.answer(next.card.id, "decline");
+    expect(await next.said).toEqual(refused(DECLINED));
   });
 });
 
@@ -520,16 +597,47 @@ describe("#4168: after the person's yes, the call is checked again", () => {
     },
   );
 
+  it("#4327: a message to its task isn't sent once the task on its card is archived", async () => {
+    const e = await engine();
+    expect(await e.call("start_task", GARDEN)).toMatchObject({ error: false });
+    const [garden] = e.started("ada");
+    const taskId = garden!.id;
+    const send = { task_id: taskId, message: "Order the seeds." };
+    const archived = await e.asked("message_task", send);
+    e.commit("task.archive", { taskId, stop: true });
+    e.answer(archived.card.id, "allow_once");
+    expect(await archived.said).toEqual(refused(ARCHIVED));
+    expect(e.record.snapshot(taskId).messages).toHaveLength(1);
+  });
+
   it("#4168: a new bot whose card says it asks first isn't made once its maker no longer asks", async () => {
     const e = await engine("ask", [], { inMain: true });
     const { card: up, said } = await e.asked("make_bot", { name: "Dee", job: "Keeps the plan." });
-    expect(up.prompt).toBe("Make a bot named Dee: Keeps the plan, also asking first");
+    expect(up.prompt).toBe('Make a bot named "Dee" that asks before changes: Keeps the plan.');
     const settled = until(e.record, (event) => event.kind === "bot.settled");
     e.commit("bot.update", { botId: "ada", permissions: "full" });
     await settled;
     e.answer(up.id, "allow_once");
     expect(await said).toEqual(refused(CHANGED));
     expect(e.record.shell().bots.map((bot) => bot.name)).not.toContain("Dee");
+  });
+
+  it("#4345: a new routine's card names the city its time is in", async () => {
+    const e = await engine();
+    const here = usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const at = "2026-12-24T09:00:00Z";
+    for (const [time, when] of [
+      [{ cron: "0 8 * * 1-5", time_zone: "Europe/Berlin" }, "weekdays at 8:00 AM Berlin"],
+      [{ cron: "0 8 * * 1-5", time_zone: "America/New_York" }, "weekdays at 8:00 AM New York"],
+      // A single time has no zone of its own: it is told in the engine's.
+      [{ at }, `${onceWords(Date.parse(at), here)} ${zoneCity(here)}`],
+    ] as const) {
+      const tide = { name: "Harbour tide", text: "Read the tide tables.", ...time };
+      const { card: up, said } = await e.asked("schedule_check_in", tide);
+      expect(up.prompt).toBe(`Schedule a routine "Harbour tide", ${when}: Read the tide tables.`);
+      e.answer(up.id, "decline");
+      expect(await said).toEqual(refused(DECLINED));
+    }
   });
 
   it("#4168: a run that handed off its work does nothing more, with no card and after a yes", async () => {
@@ -686,6 +794,15 @@ describe("#4168: a tool's own limits, before any card", () => {
     expect(await e.call("start_task", task)).toEqual(refused(TOO_LONG));
     expect(e.cards()).toEqual([]);
     expect(e.started("ada")).toHaveLength(1);
+  });
+
+  it("#4327: a message to a task the bot didn't start is refused with no card", async () => {
+    const e = await engine();
+    expect(await e.call("start_task", TASK)).toMatchObject({ error: false });
+    const main = e.record.shell().tasks.find((task) => task.botId === "ada" && task.isMain)!.id;
+    const send = { task_id: main, message: "Order the seeds." };
+    expect(await e.call("message_task", send)).toEqual(refused(NOT_STARTED));
+    expect(e.cards()).toEqual([]);
   });
 
   it("#4168: a turn that has started its tasks is refused another with no card", async () => {

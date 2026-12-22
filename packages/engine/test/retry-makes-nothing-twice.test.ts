@@ -42,7 +42,7 @@ const call = (tool: string, input: Record<string, unknown> = {}): ScriptStep[] =
 type Attempt = { taskId: string; turnId: string };
 
 /** An engine with one ready bot, Ada, whose turns play the steps each test gives. */
-async function engine() {
+async function engine(permissions: "ask" | "full" = "full") {
   const home = join(tempDir("engine-retry-keeps-"), "home");
   const clock = manualClock();
   clock.advance(10 * HOUR);
@@ -69,6 +69,7 @@ async function engine() {
     },
   };
   let peer!: Peer;
+  let port = 0;
   let close = async (): Promise<void> => {};
   const start = async () => {
     const running = await startEngine({
@@ -79,7 +80,8 @@ async function engine() {
       clock,
     });
     close = () => running.close();
-    peer = await owner(running.port);
+    port = running.port;
+    peer = await owner(port);
   };
   onTestFinished(() => close());
   await start();
@@ -97,8 +99,8 @@ async function engine() {
   const read = async (kind: string, payload: Frame) => (await asked("read", kind, payload)).value;
 
   peer.send({ t: "follow", stream: "shell" });
-  // Nothing here waits for a card: what a call finds is the same whatever its bot asks.
-  const ada = { name: "Ada", job: "", agent: "codex", permissions: "full" };
+  // Nothing waits for a card unless a test has Ada ask: what a call finds is the same either way.
+  const ada = { name: "Ada", job: "", agent: "codex", permissions };
   const [botId] = await command("bot.create", ada);
   await until(
     peer,
@@ -137,6 +139,7 @@ async function engine() {
       messages: shown.messages as Frame[],
       turns: shown.turns as Frame[],
       items: shown.items as Frame[],
+      requests: shown.requests as Frame[],
     };
   };
 
@@ -189,10 +192,35 @@ async function engine() {
   };
 
   return {
+    botId,
     command,
     read,
     send,
     retry,
+    /** Allows the next card the task puts up, on a connection of its own; the card's words. */
+    async allow(taskId: string): Promise<string> {
+      const other = await owner(port);
+      other.send({ t: "follow", stream: "task", taskId });
+      for (;;) {
+        const frame = await other.next();
+        const cards =
+          frame.t === "task.snapshot"
+            ? (frame.requests as Frame[])
+            : frame.t === "task.events"
+              ? (frame.events as Frame[])
+                  .filter((event) => event.kind === "request.changed")
+                  .map((event) => event.payload as Frame)
+              : [];
+        const card = cards.find((each) => each.status === "open");
+        if (card === undefined) continue;
+        const { turnId, prompt } = card;
+        const answer = { optionId: "allow_once" };
+        const payload = { turnId, requestId: card.requestId ?? card.id, answer };
+        other.send({ t: "command", id: "allow", kind: "request.answer", payload });
+        expect(await until(other, (each) => each.id === "allow")).toMatchObject({ ok: true });
+        return String(prompt);
+      }
+    },
     restart,
     task,
     /** Writes a file in the bot's own folder. */
@@ -662,4 +690,50 @@ it("#4168: a routine an earlier attempt made isn't refused before its card, howe
   // Found by a call that ran: the next one asks for a second routine.
   found.add("plan");
   expect(check(retry)).toBe("No more routines.");
+});
+
+describe("a message a retried turn sent to its own task before (#4327)", () => {
+  it.each([
+    ["asks before changes", "ask"],
+    ["runs without asking", "full"],
+  ] as const)(
+    "#4327: when its bot %s, a retry sends nothing it sent already, asks nothing for it, and its next message is its first",
+    async (_, permissions) => {
+      const e = await engine(permissions);
+      // Named by the person, so no turn elsewhere is told the words this test's scripts go by.
+      const [chat] = (await e.command("task.create", { botId: e.botId })) as [string];
+      await e.command("task.rename", { taskId: chat, title: "Garden" });
+      const plan = { handoff: "background", title: "Garden plan", message: "Plan the beds." };
+      await e.send(call("start_task", plan), { taskId: chat });
+      const garden = /^Started task (\S+)\.$/.exec((await e.told(chat))[0]!)![1]!;
+      const sent = async () =>
+        (await e.task(garden)).messages
+          .filter((each) => each.role === "person")
+          .slice(1)
+          .map((each) => each.text);
+      const cards = async () => (await e.task(chat)).requests.map((each) => each.prompt);
+      const water = call("message_task", { task_id: garden, message: "Water the beds." });
+      const seeds = call("message_task", { task_id: garden, message: "Order the seeds." });
+
+      // The same words twice on purpose: the first runs with no card, the second asks.
+      const sending = e.send([...water, ...water], { taskId: chat, limit: MINUTE });
+      const asked =
+        permissions === "ask" ? ["Send a message to its task “Garden plan”: Water the beds."] : [];
+      if (permissions === "ask") expect(await e.allow(chat)).toBe(asked[0]);
+      const first = await sending;
+      expect(await sent()).toEqual(["Water the beds.", "Water the beds."]);
+
+      const tried = await e.retry(first, [...water, ...water, ...seeds]);
+      expect(await sent()).toEqual(["Water the beds.", "Water the beds.", "Order the seeds."]);
+      expect(await cards()).toEqual(asked);
+      expect((await e.told(chat)).slice(1)).toEqual(
+        Array.from({ length: 5 }, () => `Sent to task ${garden}.`),
+      );
+      expect(await e.rows(tried)).toMatchObject([
+        { status: "completed", engineTitle: undefined, existed: true },
+        { status: "completed", engineTitle: undefined, existed: true },
+        { status: "completed", engineTitle: "Garden plan", existed: undefined },
+      ]);
+    },
+  );
 });

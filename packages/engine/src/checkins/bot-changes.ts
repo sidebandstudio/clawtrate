@@ -21,6 +21,7 @@ import {
 } from "./schedule.ts";
 import { MAX_BOT_CHECKINS, REMOVED_KEEP_MS, type CheckIn, type KeptUndo } from "./state.ts";
 import { carriedFrom, keptSpeaker } from "../turns/speaker.ts";
+import { ownWritten, writtenFrom } from "../tools/written.ts";
 
 type Line = Extract<TaskLine, { kind: "routine-changed" }>;
 
@@ -99,8 +100,9 @@ const sameSchedule = (a: Schedule, b: unknown): boolean => JSON.stringify(a) ===
 /**
  * The run of a routine that led to the turn running in `taskId`: the routine, when its run sent its
  * message, and whether that message started the turn itself. It leads to a turn through the tasks
- * its tools start, whichever bot's they are, and through their replies that come back: each such
- * turn goes back to the one whose call started the task. Undefined when anything else did, such as
+ * its tools start, whichever bot's they are, through their replies that come back, and through
+ * the messages the bot sends to its own tasks: each such turn goes back to the one whose call
+ * started the task or sent the message. Undefined when anything else did, such as
  * the person's message in one of those tasks, when the person spoke in one of those turns as it ran,
  * or when no turn runs.
  */
@@ -111,6 +113,11 @@ function routineRunOf(state: StateView, taskId: string) {
     if (message === undefined || state.personSpokeIn(turn.id)) return undefined;
     const { checkInId, fromTask, createdAt } = message;
     if (checkInId !== null) return { checkInId, at: createdAt, direct };
+    // A message the bot sent from another task of its own goes back to the turn that sent it.
+    if (ownWritten(state, message)) {
+      turn = writtenFrom(state, message);
+      continue;
+    }
     const started = state.handoffOf(fromTask ?? turn.taskId);
     if (started === undefined) return undefined;
     // Only the brief a task was started with, or a try of it again: never a later message there.

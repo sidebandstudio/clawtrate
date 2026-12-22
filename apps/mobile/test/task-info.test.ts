@@ -8,6 +8,7 @@ import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initialComputerState, type ComputerPane } from "../../../packages/core/src/computer.ts";
+import { seenWords } from "../../../packages/ui/src/bots/works-on-words.ts";
 import { stampTime } from "../../../packages/ui/src/format.ts";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -101,6 +102,7 @@ async function draw(
   shown = state,
   transcript?: unknown,
   attachment?: Attachment,
+  bot: Bot = BOT,
 ) {
   const send = vi.fn(async (command: BridgeCommand) => {
     if (command.type === "listTaskFiles") return listTaskFiles();
@@ -132,7 +134,7 @@ async function draw(
           state: shown,
           opened: stamp,
           task: { ...task, status: "idle", updatedAt: 1, preview: null, unread: false },
-          bot: BOT,
+          bot,
           transcript,
           onClose: () => {},
           left: 0,
@@ -227,6 +229,39 @@ describe("Task details", () => {
     expect(open()).toHaveLength(0);
     await screen.redraw(state);
     expect(open()).toHaveLength(0);
+  });
+
+  it("#4316: on the engine, a row names the computer the bot works on and whether it's connected, with when it was last seen", async () => {
+    const seen = Date.now() - 9 * 60_000;
+    const told: ClawtrateState = {
+      ...state,
+      connection: { ...state.connection, engine: true, computer: "this Mac" },
+      workMachines: [
+        { id: "m-air", name: "MacBook Air", connected: true, lastSeenAt: seen },
+        { id: "m-spare", name: "Spare laptop", connected: false, lastSeenAt: seen },
+      ],
+    };
+    const row = (renderer: ReactTestRenderer) =>
+      byId(renderer, "task-computer").map((each) => each.props.accessibilityLabel);
+    expect(row(await draw(TASK, listed([]), true, told))).toEqual(["This Mac, Connected"]);
+    const here = await draw(TASK, listed([]), true, told, undefined, undefined, {
+      ...BOT,
+      worksOn: "m-air",
+    });
+    expect(row(here)).toEqual(["MacBook Air, Connected"]);
+    const away = await draw(TASK, listed([]), true, told, undefined, undefined, {
+      ...BOT,
+      worksOn: "m-spare",
+    });
+    expect(row(away)).toEqual([`Spare laptop, Not connected, Last seen ${seenWords(seen)}`]);
+    expect(texts(away)).toContain(`Last seen ${seenWords(seen)}`);
+    // This device losing the engine can't vouch for a computer it said was connected.
+    await here.redraw({ ...told, connection: { ...told.connection, status: "disconnected" } });
+    expect(row(here)).toEqual(["MacBook Air, Not connected"]);
+    // A connection the engine names no machines to isn't told where its bots work, nor is a gateway.
+    const { workMachines: _told, ...untold } = told;
+    expect(row(await draw(TASK, listed([]), true, untold))).toEqual([]);
+    expect(row(await draw(TASK, listed([]), false, state))).toEqual([]);
   });
 
   it("F-115: the pane and native preview show when a bot sent a file", async () => {

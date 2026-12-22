@@ -3,7 +3,7 @@ import { describeAsk } from "../../src/codex/requests.ts";
 import { OwnSettings } from "../../src/settings-files.ts";
 
 const actionOf = (method: string, params: unknown, changed?: (id: string) => string[]) =>
-  describeAsk(method, params, undefined, undefined, undefined, changed)!.parts[0]!.action;
+  describeAsk(method, params, undefined, undefined, changed)!.parts[0]!.action;
 
 describe("F-721: what a Codex approval asks to do", () => {
   const ids = { threadId: "t", turnId: "u", itemId: "item-1", startedAtMs: 0, reason: null };
@@ -80,8 +80,8 @@ describe("F-721: what a Codex approval asks to do", () => {
   it("is exact for a change of one file in the bot's folder, uncut, while asking", () => {
     const own = new OwnSettings("/work");
     const ask = (paths: string[]) =>
-      describeAsk("item/fileChange/requestApproval", ids, own, undefined, undefined, () => paths)!
-        .parts[0]!.action;
+      describeAsk("item/fileChange/requestApproval", ids, own, undefined, () => paths)!.parts[0]!
+        .action;
     expect(ask(["/work/notes.md"])).toEqual({
       kind: "file_change",
       paths: ["/work/notes.md"],

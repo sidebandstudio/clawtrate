@@ -273,6 +273,8 @@ async function toBots(page: Page) {
   if (await back.isVisible()) await back.click();
   await settings.getByRole("button", { name: "Back to chats" }).click();
   await expect(page.getByTestId("machines")).toHaveCount(0);
+  // The app gives the keyboard back a frame after Settings is gone.
+  await expect(page.locator(":focus")).toHaveCount(1);
 }
 
 /**

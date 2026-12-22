@@ -14,6 +14,7 @@
     "./update-keys": "./src/update-keys.ts",
     "./mac": "./src/mac/index.ts",
     "./wire": "./src/wire/frames.ts",
+    "./schedule-words": "./src/checkins/schedule-words.ts",
     "./version": "./src/version.ts",
     "./memory-items": "./src/memory/items.ts",
     "./skill-file": "./src/bots/skill-file.ts",
