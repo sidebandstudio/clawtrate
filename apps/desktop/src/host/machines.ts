@@ -920,7 +920,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (!reopen) held.reading = null;
       held.inner.dispose();
       held.inner = sessionOf(held.policy, held.recovery);
-      for (const key of open) void held.inner.apply({ type: "openSession", key }).catch(() => {});
+      // Only the task the window shows is its own; the rest stay previews, read by no one (#4268).
+      for (const key of open) {
+        const preview = key !== held.reading && { preview: true as const };
+        void held.inner.apply({ type: "openSession", key, ...preview }).catch(() => {});
+      }
     }
     if (machine === null) refresh();
     else follow(machine);
