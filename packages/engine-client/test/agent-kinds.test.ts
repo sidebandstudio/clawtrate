@@ -249,6 +249,23 @@ describe("a turn the agent refused for one model choice", () => {
     });
   });
 
+  it("#4320: marks a run a rule of its bot's stopped, and no other failure", () => {
+    const line =
+      "This bot's rules are not enforced on Codex: using docs. Change its rules or what it runs on.";
+    const stopped = { failureMessage: line, failureDetail: line, failureChoice: "rules" };
+    expect(ended({ failureKind: "other", ...stopped })).toEqual({
+      message: line,
+      kind: "other",
+      rules: true,
+      detail: line,
+      subscription: "codex",
+    });
+    expect(ended({ failureKind: "busy", ...stopped })).not.toHaveProperty("rules");
+    expect(
+      ended({ failureKind: "other", ...stopped, failureChoice: "bravo/small" }),
+    ).not.toHaveProperty("rules");
+  });
+
   it("keeps an untyped refusal's words, for that turn and subscription, with no choice", () => {
     expect(
       ended({

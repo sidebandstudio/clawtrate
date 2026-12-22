@@ -959,6 +959,11 @@ export function startWork(options: WorkOptions): Work {
               error instanceof Said || error instanceof RulesNotHeldError
                 ? error.message
                 : otherwise,
+            // Beside the same reason, which a home from before reads as it always did.
+            ...(error instanceof RulesNotHeldError && {
+              rulesNotHeld: true,
+              unheld: error.unheld,
+            }),
           }),
       );
     const forward = (sid: string, request: ToolRequest): Promise<ToolAnswer> =>

@@ -80,6 +80,7 @@ import {
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
+  RULES_CHOICE,
   signInNeededLine,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
@@ -103,6 +104,7 @@ import {
   MACHINE_GONE,
   MachineGoneError,
   REMOTE_TURNS_OFF,
+  RulesNotHeldThereError,
   SENT_TOO_MUCH,
   type MachineHub,
 } from "../remote.ts";
@@ -601,7 +603,7 @@ const failureOf = (error: unknown): Failure =>
       ? { kind: "home_changed" }
       : error instanceof SignInLineError
         ? { kind: "auth_required" }
-        : error instanceof RulesNotHeldError
+        : error instanceof RulesNotHeldError || error instanceof RulesNotHeldThereError
           ? { kind: "other", rulesNotHeld: true, message: error.message }
           : { kind: "other", message: reason(error) };
 
@@ -1149,13 +1151,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : isRulesNotHeld(failure)
             ? (line ?? failureText(failure?.message))
             : null;
-    // The model choice an authentication is asked for, or the one refused, one line.
+    // The model choice an authentication is asked for, or the one refused, one line; for a rule
+    // its agent can't be held to, the bot's rules.
     const choice =
       failure?.kind === "auth_required"
         ? failureText(failure.choice, MODEL_TEXT_MAX_CHARS)
         : failure?.kind === "model_refused"
           ? failureText(turn.model, MODEL_TEXT_MAX_CHARS)
-          : null;
+          : isRulesNotHeld(failure)
+            ? RULES_CHOICE
+            : null;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
@@ -1323,7 +1328,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   /** A turn ended by an error: the engine's own line as it is, any other error's words cleaned. */
   const failed = (turn: Running, error: unknown, agent?: string): void => {
-    if (error instanceof RulesNotHeldError && agent !== undefined)
+    if (
+      (error instanceof RulesNotHeldError || error instanceof RulesNotHeldThereError) &&
+      agent !== undefined
+    )
       keepUnheld(turn, agent, error.unheld);
     finish(
       turn,

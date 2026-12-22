@@ -66,6 +66,7 @@ import {
   NO_FILES_THERE,
   OPEN_ASKS,
   OUTSIDE_A_TURN_A_MINUTE,
+  RulesNotHeldThereError,
   SENT_TOO_MUCH,
   SESSION_CLOSED,
   SHOWN_A_TURN,
@@ -1784,6 +1785,54 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
   });
 
+  it("#4320: a turn a rule stopped on another machine says what one stopped here says", async () => {
+    const line = notHeldLine("Codex", ["using docs"]);
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new RulesNotHeldError(line, ["mcp__docs"]);
+      },
+    };
+    const at = await machineAndHome(agent);
+    await command(at.me, "bot.update", { botId: at.botId, rules: { deny: ["mcp__docs"] } });
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: line, failureDetail: line, failureChoice: "rules" },
+      ]),
+    );
+    // The bot's Rules page says the same as the card.
+    at.me.send({ t: "follow", stream: "shell" });
+    const shell = await until(at.me, (frame) => frame.t === "shell");
+    expect(shell.bots).toContainEqual(
+      expect.objectContaining({
+        id: at.botId,
+        ruleStatus: { deny: { mcp__docs: "not-enforced" } },
+      }),
+    );
+  });
+
+  it("#4320: a machine says a rule stopped it beside the same reason, which a home from before reads as it did", async () => {
+    const line = notHeldLine("Codex", ["using docs"]);
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new RulesNotHeldError(line, ["mcp__docs"]);
+      },
+    };
+    const at = await machineAndFakeHome(agent);
+    const answer = await at.open("s1")();
+    expect(answer).toMatchObject({
+      kind: "answer",
+      ok: false,
+      reason: line,
+      rulesNotHeld: true,
+      unheld: ["mcp__docs"],
+    });
+  });
+
   it("#2531: a session there is told only of the bots its bot can message", async () => {
     const agent = scripted([{ type: "say", pieces: ["Hi."] }]);
     const there: string[] = [];
@@ -2544,6 +2593,22 @@ describe("the home's remote adapter", () => {
     engineToolCard: () => "card",
     model: "gpt",
   };
+
+  it("#4320: takes a rule's refusal there as one only when the machine says so, as one from before doesn't", async () => {
+    const line = notHeldLine("Codex", ["using docs"]);
+    for (const [mark, Kind] of [
+      [{ rulesNotHeld: true }, RulesNotHeldThereError],
+      [{}, Error],
+    ] as const) {
+      const { sent, link, adapter } = linked();
+      const opening = adapter.openSession(input);
+      link.receive({ kind: "answer", id: sent[0]!.id, ok: false, reason: line, ...mark });
+      const error = await opening.catch((thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(Kind);
+      expect(error instanceof RulesNotHeldThereError).toBe(Kind === RulesNotHeldThereError);
+      expect((error as Error).message).toBe(line);
+    }
+  });
 
   it("#2531: sends the machine no folder, environment, program home or token of the home's", async () => {
     const { sent, link, adapter } = linked();
