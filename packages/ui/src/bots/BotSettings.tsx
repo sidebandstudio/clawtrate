@@ -9,7 +9,6 @@ import {
   type AccountsState,
   type Bot,
   type ConnectionState,
-  type HostInfo,
   type Task,
   type Transcript,
 } from "@clawtrate/core";
@@ -81,7 +80,6 @@ export function BotSettings({
   tasks,
   transcripts,
   connection,
-  info,
   visible,
   announce,
   usagePage = null,
@@ -99,7 +97,6 @@ export function BotSettings({
   tasks: readonly Task[];
   transcripts: Record<string, Transcript>;
   connection: ConnectionState;
-  info: HostInfo;
   visible: boolean;
   announce: (text: string) => void;
   /** A page that replaces the tab's content while it is open (the Usage page). */
@@ -141,13 +138,14 @@ export function BotSettings({
   // the connection.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
+    if (!visible) return;
     const frame = requestAnimationFrame(() => setNow(Date.now()));
     const timer = setInterval(() => setNow(Date.now()), 15_000);
     return () => {
       cancelAnimationFrame(frame);
       clearInterval(timer);
     };
-  }, [connection.status, connection.connectedAt]);
+  }, [visible, connection.status, connection.connectedAt]);
   const rootRef = useRef<HTMLDivElement>(null);
   const admin = connection.canAdmin;
   const computer = connection.computer ?? "this computer";
@@ -340,7 +338,6 @@ export function BotSettings({
           visible={visible}
           name={name}
           connection={connection}
-          info={info}
           announce={announce}
           onBack={() => go("main", "[data-bs='memory']")}
         />
@@ -399,7 +396,6 @@ export function BotSettings({
           name={name}
           file={view}
           connection={connection}
-          info={info}
           visible={onScreen}
           announce={announce}
           onBack={() =>
@@ -427,7 +423,6 @@ export function BotSettings({
         bot={bot}
         onPersonality={() => openFile("SOUL.md", true)}
         connection={connection}
-        info={info}
         visible={onScreen}
         announce={announce}
       />
@@ -494,11 +489,7 @@ export function BotSettings({
       onDelete={onDeleteBot}
       onDuplicate={onDuplicateBot}
       onExport={onExportBot}
-      duplicateReason={copyUnavailable(
-        name,
-        copyOffer(connection, info),
-        engineMachine(connection),
-      )}
+      duplicateReason={copyUnavailable(name, copyOffer(connection), engineMachine(connection))}
     />
   );
 
@@ -672,6 +663,7 @@ export function BotSettings({
             <h3 className="b-tabgroup">{PERMISSIONS}</h3>
             {asksFirst && (
               <BotAskFirst
+                key={`ask-first-${bot.id}`}
                 name={name}
                 permissions={bot.permissions}
                 admin={admin}
@@ -768,6 +760,7 @@ export function BotSettings({
           {/* Only a model whose list says it can run fast shows the switch. */}
           {row?.supportsFast === true && (
             <BotFastMode
+              key={`fast-mode-${bot.id}`}
               binding={binding}
               gatewayDefault={null}
               admin={admin}

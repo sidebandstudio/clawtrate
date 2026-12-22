@@ -63,6 +63,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "call.heard": "operate",
   "call.feedback": "operate",
   "grant.set": "owner",
+  "grant.remove": "owner",
   "settings.set": "manage",
   // Settles an import.start whose answer never came, by its own id: see `import.started`.
   "import.settle": "manage",
@@ -101,6 +102,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.runs": "read",
   // How many runs started since a time, by bot, routine and source: counts, never a share.
   "work.counts": "read",
+  // Why a bot may not answer, from the record and the last look at each program: Get help.
+  "help.check": "read",
   "connection.log": "owner",
   "devices.list": "manage",
   "machines.list": "manage",
@@ -228,11 +231,13 @@ export function readScope(kind: string): Scope | undefined {
 
 export function callScope(
   kind: string,
-  macComputer = false,
+  macComputer: boolean | "access" = false,
   virtualScreen = false,
 ): Scope | undefined {
   if (virtualScreen && kind === "computer.view") return "manage";
-  if (macComputer && Object.hasOwn(MAC_CALLS, kind)) return "manage";
+  if (macComputer === "access" && (kind === "computer.set" || kind === "computer.settings"))
+    return "manage";
+  if (macComputer === true && Object.hasOwn(MAC_CALLS, kind)) return "manage";
   return Object.hasOwn(CALL_SCOPES, kind) ? CALL_SCOPES[kind] : undefined;
 }
 

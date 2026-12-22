@@ -207,6 +207,7 @@ describe("#3571: a brief's two calls", () => {
   it.each([
     ["start_brief", "gather your brief", "Gathering your brief", "Gathered your brief"],
     ["publish_brief", "write your brief", "Writing your brief", "Wrote your brief"],
+    ["propose_brief", "propose a brief", "Proposing a brief", "Proposed a brief"],
   ])("%s gets its words on its row and on the live line", (tool, action, running, done) => {
     const call = { name: `mcp__clawtrate__${tool}`, args: {}, engineTool: tool } as ActionCall;
     expect(clawtrateToolRow(call, {}, true)).toEqual({ action, running, done, title: null });

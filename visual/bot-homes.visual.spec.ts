@@ -20,6 +20,7 @@ type Fixture = {
     sent: BridgeCommand[];
     holdSnapshots(): void;
     releaseSnapshots(): void;
+    openLink(raw: string): void;
   };
 };
 
@@ -72,6 +73,11 @@ async function homes(page: Page) {
     }));
     const { invoke, send } = fixture;
     fixture.invoke = async (command) => {
+      // Remove asks, and hears what ran: the entry goes as a send would take it.
+      if (command.type === "otherComputerForget") {
+        await fixture.send(command);
+        return { state: "removed" };
+      }
       if (command.type !== "useBotHome") return invoke(command);
       fixture.sent.push(command);
       const home = fixture.getState().botHomes!.find((home) => home.id === command.homeId);
@@ -104,16 +110,22 @@ async function homes(page: Page) {
       if (command.type !== "retryBotHome" && command.type !== "otherComputerForget")
         return send(command);
       fixture.sent.push(command);
-      fixture.setState((state) => ({
-        ...state,
-        botHomes: state.botHomes!.flatMap((home) =>
+      fixture.setState((state) => {
+        const botHomes = state.botHomes!.flatMap((home) =>
           home.id !== command.homeId
             ? [home]
             : command.type === "retryBotHome"
               ? [{ ...home, connected: true }]
               : [],
-        ),
-      }));
+        );
+        // The computer in use removed: This Mac is in use again, as the host does it.
+        if (botHomes.some((home) => home.current)) return { ...state, botHomes };
+        return {
+          ...state,
+          botHomeId: here.id,
+          botHomes: botHomes.map((home) => ({ ...home, current: home.id === here.id })),
+        };
+      });
     };
   });
   await showList(page);
@@ -159,14 +171,39 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       const list = page.getByTestId("machines");
       await expect(list.locator('[data-machine="code"]')).toHaveCount(2);
       await picture(page, `machines-many-dark-${size.name}.png`);
-      await list.getByRole("button", { name: /^Office/ }).click();
+      // Remove is for the computer in use: Studio, switched to with Settings closed.
+      const toSettings = settings.getByRole("button", { name: "Back to settings" });
+      if (await toSettings.isVisible()) await toSettings.click();
+      await settings.getByRole("button", { name: "Back to chats" }).click();
+      await expect(list).toHaveCount(0);
+      expect(
+        await page.evaluate(() =>
+          (window as unknown as Fixture).clawtrateFixture.invoke({
+            type: "useBotHome",
+            homeId: "studio",
+          }),
+        ),
+      ).toBe(true);
+      await page.keyboard.press("ControlOrMeta+,");
+      await settings
+        .getByRole("button", { name: /^Computers/ })
+        .first()
+        .click();
+      await list.getByRole("button", { name: /^Studio/ }).click();
       await page.locator(".mh-remove").click();
       await page
         .getByRole("alertdialog")
         .getByRole("button", { name: "Remove", exact: true })
         .click();
+      // This Mac is in use again, which closes Settings; Computers shows the rest.
+      await expect(list).toHaveCount(0);
+      await page.keyboard.press("ControlOrMeta+,");
+      await settings
+        .getByRole("button", { name: /^Computers/ })
+        .first()
+        .click();
       await expect(list.locator('[data-machine="code"]')).toHaveCount(1);
-      await expect(list).toContainText("Studio");
+      await expect(list).toContainText("Office");
     });
   });
 }
@@ -226,6 +263,11 @@ test("#3721: a late focus reply cannot replace a newer task or a different machi
     const { invoke } = fixture;
     fixture.holdSnapshots();
     fixture.invoke = async (command) => {
+      // Remove asks, and hears what ran: the entry goes as a send would take it.
+      if (command.type === "otherComputerForget") {
+        await fixture.send(command);
+        return { state: "removed" };
+      }
       if (command.type !== "useBotHome") return invoke(command);
       fixture.invoke = invoke;
       return new Promise((resolve) =>
@@ -289,18 +331,20 @@ test("#3721: the SSH removal sheet keeps its recovery actions when the client st
       connection: {
         ...state.connection,
         machine: {
-          kept: { name: "Workshop", current: false, revoked: false, removal: null },
+          kept: { name: "Workshop", current: true, revoked: false, removal: null },
           run: null,
         },
       },
+      // In use: Remove is for the computer in use.
+      botHomeId: "ssh",
       botHomes: [
-        ...state.botHomes!,
+        ...state.botHomes!.map((home) => ({ ...home, current: false })),
         {
           id: "ssh",
           kind: "ssh",
           name: "Workshop",
           connected: true,
-          current: false,
+          current: true,
           bots: [],
           tasksByBot: {},
         },
@@ -338,6 +382,11 @@ test("#3721: a refused switch releases navigation and a keyboard switch keeps th
     const fixture = (window as unknown as Fixture).clawtrateFixture;
     const { invoke } = fixture;
     fixture.invoke = async (command) => {
+      // Remove asks, and hears what ran: the entry goes as a send would take it.
+      if (command.type === "otherComputerForget") {
+        await fixture.send(command);
+        return { state: "removed" };
+      }
       if (command.type !== "useBotHome") return invoke(command);
       fixture.invoke = invoke;
       return false;
@@ -383,4 +432,72 @@ test("#3721: rename and settle on another machine use the chosen task and its en
         stamp: expect.objectContaining({ gatewayId: "studio-engine" }),
       }),
     ]);
+});
+
+test("F-248: a chat link opens its task on its own machine and adds its words to the draft, unsent", async ({
+  page,
+}) => {
+  const studio = "0f1e2d3c-4b5a-4968-8776-655443322110";
+  const task = "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d";
+  await homes(page);
+  // The engine's ids: the machine's engine id, and the task's id as its key.
+  await page.evaluate(
+    ({ studio, task }) =>
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+        ...state,
+        botHomes: state.botHomes!.map((home) =>
+          home.id !== "studio"
+            ? home
+            : {
+                ...home,
+                gatewayId: studio,
+                tasksByBot: {
+                  ...home.tasksByBot,
+                  otto: home.tasksByBot.otto!.map((each) =>
+                    each.title === "Studio storage" ? { ...each, key: task } : each,
+                  ),
+                },
+              },
+        ),
+      })),
+    { studio, task },
+  );
+  const input = page.locator(".composer-input");
+  await input.fill("Local draft");
+  const notice = page.getByTestId("rail-notice");
+  const open = (raw: string) =>
+    page.evaluate((raw) => (window as unknown as Fixture).clawtrateFixture.openLink(raw), raw);
+  const link = (rest: string) => `clawtrate://chat?bot=otto&gateway=${studio}&${rest}`;
+
+  await open(link(`task=${task}&text=Check%20the%20backups`));
+  await expect(page.locator(".title-pill")).toHaveAccessibleName(/^Otto, Studio/);
+  await expect(page.getByRole("button", { name: /^Studio storage, .*Studio/ })).toHaveAttribute(
+    "aria-current",
+    "true",
+  );
+  await expect(input).toHaveValue("Check the backups");
+  await expect(input).toBeFocused();
+  await expect(notice).toHaveText(/Link text added to your draft\. Nothing was sent\./);
+
+  // A second link adds after the draft; it never replaces it.
+  await open(link(`task=${task}&text=And%20the%20logs`));
+  await expect(input).toHaveValue("Check the backups\n\nAnd the logs");
+
+  await open(link(`task=${"b".repeat(8)}-0000-4000-8000-000000000000&text=Hi`));
+  await expect(notice).toHaveText(/That task isn't on Studio any more\./);
+  await open(
+    `clawtrate://chat?bot=otto&gateway=${"c".repeat(8)}-0000-4000-8000-000000000000&text=Hi`,
+  );
+  await expect(notice).toHaveText(/That chat is on a machine this Mac isn't paired with\./);
+  await open(link("text=Hi&send=1"));
+  await expect(notice).toHaveText(/That link can't be opened\./);
+  await expect(input).toHaveValue("Check the backups\n\nAnd the logs");
+
+  // Nothing was sent, and This Mac's draft is where it was.
+  const sent = await page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.sent.map((command) => command.type),
+  );
+  expect(sent).not.toContain("sendMessage");
+  await otto(page, "This Mac").click();
+  await expect(input).toHaveValue("Local draft");
 });

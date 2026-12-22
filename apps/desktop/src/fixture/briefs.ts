@@ -15,6 +15,8 @@ import {
   type BriefSource,
   type ClawtrateState,
   type GatewayStamp,
+  type ProposalPress,
+  type ProposalReceipt,
   type QuestionCard,
   type RoutineBrief,
   type Routine,
@@ -348,6 +350,7 @@ export function withBriefs(state: ClawtrateState, now: number): ClawtrateState {
       briefRoutines: true,
       routineGuards: true,
       routineRestore: true,
+      proposalReceipts: true,
     },
     routines: {
       ...state.routines,
@@ -434,6 +437,35 @@ export function routineBlocked(
   if (!(command.type === "runRoutineNow" ? connection.canWrite : connection.canAdmin))
     return { status: "not-sent", reason: "admin" };
   return null;
+}
+
+/**
+ * As the engine keeps a press's receipt on its proposal's line, in the write it came with: once,
+ * on the line of the message it names. (The engine also checks the routine runs as pressed.)
+ */
+function keepReceipt(
+  get: () => ClawtrateState,
+  set: (state: ClawtrateState) => void,
+  press: ProposalPress | undefined,
+  did: ProposalReceipt["did"],
+) {
+  if (press === undefined) return;
+  const now = get();
+  for (const [key, open] of Object.entries(now.transcripts)) {
+    const at = open.items.findIndex(
+      (item) =>
+        item.messageId === press.messageId &&
+        item.engineLine?.kind === "brief-proposed" &&
+        item.engineLine.proposalId === press.proposalId &&
+        !item.engineLine.receipt,
+    );
+    const item = open.items[at];
+    if (item?.engineLine?.kind !== "brief-proposed") continue;
+    const { days, time, timeZone } = press;
+    const engineLine = { ...item.engineLine, receipt: { did, days, time, timeZone } };
+    const items = open.items.with(at, { ...item, engineLine });
+    return set({ ...now, transcripts: { ...now.transcripts, [key]: { ...open, items } } });
+  }
 }
 
 /**
@@ -598,6 +630,7 @@ export function briefCommands(
           if (taken()) return;
           if (commandId) receipts.set(commandId, routine.id);
           land();
+          keepReceipt(get, set, command.proposal, "turned-on");
         };
         if (commandId) landing.set(commandId, commit);
         return commit;
@@ -694,6 +727,7 @@ export function briefCommands(
         outside.pending = outside.pending.filter((each) => each !== current);
         put([...all, routine]);
       }
+      keepReceipt(get, set, command.proposal, "changed");
       return { status: "saved", routine, ...(guarded ? { change: routine.change } : {}) };
     });
   };

@@ -7,8 +7,10 @@ import {
   GIVE_UP_MS,
   type AvatarChoice,
   type AvatarVariation,
+  type ChatLinkDelivery,
   type ConnectionState,
   type DiscoveryState,
+  type MachineCheck,
   type MachineWait,
   type OtherComputer,
   type OtherComputerAnswer,
@@ -17,6 +19,7 @@ import {
 } from "@clawtrate/core";
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useId,
@@ -26,7 +29,7 @@ import {
   type ReactNode,
 } from "react";
 import { Creature } from "./Avatar.tsx";
-import { useBridge } from "./bridge.tsx";
+import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
@@ -98,6 +101,8 @@ export const OTHER_WORDS = {
     phone: "Clawtrate couldn't make a code.",
   },
   unreachable: (name: string, here: string) => `Could not reach ${name} from ${here}.`,
+  /** What Switch says when it can't open a computer, as the sidebar says it. */
+  cantOpen: (name: string) => `Couldn't open ${name}.`,
   failed: (name: string) => `Couldn't connect to ${name}.`,
   /** When Try now can't start a fresh connection (saved details gone, or refused for good). */
   removeAndAddAgain: "Remove it and add it again with a new setup code.",
@@ -143,6 +148,8 @@ export function connectProblem(
   switch (answer.kind) {
     case "unreachable":
       return { line: OTHER_WORDS.unreachable(answer.name, here) };
+    case "added":
+      return { line: OTHER_WORDS.cantOpen(answer.name) };
     case "failed":
       return {
         line: OTHER_WORDS.failed(answer.name),
@@ -482,9 +489,13 @@ export function TailscaleCheckSheet({
 /** The machine's status line and its button while Tailscale's check holds its try; else null. */
 type CheckLine = { line: string; label: string; press: () => void };
 
-function useCheckLine(connection: ConnectionState | undefined): CheckLine | null {
+/** `own`: the check of the computer in use (null when it has none), in place of the window's. */
+function useCheckLine(
+  connection: ConnectionState | undefined,
+  own?: MachineCheck | null,
+): CheckLine | null {
   const { show, again } = useContext(CheckPrompt);
-  const check = connection?.machine?.check;
+  const check = own === undefined ? connection?.machine?.check : (own ?? undefined);
   if (check === undefined) return null;
   return check.state === "waiting"
     ? {
@@ -499,6 +510,30 @@ function useCheckLine(connection: ConnectionState | undefined): CheckLine | null
       };
 }
 
+/** This window, as its setup presses name it, so another window can tell a setup isn't its own. */
+export const THIS_WINDOW =
+  typeof crypto !== "undefined" && "randomUUID" in crypto
+    ? crypto.randomUUID()
+    : Math.random().toString(36).slice(2);
+
+/** A setup runs that another window pressed: this window's Add and Remove only say so. */
+export function useSetupElsewhere() {
+  const { connection } = useClawtrateState();
+  const setup = connection.machine?.setup;
+  return setup !== undefined && setup.by !== THIS_WINDOW;
+}
+
+/**
+ * The check the card of the computer in use reads: a machine over SSH reads its own only, by its
+ * name, never one another machine's setup holds; a computer by setup code reads none.
+ */
+export function ownCheck(connection: ConnectionState): MachineCheck | null {
+  const machine = connection.machine;
+  if (machine?.kept?.current !== true || machine.check === undefined) return null;
+  const used = machine.list?.find((each) => each.current);
+  return machine.check.name === (used?.target ?? machine.kept.name) ? machine.check : null;
+}
+
 /**
  * Opens the sheet from anywhere in the window, filled in with a link when one came. `onConnected`:
  * called once its code connects, before the sheet closes, for a sheet under it to close too.
@@ -506,7 +541,26 @@ function useCheckLine(connection: ConnectionState | undefined): CheckLine | null
 const SheetOpener = createContext<(link?: string, onConnected?: () => void) => void>(() => {});
 export const useOpenOtherComputer = () => useContext(SheetOpener);
 
-/** Holds the sheet for the window, and opens it for a setup link from another app. */
+/** A setup code's add this window started, until its answer comes: its text, name and answer. */
+type CodeAdd = { text: string; name: string; answer: Promise<OtherComputerAnswer> };
+const CodeAddUnderWay = createContext<CodeAdd | null>(null);
+/** Whether a setup code's add from this window is under way: Add a computer opens it again. */
+export const useCodeAddUnderWay = () => useContext(CodeAddUnderWay) !== null;
+
+/**
+ * The latest chat link the host gave, held until the sidebar can open it: one that launched the app
+ * arrives before there is a sidebar. `done` lets go of that link, not of a newer one.
+ */
+const HeldChatLink = createContext<{
+  link: Exclude<ChatLinkDelivery, { status: "pair" }> | null;
+  done: (id: number) => void;
+}>({ link: null, done: () => {} });
+export const useHeldChatLink = () => useContext(HeldChatLink);
+
+/**
+ * Holds the sheet for the window, and opens it for a setup link from another app. A chat link is
+ * held for the sidebar (`useHeldChatLink`).
+ */
 export function OtherComputerSheetProvider({
   here,
   children,
@@ -520,23 +574,52 @@ export function OtherComputerSheetProvider({
     at: number;
     onConnected?: (() => void) | undefined;
   } | null>(null);
+  const [chatLink, setChatLink] = useState<Exclude<ChatLinkDelivery, { status: "pair" }> | null>(
+    null,
+  );
+  // The add stays under way when its sheet is closed: the sheet opened again shows it.
+  const [adding, setAdding] = useState<CodeAdd | null>(null);
+  const add = useCallback(
+    (text: string, name: string) => {
+      const held = {
+        text,
+        name,
+        answer: bridge.invoke({ type: "otherComputerConnect", text, by: THIS_WINDOW }),
+      };
+      setAdding(held);
+      const done = () => setAdding((now) => (now === held ? null : now));
+      held.answer.then(done, done);
+      return held;
+    },
+    [bridge],
+  );
   useEffect(
     () =>
       bridge.onChatLink?.((delivery) => {
         if (delivery.status === "pair") setOpen({ link: delivery.link, at: delivery.id });
+        else setChatLink(delivery);
       }),
     [bridge],
   );
+  const done = useCallback(
+    (id: number) => setChatLink((held) => (held?.id === id ? null : held)),
+    [],
+  );
+  const held = useMemo(() => ({ link: chatLink, done }), [chatLink, done]);
   return (
     <SheetOpener.Provider
       value={(link = "", onConnected) => setOpen({ link, at: Date.now(), onConnected })}
     >
-      {children}
+      <CodeAddUnderWay.Provider value={adding}>
+        <HeldChatLink.Provider value={held}>{children}</HeldChatLink.Provider>
+      </CodeAddUnderWay.Provider>
       {open && (
         <ConnectOtherSheet
           key={open.at}
           here={here}
           initial={open.link}
+          adding={adding}
+          onAdd={add}
           onConnected={open.onConnected}
           onClose={() => setOpen(null)}
         />
@@ -545,26 +628,35 @@ export function OtherComputerSheetProvider({
   );
 }
 
-/** Panels 2 and 3: paste the link; it says where it leads before anything connects. */
+/**
+ * Panels 2 and 3: paste the link; it says where it leads before anything connects. `adding`: an add
+ * this window started, still under way, which the sheet shows; `onAdd` starts one.
+ */
 export function ConnectOtherSheet({
   here,
   initial,
+  adding = null,
+  onAdd,
   onConnected,
   onClose,
 }: {
   here: string;
   initial: string;
+  adding?: CodeAdd | null;
+  onAdd?: (text: string, name: string) => CodeAdd;
   /** Once its code connects, before it closes. */
   onConnected?: (() => void) | undefined;
   onClose: () => void;
 }) {
   const bridge = useBridge();
-  const [text, setText] = useState(initial);
+  const [text, setText] = useState(adding?.text ?? initial);
   // What the host read, for the text it read: a read of older text is never shown.
   const [held, setRead] = useState<{ text: string; read: OtherComputerRead } | null>(null);
   const read = held?.text === text && text.trim() !== "" ? held.read : null;
   const [problem, setProblem] = useState<SheetProblem | null>(null);
-  const [busy, setBusy] = useState(false);
+  // The add this sheet waits on: its own, or the one under way when it opened.
+  const [mine, setMine] = useState<CodeAdd | null>(adding);
+  const busy = mine !== null;
   const [where, setWhere] = useState(false);
   const fieldId = useId();
   // The link is read by the host as it is pasted or typed; nothing dials until Connect.
@@ -579,21 +671,36 @@ export function ConnectOtherSheet({
       current = false;
     };
   }, [bridge, text]);
-  const connect = () => {
-    if (read?.kind !== "read" || busy) return;
-    const name = computerAt(read.host);
-    setBusy(true);
-    setProblem(null);
-    bridge.invoke({ type: "otherComputerConnect", text }).then(
+  useEffect(() => {
+    if (mine === null) return;
+    let current = true;
+    mine.answer.then(
       (answer) => {
-        setBusy(false);
+        if (!current) return;
+        setMine(null);
         if (answer.kind !== "connected") return setProblem(connectProblem(answer, here));
         onConnected?.();
         onClose();
       },
       () => {
-        setBusy(false);
-        setProblem({ line: OTHER_WORDS.failed(name) });
+        if (!current) return;
+        setMine(null);
+        setProblem({ line: OTHER_WORDS.failed(mine.name) });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [mine, here, onConnected, onClose]);
+  const connect = () => {
+    if (read?.kind !== "read" || busy) return;
+    const name = computerAt(read.host);
+    setProblem(null);
+    setMine(
+      onAdd?.(text, name) ?? {
+        text,
+        name,
+        answer: bridge.invoke({ type: "otherComputerConnect", text, by: THIS_WINDOW }),
       },
     );
   };
@@ -876,13 +983,16 @@ export const waitLine = (stage: WaitStage, name: string) =>
 export function WaitCard({
   connection,
   restarting = false,
+  check,
 }: {
   connection: ConnectionState;
   restarting?: boolean;
+  /** The check of the computer in use, in place of the window's (`ownCheck`). */
+  check?: MachineCheck | null;
 }) {
   const other = connection.otherComputer!;
   const { stage, trying, tryNow } = useWait(connection);
-  const checked = useCheckLine(connection);
+  const checked = useCheckLine(connection, check);
   const stopped = stage === "stopped";
   const unreached = stage === "unreached" && checked === null ? unreachedWords(connection) : null;
   const restart = restarting && checked === null && unreached === null && !stopped;
@@ -1024,17 +1134,20 @@ export function EndedCard({
   ssh = false,
   again = true,
   connection,
+  check,
 }: {
   other: Pick<OtherComputer, "name" | "here">;
   cover?: boolean;
   ssh?: boolean;
   again?: boolean;
   connection?: ConnectionState;
+  /** The check of the computer in use, in place of the window's (`ownCheck`). */
+  check?: MachineCheck | null;
 }) {
   const main = useFocusOnShow(cover);
   const bridge = useBridge();
   const open = useOpenOtherComputer();
-  const checked = useCheckLine(connection);
+  const checked = useCheckLine(connection, check);
   return (
     <div className="facts settings-card" data-testid="other-ended">
       <div className="settings-card-row">
@@ -1054,7 +1167,8 @@ export function EndedCard({
             ref={main}
             onClick={
               checked?.press ??
-              (() => (ssh ? void bridge.send({ type: "machineConnectAgain" }) : open()))
+              (() =>
+                ssh ? void bridge.send({ type: "machineConnectAgain", by: THIS_WINDOW }) : open())
             }
           >
             {checked?.label ?? (ssh ? MACHINES_WORDS.connectAgain : OTHER_WORDS.pasteCode)}
@@ -1175,6 +1289,7 @@ export function OtherComputerCover({
             cover
             ssh={connection.machine?.kept?.current === true}
             connection={connection}
+            check={ownCheck(connection)}
           />
         </div>
       ) : (

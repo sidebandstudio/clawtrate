@@ -3,11 +3,14 @@
 // one-pane layout the rail's top band shows the same brand and button instead.
 
 import { memo, useEffect, useId, useRef, useState, type CSSProperties, type JSX } from "react";
+import { createPortal } from "react-dom";
 import logoUrl from "./assets/logo-mark.png";
 import { Confirm } from "./bots/Dialog.tsx";
+import { useClawtrateSelector } from "./bridge.tsx";
 import { CheckIcon, ClockIcon, DownloadIcon, RefreshIcon, WarnIcon } from "./icons.tsx";
+import { keyKept } from "./undo-shortcut.ts";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { keepWorkingLine, restartCapability } from "./update-restart.ts";
+import { keepWorkingLine, restartCapability, restartStopsLine } from "./update-restart.ts";
 import { versionLabel } from "./version-label.ts";
 import { EngineUpdate, useEngineResult } from "./Updates.tsx";
 import { updateEntry, type UpdateEntry } from "./update-entry.ts";
@@ -15,11 +18,20 @@ import "./styles/titlebar.css";
 
 type Reading = ReturnType<typeof useDesktopUpdateSnapshot>;
 
-/** The mark, the name and, only when the running copy is a Beta build, the Beta pill. */
-export const Brand = memo(function Brand({ reading }: { reading: Reading }) {
+/**
+ * The mark, the name and, only when the running copy is a Beta build, the Beta pill. Given the
+ * host's window `menu` (Windows, which shows no menu bar), the brand opens it.
+ */
+export const Brand = memo(function Brand({
+  reading,
+  menu,
+}: {
+  reading: Reading;
+  menu?: WindowMenu | undefined;
+}) {
   const beta = reading.snapshot?.runningTrack === "nightly";
-  return (
-    <div className="brand" data-testid="brand">
+  const content = (
+    <>
       <img className="brand-mark" src={logoUrl} alt="" width={20} height={20} />
       <span className="brand-name">Clawtrate</span>
       {beta && (
@@ -27,6 +39,12 @@ export const Brand = memo(function Brand({ reading }: { reading: Reading }) {
           Beta
         </span>
       )}
+    </>
+  );
+  if (menu) return <WindowMenuBrand menu={menu}>{content}</WindowMenuBrand>;
+  return (
+    <div className="brand" data-testid="brand">
+      {content}
     </div>
   );
 });
@@ -71,7 +89,11 @@ function UpdatePanel({
   const app = !engineOnly && s && (state?.kind === "offered" || state?.kind === "verified");
   const coming = s?.whatsNew?.coming ?? [];
   const lines = coming.flatMap((build) => build.items).slice(0, PANEL_LINES);
-  const keepWorking = capability && keepWorkingLine();
+  // Read again as runs start and end, while the panel is open too.
+  const keepWorkingNow = useClawtrateSelector(keepWorkingLine);
+  const stopsNow = useClawtrateSelector(restartStopsLine);
+  const keepWorking = capability && keepWorkingNow;
+  const stops = capability && stopsNow;
   return (
     <div
       id={id}
@@ -104,6 +126,7 @@ function UpdatePanel({
           )}
           <div className="update-panel-foot">
             {keepWorking && <p className="update-panel-keep">{keepWorking}</p>}
+            {stops && <p className="update-panel-keep">{stops}</p>}
             <button
               ref={action}
               type="button"
@@ -265,27 +288,117 @@ export function UpdateAnnouncer({ reading }: { reading: Reading }) {
   );
 }
 
-/** The two-pane layout's title row. It drags the window everywhere but its button. */
+/** The host's window menu, where it shows no menu bar of its own (Windows). */
+export type WindowMenu = {
+  /** Opens it at a point in the page, under the brand; `keyboard` when a key asked. */
+  open(at: { x: number; y: number; keyboard: boolean }): void;
+};
+
+/**
+ * The window's menu on Windows, which shows no menu bar: the brand at the start of the title row,
+ * or of the rail in one pane, opens it under itself. It looks as it does elsewhere; only its focus
+ * ring shows it is a button.
+ * F10 and Alt pressed and let go on its own open the menu from anywhere, the brand shown or not.
+ */
+function WindowMenuBrand({ menu, children }: { menu: WindowMenu; children: JSX.Element }) {
+  const altSpace = useRef<"down" | "up" | null>(null);
+  return (
+    <button
+      type="button"
+      className="brand window-menu"
+      data-testid="brand"
+      aria-haspopup="menu"
+      title="Menu (Alt)"
+      onPointerDown={(event) => {
+        // Keep the editor's selection and the reader's Find target for the Edit menu.
+        const active = document.activeElement;
+        if (event.button === 0 && (keyKept(active, false) || active?.closest(".reader")))
+          event.preventDefault();
+      }}
+      onKeyDown={(event) => {
+        // Windows owns Alt+Space. Chromium can still click the focused button on Space up,
+        // by which time Alt may already be up. Leave the keys alone and skip that click.
+        if (event.key === " " && !event.repeat)
+          altSpace.current =
+            event.altKey && !event.ctrlKey && !event.shiftKey && !event.metaKey ? "down" : null;
+      }}
+      onKeyUp={(event) => {
+        if (event.key === " " && altSpace.current === "down")
+          altSpace.current = event.defaultPrevented ? null : "up";
+      }}
+      onBlur={() => {
+        altSpace.current = null;
+      }}
+      onClick={(event) => {
+        const skip = altSpace.current === "up" && event.detail === 0;
+        altSpace.current = null;
+        if (skip) return;
+        const box = event.currentTarget.getBoundingClientRect();
+        // A press by Enter or Space is a click with no pointer: the menu opens with its first item.
+        menu.open({ x: box.left, y: box.bottom, keyboard: event.detail === 0 });
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Before the bridge starts there is no update state or brand to show: an empty row to drag by. */
+export function StartupTitleBar() {
+  return <header className="titlebar" data-testid="titlebar" />;
+}
+
+/**
+ * The two-pane layout's title row. It drags the window everywhere but its buttons. On Windows its
+ * brand opens the window's menu, and it stands over the connection screens too, `bare`, empty.
+ */
 export const TitleBar = memo(function TitleBar({
   reading,
   waitingMessages,
   onOpenUpdates,
   inert = false,
+  windowMenu,
+  setupPage,
+  bare = false,
 }: {
   reading: Reading;
   waitingMessages: string;
   onOpenUpdates: () => void;
   /** Set while Settings covers the window. */
   inert?: boolean;
+  /** The host's window menu, where it shows no menu bar of its own (Windows). */
+  windowMenu?: WindowMenu | undefined;
+  setupPage: HTMLDialogElement | null;
+  /** Without the brand and the update button: over a screen that isn't the app's frame. */
+  bare?: boolean;
 }) {
+  // A modal page makes everything outside it inert, including the brand that opens the menu.
+  // Keep the same header mounted for the minimized theme editor's restore button.
+  // Setup draws its own active row inside the dialog's top layer.
+  if (windowMenu && setupPage)
+    return (
+      <>
+        <header className="titlebar" aria-hidden="true" inert />
+        {createPortal(
+          <header className="titlebar" data-testid="titlebar">
+            <Brand reading={reading} menu={windowMenu} />
+          </header>,
+          setupPage,
+        )}
+      </>
+    );
   return (
     <header className="titlebar" data-testid="titlebar" inert={inert}>
-      <Brand reading={reading} />
-      <UpdateButton
-        reading={reading}
-        waitingMessages={waitingMessages}
-        onOpenUpdates={onOpenUpdates}
-      />
+      {!bare && (
+        <>
+          <Brand reading={reading} menu={windowMenu} />
+          <UpdateButton
+            reading={reading}
+            waitingMessages={waitingMessages}
+            onOpenUpdates={onOpenUpdates}
+          />
+        </>
+      )}
     </header>
   );
 });

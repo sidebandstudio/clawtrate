@@ -12,7 +12,6 @@ import {
   THREAD_LINK_WORDS,
   withThreadLinks,
   type BridgeCommand,
-  type ClawtrateClient,
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
@@ -160,10 +159,15 @@ type Drawn = {
   drafts: Drafts;
   runtime: Runtime;
   update: (screen: Screen) => Promise<void>;
+  /**
+   * Every command sent so far answered, and the screens done with the answers. The composer
+   * takes no Send while its last one waits for an answer, so a second Send waits for this.
+   */
+  answered: () => Promise<void>;
 };
 
 async function draw(
-  client: ClawtrateClient,
+  client: EngineChat["me"]["client"],
   screen: Screen,
   drafts: Drafts,
   /** The session that answers the screens' commands: the engine's. */
@@ -172,13 +176,16 @@ async function draw(
   attachments: AttachmentStore,
 ): Promise<Drawn> {
   const commands: BridgeCommand[] = [];
+  const answers: Promise<unknown>[] = [];
   let refuse = screen.refuse;
   const runtime = {
     ...(screen.engine && { engine: true }),
     client,
     send: (command: BridgeCommand) => {
       commands.push(command);
-      return refuse?.(command) ?? session.apply(command);
+      const answer = refuse?.(command) ?? session.apply(command);
+      answers.push(answer);
+      return answer;
     },
     redact: screen.redact ?? ((text: string) => text),
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
@@ -228,6 +235,7 @@ async function draw(
       refuse = next.refuse;
       return act(async () => renderer.update(tree(next)));
     },
+    answered: () => act(async () => void (await Promise.allSettled(answers))),
   };
 }
 
@@ -442,7 +450,7 @@ function gated() {
 const phoneClient = (chat: EngineChat) =>
   Object.create(chat.me.client, {
     linkTasks: { value: (keys: readonly string[]) => linkedOn(chat.me.client, keys) },
-  }) as ClawtrateClient;
+  }) as EngineChat["me"]["client"];
 
 type EngineOptions = {
   commands?: readonly AgentCommand[];
@@ -584,7 +592,7 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
     await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
     const sheet = native.sheets.at(-1)!;
     await act(async () => sheet.choose(sheet.options.options.indexOf(choice)));
-    await flush();
+    await drawn.answered();
   };
   /** "@Back" chosen, and `words` typed after it. */
   const linkBackups = async (drawn: Drawn, words: string) => {
@@ -600,10 +608,11 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
     await focus(drawn);
     await typeAt(drawn, "Plain words");
     await press(one(drawn, "send"));
-    await waitFor(() => sent().length === 1);
+    await drawn.answered();
     await linkBackups(drawn, "Read this");
     await press(one(drawn, "send"));
-    await waitFor(() => sent().length === 2);
+    await drawn.answered();
+    expect(sent()).toHaveLength(2);
     expect(linkKeysOf(drawn, "sendMessage")).toEqual(["none", [backups]]);
     expect(sent().map((each) => each.links)).toEqual([undefined, [backups]]);
 
@@ -622,14 +631,14 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
     await focus(drawn);
     await typeAt(drawn, "Plain words");
     await press(one(drawn, "send"));
-    await flush();
+    await drawn.answered();
     await typeAt(drawn, "@Back");
     await waitFor(() => rows(drawn).includes(backupRow));
     await choose(drawn, backupRow);
     await typeAt(drawn, "Read this");
     await flush();
     await press(one(drawn, "send"));
-    await flush();
+    await drawn.answered();
     expect(linkKeysOf(drawn, "createTask")).toEqual(["none", [backups]]);
   });
 

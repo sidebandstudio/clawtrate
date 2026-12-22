@@ -6,11 +6,13 @@ import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView } from "./bots/record.ts";
 import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
+import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
 import { CONNECTION_PROJECTORS, connectionView } from "./connections/record.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
+import { chainOf } from "./tasks/chain.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
@@ -177,6 +179,7 @@ const toMessage = (
 });
 
 const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
+const SQL_TASK_CHAIN = "SELECT chain_json FROM tasks WHERE id = ?";
 const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
 const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
 const SQL_MESSAGE_BY_ID = "SELECT * FROM messages WHERE id = ?";
@@ -215,6 +218,9 @@ export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
     task(id) {
       const row = stmt(db, SQL_TASK_BY_ID).get(id);
       return row === undefined ? undefined : toTask(row);
+    },
+    chain(taskId) {
+      return chainOf(stmt(db, SQL_TASK_CHAIN).get(taskId)?.chain_json);
     },
     mainTask(botId) {
       const row = stmt(db, SQL_MAIN_TASK).get(botId);
@@ -384,7 +390,9 @@ export const PROJECTORS: Record<string, Projector> = {
     // follow the same read rule as its other answers, based on who follows the task.
     const late = typeof event.payload.fromTask === "string" && typeof startsTurn !== "string";
     if (late && event.payload.role === "person")
-      db.prepare("UPDATE tasks SET unread = 1 WHERE id = ?").run(event.taskId);
+      db.prepare("UPDATE tasks SET unread = 1, marked_unread_at = NULL WHERE id = ?").run(
+        event.taskId,
+      );
     // A check-in's message is sent by itself, not by a person reading the task.
     const byPerson =
       event.payload.role === "person" && event.payload.checkInId === undefined && !late;
@@ -454,6 +462,7 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_PROJECTORS,
   ...MAKE_PROJECTORS,
   ...LEARNED_PROJECTORS,
+  ...PROPOSE_PROJECTORS,
   ...BOT_COMMANDS_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...TOOL_PROJECTORS,

@@ -183,12 +183,19 @@ function pictured(seen: Look[]) {
 
 for (const rate of [1, 6, 30]) {
   test.describe(`at ${rate}x CPU`, () => {
-    test.beforeEach(async ({ page }) => {
+    async function throttle(page: Page) {
       if (rate === 1) return;
       test.slow();
       const cdp = await page.context().newCDPSession(page);
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
-    });
+    }
+
+    // The reload case exercises a slow cold start as well. For each change, slow
+    // the page from just before the first action through the last frame.
+    async function openForChange(page: Page, theme: string, mode?: string) {
+      await open(page, theme, mode);
+      await throttle(page);
+    }
 
     for (const [from, to] of [
       ["ocean", "Lagoon"],
@@ -200,7 +207,7 @@ for (const rate of [1, 6, 30]) {
       test(`#3586: from ${from} to ${to}, the picture leaving stays until the next is drawn and fades out over it`, async ({
         page,
       }) => {
-        await open(page, from);
+        await openForChange(page, from);
         const seen = await frames(page, () => pick(page, to));
         pictured(seen);
         // It faded: the picture leaving was held, then faded over the one drawn.
@@ -210,7 +217,7 @@ for (const rate of [1, 6, 30]) {
     test("#3586: the theme panel's Save on a pictured theme in use repaints it with no frame without a picture", async ({
       page,
     }) => {
-      await open(page, "custom-0123456789abcdef");
+      await openForChange(page, "custom-0123456789abcdef");
       await page.keyboard.press("ControlOrMeta+Shift+E");
       const editor = page.getByTestId("theme-panel");
       await expect(editor.getByRole("heading", { name: "Edit theme" })).toBeVisible();
@@ -226,7 +233,7 @@ for (const rate of [1, 6, 30]) {
     test("#3586: Customize a copy's Save keeps the picture until the copy's own is drawn", async ({
       page,
     }) => {
-      await open(page, "ocean");
+      await openForChange(page, "ocean");
       await page.keyboard.press("ControlOrMeta+Shift+E");
       const editor = page.getByTestId("theme-panel");
       await expect(editor.getByRole("heading", { name: "Customize a copy" })).toBeVisible();
@@ -242,6 +249,7 @@ for (const rate of [1, 6, 30]) {
     test("#3586: a reload shows the picture as before, with nothing held and no fade", async ({
       page,
     }) => {
+      await throttle(page);
       await open(page, "ocean");
       await page.reload();
       await page.locator(".app").waitFor();
@@ -256,7 +264,7 @@ for (const rate of [1, 6, 30]) {
       page,
     }) => {
       await page.emulateMedia({ colorScheme: "dark" });
-      await open(page, "ocean", "system");
+      await openForChange(page, "ocean", "system");
       for (const scheme of ["light", "dark"] as const)
         pictured(await frames(page, () => page.emulateMedia({ colorScheme: scheme })));
     });
@@ -264,7 +272,7 @@ for (const rate of [1, 6, 30]) {
     test("#3586: another window choosing a theme is followed with no frame without a picture", async ({
       page,
     }) => {
-      await open(page, "ocean");
+      await openForChange(page, "ocean");
       const other = await page.context().newPage();
       await other.clock.install({ time: NOW });
       await other.goto(`/?${SCENE}&theme=dark`);
@@ -277,7 +285,7 @@ for (const rate of [1, 6, 30]) {
     test("#3586: a second change one frame in ends on the last one chosen, with at most two pictures", async ({
       page,
     }) => {
-      await open(page, "ocean");
+      await openForChange(page, "ocean");
       const seen = await frames(page, async () => {
         await pick(page, "Lagoon");
         await page.clock.runFor(16);
@@ -290,7 +298,7 @@ for (const rate of [1, 6, 30]) {
     test("#3586: a second change while the first is fading ends on it, with at most two pictures", async ({
       page,
     }) => {
-      await open(page, "ocean");
+      await openForChange(page, "ocean");
       await pick(page, "Lagoon");
       const before: Look[] = [];
       for (let step = 0; step < 200; step++) {
@@ -308,7 +316,7 @@ for (const rate of [1, 6, 30]) {
     test("#3586: a pictured theme to a colours-only one: the picture fades out and nothing comes in; and back, it fades in", async ({
       page,
     }) => {
-      await open(page, "ocean");
+      await openForChange(page, "ocean");
       const out = await frames(page, () => pick(page, "Plain"), false);
       // The picture is there until it fades: no frame without it before the fade starts.
       const fadeStarts = out.findIndex((each) => each.fading && each.fadeAnimation);
@@ -482,6 +490,40 @@ for (const width of [390, 1440])
       await expect(page.locator(".conversation > .wallpaper-hold")).toBeEmpty();
     });
   }
+
+test("#4073: every crop shares one drawing until the outgoing frame is gone", async ({ page }) => {
+  await open(page, "custom-00112233445566ff");
+  const drawings = (frame: string) =>
+    page
+      .locator(".conversation " + frame)
+      .evaluate((node) => [
+        ...new Set(
+          [
+            ...node.querySelectorAll<HTMLElement>(
+              ".scene-horizon, .scene-periphery, .scene-portrait, .scene-ground, .scene-middle",
+            ),
+          ].map((item) => item.style.backgroundImage),
+        ),
+      ]);
+  const current = await drawings(".chat-landscape .scene-frame");
+  expect(current.map((image) => image.startsWith('url("blob:'))).toEqual([true]);
+  const src = current[0]!.slice(5, -2);
+  const readable = () =>
+    page.evaluate(async (src) => {
+      const image = new Image();
+      image.src = src;
+      return image.decode().then(
+        () => image.naturalWidth,
+        () => 0,
+      );
+    }, src);
+  await startFade(page, "Ocean");
+  expect(await drawings(".wallpaper-hold .scene-still")).toEqual(current);
+  expect(await readable()).toBe(1800);
+  await finishFades(page);
+  await settled(page, true);
+  expect(await readable()).toBe(0);
+});
 
 test("#3586: while another photo loads, the first keeps its framing and solid surfaces", async ({
   page,

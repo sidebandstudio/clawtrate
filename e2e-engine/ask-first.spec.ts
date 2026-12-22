@@ -70,17 +70,12 @@ test("#3747: a bot made in New bot as it opens asks before its first change, on 
     await expect(
       asking.getByRole("radio", { name: "Let it work without asking" }),
     ).not.toBeChecked();
-    await dialog.getByTestId("create").click();
+    // Create and ask sends the first request as the bot's first message (#3734).
+    await dialog.getByRole("textbox", { name: "First request" }).fill("Tidy the plan.");
+    await dialog.getByRole("button", { name: "Create and ask" }).click();
     await expect(dialog).toHaveCount(0);
 
-    // Create and set up sends the bot its first message: its reply comes before ours is sent.
     const transcript = page.getByTestId("transcript");
-    await expect(
-      transcript.getByText("Hello from the scripted bot.", { exact: true }),
-    ).toBeVisible();
-    const field = page.getByTestId("composer-input");
-    await field.fill("Tidy the plan.");
-    await field.press("Enter");
     const approval = page.getByTestId("approval-card");
     await expect(approval).toContainText("plan.md");
     await expect(transcript.getByText(SAID.tidied)).toHaveCount(0);

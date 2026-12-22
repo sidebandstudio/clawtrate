@@ -11,14 +11,14 @@ import type {
   TurnFailure,
   TurnInput,
 } from "../adapter.ts";
-import { MAX_SUBSCRIPTION_WINDOWS, UNHEARD_NOTICES } from "../adapter.ts";
+import { MAX_SUBSCRIPTION_WINDOWS, refusalNow, UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { forConversation } from "../context.ts";
 import { OpenWork } from "../settle.ts";
 import { programEndedWords, type ProgramExit } from "../transport.ts";
 import { OpenAsks } from "./asks.ts";
 import { openConversation } from "./conversation.ts";
-import { codexLimits, mergeLimits, refusedChoice, turnFailure } from "./failure.ts";
+import { codexLimits, DEFAULT_QUOTA, mergeLimits, refusedChoice, turnFailure } from "./failure.ts";
 import { turnInput } from "./items.ts";
 import { codexTurnChoice } from "./models.ts";
 import { permissionPolicy } from "./permissions.ts";
@@ -53,8 +53,11 @@ export class CodexSession implements AgentSession {
   /** The conversation went on from the one it was asked to resume, not a new one. */
   #resumed = false;
   #turn: Turn | null = null;
-  /** The program's snapshot for a refused turn, independent of the readings shown in Usage. */
-  #limits: RateLimitSnapshot | null = null;
+  /**
+   * The program's snapshot of each quota by its `limitId`, for a refused turn, independent of the
+   * readings shown in Usage. Each update is sparse, and folds only into its own quota's.
+   */
+  readonly #limits = new Map<string, RateLimitSnapshot>();
   /** A session can report several different quotas before anyone subscribes. */
   readonly #windows = new Map<string, LimitWindow>();
   /** The limits last reported, so an update that changes nothing reports nothing. */
@@ -105,7 +108,9 @@ export class CodexSession implements AgentSession {
     this.#listeners.add(listener);
     listener(this.#state);
     // What Codex has said of its limits so far, sent before anyone was listening included.
-    const plan = this.#limits?.planType;
+    const plan =
+      this.#limits.get(DEFAULT_QUOTA)?.planType ??
+      [...this.#limits.values()].find((quota) => quota.planType != null)?.planType;
     if (this.#windows.size > 0 || plan != null) {
       const windows = [...this.#windows.values()];
       listener({ type: "limits", limits: plan == null ? { windows } : { windows, plan } });
@@ -120,6 +125,7 @@ export class CodexSession implements AgentSession {
     if (this.#state.status !== "ready" || !this.#threadId)
       throw new Error("the session is not ready");
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
+    this.#input.beforeActing?.();
     const turn = newTurn(input.turnId);
     this.#turn = turn;
     // A command allowed in an earlier turn may have moved a link on the way to a listed place.
@@ -160,6 +166,7 @@ export class CodexSession implements AgentSession {
     if (!turn) throw new Error("no turn is running");
     try {
       const expectedTurnId = await turn.known;
+      this.#input.beforeActing?.();
       await this.#rpc.request("turn/steer", {
         threadId: this.#threadId,
         input: turnInput(input),
@@ -174,8 +181,14 @@ export class CodexSession implements AgentSession {
     const turn = this.#turn;
     if (!turn) return;
     if (!turn.started) {
-      turn.stopWanted = true;
-      return;
+      // One Stop is sent however many are asked; each hears how it went.
+      const earlier = turn.stopWanted;
+      return new Promise((resolve, reject) => {
+        turn.stopWanted = {
+          resolve: () => (earlier?.resolve(), resolve()),
+          reject: (error) => (earlier?.reject(error), reject(error)),
+        };
+      });
     }
     await this.#interrupt(turn);
   }
@@ -184,9 +197,10 @@ export class CodexSession implements AgentSession {
     readonly requestId: string;
     readonly answer: RequestAnswer;
   }): Promise<void> {
+    this.#input.beforeActing?.();
     const { event, reply } = this.#asks.answer(input.requestId, input.answer);
-    this.#emit(event);
     if (reply) this.#rpc.respond(reply.id, reply.result);
+    this.#emit(event);
   }
 
   async close(): Promise<void> {
@@ -238,7 +252,8 @@ export class CodexSession implements AgentSession {
     });
     if (!effect) return;
     if (effect.limits) {
-      this.#limits = mergeLimits(this.#limits, effect.limits);
+      const quota = effect.limits.limitId || DEFAULT_QUOTA;
+      this.#limits.set(quota, mergeLimits(this.#limits.get(quota) ?? null, effect.limits));
       // What this update said, and nothing it left out: the engine keeps the rest.
       const limits = codexLimits(effect.limits);
       const shown = JSON.stringify(limits);
@@ -260,18 +275,22 @@ export class CodexSession implements AgentSession {
     if (!turn) return;
     if (effect.started) this.#announce(turn);
     for (const event of effect.events ?? []) this.#emit(event);
-    if (effect.started && turn.stopWanted) {
-      turn.stopWanted = false;
+    const wanted = effect.started ? turn.stopWanted : undefined;
+    if (wanted !== undefined) {
+      turn.stopWanted = undefined;
       // After the frames that arrived with the start signal.
       void Promise.resolve()
         .then(() => this.#interrupt(turn))
-        .catch(() => {});
+        .then(wanted.resolve, wanted.reject);
     }
     if (effect.ended) {
       const { status, error } = effect.ended;
       if (status === "completed") this.#end(turn, { outcome: "finished" });
       else if (status === "interrupted") this.#end(turn, { outcome: "stopped" });
-      else this.#end(turn, { failure: turnFailure(error ?? turn.lastError, this.#limits) });
+      else
+        this.#end(turn, {
+          failure: turnFailure(error ?? turn.lastError, [...this.#limits.values()]),
+        });
     }
   }
 
@@ -302,7 +321,8 @@ export class CodexSession implements AgentSession {
     const call = own === undefined ? undefined : engineToolCall(method, params, this.#engine?.name);
     const count = call?.tool === "start_task" ? ++turn.startedTasks : undefined;
     if (call !== undefined && runsWithNoCard(call.tool, count)) {
-      return this.#rpc.respond(rpcId, APPROVE_TOOL_CALL);
+      const result = refusalNow(this.#input) === undefined ? APPROVE_TOOL_CALL : ask.reply([null]);
+      return this.#rpc.respond(rpcId, result);
     }
     const shown =
       count === undefined ? ask : describeAsk(method, params, own, this.#engine, count, changed);
@@ -323,6 +343,9 @@ export class CodexSession implements AgentSession {
   #end(turn: Turn, ending: { outcome: "finished" | "stopped" } | { failure: TurnFailure }) {
     if (this.#turn !== turn) return;
     this.#turn = null;
+    // Ended before Codex had it: nothing is left running to stop.
+    turn.stopWanted?.resolve();
+    turn.stopWanted = undefined;
     if (turn.codexId) this.#endedTurns.add(turn.codexId);
     turn.forget();
     this.#asks.forget(turn);

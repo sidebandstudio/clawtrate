@@ -702,6 +702,9 @@ export const ROUTINE_COMMANDS = {
     briefing(client);
     const held = notSent(client, command.stamp, "canAdmin");
     if (held !== null) return held;
+    // A press on a proposal's card goes only to an engine that writes its receipt with it.
+    if (command.proposal !== undefined && client.state.connection.proposalReceipts !== true)
+      return { status: "not-sent", reason: "gateway" };
     let made: string;
     try {
       const { botId, reads, deliver, taskId, ...input } = command.input;
@@ -709,7 +712,9 @@ export const ROUTINE_COMMANDS = {
       const chat =
         taskId !== undefined && client.state.connection.briefRoutines === true ? { taskId } : {};
       const brief = { purpose: "brief", reads, deliver, ...chat };
-      const payload = { botId, ...fields, ...brief };
+      // From a proposal's card: what it showed, for the receipt the engine keeps on its line.
+      const proposal = command.proposal === undefined ? {} : { proposal: command.proposal };
+      const payload = { botId, ...fields, ...brief, ...proposal };
       const committed =
         command.commandId === undefined
           ? await client.command("checkin.create", payload)
@@ -729,6 +734,9 @@ export const ROUTINE_COMMANDS = {
     briefing(client);
     const held = notSent(client, command.stamp, "canAdmin");
     if (held !== null) return held;
+    // A press on a proposal's card goes only to an engine that writes its receipt with it.
+    if (command.proposal !== undefined && client.state.connection.proposalReceipts !== true)
+      return { status: "not-sent", reason: "gateway" };
     const { ifChange } = command;
     if (ifChange !== undefined && client.state.connection.routineGuards !== true)
       return { status: "not-sent", reason: "changed" };
@@ -747,6 +755,7 @@ export const ROUTINE_COMMANDS = {
           checkInId: command.id,
           ...payload,
           ...(ifChange === undefined ? {} : { ifChange }),
+          ...(command.proposal === undefined ? {} : { proposal: command.proposal }),
         });
         change = result.made[0];
       }

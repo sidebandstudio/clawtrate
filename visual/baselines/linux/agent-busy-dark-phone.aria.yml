@@ -3,4 +3,5 @@
   - button "Dismiss this error"
   - paragraph: Try again in a moment.
   - button "Try again"
+  - button "Get help"
   - button "Details"

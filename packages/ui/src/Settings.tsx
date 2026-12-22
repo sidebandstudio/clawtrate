@@ -28,6 +28,8 @@ import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
+import { shownAccounts, useAppAccessSection } from "./connections/AppAccess.tsx";
+import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
@@ -43,7 +45,6 @@ import { machineName } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSection.tsx";
 import { CloseSettings } from "./settings-close.ts";
-import { DeviceRequestsList } from "./DeviceApproval.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
 import {
@@ -125,6 +126,7 @@ type Section = SettingsSection;
 function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
   switch (id) {
     case "accounts":
+    case "access":
       return <LinkIcon />;
     case "usage":
       return <UsageIcon />;
@@ -438,6 +440,9 @@ export function Settings({
     null;
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
+  // App access: the engine's owner alone has accounts, and the section once there is one.
+  const googleAccounts = useClawtrateState().connections?.accounts;
+  const accessShown = engine && shownAccounts(googleAccounts) !== null;
   const [section, setSectionState] = useState<Section>(
     () => initialSection ?? (engine ? "usage" : "accounts"),
   );
@@ -692,30 +697,27 @@ export function Settings({
   const usageSection = useUsageSection({
     bots,
     connection,
-    info,
     announce,
     toNav,
     shown: sectionShown,
+  });
+  const appAccess = useAppAccessSection({
+    bots,
+    back: toNav,
+    announce,
+    shown: sectionShown && section === "access",
   });
   const pageBack = (
     <button
       type="button"
       className="icon-button b-back"
       data-variant="quiet"
-      aria-label={`Back to ${sectionName(section, SETTINGS_SECTIONS.find(([id]) => id === section)![1])}`}
+      aria-label={`Back to ${sectionName(section, SETTINGS_SECTIONS.find(([id]) => id === section)?.[1] ?? ACCESS_WORDS.section)}`}
       onClick={closePage}
     >
       <BackIcon />
     </button>
   );
-  // The Gateway's first level: the devices asking for approval.
-  const gatewayPane = (
-    <div className="settings-cards">
-      {/* Devices waiting for approval (setup-effortless.md §5). */}
-      <DeviceRequestsList />
-    </div>
-  );
-
   // On the engine this section is Machines: where the bots live, the other machines, and phones.
   const enginePane = useEngineMachines({
     active: engine && section === "gateway" && page === null,
@@ -790,6 +792,8 @@ export function Settings({
         return { title: "Appearance", back: toNav, body: <AppearanceSection />, foot: null };
       case "usage":
         return usageSection;
+      case "access":
+        return appAccess;
       case "updates":
         return {
           title: "Updates",
@@ -819,9 +823,7 @@ export function Settings({
           ),
         };
       case "gateway":
-        return engine
-          ? enginePane
-          : { title: "Gateway", back: toNav, body: gatewayPane, foot: null };
+        return engine ? enginePane : { title: "Gateway", back: toNav, body: null, foot: null };
     }
   };
   const connecting =
@@ -879,6 +881,18 @@ export function Settings({
             <span>{sectionName(id, label)}</span>
             <ChevronIcon className="b-nav-chevron" />
           </button>
+          {id === "accounts" && accessShown && (
+            <button
+              type="button"
+              className="b-nav-item"
+              aria-current={section === "access" ? "page" : undefined}
+              onClick={() => setSection("access")}
+            >
+              <SectionIcon id="access" engine={engine} />
+              <span>{ACCESS_WORDS.section}</span>
+              <ChevronIcon className="b-nav-chevron" />
+            </button>
+          )}
           {engine && id === "gateway" && (
             <button
               type="button"

@@ -1,21 +1,20 @@
 // The web host's upload path: the access cookie and same origin, as for the
 // bridge, and the gateway's size ceilings checked before the body is read.
 
-import {
-  AttachmentStore,
-  createStore,
-  initialState,
-  MAX_IMAGE_BYTES,
-  type ClawtrateClient,
-} from "@clawtrate/core";
+import { AttachmentStore, createStore, initialState, MAX_IMAGE_BYTES } from "@clawtrate/core";
+import { createEngineSession, type EngineClient } from "@clawtrate/engine-client";
 import { writeFileSync } from "node:fs";
 import { request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import type { HostRuntime } from "../src/host/runtime.ts";
-import { ACCESS_COOKIE, startWebHost, UPLOAD_DEADLINE_MS } from "../src/web-host/server.ts";
+import {
+  ACCESS_COOKIE,
+  startWebHost,
+  UPLOAD_DEADLINE_MS,
+  type WebHostOptions,
+} from "../src/web-host/server.ts";
 
 const TOKEN = "test-access-token";
 let host: ReturnType<typeof startWebHost>;
@@ -29,16 +28,16 @@ beforeAll(async () => {
   const state = createStore(initialState);
   let id = 0;
   store = new AttachmentStore({ newId: () => `up-${(id += 1)}` });
-  const runtime: HostRuntime = {
+  const runtime: WebHostOptions["runtime"] = {
     client: {
       store: state,
       get state() {
         return state.get();
       },
-      withdraw: () => {},
-    } as unknown as ClawtrateClient,
-    info: { kind: "web", version: "test", devGateway: null },
+    } as unknown as WebHostOptions["runtime"]["client"],
+    info: { kind: "web", version: "test" },
     policy: { attachments: store },
+    session: (policy) => createEngineSession(runtime.client as unknown as EngineClient, policy),
   };
   host = startWebHost({ runtime, staticDir, host: "127.0.0.1", port: 0, accessToken: TOKEN });
   await new Promise((resolve) => host.server.once("listening", resolve));
@@ -180,17 +179,18 @@ describe(`an upload must arrive within its deadline (UPLOAD_DEADLINE_MS = ${UPLO
     const state = createStore(initialState);
     let id = 0;
     slowStore = new AttachmentStore({ newId: () => `slow-${(id += 1)}` });
+    const client = {
+      store: state,
+      get state() {
+        return state.get();
+      },
+    } as unknown as EngineClient;
     slowHost = startWebHost({
       runtime: {
-        client: {
-          store: state,
-          get state() {
-            return state.get();
-          },
-          withdraw: () => {},
-        } as unknown as ClawtrateClient,
-        info: { kind: "web", version: "test", devGateway: null },
+        client: client as unknown as WebHostOptions["runtime"]["client"],
+        info: { kind: "web", version: "test" },
         policy: { attachments: slowStore },
+        session: (policy) => createEngineSession(client, policy),
       },
       staticDir,
       host: "127.0.0.1",

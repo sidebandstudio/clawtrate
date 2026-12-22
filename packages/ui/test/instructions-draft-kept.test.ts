@@ -96,7 +96,6 @@ async function open() {
         file: "AGENTS.md",
         onBack: () => {},
         connection: connection as never,
-        info: { readOnly: false } as never,
         visible: true,
         announce: () => {},
       }),

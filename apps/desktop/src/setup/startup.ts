@@ -1,16 +1,13 @@
-// What a host starts on, chosen from how setup resolved before anything else
-// runs (docs/development/setup.md): its data folder, whether it may reach a
-// development gateway, and whether it reopens a saved gateway. A sandboxed or
-// refused start never resolves the development gateway, the ordinary data
-// folder or a saved connection: a sandbox keeps its data in its own checked
-// `app-data`, a refused or automated Windows start in the folder its launch named with
+// The desktop app's data folder, chosen from how setup resolved before anything else
+// runs (docs/development/setup.md). A sandboxed or refused start never uses the
+// ordinary data folder: a sandbox keeps its data in its own checked `app-data`, a
+// refused or automated Windows start in the folder its launch named with
 // `--user-data-dir`, or else in a fresh private temporary folder.
 
 import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DevGatewayConnection } from "../host/runtime.ts";
 import type { SetupLaunch } from "./sandbox.ts";
 
 export type DesktopStartup = {
@@ -66,26 +63,4 @@ export function privateDataFolder(pid: number): string {
       .unref();
   }
   return dir;
-}
-
-export type WebStartup = {
-  dataDir: string;
-  devGateway: DevGatewayConnection | null;
-  autoConnectDev: boolean;
-  resume: boolean;
-};
-
-/** The web host's start. */
-export function webStartup(options: {
-  devConnection: () => DevGatewayConnection | null;
-  dataDir: () => string;
-  autoConnectDev: boolean;
-}): WebStartup {
-  const devGateway = options.devConnection();
-  return {
-    dataDir: options.dataDir(),
-    devGateway,
-    autoConnectDev: options.autoConnectDev,
-    resume: true,
-  };
 }

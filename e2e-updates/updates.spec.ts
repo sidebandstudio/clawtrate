@@ -175,10 +175,12 @@ const test = base.extend<{
         cleanup.defer(() => browser.close());
         const context = browser.contexts()[0]!;
         const page = context.pages()[0] ?? (await context.waitForEvent("page"));
-        await page.locator(".app").waitFor();
         page.on("request", (r) => {
           if (/^https?:/.test(r.url())) rendererRequests.push(r.url());
         });
+        // On Windows the title row draws inside .app while the engine starts. The
+        // shell that handles the Settings shortcut is ready once the rail appears.
+        await page.locator(".rail").waitFor();
         return page;
       }
       if (quietChecks) {
@@ -851,6 +853,49 @@ test.describe("the app's own checks", () => {
     ).toBeVisible(longWait(checkWait));
     expect(feedRequests(server)).toEqual(["/stable", filePath]);
     expect(rendererRequests).toEqual([]);
+  });
+
+  test("#4044: Restart says the bots go on only while none runs on this computer's engine, and names the runs it stops", async ({
+    desktopApp,
+  }) => {
+    const { page } = desktopApp;
+    desktopApp.resume();
+    await openShell(page);
+    const keep = "Your bots keep working while Clawtrate updates.";
+    // This computer as the engine names it to its owner.
+    const here =
+      process.platform === "darwin"
+        ? "this Mac"
+        : process.platform === "win32"
+          ? "this PC"
+          : "this computer";
+    const titlebar = page.getByTestId("titlebar");
+    const panel = titlebar.getByRole("dialog", { name: "Clawtrate 1.1.0" });
+    await titlebar.getByRole("button", { name: "Update available: Clawtrate 1.1.0" }).click();
+    await panel.getByRole("button", { name: "Download", exact: true }).click();
+    const restart = titlebar.getByRole("button", { name: "Restart to Update: Clawtrate 1.1.0" });
+    await expect(restart).toBeVisible(longWait(checkWait));
+    // No bot lives on this computer's engine yet: nothing the restart stops.
+    await restart.click();
+    await expect(panel).toContainText(keep);
+    await page.keyboard.press("Escape");
+    // A bot here, at work: its run ends with the engine, so the panel says so instead.
+    await openNewBot(page);
+    await page.getByTestId("composer-input").fill("Please wait");
+    await page.keyboard.press("Enter");
+    const stop = page.getByRole("button", { name: "Stop Juniper" });
+    await expect(stop).toBeVisible();
+    await restart.click();
+    await expect(panel).toContainText(`1 run on ${here} stops when Clawtrate restarts.`);
+    await expect(panel).not.toContainText(keep);
+    await page.keyboard.press("Escape");
+    // The run ends: the warning goes, and the line stays away while the bot lives here.
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+    await restart.click();
+    await expect(panel.getByRole("button", { name: "Restart", exact: true })).toBeVisible();
+    await expect(panel).not.toContainText("stops when Clawtrate restarts");
+    await expect(panel).not.toContainText(keep);
   });
 });
 

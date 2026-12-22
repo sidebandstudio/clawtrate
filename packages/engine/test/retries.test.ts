@@ -401,6 +401,17 @@ describe("what cancels a retry not run (B76)", () => {
     });
   });
 
+  it("#2531: of a turn on a machine, at its time once the bot works elsewhere: cancelled, nothing runs at home", async () => {
+    const e = retries();
+    const f = e.failed();
+    e.raw("UPDATE turns SET works_on = 'machine-1' WHERE id = ?", f.turnId);
+    e.ok("turn.retry.schedule", { turnId: f.turnId });
+    // Its machine was removed meanwhile: the bot works at home, on a subscription of the same id.
+    expect(await e.fire(f.turnId)).toBeDefined();
+    expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({ state: "cancelled", why: "moved" });
+    expect(e.record().snapshot(f.taskId).turns).toHaveLength(1);
+  });
+
   it("its task deleted or its bot purged: nothing is left to run, a timer or a restart included", async () => {
     const e = retries();
     const byTask = e.failed();

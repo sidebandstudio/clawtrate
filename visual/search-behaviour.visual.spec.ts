@@ -412,9 +412,10 @@ test("F-033: a message opens in its conversation, scrolled into view and ringed,
     .locator(".transcript .msg-unit")
     .filter({ hasText: "Yes, clear the transcode cache." });
   await expect(unit).toBeInViewport();
-  await expect(unit.locator(".bubble")).toHaveClass(/search-hit/);
-  const turn = page.locator(".turn[data-search-focus]");
-  await expect(turn).toBeFocused();
+  await expect(unit).toHaveAttribute("data-found", "ring");
+  // Opened within the press: the transcript takes focus as Search closes; the landing moves none.
+  const turn = page.locator(".transcript [data-found]");
+  await expect(page.getByTestId("transcript")).toBeFocused();
   await expect(turn).toContainText("Yes, clear the transcode cache.");
   await expect(page.getByTestId("chat-link-announcer")).toHaveText(
     "Opened Disk almost full on the media box, at the user message of Nov 16",
@@ -429,8 +430,9 @@ test("#3090: a message far back in a task with hundreds of messages opens in pla
   await expect(palette(page)).toHaveCount(0);
   const unit = page.locator(".transcript .msg-unit").filter({ hasText: "(note-3)" });
   await expect(unit).toBeInViewport();
-  const turn = page.locator(".turn[data-search-focus]");
-  await expect(turn).toBeFocused();
+  // Opened within the press: the transcript takes focus as Search closes; the landing moves none.
+  const turn = page.locator(".transcript [data-found]");
+  await expect(page.getByTestId("transcript")).toBeFocused();
   await expect(turn).toContainText("(note-3)");
 });
 
@@ -446,8 +448,9 @@ test("F-033: from Settings, a message in the task under it and a routine while R
   await options(page, "messages").filter({ hasText: "· You to Otto" }).click();
   await expect(palette(page)).toHaveCount(0);
   await expect(settingsPage(page)).toHaveCount(0);
-  const turn = page.locator(".turn[data-search-focus]");
-  await expect(turn).toBeFocused();
+  // Opened within the press: the transcript takes focus as Search closes; the landing moves none.
+  const turn = page.locator(".transcript [data-found]");
+  await expect(page.getByTestId("transcript")).toBeFocused();
   await expect(turn).toContainText("Yes, clear the transcode cache.");
 
   await page.locator(".rail-routines").getByRole("button", { name: "Routines" }).click();
@@ -557,7 +560,8 @@ test("F-033: Try again opens a result whose first open was refused", async ({ pa
   expect(await sent(page, "openSession")).not.toContainEqual({ type: "openSession", key });
   await release(page);
   await expect(palette(page)).toHaveCount(0);
-  await expect(page.locator(".turn[data-search-focus]")).toBeFocused();
+  // Opened once the history loaded, after the press: landed, and no focus moved.
+  await expect(page.locator(".transcript [data-found]")).toBeInViewport();
   // Accepted: the chat itself opens it, as the window's open task.
   await expect.poll(() => sent(page, "openSession")).toContainEqual({ type: "openSession", key });
 });
@@ -600,7 +604,8 @@ test("F-033: Try again on a history that failed opens the message once the histo
   await release(page);
   await expect(palette(page)).toHaveCount(0);
   await expect(page.locator(".title-pill-task")).toHaveText("Disk almost full on the media box");
-  await expect(page.locator(".turn[data-search-focus]")).toBeFocused();
+  // Opened once the history loaded, after the press: landed, and no focus moved.
+  await expect(page.locator(".transcript [data-found]")).toBeInViewport();
 });
 
 /**
@@ -667,7 +672,8 @@ test("F-033: Try again in a view the host no longer counts opens the message onc
     .toBe("ready");
   await answerReread(page);
   await expect(palette(page)).toHaveCount(0);
-  await expect(page.locator(".turn[data-search-focus]")).toBeFocused();
+  // Opened once the history loaded, after the press: landed, and no focus moved.
+  await expect(page.locator(".transcript [data-found]")).toBeInViewport();
 });
 
 test("F-033: a refusal of Try again that comes after search closed opens nothing", async ({
@@ -774,48 +780,6 @@ test("F-033: a retry of the selected task's history doesn't reopen it once the s
   expect((await sessionsAfter(page, key)).at(-1)).toBe("closeSession");
 });
 
-test("the fixture reads a history again after pairing, and drops a read that a disconnect overtook", async ({
-  page,
-}) => {
-  const key = "agent:otto:disk-space";
-  // Paired by the second "Check now": the histories it loads can be read again.
-  await openFixture(page, "scene=pairing&search=on", "light");
-  const reread = await page.evaluate(async (key) => {
-    const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-    await fixture.send({ type: "retry" });
-    await fixture.send({ type: "retry" });
-    fixture.hold();
-    fixture.setState((state) => {
-      const transcripts = { ...state.transcripts };
-      delete transcripts[key];
-      return { ...state, transcripts };
-    });
-    // A second view opens the task, so the dropped history is read again.
-    await fixture.sendFrom("other", { type: "openSession", key });
-    const reading = fixture.getState().transcripts[key]?.status;
-    fixture.release();
-    return [reading, fixture.getState().transcripts[key]?.status];
-  }, key);
-  expect(reread).toEqual(["loading", "ready"]);
-
-  // A disconnect before the history answers clears the task; the late answer doesn't bring it back.
-  await openFixture(page, `scene=main&search=on`, "light");
-  const after = await page.evaluate(async (key) => {
-    const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-    fixture.hold();
-    fixture.setState((state) => {
-      const transcripts = { ...state.transcripts };
-      delete transcripts[key];
-      return { ...state, transcripts };
-    });
-    await fixture.sendFrom("other", { type: "openSession", key });
-    await fixture.send({ type: "disconnect" });
-    fixture.release();
-    return fixture.getState().transcripts[key];
-  }, key);
-  expect(after).toBeUndefined();
-});
-
 test("F-033: closing search stops the per-bot searches still queued", async ({ page }) => {
   await search(page, "backup", `${BASE}&src=truncated`);
   await page.evaluate(() =>
@@ -904,8 +868,8 @@ test.describe("at drawer width", () => {
       .locator(".transcript .msg-unit")
       .filter({ hasText: "Yes, clear the transcode cache." });
     await expect(unit).toBeInViewport();
-    const turn = page.locator(".turn[data-search-focus]");
-    await expect(turn).toBeFocused();
+    const turn = page.locator(".transcript [data-found]");
+    await expect(page.getByTestId("transcript")).toBeFocused();
     await expect(turn).toContainText("Yes, clear the transcode cache.");
   });
 });

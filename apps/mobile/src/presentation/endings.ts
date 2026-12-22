@@ -78,6 +78,8 @@ export type TurnErrorRow = {
   rawEvent: boolean;
   /** Dismiss lets go of what the host holds to try a message the gateway couldn't run again. */
   releases: boolean;
+  /** On the engine, Get help is offered: it says what the engine knows of why the run failed. */
+  help: boolean;
 };
 
 /** "Worked for 1m 12s · 14 actions · 1 failed" (7.7). */
@@ -99,10 +101,24 @@ export type RunLineRow = {
   effort?: string | null;
 };
 
+/**
+ * On the engine, the receipt of a memory a run's `replace_memory` replaced, after the run line
+ * (#3736): its call's step, which the receipt reads the change by (`replacedItem`). `writes`: Undo
+ * may be offered.
+ */
+export type MemoryReceiptRow = {
+  kind: "memory-receipt";
+  id: string;
+  runId: string;
+  step: Run["steps"][number];
+  writes: boolean;
+};
+
 export type EndingRow =
   | StopNoteRow
   | TurnErrorRow
   | RunLineRow
+  | MemoryReceiptRow
   | { kind: "no-reply"; id: string; text: string };
 
 /** The desktop's words for an ending's parts (packages/ui/src/LiveTurn.tsx). */
@@ -296,6 +312,10 @@ function turnError(
       ((on !== undefined && said.resend?.kind === "again") ||
         retry?.kind === "retained" ||
         retry?.kind === "again"),
+    help:
+      on !== undefined &&
+      !run.retryGatewayChanged &&
+      (ending.kind === "not-run" || ending.kind === "failed" || ending.kind === "gateway-timeout"),
   };
 }
 
@@ -337,7 +357,8 @@ const keptRows = createKept<Run, EndingRow[]>();
 const NO_BOTS: readonly Pick<Bot, "id" | "name">[] = [];
 
 /**
- * How a run ended, in its rows: the stop's note or the failed turn's card, then the run line.
+ * How a run ended, in its rows: the stop's note or the failed turn's card, the run line, then the
+ * receipt of each memory it replaced.
  * None while it goes on. `writes`: Try again is offered, where the connection writes to the
  * gateway the chat was opened on. `bots` name the other bots' runs a stop stopped. `on`: the
  * chat is on the engine, on this machine (`turnErrorPlan`).
@@ -385,6 +406,21 @@ export function endingRows(
       rows.push({ kind: "no-reply", id: `no-reply:${run.id}`, text: noReplyWords(bot) });
     const line = runLine(run, transcript);
     if (line) rows.push(line);
+    // As the Mac's `MemoryReceipts`: a replacement that changed something.
+    for (const step of run.steps)
+      if (
+        step.engineTool === "replace_memory" &&
+        step.status === "done" &&
+        step.engineTitle &&
+        step.existed !== true
+      )
+        rows.push({
+          kind: "memory-receipt",
+          id: `memory-receipt:${step.id}`,
+          runId: run.id,
+          step,
+          writes,
+        });
     return rows;
   });
 }

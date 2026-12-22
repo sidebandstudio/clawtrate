@@ -3,12 +3,20 @@ import {
   appearanceStore,
   BridgeProvider,
   leaveUndoKeyToMenu,
+  markEditsForChecks,
   runUndoOnOffer,
 } from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { StartupTitleBar } from "../../../../packages/ui/src/TitleBar.tsx";
 import { createDesktopBridge } from "./bridge-desktop.ts";
 import { createWebBridge } from "./bridge-web.ts";
+import { keepCaptionColor } from "./caption-color.ts";
+import { followComputerKeys } from "./computer-keys.ts";
+import { dispatchMenuShortcut } from "./menu-shortcut.ts";
+
+// The end-to-end build shows "Mark an edit" on a page for its checks (page-edits.ts).
+if (import.meta.env.MODE === "engine-test") markEditsForChecks();
 
 async function boot() {
   const root = createRoot(document.getElementById("root")!);
@@ -21,15 +29,24 @@ async function boot() {
       document.documentElement.style.setProperty("--window-zoom", String(api.zoomFactor()));
     keepZoom();
     window.addEventListener("resize", keepZoom);
-    api.onMenuShortcut((shortcut) => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { ...shortcut, cancelable: true }));
-    });
+    api.onMenuShortcut(dispatchMenuShortcut);
     // Cmd/Ctrl+Z comes as Edit › Undo: the Undo on offer, or else the page's own text undo.
     leaveUndoKeyToMenu();
     api.onMenuUndo(() => {
       if (!runUndoOnOffer()) api.undoInPage();
     });
+    if (api.platform === "win32") {
+      keepCaptionColor();
+      followComputerKeys(api.computerKeys);
+      // In full screen Windows draws no caption buttons, though it still says where they would be.
+      api.onFullScreen((full) =>
+        document.documentElement.toggleAttribute("data-full-screen", full),
+      );
+    }
   }
+  const windowMenu = api?.platform === "win32" ? { open: api.windowMenu } : undefined;
+  const title = windowMenu && <StartupTitleBar />;
+  if (title) root.render(<div className="app">{title}</div>);
   try {
     const bridge = api ? await createDesktopBridge(api, window) : await createWebBridge();
     // The host can receive the theme's background once it has answered hello.
@@ -42,18 +59,28 @@ async function boot() {
     root.render(
       <StrictMode>
         <BridgeProvider bridge={bridge}>
-          <App info={bridge.info} onUnreadCount={onUnreadCount} />
+          <App info={bridge.info} onUnreadCount={onUnreadCount} windowMenu={windowMenu} />
         </BridgeProvider>
       </StrictMode>,
     );
   } catch (error) {
+    const failure = (
+      <div className="panel" role="alert">
+        <h2>Clawtrate could not start</h2>
+        <p className="panel-lede">{error instanceof Error ? error.message : String(error)}</p>
+      </div>
+    );
     root.render(
-      <main className="connect">
-        <div className="panel" role="alert">
-          <h2>Clawtrate could not start</h2>
-          <p className="panel-lede">{error instanceof Error ? error.message : String(error)}</p>
+      title ? (
+        <div className="app">
+          {title}
+          <main className="connect">
+            <div className="connect-card">{failure}</div>
+          </main>
         </div>
-      </main>,
+      ) : (
+        <main className="connect">{failure}</main>
+      ),
     );
   }
 }

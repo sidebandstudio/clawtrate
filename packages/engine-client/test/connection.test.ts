@@ -118,7 +118,8 @@ describe("the connection to the engine", () => {
     // Seen at once: the next engine's start awaits file work, and a rejection left unseen that
     // long is reported as unhandled. Both checks below still read it.
     sending.catch(() => {});
-    const fresh = await engine([], { port: old.port });
+    const fresh = await engine([]);
+    me.routeTo(fresh);
     me.clock.advance(RETRY_FIRST_MS);
     // It never went: not sent, so the composer gives it back.
     await expect(sending).rejects.toThrow(NOT_CONNECTED);
@@ -128,6 +129,7 @@ describe("the connection to the engine", () => {
       (state) => state.transcripts[key]?.status === "error" && state.transcripts[key],
     );
     expect(gone.items).toEqual([]);
+    expect(me.sockets.at(-1)!.requested).toBe(old.address);
     expect(me.client.state.connection.gatewayId).toBe(fresh.engineId);
     expect(me.client.state.bots).toEqual([]);
     expect(me.sockets.at(-1)!.sent.some((frame) => frame.t === "command")).toBe(false);
@@ -155,9 +157,11 @@ describe("the connection to the engine", () => {
     await expect(
       me.apply({ type: "sendMessage", key, text: "More", mode: "auto", attachmentIds: [] }),
     ).rejects.toThrow(NOT_CONNECTED);
-    await engine([[{ type: "say", pieces: ["Again."] }]], { home: first.home, port: first.port });
+    const restarted = await engine([[{ type: "say", pieces: ["Again."] }]], { home: first.home });
+    me.routeTo(restarted);
     me.clock.advance(RETRY_FIRST_MS);
     await connected(me.client);
+    expect(me.sockets.at(-1)!.requested).toBe(first.address);
     // Back and caught up: nothing went by itself.
     await until(
       me.client,
@@ -197,11 +201,14 @@ describe("the connection to the engine", () => {
       (state) => state.connection.status === "reconnecting" && state.connection,
     );
     expect(dropped.retryAt).toBeNull();
-    await engine([], { home: first.home, port: first.port });
+    const restarted = await engine([], { home: first.home });
+    own.routeTo(restarted);
+    held.routeTo(restarted);
     own.clock.advance(RETRY_MAX_MS);
     held.clock.advance(RETRY_MAX_MS);
     await connected(own.client);
     expect(own.sockets).toHaveLength(2);
+    expect(own.sockets.at(-1)!.requested).toBe(first.address);
     expect(held.sockets).toHaveLength(1);
     expect(held.client.state.connection.status).toBe("reconnecting");
 
@@ -209,6 +216,7 @@ describe("the connection to the engine", () => {
     await held.client.connect({ url: first.address });
     await connected(held.client);
     expect(held.sockets).toHaveLength(2);
+    expect(held.sockets.at(-1)!.requested).toBe(first.address);
   });
 
   it("waits the first step again after Retry now, however long the waits had grown", async () => {

@@ -14,6 +14,7 @@ import type {
   TaskStatus,
 } from "@clawtrate/core";
 import { plainPreview } from "@clawtrate/core";
+import { connectionsOf } from "./connections.ts";
 import {
   offeredBy,
   type Shell,
@@ -21,6 +22,7 @@ import {
   type ShellBot,
   type ShellTask,
 } from "@clawtrate/engine/wire";
+import { cardId } from "./cards.ts";
 
 /** The model an account offers first: no model named, so the agent runs its own default. */
 export const DEFAULT_MODEL = "default";
@@ -40,6 +42,8 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
   return {
     id: bot.id,
     name: bot.name,
+    // With its id, which bot this is: one made again under the same id is another (#3734).
+    createdAt: bot.createdAt,
     ...(bot.missingFolder !== undefined && {
       missingFolder: bot.missingFolder,
     }),
@@ -132,6 +136,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
   if (
     asking === undefined ||
     !words(asking.requestId) ||
+    !words(asking.turnId) ||
     (asking.kind !== "question" && asking.kind !== "approval") ||
     typeof asking.prompt !== "string" ||
     !Number.isFinite(asking.createdAt)
@@ -140,7 +145,7 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
   const action = asking.action;
   const kind = ACTION_KINDS.find((each) => each === action?.kind);
   return {
-    requestId: asking.requestId,
+    requestId: cardId({ turnId: asking.turnId, id: asking.requestId }),
     kind: asking.kind,
     prompt: asking.prompt,
     createdAt: asking.createdAt,
@@ -174,6 +179,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     updatedAt: task.lastMessageAt ?? task.updatedAt,
     status: TASK_STATUS[task.status] ?? "idle",
     unread: task.unread,
+    // A person's mark: an open chat's read on opening leaves it (`useGatewayRead`).
+    ...(task.markedUnreadAt === undefined ? {} : { unreadMarker: task.markedUnreadAt }),
     ...(task.pinned ? { pinned: true } : {}),
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
@@ -305,7 +312,10 @@ export function foldShell(
   const lan = shell.lan && { on: shell.lan.on, listening: shell.lan.listening, ...why, ...port };
   const held$ = state.connection.lan;
   const sameLan = JSON.stringify(lan) === JSON.stringify(held$);
+  // The Google accounts, to the engine's owner alone.
+  const connections = connectionsOf(state, shell, bots);
   if (
+    connections === state.connections &&
     bots === state.bots &&
     sameTasks &&
     sameDiscovery &&
@@ -316,10 +326,12 @@ export function foldShell(
   )
     return state;
   // An import that ended leaves the state.
-  const { engineImport: _ended, ...rest } = state;
+  const { connections: _accounts, ...base } = state;
+  const { engineImport: _ended, ...rest } = base;
   const { lan: _gone, ...connection } = state.connection;
   return {
-    ...(sameImport ? state : rest),
+    ...(sameImport ? base : rest),
+    ...(connections && { connections }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,

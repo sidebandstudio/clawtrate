@@ -26,7 +26,7 @@ export const onEngine = (page: Page, status: "connected" | "reconnecting" = "con
   }, status);
 
 /**
- * The connection coming back, a step at a time, as `packages/core/src/client.ts` sets it: `dropped`,
+ * The connection coming back, a step at a time, as the client sets it: `dropped`,
  * as a socket close leaves it, with no access until the next hello; `greeted`, that hello, before
  * the bots are read again, with no gateway identity yet; `read`, the bots read again.
  */

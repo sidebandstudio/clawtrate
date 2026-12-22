@@ -3,7 +3,15 @@
 // client's. Whether the person asked is read from the record, never from what the message says.
 import type { DatabaseSync } from "node:sqlite";
 import { cleanText } from "@clawtrate/agents";
-import type { Command, Decider, NewEvent, Projector, StoredEvent } from "../types.ts";
+import type {
+  Command,
+  Decider,
+  NewEvent,
+  Payload,
+  Projector,
+  StateView,
+  StoredEvent,
+} from "../types.ts";
 import { commandScope } from "../wire/scopes.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { NOT_ONE_LINE, type Bot } from "./bot.ts";
@@ -32,8 +40,17 @@ export interface BotMake {
   depth: number;
 }
 
+/** What a make says in its maker's task once its bot is made (`said`, with `line`), or fails. */
+interface MadeLine {
+  said: string;
+  failed: string;
+  line: Payload;
+}
+
 export interface MakeView {
   botMake(id: string): BotMake | undefined;
+  /** The make of `botId` and the line it has yet to say, until it says it. */
+  unsaidMake(botId: string): (BotMake & { said: MadeLine }) | undefined;
   /** Whether a bot was made in the turn. */
   madeInTurn(turnId: string): boolean;
   /** How far down a chain of bots made by bots the bot is: 0 for one no bot made. */
@@ -47,19 +64,29 @@ export interface MakeView {
 }
 
 export function makeView(db: DatabaseSync): MakeView {
+  const makeOf = (row: Record<string, unknown>): BotMake => ({
+    id: String(row.id),
+    botId: String(row.bot_id),
+    makerId: String(row.maker_id),
+    taskId: String(row.task_id),
+    turnId: String(row.turn_id),
+    messageId: String(row.message_id),
+    depth: Number(row.depth),
+  });
   return {
     botMake(id) {
       const row = db.prepare("SELECT * FROM bot_makes WHERE id = ?").get(id);
+      return row === undefined ? undefined : makeOf(row);
+    },
+    unsaidMake(botId) {
+      const row = db
+        .prepare(
+          `SELECT * FROM bot_makes WHERE bot_id = ? AND line_json IS NOT NULL
+             AND message_id NOT IN (SELECT id FROM messages)`,
+        )
+        .get(botId);
       if (row === undefined) return undefined;
-      return {
-        id: String(row.id),
-        botId: String(row.bot_id),
-        makerId: String(row.maker_id),
-        taskId: String(row.task_id),
-        turnId: String(row.turn_id),
-        messageId: String(row.message_id),
-        depth: Number(row.depth),
-      };
+      return { ...makeOf(row), said: JSON.parse(String(row.line_json)) as MadeLine };
     },
     madeInTurn: (turnId) =>
       db.prepare("SELECT 1 FROM bot_makes WHERE turn_id = ?").get(turnId) !== undefined,
@@ -95,7 +122,12 @@ export function makeView(db: DatabaseSync): MakeView {
  */
 export function markClientUse(db: DatabaseSync, command: Command, events: StoredEvent[]): void {
   if (command.id.startsWith(REPORT_ID_PREFIX) || commandScope(command.kind) === undefined) return;
-  if (command.kind === "bot.make.undo" || command.kind === "grant.set") return;
+  if (
+    command.kind === "bot.make.undo" ||
+    command.kind === "grant.set" ||
+    command.kind === "grant.remove"
+  )
+    return;
   const bots: unknown[] = [command.payload.botId];
   const tasks: unknown[] = [command.payload.taskId];
   const checkIns: unknown[] = [command.payload.checkInId];
@@ -182,11 +214,13 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
       events: [
         {
           ...reserved,
-          // Its rules are the maker's: a bot can't make one that may do more than it may.
+          // Its rules and its use of the profile are the maker's: a bot can't make one that may do
+          // more than it may.
           payload: {
             ...reserved.payload,
             modelSubscription: maker.modelSubscription,
             ...(maker.rules === null ? {} : { rules: maker.rules }),
+            ...(maker.usesProfile ? {} : { usesProfile: false }),
           },
         },
         ...others,
@@ -196,27 +230,19 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     const makeId = newId();
     const messageId = newId();
     const made = { makeId, botId: bot.id, makerId: maker.id, taskId: task.id, turnId: turn.id };
-    const ordinal = (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1;
     // What the new bot was told, for the person to see: data, never followed.
     const shown = cleanText(job, LINE_JOB_CHARS);
     const jobCut = shown !== cleanText(job, Infinity);
     const line = { kind: "bot-made", botId: bot.id, name: bot.name, makeId, job: shown, jobCut };
-    const kept = { ...line, undone: false };
+    // Said only once the bot's folder is made, or failed: never that a bot was made that wasn't.
+    const said: MadeLine = {
+      said: `${maker.name} made ${bot.name}.`,
+      failed: `${maker.name} couldn't make ${bot.name}.`,
+      line: { ...line, undone: false },
+    };
     const events: NewEvent[] = [
       ...created.events,
-      { kind: "bot.made", payload: { ...made, messageId, depth } },
-      {
-        kind: "message.sent",
-        taskId: task.id,
-        payload: {
-          messageId,
-          role: "system",
-          text: `${maker.name} made ${bot.name}.`,
-          status: "whole",
-          ordinal,
-          line: kept,
-        },
-      },
+      { kind: "bot.made", payload: { ...made, messageId, depth, said } },
     ];
     return { ...created, events };
   },
@@ -250,12 +276,43 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
   },
 };
 
+/**
+ * The line of the make that made `botId`, as its creation settles `ready` or failed, after the
+ * messages `before` in the same write; nothing for a bot no bot made, or once it said it was made.
+ * A failure says so in a message of its own, so a bot found made later still gets its line.
+ */
+export function madeLine(
+  state: StateView,
+  botId: string,
+  ready: boolean,
+  newId: () => string,
+  before: NewEvent[] = [],
+): NewEvent[] {
+  const make = state.unsaidMake(botId);
+  if (make === undefined || state.task(make.taskId) === undefined) return [];
+  const { taskId, said } = make;
+  const messageId = ready ? make.messageId : newId();
+  const ordinals = before
+    .filter((event) => event.kind === "message.sent" && event.taskId === taskId)
+    .map((event) => Number(event.payload.ordinal));
+  const ordinal = Math.max(state.messages(taskId).at(-1)?.ordinal ?? 0, ...ordinals) + 1;
+  const text = ready ? said.said : said.failed;
+  const payload = { messageId, role: "system", text, status: "whole", ordinal };
+  return [
+    {
+      kind: "message.sent",
+      taskId,
+      payload: ready ? { ...payload, line: said.line } : payload,
+    },
+  ];
+}
+
 export const MAKE_PROJECTORS: Record<string, Projector> = {
   "bot.made"(db, event) {
-    const { makeId, botId, makerId, taskId, turnId, messageId, depth } = event.payload;
+    const { makeId, botId, makerId, taskId, turnId, messageId, depth, said } = event.payload;
     db.prepare(
-      `INSERT INTO bot_makes (id, bot_id, maker_id, task_id, turn_id, message_id, depth)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO bot_makes (id, bot_id, maker_id, task_id, turn_id, message_id, depth, line_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       String(makeId),
       String(botId),
@@ -264,6 +321,7 @@ export const MAKE_PROJECTORS: Record<string, Projector> = {
       String(turnId),
       String(messageId),
       Number(depth),
+      JSON.stringify(said),
     );
   },
   "bot.make.undone"(db, event) {

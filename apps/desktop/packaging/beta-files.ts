@@ -19,6 +19,8 @@ export const BETA_FOLDER = "updates/channel/beta";
 export const LEGACY_BETA_FOLDER = "updates/beta";
 /** Where the app built for the Beta track reads its feed. */
 export const BETA_FEED_URL = `https://clawtrate.dev/${BETA_FOLDER}/feed.json`;
+/** Where the Windows beta reads its signed feed (src/main/update/windows-feed.ts). */
+export const WINDOWS_BETA_FEED_URL = `https://clawtrate.dev/${BETA_FOLDER}/windows/feed.json`;
 /** Where the website's install script reads the newest Mac build. */
 export const BETA_LATEST_MAC_URL = `https://clawtrate.dev/${BETA_FOLDER}/latest-mac.json`;
 /** Where betas published before the new folder read their feed. */

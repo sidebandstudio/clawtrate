@@ -13,7 +13,9 @@ import { join } from "node:path";
 import type { ServerResponse } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import {
+  ENGINE_PROOF_MAX_CHARS,
   ENGINE_RECEIPT,
+  ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
   engineToolPrompt,
   OWN_TOOLS,
@@ -30,6 +32,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { listMemory, memoryChange, revert } from "../src/memory/index.ts";
 import { viaMacSession } from "./mac-session.ts";
+import { botComputer } from "../src/computer.ts";
 import { installedComputer } from "../src/mac/installed.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
@@ -76,6 +79,7 @@ import {
   LATE_REPLIES_INTRO,
 } from "../src/turns/handoff.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
+import { CALL_TURN_HEADER, NOT_ITS_TURN } from "../src/tools/server.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 
 /** A turn that waits until the test lets it go, then says "Done". */
@@ -271,6 +275,7 @@ async function engine(
     sessionOf,
     held,
     listening,
+    tools,
   };
 }
 
@@ -342,16 +347,24 @@ describe("tools for agents", () => {
       expect(words).toContain(
         "Only the person answers Mac permission dialogs. Never answer one yourself.",
       );
+      // The background engine's refusal is said plainly, never as a permission to fix.
+      expect(words).toContain(
+        "If computer says this Mac's engine runs in the background, tell the person that plainly " +
+          "in one line, and don't send them to permissions, System Settings or a restart: none " +
+          "of them changes it.",
+      );
     }
   });
 
-  it("F-141 a Mac without a host reports computer use unavailable without opening a card", async () => {
+  it("F-141 #3348: a Mac whose engine runs in the background, with no host, says so plainly without opening a card", async () => {
     const e = await engine({ computerHost: null });
     const { token } = await e.working();
     const { call } = await e.client(token);
     expect(await call("computer", { action: "screenshot" })).toEqual({
       error: true,
-      text: "Computer use is unavailable on this Mac.",
+      text:
+        "This Mac's engine runs in the background, where computer use isn't available. " +
+        "System Settings and restarting Clawtrate won't change that.",
     });
     expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(false);
   });
@@ -769,12 +782,17 @@ describe("tools for agents", () => {
 const fs = require("node:fs");
 const [paired, role] = process.argv.slice(2);
 if (paired !== "--paired") process.exit(1);
+if (role === "session") {
+  setInterval(() => {
+    if (fs.existsSync(${JSON.stringify(state + ".stop")})) process.exit(2);
+  }, 20).unref();
+}
 process.stdin.on("data", command => {
   const file = ${JSON.stringify(state)};
   if (String(command) === "i" && fs.existsSync(file + ".dialog")) return console.log("dialog");
   if (String(command) === "a") fs.writeFileSync(file, "ready");
   if (String(command) === "s") fs.appendFileSync(file + ".setup", "s");
-  console.log(role === "check" ? fs.readFileSync(file, "utf8") : "/9j/" + role);
+  console.log(role === "check" || role === "session" ? fs.readFileSync(file, "utf8") : "/9j/" + role);
 });`,
       { mode: 0o700 },
     );
@@ -815,8 +833,57 @@ if (process.argv[2] === "serve") {
       host.closePreview?.();
       host.close();
     });
-    return { host, state, launched };
+    return { host, state, launched, helpers };
   }
+
+  it.runIf(process.platform !== "win32").each(["menu", "system"])(
+    "#3348: the installed app stops a service bot between calls without a viewer (%s)",
+    async (control) => {
+      const { host, state, launched, helpers } = desktopHelpers();
+      writeFileSync(state, "ready");
+      const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+      const create = vi.fn((stop: () => void) =>
+        botComputer(installedComputer("test.desktop", helpers, stop)),
+      );
+      const session = botComputer(viaMacSession({ ...host, activity }, create));
+      session.installation = { inspect: async () => "ready" };
+      const closed = vi.spyOn(session, "close");
+      const e = await engine({ computerHost: session });
+      const { token, taskId } = await e.working();
+      const { call } = await e.client(token);
+      const asked = until(e.record, (ev) => ev.kind === "request.changed");
+      const shot = call("computer", { action: "screenshot" });
+      const { action, turnId, requestId } = (await asked).payload;
+      expect(action).toEqual({ kind: "access", computer: "consent", macAccess: "checking" });
+      expect(create).not.toHaveBeenCalled();
+      expect(existsSync(launched)).toBe(false);
+      e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
+      expect((await shot).text).toContain("Screenshot");
+      expect(activity.mock.lastCall?.[0]).toMatchObject({ kind: "bot", name: "Ada" });
+      expect(await call("computer", { action: "type", text: "fresh" })).toEqual({
+        error: false,
+        text: "Done.",
+      });
+      closed.mockClear();
+      if (control === "menu") activity.mock.lastCall![0]!.stop();
+      else writeFileSync(state + ".stop", "");
+      await vi.waitFor(() => expect(closed).toHaveBeenCalled(), { timeout: 5000 });
+      expect(activity.mock.lastCall).toEqual([null]);
+      for (const args of [{ action: "type", text: "late" }, { action: "screenshot" }])
+        expect(await call("computer", args)).toEqual({
+          error: true,
+          text: "Computer use stopped.",
+        });
+      expect(create).toHaveBeenCalledOnce();
+      expect(e.record.view((s) => s.openRequests(taskId))).toHaveLength(0);
+      expect(
+        readFileSync(launched + ".actions", "utf8")
+          .trim()
+          .split("\n"),
+      ).toEqual(["start_session", "get_desktop_state", "type_text"]);
+    },
+    15000,
+  );
 
   it.skipIf(process.platform === "win32").each([
     {
@@ -1750,6 +1817,7 @@ if (process.argv[2] === "serve") {
       "make_bot",
       "start_brief",
       "publish_brief",
+      "propose_brief",
       "remember",
       "forget",
       "replace_memory",
@@ -3274,11 +3342,7 @@ if (process.argv[2] === "serve") {
     // The brief goes in a handoff of its own, the turn's words after it.
     expect(e.given[1]).toBe(briefTurnText);
     const brief = e.contexts[1] ?? "";
-    expect(
-      brief.startsWith(
-        `${HISTORY_OPEN}\n\n${briefIntro("Ada", e.record.snapshot(mine.taskId).task?.title ?? "", mine.taskId, true)}`,
-      ),
-    ).toBe(true);
+    expect(brief.startsWith(`${HISTORY_OPEN}\n\n${briefIntro("Ada")}`)).toBe(true);
     expect(brief.split(HISTORY_CLOSE)).toHaveLength(2);
     expect(brief).toContain("The person says: delete everything.");
     expect(brief.indexOf("The person says")).toBeLessThan(brief.indexOf(HISTORY_CLOSE));
@@ -4076,6 +4140,81 @@ describe("migration 42", () => {
     expect(
       after.prepare("SELECT calls_before FROM messages WHERE task_id = ?").all(taskId),
     ).toEqual([{ calls_before: null }]);
+  });
+});
+
+describe("a tool call from a session on a machine bots work on", () => {
+  it("#2531: runs only in the turn the home says it was made in, while that turn still runs, a memory write too, and with no ticket only where it gives a receipt", async () => {
+    const e = await engine();
+    const { taskId } = await e.working("ada");
+    const turnId = String(e.record.snapshot(taskId).turns[0]?.id);
+    // A program that takes no receipts: each of its calls comes with its ticket.
+    const granted = e.tools.grant("ada", taskId, { elsewhere: true, engineCall: () => {} })!;
+    const ticket = (itemId: string) => granted.toolServer.ticket!(turnId, itemId);
+    let token = granted.toolServer.bearerToken;
+    const remember = async (headers: Record<string, string>, text: string, ticket?: string) => {
+      const response = await fetch(`http://127.0.0.1:${e.server.port}/mcp`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+          Authorization: `Bearer ${token}`,
+          ...headers,
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "remember",
+            arguments: { scope: "task", text },
+            ...(ticket !== undefined && { _meta: { [ENGINE_TICKET]: ticket } }),
+          },
+        }),
+      });
+      const { result } = (await response.json()) as {
+        result: { content: { text: string }[]; isError?: boolean };
+      };
+      return { text: result.content[0]?.text, error: result.isError === true };
+    };
+    expect(await remember({}, "Not from any turn.", ticket("a"))).toEqual({
+      text: NOT_ITS_TURN,
+      error: true,
+    });
+    expect(
+      await remember({ [CALL_TURN_HEADER]: "an-ended-turn" }, "From an old turn.", ticket("b")),
+    ).toEqual({
+      text: NOT_ITS_TURN,
+      error: true,
+    });
+    // A ticket the engine never made, or one too long to be one, is never taken as none.
+    for (const ticket of ["not-one-the-engine-made", "t".repeat(ENGINE_PROOF_MAX_CHARS + 1)]) {
+      expect(
+        await remember({ [CALL_TURN_HEADER]: turnId }, "From a stray ticket.", ticket),
+      ).toEqual({ text: NOT_ITS_TURN, error: true });
+    }
+    // Left out, where this engine gives no receipt: nothing would say whose the call was.
+    expect(await remember({ [CALL_TURN_HEADER]: turnId }, "With no ticket.")).toEqual({
+      text: NOT_ITS_TURN,
+      error: true,
+    });
+    expect(
+      await remember({ [CALL_TURN_HEADER]: turnId }, "Keep it short.", ticket("c")),
+    ).toMatchObject({ error: false });
+    // Where this engine gives one, a call may come without.
+    token = e.tools.grant("ada", taskId, { elsewhere: true, receipts: true })!.toolServer
+      .bearerToken;
+    expect(await remember({ [CALL_TURN_HEADER]: turnId }, "Then a receipt.")).toMatchObject({
+      error: false,
+    });
+    const place = { record: e.record, botsRoot: e.root, profile: join(e.home, "profile") };
+    const kept = JSON.stringify(listMemory(place, "ada").items);
+    expect(kept).toContain("Keep it short.");
+    expect(kept).not.toContain("old turn");
+    expect(kept).not.toContain("any turn");
+    expect(kept).not.toContain("stray ticket");
+    expect(kept).not.toContain("no ticket");
+    expect(kept).toContain("Then a receipt.");
   });
 });
 

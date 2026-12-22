@@ -383,6 +383,25 @@ test.describe("A narrow touch screen", () => {
 test.describe("Using rich replies", () => {
   test.use({ ...contextFor(SIZES[0]!), permissions: ["clipboard-read", "clipboard-write"] });
 
+  test("#3965: Copy includes hidden code and Show all colours the rest of the reply", async ({
+    page,
+  }) => {
+    const lines = Array.from({ length: 120 }, (_, i) => `const sample${i} = ${i};`);
+    const source = lines.join("\n");
+    await reply(page, fence("typescript", source));
+    const block = page.getByTestId("reply-code");
+    const keywords = block.locator(".hljs-keyword");
+    await expect(keywords).toHaveCount(15);
+    expect(await block.locator("code").textContent()).toBe(lines.slice(0, 15).join("\n"));
+    await block.getByRole("button", { name: "Copy the code" }).click();
+    await expect(page.getByTestId("announcer")).toHaveText("Copied");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(source);
+    await block.getByRole("button", { name: "Show all 120 lines" }).click();
+    await expect(block.locator("pre")).toBeFocused();
+    await expect(keywords).toHaveCount(120);
+    expect(await block.locator("code").textContent()).toBe(source);
+  });
+
   test("F-065: a visual keeps its controls when expanded, and Source and Copy give the original HTML", async ({
     page,
   }) => {

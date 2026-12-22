@@ -393,13 +393,6 @@ test.describe("settings sections, how they move and where they open", () => {
     await settings.getByRole("button", { name: "Back to accounts" }).click();
     await expect(account).toBeFocused();
   });
-
-  test("a device asking opens the Gateway, where it is", async ({ page }) => {
-    await openFixture(page, "scene=devices-asking", "dark");
-    await page.getByTestId("devices-asking").getByRole("button", { name: "Review" }).click();
-    await expect(heading(page)).toHaveText("Gateway");
-    await expect(settingsPage(page).getByRole("heading", { name: "Devices asking" })).toBeVisible();
-  });
 });
 
 // A long default model's name wraps beside its line at phone width: the whole value and the

@@ -1,4 +1,5 @@
-import { sha256Hex, utf8Bytes } from "@clawtrate/core";
+import { readInWorker } from "../work/docx/worker.ts";
+import { digestWallpaper } from "./wallpaper-digest.ts";
 
 const SPACE =
   "There’s no space to save this wallpaper. Remove a saved photo or try a smaller image. Your theme is unchanged.";
@@ -11,7 +12,23 @@ const CLIPS = "clips";
 const CHECKS = "checks";
 const STORES = [PHOTOS, ORPHANS, CLIPS, CHECKS];
 
-export const pictureId = (url: string) => sha256Hex(utf8Bytes(url));
+/** Even starting an asynchronous digest copies the input. Send large clips to
+ * a worker as Blobs so the page never needs to read or copy those bytes. */
+export async function wallpaperId(asset: string | Blob, wanted = () => true): Promise<string> {
+  if (typeof asset !== "string" && asset.size >= 4 * 1024 * 1024 && typeof Worker === "function") {
+    try {
+      return await readInWorker<string, Blob>(
+        asset,
+        wanted,
+        () => new Worker(new URL("./wallpaper-worker.ts", import.meta.url), { type: "module" }),
+      );
+    } catch (error) {
+      if (!wanted()) throw error;
+      // A host that cannot load the worker can still check and show a saved wallpaper.
+    }
+  }
+  return digestWallpaper(asset);
+}
 
 type Stores = Record<"photos" | "unused" | "clips" | "checks", IDBObjectStore>;
 
@@ -53,7 +70,7 @@ function transaction(mode: IDBTransactionMode, run: (stores: Stores) => void) {
 }
 
 export async function putPicture(url: string) {
-  const id = pictureId(url);
+  const id = await wallpaperId(url);
   await transaction("readwrite", ({ photos, unused }) => {
     photos.put(url, id);
     // If saving the theme fails or the window closes, this picture can still be collected.
@@ -74,7 +91,7 @@ export async function getPicture(id: string): Promise<unknown> {
 
 /** A moving wallpaper's file, kept as it is, by the sha256 of its bytes; its id. */
 export async function putClip(clip: Blob) {
-  const id = sha256Hex(new Uint8Array(await clip.arrayBuffer()));
+  const id = await wallpaperId(clip);
   await transaction("readwrite", ({ clips, unused }) => {
     clips.put(clip, id);
     // Collected like a picture if the theme that uses it is never saved.

@@ -4,6 +4,7 @@
 // Details. The fixture's host is a stand-in: no system notification is shown, and one
 // can't be pictured here.
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { onEngine } from "./bots-helpers.ts";
 import {
   contextFor,
@@ -29,7 +30,8 @@ type Stand = {
     botId: string;
     taskKey: string;
     sessionId: string;
-    card: null;
+    card: "question" | "approval" | null;
+    requestId?: string;
   }): void;
 };
 const stand = (page: Page) =>
@@ -160,6 +162,97 @@ test.describe("what the host is told and what a notification opens", () => {
     await choose(gateway, session);
     await expect(page.locator(".title-pill").first()).toContainText("Heat pump vs. gas furnace");
     await expect.poll(async () => (await stand(page))?.shownBot).toBe("clawtrate-main-bot");
+  });
+
+  test("F-207: of two cards waiting in a task, a notification focuses the one it named, and one already answered none", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=run-waiting&${OTTO_DISK}&panel=closed&notify=on`);
+    const disk = "agent:otto:disk-space";
+    // An older question waits beside the approval: Review would go to it first.
+    const approvalId = await page.evaluate((key) => {
+      const fixture = (
+        window as unknown as {
+          clawtrateFixture: {
+            getState(): ClawtrateState;
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+          };
+        }
+      ).clawtrateFixture;
+      const approval = fixture.getState().transcripts[key]!.approvals[0]!;
+      fixture.setState((state) => {
+        const transcript = state.transcripts[key]!;
+        return {
+          ...state,
+          transcripts: {
+            ...state.transcripts,
+            [key]: {
+              ...transcript,
+              questions: [
+                {
+                  id: "question-old",
+                  runId: "run-live",
+                  status: "pending",
+                  questions: [
+                    {
+                      id: "which",
+                      header: "Which",
+                      question: "Which disk first?",
+                      options: [
+                        { index: 0, label: "The media disk", description: null, value: null },
+                      ],
+                      optionsOmitted: 0,
+                      multiSelect: false,
+                      allowsOther: true,
+                    },
+                  ],
+                  createdAt: (approval.createdAt ?? Date.now()) - 60_000,
+                  expiresAt: null,
+                  answers: null,
+                  submitting: false,
+                  error: null,
+                  raw: null,
+                  ordinary: true,
+                  sent: null,
+                  settledBy: [],
+                },
+              ],
+            },
+          },
+        };
+      });
+      return approval.id;
+    }, disk);
+    await expect(page.locator('.transcript .card.request[data-pending="true"]')).toHaveCount(2);
+    const gateway = (await gatewayOf(page))!;
+    const session = await sessionOf(page, "otto", disk);
+    const choose = (requestId: string) =>
+      page.evaluate(
+        ([gatewayId, taskKey, sessionId, id]) =>
+          (window as unknown as { clawtrateNotifications: Stand }).clawtrateNotifications.choose({
+            gatewayId: gatewayId!,
+            botId: "otto",
+            taskKey: taskKey!,
+            sessionId: sessionId!,
+            card: "approval",
+            requestId: id!,
+          }),
+        [gateway, disk, session, requestId],
+      );
+    const approvalFocused = page.locator('[data-testid="approval-card"]:focus-within');
+    const questionFocused = page.locator('[data-testid="question-card"]:focus-within');
+
+    await choose(approvalId);
+    await expect(approvalFocused).toHaveCount(1);
+    await expect(questionFocused).toHaveCount(0);
+
+    // A request answered meanwhile: the task opens, and no other card takes focus in its place.
+    await page.getByTestId("transcript").focus();
+    await choose("turn-gone:call-gone");
+    await settle(page);
+    await expect(page.getByTestId("transcript")).toBeFocused();
+    await expect(questionFocused).toHaveCount(0);
+    await expect(approvalFocused).toHaveCount(0);
   });
 });
 

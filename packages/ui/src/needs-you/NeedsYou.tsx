@@ -6,29 +6,9 @@
 
 import type { Bot, Task } from "@clawtrate/core";
 import { useMemo, useState } from "react";
-import { railTaskTitle } from "../rail-task-title.ts";
-import { foldNeedsYou, settledAfter, type ListedRow } from "./fold.ts";
+import { foldNeedsYou, needsYouRows, settledAfter, type ListedRow } from "./fold.ts";
 import { moreLine, NEEDS_YOU, needsYouWords, type NeedsYouRow } from "./words.ts";
 import "./needs-you.css";
-
-/** Every open request of the tasks of `bots`, the longest waiting first. */
-export function needsYouRows(
-  bots: readonly Bot[],
-  tasksByBot: Readonly<Record<string, readonly Task[] | undefined>>,
-): NeedsYouRow[] {
-  const rows: NeedsYouRow[] = [];
-  for (const bot of bots)
-    for (const task of tasksByBot[bot.id] ?? [])
-      if (task.status === "waiting" && task.asking)
-        rows.push({
-          asking: task.asking,
-          botId: bot.id,
-          botName: bot.name,
-          taskKey: task.key,
-          taskTitle: railTaskTitle(task),
-        });
-  return rows.sort((a, b) => a.asking.createdAt - b.asking.createdAt);
-}
 
 export function NeedsYou({
   bots,

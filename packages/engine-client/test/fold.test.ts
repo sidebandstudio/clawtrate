@@ -575,6 +575,43 @@ describe("streamed text after a drop", () => {
     expect(ended.live).toEqual({});
     expect(transcriptOf("t1", ended, 1).live).toBeNull();
   });
+
+  it("#157: goes with a task a snapshot says is gone, as with task.deleted, and a later piece is not kept", () => {
+    const queued = event("message.sent", {
+      messageId: "m4",
+      role: "person",
+      text: "Hi",
+      ordinal: 1,
+      startsTurn: "u4",
+    });
+    const began = event("turn.began", { turnId: "u4", canSteer: false });
+    const piece = { taskId: "t1", turnId: "u4", messageId: "b4", text: "Hel" };
+    const streaming = applyLive(applyEvents(empty, [queued, began]), piece);
+    expect(transcriptOf("t1", streaming, 1).live?.text).toBe("Hel");
+
+    const deleted = applyEvents(streaming, [event("task.deleted", { botId: "ada" })]);
+    const gone = fromSnapshot(
+      {
+        t: "task.snapshot",
+        taskId: "t1",
+        sequence: deleted.sequence,
+        task: null,
+        messages: [],
+        turns: [],
+        items: [],
+        requests: [],
+        earlier: false,
+      },
+      streaming,
+    );
+    for (const record of [deleted, gone]) {
+      expect(record.task).toBeNull();
+      expect(record.live).toEqual({});
+      expect(transcriptOf("t1", record, 1).live).toBeNull();
+      // A piece sent before the task went and read after it stays out.
+      expect(applyLive(record, { ...piece, text: "Hello" })).toBe(record);
+    }
+  });
 });
 
 describe("the transcript", () => {
@@ -1009,6 +1046,15 @@ describe("the shell and the connection", () => {
     });
     const manager = welcomed(connection, { ...welcome, scopes: ["manage"], macComputer: true }, 10);
     expect(manager.macComputer).toBe(true);
+    const grants = welcomed(
+      manager,
+      { ...welcome, scopes: ["manage"], macComputer: true, macAccessOnly: true },
+      11,
+    );
+    expect(grants.macAccessOnly).toBe(true);
+    expect(
+      welcomed(grants, { ...welcome, scopes: ["manage"], macComputer: true }, 12).macAccessOnly,
+    ).toBe(false);
     const screen = welcomed(
       connection,
       { ...welcome, scopes: ["manage"], virtualScreen: true },
@@ -1648,6 +1694,41 @@ describe("who wrote a message", () => {
       message.senderAgentId,
       message.sourceSessionKey,
     ]);
+
+  it("#4033: a streaming update keeps unchanged transcript lists and tools", () => {
+    const record = applyEvents(started, [
+      sent("m1", "u1", 1, { fromBot: "pip" }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      sent("m2", "u2", 2),
+    ]);
+    const before = transcriptOf("t1", record, 5);
+    const writing = applyEvents(record, [
+      event("bot.message", {
+        messageId: "b1",
+        turnId: "u1",
+        text: "Hello",
+        status: "streaming",
+        ordinal: 3,
+      }),
+    ]);
+    const after = transcriptOf("t1", writing, 6, undefined, [], {}, before);
+    expect(after.live?.text).toBe("Hello");
+    expect(after.items).toBe(before.items);
+    expect(after.outbox).toBe(before.outbox);
+    expect(after.interSession).toBe(before.interSession);
+    expect(after.mcpTools).toBe(before.mcpTools);
+
+    const edited = { ...record, messages: record.messages.map((m) => ({ ...m, text: "Edited" })) };
+    const previous = { ...after, mcpTools: { read: { server: "files", tool: "read" } } };
+    const changed = transcriptOf("t1", edited, 7, undefined, [], {}, previous);
+    expect(changed.items).not.toBe(after.items);
+    expect(changed.items[0]?.blocks[0]).toMatchObject({ text: "Edited" });
+    expect(changed.outbox).not.toBe(after.outbox);
+    expect(changed.outbox[0]?.text).toBe("Edited");
+    expect(changed.interSession).not.toBe(after.interSession);
+    expect(changed.interSession[0]?.text).toBe("Edited");
+    expect(changed.mcpTools).toEqual({});
+  });
 
   it("F-125: another bot's message is that bot's, live; the person's after it stays theirs", () => {
     const record = applyEvents(started, [

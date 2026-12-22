@@ -182,7 +182,7 @@ const isNote = (name: string) => /^memory\/.+\.md$/i.test(name);
 export const BOT_COMMANDS = {
   async createBot(command, { client }) {
     heldTo(client, command.stamp);
-    const { made: ids } = await client.command("bot.create", {
+    const payload = {
       name: command.name,
       job: command.job ?? "",
       ...runsOn(client, command.account, command.provider),
@@ -190,13 +190,20 @@ export const BOT_COMMANDS = {
       effort: command.effort,
       picture: pictureOf(command.avatar),
       ...(command.permissions === undefined ? {} : { permissions: command.permissions }),
-    });
+    };
+    // Under the Create's own id (#3734), the engine answers a second try with the first one's
+    // receipt: the bot it made, or its refusal.
+    const { made: ids } =
+      command.commandId === undefined
+        ? await client.command("bot.create", payload)
+        : await client.commandOnce("bot.create", payload, command.commandId);
     const botId = ids[0]!;
     // The reservation survives a failed folder write or a lost connection while waiting for it.
     await made(client, botId).catch((error: Error) => {
       throw Object.assign(error, { made: ids });
     });
-    return { botId, missing: [] };
+    const createdAt = client.bot(botId)?.createdAt;
+    return { botId, missing: [], ...(createdAt === undefined ? {} : { createdAt }) };
   },
   /** Held to `seen`, the name the field opened on; a second Enter sends the name it was shown. */
   async renameBot(command, { client }) {

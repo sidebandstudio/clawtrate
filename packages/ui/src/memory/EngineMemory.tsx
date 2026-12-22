@@ -5,7 +5,6 @@
 import {
   gatewayStamp,
   type ConnectionState,
-  type HostInfo,
   type MemoryEntry,
   type MemoryScope,
   type MemoryUnread,
@@ -42,13 +41,11 @@ export function EngineMemory({
   missingFolder,
   name,
   connection,
-  info,
   announce,
   onBack,
   visible,
 }: {
   connection: ConnectionState;
-  info: HostInfo;
   botId: string;
   missingFolder: FolderWords | undefined;
   visible: boolean;
@@ -71,7 +68,7 @@ export function EngineMemory({
   const [revision, setRevision] = useState(0);
   const [previewing, setPreviewing] = useState(false);
   const online = connection.status === "connected";
-  const canEdit = online && connection.canAdmin && !info.readOnly;
+  const canEdit = online && connection.canAdmin;
   // A missing folder keeps every change shown but unusable, and the page says why.
   const locked = busy || !!missingFolder;
   const usesProfile = state.bots.find((bot) => bot.id === botId)?.usesProfile !== false;

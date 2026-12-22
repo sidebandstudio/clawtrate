@@ -19,7 +19,7 @@ import type {
   TurnFailure,
   TurnInput,
 } from "../adapter.ts";
-import { UNHEARD_NOTICES } from "../adapter.ts";
+import { refusalNow, UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { Secrets } from "../codex/scrub.ts";
@@ -252,6 +252,7 @@ export class AcpSession implements AgentSession {
       await this.#handshake();
       if (this.#capabilities.loadSession !== true) return undefined;
       const params = { sessionId: NO_CONVERSATION, cwd: this.#input.cwd, mcpServers: [] };
+      this.#input.beforeActing?.();
       await this.#rpc.request<unknown>("session/load", params);
       return undefined;
     } catch (error) {
@@ -357,6 +358,7 @@ export class AcpSession implements AgentSession {
       const { cwd } = this.#input;
       const params = { cwd, mcpServers: this.#toolServers(), ...this.#systemPrompt(), sessionId };
       const updatesBefore = this.#configUpdates;
+      this.#input.beforeActing?.();
       const setup = await this.#rpc.request<SessionSetup>(method, params);
       if (this.#isClosed()) throw new Error("the session was closed");
       // Only what the new process says counts: its answer, else its updates while it opened,
@@ -544,6 +546,12 @@ export class AcpSession implements AgentSession {
     if (this.#turn !== turn) return;
     if (turn.stopWanted) return this.#end(turn, { outcome: "stopped" });
     if (failed !== undefined) return this.#end(turn, { failure: failed });
+    // Read after the settings it waited on.
+    const may = refusalNow(this.#input);
+    if (may !== undefined) {
+      this.#end(turn, { failure: { kind: "other", message: may } });
+      return void (await this.close());
+    }
     // From here to the prompt's write nothing is awaited, so no update can come between them.
     const refused = this.#confirmed(plan.wanted);
     const mode = plan.wanted.find(([name]) => name === "mode")?.[1];
@@ -613,9 +621,10 @@ export class AcpSession implements AgentSession {
     readonly requestId: string;
     readonly answer: RequestAnswer;
   }): Promise<void> {
+    this.#input.beforeActing?.();
     const { event, reply } = this.#asks.answer(input.requestId, input.answer);
-    this.#emit(event);
     if (reply) this.#rpc.respond(reply.id, reply.result);
+    this.#emit(event);
   }
 
   /**
@@ -659,6 +668,7 @@ export class AcpSession implements AgentSession {
             : undefined;
       if (method === undefined)
         throw new Error(`${this.#agent.name} does not offer to load or resume a conversation`);
+      this.#input.beforeActing?.();
       try {
         const setup = await this.#rpc.request<SessionSetup>(method, {
           ...params,
@@ -670,6 +680,7 @@ export class AcpSession implements AgentSession {
           throw error;
       }
     }
+    this.#input.beforeActing?.();
     const setup = await this.#rpc.request<SessionSetup>("session/new", params);
     const sessionId = text(setup?.sessionId);
     if (!sessionId) throw new Error(`${this.#agent.name} started no conversation`);

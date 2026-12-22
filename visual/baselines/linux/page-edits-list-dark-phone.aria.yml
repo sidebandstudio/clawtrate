@@ -1,0 +1,48 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - group "You":
+      - paragraph: What's left in the garden club budget? Show it with and without the deposit.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here is the budget. The switch counts the deposit the hall owes.
+    - group "Garden club budget":
+      - text: Garden club budget
+      - status
+      - button "Save Garden club budget.html"
+      - button "Done marking" [pressed]
+      - button "Restart page"
+      - button "Expand page"
+      - iframe
+      - img "Edit 1, The heading “Garden club budget”": "1"
+      - img "Edit 2, The figure “$190 Spent Tools and soil”": "2"
+      - status: Pick a part of the page to mark an edit there.
+      - region "Pending edits · 2":
+        - heading "Pending edits · 2" [level=3]
+        - list:
+          - listitem:
+            - text: The heading “Garden club budget” Call it “Can we buy seedlings?”
+            - button "Remove edit 1"
+          - listitem:
+            - text: The figure “$190 Spent Tools and soil” Count $25 of seedlings as an extra cost.
+            - button "Remove edit 2"
+        - button "Remove all"
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status

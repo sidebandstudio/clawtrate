@@ -145,6 +145,13 @@ beforeAll(() => {
 afterAll(() => vi.unstubAllGlobals());
 
 describe("the main window and a task on the engine", () => {
+  it("#3970: opening Work keeps the gear's target without building the hidden settings page", () => {
+    const html = draw(true);
+    expect(html).toContain('aria-controls="work-tabpanel-settings"');
+    expect(html).toContain('id="work-tabpanel-settings"');
+    expect(html).not.toContain('data-testid="bot-settings"');
+  });
+
   it("has no Computer tab, and a pane kept on it opens on Details", () => {
     const html = draw(true);
     expect(html).toContain('id="work-tab-details"');
@@ -302,10 +309,9 @@ describe("the same on a gateway", () => {
     expect(html).toContain('id="work-tabpanel-computer"');
   });
 
-  it("keeps the rail's gateway menu, the offer and Request access", () => {
+  it("keeps the rail's gateway menu and Request access", () => {
     expect(draw(false)).toContain('aria-label="127.0.0.1:1, connected. Open the gateway menu."');
     expect(draw(false)).toContain("<strong>127.0.0.1:1</strong><span>Connected</span>");
-    expect(draw(false)).toContain("full control");
     expect(draw(false, { write: false })).toContain("Request access");
   });
 });
@@ -598,6 +604,7 @@ describe("Settings' parts on the engine", () => {
       "server",
       "SSH",
       "phone",
+      "iPhone",
       "pair",
       "devices",
     ]);

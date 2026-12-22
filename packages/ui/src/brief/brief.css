@@ -383,6 +383,48 @@
   border-top: 1px solid var(--border);
 }
 
+/* A bot's proposal of a brief on a schedule (Proposal.tsx): the Repeat card, or a line in its place. */
+.rproposal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  width: 100%;
+  margin-block: var(--space-3);
+}
+
+.rproposal p {
+  margin: 0;
+  text-wrap: pretty;
+}
+
+.rproposal .rrepeat-on-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.rproposal-said {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.rproposal-text {
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+.rproposal-now {
+  padding: 0 var(--space-4) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.rproposal-now b {
+  font-weight: var(--weight-strong);
+  color: var(--text);
+}
+
 /* The chat's end held where it was while a closed card's room is kept (Repeat.tsx). */
 .rrepeat-room {
   position: absolute;

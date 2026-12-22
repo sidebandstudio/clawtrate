@@ -69,8 +69,13 @@ const hit = (botId: string, role: MessageHit["role"], n: number): MessageHit => 
 const state: ClawtrateState = {
   ...initialState,
   connection: { ...initialState.connection, status: "connected", gatewayUrl: "ws://test/ws" },
-  bots: [bot("ada", "Ada"), bot("otto", "Otto")],
-  tasksByBot: { ada: [task("ada")], otto: [task("otto")] },
+  bots: [bot("ada", "Ada"), bot("otto", "Otto"), bot("mia", "Mia")],
+  tasksByBot: {
+    ada: [task("ada")],
+    otto: [task("otto")],
+    // The engine titles a main conversation by its first message; the rail calls it Main.
+    mia: [{ ...task("mia"), key: "agent:mia:main", title: "Plan the week", isMain: true }],
+  },
 };
 
 let bridge: ClawtrateBridge;
@@ -132,6 +137,15 @@ it("F-033: two bots' tasks of one title and one sent message give two results, e
   ]);
 });
 
+it("F-033: a routine's message names the routine, not the person, as its sender", async () => {
+  await search("water", [{ ...hit("ada", "user", 1), routine: true }]);
+  const [group] = tree!.root.findAllByProps({ "data-testid": "search-group-messages" });
+  const rows = group!.findAllByProps({ role: "option" }).filter((row) => row.props["aria-label"]);
+  expect(rows.map((row) => [text(row), row.props["aria-label"]])).toEqual([
+    [`${TITLE} · Routine${SENT}Go to message`, `Message in ${TITLE}, from a routine: ${SENT}`],
+  ]);
+});
+
 it("task results age in place and keep the full activity time in their name", async () => {
   await search("garden", []);
   const [row] = tree!.root.findAllByProps({ "data-kind": "task" });
@@ -157,4 +171,22 @@ it("message results age in place and keep the original date in their name", asyn
   });
   expect(text(row!)).toContain("You to Ada · 1h");
   expect(row!.props["aria-label"]).toBe(name);
+});
+
+it("#3896: a bot's main conversation is Main in its message and task results, as in the rail", async () => {
+  const main = {
+    ...hit("mia", "assistant", 4),
+    sessionKey: "agent:mia:main",
+    snippet: "Week planned",
+  };
+  await search("week", [main]);
+  const [message] = tree!.root.findAllByProps({ "data-kind": "message" });
+  expect(text(message!)).toBe("Main · MiaWeek plannedGo to message");
+  expect(message!.props["aria-label"]).toBe("Message in Main, from Mia: Week planned");
+  // Found by the name the rail shows, not the engine's title.
+  expect(tree!.root.findAllByProps({ "data-kind": "task" })).toEqual([]);
+  await act(() => tree!.unmount());
+  await search("main", []);
+  const [task] = tree!.root.findAllByProps({ "data-kind": "task" });
+  expect(task!.props["aria-label"]).toBe(`Task Main, Mia, ${clockTime(NOW - 5 * MINUTE)}`);
 });

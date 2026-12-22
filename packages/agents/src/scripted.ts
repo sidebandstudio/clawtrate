@@ -163,21 +163,19 @@ export class ScriptedAgent implements AgentAdapter {
   }
 
   async openSession(input?: OpenSessionInput): Promise<AgentSession> {
+    input?.beforeActing?.();
     if (input) this.opened.push(input);
     const asked = input?.resumeSessionId;
     const gone = asked !== undefined && this.#options.gone === true;
     const sessionId = gone ? this.#options.sessionId : (asked ?? this.#options.sessionId);
     const { canSteer } = this.capabilities();
     const steered = canSteer ? this.steered : undefined;
-    const server = input?.toolServer;
     const given = {
       started: this.started,
       prompts: this.prompts,
       resumed: asked !== undefined && !gone,
     };
-    const ruled =
-      input?.rules === undefined ? undefined : { rules: input.rules, folder: input.cwd };
-    return new ScriptedSession(this.#options, sessionId, steered, given, server, gone, ruled);
+    return new ScriptedSession(this.#options, sessionId, steered, given, gone, input);
   }
 }
 
@@ -201,6 +199,7 @@ class ScriptedSession implements AgentSession {
   /** Where steered text goes; none when it cannot steer. */
   readonly #steered: string[] | undefined;
   readonly #given: { started: TurnInput[]; prompts: string[]; resumed: boolean };
+  readonly #beforeActing: OpenSessionInput["beforeActing"];
   readonly #toolServer: ToolServer | undefined;
   /** The bot's rules and folder, when it has rules. */
   readonly #ruled: { rules: BotRules; folder: string } | undefined;
@@ -216,15 +215,16 @@ class ScriptedSession implements AgentSession {
     sessionId: string | undefined,
     steered: string[] | undefined,
     given: { started: TurnInput[]; prompts: string[]; resumed: boolean },
-    toolServer: ToolServer | undefined,
     gone: boolean,
-    ruled?: { rules: BotRules; folder: string },
+    input?: OpenSessionInput,
   ) {
     this.#options = options;
     this.#steered = steered;
     this.#given = given;
-    this.#toolServer = toolServer;
-    this.#ruled = ruled;
+    this.#beforeActing = input?.beforeActing;
+    this.#toolServer = input?.toolServer;
+    this.#ruled =
+      input?.rules === undefined ? undefined : { rules: input.rules, folder: input.cwd };
     const id = sessionId ? { agentSessionId: sessionId, ...options.ran } : {};
     const said = gone ? { conversationGone: true as const } : {};
     this.#state = { type: "session", status: "ready", ...id, ...said };
@@ -247,6 +247,7 @@ class ScriptedSession implements AgentSession {
     if (!this.#steered && script.some((step) => step.type === "heed")) {
       throw new Error("a script that heeds a steer needs an agent that can steer");
     }
+    this.#beforeActing?.();
     this.#turnsStarted += 1;
     this.#given.started.push(input);
     this.#given.prompts.push(turnText(forConversation(input, this.#given.resumed), input.files));
@@ -268,6 +269,7 @@ class ScriptedSession implements AgentSession {
     if (!this.#steered) throw new Error("the scripted agent cannot steer");
     const turn = this.#turn;
     if (!turn) throw new Error("no turn is running");
+    this.#beforeActing?.();
     this.#steered.push(input.text);
     turn.steers.push(input.text);
     turn.heeding?.();
@@ -283,6 +285,7 @@ class ScriptedSession implements AgentSession {
     if (!turn || asking?.id !== input.requestId) {
       throw new Error(`no open request ${input.requestId}`);
     }
+    this.#beforeActing?.();
     turn.asking = null;
     this.#emitFor(turn, { ...asking, status: "answered" });
     turn.wake?.();

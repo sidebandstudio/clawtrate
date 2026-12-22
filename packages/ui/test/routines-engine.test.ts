@@ -42,7 +42,7 @@ vi.mock("react-dom", async (actual) => ({
 }));
 
 const bot = { id: "otto", name: "Otto", role: "", status: "idle" } as unknown as Bot;
-const info: HostInfo = { kind: "desktop", version: "0.1.0", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "0.1.0" };
 const routine = (id: string, name: string, enabled: boolean): Routine => ({
   id,
   botId: "otto",
@@ -125,7 +125,6 @@ function view(state: ClawtrateState, nav: Partial<RoutinesNav> = {}): string {
     state,
     createElement(RoutinesView, {
       state,
-      info,
       // The fixture's verified engine.
       owner: state.connection.gatewayId,
       nav: { ...ROUTINES_HOME, ...nav },
@@ -148,7 +147,6 @@ const editor = (editing?: Routine) => {
     state,
     createElement(Editor, {
       state,
-      info,
       target:
         editing === undefined ? { mode: "new", botId: "otto" } : { mode: "edit", routine: editing },
       onClose: () => {},

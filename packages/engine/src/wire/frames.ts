@@ -1,8 +1,8 @@
 // The engine's wire: JSON text frames, each an object with a string `t`.
 //
-//   client -> server  hello (first, once), command, read, call, follow, unfollow, ping, leave
+//   client -> server  hello (first, once), command, read, call, follow, unfollow, ping, leave, work
 //   server -> client  welcome or refused (then the socket closes), result, answer, shell,
-//                     task.events, task.snapshot, task.live, pong
+//                     task.events, task.snapshot, task.live, pong, work
 //
 // `task.live` carries a reply's text so far while it streams, to sockets following its task; it is
 // never stored and a piece may be dropped. A client drops what it holds from `task.live` for a
@@ -48,6 +48,11 @@ export interface Task {
   titleSource: string | null;
   pinned: boolean;
   unread: boolean;
+  /**
+   * While it stays unread, when a person marked it so: a device that has it open leaves it unread.
+   * Not there when the engine marked it, for a reply nobody saw, or it is read.
+   */
+  markedUnreadAt?: number;
   /** When it was archived; null while it is in the list. */
   archivedAt: number | null;
   /**
@@ -654,6 +659,33 @@ export type TaskLine =
       kind: "blocked";
       what: string;
       rule: string;
+    }
+  /**
+   * `brief-proposed`: the task's bot proposed a brief on a schedule (`propose_brief`): the `days`
+   * it comes (0 Sunday to 6 Saturday, each once, in order), at `time` (HH:MM) in `timeZone`, and
+   * `phone` when the bot chose whether the phone is told too. Nothing is scheduled by it: the
+   * person turns it on from its card with the routine commands. `routineId` and `change` are the
+   * task's brief routine and its last change when proposed, for a change to it; null for a new one.
+   * `receipt`: what a press on its card wrote (a brief turned on, or the brief changed, to those
+   * days at that time in that zone), set once by the write it came with (`brief.proposal.receipt`);
+   * null, or absent on a line written before receipts, until then.
+   */
+  | {
+      kind: "brief-proposed";
+      botId: string;
+      proposalId: string;
+      routineId: string | null;
+      change: string | null;
+      days: number[];
+      time: string;
+      timeZone: string;
+      phone: boolean | null;
+      receipt?: {
+        did: "turned-on" | "changed";
+        days: number[];
+        time: string;
+        timeZone: string;
+      } | null;
     };
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
@@ -879,6 +911,11 @@ export interface Turn {
    */
   subscriptionId?: string;
   /**
+   * The model its latest attempt asked the agent's program for, as the bot or task chose it; on
+   * `turn.began` too. Not there when it asked for none (the program's own default), or never began.
+   */
+  model?: string;
+  /**
    * Set when the engine stopped it, not a person: kept from its stop being asked for, and on its
    * end when it ended stopped. Null for a person's stop and every other end.
    */
@@ -965,6 +1002,11 @@ export interface HandoffOutcome {
 /** A work item's started task and turn ids are at most this long; a client drops a longer one. */
 export const MAX_STARTED_TASK_ID_CHARS = 128;
 
+/** `WorkItem.asked` is at most this long: what `message_bot` takes as a message. */
+export const MAX_ASKED_CHARS = 20_000;
+/** `WorkItem.askedBot` is at most this long: what `message_bot` takes as a bot. */
+export const MAX_ASKED_BOT_CHARS = 256;
+
 /**
  * An engine call's tool name, as `WorkItem.engineTool` gives it: the engine's own name for one of
  * its tools. A client drops one that is not.
@@ -1001,6 +1043,14 @@ export interface WorkItem {
   /** The message_bot handoff survives the removal of its destination. */
   messagedBotId?: string;
   targetState?: "open" | "archived" | "gone";
+  /**
+   * On a call of the engine's `message_bot`: what it asked, word for word. Once it started a task,
+   * the message that task was given; before that, or when it was refused, the message the call
+   * named. At most `MAX_ASKED_CHARS`; a client drops a longer one.
+   */
+  asked?: string;
+  /** With `asked`, on such a call that started no task: the bot as the call named it. */
+  askedBot?: string;
   /**
    * When the engine recorded the item's first event, running, by its own clock; none on an item
    * first reported already done, or from an engine before it kept one.
@@ -1890,6 +1940,31 @@ export interface WorkCounts {
   rows: WorkCountRow[];
 }
 
+/** An agent program as `help.check` tells it: as last looked at, never looked at again for it. */
+export interface HelpProgram {
+  agent: BotAgent;
+  /** For a bot, its subscription's own sign-in; `unknown` where the engine looks at no programs. */
+  state: AgentState;
+  version?: string;
+  /** The command a person runs to sign in, where it is the program's own; null otherwise. */
+  signInCommand: string | null;
+}
+
+/**
+ * What `help.check` answers: every agent program, or, asked about a bot, its program, its folder
+ * and its subscription, and the run asked about with it.
+ */
+export interface HelpAnswer {
+  agents: HelpProgram[];
+  bot?: {
+    id: string;
+    folderMissing: boolean;
+    /** Null when the subscription it names is gone. */
+    subscription: Pick<ShellSubscription, "id" | "name" | "homeChanged" | "out"> | null;
+  };
+  turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt">;
+}
+
 export const googleScopes = [
   "gmail.readonly",
   "gmail.compose",
@@ -1913,6 +1988,8 @@ export interface ConnectionGrant {
   botId: string;
   capability: ConnectionCapability;
   mode: "ask" | "allow";
+  /** Set before the bot last changed agent or was set up again: refused at use until set again. */
+  stale?: true;
 }
 
 export interface ShellConnection {
@@ -1923,6 +2000,11 @@ export interface ShellConnection {
   scopes: ConnectionScope[];
   scopeLoss?: { scope: ConnectionScope; reason: "not-granted" | "removed" }[];
   connectedAt: number;
+  /**
+   * Whether the engine has verified the account's Google identity; until then no bot can use it.
+   * Sent either way. An engine from before sends none, which says nothing of it.
+   */
+  confirmed?: boolean;
   /** A missing bot or capability has no access. */
   grants: ConnectionGrant[];
 }
@@ -2152,7 +2234,9 @@ export type ClientFrame =
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
   /** A machine bots work on leaves: its session ends, as `machine.remove` ends it. */
-  | { t: "leave" };
+  | { t: "leave" }
+  /** Only on a machine's session: what it says of the turns it runs (`remote.ts` reads `body`). */
+  | { t: "work"; body: Payload };
 
 /** `revoked`: sent to a device's open socket when its session is revoked, then it closes. */
 export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
@@ -2198,10 +2282,18 @@ export type ServerFrame =
       briefs?: true;
       /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
       briefRoutines?: true;
+      /**
+       * `checkin.create` and `checkin.update` take a `proposal`, the card of a proposed brief they
+       * were pressed on, and write its receipt on its line or refuse whole. An engine without it
+       * ignores one, so an app offers a proposal's Turn on and Save change only after this.
+       */
+      proposalReceipts?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
-      /** A paired manager can watch this Mac and manage its computer use. */
+      /** A paired manager can approve and revoke this Mac's computer use. */
       macComputer?: true;
+      /** The Mac accepts grants but has no remote screen or input. */
+      macAccessOnly?: true;
       /** A paired manager can watch the engine's virtual display without sending input. */
       virtualScreen?: true;
       protocol: number;
@@ -2268,7 +2360,9 @@ export type ServerFrame =
    * that no longer lists the bot. Not kept: a client not connected then learns only that it went.
    */
   | ({ t: "bot.purged" } & BotPurged)
-  | { t: "pong" };
+  | { t: "pong" }
+  /** Only to a machine's session: what the home asks of the turns it runs there (`work.ts`). */
+  | { t: "work"; body: Payload };
 
 export class MalformedFrameError extends Error {
   override readonly name = "MalformedFrameError";
@@ -2337,6 +2431,10 @@ export function decodeClientFrame(text: string): ClientFrame {
     case "leave":
       exactKeys(frame, ["t"]);
       return { t: frame.t };
+    case "work":
+      exactKeys(frame, ["t", "body"]);
+      if (!isObject(frame.body)) return bad("A body is an object.");
+      return { t: "work", body: frame.body };
     default:
       return bad("Unknown frame.");
   }

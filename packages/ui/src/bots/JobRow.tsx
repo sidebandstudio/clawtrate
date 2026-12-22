@@ -13,7 +13,6 @@ import {
   type Bot,
   type ConnectionState,
   type GatewayStamp,
-  type HostInfo,
 } from "@clawtrate/core";
 import { useEffect, useMemo, useState } from "react";
 import { useBridge } from "../bridge.tsx";
@@ -36,14 +35,12 @@ export { JOB_ROW } from "./setup-ask.ts";
 export function JobRow({
   bot,
   connection,
-  info,
   visible,
   announce,
   onPersonality,
 }: {
   bot: Bot;
   connection: ConnectionState;
-  info: HostInfo;
   visible: boolean;
   announce: (text: string) => void;
   onPersonality?: () => void;
@@ -65,7 +62,7 @@ export function JobRow({
   // A read counts for the bot and the connection it was made on.
   const shown = read?.botId === bot.id && read.at === at ? read : null;
   const open = editing?.botId === bot.id && editing.at === at ? editing : null;
-  const canEdit = canChangeJob(connection, info.readOnly) && shown !== null && shown !== stale;
+  const canEdit = canChangeJob(connection) && shown !== null && shown !== stale;
   const value = shown?.job ?? null;
   // A new read after a refused save may be a full personality. Leave the field
   // and its draft in place until the person dismisses the conflict.

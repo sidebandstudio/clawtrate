@@ -16,15 +16,20 @@ import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { APP_ID } from "../src/main/identity.ts";
+import type { windowFrame } from "../src/main/window-frame.ts";
 import type * as Sandbox from "../src/setup/sandbox.ts";
 import { enginePackageText } from "./fixtures/engine-stand-in.ts";
 import type * as LowPower from "../src/main/low-power.ts";
 
 type Listener = (...args: unknown[]) => unknown;
+type WindowOptions = NonNullable<ReturnType<typeof windowFrame>>;
 /** A frame as the main process sees it: the page it shows, and whether it left the window. */
 type FakeFrame = { url: string; detached: boolean };
 type FakeContents = {
   mainFrame: FakeFrame;
+  isLoadingMainFrame(): boolean;
+  executeJavaScript(): Promise<unknown>;
+  getZoomFactor(): number;
   send(channel: string, ...data: unknown[]): void;
   emit(name: string, ...args: unknown[]): void;
 };
@@ -55,6 +60,12 @@ const recorded = vi.hoisted(() => ({
   trayUpdates: 0,
   failTray: false,
   dockVisible: true,
+  popup: vi.fn(),
+  showMenuBar: vi.fn(),
+  caption: vi.fn(),
+  overlay: undefined as WindowOptions["titleBarOverlay"],
+  highContrast: false,
+  themeChange: null as (() => void) | null,
   ready: Promise.resolve(),
   engineReady: Promise.resolve(),
   /** Each read and write of the host runtime, its client and its policy. */
@@ -104,6 +115,9 @@ vi.mock("electron", () => {
     listeners = new Map<string, Listener>();
     webContents = {
       mainFrame: { url: "about:blank", detached: false },
+      isLoadingMainFrame: () => false,
+      executeJavaScript: async (): Promise<unknown> => null,
+      getZoomFactor: () => 1,
       heard: new Map<string, Listener[]>(),
       send: (channel: string, ...data: unknown[]) =>
         calls.push(`send ${channel}${data.length > 0 ? " with data" : ""}`),
@@ -117,7 +131,10 @@ vi.mock("electron", () => {
         for (const listener of this.heard.get(name) ?? []) listener(...args);
       },
     };
-    constructor({ x, y, width, height }: Rectangle) {
+    setMenuBarVisibility = recorded.showMenuBar;
+    setTitleBarOverlay = recorded.caption;
+    constructor({ x, y, width, height, titleBarOverlay }: Rectangle & WindowOptions) {
+      recorded.overlay = titleBarOverlay;
       this.bounds = { x, y, width, height };
       calls.push("window");
       recorded.windows.push(this);
@@ -143,6 +160,9 @@ vi.mock("electron", () => {
       return !this.minimized;
     }
     getBounds() {
+      return this.bounds;
+    }
+    getContentBounds() {
       return this.bounds;
     }
     isMinimized() {
@@ -235,19 +255,23 @@ vi.mock("electron", () => {
     // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
     systemPreferences: {
       isTrustedAccessibilityClient: () => false,
+      getColor: (name: string) => (name === "window" ? "#000000ff" : "#FFFF00ff"),
       subscribeLocalNotification: () => 0,
       unsubscribeLocalNotification() {},
     },
     autoUpdater: app,
     ipcMain: {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),
-      on() {},
+      on(channel: string, handler: Listener) {
+        if (channel === "clawtrate:computer-keys") recorded.handlers.set(channel, handler);
+      },
     },
     nativeImage: {
       createFromBitmap: () => ({}),
       createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
     },
     Menu: {
+      getApplicationMenu: () => ({ popup: recorded.popup }),
       buildFromTemplate: (items: MenuItemConstructorOptions[]) => items,
       setApplicationMenu(items: MenuItemConstructorOptions[] | null) {
         recorded.menu = items ?? [];
@@ -269,7 +293,18 @@ vi.mock("electron", () => {
         recorded.tray = null;
       }
     },
-    nativeTheme: { shouldUseDarkColors: false },
+    nativeTheme: {
+      shouldUseDarkColors: false,
+      get inForcedColorsMode() {
+        return recorded.highContrast;
+      },
+      on(name: string, listener: () => void) {
+        if (name === "updated") recorded.themeChange = listener;
+      },
+      off(_name: string, listener: () => void) {
+        if (recorded.themeChange === listener) recorded.themeChange = null;
+      },
+    },
     session: {
       defaultSession: {
         setSpellCheckerLanguages() {},
@@ -300,7 +335,6 @@ vi.mock("../src/host/runtime.ts", async () => {
     });
   return {
     selectInstance: () => null,
-    readDevConnection: () => null,
     startHostRuntime: () => {
       const store = createStore<ClawtrateState>({
         ...initialState,
@@ -367,6 +401,12 @@ beforeEach(() => {
   recorded.trayUpdates = 0;
   recorded.failTray = false;
   recorded.dockVisible = true;
+  recorded.popup.mockClear();
+  recorded.showMenuBar.mockClear();
+  recorded.caption.mockClear();
+  recorded.overlay = undefined;
+  recorded.highContrast = false;
+  recorded.themeChange = null;
   recorded.ready = Promise.resolve();
   recorded.engineReady = Promise.resolve();
   recorded.runtimeUse.length = 0;
@@ -577,6 +617,194 @@ it("#3461: reading the state while a batch is waiting keeps the change for the o
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("#312: Windows starts with one title row in the saved light theme and keeps its menu commands", async () => {
+  writeFileSync(join(dataDir, "window-background"), "#F4F7FB");
+  const win = await startWith("win32", []);
+  expect(recorded.showMenuBar.mock.calls).toEqual([[false]]);
+  expect(recorded.menu.length).toBeGreaterThan(0);
+  expect(recorded.overlay).toEqual({ color: "#f4f7fb", symbolColor: "#111213", height: 40 });
+  win.webContents.emit("did-change-theme-color", {}, "#0B0C0D");
+  expect(recorded.caption).toHaveBeenLastCalledWith({ color: "#0b0c0d", symbolColor: "#f3f3f2" });
+  commit(win, PAGE);
+  expect(recorded.showMenuBar.mock.calls).toEqual([[false]]);
+});
+
+it("#312: Windows uses high contrast from the first frame and restores the latest row colour", async () => {
+  recorded.highContrast = true;
+  const win = await startWith("win32", []);
+  const contrast = { color: "#000000", symbolColor: "#ffff00" };
+  expect(recorded.overlay).toEqual({ ...contrast, height: 40 });
+  win.webContents.emit("did-change-theme-color", {}, "#F6F6F5");
+  expect(recorded.caption).toHaveBeenLastCalledWith(contrast);
+  win.webContents.emit("did-change-theme-color", {}, null);
+  recorded.highContrast = false;
+  recorded.themeChange?.();
+  expect(recorded.caption).toHaveBeenLastCalledWith({ color: "#f6f6f5", symbolColor: "#111213" });
+});
+
+it("F-523: F10 and Alt open the Windows menu before startup, on failure and after reload", async () => {
+  const win = await startWith("win32", []);
+  const { webContents } = win;
+  const loading = vi.spyOn(webContents, "isLoadingMainFrame").mockReturnValue(true);
+  const measure = vi.spyOn(webContents, "executeJavaScript");
+  const event = { preventDefault: vi.fn() };
+  const press = (key: string) => {
+    for (const type of ["keyDown", "keyUp"])
+      webContents.emit("before-input-event", event, { type, key });
+  };
+  const fallback = { window: win, x: 0, y: 40, sourceType: "keyboard" };
+  press("F10");
+  expect(recorded.popup).toHaveBeenCalledWith(fallback);
+  expect(measure).not.toHaveBeenCalled();
+  loading.mockReturnValue(false);
+  measure.mockRejectedValueOnce(new Error("page failed"));
+  press("Alt");
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(2));
+  expect(recorded.popup).toHaveBeenLastCalledWith(fallback);
+  commit(win, PAGE);
+  measure.mockResolvedValueOnce({ x: 72, y: 20, keyboard: true });
+  vi.spyOn(webContents, "getZoomFactor").mockReturnValue(2);
+  press("F10");
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(3));
+  expect(recorded.popup).toHaveBeenLastCalledWith({ ...fallback, x: 144 });
+  expect(event.preventDefault).toHaveBeenCalledTimes(3);
+  expect(recorded.showMenuBar.mock.calls).toEqual([[false]]);
+});
+
+it("F-523: a late menu button measurement cannot reopen the menu or follow a reload", async () => {
+  const win = await startWith("win32", []);
+  const { webContents } = win;
+  const measure = vi.spyOn(webContents, "executeJavaScript");
+  const event = { preventDefault: vi.fn() };
+  vi.useFakeTimers();
+  try {
+    for (const cancel of ["timeout", "navigation", "reload", "click", "blur", "close"]) {
+      const late = Promise.withResolvers<unknown>();
+      measure.mockReturnValueOnce(late.promise);
+      webContents.emit("before-input-event", event, { type: "keyDown", key: "F10" });
+      if (cancel === "navigation")
+        webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+      if (cancel === "reload") commit(win, PAGE);
+      if (cancel === "click") webContents.emit("before-mouse-event", {}, { type: "mouseDown" });
+      if (cancel === "blur") win.listeners.get("blur")!();
+      if (cancel === "close") win.closed = true;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(recorded.popup).toHaveBeenCalledTimes(1);
+      late.resolve({ x: 4, y: 36, keyboard: true });
+      await vi.runAllTimersAsync();
+      expect(recorded.popup).toHaveBeenCalledTimes(1);
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#312: keys meant for the opening Windows menu never send a draft or close a dialog", async () => {
+  const { webContents } = await startWith("win32", []);
+  const late = Promise.withResolvers<unknown>();
+  const measure = vi.spyOn(webContents, "executeJavaScript").mockReturnValueOnce(late.promise);
+  const down = (key: string) => {
+    const event = { preventDefault: vi.fn() };
+    webContents.emit("before-input-event", event, { type: "keyDown", key });
+    return event.preventDefault.mock.calls.length;
+  };
+  vi.useFakeTimers();
+  try {
+    expect(down("F10")).toBe(1);
+    expect(down("Enter")).toBe(1);
+    expect(down("ArrowDown")).toBe(1);
+    expect(down("Escape")).toBe(1);
+    expect(down("Enter")).toBe(0);
+    late.resolve({ x: 4, y: 36, keyboard: true });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(recorded.popup).not.toHaveBeenCalled();
+    expect(measure).toHaveBeenCalledTimes(1);
+    expect(down("F10")).toBe(1);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(recorded.popup).toHaveBeenCalledTimes(1);
+    expect(down("Enter")).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#312: Windows never carries a held Alt across a document commit", async () => {
+  const win = await startWith("win32", []);
+  const event = { preventDefault: vi.fn() };
+  win.webContents.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+  win.webContents.emit("before-input-event", event, { type: "keyDown", key: "Alt" });
+  commit(win, PAGE);
+  win.webContents.emit("before-input-event", event, { type: "keyUp", key: "Alt" });
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(recorded.popup).not.toHaveBeenCalled();
+});
+
+it("#312: only the active app page can keep F10 for the controlled computer until reload", async () => {
+  const win = await startWith("win32", []);
+  const { webContents } = win;
+  const focus = recorded.handlers.get("clawtrate:computer-keys")!;
+  const own = { sender: webContents, senderFrame: webContents.mainFrame };
+  const down = (key: string, type = "keyDown") => {
+    const event = { preventDefault: vi.fn() };
+    webContents.emit("before-input-event", event, { type, key });
+    return event.preventDefault.mock.calls.length;
+  };
+  vi.spyOn(webContents, "isLoadingMainFrame").mockReturnValue(true);
+  focus({ ...own, senderFrame: { ...own.senderFrame } }, true);
+  focus(own, "true");
+  expect(down("F10")).toBe(1);
+  focus(own, true);
+  expect(down("F10")).toBe(0);
+  expect(down("Alt")).toBe(0);
+  expect(down("Alt", "keyUp")).toBe(1);
+  focus(own, false);
+  expect(down("F10")).toBe(1);
+  focus(own, true);
+  commit(win, PAGE);
+  expect(down("F10")).toBe(1);
+  expect(recorded.popup).toHaveBeenCalledTimes(4);
+});
+
+it("F-523: a missing button or a different document leaves only the native menu", async () => {
+  const win = await startWith("win32", []);
+  const { webContents } = win;
+  const measure = vi.spyOn(webContents, "executeJavaScript");
+  const send = vi.spyOn(webContents, "send");
+  const press = () =>
+    webContents.emit(
+      "before-input-event",
+      { preventDefault() {} },
+      { type: "keyDown", key: "F10" },
+    );
+  press();
+  await vi.waitFor(() => expect(recorded.popup).toHaveBeenCalledTimes(1));
+  commit(win, "about:blank");
+  press();
+  expect(measure).toHaveBeenCalledTimes(1);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(recorded.popup).toHaveBeenCalledTimes(2);
+  for (const [options] of recorded.popup.mock.calls)
+    expect(options).toEqual({ window: win, x: 0, y: 40, sourceType: "keyboard" });
+});
+
+it("F-523: Alt with a click in an isolated preview leaves the menu closed", async () => {
+  const { webContents } = await startWith("win32", []);
+  const send = vi.spyOn(webContents, "send");
+  const event = { preventDefault: vi.fn() };
+  const alt = (type: string) => webContents.emit("before-input-event", event, { type, key: "Alt" });
+  alt("keyDown");
+  // A frame in its own process sends before-mouse-event without input-event.
+  webContents.emit("before-mouse-event", event, { type: "mouseDown" });
+  webContents.emit("before-mouse-event", event, { type: "mouseUp" });
+  alt("keyUp");
+  expect(event.preventDefault).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+
+  alt("keyDown");
+  alt("keyUp");
+  expect(send.mock.calls).toEqual([["clawtrate:window-menu-key"]]);
 });
 
 it("#3721: commands and file bytes from an old window snapshot cannot reach the new engine", async () => {
@@ -1086,13 +1314,47 @@ describe("Mac computer use at launch", () => {
     expect(recorded.windows).toHaveLength(0);
   });
 
+  it("#3348: the service bot reuses an open Mac app alongside its own engine with Stop in reach", async () => {
+    const host = await launch({ hidden: false });
+    host.ready();
+    await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
+    const win = recorded.windows[0]!;
+    await win.listeners.get("ready-to-show")!();
+    const embedded = recorded.computer!;
+    expect(host.local).toHaveBeenCalledOnce();
+    recorded.calls.length = 0;
+    await host.connect();
+    expect(recorded.windows).toEqual([win]);
+    expect(recorded.computer).toBe(embedded);
+    expect(recorded.calls).toEqual([]);
+    expect(host.local).toHaveBeenCalledOnce();
+    expect(host.remote).toHaveBeenCalledOnce();
+    expect(recorded.tray?.[0]?.label).toBe("Otto is using this Mac");
+    host.send({ op: "bot", id: 1, action: { action: "screenshot" } });
+    await vi.waitFor(() => expect(host.perform).toHaveBeenCalledOnce());
+    const stop = vi.fn();
+    embedded.activity!({ kind: "bot", name: "Pip", stop });
+    expect(stop).toHaveBeenCalledOnce();
+    (recorded.tray!.find((item) => item.label === "Stop computer use")!.click as () => void)();
+    await vi.waitFor(() => expect(host.socket.destroyed).toBe(true));
+    expect(host.close).toHaveBeenCalledOnce();
+    expect(recorded.quits).toBe(0);
+    expect(recorded.windows).toEqual([win]);
+    expect(recorded.computer).toBe(embedded);
+    const next = vi.fn();
+    embedded.activity!({ kind: "bot", name: "Pip", stop: next });
+    expect(next).not.toHaveBeenCalled();
+    embedded.activity!(null);
+    quit();
+  });
+
   it("#3348: a background request leaves a running Mac window minimized with Stop available", async () => {
     const host = await launch({ hidden: false });
     await host.connect();
     await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
     const win = recorded.windows[0]!;
     await win.listeners.get("ready-to-show")!();
-    expect(recorded.tray?.some((line) => line.label === "Stop computer use")).not.toBe(true);
+    expect(recorded.tray?.some((line) => line.label === "Stop computer use")).toBe(true);
     win.minimized = true;
     win.listeners.get("minimize")!();
     recorded.calls.length = 0;
@@ -1300,34 +1562,34 @@ describe("a Mac session in the menu bar", () => {
     expect(ended).toHaveBeenCalledOnce();
   });
 
-  it("#3348: closing and reopening the window adds and removes Stop on the same menu", async () => {
+  it("#3348: a bot keeps Stop on one menu as the Mac window closes and reopens", async () => {
     recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
     const { window, host, perform, end } = await session();
     const usual = labels()!;
     expect(usual[0]).toBe("1 bot working on this Mac");
     const stop = vi.fn();
     const actor = { kind: "bot", name: "Otto", stop } as const;
+    const working = ["Otto is using this Mac", "Stop computer use", "—", ...usual];
     host.activity!(actor);
-    expect(labels()).toEqual(usual);
+    expect(labels()).toEqual(working);
     window.minimized = true;
     window.listeners.get("minimize")!();
-    expect(labels()).toEqual(["Otto is using this Mac", "Stop computer use", "—", ...usual]);
+    expect(labels()).toEqual(working);
     expect(recorded.trayCount).toBe("1");
     const updates = recorded.trayUpdates;
     host.activity!(actor);
     expect(recorded.trayUpdates).toBe(updates);
     window.minimized = false;
     window.listeners.get("restore")!();
-    expect(labels()).toEqual(usual);
+    expect(labels()).toEqual(working);
     close(window);
     emit("window-all-closed");
     expect(labels()![0]).toBe("Otto is using this Mac");
     click("Open Clawtrate")();
     const next = recorded.windows[1]!;
-    // The replacement window starts hidden. Stop stays available until it actually appears.
     expect(labels()![1]).toBe("Stop computer use");
     await next.listeners.get("ready-to-show")!();
-    expect(labels()).toEqual(usual);
+    expect(labels()).toEqual(working);
     next.visible = false;
     next.listeners.get("hide")!();
     host.activity!({ kind: "watching", name: undefined, stop });
@@ -1341,6 +1603,21 @@ describe("a Mac session in the menu bar", () => {
     expect(recorded.trayCreated).toBe(1);
     expect(recorded.quits).toBe(0);
     expect(perform).not.toHaveBeenCalled();
+  });
+
+  it("#3348: Stop ends a local bot while the window shows another machine", async () => {
+    const { window, host, end, viewer } = await session();
+    const stop = vi.fn();
+    host.activity!({ kind: "bot", name: "Otto", stop });
+    await switchAway(viewer);
+    expect(window.visible).toBe(true);
+    expect(labels()?.slice(0, 2)).toEqual(["Otto is using this Mac", "Stop computer use"]);
+    click("Stop computer use")();
+    expect(end).toHaveBeenCalledBefore(stop);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(labels()).not.toContain("Stop computer use");
+    expect(recorded.trayCreated).toBe(1);
+    expect(recorded.quits).toBe(0);
   });
 
   it("#3721: the Mac menu stays on a remote chat and drops a previous session's click", async () => {

@@ -3,7 +3,6 @@ import {
   ROOT_MEMORY,
   type ConnectionState,
   type GatewayStamp,
-  type HostInfo,
   type MemoryDocument,
   type MemoryList as MemoryNotesList,
 } from "@clawtrate/core";
@@ -417,13 +416,11 @@ export function BotMemory({
   missingFolder,
   name,
   connection,
-  info,
   announce,
   onBack,
   visible,
 }: {
   connection: ConnectionState;
-  info: HostInfo;
   botId: string;
   missingFolder: FolderWords | undefined;
   visible: boolean;
@@ -443,7 +440,7 @@ export function BotMemory({
   const [revision, setRevision] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
   const online = connection.status === "connected";
-  const canEdit = online && connection.canAdmin && !info.readOnly;
+  const canEdit = online && connection.canAdmin;
 
   useEffect(() => title.current?.focus(), []);
   const editing = draft !== null;

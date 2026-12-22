@@ -43,6 +43,7 @@ vi.mock("electron", () => {
   const app = {
     setName() {},
     enableSandbox() {},
+    setAppUserModelId() {},
     getVersion: () => "1.0.0",
     getAppPath: () => electron.appDir,
     getPath: () => electron.appDir,
@@ -60,6 +61,7 @@ vi.mock("electron", () => {
     webContents = { send() {}, on() {}, isDestroyed: () => false };
     on() {}
     once() {}
+    setMenuBarVisibility() {}
     loadFile() {}
     loadURL() {}
     isDestroyed = () => false;
@@ -87,7 +89,7 @@ vi.mock("electron", () => {
       setContextMenu() {}
       destroy() {}
     },
-    nativeTheme: { shouldUseDarkColors: false },
+    nativeTheme: { shouldUseDarkColors: false, on() {}, off() {} },
     powerMonitor: { on() {}, removeListener() {} },
     // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
     systemPreferences: {
@@ -110,7 +112,6 @@ vi.mock("../src/host/runtime.ts", async () => {
   // The engine's state as it is at start, as the real client's is.
   const { initialState } = await import("@clawtrate/core");
   return {
-    readDevConnection: () => null,
     selectInstance: () => undefined,
     startHostRuntime: async () => ({
       client: {

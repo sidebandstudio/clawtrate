@@ -762,10 +762,8 @@ function RunEndingCard({
     );
   }
   const computerUse = cause?.kind === "computer-use-timeout";
-  const canAdmin =
-    connection?.status === "connected" && connection.canAdmin && !bridge.info?.readOnly;
-  const canAsk =
-    connection?.status === "connected" && !connection.fullPairing && !bridge.info?.readOnly;
+  const canAdmin = connection?.status === "connected" && connection.canAdmin;
+  const canAsk = connection?.status === "connected" && !connection.fullPairing;
   const undo = undoExpiresAt !== null && undoExpiresAt > undoClock;
   const readback =
     !computerUseResult || computerUseResult === "unconfirmed"

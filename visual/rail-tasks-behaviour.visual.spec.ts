@@ -1375,7 +1375,7 @@ test("F-021 F-057: a waiting creature asks with a question beside it, with no wo
 });
 
 test("on a read-only connection the rail offers none of the task actions", async ({ page }) => {
-  for (const scene of ["main", "access-pinned", "rail-read"]) {
+  for (const scene of ["main", "rail-read"]) {
     await openFixture(page, `scene=${scene}&${OTTO}`, "light");
     await settle(page);
     await expect(page.getByTestId("plus")).toHaveCount(0);

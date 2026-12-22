@@ -63,7 +63,7 @@ const task = {
   updatedAt: T0,
 } as unknown as Task;
 const main = { ...task, key: "agent:otto:main", title: "Main", isMain: true } as Task;
-const info: HostInfo = { kind: "desktop", version: "0.1.0", devGateway: null };
+const info: HostInfo = { kind: "desktop", version: "0.1.0" };
 
 const transcriptOf = (
   status: Transcript["status"],
@@ -148,7 +148,6 @@ function drawn(options: Drawn): string {
           refreshNote: false,
           interactive: true,
           connection,
-          info,
           online: options.online ?? true,
           current: true,
           granted: false,

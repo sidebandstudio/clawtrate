@@ -3,6 +3,7 @@ import { LEARNED_DECIDERS } from "./bots/learned.ts";
 import { MAKE_DECIDERS } from "./bots/make.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
 import { BRIEF_DECIDERS } from "./briefs/commands.ts";
+import { PROPOSE_DECIDERS } from "./briefs/propose.ts";
 import { CALL_DECIDERS, finishedCut } from "./calls/record.ts";
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { CONNECTION_DECIDERS } from "./connections/record.ts";
@@ -135,6 +136,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...IMPORT_SETTLE_DECIDERS,
   ...TOOL_DECIDERS,
   ...BRIEF_DECIDERS,
+  ...PROPOSE_DECIDERS,
   ...PUT_DECIDERS,
   ...CHECKIN_DECIDERS,
   ...CALL_DECIDERS,

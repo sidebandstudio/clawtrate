@@ -77,9 +77,12 @@ export function StillLight({
     const node = canvas.current;
     const g = node?.getContext("2d", { alpha: false });
     if (!node || !g) return;
+    // ResizeObserver reports the first size too. New colours need a fresh frame.
+    let painted = false;
     const draw = () => {
-      if (sizeCanvas(node))
-        drawLight(g, node.width, node.height, STILL_MOMENT, colours, false, STILL_SEED);
+      if (!sizeCanvas(node, painted)) return;
+      drawLight(g, node.width, node.height, STILL_MOMENT, colours, false, STILL_SEED);
+      painted = true;
     };
     const watch = new ResizeObserver(draw);
     watch.observe(node);

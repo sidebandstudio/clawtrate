@@ -385,7 +385,7 @@ export function ImportSheet({
     },
     [],
   );
-  const offer = copyOffer(state.connection, { readOnly: false });
+  const offer = copyOffer(state.connection);
 
   // The file read in core's order; nothing of a refused file is used or shown but its reason.
   const choose = async () => {

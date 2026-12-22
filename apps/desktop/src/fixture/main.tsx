@@ -27,9 +27,17 @@
 //   &calls=history, &calls=on                      past calls with the task's bot (call-scene.ts)
 //   &callspeech=on, &callbot=two …                 a call on scripted listening and voice (call-speech.ts)
 //   &speech=words, &speech=refused …                Dictate on the scripted speech source (speech.ts)
+//   &connections=on, &connections=granted …         Settings' App access on the engine (connections.ts)
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
-import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
+import {
+  App,
+  BridgeProvider,
+  markEditsForChecks,
+  requestUsagePage,
+  rosterKey,
+  rosterScope,
+} from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
@@ -54,6 +62,11 @@ import { withThemeDesigner } from "./theme-designer.ts";
 import { callScene } from "./call-scene.ts";
 import { fixtureCallSpeech } from "./call-speech.ts";
 import { fixtureSpeech } from "./speech.ts";
+import { connectionsScene, isConnectionsScene } from "./connections.ts";
+import { keepCaptionColor } from "../renderer/caption-color.ts";
+import { followComputerKeys } from "../renderer/computer-keys.ts";
+import { dispatchMenuShortcut } from "../renderer/menu-shortcut.ts";
+import { menuKeys } from "../window-keys.ts";
 
 const params = new URLSearchParams(location.search);
 
@@ -111,6 +124,68 @@ if (params.get("host") === "mac") {
   document.documentElement.dataset.platform = "darwin";
   document.documentElement.style.setProperty("--window-zoom", params.get("zoom") ?? "1");
 }
+// The Windows app's title row at the zoom `zoom` names: its caption buttons, 137 × 40 DIP at the
+// right as Chromium reports them, in CSS px as env(titlebar-area-*) gives them; `caption=left`
+// for a window laid out right to left, which has them at the left, and `caption=system` for a
+// window whose env() is left to say. `fullScreen=true` opens in full screen, where Windows still
+// gives the buttons' place, and `windowFullScreen` enters and leaves it, as the main process
+// tells the page. Each request for the window's menu is kept in `windowMenus`. The window's own
+// watch on F10 and Alt, before the page (main/index.ts), is the first listener here, and opens the
+// menu where the window does: under the brand, or at the row's foot where no brand is shown. The
+// caption buttons' colour is named in the theme-color meta tag, as the app names it.
+const windowMenus: { x: number; y: number; keyboard: boolean }[] = [];
+const windowMenu = {
+  open: (at: (typeof windowMenus)[number]) => void windowMenus.push(at),
+};
+const windowFullScreen = (full: boolean) =>
+  document.documentElement.toggleAttribute("data-full-screen", full);
+const onWindows = params.get("host") === "windows";
+if (onWindows) {
+  const zoom = Number(params.get("zoom") ?? "1");
+  const caption = params.get("caption");
+  const root = document.documentElement;
+  root.dataset.host = "desktop";
+  root.dataset.platform = "win32";
+  keepCaptionColor();
+  if (caption !== "system") {
+    root.style.setProperty("--titlebar-area-x", `${caption === "left" ? 137 / zoom : 0}px`);
+    root.style.setProperty("--titlebar-area-width", `calc(100vw - ${137 / zoom}px)`);
+    root.style.setProperty("--titlebar-area-height", `${40 / zoom}px`);
+  }
+  windowFullScreen(params.get("fullScreen") === "true");
+  let computerKeys = false;
+  followComputerKeys((focused) => {
+    computerKeys = focused;
+  });
+  const keys = menuKeys();
+  const watch = (type: "keyDown" | "keyUp") => (event: KeyboardEvent) => {
+    const key = {
+      type,
+      key: event.key,
+      isAutoRepeat: event.repeat,
+      isComposing: event.isComposing,
+      shift: event.shiftKey,
+      control: event.ctrlKey,
+      alt: event.altKey,
+      meta: event.metaKey,
+    };
+    if (!keys.press(key)) return;
+    if (key.key === "F10" && computerKeys) return;
+    // The window keeps the key from the page.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    const box = document.querySelector(".titlebar .window-menu")?.getBoundingClientRect();
+    windowMenu.open(
+      box?.width
+        ? { x: box.left, y: box.bottom, keyboard: true }
+        : { x: 0, y: 40 / zoom, keyboard: true },
+    );
+  };
+  window.addEventListener("keydown", watch("keyDown"), true);
+  window.addEventListener("keyup", watch("keyUp"), true);
+  window.addEventListener("pointerdown", keys.forget, true);
+  window.addEventListener("blur", keys.forget);
+}
 const sceneName = params.get("scene");
 const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   desktopUpdates: fixtureUpdates(params),
@@ -128,8 +203,6 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   long: Number(params.get("long") ?? 0),
   unnamedContext: params.get("context") === "unnamed",
   fullPairing: params.get("full") === "1",
-  device: params.get("device"),
-  deviceRead: params.get("deviceread"),
   phone: params.get("phone"),
   other: params.get("other"),
   engine: params.get("engine") === "on",
@@ -224,6 +297,10 @@ if (startTasks === "yes" || startTasks === "no" || startTasks === "noreason")
 const engineScene = params.get("engineupdate");
 if (isEngineUpdateScene(engineScene))
   bridge.setState((state) => engineUpdateScene(engineScene, state));
+// The engine owner's Google accounts in Settings' App access (`connections=`).
+const connectionsName = params.get("connections");
+if (isConnectionsScene(connectionsName))
+  bridge.setState((state) => connectionsScene(connectionsName, state));
 // Past calls with the open task's bot (`calls=`), on an engine that keeps them.
 if (params.has("calls"))
   bridge.setState((state) =>
@@ -232,6 +309,8 @@ if (params.has("calls"))
 // Otto's Usage page in the Work pane's Settings tab, with the budget form open for `budget=invalid`.
 if (params.get("uview") === "usage")
   requestUsagePage(params.get("bot") ?? OPEN_BOT, params.get("budget") === "invalid");
+// "Mark an edit" on a page, for the checks of marking before it ships (page-edits.ts).
+markEditsForChecks();
 // For tests and manual checks: change the state from the console.
 Object.assign(window, {
   clawtrateFixture: bridge,
@@ -244,6 +323,9 @@ Object.assign(window, {
   clawtrateSpeech: speech,
   clawtrateCallSpeech: callSpeech?.speech ?? null,
   clawtrateVoice: callSpeech?.voice ?? null,
+  windowMenus,
+  windowMenuShortcut: dispatchMenuShortcut,
+  windowFullScreen,
 });
 
 // The sheet has no app around it to apply the theme from the address.
@@ -255,7 +337,11 @@ createRoot(document.getElementById("root")!).render(
       {params.get("sheet") === "avatars" ? (
         <AvatarSheet />
       ) : (
-        <App info={bridge.info} onUnreadCount={(count) => (bridge.badge = count)} />
+        <App
+          info={bridge.info}
+          onUnreadCount={(count) => (bridge.badge = count)}
+          windowMenu={onWindows ? windowMenu : undefined}
+        />
       )}
     </BridgeProvider>
   </StrictMode>,

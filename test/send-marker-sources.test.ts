@@ -92,10 +92,24 @@ function site(node: ts.Node): string | undefined {
   return undefined;
 }
 
+// Only the parser decides what counts. An identifier is present literally or uses a Unicode
+// escape. Even a name spelled in pieces starts with a nonempty literal part, possibly after
+// the closing brace of a template substitution. Keep escapes at the start of a part too.
+function mayNameSite(text: string): boolean {
+  if (/CLAWTRATE_WORK_CONTEXT|chatSendParams|workContext|\\u|["'`}]\\/.test(text)) return true;
+  for (const [, part] of text.matchAll(/["'`}]([cw][a-zA-Z.]*)/g)) {
+    if (["chat.send", "workContext", "chatSendParams"].some((name) => name.startsWith(part!)))
+      return true;
+  }
+  return false;
+}
+
 /** Every site, as `file: kind` with how many times it occurs there, in the source under `dir`. */
 function sites(dir: string): Record<string, number> {
   const found: Record<string, number> = {};
   for (const file of ["packages", "apps"].flatMap((top) => sources(join(dir, top)))) {
+    const text = readFileSync(file, "utf8");
+    if (!mayNameSite(text)) continue;
     const name = relative(dir, file).split(sep).join("/");
     const visit = (node: ts.Node): void => {
       const kind = site(node);
@@ -104,7 +118,7 @@ function sites(dir: string): Record<string, number> {
       if (kind && !ts.isStringLiteralLike(node) && !ts.isCallExpression(node)) return;
       ts.forEachChild(node, visit);
     };
-    visit(ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true));
+    visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
   }
   return found;
 }
@@ -112,11 +126,6 @@ function sites(dir: string): Record<string, number> {
 describe("what isn't a person's message never carries the mark", () => {
   it("the mark enters a frame only in chat.send's parameters, which only deliver sends", () => {
     expect(sites(root)).toEqual({
-      // `sendParams`, and the one `chat.send`: `deliver`'s.
-      "packages/core/src/client.ts: chatSendParams": 1,
-      "packages/core/src/client.ts: chat.send": 1,
-      // Only to take it off, for a resend the gateway refused it on.
-      "packages/core/src/client.ts: workContext": 1,
       // The mark itself, and its words as a search finds them.
       "packages/core/src/send-marker.ts: marker": 2,
       "packages/core/src/send-size.ts: chatSendParams": 1,
@@ -125,8 +134,34 @@ describe("what isn't a person's message never carries the mark", () => {
       "packages/core/src/send-size.ts: marker": 2,
       "packages/core/src/send-size.ts: workContext": 1,
     });
-    // It parses every source file under packages/ and apps/: seconds on a busy machine (#916).
+    // This reads every source under packages/ and apps/ (#916).
   }, 30_000);
+
+  it("#2761: the source check still finds names split inside strings or written with escapes", () => {
+    const dir = mkdtempSync(join(tmpdir(), "send-marker-sources-"));
+    try {
+      mkdirSync(join(dir, "packages"));
+      mkdirSync(join(dir, "apps"));
+      // One source per case. A plain name in another line would bring the whole file in.
+      const cases = [
+        ['request("c" + "hat.send")', "chat.send"],
+        ['request(`${""}chat.${"send"}`)', "chat.send"],
+        ['request("\\x63hat.send")', "chat.send"],
+        ['delete params["work" + "Context"]', "workContext"],
+        ['sendSize["ch\\x61tSendParams"]()', "chatSendParams"],
+        ["const mark = CLAWTRATE_WORK_\\u0043ONTEXT", "marker"],
+      ] as const;
+      const expected: Record<string, number> = {};
+      for (const [i, [source, kind]] of cases.entries()) {
+        const file = `packages/example-${i}.ts`;
+        writeFileSync(join(dir, file), source);
+        expected[`${file}: ${kind}`] = 1;
+      }
+      expect(sites(dir)).toEqual(expected);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it("counts each site, in nested folders too", () => {
     const dir = mkdtempSync(join(tmpdir(), "send-marker-sources-"));

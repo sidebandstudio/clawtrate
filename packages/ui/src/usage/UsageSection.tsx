@@ -11,7 +11,6 @@ import {
   type Bot,
   type Budget,
   type ConnectionState,
-  type HostInfo,
   type LimitWindow,
   type BudgetRoutine,
   MAX_BOTS,
@@ -458,15 +457,7 @@ function RecordedRuns({ shown }: { shown: boolean }) {
 }
 
 /** Every budget, each with its count, and the form to add or change one. */
-function Budgets({
-  bots,
-  canSet,
-  announce,
-}: {
-  bots: readonly Bot[];
-  canSet: boolean;
-  announce: (text: string) => void;
-}) {
+function Budgets({ bots, announce }: { bots: readonly Bot[]; announce: (text: string) => void }) {
   const bridge = useBridge();
   const state = useClawtrateState();
   const usage = state.usage;
@@ -559,8 +550,8 @@ function Budgets({
               </span>
             </>
           );
-          // A saved budget's row opens its own form; read-only, it is a value only.
-          return canSet ? (
+          // A saved budget's row opens its own form.
+          return (
             <div key={budget.id} data-budget={budget.id}>
               <button
                 type="button"
@@ -575,13 +566,9 @@ function Budgets({
                 <ChevronIcon />
               </button>
             </div>
-          ) : (
-            <div className="b-row" key={budget.id} data-budget={budget.id}>
-              {main}
-            </div>
           );
         })}
-        {canSet && !adding && !edited && (
+        {!adding && !edited && (
           <div className="settings-card-row">
             <span className="settings-card-text">
               <span className="settings-card-title">Add a budget</span>
@@ -603,7 +590,7 @@ function Budgets({
           </div>
         )}
       </div>
-      {canSet && edited && (
+      {edited && (
         <div data-testid="budget-edit-form">
           <BudgetForm
             key={edited.id}
@@ -622,7 +609,7 @@ function Budgets({
           />
         </div>
       )}
-      {canSet && adding && (
+      {adding && (
         <div
           className="c-form"
           data-testid="budget-add-form"
@@ -830,14 +817,12 @@ function ByBotBars({
 export function useUsageSection({
   bots,
   connection,
-  info,
   announce,
   toNav,
   shown,
 }: {
   bots: readonly Bot[];
   connection: ConnectionState;
-  info: HostInfo;
   announce: (text: string) => void;
   toNav: ReactNode;
   shown: boolean;
@@ -864,7 +849,7 @@ export function useUsageSection({
             A budget is a warning, shown only: nothing on the gateway stops a bot at it. Each counts
             in your time unless it was set in another time zone.
           </InfoCard>
-          <Budgets bots={bots} canSet={!info.readOnly} announce={announce} />
+          <Budgets bots={bots} announce={announce} />
         </>
       )}
     </div>

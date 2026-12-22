@@ -289,7 +289,7 @@ export const MACHINES_WORDS = {
   yourPhone: "Your iPhone",
   line: "Where your bots live, other computers, and phones",
   /** What else search finds the section by. */
-  foundBy: ["computer", "machine", "server", "SSH", "phone", "pair", "devices"],
+  foundBy: ["computer", "machine", "server", "SSH", "phone", "iPhone", "pair", "devices"],
   yourBots: "Your bots",
   how: { ssh: "over SSH", tailscale: "over Tailscale", code: "with a setup code" },
   connected: (how: string) => `Connected · ${how}`,
@@ -356,6 +356,8 @@ export const MACHINES_WORDS = {
   removeCodeTitle: (name: string, here: string) => `Remove ${name} from ${here}?`,
   removeCodeLine: (name: string) => `Clawtrate and your bots keep running on ${name}.`,
   removedCode: (name: string, here: string) => `Removed ${name} from ${here}.`,
+  /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
+  setupElsewhere: "A computer is being set up in another window.",
 } as const;
 
 /**

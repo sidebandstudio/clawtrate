@@ -77,14 +77,17 @@ export type NoticeTarget = {
   taskKey: string;
   sessionId: string;
   card: "question" | "approval" | null;
+  /**
+   * On the engine, the request a question or an approval is about, by its card's id: each is told
+   * of once, and choosing it brings that very card into view.
+   */
+  requestId?: string;
 };
 
 export type TaskNotice = NoticeTarget & {
   event: NoticeEvent;
   title: string;
   body: string;
-  /** On the engine, the request a question or an approval is about: each is told of once. */
-  requestId?: string;
 };
 
 /** A time of day on this device's wall clock: an hour (0 to 23) and a minute (0 to 59). */
@@ -279,6 +282,26 @@ export function noticeStillOpens(target: NoticeTarget, state: NoticeState): bool
 }
 
 /**
+ * Whether the request a question's or an approval's notice is about is settled in `state`, as the
+ * rail's list says it (`settledAfter` there): its task's rows read on the connection open now of
+ * the gateway it came from, and that very task neither waiting, running nor queued, or gone. The
+ * task list carries only the request a task waits on now, but on the engine's record a task waits,
+ * runs or is queued while any request of it is open: one waiting on another request, or running a
+ * later message, may still have this one open. False for a notice with no request, and while the
+ * rows aren't read on the connection open now.
+ */
+export function requestSettled(
+  notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId">,
+  state: NoticeState,
+): boolean {
+  if (notice.requestId === undefined || rowsReadOn(state) !== notice.gatewayId) return false;
+  const task = state.tasksByBot[notice.botId]?.find(
+    (each) => each.key === notice.taskKey && each.sessionId === notice.sessionId,
+  );
+  return task === undefined || !["waiting", "running", "queued"].includes(task.status);
+}
+
+/**
  * The notifications the move from `before` to `after` makes (F-204): one per task whose status
  * moved to an event, while both show task rows read on the same connection of the same gateway;
  * none for a task first seen, a task without a session, a task switched off (its own setting, else
@@ -360,7 +383,7 @@ export type NotifierOptions = {
   view(): NoticeView;
   /**
    * Whether the task's end is still being checked: a failure the gateway marked not to show, whose
-   * history is being read to tell a quiet answer from a failure (`ClawtrateClient.outcomePending`).
+   * history is being read to tell a quiet answer from a failure.
    */
   settling?(taskKey: string): boolean;
   show(notice: TaskNotice): void;

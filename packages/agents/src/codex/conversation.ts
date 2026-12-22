@@ -35,6 +35,7 @@ export async function openConversation(rpc: Rpc, input: OpenSessionInput): Promi
     ...(instructions ? { developerInstructions: instructions } : {}),
   };
   if (resumeSessionId) {
+    input.beforeActing?.();
     const resumed = await rpc
       .request<ThreadStartResponse>("thread/resume", {
         ...params,
@@ -47,6 +48,7 @@ export async function openConversation(rpc: Rpc, input: OpenSessionInput): Promi
       });
     if (resumed) return { threadId: resumed.thread.id, gone: false, ran: ranOn(resumed) };
   }
+  input.beforeActing?.();
   const started = await rpc.request<ThreadStartResponse>("thread/start", params);
   return { threadId: started.thread.id, gone: Boolean(resumeSessionId), ran: ranOn(started) };
 }

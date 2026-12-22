@@ -15,16 +15,30 @@ export function diffNames(cwd: string, ...revisions: string[]): string[] {
     .filter(Boolean);
 }
 
-/** The plan's sparse checkout has the Git tree but no visual records on disk. */
-export function visualRecords(cwd: string): string[] {
-  return git(cwd, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", "visual/baselines")
+/** A linked record is still present when deciding whether to check both themes. */
+export function browserFiles(cwd: string): string[] {
+  const suites = ["visual", "e2e-engine", "e2e-packaged", "e2e-updates"];
+  return git(cwd, "ls-tree", "-r", "--name-only", "-z", "HEAD", "--", ...suites)
     .split("\0")
     .filter(Boolean);
 }
 
-export function changes(cwd: string, ref: string) {
+/** Only regular files can be selected as individual unit tests. */
+export function unitFiles(cwd: string, paths: readonly string[]): string[] {
+  return git(cwd, "ls-tree", "-r", "-z", "HEAD", "--", ...paths)
+    .split("\0")
+    .filter((line) => line.startsWith("100"))
+    .map((line) => line.slice(line.indexOf("\t") + 1));
+}
+
+export function branchDiff(cwd: string, ref: string) {
   const base = git(cwd, "merge-base", "--", ref, "HEAD").trim();
-  const paths = new Set(diffNames(cwd, base, "HEAD"));
+  return { base, files: diffNames(cwd, base, "HEAD") };
+}
+
+export function changes(cwd: string, ref: string) {
+  const { base, files: committed } = branchDiff(cwd, ref);
+  const paths = new Set(committed);
   // Keep index membership in the cache key. Some checks enumerate tracked files.
   const staged: string[] = [];
   const untracked: string[] = [];

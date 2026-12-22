@@ -747,6 +747,27 @@ describe("check-ins", () => {
     expect(e.record.snapshot(taskId).task).toMatchObject({ title: "Morning", unread: true });
   });
 
+  it("F-033: a search finds a check-in's message as the check-in's, not a person's", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    await e.worker.drain();
+    e.command("message.send", { taskId: checkIn(e.record, id)?.taskId, text: "Plan the week." });
+    const found = read(e.record, "messages.search", { text: "plan the" }) as {
+      value: { hits: { excerpt: string; role: string; checkInId?: string }[] };
+    };
+    expect(
+      // Both at one instant: their order is their ids'.
+      found.value.hits
+        .map(({ excerpt, role, checkInId }) => [excerpt, role, checkInId])
+        .sort(([a], [b]) => String(a).localeCompare(String(b))),
+    ).toEqual([
+      ["Plan the day.", "person", id],
+      ["Plan the week.", "person", undefined],
+    ]);
+  });
+
   it("a one-task check-in whose task was deleted or archived makes a new one", async () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
@@ -1614,6 +1635,13 @@ describe("#3365: a routine that writes a brief", () => {
     const peer = await connect(port);
     peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
     expect(await peer.next()).toMatchObject({ t: "welcome", briefs: true, briefRoutines: true });
+  });
+
+  it("#3890: the welcome tells an app a press on a proposal's card writes its receipt", async () => {
+    const { port } = await serve(engine().record);
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await peer.next()).toMatchObject({ t: "welcome", proposalReceipts: true });
   });
 
   it("#3365: is made with what it reads and where it goes, and a list and a read carry them", () => {

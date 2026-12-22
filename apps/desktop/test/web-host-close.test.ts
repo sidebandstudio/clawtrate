@@ -1,14 +1,14 @@
 // The web host's close ends every connection to it, even one a browser opened and never sent a
 // request on (a spare it keeps for the next request): until that is closed, the server never says
 // it has closed, and whatever waits on the close waits with it.
-import { createStore, initialState, type ClawtrateClient } from "@clawtrate/core";
+import { createStore, initialState } from "@clawtrate/core";
+import { createEngineSession, type EngineClient } from "@clawtrate/engine-client";
 import { writeFileSync } from "node:fs";
 import { connect, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import type { HostRuntime } from "../src/host/runtime.ts";
-import { startWebHost } from "../src/web-host/server.ts";
+import { startWebHost, type WebHostOptions } from "../src/web-host/server.ts";
 
 /** Whether `promise` settles within `ms`. */
 const within = (promise: Promise<unknown>, ms: number) =>
@@ -21,16 +21,16 @@ it("closes with a connection open that never sent a request, and ends that conne
   const staticDir = tempDir("clawtrate-static-");
   writeFileSync(join(staticDir, "index.html"), "<!doctype html><title>Clawtrate</title>");
   const store = createStore(initialState);
-  const runtime: HostRuntime = {
+  const runtime: WebHostOptions["runtime"] = {
     client: {
       store,
       get state() {
         return store.get();
       },
-      withdraw: () => {},
-    } as unknown as ClawtrateClient,
-    info: { kind: "web", version: "test", devGateway: null },
+    } as unknown as WebHostOptions["runtime"]["client"],
+    info: { kind: "web", version: "test" },
     policy: {},
+    session: (policy) => createEngineSession(runtime.client as unknown as EngineClient, policy),
   };
   const host = startWebHost({
     runtime,

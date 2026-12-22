@@ -2,15 +2,18 @@
 // bridge, host APIs, test builds of React or bot program are involved here.
 import { test, expect, type Page } from "@playwright/test";
 import { pageRuntime } from "../packages/engine/pages/build.ts";
-import { previewInChrome } from "../packages/engine/src/tools/page-preview.ts";
 import { compilePage } from "../packages/engine/src/tools/page.ts";
 
-async function mount(page: Page, input: { jsx: string } | { html: string }) {
+async function mount(
+  page: Page,
+  input: { jsx: string } | { html: string },
+  kept: [string, string][] = [],
+) {
   const { frame, worker } = await pageRuntime();
   const source = await compilePage(input, { botId: "example", botsRoot: "" });
   await page.goto("data:text/html,<!doctype html><body>");
   await page.evaluate(
-    ({ frame, worker, source }) => {
+    ({ frame, worker, source, kept }) => {
       const child = document.createElement("iframe");
       child.sandbox = "allow-scripts";
       child.style.cssText = "border:0;width:100%;height:720px";
@@ -18,17 +21,18 @@ async function mount(page: Page, input: { jsx: string } | { html: string }) {
         if (event.source !== child.contentWindow || !event.data?.clawtratePage) return;
         if (event.data.listening)
           child.contentWindow!.postMessage(
-            { openPage: true, source, runtime: worker, dark: false },
+            { openPage: true, source, runtime: worker, dark: false, kept },
             "*",
           );
         if (event.data.height) child.style.height = event.data.height + "px";
         if (event.data.error) document.body.dataset.error = event.data.error;
         if (event.data.log) document.body.dataset.log = event.data.log;
+        if (event.data.kept) document.body.dataset.kept = JSON.stringify(event.data.kept);
       });
       child.srcdoc = frame;
       document.body.append(child);
     },
-    { frame, worker, source },
+    { frame, worker, source, kept },
   );
   return page.frameLocator("iframe");
 }
@@ -166,82 +170,80 @@ test("F-065 a broken script reports a failure and the surrounding page still wor
   );
 });
 
-test("F-065 a private preview pictures a canvas at its real scale and a tall page to its end", async ({
+test("#3865 a page's localStorage starts with what the host gave back, and each change goes back to it", async ({
   page,
 }) => {
-  const { frame, worker, preview } = await pageRuntime();
-  // A canvas twice its drawn size and redrawn every frame, then enough page to pass the
-  // preview's own viewport, ending in a green bar.
-  const source = await compilePage(
+  const app = await mount(
+    page,
     {
-      html: `<style>body{margin:0;background:#fff}canvas{display:block;width:100%;height:auto}</style>
-      <canvas width="1440" height="720"></canvas>
-      <div style="height:1100px"></div><div style="height:40px;background:#0a0"></div>
+      html: `<input type="checkbox" id="deposit"><output></output><button id="fill">Fill</button>
       <script>
-        const context = document.querySelector("canvas").getContext("2d");
-        (function draw() {
-          context.fillStyle = "#c00"; context.fillRect(0, 0, 720, 720);
-          context.fillStyle = "#06c"; context.fillRect(720, 0, 720, 720);
-          requestAnimationFrame(draw);
-        })();
+        const box = document.getElementById("deposit"), out = document.querySelector("output");
+        box.checked = localStorage.getItem("deposit") === "on";
+        out.textContent = [localStorage.length, sessionStorage.length].join(" ");
+        box.addEventListener("change", () => localStorage.setItem("deposit", box.checked ? "on" : "off"));
+        document.getElementById("fill").addEventListener("click", () => {
+          try { localStorage.setItem("big", "x".repeat(40000)); out.textContent = "kept"; }
+          catch (error) { out.textContent = error.name + " " + localStorage.getItem("big"); }
+        });
       </script>`,
     },
-    { botId: "example", botsRoot: "" },
+    [
+      ["deposit", "on"],
+      ["seen", "yes"],
+    ],
   );
-  const capture = (offset: number) =>
-    previewInChrome(
-      preview,
-      { frame, worker, page: source, width: 728, offset, dark: true, check: "" },
-      new AbortController().signal,
-    ).catch((error: Error) => {
-      if (/Preview needs Chrome/.test(error.message)) return null;
-      throw error;
-    });
-  // Read the PNG back in this test's own browser. A negative y counts from the bottom.
-  const read = (png: string, points: [number, number][]) =>
-    page.evaluate(
-      async ({ png, points }) => {
-        const image = await createImageBitmap(
-          await (await fetch("data:image/png;base64," + png)).blob(),
-        );
-        const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
-        context.drawImage(image, 0, 0);
-        return {
-          height: image.height,
-          colors: points.map(([x, y]) =>
-            Array.from(
-              context.getImageData(x, y < 0 ? image.height + y : y, 1, 1).data.slice(0, 3),
-            ),
-          ),
-        };
-      },
-      { png, points },
-    );
-  const whole = await capture(0);
-  test.skip(!whole, "This machine has no Chrome, Chromium or Edge for the preview.");
-  if (!whole || typeof whole === "string" || !whole.png) throw new Error("No picture.");
-  const [red, blue, green, white] = [
-    [204, 0, 0],
-    [0, 102, 204],
-    [0, 170, 0],
-    [255, 255, 255],
-  ];
-  expect(
-    await read(whole.png, [
-      [100, 100],
-      [620, 100],
-      [364, -10],
+  await expect(app.locator("#deposit")).toBeChecked();
+  await expect(app.locator("output")).toHaveText("2 0");
+  await expect(page.locator("body")).not.toHaveAttribute("data-kept");
+  await app.locator("#deposit").uncheck();
+  await expect(page.locator("body")).toHaveAttribute(
+    "data-kept",
+    JSON.stringify([
+      ["deposit", "off"],
+      ["seen", "yes"],
     ]),
-  ).toEqual({ height: 1504, colors: [red, blue, green] });
-  const end = await capture(1200);
-  if (!end || typeof end === "string" || !end.png) throw new Error("No picture.");
-  // The right edge is the page itself, with no scrollbar drawn over it.
-  expect(
-    await read(end.png, [
-      [724, 100],
-      [364, -10],
-    ]),
-  ).toEqual({ height: 304, colors: [white, green] });
+  );
+  // Past the limit nothing is kept, and the page is told as a browser tells it.
+  await app.getByRole("button", { name: "Fill" }).click();
+  await expect(app.locator("output")).toHaveText("QuotaExceededError null");
+
+  // What isn't pairs of text is nothing.
+  const wrong = await mount(
+    page,
+    {
+      html: `<output></output><script>document.querySelector("output").textContent = localStorage.length</script>`,
+    },
+    [["deposit", 1]] as unknown as [string, string][],
+  );
+  await expect(wrong.locator("output")).toHaveText("0");
+});
+
+test("#3918 a page's sessionStorage takes a large write at start, as it always has", async ({
+  page,
+}) => {
+  const app = await mount(page, {
+    html: `<output></output><script>
+      sessionStorage.setItem("draft", "x".repeat(40000));
+      document.querySelector("output").textContent = sessionStorage.getItem("draft").length;
+    </script>`,
+  });
+  await expect(app.locator("output")).toHaveText("40000");
+  await expect(page.locator("body")).not.toHaveAttribute("data-error");
+});
+
+test("#3918 a page's localStorage counts what it keeps in bytes", async ({ page }) => {
+  const app = await mount(page, {
+    html: `<button>Fill</button><output></output><script>
+      document.querySelector("button").addEventListener("click", () => {
+        const out = document.querySelector("output");
+        try { localStorage.setItem("words", "文".repeat(18000)); out.textContent = "kept"; }
+        catch (error) { out.textContent = error.name + " " + localStorage.length; }
+      });
+    </script>`,
+  });
+  await app.getByRole("button", { name: "Fill" }).click();
+  await expect(app.locator("output")).toHaveText("QuotaExceededError 0");
 });
 
 test("F-065 a page's ordinary code works: selects, built events, storage, boxes, and one failing handler", async ({
@@ -453,9 +455,11 @@ test("F-065 inline handlers in the page's HTML run, with the names a browser giv
 // A 2 by 2 picture, every pixel 204, 68, 0.
 const png =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGM448IARAwQCgAg/gRB6hetNwAAAABJRU5ErkJggg==";
-test("F-065 a page can start with observers, animations, images and focus", async ({ page }) => {
+test("F-065 a page starts observers, animations and images and moves focus on a click", async ({
+  page,
+}) => {
   const app = await mount(page, {
-    html: `<button id="go">Go</button>
+    html: `<button id="go">Go</button><button id="next">Next</button>
     <div id="box" style="width:240px;padding:10px">Box</div>
     <canvas width="4" height="4"></canvas>
     <p id="seen"></p><p id="size"></p><p id="moved"></p><p id="image"></p><p id="focus"></p>
@@ -480,13 +484,13 @@ test("F-065 a page can start with observers, animations, images and focus", asyn
         text("image", image.complete + " " + image.naturalWidth);
       };
       image.src = "${png}";
-      document.getElementById("go").focus();
-      text("focus", document.activeElement.id);
-      document.getElementById("go").addEventListener("click", () => { box.style.width = "300px"; });
+      document.getElementById("go").addEventListener("click", () => {
+        box.style.width = "300px";
+        document.getElementById("next").focus();
+        text("focus", document.activeElement.id);
+      });
     </script>`,
   });
-  await expect(app.locator("#focus")).toHaveText("go");
-  await expect(app.locator("#go")).toBeFocused();
   await expect(app.locator("#seen")).toHaveText("far false");
   // The frame sizes boxes by their border, so 240 wide holds 220 of content.
   await expect(app.locator("#size")).toHaveText("220 in 240");
@@ -506,6 +510,10 @@ test("F-065 a page can start with observers, animations, images and focus", asyn
   await expect(app.locator("#seen")).toHaveText("far false, far true");
   await app.getByRole("button", { name: "Go" }).click();
   await expect(app.locator("#size")).toHaveText("280 in 300");
+  // The sandbox can deny focus before user interaction. Target a different
+  // button so the click alone cannot satisfy either focus assertion.
+  await expect(app.locator("#focus")).toHaveText("next");
+  await expect(app.locator("#next")).toBeFocused();
   await expect(page.locator("body")).not.toHaveAttribute("data-error");
 });
 
@@ -658,29 +666,6 @@ test("F-065 a failure with no words, or after a held-back start, still says the 
   });
   await expect(late.locator("p")).toHaveText("Loading");
   await expect(page.locator("body")).toHaveAttribute("data-error", /late start broke/);
-});
-
-test("F-065 a preview with no check waits for a held-back start to fail", async () => {
-  const { frame, worker, preview } = await pageRuntime();
-  const source = await compilePage(
-    {
-      html: `<p>Loading</p><script>setTimeout(() => { throw new Error("late start broke"); }, 600);</script>`,
-    },
-    { botId: "example", botsRoot: "" },
-  );
-  const result = await previewInChrome(
-    preview,
-    { frame, worker, page: source, width: 728, offset: 0, dark: true, check: "" },
-    new AbortController().signal,
-  ).catch((error: Error) => {
-    if (/Preview needs Chrome/.test(error.message)) return null;
-    throw error;
-  });
-  test.skip(
-    !result || /Preview needs Chrome/.test(typeof result === "string" ? result : result.text),
-    "No Chrome.",
-  );
-  expect(JSON.stringify(result)).toMatch(/late start broke/);
 });
 
 test("F-065 React's error keeps the components it passed through", async ({ page }) => {

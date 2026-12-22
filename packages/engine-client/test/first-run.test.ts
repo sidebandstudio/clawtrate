@@ -380,7 +380,7 @@ describe("the first-run page on the engine", () => {
     });
     const bridge = {
       desktopUpdates: noDesktopUpdates,
-      info: { kind: "desktop", version: "test", devGateway: null },
+      info: { kind: "desktop", version: "test" },
       getState: () => state,
       subscribe: () => () => {},
       send: () => Promise.reject(new Error("not in this test")),
@@ -450,7 +450,7 @@ describe("the first-run page on the engine", () => {
     });
     const bridge = {
       desktopUpdates: noDesktopUpdates,
-      info: { kind: "desktop", version: "test", devGateway: null },
+      info: { kind: "desktop", version: "test" },
       getState: () => state,
       subscribe: () => () => {},
       send: () => Promise.reject(new Error("not in this test")),

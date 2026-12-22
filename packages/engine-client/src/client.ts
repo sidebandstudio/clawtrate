@@ -355,7 +355,21 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     });
   };
 
-  const update = (change: (state: ClawtrateState) => ClawtrateState) => store.update(change);
+  // The Google accounts belong to one connection: any change that takes the client out of
+  // `connected` (a drop and its redial, a reattach, another engine) takes them too, so none is
+  // drawn, or guards a write, before the next connection's own first shell says them.
+  const update = (change: (state: ClawtrateState) => ClawtrateState) =>
+    store.update((state) => {
+      const next = change(state);
+      if (
+        state.connection.status !== "connected" ||
+        next.connection.status === "connected" ||
+        next.connections === undefined
+      )
+        return next;
+      const { connections: _leftConnection, ...rest } = next;
+      return rest;
+    });
   const connection = (change: Partial<ClawtrateState["connection"]>) =>
     update((state) => ({ ...state, connection: { ...state.connection, ...change } }));
   const send = (frame: ClientFrame) => socket?.send(JSON.stringify(frame));
@@ -397,9 +411,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const outbox = going.map((each) => each.row);
       return setTranscript(taskId, { ...loadingTranscript(taskId), outbox });
     }
-    const { turnLimitMinutes: limit, connection, bots, tasksByBot } = store.get();
+    const { turnLimitMinutes: limit, connection, bots, tasksByBot, transcripts } = store.get();
     const shown = shownRecord(record, hideOwn);
-    const transcript = transcriptOf(taskId, shown, clock.now(), limit, bots, tasksByBot);
+    const transcript = transcriptOf(
+      taskId,
+      shown,
+      clock.now(),
+      limit,
+      bots,
+      tasksByBot,
+      transcripts[taskId],
+    );
     const outbox = [...transcript.outbox, ...going.map((each) => each.row)];
     setTranscript(taskId, {
       ...transcript,
@@ -527,7 +549,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       case "result":
       case "answer":
-        return requests.settle(frame);
+        // A refusal can quote what it was sent, this device's own credential too.
+        return requests.settle(frame.ok ? frame : { ...frame, reason: hideOwn(frame.reason) });
       case "shell": {
         bots = frame.bots;
         const previousSubscriptions = subscriptions;

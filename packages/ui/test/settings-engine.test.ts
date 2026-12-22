@@ -349,4 +349,21 @@ describe("#3737: Settings in plain words", () => {
       }
     },
   );
+
+  it.each([
+    ["thinking", "general"],
+    ["commands", "general"],
+    ["quiet hours", "general"],
+    ["notifications", "general"],
+    ["long replies", "general"],
+    ["iphone", "gateway"],
+  ])("#3897: searching %s on the engine finds %s", (query, section) => {
+    const found = settingEntries(true).filter(
+      ([, name, line, also = []]) =>
+        findIn(name, query) ||
+        (line !== null && findIn(line, query)) ||
+        also.some((word) => findIn(word, query)),
+    );
+    expect(found.map(([each]) => each)).toEqual([section]);
+  });
 });

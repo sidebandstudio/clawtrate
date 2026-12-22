@@ -22,6 +22,7 @@ import {
   type IpcMainInvokeEvent,
   Menu,
   MessageChannelMain,
+  nativeTheme,
   Notification,
   type WebFrameMain,
   nativeImage,
@@ -40,6 +41,7 @@ import {
   type EngineSocket,
   type HostClient,
 } from "@clawtrate/engine-client";
+import { botComputer } from "@clawtrate/engine/computer";
 import { acceptComputer, appComputer, installedComputer } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
@@ -74,6 +76,15 @@ import {
   windowBackgroundOf,
   writeWindowBackground,
 } from "./window-background.ts";
+import {
+  CAPTION_HEIGHT,
+  captionColors,
+  contrastColors,
+  menuAt,
+  windowFrame,
+  type CaptionColors,
+} from "./window-frame.ts";
+import { menuKeys } from "../window-keys.ts";
 import { APP_ID, windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
@@ -85,6 +96,7 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
+import { addedOnceFile, afterLoginStart, loginItemKeeper, opensWindow } from "./login-item.ts";
 import { menuBarOf, quitQuestion, staysOnLastClose } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
@@ -134,6 +146,17 @@ import {
 import { resolveSetupLaunch } from "../setup/sandbox.ts";
 import { desktopStartup, privateDataFolder } from "../setup/startup.ts";
 import { accountHome } from "../setup/world.ts";
+import { leaveConsole, leavesConsole } from "./windows-console.ts";
+
+// Started from a console on Windows, the app hands its launch to a copy the console can't close.
+// This runs before Electron's message loop exists, so the exit is immediate and nothing below runs.
+if (
+  leavesConsole(process.platform, app.isPackaged, process.env, {
+    has: hasSwitch,
+    value: switchValue,
+  })
+)
+  leaveConsole(process.env, app);
 
 app.setName("Clawtrate");
 // On Windows, the taskbar button belongs to the installer's shortcuts from the first window.
@@ -193,6 +216,8 @@ const pairedDevices = pairedDevicesHost(() =>
 let window: BrowserWindow | null = null;
 /** Set once the IPC handlers are in place, so a window can be opened for a link. */
 let started = false;
+/** The person opened Clawtrate, or a link, before it had started: a launch at login opens its window then. */
+let openAsked = false;
 /**
  * Set as the app begins to quit, and kept: from then on no link is taken in and no window opens
  * or comes forward.
@@ -231,7 +256,12 @@ const APP_DOCUMENT = documentUrl(APP_PAGE);
  * null once that frame committed anything else. A navigation within a document commits nothing,
  * so a page that changes its own address does not become the app's page.
  */
-let committedPage: { contents: WebContents; frame: WebFrameMain } | null = null;
+let committedPage: {
+  contents: WebContents;
+  frame: WebFrameMain;
+  /** The focused picture takes function keys while the person controls another computer. */
+  computerKeys: boolean;
+} | null = null;
 /** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
 let pageCommits = 0;
 // Commands in transit from the previous chat must never follow a change of focus.
@@ -248,7 +278,7 @@ function trackPage(contents: WebContents): void {
     pageCommits += 1;
     lastSentState.delete(contents);
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
-      committedPage = { contents, frame: contents.mainFrame };
+      committedPage = { contents, frame: contents.mainFrame, computerKeys: false };
     else if (committedPage?.contents === contents) committedPage = null;
   });
 }
@@ -327,18 +357,22 @@ const KEYCHAIN_CHECK = keychainCheckName(
 if (KEYCHAIN_CHECK) app.setName(KEYCHAIN_CHECK);
 
 const macMode = computerMode(process.platform, app.isPackaged, SETUP.kind);
+/** A person's own installed Mac app, which nothing automates: the only one that opens at login. */
+const realMac = process.platform === "darwin" && app.isPackaged && SETUP.kind === "production";
 const invitation = process.platform === "darwin" ? computerInvitation(process.argv) : null;
 const background = invitation !== null;
 if (background) app.setActivationPolicy("accessory");
 
 function createWindow(hostReady?: Promise<void>): BrowserWindow {
   const boundsPath = join(app.getPath("userData"), "window-bounds.json");
+  // Match the saved ground before the page has supplied its title row colour.
+  const backgroundColor = readWindowBackground(join(app.getPath("userData"), "window-background"));
+  const initialRow = process.platform === "win32" ? captionColors(backgroundColor) : null;
   const win = new BrowserWindow({
     title: "Clawtrate",
     ...windowBounds(boundsPath),
     show: false,
-    // The chosen theme's ground, as the page last gave it: dark until a person chooses otherwise.
-    backgroundColor: readWindowBackground(join(app.getPath("userData"), "window-background")),
+    backgroundColor,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
     // The window controls, centred in the 40 px title row (docs/design/titlebar.md). Measured in
     // a capture of this window: the buttons' circles start 1 px right of this point and their
@@ -346,6 +380,8 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     // x 13 starts them 14 px in, as far as they sit from the top, 14.5 px clear of the mark at
     // 80. hiddenInset's own placement put the centre line at 18.75.
     ...(process.platform === "darwin" ? { trafficLightPosition: { x: 13, y: 12 } } : {}),
+    // Windows: no system title bar or menu bar; its caption buttons over the title row's right end.
+    ...windowFrame(process.platform, initialRow && windowCaptionColors(initialRow)),
     ...(process.platform === "darwin" ? {} : { icon: join(RESOURCES, "icon.png") }),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
@@ -375,6 +411,12 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     win.on("hide", menuItem.windowChanged);
     win.on("minimize", menuItem.windowChanged);
     win.on("restore", menuItem.windowChanged);
+  } else if (process.platform === "win32") {
+    // Keep the application menu and its accelerators. Only Menu, F10 or Alt should open it.
+    win.setMenuBarVisibility(false);
+    followCaptionColors(win, initialRow!);
+    followMenuKeys(win);
+    followFullScreen(win);
   }
   win.on("closed", () => {
     if (window !== win) return;
@@ -391,6 +433,122 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
 
   void win.loadURL(APP_PAGE);
   return win;
+}
+
+/**
+ * Windows' caption buttons in the title row's colours, which the page names as its theme colour
+ * (renderer/caption-color.ts), or in the system's own while Windows uses a high-contrast theme.
+ */
+function windowCaptionColors(row: CaptionColors): CaptionColors {
+  if (!nativeTheme.inForcedColorsMode) return row;
+  try {
+    return (
+      contrastColors(
+        systemPreferences.getColor("window"),
+        systemPreferences.getColor("window-text"),
+      ) ?? row
+    );
+  } catch {
+    // Keep the row legible if Windows cannot supply both system colours.
+    return row;
+  }
+}
+
+function followCaptionColors(win: BrowserWindow, initial: CaptionColors): void {
+  let row = initial;
+  const apply = () => {
+    if (!win.isDestroyed()) win.setTitleBarOverlay(windowCaptionColors(row));
+  };
+  win.webContents.on("did-change-theme-color", (_event, color) => {
+    row = captionColors(color) ?? row;
+    apply();
+  });
+  nativeTheme.on("updated", apply);
+  win.on("closed", () => nativeTheme.off("updated", apply));
+}
+
+/** Read only the anchor. This may run after the window has already opened the menu. */
+const MENU_BUTTON_POINT = `(() => {
+  const box = document.querySelector(".titlebar .window-menu")?.getBoundingClientRect();
+  return box?.width ? { x: box.left, y: box.bottom, keyboard: true } : null;
+})()`;
+
+/** The window opens the menu itself, even if its page hasn't started. */
+function followMenuKeys(win: BrowserWindow): void {
+  const keys = menuKeys();
+  const contents = win.webContents;
+  let pending: ReturnType<typeof setTimeout> | undefined;
+  const cancel = () => {
+    keys.forget();
+    clearTimeout(pending);
+    pending = undefined;
+  };
+  contents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) cancel();
+  });
+  contents.on("did-navigate", cancel);
+  win.on("blur", cancel);
+  win.on("closed", cancel);
+  contents.on("before-input-event", (event, input) => {
+    // Measuring the button takes a round trip. Keep keys intended for the menu from acting
+    // on the field underneath it. Escape dismisses the request even before the menu appears.
+    if (pending !== undefined && input.type === "keyDown") {
+      if (input.isComposing) return cancel();
+      event.preventDefault();
+      if (input.key === "Escape") cancel();
+      return;
+    }
+    if (!keys.press(input)) return;
+    if (input.key === "F10" && committedPage?.contents === contents && committedPage.computerKeys)
+      return;
+    event.preventDefault();
+    cancel();
+    const menu = Menu.getApplicationMenu();
+    if (!menu) return;
+    const fallback = () =>
+      menu.popup({ window: win, x: 0, y: CAPTION_HEIGHT, sourceType: "keyboard" });
+    if (contents.isLoadingMainFrame()) return fallback();
+    const page = { sender: contents, senderFrame: contents.mainFrame };
+    if (!fromAppPage(page)) return fallback();
+
+    const commits = pageCommits;
+    const open = (point?: unknown) => {
+      if (pending !== timer) return;
+      clearTimeout(timer);
+      pending = undefined;
+      if (commits !== pageCommits || win.isDestroyed() || !fromAppPage(page)) return;
+      const at = menuAt(point, contents.getZoomFactor(), win.getContentBounds());
+      if (at) menu.popup({ window: win, ...at });
+      else fallback();
+    };
+    // A stalled renderer must not take the native menu with it.
+    const timer = setTimeout(open, 100);
+    pending = timer;
+    // The bridge still reports the key. Only this measurement can position its menu.
+    contents.send("clawtrate:window-menu-key");
+    void contents.executeJavaScript(MENU_BUTTON_POINT).then(open, () => open());
+  });
+  // Only before-mouse-event sees a click in a frame that runs in its own process.
+  contents.on("before-mouse-event", (_event, mouse) => {
+    if (mouse.type === "mouseDown") cancel();
+  });
+  contents.on("input-event", (_event, input) => {
+    if (input.type === "touchStart") cancel();
+  });
+}
+
+/**
+ * Whether the window is in full screen, for the page's title row: Windows draws no caption buttons
+ * there but still says where they would be (titlebar.css). Told on each change, and to a page that
+ * has just loaded.
+ */
+function followFullScreen(win: BrowserWindow): void {
+  const tell = () => {
+    if (!win.isDestroyed()) win.webContents.send("clawtrate:full-screen", win.isFullScreen());
+  };
+  win.on("enter-full-screen", tell);
+  win.on("leave-full-screen", tell);
+  win.webContents.on("did-finish-load", tell);
 }
 
 /**
@@ -766,8 +924,15 @@ async function startInterface(): Promise<void> {
     withUpdates((updates, on: unknown) => updates.setBackgroundDownload(on)),
   );
   const starting = startOnEngine();
-  const firstWindow = createWindow(ready.promise);
-  if (!(await starting)) return;
+  // Opened by macOS at login (#4123): as after the last window closed, with no window and no Dock
+  // icon, until the person opens Clawtrate.
+  const atLogin = !opensWindow(realMac, realMac && app.getLoginItemSettings().wasOpenedAtLogin);
+  if (atLogin) app.dock?.hide();
+  const firstWindow = atLogin ? null : createWindow(ready.promise);
+  if (!(await starting)) {
+    if (atLogin) app.quit();
+    return;
+  }
   const { client, info, policy } = engine!;
   const userDir = app.getPath("userData");
   const updates = await startDesktopUpdates({
@@ -777,6 +942,8 @@ async function startInterface(): Promise<void> {
     arch: process.arch,
     downloadDir: join(userDir, "updates"),
     store: createUpdatePreferenceStore(join(userDir, "update-preferences.json")),
+    // The Windows installer waits for the app to quit before it updates it.
+    ...(process.platform === "win32" && { quitAfterLaunch: () => app.quit() }),
     changed(snapshot) {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:update:changed", snapshot);
@@ -1033,6 +1200,18 @@ async function startInterface(): Promise<void> {
       count,
     );
   });
+  // This only leaves a real key with the focused page. It cannot send input by itself.
+  ipcMain.on("clawtrate:computer-keys", (event, focused: unknown) => {
+    if (process.platform !== "win32" || !fromAppPage(event) || !committedPage) return;
+    committedPage.computerKeys = focused === true;
+  });
+  // The window's menu, from the title row's menu button or Alt or F10: Windows shows no menu bar.
+  ipcMain.on("clawtrate:window-menu", (event, raw: unknown) => {
+    if (process.platform !== "win32" || !fromAppPage(event)) return;
+    const owner = BrowserWindow.fromWebContents(event.sender);
+    const at = owner && menuAt(raw, event.sender.getZoomFactor(), owner.getContentBounds());
+    if (owner && at) Menu.getApplicationMenu()?.popup({ window: owner, ...at });
+  });
   // System notifications (docs/design/notifications.md): made here from the engine's state, so
   // they come with the window closed too. Choosing one brings the window, which takes its task.
   // Only a person's own packaged app reaches the system: never a development build or a test.
@@ -1108,10 +1287,23 @@ async function startInterface(): Promise<void> {
   // waiting link: any other caller gets nothing and leaves the link for it.
   ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
 
-  if (quitting || firstWindow.isDestroyed()) return;
+  if (quitting || firstWindow?.isDestroyed()) return;
   started = true;
   window = firstWindow;
   ready.resolve();
+  // At login: the window the person asked for meanwhile, the menu bar, or, with nothing to keep
+  // working here, it goes, as the last window's close would.
+  if (atLogin) {
+    const next = afterLoginStart(
+      openAsked,
+      staysOnLastClose(process.platform, menuState(), menuItem.active),
+    );
+    if (next === "quit") {
+      app.quit();
+      return;
+    }
+    if (next === "window") window = createWindow();
+  }
   // Local routines keep running even when the window is reading a remote chat.
   if (thisMac) {
     const refresh = () =>
@@ -1125,10 +1317,22 @@ async function startInterface(): Promise<void> {
     app.on("window-all-closed", refresh);
     app.on("browser-window-created", refresh);
     refresh();
+    // Once bots live here, Clawtrate opens at login so they can keep using this Mac (#4123).
+    const keepAtLogin = loginItemKeeper(
+      realMac,
+      {
+        status: () => app.getLoginItemSettings().status,
+        register: () => app.setLoginItemSettings({ openAtLogin: true }),
+      },
+      addedOnceFile(join(userDir, "login-item-added")),
+    );
+    const atLoginKept = () => keepAtLogin(menuState());
+    batchSnapshots(thisMac.store.subscribe, atLoginKept);
+    atLoginKept();
   }
   // Pictures opened before go once the window is asked for, so their removal never holds it up.
   pictures.clear();
-  if (process.env.CLAWTRATE_SCREENSHOT)
+  if (process.env.CLAWTRATE_SCREENSHOT && window)
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 
   app.on("activate", () => {
@@ -1157,7 +1361,10 @@ const computer =
         (socket, ended) =>
           acceptComputer(
             socket,
-            (stop) => installedComputer(APP_ID, join(process.resourcesPath, "..", "Helpers"), stop),
+            (stop) =>
+              botComputer(
+                installedComputer(APP_ID, join(process.resourcesPath, "..", "Helpers"), stop),
+              ),
             menuItem.activity,
             ended,
           ),
@@ -1187,7 +1394,11 @@ app.on("window-all-closed", () => {
 
 /** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */
 function openWindow(): void {
-  if (!started || quitting) return;
+  if (quitting) return;
+  if (!started) {
+    openAsked = true;
+    return;
+  }
   // The person chose it: the app comes in front of the one they were in.
   app.focus({ steal: true });
   if (!window) window = createWindow();
@@ -1262,7 +1473,11 @@ function bringForward(): void {
 /** A link from the system: held for the window, which comes forward, or opens if there is none. */
 function openLink(raw: string): void {
   links.receive(raw);
-  if (!window && started) window = createWindow();
+  if (!started) {
+    openAsked = true;
+    return;
+  }
+  if (!window) window = createWindow();
   else bringForward();
 }
 
@@ -1283,6 +1498,11 @@ if (background && !computer) {
     if (quitting) return;
     promote();
     openLink(url);
+  });
+  // macOS reopening Clawtrate while it starts, as a Finder or Spotlight open does: a launch at login
+  // opens its window once started. The first launch itself is no reopen.
+  app.on("activate", () => {
+    if (!started && !quitting) openAsked = true;
   });
   app.on("second-instance", (_event, argv, _cwd, data) => {
     if (quitting) return;

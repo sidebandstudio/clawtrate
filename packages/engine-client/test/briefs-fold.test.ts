@@ -461,6 +461,18 @@ describe("#3558: whether the engine's brief routines can name their chat", () =>
     const first = welcomed(initialState.connection, welcome({ briefRoutines: true }), 0);
     expect(welcomed(first, welcome(), 1).briefRoutines).toBe(false);
   });
+
+  it("#3890: whether it writes a proposal's receipt is its welcome's `proposalReceipts`, false for an engine from before", () => {
+    const receipts = (more: Record<string, unknown>) =>
+      welcomed(initialState.connection, welcome(more), 0).proposalReceipts;
+    expect(receipts({ proposalReceipts: true })).toBe(true);
+    // An engine from before, such as one rolled back to, says nothing: the card offers no press.
+    expect(receipts({ briefRoutines: true })).toBe(false);
+    for (const odd of ["true", 1, {}, null])
+      expect(receipts({ proposalReceipts: odd })).toBe(false);
+    const first = welcomed(initialState.connection, welcome({ proposalReceipts: true }), 0);
+    expect(welcomed(first, welcome(), 1).proposalReceipts).toBe(false);
+  });
 });
 
 describe("#3558: a brief with no routine behind it", () => {

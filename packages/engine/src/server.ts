@@ -8,6 +8,7 @@ import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
 import { answerableApproval, createPushNotifier, pushAllowed, pushKindOf } from "./devices/push.ts";
 import { LAN_HOST, type Lan } from "./lan/lan.ts";
+import { readHelp } from "./help.ts";
 import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
@@ -15,7 +16,7 @@ import type { Live } from "./turns/live.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
 import { viewEvent, viewHeld } from "./older-view.ts";
-import type { FollowResult, Payload, StoredEvent } from "./types.ts";
+import type { FollowResult, Payload, Snapshot, StoredEvent } from "./types.ts";
 import {
   AGENTS,
   CALL_DROP_MS,
@@ -60,6 +61,7 @@ import {
   FOLLOW_SCOPE,
   readScope,
 } from "./wire/scopes.ts";
+import type { MachineHub, MachineLink } from "./remote.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
 /**
@@ -72,7 +74,7 @@ export const MAX_LIVE_BUFFERED_BYTES = 64 * 1024;
 /** Until `hello` is accepted, `ws` closes the socket (1009) on a frame longer than this. */
 export const MAX_HELLO_BYTES = 4096;
 /** After `hello`, past this `ws` closes the socket (1009) unread; between the two it is refused. */
-const HARD_FRAME_BYTES = 4 * MAX_CLIENT_FRAME_BYTES;
+export const HARD_FRAME_BYTES = 4 * MAX_CLIENT_FRAME_BYTES;
 /** The owner's secret is at least this long. */
 export const MIN_SECRET_CHARS = 32;
 /** And has at least this many different characters. */
@@ -121,8 +123,8 @@ export interface EngineServerOptions {
   port?: number;
   /** The computer the engine runs on, said in every `welcome`; left out when unknown. */
   computer?: { host: string; os: string; arch: string };
-  /** Only a Mac host with the private viewer can offer this to paired managers. */
-  macComputer?: true;
+  /** An installed app can accept a bot grant without sharing a viewer. */
+  macComputer?: true | "access";
   virtualScreen?: true;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
@@ -168,6 +170,8 @@ export interface EngineServerOptions {
    * approval, or a turn's end; none sends nothing. `log` is told a fixed line when one fails.
    */
   push?: { url: string; log?: (line: string) => void };
+  /** Runs turns on the machines bots work on, over each one's socket; without it none runs. */
+  machines?: MachineHub;
 }
 
 type Answered = { value: unknown } | { refused: string; kind?: AskEndKind | RefusalKind };
@@ -266,6 +270,8 @@ interface Connection {
    * `KINDS_READ_UNNAMED`: it is sent nothing of another (`kinds-view.ts`).
    */
   kinds: ReadonlySet<string>;
+  /** A machine's session: its link to the turns it runs. */
+  work?: MachineLink | undefined;
 }
 
 /** The most agent kinds a connection may name, and the longest name of one. */
@@ -327,7 +333,7 @@ export function checkOwnerSecret(secret: unknown): void {
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
-  const { tools, programs, tunnel, lan, sessionsChanged, push } = options;
+  const { tools, programs, tunnel, lan, sessionsChanged, push, machines } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
@@ -369,6 +375,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     ...record.readers(),
     "devices.list": () => ({ value: devices.list(deviceConnected) }),
     "machines.list": () => ({ value: devices.list(deviceConnected, true) }),
+    "help.check": (payload: Payload) => readHelp(record, programs, payload, clock.now()),
     ...readers,
   };
   const startId = randomUUID();
@@ -499,6 +506,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     // Undo of a chat deletes a task, which takes `operate` besides the import's `manage`.
     if (kind === "import.undo.task" && !scopes.includes("operate"))
       return { t: "result", id, ok: false, reason: "not allowed" };
+    // A folder of the person's choosing lets a program run on it, as a confirm does: the owner's
+    // alone. With none given, the engine makes the subscription's own, which `manage` may ask for.
+    if (kind === "subscription.add" && payload.home != null && !scopes.includes("owner"))
+      return { t: "result", id, ok: false, reason: "not allowed" };
     // A task a message links is one its bot may read from then on: only a caller that may read
     // it links it. The refusal is about every link at once, so it names none.
     const links = kind === "message.send" || kind === "task.create" ? payload.links : undefined;
@@ -517,7 +528,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             (state) => state.request(turnId, requestId)?.action?.computer,
           );
           const mayGrant =
-            scopes.includes("owner") || (options.macComputer === true && scopes.includes("manage"));
+            scopes.includes("owner") || (options.macComputer && scopes.includes("manage"));
           if (permission && (permission !== "consent" || !mayGrant))
             return { t: "result", id, ok: false, reason: "not allowed" };
         }
@@ -749,10 +760,29 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       const sent = events.map((event) => viewEvent(event, connection));
       return send(connection, { t: "task.events", taskId, events: sent });
     }
-    const { sequence, task, ...rest } = result.snapshot;
+    sendSnapshot(connection, taskId, result.snapshot);
+  };
+
+  /** The task as it is now. One that is gone is followed no more, as after its deletion. */
+  const sendSnapshot = (connection: Connection, taskId: string, snapshot: Snapshot): void => {
+    const { sequence, task, ...rest } = snapshot;
     connection.tasks.set(taskId, sequence);
     const held = viewHeld(rest, connection);
     send(connection, { t: "task.snapshot", taskId, sequence, task: task ?? null, ...held });
+    if (task === undefined) unfollowTask(connection, taskId);
+  };
+
+  /**
+   * A bot's purge took its tasks with it, and no event names each one: whoever follows one is sent
+   * it as a follow of it is answered now, the task gone.
+   */
+  const tasksGone = (): void => {
+    for (const connection of connections) {
+      for (const taskId of [...connection.tasks.keys()]) {
+        if (record.view((state) => state.task(taskId)) !== undefined) continue;
+        sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE));
+      }
+    }
   };
 
   const unfollowTask = (connection: Connection, taskId: string): void => {
@@ -794,6 +824,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
     welcome(connection, given, session?.id);
+    // Only a session with `work`, which no other scope comes with, runs turns.
+    if (session !== undefined && given.includes("work")) {
+      connection.work = machines?.link(session.id, (body) => send(connection, { t: "work", body }));
+    }
   };
 
   /**
@@ -884,8 +918,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefs: true,
       briefRoutines: true,
       routineGuards: true,
+      proposalReceipts: true,
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
-      ...(options.macComputer && scopes.includes("manage") && { macComputer: true as const }),
+      ...(options.macComputer &&
+        scopes.includes("manage") && {
+          macComputer: true as const,
+          ...(options.macComputer === "access" && { macAccessOnly: true as const }),
+        }),
       ...(options.virtualScreen && scopes.includes("manage") && { virtualScreen: true as const }),
       ...welcomed,
       scopes: [...scopes],
@@ -1025,6 +1064,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         }
         devices.revoke(deviceId, true);
         return;
+      case "work":
+        if (!scopes.includes("work")) return refuse(connection, "credential");
+        return connection.work?.receive(frame.body);
     }
   };
 
@@ -1068,6 +1110,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     socket.on("close", () => {
       cancelDeadline();
       connection.gone.abort();
+      connection.work?.close();
       for (const taskId of [...connection.live.keys()]) unfollowTask(connection, taskId);
       connections.delete(connection);
       const { deviceId } = connection;
@@ -1337,7 +1380,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   schedulePing();
 
   const unsubscribe = record.subscribe((event) => {
-    if (event.kind === "bot.purged") purged(event.payload);
+    if (event.kind === "bot.purged") {
+      purged(event.payload);
+      tasksGone();
+    }
     queueShell();
     markUnread(event);
     notify(event);

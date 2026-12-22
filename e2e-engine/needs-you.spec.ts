@@ -1,7 +1,7 @@
 // What needs you, on the rail: each question and approval a task waits on, led by the decision and
 // what answering it changes, with the task it came from. A request answered on another device goes
-// quiet here before its notification is ever chosen; choosing a notification opens its task and
-// answers nothing; one request makes one notification. Apart from them, in Your plan, a plan's limit
+// quiet here, and its notification is closed, before it is ever chosen; choosing a notification
+// opens its task and answers nothing; one request makes one notification. Apart from them, in Your plan, a plan's limit
 // says when it was read, and a stale, a missing and an unreachable one each say so with no number.
 // The engine is this file's own (needs-you-engine.ts), with two apps on it; the notifications are
 // the desktop host's own, shown on a stand-in of the system's.
@@ -9,6 +9,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { startNotifications } from "../apps/desktop/src/main/notifications.ts";
 import type { NoticeTarget } from "../packages/core/src/index.ts";
+import { answeredAs } from "./answers.ts";
 import {
   CONNECTOR,
   MAC_ASK,
@@ -76,16 +77,18 @@ async function picture(page: Page, name: string, list = false) {
 
 /**
  * The desktop host's notifications, following the first app as its window's host does, on a
- * stand-in of the system's: each one shown, and what choosing it hands the window.
+ * stand-in of the system's: each one shown, whether the host closed it, and what choosing it hands
+ * the window.
  */
 async function notifications(viewer: Viewer) {
-  const shown: { title: string; body: string; choose: () => void }[] = [];
+  const shown: { title: string; body: string; choose: () => void; closed: boolean }[] = [];
   const host = startNotifications({
     system: {
       show(text, events) {
-        shown.push({ ...text, choose: events.chosen });
+        const entry = { ...text, choose: events.chosen, closed: false };
+        shown.push(entry);
         events.shown();
-        return { close() {} };
+        return { close: () => (entry.closed = true) };
       },
     },
     file: { read: async () => null, write: async () => {} },
@@ -108,14 +111,20 @@ async function notifications(viewer: Viewer) {
   return { after, take: (): NoticeTarget | null => host.take(), stop: () => host.stop() };
 }
 
+async function openSettings(page: Page) {
+  await page.goto(own.url);
+  // The page can load before the engine answers and the app installs its shortcut.
+  await expect(page.getByRole("textbox", { name: /^Message / })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+,");
+}
+
 // First, while this file's engine has run nothing yet.
 test("#3783 review: Back to settings then Your plan on a narrow layout starts with Recorded runs closed", async ({
   page,
 }) => {
   await seedBot(own.url, "Beechwood");
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(own.url);
-  await page.keyboard.press("ControlOrMeta+,");
+  await openSettings(page);
   const plan = settingsPage(page).getByRole("button", { name: "Your plan", exact: true });
   await plan.click();
   const counts = page.getByTestId("recorded-runs").getByRole("button", { name: "Recorded runs" });
@@ -148,10 +157,7 @@ test("#3783 review: coming back to Your plan reads the runs again only on a pres
   const reads = () => sent.filter((type) => type === "readWorkCounts").length;
   for (const narrow of [true, false]) {
     await page.setViewportSize(narrow ? { width: 390, height: 844 } : { width: 1440, height: 900 });
-    await page.goto(own.url);
-    // The app is up before the shortcut: it has opened a bot's conversation.
-    await expect(page.getByRole("textbox", { name: /^Message / })).toBeVisible();
-    await page.keyboard.press("ControlOrMeta+,");
+    await openSettings(page);
     const settings = settingsPage(page);
     const plan = settings.getByRole("button", { name: "Your plan", exact: true });
     const counts = page.getByTestId("recorded-runs").getByRole("button", { name: "Recorded runs" });
@@ -177,7 +183,7 @@ test("#3783 review: coming back to Your plan reads the runs again only on a pres
   }
 });
 
-test("#3783: a question answered on another device goes quiet here before its notification is chosen, and makes one notification", async ({
+test("#3783: a question answered on another device goes quiet here and closes its notification before it is chosen, and makes one notification", async ({
   page,
 }) => {
   const botId = await seedBot(own.url, "Sorrel");
@@ -200,7 +206,7 @@ test("#3783: a question answered on another device goes quiet here before its no
     await expect(row).not.toHaveAttribute("data-settled");
     await expect(needs(page).getByLabel("1 waiting")).toBeVisible();
     await expect.poll(() => notified.after().length).toBe(1);
-    expect(notified.after()[0]).toMatchObject({ title: "Sorrel" });
+    expect(notified.after()[0]).toMatchObject({ title: "Sorrel", closed: false });
     await picture(page, "rail-open", true);
 
     // Answered on the other device: quiet here, before the notification is chosen.
@@ -217,16 +223,61 @@ test("#3783: a question answered on another device goes quiet here before its no
     await expect(needs(page).getByLabel("1 waiting")).toHaveCount(0);
     await picture(page, "rail-settled", true);
 
-    // Chosen now, it opens the task where the answer is; still one notification for the request.
-    notified.after()[0]!.choose();
-    expect(notified.take()).toMatchObject({ botId, taskKey: key, card: "question" });
-    expect(notified.after()).toHaveLength(1);
+    // Once this app's host has it answered, its notification is closed, and none is made again.
+    await expect.poll(() => listed(here, botId, key)?.asking).toBeUndefined();
+    expect(notified.after()).toEqual([expect.objectContaining({ title: "Sorrel", closed: true })]);
     // The quiet row opens its task, where the question shows answered, and then leaves the list.
     await row.click();
     await expect(
       page.getByTestId("transcript").getByText("Watered the bed you chose."),
     ).toBeVisible();
     await expect(needs(page)).toHaveCount(0);
+  } finally {
+    notified.stop();
+    here.close();
+    other.close();
+  }
+});
+
+test("#3783: a notification chosen in the moment before its question is answered elsewhere opens the task as it has become, and answers nothing", async ({
+  page,
+}) => {
+  const botId = await seedBot(own.url, "Fleabane");
+  const here = await openViewer(own.url);
+  const other = await openViewer(own.otherUrl);
+  const notified = await notifications(here);
+  try {
+    await page.goto(own.url);
+    const key = await openMain(other, botId);
+    await expect.poll(() => listed(here, botId, key) !== undefined).toBe(true);
+    notified.after();
+    await sendFrom(other, key, "Ask me a question");
+    await expect.poll(() => notified.after().length).toBe(1);
+
+    // Chosen: the system takes it, and the window is handed its task.
+    notified.after()[0]!.choose();
+    expect(notified.take()).toMatchObject({ botId, taskKey: key, card: "question" });
+    // Answered on the other device before the window opens it: nothing more for the request.
+    await expect.poll(() => held(other, key)?.questions.length).toBe(1);
+    await other.call({
+      type: "answerQuestion",
+      key,
+      questionId: held(other, key)!.questions[0]!.id,
+      answers: { answer: [{ option: 0 }] },
+    });
+    await expect.poll(() => listed(here, botId, key)?.asking).toBeUndefined();
+    expect(notified.after()).toHaveLength(1);
+
+    // The task it names opens as it has become: the other device's answer, once, and no card.
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Fleabane(,|$)/ })
+      .click();
+    await expect(
+      page.getByTestId("transcript").getByText("Watered the bed you chose."),
+    ).toBeVisible();
+    await answeredAs(page, "Which bed should I water?", "North bed");
+    expect(held(other, key)!.questions[0]).toMatchObject({ status: "answered" });
   } finally {
     notified.stop();
     here.close();
@@ -261,6 +312,7 @@ test("#3783: choosing an approval's notification approves nothing: the row still
       taskKey: key,
       sessionId: expect.any(String),
       card: "approval",
+      requestId: expect.any(String),
     });
     await expect.poll(() => held(other, key)?.approvals.length).toBe(1);
     expect(held(other, key)!.approvals[0]).toMatchObject({ status: "pending" });
@@ -468,8 +520,7 @@ test("#3783: Your plan shows a limit with when it was read, then plainly, with n
   } finally {
     other.close();
   }
-  await page.goto(own.url);
-  await page.keyboard.press("ControlOrMeta+,");
+  await openSettings(page);
   const plan = () => settingsPage(page).getByRole("button", { name: "Your plan", exact: true });
   await plan().click();
   const limits = page.getByTestId("limits");

@@ -140,6 +140,8 @@ export type ConnectionState = {
   routineGuards?: boolean;
   /** This engine lets paired managers use its Mac. Reset on every welcome. */
   macComputer?: boolean;
+  /** A paired manager can grant bot access without a viewer. */
+  macAccessOnly?: boolean;
   /** A read-only virtual display, available to a paired manager. */
   virtualScreen?: boolean;
   /**
@@ -160,6 +162,12 @@ export type ConnectionState = {
    * brief's phone setting: nothing may rely on turning the phone off there.
    */
   briefRoutines?: boolean;
+  /**
+   * The engine writes a proposed brief's receipt with the press on its card, or refuses the press
+   * (its welcome's `proposalReceipts`). False on an engine from before, which would make the routine
+   * and leave the card without one: the card offers no press there.
+   */
+  proposalReceipts?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -293,7 +301,7 @@ export type ReadingPlace = { item: string; offset: number };
 /**
  * Where a screen's values were read: the gateway's identity and the host's target then. A write
  * that must reach that same gateway carries it back, and the host sends nothing unless both
- * still hold (`ClawtrateClient.requireSameGateway`).
+ * still hold.
  */
 export type GatewayStamp = { gatewayId: string | null; target: number };
 
@@ -441,6 +449,7 @@ export type TaskAskingAction = {
 
 /** The request a waiting task waits on: a question or an approval, its words, and when it came. */
 export type TaskAsking = {
+  /** The request's id as its card in the task's transcript is named: a request's own id is only its turn's. */
   requestId: string;
   kind: "approval" | "question";
   prompt: string;
@@ -475,7 +484,7 @@ export type Task = {
   isMain?: boolean;
   /** Pinned on the gateway (`sessions.patch` `pinned`); pinned tasks come first under their bot. */
   pinned?: boolean;
-  /** What the task waits on while `status` is `waiting` (`waiting.ts`), and since when. */
+  /** What the task waits on while `status` is `waiting`, and since when. */
   waitingFor?: "approval" | "question";
   waitingSince?: number;
   /**
@@ -675,7 +684,7 @@ export type ChatDocument = { id: string; name: string };
 /**
  * A file a person sent with their message, as the gateway's history names it
  * (`__openclaw.media`, OpenClaw 2026.10.6): its name, type and size, never the
- * reference the gateway keeps it under, which stays in the host (`sentSources`).
+ * reference the gateway keeps it under, which stays in the host.
  * A picture shows from the sending app's own copy, or read back from the gateway
  * at a protected address (`readSentPicture`).
  */
@@ -1320,7 +1329,38 @@ export type EngineLine =
       name: string;
       change: "made" | "changed";
       undone: boolean;
+    }
+  /**
+   * `brief-proposed`: the task's bot proposed a brief on a schedule: its `days` (0 Sunday to 6
+   * Saturday, in order), `time` (HH:MM) in `timeZone`, and `phone` when the bot chose. It schedules
+   * nothing; the person turns it on from its card. `routineId` and `change`: the task's brief
+   * routine and its last change when proposed, for a change to it; null for a new one. `receipt`:
+   * what a press on this card wrote, kept by the engine once it took that write; null until then.
+   */
+  | {
+      kind: "brief-proposed";
+      botId: string;
+      proposalId: string;
+      routineId: string | null;
+      change: string | null;
+      days: number[];
+      time: string;
+      timeZone: string;
+      phone: boolean | null;
+      receipt: ProposalReceipt | null;
     };
+
+/**
+ * What a press on a proposal's card wrote (`brief-proposed` `receipt`): a brief turned on, or the
+ * chat's brief changed, to these days (0 Sunday to 6 Saturday, in order) at `time` (HH:MM) in
+ * `timeZone`. The engine writes it once, in the same write as the routine's, and never again.
+ */
+export type ProposalReceipt = {
+  did: "turned-on" | "changed";
+  days: number[];
+  time: string;
+  timeZone: string;
+};
 
 /** A reply's reference to the message it answers, as the gateway stores it (F-067). */
 export type ReplyReference = {
@@ -1439,7 +1479,7 @@ export type ListedRow = { updatedAt: number | null; preview: string | null };
 export type QuietEnd = { readFrom: number | null; shown: string | null };
 
 /**
- * A read of a task's last rows (`quiet-tails.ts`) on the gateway `gatewayId`, asked for while the
+ * A read of a task's last rows on the gateway `gatewayId`, asked for while the
  * list held this row, and the quiet lines it ended with, or null when it didn't end with any or the
  * read failed.
  */
@@ -1522,6 +1562,8 @@ export type ClawtrateState = {
   engineAgents?: EngineAgent[];
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
+  /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */
+  connections?: ConnectionsState;
   /** On the engine, its own update from the app (`EngineUpdateState`). */
   engineUpdate?: EngineUpdateState;
   /**
@@ -1613,7 +1655,7 @@ export type ClawtrateState = {
   openclawUpdating?: OpenClawUpdateState;
   /**
    * On a connection that doesn't write, the reads of the last rows of tasks whose preview may be a
-   * quiet line and whose history isn't held (`quiet-tails.ts`), by task: each for the row it was
+   * quiet line and whose history isn't held, by task: each for the row it was
    * read for. Gone with the rest of the state when the host is pointed at another gateway.
    */
   quietTails?: Record<string, QuietTail>;
@@ -1685,7 +1727,7 @@ export type NameRecordChange = {
   /** When the bot list confirmed the rename; a claim without it never landed, as far as known. */
   done?: number;
   /**
-   * How far a rename that writes its file and its settings apart got (`bot-name-write.ts`):
+   * How far a rename that writes its file and its settings apart got:
    * `file` until its file is known to name it, `settings` from then on. Absent in a change an
    * earlier build made with one request, whose bot list alone says whether it landed.
    */
@@ -1806,3 +1848,56 @@ export const initialState: ClawtrateState = {
   },
   usage: initialUsage,
 };
+
+/** What a bot can be allowed to do on a Google account: read Gmail, save drafts, read Calendar. */
+export type GoogleAbility = "read" | "draft" | "calendar-read";
+export const GOOGLE_ABILITIES: readonly GoogleAbility[] = ["read", "draft", "calendar-read"];
+
+/** A Google account the engine's owner connected, as Settings shows it to the owner. */
+export interface GoogleAccount {
+  id: string;
+  address: string;
+  state: "connected" | "needs-reconnect" | "disconnected";
+  /** The engine has verified its Google identity: only then is any bot offered access. */
+  confirmed: boolean;
+  /** The abilities its sign-in holds Google's permission for. */
+  offered: GoogleAbility[];
+  /**
+   * The engine says whether each grant on it still works. Only then does Settings show each bot's
+   * switches, counts and Remove; an engine from before says nothing of it.
+   */
+  grantsKnown: boolean;
+  /**
+   * One entry for each listed bot with any grant on it, in the bots' order: what the screen and
+   * Remove read. Kept by bot, so one bot's grants never push out another's.
+   */
+  bots: GoogleBotAccess[];
+}
+
+/** What one bot holds on a Google account. */
+export interface GoogleBotAccess {
+  botId: string;
+  /** Its abilities set to Allow and in effect. Anything else is off. */
+  allowed: GoogleAbility[];
+  /** Allowed before the bot last changed: refused at use, off until the owner allows it again. */
+  renew: GoogleAbility[];
+  /** It holds some grant there, whatever its value (Allow, a stale Allow or Ask): Remove takes them all. */
+  stored: boolean;
+}
+
+export interface ConnectionsState {
+  /** The engine's sequence these were read at: a choice made on them is sent with it. */
+  reviewed: number;
+  accounts: GoogleAccount[];
+}
+
+/** One attempt by a bot on an account: never what it read or wrote. */
+export interface GoogleActivity {
+  id: number;
+  at: number;
+  botId: string;
+  /** Null for a bot since removed or replaced. */
+  botName: string | null;
+  ability: GoogleAbility;
+  outcome: "pending" | "ok" | "blocked" | "asked" | "denied" | "failed";
+}

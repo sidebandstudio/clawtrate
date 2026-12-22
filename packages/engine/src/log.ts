@@ -191,10 +191,14 @@ export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snap
   return { sequence: headSequence(db), task: view.task(taskId), ...rest };
 }
 
-/** The events since the cursor when they are few and still kept, else a snapshot. */
+/**
+ * The events since the cursor when they are few and still kept, else a snapshot. A task that is gone
+ * is a snapshot too: a bot's purge takes its tasks without an event that names each.
+ */
 export function follow(db: DatabaseSync, cursor: FollowCursor): FollowResult {
   const prunedThrough = Number(readMeta(db, PRUNED_THROUGH) ?? 0);
-  if (cursor.after < prunedThrough || cursor.after > headSequence(db)) {
+  const gone = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(cursor.taskId) === undefined;
+  if (gone || cursor.after < prunedThrough || cursor.after > headSequence(db)) {
     return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
   }
   const gap = db

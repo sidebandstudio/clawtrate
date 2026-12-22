@@ -1319,6 +1319,7 @@ export function ThreadView({
                 taskKey={env.taskKey}
                 stopping={stopping}
                 asking={asking}
+                steers={run?.steerable !== false}
                 act={act}
                 onTakenBack={(back) =>
                   setText((current) => (current.trim() ? `${current}\n${back.text}` : back.text))

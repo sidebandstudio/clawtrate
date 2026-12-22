@@ -166,6 +166,7 @@ import {
 } from "../presentation/chat-menu.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
+import { MemoryReceipt } from "../components/MemoryReceipt.tsx";
 import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
 import { RunActivity } from "../components/RunActivity.tsx";
 import { ThoughtLine } from "../components/ThoughtLine.tsx";
@@ -291,6 +292,8 @@ function redactRow(
     };
   // Undo sends the line's own names: `BotLine` scrubs only what it shows.
   if (row.kind === "bot-line") return row;
+  // Undo sends the item's own words: `MemoryReceipt` scrubs only what it shows.
+  if (row.kind === "memory-receipt") return row;
   // The model is the gateway's text, and the record shows it.
   if (row.kind === "run-line")
     return {
@@ -654,6 +657,8 @@ function RowView({
       return ending ? <TurnError row={row} env={ending.env} onToggle={toggled} /> : null;
     case "run-line":
       return <RunRecord row={row} effort={row.effort ?? ending?.effort ?? null} />;
+    case "memory-receipt":
+      return <MemoryReceipt row={row} taskKey={taskKey} />;
     case "bot": {
       const { messageId, text } = row;
       // Every message of the bot's is drawn one way, short or long: its words across the chat, with
@@ -1845,8 +1850,8 @@ export function Chat({
   const line = { bot, onScreen: lineOnScreen };
   // What a run's ending acts in: one object while the task, its bot and the gateway stay.
   const [endingEnv] = useState(() => createLast<{ env: EndingEnv; effort: string | null }>());
-  const ending = endingEnv([task.key, bot.name, opened, task.effort ?? null], () => ({
-    env: { taskKey: task.key, bot: bot.name, opened },
+  const ending = endingEnv([task.key, bot.id, bot.name, opened, task.effort ?? null], () => ({
+    env: { taskKey: task.key, botId: bot.id, bot: bot.name, opened },
     effort: task.effort ? redactExcerpt(task.effort) : null,
   }));
 

@@ -5,9 +5,13 @@ import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import type { TurnError } from "./protocol/v2/TurnError.ts";
 import { RpcError } from "./rpc.ts";
 
+/** The id of Codex's default quota; an update that names none is of it. */
+export const DEFAULT_QUOTA = "codex";
+
+/** `quotas`: what Codex last said of each of its quotas (`limitId`), each kept apart. */
 export function turnFailure(
   error: TurnError | null,
-  limits: RateLimitSnapshot | null,
+  quotas: readonly RateLimitSnapshot[],
 ): TurnFailure {
   const message = error?.additionalDetails?.trim() || error?.message;
   const said = message ? { message } : {};
@@ -16,7 +20,7 @@ export function turnFailure(
   if (info === "unauthorized") return { kind: "not_signed_in", ...said };
   if (info === "modelNotFound") return { kind: "model_refused", ...said };
   if (info === "usageLimitExceeded" || info === "rateLimitExceeded" || httpStatus(info) === 429) {
-    const resetsAt = limitResetsAt(limits);
+    const resetsAt = limitResetsAt(quotas);
     return { kind: "usage_limit", ...(resetsAt ? { resetsAt } : {}), ...said };
   }
   return { kind: "other", ...said };
@@ -60,7 +64,7 @@ export function codexLimits(limits: RateLimitSnapshot): AgentLimits | undefined 
   // same two names, so distinguish them without forwarding a program's raw id or label.
   const { limitId } = limits;
   const prefix =
-    typeof limitId === "string" && limitId !== "" && limitId !== "codex"
+    typeof limitId === "string" && limitId !== "" && limitId !== DEFAULT_QUOTA
       ? `window_${createHash("sha256").update(limitId).digest("hex").slice(0, 32)}_`
       : "";
   const windows: LimitWindow[] = [];
@@ -80,11 +84,14 @@ export function codexLimits(limits: RateLimitSnapshot): AgentLimits | undefined 
   return { windows, ...(limits.planType == null ? {} : { plan: limits.planType }) };
 }
 
-/** When every exhausted window resets, the latest of them; unknown if one gives no time. */
-function limitResetsAt(limits: RateLimitSnapshot | null): string | undefined {
-  const windows = [limits?.primary, limits?.secondary].filter(
-    (window) => window != null && window.usedPercent >= 100,
-  );
+/**
+ * When every exhausted window of every quota resets, the latest of them; unknown if one gives no
+ * time.
+ */
+function limitResetsAt(quotas: readonly RateLimitSnapshot[]): string | undefined {
+  const windows = quotas
+    .flatMap((quota) => [quota.primary, quota.secondary])
+    .filter((window) => window != null && window.usedPercent >= 100);
   if (windows.length === 0 || windows.some((window) => window?.resetsAt == null)) return undefined;
   const latest = Math.max(...windows.map((window) => window!.resetsAt!));
   return isoFromSeconds(latest);

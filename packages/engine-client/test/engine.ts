@@ -68,8 +68,8 @@ export function manualClock(): EngineClock & { advance(ms: number): void; step(m
 }
 
 /**
- * An engine whose bots' `codex` plays `turns`, one script a turn of each task. `home` and `port`
- * start one again where another was: the same engine with the same home, another with a new one.
+ * An engine whose bots' `codex` plays `turns`, one script a turn of each task. Pass `home` to
+ * restart the same engine. Use `peer.routeTo` to keep its address while the port is free to change.
  * `agent` gives the scripted agent more of its options, `look` how its program is found, and
  * `computer` the computer the engine says it runs on. `agents`, `env` and `setUp` replace the one
  * scripted `codex`, the agents' environment and the engine's installs and sign-ins. A bot deleted
@@ -80,7 +80,6 @@ export async function engine(
   turns: (readonly ScriptStep[])[],
   options: {
     home?: string;
-    port?: number;
     agent?: Omit<ScriptedAgentOptions, "turns">;
     look?: AgentAdapter["look"];
     computer?: Computer;
@@ -92,6 +91,8 @@ export async function engine(
     importFrom?: ImportFrom;
     trash?: TrashPlace;
     update?: StartEngineOptions["update"];
+    /** Google sign-in on a test's own stand-in (packages/engine/test/google-server.ts). */
+    google?: StartEngineOptions["google"];
   } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-client-"), "home");
@@ -106,12 +107,12 @@ export async function engine(
     ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
     ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),
     clock,
-    ...(options.port === undefined ? {} : { port: options.port }),
     ...(options.computerHost && { computerHost: options.computerHost }),
     ...(options.control && { control: options.control }),
     ...(options.computer === undefined ? {} : { computer: options.computer }),
     ...(options.trash === undefined ? {} : { trash: options.trash }),
     ...(options.update === undefined ? {} : { update: options.update }),
+    ...(options.google === undefined ? {} : { google: options.google }),
   });
   onTestFinished(() => started.close());
   return { ...started, home, agent, clock, address: `ws://127.0.0.1:${started.port}/ws` };

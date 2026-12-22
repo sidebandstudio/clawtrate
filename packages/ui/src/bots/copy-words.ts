@@ -9,7 +9,6 @@ import {
   type CopyPlan,
   type CopyRow,
   type GatewayAccount,
-  type HostInfo,
 } from "@clawtrate/core";
 import { atStart } from "../format.ts";
 import { EFFORT_LABEL } from "./words.ts";
@@ -17,12 +16,9 @@ import { EFFORT_LABEL } from "./words.ts";
 /** Whether this connection can duplicate: offline and below admin are said, never offered. */
 export type CopyOffer = "offline" | "needs-admin" | "ready";
 
-export function copyOffer(
-  connection: Pick<ConnectionState, "status" | "canAdmin">,
-  info: Pick<HostInfo, "readOnly">,
-): CopyOffer {
+export function copyOffer(connection: Pick<ConnectionState, "status" | "canAdmin">): CopyOffer {
   if (connection.status !== "connected") return "offline";
-  if (info.readOnly || !connection.canAdmin) return "needs-admin";
+  if (!connection.canAdmin) return "needs-admin";
   return "ready";
 }
 

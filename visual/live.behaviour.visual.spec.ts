@@ -1968,12 +1968,6 @@ test.describe("access", () => {
       "Waiting for the gateway's owner.",
     );
   });
-
-  test("a host pinned to the read tier never offers to ask for access", async ({ page }) => {
-    await open(page, "access-pinned");
-    await expect(page.getByRole("region", { name: "Access" })).toContainText("Read-only.");
-    await expect(page.getByRole("button", { name: "Request access" })).toHaveCount(0);
-  });
 });
 
 test.describe("errors and resync", () => {

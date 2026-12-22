@@ -156,10 +156,6 @@
 }
 
 /* A line opened from a search result: the ring a message's bubble takes. */
-.call-line[data-search-focus]:focus {
-  outline: none;
-}
-
 .call-line-words.search-hit {
   border-radius: 4px;
   outline: 2px solid var(--accent-line);

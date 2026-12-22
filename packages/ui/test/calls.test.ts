@@ -3,6 +3,8 @@
 import type { TaskCall, TranscriptItem } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
+  botAnswering,
+  requestOpen,
   CALL_WORDS,
   callSubject,
   callTime,
@@ -168,5 +170,66 @@ describe("the row's words", () => {
     });
     expect(heardSplit(reply("r", 1, words))).toEqual({ heard: words, rest: "" });
     expect(heardSplit(reply("r", 1, words, { heardUpTo: 999 })).rest).toBe("");
+  });
+});
+
+describe("botAnswering", () => {
+  const runs = (...states: ("queued" | "running" | "waiting" | "stopping" | "completed")[]) =>
+    states.map((state) => ({ state }));
+
+  it("#3878: reading a reply aloud is answering, while nothing waits on the person", () => {
+    expect(botAnswering("speaking", runs())).toBe(true);
+    expect(botAnswering("speaking", runs("completed"))).toBe(true);
+    expect(botAnswering("speaking", runs("stopping"))).toBe(true);
+  });
+
+  it("#3878 review: a turn waiting on the person comes before a reply still read aloud", () => {
+    expect(botAnswering("speaking", runs("waiting"))).toBe(false);
+    expect(botAnswering("speaking", runs("completed", "waiting", "queued"))).toBe(false);
+  });
+
+  it("#3878: a queued or running turn in the record is answering, also one a typed message started", () => {
+    for (const phase of ["listening", "working"] as const) {
+      expect(botAnswering(phase, runs("running"))).toBe(true);
+      expect(botAnswering(phase, runs("completed", "queued"))).toBe(true);
+    }
+  });
+
+  it("#3878: a turn waiting on the person, or stopping, is not answering", () => {
+    for (const phase of ["listening", "working"] as const) {
+      expect(botAnswering(phase, runs("waiting"))).toBe(false);
+      expect(botAnswering(phase, runs("stopping"))).toBe(false);
+    }
+  });
+
+  it("#3878 review: a question or approval open in the record means the bot waits, its run stopped or still read aloud", () => {
+    for (const phase of ["listening", "working", "speaking"] as const) {
+      expect(botAnswering(phase, runs("stopping"), true)).toBe(false);
+      expect(botAnswering(phase, runs("completed"), true)).toBe(false);
+      expect(botAnswering(phase, runs("running", "queued"), true)).toBe(false);
+      expect(botAnswering(phase, runs(), true)).toBe(false);
+    }
+    const card = (status: string) => ({ status }) as never;
+    expect(requestOpen({ questions: [card("pending")], approvals: [] })).toBe(true);
+    expect(requestOpen({ questions: [card("cancelled")], approvals: [card("pending")] })).toBe(
+      true,
+    );
+    expect(requestOpen({ questions: [card("answered")], approvals: [card("allowed")] })).toBe(
+      false,
+    );
+  });
+
+  it("#3878 review: a turn waiting on the person holds the ones queued after it: the bot waits", () => {
+    for (const phase of ["listening", "working"] as const) {
+      expect(botAnswering(phase, runs("waiting", "queued"))).toBe(false);
+      expect(botAnswering(phase, runs("queued", "waiting"))).toBe(false);
+      expect(botAnswering(phase, runs("waiting", "running"))).toBe(false);
+    }
+  });
+
+  it("#3878: something said and sent is answering before its turn is in the record; listening with none is not", () => {
+    expect(botAnswering("working", runs("completed"))).toBe(true);
+    expect(botAnswering("listening", runs("completed"))).toBe(false);
+    expect(botAnswering("listening", runs())).toBe(false);
   });
 });

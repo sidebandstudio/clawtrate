@@ -18,7 +18,6 @@ import {
   type BotDeleteRead,
   type ConnectionState,
   type GatewayStamp,
-  type HostInfo,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
@@ -69,13 +68,11 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 export function DeleteBot({
   bot,
   connection,
-  info,
   onClose,
 }: {
   /** The bot as it was when Delete bot… was chosen; the dialog stays about it after it is gone. */
   bot: { id: string; name: string; isDefault: boolean };
   connection: ConnectionState;
-  info: HostInfo;
   /** `deleted`: the gateway answered that it deleted the bot, and its list no longer has it. */
   onClose: (deleted: boolean) => void;
 }) {
@@ -298,7 +295,7 @@ export function DeleteBot({
   const invalid = elsewhere !== null && phase.at !== "deleting";
   // What this connection allows: when it changes (a dropped connection, say), the confirmation's
   // controls change with it, and focus goes where the new ones start.
-  const offer = deleteOffer(bot, connection, info);
+  const offer = deleteOffer(bot, connection);
   useEffect(() => {
     const target =
       invalid || phase.at === "confirm"

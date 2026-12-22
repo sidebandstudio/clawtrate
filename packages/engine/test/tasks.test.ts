@@ -147,7 +147,7 @@ describe("the task list", () => {
     );
   });
 
-  it("marks a task unread on a bot's message only when no socket follows it", async () => {
+  it("F-022: marks a task unread on a bot's message only when no socket follows it, apart from a person's mark", async () => {
     const record = testRecord();
     const taskId = newTask(record);
     const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
@@ -158,7 +158,13 @@ describe("the task list", () => {
 
     reply("reply-1");
     expect(listed(record, taskId)?.unread).toBe(true);
+    // The engine's mark is not a person's: a device with the task open reads it.
+    expect(listed(record, taskId)?.markedUnreadAt).toBeUndefined();
     run(record, "task.mark", { taskId, unread: false });
+    run(record, "task.mark", { taskId, unread: true }, 1500);
+    expect(listed(record, taskId)?.markedUnreadAt).toBe(1500);
+    run(record, "task.mark", { taskId, unread: false });
+    expect(listed(record, taskId)?.markedUnreadAt).toBeUndefined();
 
     peer.send({ t: "follow", stream: "task", taskId });
     expect(await peer.next()).toMatchObject({ t: "task.snapshot", taskId });

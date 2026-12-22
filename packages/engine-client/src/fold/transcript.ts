@@ -153,6 +153,17 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
       const { botId, changeId, name, change, undone } = line;
       return { kind: line.kind, botId, changeId, name, change, undone };
     }
+    case "brief-proposed": {
+      const { botId, proposalId, routineId, change, days, time, timeZone, phone } = line;
+      const kind = line.kind;
+      // What a press on its card wrote, as the engine keeps it: absent on a line from before.
+      const kept = line.receipt ?? null;
+      const receipt =
+        kept === null
+          ? null
+          : { did: kept.did, days: kept.days, time: kept.time, timeZone: kept.timeZone };
+      return { kind, botId, proposalId, routineId, change, days, time, timeZone, phone, receipt };
+    }
     default:
       return null;
   }
@@ -196,6 +207,7 @@ const items = new WeakMap<Message, TranscriptItem>();
 
 const EMPTY_WORK: readonly WorkItem[] = [];
 const EMPTY_REQUESTS: readonly AgentRequest[] = [];
+const NO_MCP_TOOLS: Transcript["mcpTools"] = Object.freeze({});
 
 type TurnIndexes = {
   itemsByTurn: Map<string, WorkItem[]>;
@@ -871,11 +883,18 @@ function foldTurn(
   return run;
 }
 
+function keepRows<T>(previous: T[] | undefined, next: T[]): T[] {
+  return previous?.length === next.length && next.every((row, i) => alike(previous[i], row))
+    ? previous
+    : next;
+}
+
 function staticFoldOf(
   held: TaskRecord,
   turnLimitMinutes: number | undefined,
   bots: readonly Named[],
   tasks: Listed,
+  previous: Transcript | undefined,
 ): StaticFold {
   const cached = staticFoldCache.get(held.messages);
   if (
@@ -1038,9 +1057,9 @@ function staticFoldOf(
     turnLimitMinutes,
     record,
     turnIndexes,
-    outbox,
-    finalItems: boundHistoryBriefs(finalItems),
-    incoming,
+    outbox: keepRows(previous?.outbox ?? cached?.outbox, outbox),
+    finalItems: keepRows(previous?.items ?? cached?.finalItems, boundHistoryBriefs(finalItems)),
+    incoming: keepRows(previous?.interSession ?? cached?.incoming, incoming),
     questions,
     approvals,
     reactions,
@@ -1070,8 +1089,9 @@ export function transcriptOf(
   turnLimitMinutes?: number,
   bots: readonly Named[] = [],
   tasks: Listed = {},
+  previous?: Transcript,
 ): Transcript {
-  const sf = staticFoldOf(held, turnLimitMinutes, bots, tasks);
+  const sf = staticFoldOf(held, turnLimitMinutes, bots, tasks, previous);
   const { record, turnIndexes } = sf;
 
   let liveByTurn: Map<string, { messageId: string; text: string }> | null = null;
@@ -1157,7 +1177,7 @@ export function transcriptOf(
     live: active === undefined ? null : { runId: active.id, text: active.text },
     linkedRuns: {},
     interSession: sf.incoming,
-    mcpTools: {},
+    mcpTools: NO_MCP_TOOLS,
     reactions: sf.reactions,
     loadedAt,
     ...callsOf(held.calls),
@@ -1190,7 +1210,7 @@ export function loadingTranscript(key: string): Transcript {
     live: null,
     linkedRuns: {},
     interSession: [],
-    mcpTools: {},
+    mcpTools: NO_MCP_TOOLS,
     loadedAt: null,
   };
 }

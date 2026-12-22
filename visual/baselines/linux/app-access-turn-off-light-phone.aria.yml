@@ -1,0 +1,37 @@
+- status
+- region "App access":
+  - button "Back to settings"
+  - heading "App access" [level=3]
+  - text: Google Connected
+  - combobox "Account":
+    - option "desk@example.com" [selected]
+    - option "club@example.com"
+  - text: Bot 1 allowed · Sending off
+  - combobox "Bot":
+    - option "main"
+    - option "Juniper"
+    - option "Marlow"
+    - option "Otto" [selected]
+    - option "Pip"
+    - option "Quartermaster of the Family Calendar and Errands"
+  - tablist "App access":
+    - tab "Access" [selected]
+    - tab "Today · 2"
+  - tabpanel "Access":
+    - heading "Allow Otto to" [level=4]
+    - text: Read Gmail Find and read email.
+    - switch "Read Gmail"
+    - text: Save drafts Write a draft in Gmail. It is never sent.
+    - switch "Save drafts"
+    - text: Read calendar See events and their times.
+    - switch "Read calendar" [checked]
+    - text: Send email Not offered here. Off Google's draft permission can mention sending.
+    - button "Why?"
+    - group "Turn off Read calendar for Otto?":
+      - heading "Turn off Read calendar for Otto?" [level=4]
+      - paragraph: Otto loses access to reading the calendar on desk@example.com. Other bots keep theirs.
+      - button "Cancel"
+      - button "Turn off"
+  - paragraph: Only the owner sees this. It never shows mail, events or drafts.
+  - status
+- status

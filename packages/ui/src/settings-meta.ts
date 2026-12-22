@@ -16,6 +16,8 @@ export const SettingsSlotsContext = createContext<SettingsSlots | null>(null);
 
 export type SettingsSection =
   | "accounts"
+  /** On the engine, to its owner once a Google account is connected: what each bot may do there. */
+  | "access"
   | "general"
   | "appearance"
   | "usage"

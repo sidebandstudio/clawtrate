@@ -395,6 +395,30 @@ export const LinkIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Reading mail: an envelope. */
+export const MailIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.25" y="3.5" width="11.5" height="9" rx="2" />
+    <path d="m2.75 5 5.25 3.75L13.25 5" />
+  </Icon>
+);
+
+/** Reading a calendar: a page with its rings and one day marked. */
+export const CalendarIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="2.25" y="3.25" width="11.5" height="10.25" rx="2" />
+    <path d="M2.25 6.75h11.5M5.5 2v2.5M10.5 2v2.5M5.25 9.5h1.5" />
+  </Icon>
+);
+
+/** Sending mail: a paper plane. */
+export const SendIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M13.75 2.25 2.25 7l4.5 1.75L8.5 13.25z" />
+    <path d="M13.75 2.25 6.75 8.75" />
+  </Icon>
+);
+
 /** Settings › Appearance: a painter's palette. */
 export const PaletteIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -437,6 +461,13 @@ export const UploadIcon = (props: IconProps) => (
 export const WaveIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M2.5 7v2M5 5v6M7.75 3v10M10.5 5.5v5M13.25 7v2" />
+  </Icon>
+);
+
+/** Call: a handset, held to talk. */
+export const CallIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5.3 2.3 3.2 2.7c-.6.1-1 .6-1 1.2 0 5.2 4.7 9.9 9.9 9.9.6 0 1.1-.4 1.2-1l.4-2.1c.1-.5-.2-1-.7-1.2l-2-.8c-.4-.2-.9 0-1.2.3l-.8 1a8 8 0 0 1-3.8-3.8l1-.8c.3-.3.5-.8.3-1.2l-.8-2c-.2-.5-.7-.8-1.2-.7Z" />
   </Icon>
 );
 

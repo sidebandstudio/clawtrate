@@ -11,14 +11,14 @@ import {
   MAX_CHAT_FILE_BYTES,
   MAX_HANDED_FILES,
   ownPictureRead,
-  toBase64,
   type ChatFileRead,
   type ChatPictureRead,
   type HandedFileList,
 } from "@clawtrate/core";
-import type { HandedFile, Message, TaskFile } from "@clawtrate/engine/wire";
+import { FILE_GONE, type HandedFile, type Message, type TaskFile } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { isHandedPicture } from "../fold/transcript.ts";
+import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
 import { picturePiece, readWhole, taskFileFrom } from "./files.ts";
@@ -135,7 +135,7 @@ export const HANDED_COMMANDS = {
     }
     const bytes = await readWhole(viewer.client, key, file.id, file.size);
     if (bytes === null) return { status: "failed", message: PICTURE_FAILED };
-    const read = ownPictureRead({ mimeType: file.type, content: toBase64(bytes) }, (whole) =>
+    const read = ownPictureRead({ mimeType: file.type, content: bytes }, (whole) =>
       viewer.transfers.start(viewer, whole, viewer.policy.maxResultChars),
     );
     return read.status === "content" || read.status === "failed"
@@ -152,7 +152,15 @@ export const HANDED_COMMANDS = {
       (await allHanded(viewer.client, key)).find((each) => each.id === command.artifactId);
     if (file === undefined) return { status: "failed", message: FILE_FAILED };
     if (file.size > MAX_CHAT_FILE_BYTES) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
-    const bytes = await readWhole(viewer.client, key, file.id, file.size);
+    let bytes: Uint8Array | null;
+    try {
+      bytes = await readWhole(viewer.client, key, file.id, file.size);
+    } catch (error) {
+      // Its bytes are no longer kept: it says so, and a second try would find nothing (#3864).
+      if (error instanceof EngineRefusal && error.reason === FILE_GONE)
+        return { status: "failed", message: FILE_GONE, gone: true };
+      throw error;
+    }
     if (bytes === null) return { status: "failed", message: FILE_FAILED };
     const { transfers, policy } = viewer;
     return {

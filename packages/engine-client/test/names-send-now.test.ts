@@ -57,7 +57,7 @@ function shelfRow(message: OutgoingMessage, taskKey: string): string {
   const refuse = () => Promise.reject(new Error("not in this test"));
   const bridge: ClawtrateBridge = {
     desktopUpdates: noDesktopUpdates,
-    info: { kind: "desktop", version: "test", devGateway: null },
+    info: { kind: "desktop", version: "test" },
     getState: () => {
       throw new Error("not in this test");
     },
@@ -71,6 +71,7 @@ function shelfRow(message: OutgoingMessage, taskKey: string): string {
     taskKey,
     stopping: false,
     asking: false,
+    steers: true,
     act: () => {},
     onTakenBack: () => {},
     onNotice: () => {},

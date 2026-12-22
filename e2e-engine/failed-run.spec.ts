@@ -47,11 +47,11 @@ test("#3036: a failed run says Couldn't finish above, in and below its card, cou
   await expect(details).toHaveAttribute("aria-expanded", "true");
   await expect(card.getByTestId("turn-error-raw")).toContainText(FAILED);
 
-  // Opened, the list ends in Copy run id; the id itself is not drawn.
+  // Opened, the list ends in the model it ran on and Copy run id; the id itself is not drawn.
   await summary.click();
   const record = line.locator(".run-record");
   const id = await record.getAttribute("data-run-id");
   expect(id).toBeTruthy();
-  await expect(record).toHaveText("Copy run id");
+  await expect(record).toHaveText(/^gpt-5\s·\s*Copy run id$/);
   await expect(transcript).not.toContainText(id!);
 });

@@ -20,7 +20,7 @@ import { useAccountsSection } from "../src/bots/AccountsSection.tsx";
 import { Connect } from "../src/bots/Connect.tsx";
 import { providerTiles } from "../src/bots/provider-tiles.ts";
 
-const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
+const info: HostInfo = { kind: "desktop", version: "test" };
 const admin: ConnectionState = {
   ...initialState.connection,
   status: "connected",

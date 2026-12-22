@@ -280,6 +280,47 @@ describe("a resumed conversation", () => {
 });
 
 describe("the handshake", () => {
+  it.each(["session/new", "session/load", "session/resume"])(
+    "#2531: sends no %s after leaving during the handshake",
+    async (method) => {
+      const acp = new ScriptedAcp().on("initialize", undefined);
+      acp.on("session/resume", (call) => call.answer({ configOptions: CONFIG }));
+      let left = false;
+      const opening = open(acp, {
+        ...(method === "session/new" ? {} : { resumeSessionId: SESSION }),
+        beforeActing: () => {
+          if (left) throw new Error("Left");
+        },
+      });
+      const init = await acp.next("initialize");
+      left = true;
+      init.answer({
+        protocolVersion: 1,
+        agentCapabilities: { ...OPENCODE_CAPABILITIES, loadSession: method !== "session/resume" },
+        agentInfo: { version: "1.19.6" },
+      });
+      await expect(opening).rejects.toThrow("Left");
+      expect(acp.sentOf(method)).toEqual([]);
+      expect(acp.stops).toBe(1);
+    },
+  );
+
+  it("#2531: starts no new ACP conversation after leaving during a load", async () => {
+    const acp = new ScriptedAcp().on("session/load", undefined);
+    let left = false;
+    const opening = open(acp, {
+      resumeSessionId: SESSION,
+      beforeActing: () => {
+        if (left) throw new Error("Left");
+      },
+    });
+    const load = await acp.next("session/load");
+    left = true;
+    load.fail(-32002, "Session not found");
+    await expect(opening).rejects.toThrow("Left");
+    expect(acp.sentOf("session/new")).toEqual([]);
+  });
+
   it("asks for the version it speaks and takes the agent's answer of it", async () => {
     const { heard, acp } = await open();
     expect(acp.sentOf("initialize")[0]).toMatchObject({

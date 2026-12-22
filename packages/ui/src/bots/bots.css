@@ -115,6 +115,21 @@
   margin: 0;
 }
 
+/* New bot's Create, and Create and ask beside it once there is a request to send (#3734). */
+.b-create-pair {
+  display: flex;
+  gap: 10px;
+}
+
+.b-create-pair > .button {
+  flex: 1;
+}
+
+/* The line under the first request, scrolled into view, stays whole and clear of the edge. */
+#b-request-line {
+  scroll-margin-block: 12px;
+}
+
 /* A sentence under a title, or between blocks. */
 .b-lead {
   margin: 0 0 var(--space-4);
@@ -329,6 +344,13 @@ button.b-job-text {
   field-sizing: content;
   height: auto;
   max-height: 35vh;
+}
+
+/* It grows with its words, and scrolls once a long request reaches the field's cap. */
+.b-job[data-grow] {
+  min-height: 0;
+  resize: none;
+  overflow-y: auto;
 }
 
 .b-job {
@@ -774,6 +796,12 @@ button.b-choice:hover {
   min-height: 30px;
   padding-block: 5px;
   white-space: normal;
+}
+
+/* Held as sent while a Create may have made the bot (#3734): no hover to suggest a change. */
+.ap-segments.b-ask-first button:disabled {
+  cursor: default;
+  pointer-events: none;
 }
 
 /* new: model and effort, side by side. Two pill buttons that open menus. */

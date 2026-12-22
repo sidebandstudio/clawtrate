@@ -2,7 +2,8 @@
 // starters count in Create and are made after the first bot, each with its job and no first
 // message; each shows its progress, and one that fails offers Try again without stopping the next;
 // a connection that can't manage bots is offered none. The first bot takes a job as New bot does,
-// or none (F-627, #2913). The fixture is made the engine's as its
+// or none (F-627, #2913), and is sent nothing but the first request Create and ask sends (#3734).
+// The fixture is made the engine's as its
 // client folds it (visual/bots-helpers.ts); the fixture answers each Create, and the starters it
 // holds or fails are named in the address (`starter=`).
 import { test, type Page } from "@playwright/test";
@@ -13,7 +14,7 @@ import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
 const FIRST = "scene=first-bot&access=admin&accounts=none";
 const JOB = "Keeps my reading list and tells me what to read next.";
 
-/** What the page sent to make bots and to ask one to set up, in order. */
+/** What the page sent to make bots and to ask one, in order. */
 const madeAndAsked = (page: Page) =>
   page.evaluate(() => {
     const { clawtrateFixture } = window as unknown as {
@@ -113,7 +114,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByTestId("composer-input")).toBeFocused();
     });
 
-    test("F-627: a first bot given a job is made with it, and opens on New bot's first message", async ({
+    test("F-627 #3734: a first bot given a job is made with it, and opens with nothing sent", async ({
       page,
     }) => {
       const dialog = await setup(page);
@@ -122,31 +123,52 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "placeholder",
         "For example: keeps my reading list and tells me what to read next",
       );
-      await expect(dialog.getByRole("button", { name: "Create bot" })).toBeVisible();
       await job.fill(JOB);
-      const create = dialog.getByRole("button", { name: "Create and set up" });
+      // A job asks for nothing: Create bot stays Create bot, and no ask to set up is offered.
+      const create = dialog.getByRole("button", { name: "Create bot" });
       await expect(create).toBeVisible();
-      // At desktop width the whole dialog fits a 1440×900 window, its last starter and Create
-      // whole, with nothing to scroll.
-      if (size.name === "1440") {
-        const body = dialog.locator(".b-body");
-        expect(await body.evaluate((each) => each.scrollHeight - each.clientHeight)).toBe(0);
-        await expect(dialog.locator('[data-starter="keeper"]')).toBeInViewport({ ratio: 1 });
-        await expect(create).toBeInViewport({ ratio: 1 });
-      }
+      await expect(dialog.getByRole("button", { name: "Create and set up" })).toHaveCount(0);
+      // At desktop width Create is whole in a 1440×900 window as the dialog opens. With the first
+      // request under the subscription (#3734) the rest scrolls: the last starter is whole once
+      // scrolled to, and Create stays where it was.
+      if (size.name === "1440") await expect(create).toBeInViewport({ ratio: 1 });
       await settle(page);
       await expect(page).toHaveScreenshot(`first-bot-job-dark-${size.name}.png`);
+      if (size.name === "1440") {
+        const keeper = dialog.locator('[data-starter="keeper"]');
+        await keeper.scrollIntoViewIfNeeded();
+        await expect(keeper).toBeInViewport({ ratio: 1 });
+        await expect(create).toBeInViewport({ ratio: 1 });
+      }
       await create.click();
       await expect(dialog).toHaveCount(0);
-      await expect(page.locator('.msg[data-role="user"]')).toHaveText(
-        "Set yourself up for the job you were made for.",
-      );
-      expect(await madeAndAsked(page)).toEqual([
-        { made: "Juniper", job: JOB },
-        { asked: "Set yourself up for the job you were made for." },
-      ]);
+      await expect(page.locator('.msg[data-role="user"]')).toHaveCount(0);
+      expect(await madeAndAsked(page)).toEqual([{ made: "Juniper", job: JOB }]);
       await expect(page.getByTestId("setup-line")).toHaveCount(0);
       await expect(page.getByTestId("job-line")).toHaveCount(0);
+    });
+
+    test("#3734: first setup's Create and ask sends the first request as shown, once, and nothing else", async ({
+      page,
+    }) => {
+      const dialog = await setup(page);
+      await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
+      const request = dialog.getByRole("textbox", { name: "First request" });
+      await request.fill("Tell me which three things to read first.");
+      await expect(dialog.getByTestId("first-request-line")).toHaveText(
+        "Create and ask sends this to Juniper once. Create bot doesn't.",
+      );
+      await expect(dialog.getByTestId("first-request-line")).toBeInViewport({ ratio: 1 });
+      await expect(dialog.getByRole("button", { name: "Create bot" })).toBeEnabled();
+      await dialog.getByRole("button", { name: "Create and ask" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect
+        .poll(() => madeAndAsked(page))
+        .toEqual([
+          { made: "Juniper", job: JOB },
+          { asked: "Tell me which three things to read first." },
+        ]);
+      await expect(page.getByTestId("setup-line")).toHaveCount(0);
     });
 
     test("F-627: a first bot made without a job asks nothing, and a job set in Settings is offered once, above the composer", async ({
@@ -219,14 +241,9 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.name === 
       await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Juniper");
       await settle(page);
       await expect(page).toHaveScreenshot(`first-job-daily-brief-dark-${size.name}.png`);
-      await dialog.getByRole("button", { name: "Create and set up" }).click();
+      await dialog.getByRole("button", { name: "Create bot" }).click();
       await expect(dialog).toHaveCount(0);
-      await expect
-        .poll(() => madeAndAsked(page))
-        .toEqual([
-          { made: "Juniper", job },
-          { asked: "Set yourself up for the job you were made for." },
-        ]);
+      await expect.poll(() => madeAndAsked(page)).toEqual([{ made: "Juniper", job }]);
     });
   });
 }

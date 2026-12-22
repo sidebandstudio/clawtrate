@@ -278,9 +278,10 @@ describe("what waits, by the kind of drop", () => {
     me.hold.when = null;
     me.hold.frames.splice(0);
     await old.close();
-    await engine([], { port: old.port });
+    me.routeTo(await engine([]));
     me.clock.advance(RETRY_FIRST_MS);
     await connected(me.client);
+    expect(me.sockets.at(-1)!.requested).toBe(old.address);
     expect(await kept).toBeInstanceOf(OutcomeUnknownError);
     const later = me.sockets.slice(1).flatMap(({ sent }) => sent);
     expect(later.some((frame) => frame.id === first![0]!.id)).toBe(false);

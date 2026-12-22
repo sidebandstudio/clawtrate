@@ -156,6 +156,7 @@ export const ENGINE_FILED = "Here are the files you asked for.";
  */
 export const ENGINE_LINKER = "Links the review draft it wrote.";
 export const ENGINE_LINKED = "the review draft";
+export const ENGINE_LINK_UPDATE = "Update the review";
 /** A page a filer publishes with `render_page` rather than handing it over: a switch and a count. */
 export const PAGE_PATH = "pages/tally.html";
 export const PAGE_TITLE = "Tally";
@@ -285,6 +286,14 @@ export const ENGINE_KEPT = "I'll remember that you accepted an internship.";
 export const ENGINE_FORGETTER = "Lets go of what is no longer true.";
 export const ENGINE_FORGOTTEN = "Likes oat milk in coffee.";
 export const ENGINE_LET_GO = "I've let that go.";
+/**
+ * The job of a bot whose turn replaces `ENGINE_WAS` in its own memory with `ENGINE_NOW`, with the
+ * engine's `replace_memory`, then says `ENGINE_CORRECTED`.
+ */
+export const ENGINE_CORRECTOR = "Keeps the club's meeting time right.";
+export const ENGINE_WAS = "The club meets on Mondays at noon.";
+export const ENGINE_NOW = "The club meets on Mondays at five.";
+export const ENGINE_CORRECTED = "I've corrected that.";
 
 /** The job of a bot whose turn asks `ENGINE_WEEK` with the five long `ENGINE_WEEK_PLANS` and waits. */
 export const ENGINE_CHOOSER = "Plans the garden's week, and asks which plan to follow.";
@@ -371,6 +380,20 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
           input: { scope: "bot", item: ENGINE_FORGOTTEN },
         },
         say(ENGINE_LET_GO),
+      ],
+    ],
+  ],
+  [
+    ENGINE_CORRECTOR,
+    [
+      [
+        {
+          type: "tool",
+          id: "replace-memory",
+          tool: "replace_memory",
+          input: { scope: "bot", item: ENGINE_WAS, text: ENGINE_NOW },
+        },
+        say(ENGINE_CORRECTED),
       ],
     ],
   ],
@@ -928,15 +951,19 @@ async function reader(input: OpenSessionInput): Promise<AgentSession> {
 }
 
 /** A linker's session: each turn writes the PDF in the bot's folder, then links it by its path. */
-async function linker(input: OpenSessionInput): Promise<AgentSession> {
+export async function linker(input: OpenSessionInput): Promise<AgentSession> {
   const turns: ScriptStep[][] = [];
   const session = await new ScriptedAgent({ turns }).openSession(input);
   const start = session.startTurn.bind(session);
   session.startTurn = (turn) => {
     mkdirSync(dirname(join(input.cwd, ATTACH_PDF_PATH)), { recursive: true });
     const draft = FILED[ATTACH_PDF_PATH]!;
+    // The engine may retire the idle session while the Simulator reads the draft.
     // Equal-length words keep the PDF's cross-reference offsets intact.
-    const pdf = turns.length === 0 ? draft : draft.replace("Lake loop review", "Lake loop update");
+    const pdf =
+      turn.text === ENGINE_LINK_UPDATE
+        ? draft.replace("Lake loop review", "Lake loop update")
+        : draft;
     writeFileSync(join(input.cwd, ATTACH_PDF_PATH), pdf);
     turns.push([{ type: "say", pieces: [`Here is [${ENGINE_LINKED}](${ATTACH_PDF_PATH}).`] }]);
     return start(turn);

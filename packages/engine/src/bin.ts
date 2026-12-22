@@ -22,6 +22,7 @@ import { askControl } from "./control.ts";
 import { SCHEMA_VERSION } from "./schema.ts";
 import { macGoogle } from "./connections/mac.ts";
 import { packagedMac } from "./mac/packaged.ts";
+import { MAC_COMPUTER_LINK } from "./mac/enabled.ts";
 import { realEngineOptions } from "./real.ts";
 import { Refusal, refusalJson } from "./refusal.ts";
 import {
@@ -400,6 +401,7 @@ export function versionText(json: boolean, feed: string = ENGINE_FEED): string {
       protocol: ENGINE_PROTOCOL,
       schema: SCHEMA_VERSION,
       team,
+      ...(MAC_COMPUTER_LINK && { computerLink: 1 }),
     };
     return `${JSON.stringify(otherFeed === undefined ? said : { ...said, feed: otherFeed })}\n`;
   }

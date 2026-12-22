@@ -136,6 +136,7 @@
       - button "Dismiss this error"
       - paragraph: The reason is under Details.
       - button "Try again"
+      - button "Get help"
       - button "Details"
     - list:
       - listitem: Pip's run for this message stopped.
