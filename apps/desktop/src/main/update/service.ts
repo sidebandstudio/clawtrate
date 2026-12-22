@@ -703,10 +703,12 @@ export class DesktopUpdateService {
     if (!idleInstall || !backgroundDownload || state.kind !== "verified") return;
     if (install.kind !== "restart-available" || install.offerId !== state.offerId) return;
     if (this.idleTried === state.version || lastAttempt?.target === state.version) return;
+    // A look that fails holds the update, as a condition would; the next minute looks again.
+    const holds = () => idle().catch(() => false);
     const look = (async () => {
-      if (!(await idle()) || this.snapshot.state !== state) return;
+      if (!(await holds()) || this.snapshot.state !== state) return;
       this.idleTried = state.version;
-      await this.restart(state.offerId, working, idle);
+      await this.restart(state.offerId, working, holds);
       // Held just before the handoff: nothing began, and a later minute may try again.
       if (this.snapshot.state.kind === "verified") this.idleTried = null;
     })();

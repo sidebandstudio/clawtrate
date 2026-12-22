@@ -312,6 +312,24 @@ describe("#4317: the update service", () => {
     expect(installer.launch).toHaveBeenCalledTimes(1);
   });
 
+  it("#4317: a look that fails holds the update, and a later minute installs it", async () => {
+    const { installer } = macStandIn();
+    const service = await waiting(installer);
+    await service.installIfIdle(() => Promise.reject(new Error("unread")), working);
+    let looked = 0;
+    await service.installIfIdle(
+      async () => (++looked === 1 ? true : Promise.reject(new Error("unread"))),
+      working,
+    );
+    expect(installer.launch).not.toHaveBeenCalled();
+    expect(service.get()).toMatchObject({
+      state: { kind: "verified" },
+      install: { kind: "restart-available" },
+    });
+    await service.installIfIdle(async () => true, working);
+    expect(installer.launch).toHaveBeenCalledTimes(1);
+  });
+
   it("#4317: a run that starts after the handoff keeps the app open, and the update goes in at the next quit", async () => {
     const { installer, handed } = macStandIn();
     const service = await waiting(installer);

@@ -1064,9 +1064,10 @@ async function startInterface(): Promise<void> {
             !window.isDestroyed() &&
             committedPage?.contents === window.webContents &&
             committedPage.unsent,
+          // A client that can't read the list leaves it unread, so the update waits.
           devices: thisMac
-            ? await (thisMac as unknown as Pick<EngineClient, "read">)
-                .read("devices.list", {})
+            ? await (thisMac as HostClient & Partial<Pick<EngineClient, "read">>)
+                .read?.("devices.list", {})
                 .catch(() => undefined)
             : [],
           asksPassword: asksForPassword(bundle),
