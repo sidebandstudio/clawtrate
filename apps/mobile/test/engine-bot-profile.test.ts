@@ -220,11 +220,11 @@ describe("a bot's profile on the engine", () => {
     const chosen = await pip();
     const view = await profile(chosen);
     const toggle = () => view.root.findByProps({ testID: "bot-ask-first" });
-    expect(toggle().props.value).toBe(true);
+    expect(toggle().props.isOn).toBe(true);
     for (const on of [false, true]) {
-      await act(async () => toggle().props.onValueChange(on));
+      await act(async () => toggle().props.onIsOnChange(on));
       await waitFor(() => chosen.client.state.bots[0]?.permissions === (on ? "ask" : "full"));
-      expect(toggle().props.value).toBe(on);
+      expect(toggle().props.isOn).toBe(on);
     }
     act(() => {
       chosen.engine.store.update((state) => ({
@@ -232,7 +232,35 @@ describe("a bot's profile on the engine", () => {
         connection: { ...state.connection, canManage: false },
       }));
     });
-    expect(toggle().props.disabled).toBe(true);
+    expect(modifierOf(toggle().props, "disabled")).toBe(true);
+  });
+
+  it("#4412: Uses your profile is the system's switch, not a hosted one, and saves both choices to the bot after a visit to its memory", async () => {
+    const chosen = await pip();
+    const view = await profile(chosen);
+    const usesProfile = () => chosen.client.state.bots[0]?.usesProfile !== false;
+    await waitFor(() => ids(view).includes("bot-uses-profile"));
+    const toggle = () => view.root.findByProps({ testID: "bot-uses-profile" });
+    // A React Native switch in a form row stopped taking presses once the form redrew around it.
+    expect(toggle().type).toBe("Toggle");
+    expect(view.root.findAll((node) => node.type === "Switch")).toEqual([]);
+    expect(modifierOf(toggle().props, "accessibilityLabel")).toBe("Uses your profile");
+    expect(toggle().props.isOn).toBe(true);
+    // As the Simulator check goes: its memory page opens and closes before the switch is pressed.
+    await pressButton(view, "profile-memories");
+    await waitFor(() => ids(view).includes("memory-list"));
+    const backs = view.root.findAll((node) => (node.type as unknown) === "BackButton");
+    await act(async () => backs.at(-1)!.props.onPress());
+    await waitFor(() => !ids(view).includes("memory-list"));
+    for (const on of [false, true]) {
+      await act(async () => toggle().props.onIsOnChange(on));
+      await waitFor(() => usesProfile() === on);
+      expect(toggle().props.isOn).toBe(on);
+    }
+    expect(chosen.sent.filter((command) => command.type === "setBotUsesProfile")).toEqual([
+      expect.objectContaining({ botId: chosen.botId, on: false }),
+      expect.objectContaining({ botId: chosen.botId, on: true }),
+    ]);
   });
 
   it("#3550: Messages from other bots: every bot, every bot except those switched off, or no bot, each written to the bot's record", async () => {
