@@ -1676,11 +1676,11 @@ export async function runWorkCommand(options: WorkCommandOptions): Promise<void>
     const [mode] = positionals as [string];
     if (mode !== "none" && !isMode(mode)) throw new Refusal(USAGE, "usage");
     setWork(home, { limit: mode === "none" ? null : mode });
-    return say(
-      mode === "none"
-        ? "A bot here may do as its own setting says."
-        : `The most a bot may do here: ${mode}.`,
-    );
+    if (mode === "none") return say("A bot here may do as its own setting says.");
+    say(`The most a bot may do here: ${mode}.`);
+    if (mode === "ask" || mode === "auto-edit")
+      say("A command you allow can still change anything on this computer.");
+    return;
   }
   if (verb === "join") {
     const given = values as Partial<Record<keyof typeof joining, string>>;
