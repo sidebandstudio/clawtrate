@@ -57,7 +57,9 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
           ? { kind: "failed", name: nameOf(command.text) }
           : command.type === "otherComputerPhoneCode"
             ? { kind: "failed" }
-            : undefined) as Answer;
+            : command.type === "otherComputerForget"
+              ? { state: "removed" }
+              : undefined) as Answer;
   if (computers === null || !caller()) return refused();
   try {
     switch (command.type) {
@@ -68,7 +70,7 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
       case "otherComputerRead":
         return computers.read(command.text) as Answer;
       case "otherComputerConnect":
-        return (await computers.connect(command.text)) as Answer;
+        return (await computers.connect(command.text, command.by)) as Answer;
       case "otherComputerUse":
         return (await computers.use(command.computer)) as Answer;
       case "otherComputerForget":

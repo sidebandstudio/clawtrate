@@ -73,6 +73,11 @@ async function homes(page: Page) {
     }));
     const { invoke, send } = fixture;
     fixture.invoke = async (command) => {
+      // Remove asks, and hears what ran: the entry goes as a send would take it.
+      if (command.type === "otherComputerForget") {
+        await fixture.send(command);
+        return { state: "removed" };
+      }
       if (command.type !== "useBotHome") return invoke(command);
       fixture.sent.push(command);
       const home = fixture.getState().botHomes!.find((home) => home.id === command.homeId);
@@ -105,16 +110,22 @@ async function homes(page: Page) {
       if (command.type !== "retryBotHome" && command.type !== "otherComputerForget")
         return send(command);
       fixture.sent.push(command);
-      fixture.setState((state) => ({
-        ...state,
-        botHomes: state.botHomes!.flatMap((home) =>
+      fixture.setState((state) => {
+        const botHomes = state.botHomes!.flatMap((home) =>
           home.id !== command.homeId
             ? [home]
             : command.type === "retryBotHome"
               ? [{ ...home, connected: true }]
               : [],
-        ),
-      }));
+        );
+        // The computer in use removed: This Mac is in use again, as the host does it.
+        if (botHomes.some((home) => home.current)) return { ...state, botHomes };
+        return {
+          ...state,
+          botHomeId: here.id,
+          botHomes: botHomes.map((home) => ({ ...home, current: home.id === here.id })),
+        };
+      });
     };
   });
   await showList(page);
@@ -160,14 +171,39 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       const list = page.getByTestId("machines");
       await expect(list.locator('[data-machine="code"]')).toHaveCount(2);
       await picture(page, `machines-many-dark-${size.name}.png`);
-      await list.getByRole("button", { name: /^Office/ }).click();
+      // Remove is for the computer in use: Studio, switched to with Settings closed.
+      const toSettings = settings.getByRole("button", { name: "Back to settings" });
+      if (await toSettings.isVisible()) await toSettings.click();
+      await settings.getByRole("button", { name: "Back to chats" }).click();
+      await expect(list).toHaveCount(0);
+      expect(
+        await page.evaluate(() =>
+          (window as unknown as Fixture).clawtrateFixture.invoke({
+            type: "useBotHome",
+            homeId: "studio",
+          }),
+        ),
+      ).toBe(true);
+      await page.keyboard.press("ControlOrMeta+,");
+      await settings
+        .getByRole("button", { name: /^Computers/ })
+        .first()
+        .click();
+      await list.getByRole("button", { name: /^Studio/ }).click();
       await page.locator(".mh-remove").click();
       await page
         .getByRole("alertdialog")
         .getByRole("button", { name: "Remove", exact: true })
         .click();
+      // This Mac is in use again, which closes Settings; Computers shows the rest.
+      await expect(list).toHaveCount(0);
+      await page.keyboard.press("ControlOrMeta+,");
+      await settings
+        .getByRole("button", { name: /^Computers/ })
+        .first()
+        .click();
       await expect(list.locator('[data-machine="code"]')).toHaveCount(1);
-      await expect(list).toContainText("Studio");
+      await expect(list).toContainText("Office");
     });
   });
 }
@@ -227,6 +263,11 @@ test("#3721: a late focus reply cannot replace a newer task or a different machi
     const { invoke } = fixture;
     fixture.holdSnapshots();
     fixture.invoke = async (command) => {
+      // Remove asks, and hears what ran: the entry goes as a send would take it.
+      if (command.type === "otherComputerForget") {
+        await fixture.send(command);
+        return { state: "removed" };
+      }
       if (command.type !== "useBotHome") return invoke(command);
       fixture.invoke = invoke;
       return new Promise((resolve) =>
@@ -290,18 +331,20 @@ test("#3721: the SSH removal sheet keeps its recovery actions when the client st
       connection: {
         ...state.connection,
         machine: {
-          kept: { name: "Workshop", current: false, revoked: false, removal: null },
+          kept: { name: "Workshop", current: true, revoked: false, removal: null },
           run: null,
         },
       },
+      // In use: Remove is for the computer in use.
+      botHomeId: "ssh",
       botHomes: [
-        ...state.botHomes!,
+        ...state.botHomes!.map((home) => ({ ...home, current: false })),
         {
           id: "ssh",
           kind: "ssh",
           name: "Workshop",
           connected: true,
-          current: false,
+          current: true,
           bots: [],
           tasksByBot: {},
         },
@@ -339,6 +382,11 @@ test("#3721: a refused switch releases navigation and a keyboard switch keeps th
     const fixture = (window as unknown as Fixture).clawtrateFixture;
     const { invoke } = fixture;
     fixture.invoke = async (command) => {
+      // Remove asks, and hears what ran: the entry goes as a send would take it.
+      if (command.type === "otherComputerForget") {
+        await fixture.send(command);
+        return { state: "removed" };
+      }
       if (command.type !== "useBotHome") return invoke(command);
       fixture.invoke = invoke;
       return false;

@@ -200,7 +200,9 @@ test.describe("the Files tab", () => {
     await expect(note).toHaveText(
       "7 more of this task's files didn't fit here. Search covers only the files listed above.",
     );
-    await filesPanel(page).getByRole("searchbox", { name: "Search library" }).fill("rotate-0");
+    await filesPanel(page)
+      .getByRole("searchbox", { name: "Search file names and folders" })
+      .fill("rotate-0");
     await expect(
       filesPanel(page).getByRole("list", { name: "Read" }).locator(".file-name"),
     ).toHaveCount(9);

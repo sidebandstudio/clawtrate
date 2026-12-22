@@ -4,11 +4,9 @@
   - heading "Computers" [level=3]
   - button "This MacYour bots Bots here work while This Mac is on."
   - text: Running
-  - button "Studio Setup code"
-  - text: Connected
+  - button "Studio Setup code · Connected"
   - button "Switch to Studio": Switch
-  - button "Office Setup code"
-  - text: Offline
+  - button "Office Setup code · Offline"
   - button "Retry Office": Retry
   - button "Add a computer Over SSH, or with a setup code"
   - button "Phones and other apps Connect a phone to This Mac"

@@ -158,6 +158,11 @@ test.describe("1440 dark", () => {
         await expect(dialog.getByTestId("create")).toBeDisabled();
       } else await expect(dialog.getByTestId("create-not-sent")).toHaveText(said);
       await expect(dialog).toBeVisible();
+      // While it waits for its answer, what it was sent with stays as shown: no way back yet.
+      if (said === null) {
+        await expect(dialog.getByRole("button", { name: "Back to the picture" })).toHaveCount(0);
+        continue;
+      }
       await dialog.getByRole("button", { name: "Back to the picture" }).click();
       await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Viral");
       await expect(dialog.getByRole("textbox", { name: "What is it for?" })).toHaveValue(

@@ -412,6 +412,52 @@
   color: var(--text-faint);
 }
 
+/* A row's state: at its end, or at phone width after its grey line, so its name has the room. */
+.mh-end {
+  display: contents;
+}
+
+.mh-sub {
+  display: none;
+}
+
+/* The dot stays with its word when the line wraps. */
+.mh-sub-word {
+  white-space: nowrap;
+}
+
+.mh-sub-word > .settings-card-dot {
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: 1px;
+}
+
+@media (max-width: 520px) {
+  .mh-row > .mh-end {
+    display: none;
+  }
+
+  .mh-sub {
+    display: inline;
+  }
+
+  /* Tighter between the mark, the name, Switch and the chevron: the name's two lines get the room. */
+  .mh-cards .settings-card-row.mh-row {
+    gap: 8px;
+  }
+
+  /* A name wraps before it is cut: up to two lines, cut only at the end of the second. */
+  .mh-row .settings-card-title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
+    white-space: normal;
+    /* Lines filled to the end, so a long name's last characters, which tell it apart, still fit. */
+    word-break: break-all;
+  }
+}
+
 .mh-tag {
   margin-left: 6px;
   padding: 2px 7px;

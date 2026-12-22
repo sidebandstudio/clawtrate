@@ -1,4 +1,5 @@
 import { NOT_ONE_LINE } from "../bots/bot.ts";
+import { proposalReceipt } from "../briefs/propose.ts";
 import { cutAtWord, graphemes } from "../tasks/commands.ts";
 import {
   needsSubscription,
@@ -498,7 +499,16 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if ("source" in command.payload && !command.id.startsWith(REPORT_ID_PREFIX)) {
       return { refused: SOURCE_REFUSED };
     }
-    return createCheckIn(state, command, newId, "person");
+    const decided = createCheckIn(state, command, newId, "person");
+    if (!("events" in decided)) return decided;
+    // Turned on from a proposal's card: its receipt, in the same write, or nothing at all.
+    const made = decided.events[0]?.payload.checkIn as CheckIn | undefined;
+    // An import's repeat makes nothing, and takes no press.
+    if (made === undefined) return decided;
+    const receipt = proposalReceipt(state, command, "turned-on", made);
+    if (receipt === undefined) return decided;
+    if ("refused" in receipt) return receipt;
+    return { ...decided, events: [...decided.events, receipt.event] };
   },
 
   /** Changes only the fields given. */
@@ -537,7 +547,17 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
       if (typeof next === "string") return { refused: next };
       fields.nextRunAt = next;
     }
-    return { events: [changed(checkIn, fields)], effects: [] };
+    // Saved from a proposal's card: its receipt, of the routine as this write leaves it.
+    const after = {
+      ...checkIn,
+      ...(fieldsGiven.schedule ? { schedule: fieldsGiven.schedule } : {}),
+    };
+    const receipt = proposalReceipt(state, command, "changed", after);
+    if (receipt !== undefined && "refused" in receipt) return receipt;
+    return {
+      events: [changed(checkIn, fields), ...(receipt ? [receipt.event] : [])],
+      effects: [],
+    };
   },
 
   /**

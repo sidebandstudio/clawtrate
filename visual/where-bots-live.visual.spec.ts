@@ -467,7 +467,11 @@ for (const theme of ["dark", "light"] as const) {
         test(`2: step ${n} of 4 running`, async ({ page }) => {
           await open(page, FOUND, theme);
           await page.getByRole("button", { name: "Use studio" }).click();
-          expect(await calls(page)).toContainEqual({ type: "machineAdd", name: "studio" });
+          expect(await calls(page)).toContainEqual({
+            type: "machineAdd",
+            name: "studio",
+            by: expect.any(String),
+          });
           await machineRun(page, run("studio", step, "running", results));
           const shown = page.getByTestId("machine-run");
           await expect(shown.getByText(`Step ${n} of 4`)).toBeVisible();
@@ -483,7 +487,7 @@ for (const theme of ["dark", "light"] as const) {
         await added(page, "sam@server.example.com");
         expect(
           (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
-        ).toEqual([{ type: "machineAdd", name: "sam@server.example.com" }]);
+        ).toEqual([{ type: "machineAdd", name: "sam@server.example.com", by: expect.any(String) }]);
       });
 
       test("F-698: 5: a host not known yet, its command to run once, and Try again", async ({
@@ -506,8 +510,8 @@ for (const theme of ["dark", "light"] as const) {
         expect(
           (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
         ).toEqual([
-          { type: "machineAdd", name: "homelab" },
-          { type: "machineAdd", name: "homelab" },
+          { type: "machineAdd", name: "homelab", by: expect.any(String) },
+          { type: "machineAdd", name: "homelab", by: expect.any(String) },
         ]);
       });
 
@@ -640,7 +644,7 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
     // Nothing is sent to stop studio, and nothing for mac-mini the host wouldn't start.
     expect(await calls(page)).toEqual([
       { type: "machinesFound" },
-      { type: "machineAdd", name: "studio" },
+      { type: "machineAdd", name: "studio", by: expect.any(String) },
     ]);
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("where-bots-live")).toBeVisible();
@@ -662,9 +666,9 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
     expect(
       (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
     ).toEqual([
-      { type: "machineAdd", name: "studio" },
-      { type: "machineAdd", name: "studio" },
-      { type: "machineAdd", name: "mac-mini" },
+      { type: "machineAdd", name: "studio", by: expect.any(String) },
+      { type: "machineAdd", name: "studio", by: expect.any(String) },
+      { type: "machineAdd", name: "mac-mini", by: expect.any(String) },
     ]);
   });
 

@@ -110,7 +110,7 @@
   - tabpanel "Library":
     - text: Checked 5:36 PM
     - button "Refresh the file list"
-    - searchbox "Search library"
+    - searchbox "Search file names and folders"
     - button "Filter and sort": Pinned
     - status: 0 of 25 files
     - heading "No pinned files" [level=3]

@@ -22,8 +22,8 @@ import { STARTER_BOTS } from "../packages/core/src/starter-bots.ts";
 import { command } from "./seed.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 
-/** The ask New bot sends a bot made with a job, as its first message (`MADE_SETUP_ASK`). */
-const SETUP_ASK = "Set yourself up for the job you were made for.";
+/** The first request New bot's Create and ask sends the bot it makes (#3734). */
+const FIRST_ASK = "Plan this week with me.";
 
 /** A bot made as New bot makes one, on the agent's default subscription; its id. */
 async function makeBot(url: string, name: string, provider: "claude" | "codex") {
@@ -148,7 +148,8 @@ test("F-034 F-472 F-476: New bot lists two named subscriptions of one agent, mak
     await work.click();
     await expect(work).toHaveAttribute("aria-checked", "true");
     await expect(home).toHaveAttribute("aria-checked", "false");
-    await dialog.getByTestId("create").click();
+    await dialog.getByRole("textbox", { name: "First request" }).fill(FIRST_ASK);
+    await dialog.getByRole("button", { name: "Create and ask" }).click();
     await expect(dialog).toHaveCount(0);
 
     const wrenna = () => engine.owner.state.bots.find((each) => each.name === "Wrenna");
@@ -156,12 +157,12 @@ test("F-034 F-472 F-476: New bot lists two named subscriptions of one agent, mak
     const botId = wrenna()!.id;
     expect(engine.owner.bot(botId)).toMatchObject({ agent: "claude", subscription: added.Work });
 
-    // Its first turn is the ask New bot sends a bot made with a job, and nothing else is sent.
+    // Its first turn is the request Create and ask sent, and nothing else is sent.
     await expect(
       page.getByTestId("bot-list").getByRole("button", { name: /^Wrenna(,|$)/ }),
     ).toHaveAttribute("aria-current", "true");
     const transcript = page.getByTestId("transcript");
-    await expect(transcript.locator('.msg[data-role="user"]')).toHaveText([SETUP_ASK]);
+    await expect(transcript.locator('.msg[data-role="user"]')).toHaveText([FIRST_ASK]);
     await expect(transcript.getByText(REPLY, { exact: true })).toHaveCount(1);
     // Settled in the engine: its one task's turn has ended.
     await expect
@@ -187,7 +188,7 @@ test("F-034 F-472 F-476: New bot lists two named subscriptions of one agent, mak
       },
       { name: "Work", home: folder, home_made: 1 },
     ]);
-    // One turn, finished on Work, for the ask New bot sent.
+    // One turn, finished on Work, for the request New bot sent.
     expect(
       engine.record(
         `SELECT turns.status, turns.subscription_id AS subscription, messages.role, messages.text
@@ -195,7 +196,7 @@ test("F-034 F-472 F-476: New bot lists two named subscriptions of one agent, mak
            JOIN messages ON messages.id = turns.message_id WHERE tasks.bot_id = ?`,
         botId,
       ),
-    ).toEqual([{ status: "finished", subscription: added.Work, role: "person", text: SETUP_ASK }]);
+    ).toEqual([{ status: "finished", subscription: added.Work, role: "person", text: FIRST_ASK }]);
   } finally {
     await engine.remove();
   }

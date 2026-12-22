@@ -43,12 +43,22 @@ export const SCRIPTED_TOOLS = [
   "mcp__mail__send",
 ];
 
+/** What a bot says when asked which row: an answer about the rows of a table asked about. */
+export const ROW_ANSWER = "Row 4 is the cheese, the dearest item.";
+
 /** What a bot says once it has forgotten something about the person. */
 export const FORGOTTEN = "I've let that go.";
 /** What a bot says once a call of `replace_memory` has ended, whatever it changed. */
 export const CORRECTED = "I've noted the correction.";
 /** The needs-you row of a brief written from the questions waiting, which lets the person answer the first. */
 export const BRIEF_QUESTION_ROW = "A bot asks which bed to water.";
+/** The words a brief routine's run fails with when its source can't be read. */
+export const SOURCE_FAILED = "The brief's source couldn't be read.";
+/** What a person asks a bot for to have it propose a brief on a schedule, and then a new time. */
+export const PROPOSE_ASK = "Brief me every weekday at 8";
+export const PROPOSE_AGAIN = "Make my brief 8:30";
+/** The title of the brief a brief routine's run writes when asked for my brief. */
+export const MY_BRIEF_TITLE = "Morning brief";
 /** What a steered bot that narrates says after each of its two commands. */
 export const NARRATED = { middle: "Those are the notes.", last: "The oldest is from March." };
 
@@ -115,6 +125,35 @@ export function scriptFor(text: string, context = ""): ScriptStep[] {
       },
       { type: "say", pieces: [CORRECTED] },
     ];
+  // "brief me every weekday at 8", "make my brief 8:30": a card proposing a brief at 08:00, or
+  // 08:30, on weekdays in New York. Nothing is scheduled by it.
+  const proposed = /\bbrief me every weekday at 8\b/i.test(text)
+    ? "08:00"
+    : /\bmake my brief 8:30\b/i.test(text)
+      ? "08:30"
+      : undefined;
+  if (proposed !== undefined)
+    return [
+      {
+        type: "tool",
+        id: "propose-brief",
+        tool: "propose_brief",
+        input: { days: [1, 2, 3, 4, 5], time: proposed, time_zone: "America/New_York" },
+      },
+    ];
+  // "write my brief", the text of a brief routine a card made: one with nothing in it, a day with
+  // nothing new; "… but the source fails": the run fails, its source unread.
+  if (/^write my brief\b/i.test(text))
+    return /\bsource fails\b/i.test(text)
+      ? [{ type: "end", outcome: "failed", failure: { kind: "other", message: SOURCE_FAILED } }]
+      : [
+          {
+            type: "tool",
+            id: "publish-brief",
+            tool: "publish_brief",
+            input: { title: MY_BRIEF_TITLE, needs_you: [], today: [], overnight: [] },
+          },
+        ];
   // "write this morning's brief from its sources": a brief routine's run that publishes one
   // overnight row citing the first reply its list hands it, the reply's id as the list gives it.
   if (/\bwrite this morning's brief from its sources\b/i.test(text)) {
@@ -176,6 +215,8 @@ export function scriptFor(text: string, context = ""): ScriptStep[] {
       },
       ...(/\band wait\b/i.test(text) ? [{ type: "pause" as const, ms: WAIT_MS }] : []),
     ];
+  // "which row …": an answer about the table the message asked about (#3864).
+  if (/\bwhich row\b/i.test(text)) return [{ type: "say", pieces: [ROW_ANSWER] }];
   if (/\bquestion\b/i.test(text))
     return [
       {

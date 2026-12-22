@@ -5,11 +5,12 @@
 // engine's as its client folds it (packages/engine-client/src/fold/accounts.ts); the accounts are
 // made up.
 import { test, type Page } from "@playwright/test";
-import type {
-  BridgeCommand,
-  ClawtrateBridge,
-  ClawtrateState,
-  GatewayAccount,
+import {
+  unreadEvidence,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type GatewayAccount,
 } from "../packages/core/src/index.ts";
 import {
   contextFor,
@@ -291,7 +292,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.getByRole("button", { name: "Next" }).click();
       const dialog = newBot(page);
       await expect(dialog.getByText(NONE_READY, { exact: true })).toBeVisible();
-      await expect(dialog.getByRole("button", { name: "Create and set up" })).toBeDisabled();
+      await expect(dialog.getByRole("button", { name: "Create", exact: true })).toBeDisabled();
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-engine-none-ready-dark-${size.name}.png`);
@@ -554,7 +555,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await plan.click();
       await expect(dialog.getByTestId("model-select")).toHaveCount(0);
       await picture(dialog, `new-bot-studio-dark-${size.name}.png`);
-      await dialog.getByTestId("create").click();
+      // A first request, so Create and ask has something to send on the chosen machine.
+      await dialog.getByRole("textbox", { name: "First request" }).fill("Start my reading list.");
+      await dialog.getByRole("button", { name: "Create and ask" }).click();
       await reconnect(page, "dropped");
       await reconnect(page, "greeted");
       await reconnect(page, "read");
@@ -563,7 +566,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.locator(".title-pill").first()).toHaveAttribute("aria-label", /^Wren/);
       await expect
         .poll(async () => (await commands(page)).filter((c) => c.type === "sendSetupMessage"))
-        .toMatchObject([{ stamp: { gatewayId: "studio-engine", target: 12 } }]);
+        .toMatchObject([
+          { text: "Start my reading list.", stamp: { gatewayId: "studio-engine", target: 12 } },
+        ]);
       const sent = await commands(page);
       expect(sent.filter((c) => c.type === "useBotHome")).toEqual([
         { type: "useBotHome", homeId: "remote" },
@@ -764,14 +769,15 @@ test("#3721: missing access hides subscriptions, and Set up stays on the chosen 
   ]);
 });
 
-test("#3721: a setup message that failed on one machine is never offered to a matching bot on another", async ({
+test("#3721: a first request that failed on one machine is never offered to a matching bot on another", async ({
   page,
 }) => {
   await chooseMachine(page, { refuseSetup: true });
   await page.keyboard.press("Escape");
-  await newBot(page).getByTestId("create").click();
+  await newBot(page).getByRole("textbox", { name: "First request" }).fill("Start my reading list.");
+  await newBot(page).getByRole("button", { name: "Create and ask" }).click();
   await page.evaluate(() => (window as unknown as HomesFixture).releaseCreate());
-  const ask = page.getByRole("button", { name: "Ask Wren to set up" });
+  const ask = page.getByRole("button", { name: "Ask Wren", exact: true });
   await expect(ask).toBeVisible();
   await page.evaluate(() => {
     (window as unknown as HomesFixture).clawtrateFixture.setState((state) => ({
@@ -790,4 +796,161 @@ test("#3721: a setup message that failed on one machine is never offered to a ma
   expect(
     (await commands(page)).filter((command) => command.type === "sendSetupMessage"),
   ).toHaveLength(1);
+});
+
+test("#3734: a lost Create, after a reconnect to the same engine, goes again with the subscription and model its press chose, not the plan suggested since", async ({
+  page,
+}) => {
+  await chooseMachine(page);
+  await page.keyboard.press("Escape");
+  // Work can answer now, and the last bot made is on it: a plan suggested after a reconnect
+  // would be Work, with its default model.
+  await page.evaluate((evidence) => {
+    const fixture = window as unknown as HomesFixture & { creates: BridgeCommand[] };
+    const bridge = fixture.clawtrateFixture;
+    const invoke = bridge.invoke.bind(bridge);
+    fixture.creates = [];
+    // Every Create is kept; the first one's answer is lost before it reaches the engine.
+    bridge.invoke = ((command: BridgeCommand) => {
+      if (command.type !== "createBot") return invoke(command);
+      fixture.creates.push(command);
+      if (fixture.creates.length === 1)
+        return Promise.reject(new Error("The engine didn't confirm it."));
+      return new Promise(() => {});
+    }) as ClawtrateBridge["invoke"];
+    bridge.setState((state) => ({
+      ...state,
+      accounts: {
+        ...state.accounts,
+        accounts: state.accounts.accounts.map((each) =>
+          each.id === "codex:work" ? { ...each, status: "ok" as const } : each,
+        ),
+        bindings: [
+          {
+            botId: state.bots[0]!.id,
+            primary: "codex/default@codex:work",
+            provider: "codex",
+            model: "default",
+            account: "codex:work",
+            mode: "account",
+            fallbacks: null,
+            suffixLost: false,
+            accountMissing: false,
+            effort: null,
+            order: null,
+            evidence,
+            fallbacksUnwritten: false,
+          },
+        ],
+      },
+    }));
+  }, unreadEvidence);
+  const dialog = newBot(page);
+  await expect(dialog.getByRole("radio", { name: CHATGPT })).toBeChecked();
+  await dialog.getByTestId("model-select").click();
+  await page
+    .getByRole("menu", { name: "Model" })
+    .getByRole("menuitemradio", { name: /^GPT-5\.5(?! mini)\b/ })
+    .click();
+  await expect(dialog.getByTestId("model-select")).toHaveAccessibleName(/GPT-5\.5/);
+  await dialog.getByTestId("create").click();
+  await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
+
+  // The same engine on the same target, newly connected and read again; then a bot listed that
+  // wasn't, so the Create goes again by itself.
+  await page.evaluate(() => {
+    (window as unknown as HomesFixture).clawtrateFixture.setState((state) => {
+      const read = {
+        gatewayId: state.connection.gatewayId,
+        target: state.connection.target,
+        connectedAt: (state.connection.connectedAt ?? 0) + 1,
+      };
+      return {
+        ...state,
+        connection: { ...state.connection, connectedAt: read.connectedAt },
+        accounts: { ...state.accounts, readOn: read },
+      };
+    });
+  });
+  await expect(dialog.getByRole("radio", { name: CHATGPT })).toBeChecked();
+  await page.evaluate(() => {
+    (window as unknown as HomesFixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: [...state.bots, { ...state.bots[0]!, id: "pell", name: "Pell" }],
+    }));
+  });
+  const creates = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { creates: Extract<BridgeCommand, { type: "createBot" }>[] }).creates,
+    );
+  await expect.poll(async () => (await creates()).length).toBe(2);
+  const [pressed, again] = await creates();
+  expect(pressed).toMatchObject({ account: "codex:codex", model: "gpt-5.5" });
+  expect(again!.commandId).toBe(pressed!.commandId);
+  const { stamp: _pressed, ...sent } = pressed!;
+  const { stamp: _again, ...tried } = again!;
+  expect(tried).toEqual(sent);
+});
+
+test("#3734: a lost Create ends once the window is on another machine: back on the chosen one, nothing is sent again and a press is a new Create", async ({
+  page,
+}) => {
+  await chooseMachine(page);
+  const dialog = newBot(page);
+  await dialog.getByRole("menuitemradio", { name: "Studio" }).click();
+  await showStudio(page, true);
+  await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
+  await dialog.getByRole("radio", { name: STUDIO_PLAN }).click();
+  await page.evaluate(() => {
+    const fixture = window as unknown as HomesFixture & { creates: BridgeCommand[] };
+    const bridge = fixture.clawtrateFixture;
+    const invoke = bridge.invoke.bind(bridge);
+    fixture.creates = [];
+    bridge.invoke = ((command: BridgeCommand) => {
+      if (command.type !== "createBot") return invoke(command);
+      fixture.creates.push(command);
+      // The first Create's answer is lost; the next waits.
+      if (fixture.creates.length === 1)
+        return Promise.reject(new Error("The engine didn't confirm it."));
+      return new Promise(() => {});
+    }) as ClawtrateBridge["invoke"];
+  });
+  await dialog.getByTestId("create").click();
+  await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
+  // Closing goes back to This Mac, another engine: the Create ends there.
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => (window as unknown as HomesFixture).clawtrateFixture.getState().botHomeId,
+      ),
+    )
+    .toBe("local");
+  await page.keyboard.press("ControlOrMeta+n");
+  await dialog.getByRole("button", { name: "Use Studio" }).click();
+  await showStudio(page, true);
+  await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
+  // Back on Studio, the Create the window left ended on This Mac: nothing is held, and nothing is
+  // sent again by itself.
+  const plan = dialog.getByRole("radio", { name: STUDIO_PLAN });
+  await expect(plan).toBeVisible();
+  await expect(dialog.getByTestId("create-unconfirmed")).toHaveCount(0);
+  const creates = () =>
+    page.evaluate(
+      () =>
+        (window as unknown as { creates: Extract<BridgeCommand, { type: "createBot" }>[] }).creates,
+    );
+  expect(await creates()).toHaveLength(1);
+  // A press there is a new Create, under an id of its own.
+  await plan.click();
+  await dialog.getByTestId("create").click();
+  await expect.poll(async () => (await creates()).length).toBe(2);
+  const [pressed, again] = await creates();
+  expect(pressed!.stamp.gatewayId).toBe("studio-engine");
+  expect(again!.stamp.gatewayId).toBe("studio-engine");
+  expect(pressed!.commandId).toBeTruthy();
+  expect(again!.commandId).toBeTruthy();
+  expect(again!.commandId).not.toBe(pressed!.commandId);
 });

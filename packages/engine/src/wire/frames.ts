@@ -659,6 +659,33 @@ export type TaskLine =
       kind: "blocked";
       what: string;
       rule: string;
+    }
+  /**
+   * `brief-proposed`: the task's bot proposed a brief on a schedule (`propose_brief`): the `days`
+   * it comes (0 Sunday to 6 Saturday, each once, in order), at `time` (HH:MM) in `timeZone`, and
+   * `phone` when the bot chose whether the phone is told too. Nothing is scheduled by it: the
+   * person turns it on from its card with the routine commands. `routineId` and `change` are the
+   * task's brief routine and its last change when proposed, for a change to it; null for a new one.
+   * `receipt`: what a press on its card wrote (a brief turned on, or the brief changed, to those
+   * days at that time in that zone), set once by the write it came with (`brief.proposal.receipt`);
+   * null, or absent on a line written before receipts, until then.
+   */
+  | {
+      kind: "brief-proposed";
+      botId: string;
+      proposalId: string;
+      routineId: string | null;
+      change: string | null;
+      days: number[];
+      time: string;
+      timeZone: string;
+      phone: boolean | null;
+      receipt?: {
+        did: "turned-on" | "changed";
+        days: number[];
+        time: string;
+        timeZone: string;
+      } | null;
     };
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
@@ -2255,6 +2282,12 @@ export type ServerFrame =
       briefs?: true;
       /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
       briefRoutines?: true;
+      /**
+       * `checkin.create` and `checkin.update` take a `proposal`, the card of a proposed brief they
+       * were pressed on, and write its receipt on its line or refuse whole. An engine without it
+       * ignores one, so an app offers a proposal's Turn on and Save change only after this.
+       */
+      proposalReceipts?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** A paired manager can approve and revoke this Mac's computer use. */

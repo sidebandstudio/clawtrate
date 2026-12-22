@@ -162,6 +162,12 @@ export type ConnectionState = {
    * brief's phone setting: nothing may rely on turning the phone off there.
    */
   briefRoutines?: boolean;
+  /**
+   * The engine writes a proposed brief's receipt with the press on its card, or refuses the press
+   * (its welcome's `proposalReceipts`). False on an engine from before, which would make the routine
+   * and leave the card without one: the card offers no press there.
+   */
+  proposalReceipts?: boolean;
   /** True while the connection holds `operator.questions`, so question cards can be answered. */
   canAnswer: boolean;
   /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
@@ -1323,7 +1329,38 @@ export type EngineLine =
       name: string;
       change: "made" | "changed";
       undone: boolean;
+    }
+  /**
+   * `brief-proposed`: the task's bot proposed a brief on a schedule: its `days` (0 Sunday to 6
+   * Saturday, in order), `time` (HH:MM) in `timeZone`, and `phone` when the bot chose. It schedules
+   * nothing; the person turns it on from its card. `routineId` and `change`: the task's brief
+   * routine and its last change when proposed, for a change to it; null for a new one. `receipt`:
+   * what a press on this card wrote, kept by the engine once it took that write; null until then.
+   */
+  | {
+      kind: "brief-proposed";
+      botId: string;
+      proposalId: string;
+      routineId: string | null;
+      change: string | null;
+      days: number[];
+      time: string;
+      timeZone: string;
+      phone: boolean | null;
+      receipt: ProposalReceipt | null;
     };
+
+/**
+ * What a press on a proposal's card wrote (`brief-proposed` `receipt`): a brief turned on, or the
+ * chat's brief changed, to these days (0 Sunday to 6 Saturday, in order) at `time` (HH:MM) in
+ * `timeZone`. The engine writes it once, in the same write as the routine's, and never again.
+ */
+export type ProposalReceipt = {
+  did: "turned-on" | "changed";
+  days: number[];
+  time: string;
+  timeZone: string;
+};
 
 /** A reply's reference to the message it answers, as the gateway stores it (F-067). */
 export type ReplyReference = {

@@ -195,8 +195,10 @@ test.describe("table range quote shortcut", () => {
     await expect(chips(page)).toHaveCount(1);
     await expect(chips(page).first()).toContainText("trail-log.csvrows 3–4");
     await expect(chips(page).first()).not.toContainText("lines");
-    // Quoted, the range is gone; nothing was pasted into the field, and nothing was sent.
-    await expect(selected(page)).toHaveCount(0);
+    // Quoted, the range stays selected, its action still offered (#3864); nothing was pasted into
+    // the field, and nothing was sent.
+    expect(await places(page)).toEqual(["1:1", "1:2", "2:1", "2:2"]);
+    await expect(pill(page).getByTestId("ask-about-cells")).toBeVisible();
     await expect(field(page)).toBeFocused();
     await expect(field(page)).toHaveValue("");
     await expect(page.getByTestId("outgoing")).toHaveCount(outgoing);

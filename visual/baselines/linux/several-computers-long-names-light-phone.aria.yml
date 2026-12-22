@@ -1,0 +1,19 @@
+- status
+- region "Computers":
+  - button "Back to settings"
+  - heading "Computers" [level=3]
+  - button "This MacYour bots Bots here work while This Mac is on."
+  - text: Running
+  - button "studio Setup code · Connected"
+  - button "Switch to studio": Switch
+  - button "render-farm-north-america-macos-runner-01 Over SSH · Connected"
+  - button "Switch to render-farm-north-america-macos-runner-01": Switch
+  - button "render-farm-north-america-macos-runner-02 Over SSH · Connected"
+  - button "Switch to render-farm-north-america-macos-runner-02": Switch
+  - button "Add a computer Over SSH, or with a setup code"
+  - button "Phones and other apps Connect a phone to This Mac"
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
+  - status
+- status

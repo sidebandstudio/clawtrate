@@ -194,22 +194,22 @@
             - gridcell "Ridge top"
             - gridcell "6.0"
             - gridcell "410"
-            - gridcell "rock"
-            - gridcell "Best view"
+            - gridcell "rock" [selected]
+            - gridcell "Best view" [selected]
           - row "L4 Saddle 7.5 -35 scree <b>loose</b> at the end":
             - gridcell "L4"
             - gridcell "Saddle"
             - gridcell "7.5"
             - gridcell "-35"
-            - gridcell "scree"
-            - gridcell "<b>loose</b> at the end"
+            - gridcell "scree" [selected]
+            - gridcell "<b>loose</b> at the end" [selected]
           - row "L5 Summit 8.2 160 rock =SUM(C2:C6)":
             - gridcell "L5"
             - gridcell "Summit"
             - gridcell "8.2"
             - gridcell "160"
-            - gridcell "rock"
-            - gridcell "=SUM(C2:C6)"
+            - gridcell "rock" [selected]
+            - gridcell "=SUM(C2:C6)" [selected]
           - row "L6 Scree 9.0 -120 scree":
             - gridcell "L6"
             - gridcell "Scree"
@@ -252,6 +252,9 @@
             - gridcell "10"
             - gridcell "path"
             - gridcell "Lake again"
-      - status
+      - text: 3 rows, 2 columns
+      - button "Copy cells"
+      - button "Ask about this"
+      - status: 3 rows, 2 columns selected
   - status: Quoted trail-log.csv in your message
 - status

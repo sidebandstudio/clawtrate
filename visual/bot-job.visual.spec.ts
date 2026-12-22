@@ -1,10 +1,11 @@
 // A bot made with a job (#1444, F-627) in the fixture mode: New bot's field for what the bot is
-// for, refused while empty and filled; the new bot's first conversation, which opens with its
-// setup message sent; the line when that message wasn't sent; and the job's row in Settings. The
-// fixture is made the engine's (visual/bots-helpers.ts).
+// for, refused while empty and filled; the new bot's first conversation, which Create opens with
+// nothing sent (#3734); the line when the first request Create and ask sends wasn't sent; and the
+// job's row in Settings. The fixture is made the engine's (visual/bots-helpers.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateBridge, BridgeCommand } from "../packages/core/src/index.ts";
 import { JOB_EXAMPLE } from "../packages/ui/src/bots/setup-ask.ts";
+import { FIRST_REQUEST_EXAMPLE } from "../packages/ui/src/bots/first-request.ts";
 import { onEngine } from "./bots-helpers.ts";
 import {
   contextFor,
@@ -76,41 +77,40 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`bot-job-filled-dark-${size.name}.png`);
     });
 
-    test("F-627: Create and set up opens the first conversation with the setup message sent", async ({
-      page,
-    }) => {
+    test("F-627 #3734: Create opens the first conversation with nothing sent", async ({ page }) => {
       await openFixture(page, ADMIN, "dark");
       await onEngine(page);
       await toAccount(page);
-      await dialog(page).getByRole("button", { name: "Create and set up" }).click();
+      await dialog(page).getByRole("button", { name: "Create", exact: true }).click();
       await expect(dialog(page)).toHaveCount(0);
-      const mine = page.locator('.msg[data-role="user"]');
-      await expect(mine).toHaveCount(1);
-      // The job is the bot's own instructions already: the ask doesn't repeat it.
-      await expect(mine).toHaveText("Set yourself up for the job you were made for.");
+      // The job is the bot's own instructions: nothing is sent for it.
+      await expect(page.getByRole("heading", { name: "Nothing here yet" })).toBeVisible();
+      await expect(page.locator('.msg[data-role="user"]')).toHaveCount(0);
       const sent = await page.evaluate(
         () =>
           (
             window as unknown as { clawtrateFixture: { sent: { type: string }[] } }
           ).clawtrateFixture.sent.filter((command) => command.type === "sendSetupMessage").length,
       );
-      expect(sent).toBe(1);
+      expect(sent).toBe(0);
       await paintedFinal(page);
       await expect(page).toHaveScreenshot(`bot-job-first-conversation-dark-${size.name}.png`);
     });
 
-    test("F-627: a first message that couldn't be sent says so, with a button to ask", async ({
+    test("F-627 #3734: a first request that couldn't be sent says so, shows it, and offers to send it", async ({
       page,
     }) => {
       await openFixture(page, `${ADMIN}&firstmsg=refused`, "dark");
       await onEngine(page);
       await toAccount(page);
-      await dialog(page).getByRole("button", { name: "Create and set up" }).click();
+      await dialog(page).getByRole("button", { name: "Fill in an example" }).click();
+      await dialog(page).getByRole("button", { name: "Create and ask" }).click();
       await expect(dialog(page)).toHaveCount(0);
       await expect(
-        page.getByRole("heading", { name: "Wren hasn't been asked to set itself up yet." }),
+        page.getByRole("heading", { name: "Your first request to Wren wasn't sent." }),
       ).toBeVisible();
-      await expect(page.getByRole("button", { name: "Ask Wren to set up" })).toBeVisible();
+      await expect(page.getByText(FIRST_REQUEST_EXAMPLE, { exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Ask Wren" })).toBeVisible();
       await expect(page.locator('.msg[data-role="user"]')).toHaveCount(0);
       // The rail keeps Otto's old task list mounted until its closing animation finishes.
       await expect(page.getByRole("list", { name: "Otto's tasks" })).toHaveCount(0);

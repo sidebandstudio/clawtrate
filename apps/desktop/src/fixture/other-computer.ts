@@ -63,7 +63,7 @@ export function otherComputerAnswer(
         ...state(),
         connection: { ...connection, computer: otherComputer?.here ?? "this Mac" },
       });
-      return { value: undefined };
+      return { value: { state: "removed" } };
     }
     case "otherComputerPhoneCode": {
       const made: OtherComputerPhoneCode = {

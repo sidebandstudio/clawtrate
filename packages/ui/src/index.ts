@@ -16,3 +16,4 @@ export { Presence } from "./Avatar.tsx";
 export { BridgeProvider } from "./bridge.tsx";
 export { rosterKey, rosterScope } from "./roster.ts";
 export { requestUsagePage } from "./usage/navigation.ts";
+export { markEditsForChecks } from "./work/page-edits.ts";

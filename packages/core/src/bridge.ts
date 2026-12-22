@@ -173,6 +173,7 @@ import {
   type BriefRead,
   type BriefRoutineEdit,
   type NewBriefRoutine,
+  type ProposalPress,
   type CalendarRuns,
   type RoutineRuns,
   type RoutineHistory,
@@ -289,7 +290,7 @@ export type BridgeCommand =
    * its engine running first, which makes its Tailscale entry).
    */
   | { type: "otherComputerRead"; text: string }
-  | { type: "otherComputerConnect"; text: string }
+  | { type: "otherComputerConnect"; text: string; by?: string }
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget"; homeId?: string }
   | { type: "useBotHome"; homeId: string }
@@ -317,11 +318,13 @@ export type BridgeCommand =
    * waits on (`MachineState.check`) in the browser.
    */
   | { type: "machinesFound" }
-  | { type: "machineAdd"; name: string }
-  | { type: "machineConnectAgain" }
-  | { type: "machineRemove" }
-  | { type: "machineForget" }
-  | { type: "machineUse"; computer: "this" | "machine" }
+  // `by`: the window that pressed a setup, so another window can say one runs.
+  | { type: "machineAdd"; name: string; by?: string }
+  | { type: "machineConnectAgain"; by?: string }
+  // `homeId`: the machine's own, among several; without it, the one in use.
+  | { type: "machineRemove"; homeId?: string }
+  | { type: "machineForget"; homeId?: string }
+  | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
   | { type: "machinePhoneRemove"; deviceId: string }
   | { type: "machineVerify" }
   /**
@@ -673,7 +676,14 @@ export type BridgeCommand =
    * `checkin.create` with its `purpose`, `reads` and `deliver`, and its `taskId` only on an engine
    * that takes one (`ConnectionState.briefRoutines`). Answered as a routine's write.
    */
-  | { type: "createBriefRoutine"; input: NewBriefRoutine; commandId?: string; stamp: GatewayStamp }
+  | {
+      type: "createBriefRoutine";
+      input: NewBriefRoutine;
+      commandId?: string;
+      /** Turned on from a proposal's card: what it showed, for its receipt. */
+      proposal?: ProposalPress;
+      stamp: GatewayStamp;
+    }
   /** The id made by this create on this engine, or null without its receipt. */
   | { type: "readRoutineCreate"; commandId: string; stamp: GatewayStamp }
   /**
@@ -685,6 +695,8 @@ export type BridgeCommand =
       id: string;
       edit: BriefRoutineEdit;
       ifChange?: string;
+      /** Saved from a proposal's card: what it showed, for its receipt. */
+      proposal?: ProposalPress;
       stamp: GatewayStamp;
     }
   /**
@@ -971,6 +983,11 @@ export type BridgeCommand =
       permissions?: "full" | "ask";
       /** Where New bot was read (`GatewayStamp`); nothing is created anywhere else. */
       stamp: GatewayStamp;
+      /**
+       * On the engine, the Create's own id, the same for every try of it (#3734): a try after a
+       * lost answer is answered with the bot the first one made, never a second bot.
+       */
+      commandId?: string;
     }
   /**
    * `failedOnly`: let go only a create that failed and made nothing, never a bot left to finish,
@@ -1509,7 +1526,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   otherComputerRead: OtherComputerRead;
   otherComputerConnect: OtherComputerAnswer;
   otherComputerUse: void;
-  otherComputerForget: void;
+  otherComputerForget: MachineResult;
   useBotHome: boolean;
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
@@ -1522,7 +1539,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   machineAdd: void;
   machineConnectAgain: void;
   machineRemove: MachineResult;
-  machineForget: void;
+  machineForget: MachineResult;
   machineUse: void;
   machinePhoneRemove: PhoneRemoval;
   machineVerify: void;
@@ -2893,6 +2910,29 @@ function briefReads(value: unknown): BriefRead[] {
   return kinds.map((kind) => ({ kind }));
 }
 
+/** A press on a proposal's card as a command gives it: its message, its id, and what it showed. */
+function proposalPress(value: unknown): ProposalPress {
+  const { messageId, proposalId, days, time, timeZone, ...rest } = record(value, "proposal");
+  if (
+    Object.keys(rest).length > 0 ||
+    !Array.isArray(days) ||
+    days.length === 0 ||
+    days.length > 7 ||
+    !days.every((day) => Number.isInteger(day) && day >= 0 && day <= 6) ||
+    typeof time !== "string" ||
+    !/^\d\d:\d\d$/.test(time) ||
+    !validTimeZone(timeZone)
+  )
+    throw new Error("invalid proposal");
+  return {
+    messageId: id(messageId, "proposal message"),
+    proposalId: id(proposalId, "proposal"),
+    days: days as number[],
+    time,
+    timeZone: timeZone as string,
+  };
+}
+
 /** Where a brief goes as a command gives it: its bot's chat always, the phone or not. */
 function briefDelivery(value: unknown): BriefDelivery {
   const { chat, phone, ...rest } = record(value, "brief delivery");
@@ -2913,6 +2953,11 @@ function routineFields(value: Record<string, unknown>): RoutineFields {
 function shortText(value: unknown, max: number, what: string): string {
   if (typeof value !== "string" || value.length > max) throw new Error(`invalid ${what}`);
   return value;
+}
+
+/** The window a setup's press came from, when it said: `{ by }`, or nothing. */
+function byOf(value: unknown): { by?: string } {
+  return value === undefined ? {} : { by: shortText(value, MAX_ID_CHARS, "window") };
 }
 
 function macTarget(value: unknown): MacTarget {
@@ -3067,6 +3112,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.commandId === undefined
           ? {}
           : { commandId: id(command.commandId, "create command") }),
+        ...(command.proposal === undefined ? {} : { proposal: proposalPress(command.proposal) }),
         input: {
           ...fields,
           botId: botId(input.botId),
@@ -3088,6 +3134,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.ifChange === undefined
           ? {}
           : { ifChange: id(command.ifChange, "routine change") }),
+        ...(command.proposal === undefined ? {} : { proposal: proposalPress(command.proposal) }),
         id: id(command.id, "routine id"),
         edit: {
           ...(name === undefined ? {} : { name: shortText(name, 256, "name") }),
@@ -3749,6 +3796,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? {}
           : { permissions: oneOf(command.permissions, ["full", "ask"], "permissions") }),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.commandId === undefined
+          ? {}
+          : { commandId: id(command.commandId, "create command") }),
       };
     case "sendSetupMessage":
       return {
@@ -3900,7 +3950,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "otherComputerConnect":
       if (typeof command.text !== "string" || command.text.length > MAX_OTHER_COMPUTER_LINK_CHARS)
         throw new Error("That isn't a setup code Clawtrate can use.");
-      return { type: command.type, text: command.text };
+      return { type: command.type, text: command.text, ...byOf(command.by) };
     case "otherComputerUse":
       return {
         type: "otherComputerUse",
@@ -3931,11 +3981,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "machineAdd":
       if (typeof command.name !== "string" || command.name.length > MAX_SSH_NAME_CHARS)
         throw new Error("That isn't a machine's name.");
-      return { type: "machineAdd", name: command.name };
+      return { type: "machineAdd", name: command.name, ...byOf(command.by) };
     case "machineUse":
       return {
         type: "machineUse",
         computer: oneOf(command.computer, ["this", "machine"] as const, "computer"),
+        ...(command.homeId === undefined
+          ? {}
+          : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
       };
     case "machinePhoneRemove":
       if (typeof command.deviceId !== "string" || command.deviceId.length > MAX_ID_CHARS)
@@ -3958,10 +4011,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: devicesStampOf(command.stamp),
         deviceId: deviceIdOf(command.deviceId),
       };
-    case "machinesFound":
     case "machineConnectAgain":
+      return { type: command.type, ...byOf(command.by) };
     case "machineRemove":
     case "machineForget":
+      if (command.homeId === undefined) return { type: command.type };
+      return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
+    case "machinesFound":
     case "machineVerify":
       return { type: command.type };
     case "sendMessage": {

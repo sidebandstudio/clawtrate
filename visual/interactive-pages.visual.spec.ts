@@ -104,3 +104,42 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440"))
         await expect(surface.locator("#left")).toHaveText(BUDGET.left.on);
       });
     });
+
+for (const size of SIZES.filter((size) => size.phone || size.name === "1440"))
+  for (const theme of ["dark", "light"] as const)
+    test.describe(`Page edits ${size.name} ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      test("#3866 marking a page, the outline under the pointer, a note, and pins with the count and list", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=page-budget&${OTTO_DISK}&access=admin&panel=closed`, theme);
+        const sheet = page.getByTestId("interactive-page");
+        const surface = sheet.frameLocator("iframe");
+        await expect(surface.locator("#left")).toHaveText(BUDGET.left.off);
+        await surface.getByRole("switch", { name: BUDGET.toggle }).click();
+        await sheet.getByRole("button", { name: "Mark an edit" }).click();
+        await expect(sheet.getByRole("status").filter({ hasText: "Pick a part" })).toBeVisible();
+        await settle(page);
+        await expect(page).toHaveScreenshot(`page-edits-marking-${theme}-${size.name}.png`);
+        await surface.locator("li").filter({ hasText: "Club funds" }).hover();
+        await expect(sheet.locator(".page-mark-outline")).toHaveCount(1);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`page-edits-hover-${theme}-${size.name}.png`);
+        await surface.locator("#title").click();
+        const note = sheet.getByRole("textbox", { name: /^Describe the edit: / });
+        await note.fill("Call it “Can we buy seedlings?”");
+        await settle(page);
+        await expect(page).toHaveScreenshot(`page-edits-note-${theme}-${size.name}.png`);
+        await sheet.getByRole("button", { name: "Add edit" }).click();
+        await surface.locator("figure").filter({ hasText: "Spent" }).click();
+        await note.fill("Count $25 of seedlings as an extra cost.");
+        await sheet.getByRole("button", { name: "Add edit" }).click();
+        await expect(sheet.getByRole("img", { name: /^Edit 2, / })).toBeVisible();
+        await expect(sheet.getByRole("region", { name: "Pending edits · 2" })).toBeVisible();
+        // The pointer leaves the page, and its outline goes with it.
+        await page.mouse.move(0, 0);
+        await expect(sheet.locator(".page-mark-outline")).toHaveCount(0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`page-edits-list-${theme}-${size.name}.png`);
+      });
+    });
