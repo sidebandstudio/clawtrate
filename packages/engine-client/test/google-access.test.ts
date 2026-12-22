@@ -1,6 +1,7 @@
 // The owner's Google accounts as the client keeps them, and the owner's choices on them: Allow or
 // Off for a bot's abilities, or all of a bot's access removed. On an engine of the test's own with
 // a stand-in Google; no account is real.
+import { randomUUID } from "node:crypto";
 import { initialState, MAX_BOTS, type Bot, type ClawtrateState } from "@clawtrate/core";
 import type { Shell, ShellConnection } from "@clawtrate/engine/wire";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -261,6 +262,67 @@ describe("the owner's choices on an account", () => {
     me.hold.when = null;
     for (const held of me.hold.frames.splice(0)) held.deliver();
     await until(me.client, (state) => state.connections?.accounts[0]?.id === desk.id);
+  });
+
+  it("#4249: through the app's own client, Connect again names the kept row and an empty consent keeps nothing", async () => {
+    const remote = await googleServer();
+    onTestFinished(remote.close);
+    const e = await engine([], { google: { ...remote.google, groups: ["mail", "calendar"] } });
+    const me = await peer(e.address);
+    const sign = () =>
+      signInGoogle(
+        me.client,
+        { kind: "connection.connect", groups: ["mail", "calendar"] },
+        { remote: false },
+        new AbortController().signal,
+        remote.browser,
+      );
+    remote.fake.address = "desk@example.com";
+    const first = await sign();
+    if (first.kind !== "connected") throw new Error(first.kind);
+    const desk = await until(me.client, (state) => state.connections?.accounts[0]);
+    expect(await sign()).toEqual({ kind: "already-connected", connectionId: first.connectionId });
+    expect(desk.id).toBe(first.connectionId);
+
+    remote.fake.subject = randomUUID();
+    remote.fake.address = "other@example.com";
+    remote.fake.granted = [];
+    expect(await sign()).toEqual({ kind: "nothing-granted" });
+    remote.fake.granted = undefined;
+    const second = await sign();
+    expect(second.kind).toBe("connected");
+    await until(me.client, (state) => state.connections?.accounts.length === 2);
+  });
+
+  it("#4249: through the app's own client, a finishing answer lost with its connection is unknown, and the account shows once reconnected", async () => {
+    const remote = await googleServer();
+    onTestFinished(remote.close);
+    const e = await engine([], { google: { ...remote.google, groups: ["mail", "calendar"] } });
+    const me = await peer(e.address);
+    remote.fake.address = "desk@example.com";
+    // The engine answers the finish, and the connection drops before the app reads the answer.
+    me.hold.when = (frame) =>
+      frame.t === "answer" &&
+      frame.ok === true &&
+      typeof (frame.value as { connectionId?: unknown } | null)?.connectionId === "string";
+    me.hold.onHeld = () => me.sockets.at(-1)!.socket.terminate();
+    const result = await signInGoogle(
+      me.client,
+      { kind: "connection.connect", groups: ["mail", "calendar"] },
+      { remote: false },
+      new AbortController().signal,
+      remote.browser,
+    );
+    expect(result).toEqual({ kind: "unknown" });
+    expect(me.hold.frames).toHaveLength(1);
+    me.hold.when = null;
+    delete me.hold.onHeld;
+    me.hold.frames.splice(0);
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    me.clock.advance(RETRY_FIRST_MS);
+    // Reading the account again, on the next connection, says it was kept.
+    const desk = await until(me.client, (state) => state.connections?.accounts[0]);
+    expect(desk).toMatchObject({ confirmed: true, bots: [] });
   });
 });
 

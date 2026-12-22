@@ -20,7 +20,7 @@ import {
   type GoogleScope,
   type ShellConnection,
 } from "../wire/frames.ts";
-import { googleProvider, Revoked, validToken, type GoogleToken } from "./google.ts";
+import { googleProvider, NothingGranted, Revoked, validToken, type GoogleToken } from "./google.ts";
 import { googleApi, type GoogleApi } from "./google-api.ts";
 import { IdentityUnavailable } from "./identity.ts";
 import type { ConnectionKeychain } from "./keychain.ts";
@@ -349,7 +349,9 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
       }));
       if ((previous && known?.id !== previous.id) || (occupied && occupied.id !== known?.id))
         return { refused: "account-mismatch", kind: "account-mismatch" };
-      if (!previous && known) return { refused: stale };
+      // Connect chose an account already kept, by its verified subject: name its row, keep it all.
+      if (!previous && known)
+        return { refused: stale, kind: "already-connected", connectionId: known.id };
       // Adding access cannot trade away the credential that still serves the existing grants.
       if (attempt.adding && previous?.scopes.some((s) => !isGoogleScope(s) || !scopes.includes(s)))
         return { refused: failed };
@@ -359,6 +361,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     } catch (error) {
       if (error instanceof IdentityUnavailable)
         return { refused: "identity-unavailable", kind: "identity-unavailable" };
+      if (error instanceof NothingGranted) return { refused: failed, kind: "nothing-granted" };
       throw error;
     } finally {
       stop(attempt);

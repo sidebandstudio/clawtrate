@@ -18,6 +18,8 @@ const endpoints = {
 };
 
 export class Revoked extends Error {}
+/** Consent came back with no permission a bot could use: nothing was kept. */
+export class NothingGranted extends Error {}
 
 function credential(value: unknown): value is string {
   return typeof value === "string" && /^[\x21-\x7e]{1,4096}$/.test(value);
@@ -118,7 +120,7 @@ export function googleProvider(clientId: string, testOrigin?: string) {
         requested,
         signal,
       );
-      if (!scopes.length) throw new Error();
+      if (!scopes.length) throw new NothingGranted();
       const { address, subjectKey } = await googleIdentity(idToken, clientId, nonce, () =>
         request("keys", signal, {}),
       ).catch(() => {

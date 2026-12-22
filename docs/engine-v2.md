@@ -651,6 +651,22 @@ A disabled group stops sign-in before the browser opens. The engine keeps a refu
 
 The engine keeps a PKCE verifier and a temporary private key for up to five minutes. The host opens the system browser with the S256 challenge and a fresh state. It accepts one matching return and asks before handing it to another machine. `connection.finish` takes the attempt id and the code sealed to that attempt’s public key. Only the socket that started it can finish it or call `connection.cancel`. Closing that socket cancels an unfinished exchange. The engine exchanges the code, verifies the identity and stores the credential before reporting success.
 
+The host's [sign-in](../apps/desktop/src/host/google.ts) ends with one result. None carries an address, a Google identity or a provider's words. Every attempt is over when its result comes, so another press starts afresh.
+
+- `connected` with the `connectionId`. With partial consent the account row lists the permissions that came back, and `scopeLoss` lists the rest as `not-granted`.
+- `cancelled`: the owner's Cancel, Google's own denial or a declined handover.
+- `timed-out`: the host's five minutes ran out before a Cancel.
+- `browser-unavailable`: the system browser could not be opened. No return was taken.
+- `already-connected` with a `connectionId`: `connection.connect` verified the subject of an account the engine already keeps. The id names that row in the engine's record, whatever its state. It says nothing about whether the account works now. The host reads the row's `state` from the shell. A `disconnected` or `needs-reconnect` row is never shown as connected, and only signing in again with `connection.reconnect` on that row connects it. The engine refuses it with the same sentence as before, kind `already-connected` and the row's `connectionId` on the answer. It never matches by address. Nothing about that account changes, and the credential the exchange returned is dropped, not revoked, since revoking it would end the kept one.
+- `nothing-granted`: the consent came back with no permission a bot could use. Nothing is kept or changed, even on an account being added to, and the refusal keeps its earlier sentence.
+- `account-mismatch`, `identity-unavailable` and `group-unavailable`, described in this section.
+- `unknown`: the answer to `connection.finish` was lost after it went, or Cancel or the time limit came before it. The account may or may not have been written. Read the account again before saying what happened. An answer that came first is the outcome, and a refusal stays a refusal.
+- `failed` for anything else.
+
+Cancel and the time limit also end the host's wait for the engine's answer to the start. A start answer that comes later has its attempt cancelled at once, by that attempt's id, so it can never end a later attempt.
+
+An older host does not know `already-connected` or `nothing-granted` and reads `failed` for both.
+
 Each sign-in requests `openid` and `email` alongside the selected groups. Neither permission gives a bot access to mail or events. The engine [verifies the ID token](../packages/engine/src/connections/identity.ts) against Google’s signing keys, issuer, client id, expiry and a fresh nonce. A missing subject or unverified email returns `identity-unavailable`. The engine discards the ID token. It reads no mail or events to identify an account.
 
 Migration 69 adds `subject_key` and `scope_loss_json`. The engine keeps a digest of the issuer and subject in the account row alone. A reconnect or permission change sends the known address as a login hint and checks the subject independently. A new verified address for that subject updates the same row. A different subject or an address already in use by another account returns `account-mismatch` before a keychain write. The engine never assigns an old row without a subject to a sign-in by address.
