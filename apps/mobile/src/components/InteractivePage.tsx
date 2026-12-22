@@ -2,19 +2,36 @@
 // as on the desktop (`packages/ui/src/work/InteractivePage.tsx`). It runs in the engine's own page
 // runtime, inside a document of fixed bytes (`scripts/page-host.mts`): a sandboxed frame with no
 // network, whose scripts run in a worker. The WebView adds what WKWebView can: it goes nowhere,
-// keeps nothing and carries no data out but the page's height.
+// keeps nothing and carries no data out but the page's height and that it started.
+//
+// A page the bot revised is drawn where its first version is, in the same WebView, by the
+// desktop's rules (`packages/ui/src/work/page-edits.ts`): the latest version once it can be read,
+// and the last that worked when a later one doesn't start.
 
-import { toBase64, type ChatFile } from "@clawtrate/core";
+import { toBase64, type ChatFile, type TranscriptItem } from "@clawtrate/core";
 import pageHost from "clawtrate-page-host";
 import { requireNativeView } from "expo";
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Modal, View, type ViewProps } from "react-native";
 import WebView, { type WebViewMessageEvent, type WebViewNavigation } from "react-native-webview";
 import { readBotFile } from "../bot-files.ts";
+import { ShowPageContext } from "../file-links.ts";
 import { samePreviewConnection } from "../presentation/document-previews.ts";
 import { useLiveFrame } from "../../../../packages/ui/src/work/live-frame.ts";
+import {
+  failVersion,
+  firstVersion,
+  offeredVersions,
+  PAGE_EDIT_WORDS,
+  pageFiles,
+  startVersion,
+  useEditsTick,
+  versionFailed,
+  versionsOf,
+  versionStarted,
+} from "../../../../packages/ui/src/work/page-edits.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
-import { useRuntime } from "../runtime.ts";
+import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
@@ -41,37 +58,114 @@ export const refuseNavigation = ({ url }: WebViewNavigation) =>
   url === "about:blank" || url === "about:srcdoc";
 
 type Read =
-  | { status: "loading" }
   | { status: "shown"; source: string }
   | { status: "failed"; note: string; retry: boolean };
 
-// Loaded only when a chat has a page (`BotFiles.tsx`), as the desktop viewer is.
-export default function InteractivePage({
+type Props = {
+  taskKey: string;
+  file: ChatFile & { artifactId: string };
+  drawnOn: ShownStamp;
+  onScreen: boolean;
+  /** Saves the version drawn, which may not be the row's own file. */
+  onSave: (file: ChatFile) => void;
+  saving: boolean;
+  note: string | null;
+};
+
+const NO_ITEMS: readonly TranscriptItem[] = [];
+const titleOf = (file: ChatFile) => file.name.replace(/\.html?$/i, "");
+
+/**
+ * Loaded only when a chat has a page (`BotFiles.tsx`), as the desktop viewer is. A page that
+ * revises one earlier in the chat is drawn there, in its place, and here only says so once it
+ * has started.
+ */
+export default function InteractivePage(props: Props) {
+  const { taskKey, file } = props;
+  useEditsTick();
+  const items = useClawtrateState().transcripts[taskKey]?.items ?? NO_ITEMS;
+  const files = useMemo(() => pageFiles(items), [items]);
+  const first = firstVersion(files, file.artifactId);
+  if (first !== file.artifactId)
+    return versionStarted(file.artifactId) ? (
+      <RevisedHere first={first} title={titleOf(file)} />
+    ) : null;
+  const versions = versionsOf(files, first);
+  const ids = offeredVersions(versions.map((each) => each.artifactId!));
+  const offered = versions.filter((each) => ids.includes(each.artifactId!));
+  return (
+    <PageSheet
+      {...props}
+      versions={offered.length > 0 ? offered : [file]}
+      latest={versions.at(-1)?.artifactId ?? first}
+    />
+  );
+}
+
+function RevisedHere({ first, title }: { first: string; title: string }) {
+  const show = useContext(ShowPageContext);
+  return (
+    <View
+      testID="interactive-page-revised"
+      style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 6 }}
+    >
+      <Txt size={S["text-sm"]} color="text-muted">
+        {PAGE_EDIT_WORDS.revisedHere(title)}
+      </Txt>
+      {show && (
+        <Button
+          small
+          variant="quiet"
+          label={PAGE_EDIT_WORDS.show}
+          spoken={`Show ${title}`}
+          testID="interactive-page-show"
+          style={{ paddingHorizontal: 0 }}
+          onPress={() => show(first, title)}
+        />
+      )}
+    </View>
+  );
+}
+
+function PageSheet({
   taskKey,
-  file,
+  versions,
+  latest,
   drawnOn,
   onScreen,
   onSave,
   saving,
   note,
-}: {
-  taskKey: string;
-  file: ChatFile & { artifactId: string };
-  drawnOn: ShownStamp;
-  onScreen: boolean;
-  onSave: () => void;
-  saving: boolean;
-  note: string | null;
+}: Omit<Props, "file"> & {
+  /** The versions of the page that can be drawn, oldest first (`offeredVersions`). */
+  versions: readonly ChatFile[];
+  /** The page's latest version, also when it didn't start. */
+  latest: string;
 }) {
   const { send, client } = useRuntime();
   const { c, scheme } = useTheme();
-  const title = file.name.replace(/\.html?$/i, "");
   // The slot finds the WebView by this, so it is this page's alone.
   const webId = `interactive-page-web-${useId()}`;
   const [expanded, setExpanded] = useState(false);
   const live = useLiveFrame(onScreen, expanded, true);
-  const [read, setRead] = useState<Read>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
+  // Each version's read, by its id; none while it is being read.
+  const [reads, setReads] = useState<ReadonlyMap<string, Read>>(new Map());
+  const sourceOf = (each: ChatFile) => {
+    const read = reads.get(each.artifactId!);
+    return read?.status === "shown" ? read.source : null;
+  };
+  // The last version that can be read is the one asked for. The one drawn is the last read so
+  // far: the version drawn before stays until the one after it can be drawn.
+  const readable = versions.filter((each) => reads.get(each.artifactId!)?.status !== "failed");
+  const wanted = readable.at(-1)?.artifactId ?? null;
+  const asked = wanted === null ? undefined : reads.get(wanted);
+  const drawn = readable.findLast((each) => sourceOf(each) !== null);
+  const shown = drawn ? sourceOf(drawn) : null;
+  const shownFile = drawn ?? versions.at(-1)!;
+  const version = drawn?.artifactId ?? null;
+  const first = versions[0]!.artifactId!;
+  const title = titleOf(shownFile);
+  const missed = reads.get(versions.at(-1)!.artifactId!);
   // As preview_page starts, until the page says how tall it is.
   const [height, setHeight] = useState(720);
   const [ready, setReady] = useState(false);
@@ -79,18 +173,18 @@ export default function InteractivePage({
   const [failure, setFailure] = useState<string | null>(null);
   const [slow, setSlow] = useState(false);
   const web = useRef<WebView>(null);
-  const { artifactId } = file;
 
   useEffect(() => {
-    if (!live || read.status !== "loading") return;
+    if (!live || wanted === null || asked !== undefined) return;
     let visible = true;
     const connection = client.store.get().connection;
     const store = { getState: client.store.get, subscribe: client.store.subscribe };
     const gone = () => !visible || !samePreviewConnection(connection, store.getState().connection);
-    void readBotFile(send, store, drawnOn, taskKey, artifactId, gone)
+    const done = (read: Read) => setReads((now) => new Map(now).set(wanted, read));
+    void readBotFile(send, store, drawnOn, taskKey, wanted, gone)
       .then((result) => {
         if (!result || gone()) return;
-        setRead(
+        done(
           result.status === "content"
             ? { status: "shown", source: toBase64(result.bytes) }
             : result.status === "too-large"
@@ -99,17 +193,20 @@ export default function InteractivePage({
         );
       })
       .catch(() => {
-        if (visible) setRead({ status: "failed", note: "Couldn't read this page.", retry: true });
+        if (visible) done({ status: "failed", note: "Couldn't read this page.", retry: true });
       });
     return () => {
       visible = false;
     };
-  }, [live, read.status, attempt, client, send, drawnOn, taskKey, artifactId]);
+  }, [live, wanted, asked, client, send, drawnOn, taskKey]);
 
-  const shown = read.status === "shown" ? read.source : null;
+  // A version drawn in place of another starts afresh in the same WebView, with what was set on
+  // the one before it (`scripts/page-host.mts`).
   useEffect(() => {
     if (!ready || shown === null) return;
     setFailure(null);
+    setSlow(false);
+    setStarted(false);
     web.current?.injectJavaScript(
       `window.page?.open(${JSON.stringify({ source: shown, title })}); true;`,
     );
@@ -124,25 +221,42 @@ export default function InteractivePage({
   useEffect(() => {
     if (ready) web.current?.injectJavaScript(`window.page?.look(${colours}); true;`);
   }, [ready, colours]);
+  // A revision that has never started here. One that stops before it starts, or hasn't drawn in
+  // its time, gives way to the last version that worked.
+  const unproven =
+    version !== null && version !== first && !versionStarted(version) ? version : null;
   // A page says how tall it is once it starts. One that hasn't in ten seconds may only be slow
   // (#4288): it goes on starting under a note that says so, and is shown once it starts.
   useEffect(() => {
     if (!ready || shown === null || failure !== null || started) return;
-    const timer = setTimeout(() => setSlow(true), 10_000);
+    const timer = setTimeout(
+      () => (unproven === null ? setSlow(true) : failVersion(unproven)),
+      10_000,
+    );
     return () => clearTimeout(timer);
-  }, [ready, shown, failure, started]);
+  }, [ready, shown, failure, started, unproven]);
   const trouble = failure ?? (slow ? PAGE_WORDS.notYet : null);
   useEffect(() => {
     if (trouble === null) return;
     setExpanded(false);
     AccessibilityInfo.announceForAccessibility(trouble);
   }, [trouble]);
+  const notStarted = versionFailed(latest) && version !== null && versionStarted(version);
+  useEffect(() => {
+    if (notStarted) AccessibilityInfo.announceForAccessibility(PAGE_EDIT_WORDS.notStarted);
+  }, [notStarted]);
 
   // Only this shape comes back from the host document; anything else is dropped. The bridge is
   // the top document's alone, and the page's frame runs only the runtime's own hashed script.
   const message = ({ nativeEvent }: WebViewMessageEvent) => {
     if (nativeEvent.url === "about:srcdoc") return;
-    let data: { ready?: unknown; height?: unknown; error?: unknown; escape?: unknown };
+    let data: {
+      ready?: unknown;
+      started?: unknown;
+      height?: unknown;
+      error?: unknown;
+      escape?: unknown;
+    };
     try {
       data = JSON.parse(nativeEvent.data);
     } catch {
@@ -151,8 +265,12 @@ export default function InteractivePage({
     if (data.ready === true) {
       setStarted(false);
       setReady(true);
-    } else if (data.error === true) setFailure(PAGE_WORDS.stopped);
-    else if (data.escape === true) setExpanded(false);
+    } else if (data.started === true) {
+      if (version !== null) startVersion(version);
+    } else if (data.error === true) {
+      if (unproven === null) setFailure(PAGE_WORDS.stopped);
+      else failVersion(unproven);
+    } else if (data.escape === true) setExpanded(false);
     else if (typeof data.height === "number" && Number.isFinite(data.height)) {
       setStarted(true);
       setSlow(false);
@@ -165,9 +283,8 @@ export default function InteractivePage({
     web.current?.injectJavaScript("window.page?.restart(); true;");
   };
   const tryAgain = () => {
-    if (read.status === "failed") {
-      setRead({ status: "loading" });
-      setAttempt((n) => n + 1);
+    if (missed?.status === "failed") {
+      setReads((now) => new Map([...now].filter(([, read]) => read.status !== "failed")));
       return;
     }
     // A lost web content process takes the host document with it: load it afresh.
@@ -200,11 +317,11 @@ export default function InteractivePage({
       <Button
         small
         label="Save"
-        spoken={`Save ${file.name}`}
+        spoken={`Save ${shownFile.name}`}
         hint="Opens the share sheet"
         busy={saving}
         testID="interactive-page-save"
-        onPress={onSave}
+        onPress={() => onSave(shownFile)}
       />
       {closing ? (
         <Button
@@ -226,9 +343,10 @@ export default function InteractivePage({
       )}
     </View>
   );
+  // A version that couldn't be read leaves the one before it drawn, and says so.
   const fallback =
-    read.status === "failed"
-      ? { note: read.note, retry: read.retry }
+    missed?.status === "failed"
+      ? { note: missed.note, retry: missed.retry }
       : trouble !== null
         ? { note: trouble, retry: true }
         : null;
@@ -252,6 +370,11 @@ export default function InteractivePage({
       {note !== null && (
         <Txt testID="interactive-page-note" size={S["text-sm"]} color="text-muted">
           {note}
+        </Txt>
+      )}
+      {notStarted && (
+        <Txt testID="interactive-page-not-started" size={S["text-sm"]} color="text-muted">
+          {PAGE_EDIT_WORDS.notStarted}
         </Txt>
       )}
       {fallback ? (

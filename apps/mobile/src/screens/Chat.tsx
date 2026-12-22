@@ -130,7 +130,7 @@ import { MessagedCard, type OpenTarget } from "../components/MessagedCard.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { sentThreadLinks } from "../markdown.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
-import { createFileLinks, FileLinksContext } from "../file-links.ts";
+import { createFileLinks, FileLinksContext, ShowPageContext } from "../file-links.ts";
 import {
   HeldMessage,
   OutboxQuote,
@@ -360,8 +360,14 @@ const inColumn = (
 ): row is Extract<ConversationRow, { kind: "action" | "messaged" }> =>
   row?.kind === "action" || row?.kind === "messaged";
 
-/** Where a chat opens: a message Search found, or the card of the run a Messaged card named. */
-type Goal = { messageId: string; said: string } | { runId: string };
+/**
+ * Where a chat opens: a message Search found, or the card of the run a Messaged card named; or
+ * where it goes: the page Show page names, by its first version.
+ */
+type Goal =
+  | { messageId: string; said: string }
+  | { runId: string }
+  | { page: string; said: string };
 
 /**
  * An event the reader opened, whether they were at the end when they did, and whether content
@@ -733,14 +739,17 @@ function RowView({
     }
     case "files":
       return files ? (
-        <BotFiles
-          taskKey={taskKey}
-          files={row.files}
-          drawnOn={files.drawnOn}
-          canLoad={files.canLoad}
-          onOpen={files.onOpen}
-          onScreen={onScreen}
-        />
+        <View>
+          <BotFiles
+            taskKey={taskKey}
+            files={row.files}
+            drawnOn={files.drawnOn}
+            canLoad={files.canLoad}
+            onOpen={files.onOpen}
+            onScreen={onScreen}
+          />
+          {ringed}
+        </View>
       ) : null;
     case "action":
       return cards ? (
@@ -1599,7 +1608,9 @@ export function Chat({
     const row = rows.find((each) =>
       "runId" in goal
         ? each.kind === "received" && each.runId === goal.runId
-        : (each.kind === "user" || each.kind === "bot") && each.messageId === goal.messageId,
+        : "page" in goal
+          ? each.kind === "files" && each.files.some((file) => file.artifactId === goal.page)
+          : (each.kind === "user" || each.kind === "bot") && each.messageId === goal.messageId,
     );
     const key = row ? rowKey(row) : null;
     if (!row || key === null) return;
@@ -1690,6 +1701,17 @@ export function Chat({
     target.current = { messageId: found.messageId, said: "Quoted passage" };
     bringTarget();
   };
+  // Show page, under a revision drawn in its page's place, goes to that page as Search goes to a
+  // message.
+  const showPage = useRef((_page: string, _title: string) => {});
+  showPage.current = (page, title) => {
+    rewrap.current.place = null;
+    target.current = { page, said: title };
+    bringTarget();
+  };
+  const [pageShower] = useState(
+    () => (page: string, title: string) => showPage.current(page, title),
+  );
   const quoteJumps = useMemo(
     () => ({
       status: quoteStatus,
@@ -2730,7 +2752,9 @@ export function Chat({
   );
   const conversation = (
     <FileLinksContext.Provider value={fileLinks}>
-      <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+      <ShowPageContext.Provider value={pageShower}>
+        <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+      </ShowPageContext.Provider>
     </FileLinksContext.Provider>
   );
 
