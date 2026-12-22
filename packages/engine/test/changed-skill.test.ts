@@ -143,6 +143,37 @@ describe("a bot's skill that changed, and its next run", () => {
     expect(await lines()).toEqual([]);
   });
 
+  it("#4541: a change by hand to either real copy of a skill in both places opens a new session with the next run, once", async () => {
+    const { folder, put, run } = await setUp();
+    for (const place of [".claude", ".agents"]) put(`${place}/skills/twin/SKILL.md`, "Twin.\n");
+    expect(await run()).toBe(1);
+    expect(await run()).toBe(0);
+    const changes: Record<string, () => void> = {
+      "the second copy": () => put(".agents/skills/twin/SKILL.md", "Twin, second.\n"),
+      "a file beside it": () => put(".agents/skills/twin/run.sh", "echo new\n"),
+      "the first copy": () => put(".claude/skills/twin/SKILL.md", "Twin, first.\n"),
+      "the second copy removed": () =>
+        rmSync(join(folder, ".agents/skills/twin"), { recursive: true }),
+    };
+    for (const [what, change] of Object.entries(changes)) {
+      change();
+      expect(await run(), what).toBe(1);
+      expect(await run(), `after ${what}`).toBe(0);
+    }
+  });
+
+  it("#4490: a skill's folder that lost its SKILL.md opens a new session once, and a change to its other files opens none until it gets it back", async () => {
+    const { folder, put, run } = await setUp();
+    expect(await run()).toBe(1);
+    rmSync(join(folder, "skills/tide/SKILL.md"));
+    expect(await run()).toBe(1);
+    put("skills/tide/scripts/read.sh", "echo new\n");
+    expect(await run(), "a folder that is no skill").toBe(0);
+    put("skills/tide/SKILL.md", "Back.\n");
+    expect(await run()).toBe(1);
+    expect(await run()).toBe(0);
+  });
+
   it("#4490: a skill added, changed, removed or put back in Settings reaches the next run", async () => {
     const { peer, botId, run } = await setUp();
     const call = async (kind: string, payload: Frame) =>
