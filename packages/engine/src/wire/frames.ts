@@ -2219,6 +2219,11 @@ export interface ShellAsking {
   action?: RequestAction;
   /** As on the request (`AgentRequest.ownerOnly`). An app from before it ignores it. */
   ownerOnly?: true;
+  /**
+   * Its turn still runs, held by the answer. Absent once that turn has ended: a question it left
+   * open then outlives a restart of the engine.
+   */
+  live?: true;
 }
 
 /**
@@ -2529,6 +2534,11 @@ export interface DeviceSummary {
   lastSeenAt: number;
   /** Whether a socket of it is open now. */
   connected: boolean;
+  /**
+   * A device's alone: when it last sent the engine anything but the keep-alive `ping`, since the
+   * engine started; absent before then.
+   */
+  activeAt?: number;
   /** Only the owner on the engine's own computer sees which pairings they marked. */
   ownerDevice?: true;
 }

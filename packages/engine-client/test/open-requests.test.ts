@@ -65,6 +65,20 @@ describe("open requests", () => {
     expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("ownerOnly");
   });
 
+  it("#4317: an asking whose run still goes keeps the engine's mark, and one without it has none", () => {
+    const asking = {
+      requestId: "q0",
+      turnId: "turn-1",
+      kind: "question" as const,
+      prompt: "Which?",
+      createdAt: 1,
+    };
+    expect(taskOf(row({ asking: { ...asking, live: true } }), undefined).asking).toMatchObject({
+      live: true,
+    });
+    expect(taskOf(row({ asking }), undefined).asking).not.toHaveProperty("live");
+  });
+
   it("#3923: leaves out a list it can't take whole: absent, too long or of another shape", () => {
     expect(taskOf(row({}), undefined)).not.toHaveProperty("openRequests");
     const full = taskOf(row({ openRequests: open(MAX_OPEN_REQUEST_IDS) }), undefined);

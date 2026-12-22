@@ -13,6 +13,8 @@ interface Preferences {
   selectedTrack?: UpdateTrack;
   lastCheck?: NonNullable<DesktopUpdateSnapshot["lastCheck"]>;
   backgroundDownload?: boolean;
+  /** Absent until the person first turns it off or on: then it is on. */
+  idleInstall?: boolean;
 }
 
 export function readCheck(value: unknown): DesktopUpdateSnapshot["lastCheck"] {
@@ -34,17 +36,23 @@ function project(value: unknown): StoredUpdatePreferences {
     throw Error("Invalid update preferences");
   const prefs: Preferences = {},
     invalid = new Set<Key>();
-  for (const key of ["selectedTrack", "lastCheck", "attempt", "backgroundDownload"] as const) {
+  for (const key of [
+    "selectedTrack",
+    "lastCheck",
+    "attempt",
+    "backgroundDownload",
+    "idleInstall",
+  ] as const) {
     if (!Object.hasOwn(value, key)) continue;
     const field: unknown = (value as Record<string, unknown>)[key];
     try {
       if (key === "selectedTrack") {
         if (field !== "stable" && field !== "nightly") throw Error("Invalid track");
         prefs.selectedTrack = field;
-      } else if (key === "backgroundDownload") {
+      } else if (key === "backgroundDownload" || key === "idleInstall") {
         if (field !== true && field !== false && field !== "true" && field !== "false")
-          throw Error("Invalid background download");
-        prefs.backgroundDownload = field === true || field === "true";
+          throw Error("Invalid switch");
+        prefs[key] = field === true || field === "true";
       } else {
         const record: unknown = typeof field === "string" ? JSON.parse(field) : field;
         if (key === "attempt") prefs.attempt = readAttempt(record);
@@ -97,8 +105,8 @@ export function createUpdatePreferenceStore(path: string) {
       if (key === "selectedTrack") return prefs.selectedTrack ?? null;
       if (key === "attempt") return prefs.attempt ? JSON.stringify(prefs.attempt) : null;
       if (key === "lastCheck") return prefs.lastCheck ? JSON.stringify(prefs.lastCheck) : null;
-      if (key === "backgroundDownload")
-        return prefs.backgroundDownload === undefined ? null : String(prefs.backgroundDownload);
+      if (key === "backgroundDownload" || key === "idleInstall")
+        return prefs[key] === undefined ? null : String(prefs[key]);
       throw Error("Unknown update preference");
     },
     /**
@@ -133,7 +141,8 @@ export function createUpdatePreferenceStore(path: string) {
         key !== "selectedTrack" &&
         key !== "lastCheck" &&
         key !== "attempt" &&
-        key !== "backgroundDownload"
+        key !== "backgroundDownload" &&
+        key !== "idleInstall"
       )
         throw Error("Unknown update preference");
       const { prefs, invalid } = project({ ...(await load(path)).prefs, [key]: value });

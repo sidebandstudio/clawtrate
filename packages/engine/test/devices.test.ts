@@ -167,7 +167,7 @@ describe("one-time codes", () => {
     await ask(phone, "call", "device.rename", { deviceId: id, name: "Kitchen" });
     const listed = await ask(phone, "read", "devices.list");
     expect(listed).toEqual({
-      value: [{ id, name: "Kitchen", createdAt: 0, lastSeenAt: 0, connected: true }],
+      value: [{ id, name: "Kitchen", createdAt: 0, lastSeenAt: 0, connected: true, activeAt: 0 }],
     });
     const again = await hello(port, token);
     await ask(again.peer, "call", "device.revoke", { deviceId: id });
@@ -601,6 +601,24 @@ describe("device sessions", () => {
     expect((await hello(restarted.port, kept.token)).frame).toMatchObject({ t: "welcome" });
   });
 
+  it("#4317: are listed with when each last sent anything but a ping", async () => {
+    const { port, me, clock } = await setUp();
+    const { id, token } = await paired(port, (await makeCode(me)).code);
+    const activeAt = async () =>
+      ((await ask(me, "read", "devices.list")) as { value: Frame[] }).value[0]?.activeAt;
+    expect(await activeAt()).toBeUndefined();
+    const { peer: phone } = await hello(port, token);
+    const said = clock.now();
+    clock.advance(60_000);
+    phone.send({ t: "ping" });
+    expect(await phone.next()).toEqual({ t: "pong" });
+    expect(await activeAt()).toBe(said);
+    clock.advance(60_000);
+    await ask(phone, "read", "devices.list");
+    expect(await activeAt()).toBe(clock.now());
+    expect(((await ask(me, "read", "devices.list")) as { value: Frame[] }).value[0]?.id).toBe(id);
+  });
+
   it("are listed with no token or hash, and renamed by a caller with manage", async () => {
     const { port, me } = await setUp();
     // Its pairing socket is still open.
@@ -758,7 +776,14 @@ describe("the owner's devices", () => {
     expect(
       await ask(device, "call", "device.rename", { deviceId: phone.id, name: "Renamed" }),
     ).toEqual({ value: null });
-    const shown = { id: phone.id, name: "Renamed", createdAt: 0, lastSeenAt: 0, connected: true };
+    const shown = {
+      id: phone.id,
+      name: "Renamed",
+      createdAt: 0,
+      lastSeenAt: 0,
+      connected: true,
+      activeAt: 0,
+    };
     expect(await ask(device, "read", "devices.list", { localOwner: true })).toEqual({
       value: [shown],
     });
@@ -795,7 +820,7 @@ describe("the owner's devices", () => {
     expect(await markDevice(peer, id, false)).toEqual({ refused: "not allowed" });
     expect((await hello(port, token, host)).frame).toMatchObject({ scopes: ["read"] });
     expect(await ask(peer, "read", "devices.list")).toEqual({
-      value: [{ id, name: "read", createdAt: 0, lastSeenAt: 0, connected: true }],
+      value: [{ id, name: "read", createdAt: 0, lastSeenAt: 0, connected: true, activeAt: 0 }],
     });
     expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: true }]);
   });

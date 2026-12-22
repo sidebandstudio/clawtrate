@@ -37,6 +37,8 @@ export type DesktopHostApi = {
   onStatePatch(listener: (patch: StatePatch) => void): () => void;
   /** The number of waiting or unread tasks, for the dock or taskbar badge. */
   setBadge(count: number): void;
+  /** Whether a composer holds words or a file not yet sent: no update installs by itself then. */
+  setUnsent(holds: boolean): void;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
   /** On Windows, leave F10 with the focused computer view while it handles keys. */
@@ -225,6 +227,7 @@ const api: DesktopHostApi = {
         ? ipcRenderer.invoke("clawtrate:update:download", id)
         : ipcRenderer.invoke("clawtrate:update:download"),
     setBackgroundDownload: (on) => ipcRenderer.invoke("clawtrate:update:background", on === true),
+    setIdleInstall: (on) => ipcRenderer.invoke("clawtrate:update:idle", on === true),
     subscribe(listener) {
       const changed = (_event: IpcRendererEvent, snapshot: DesktopUpdateSnapshot) => {
         try {
@@ -266,6 +269,7 @@ const api: DesktopHostApi = {
     return () => ipcRenderer.removeListener("clawtrate:state-patch", handler);
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
+  setUnsent: (holds) => ipcRenderer.send("clawtrate:unsent", holds === true),
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
   computerKeys: (focused) => ipcRenderer.send("clawtrate:computer-keys", focused),
   windowMenu: (at) => ipcRenderer.send("clawtrate:window-menu", at),

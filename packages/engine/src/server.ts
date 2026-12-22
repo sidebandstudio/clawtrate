@@ -1216,7 +1216,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { scopes, deviceId } = connection;
     if (scopes === undefined) return hello(connection, frame);
     // A session that has ended, or is past its time, is served nothing more.
-    if (deviceId !== undefined && !devices.use(deviceId)) return refuse(connection, "revoked");
+    if (deviceId !== undefined && !devices.use(deviceId, frame.t !== "ping"))
+      return refuse(connection, "revoked");
     switch (frame.t) {
       case "hello":
         return refuse(connection, "malformed");

@@ -155,7 +155,7 @@ function openRequests(db: DatabaseSync): {
     if (held === undefined || (running && !held.running)) picked.set(taskId, { row, running });
   }
   const asks = new Map<string, ShellAsking>();
-  for (const [taskId, { row }] of picked) {
+  for (const [taskId, { row, running }] of picked) {
     const kept =
       row.action_json == null
         ? undefined
@@ -169,6 +169,7 @@ function openRequests(db: DatabaseSync): {
       createdAt: Number(row.created_at),
       ...(action === undefined ? {} : { action }),
       ...(kept?.ownerOnly === true && { ownerOnly: true }),
+      ...(running && { live: true }),
     });
   }
   return { asks, open };

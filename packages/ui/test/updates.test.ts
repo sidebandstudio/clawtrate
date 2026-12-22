@@ -64,6 +64,7 @@ function render(
         restart: async () => {},
         download: async () => {},
         setBackgroundDownload: async () => {},
+        setIdleInstall: async () => {},
       }),
     ),
   ).replaceAll("&#x27;", "'");
@@ -780,6 +781,7 @@ it("Settings › Updates as cards: one card, this build and its action first, Cr
         restart: async () => {},
         download: async () => {},
         setBackgroundDownload: async () => {},
+        setIdleInstall: async () => {},
         last: createElement("div", { id: "last-row" }, "Credits and licenses"),
       }),
     ),
