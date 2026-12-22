@@ -58,6 +58,8 @@ export type KeptMachineEntry = KeptMachineState & {
   id: string;
   /** The name `ssh` reaches it by. */
   target: string;
+  /** Retry was pressed for it, and that try is under way. */
+  trying?: true;
   /** Its own Tailscale check, while one is shown for it (`MachineState.check`); none otherwise. */
   check?: MachineCheck;
 };

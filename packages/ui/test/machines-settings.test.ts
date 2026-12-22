@@ -436,6 +436,11 @@ describe("#3973: several computers over SSH", () => {
     const mini = at(connecting, "mini");
     expect(mini).toContain(">Offline<");
     expect(mini).toContain(">Retry<");
+    // Pressed, it connects until that try ends.
+    const pressed = [list[0]!, { ...list[1]!, trying: true as const }];
+    const trying = at({ ...base, machine: { kept: list[0]!, list: pressed, run } }, "mini");
+    expect(trying).toContain(">Connecting…<");
+    expect(trying).not.toContain(">Retry<");
     // box's own check, on its entry: said with Verify on box's page, never on mini's.
     const check = { state: "waiting" as const, name: "box", key: 1, id: "box" };
     const checked: ConnectionState = {

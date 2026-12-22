@@ -2129,6 +2129,41 @@ describe("#4082: connect any computer over SSH again from its own page", () => {
     expect(runtime.client.state.botHomeId).toBe(miniId);
   });
 
+  it("#4082: Retry on a computer not in use says it connects, with its own check, until that try ends", async () => {
+    const local = await thisMac();
+    const { fakes, transport } = await twoBoxes();
+    const runtime = await app(local, transport, keptFiles());
+    await addMachine(runtime, "mini");
+    await addMachine(runtime, "box");
+    const miniId = idOf(runtime, "mini");
+    const { promise: answered, resolve: end } = Promise.withResolvers<"expired">();
+    onTestFinished(() => end("expired"));
+    const link = "https://login.tailscale.com/a/made-up-retry";
+    fakes.mini.say.check = { link, answered };
+    const tried = fakes.mini.calls.length;
+    await fakes.mini.drop();
+    // Its try by itself waits on the check, and nothing says so.
+    await until(runtime.client.store, () => fakes.mini.calls.slice(tried).includes("status"));
+    await later(0);
+    expect(listed(runtime).mini).not.toHaveProperty("trying");
+    expect(listed(runtime).mini).not.toHaveProperty("check");
+
+    await pressCode(runtime, { type: "retryBotHome", homeId: miniId });
+    await until(runtime.client.store, () => listed(runtime).mini?.check !== undefined);
+    expect(listed(runtime).mini).toMatchObject({
+      trying: true,
+      check: { state: "waiting", name: "mini", id: miniId },
+    });
+    expect(runtime.checkLink(miniId)).toBe(link);
+    // The computer in use has none, so the window's own prompt stays shut.
+    expect(runtime.checkLink()).toBeNull();
+
+    end("expired");
+    await until(runtime.client.store, () => listed(runtime).mini?.trying === undefined);
+    expect(listed(runtime).mini).not.toHaveProperty("check");
+    expect(runtime.checkLink(miniId)).toBeNull();
+  });
+
   it("#4082: a switch made while Connect again of another computer connects stands: it finishes without switching back", async () => {
     const { files, ssh, runtime, boxId } = await endedAway();
     const here = runtime.client.state.botHomes!.find((home) => home.kind === "here")!.id;

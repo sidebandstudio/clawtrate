@@ -359,6 +359,8 @@ type Machine = {
   /** When the next try by itself is due, while one is waiting; and whether a try is under way. */
   retryAt: number | null;
   dialing: boolean;
+  /** Retry was pressed for it: its try, and that try's check, are shown until the try ends. */
+  pressed: boolean;
   /** When the wait for it began: it was chosen, the app started, or it dropped. */
   waitSince: number;
   /** Why reconnecting by itself stopped in this wait, once it has; Try now starts a new wait. */
@@ -424,6 +426,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     attempt: 0,
     retryAt: null,
     dialing: false,
+    pressed: false,
     waitSince: Date.now(),
     gaveUp: null,
     carried: null,
@@ -491,14 +494,15 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     removal: machine.removal,
   });
   /**
-   * Whether a machine's check is shown: the one in use's, and that of a setup a press started.
-   * Another machine's try by itself waits on its check unshown, until it is the one in use.
+   * Whether a machine's check is shown: the one in use's, and that of a setup or a try a press
+   * started. Another machine's try by itself waits on its check unshown, until it is the one in use.
    */
   const checkShown = (machine: Machine) =>
     machine.check !== null &&
     !machine.dropped &&
     ((machine === adding && machine.kept === null) ||
       machine === settingUp ||
+      machine.pressed ||
       machine.kept?.current === true);
   /** The check the window's prompt shows: the press's setup's, else the one in use's. */
   const checked = () =>
@@ -550,6 +554,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
                       id: each.id,
                       target: each.name,
                       ...keptState(each),
+                      ...(each.pressed ? { trying: true as const } : {}),
                       ...(check === null ? {} : { check }),
                     };
                   }),
@@ -1280,8 +1285,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         machine.kept === null ||
         machine.revoked ||
         machine.removing !== null
-      )
-        return;
+      ) {
+        machine.pressed = false;
+        return refresh();
+      }
       const { name } = machine;
       const tried = fenced(machine, async (signal) => {
         const failed = await link(machine, signal, "auto");
@@ -1297,12 +1304,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           return failed;
         return lasting(await reach(transport, name, { signal })) ?? failed;
       });
-      if (tried === null) return;
+      if (tried === null) {
+        machine.pressed = false;
+        return refresh();
+      }
       machine.dialing = true;
       // A try that failed, or threw, is counted and tried again; one stopped meanwhile (a switch,
       // a removal, a quit) is neither.
       const settle = (failed: MachineResult | WaitGaveUp | null | undefined) => {
         machine.dialing = false;
+        if (machine.pressed) {
+          machine.pressed = false;
+          refresh();
+        }
         if (failed === null) {
           machine.attempt = 0;
           machine.gaveUp = null;
@@ -1952,7 +1966,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (closed) return;
       const machine = byId(homeId);
       if (machine === null) return computers.retryBotHome(homeId);
-      if (machine.client?.state.connection.status !== "connected") reconnect(machine, true);
+      if (machine.client?.state.connection.status === "connected") return;
+      machine.pressed = machine.kept !== null && !machine.revoked && machine.removing === null;
+      reconnect(machine, true);
     },
     local: computers.local,
     homeClients,

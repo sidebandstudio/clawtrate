@@ -799,7 +799,8 @@ export function MachinePage({
         connection={connection}
         check={entry?.check ?? null}
         connecting={
-          machine.kind === "ssh" && run?.name === machine.target && run?.status === "running"
+          machine.kind === "ssh" &&
+          ((run?.name === machine.target && run?.status === "running") || entry?.trying === true)
         }
         onConnectAgain={entry?.removal?.state === "save-failed" ? null : onConnectAgain}
       />
