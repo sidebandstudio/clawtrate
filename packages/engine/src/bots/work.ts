@@ -174,6 +174,9 @@ export function botEffectHandlers(
     if (row === undefined) throw new BotError("not-found", "no such bot");
     return heldBot(row);
   };
+  /** A bot missing its folder: only its own `bot.json` there may be written over. */
+  const missing = (botId: string) =>
+    record.view((state) => state.bot(botId)?.failure === "missing");
   const handlers: Record<string, EffectHandler> = {
     "bot.create": report("create", async (payload) => {
       const copyOf = typeof payload.copyOf === "string" ? payload.copyOf : undefined;
@@ -239,13 +242,14 @@ export function botEffectHandlers(
       if (typeof name === "string") next.name = name;
       if (next.label === null) delete next.label;
       return {
-        ...writeBot(botsRoot, botId, next as unknown as Bot),
+        ...writeBot(botsRoot, botId, next as unknown as Bot, missing(botId)),
         ...(payload.rename === undefined ? {} : { rename: payload.rename }),
       };
     }),
     "bot.picture": report("change", (payload) => {
       const botId = text(payload, "botId");
-      const written = setPicture(botsRoot, botId, pictureInput(payload.picture), heldNow(botId));
+      const input = pictureInput(payload.picture);
+      const written = setPicture(botsRoot, botId, input, heldNow(botId), missing(botId));
       return { ...written, pictureSet: true };
     }),
     "bot.remove": report("remove", async (payload) => {
@@ -323,11 +327,16 @@ function folderChanged(
   });
 }
 
-/** Marks a bot that was missing its folder ready again once its own folder is back at its path. */
+/**
+ * Marks a ready bot whose folder is gone missing, and a bot that was missing its folder ready again
+ * once its own folder is back at its path.
+ */
 export function recheckFolder(record: EngineRecord, botsRoot: string, botId: string): void {
   const row = record.view((state) => state.bot(botId));
-  if (row?.failure === "missing" && folderIdentity(botsRoot, row) === "own")
-    folderChanged(record, botId, "own");
+  if (row?.status !== "ready" && row?.failure !== "missing") return;
+  const identity = folderIdentity(botsRoot, row);
+  if (identity === (row.failure === "missing" ? "own" : "missing"))
+    folderChanged(record, botId, identity);
 }
 
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */
