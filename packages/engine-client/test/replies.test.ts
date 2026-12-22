@@ -3,7 +3,10 @@
 import { initialState } from "@clawtrate/core";
 import type { ServerFrame } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
+import { createTask, taskIdOf, testRecord } from "../../engine/test/helpers.ts";
 import { welcomed } from "../src/fold/connection.ts";
+import { fromSnapshot } from "../src/fold/record.ts";
+import { transcriptOf } from "../src/fold/transcript.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
 const send = (me: Peer, key: string, text: string, replyToId?: string) =>
@@ -39,6 +42,39 @@ describe("#3866: whether a bot is given the page a reply is for", () => {
       ).toBe(false);
     // Each welcome says it again: an older engine met later reads as false.
     expect(welcomed(first, welcome(), 1).pageRevisions).toBe(false);
+  });
+});
+
+describe("#4210: a page's versions in the conversation", () => {
+  it("#4210: each revision carries the page's first version, read from a fresh load", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    const sent: string[] = [];
+    for (const n of [1, 2, 3]) {
+      const payload = {
+        taskId,
+        name: "Budget.html",
+        type: "application/vnd.clawtrate.page",
+        size: 10,
+        hash: `hash-${n}`,
+        ...(sent.length > 0 && { revises: sent.at(-1) }),
+      };
+      record.commit({ id: `page-${n}`, kind: "file.send", payload, at: 2000 + n });
+      sent.push(record.snapshot(taskId).messages.at(-1)!.file!.id);
+    }
+    const snapshot = record.snapshot(taskId);
+    const held = fromSnapshot({
+      t: "task.snapshot",
+      taskId,
+      ...snapshot,
+      task: snapshot.task ?? null,
+    });
+    const files = transcriptOf(taskId, held, null).items.flatMap((item) => item.files ?? []);
+    expect(files.map(({ artifactId, updates, page }) => ({ artifactId, updates, page }))).toEqual([
+      { artifactId: sent[0], updates: undefined, page: undefined },
+      { artifactId: sent[1], updates: sent[0], page: sent[0] },
+      { artifactId: sent[2], updates: sent[1], page: sent[0] },
+    ]);
   });
 });
 

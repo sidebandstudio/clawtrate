@@ -74,6 +74,10 @@
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: Can you check the backup log from last night too?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - 'group "Otto, working: Reading files."': Reading files · 1 action
     - status
   - button "Attach files"
@@ -83,7 +87,6 @@
   - button "Tell it now"
   - menu "How to send":
     - menuitemradio "Tell it now" [checked]
-    - menuitemradio "Send when it's done"
     - menuitem "Start as new task"
   - status
 - status

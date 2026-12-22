@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
-import { googleAccounts, type GoogleOptions } from "./connections/accounts.ts";
+import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections/accounts.ts";
+import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { canAskFirst, createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
 import { isClosedTo } from "./bots/bot.ts";
@@ -63,6 +64,7 @@ import { checkMainTasks } from "./tasks/main.ts";
 import { recoverQuestionFolders } from "./tasks/question-folders.ts";
 import { createAsker, type Asker, type AskerOptions } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
+import { VIEW_UNAVAILABLE_CALLERS } from "./tools/computer-view.ts";
 import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
@@ -523,6 +525,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...subscriptionDeciders({ engineHome: folder }),
       "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
       "bot.setting.change": settingChange((agent) => canAskFirst(agents, agent)),
+      // A new grant only for a group this build offers, never on an account being disconnected.
+      "grant.set": grantSet(offeredGroups(options.google), (id) => accounts?.stopping(id) === true),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
     const version = options.version ?? ENGINE_VERSION;
@@ -759,6 +763,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       ...(screen && { virtualScreen: true as const }),
+      google: accounts.offered,
       ...(options.control?.platform === "darwin" &&
         tools.computer &&
         (options.computerHost?.preview
@@ -780,6 +785,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       callers: {
         ...accounts.callers,
         ...botCallers({ record, botsRoot, profile }),
+        // A host may come without a view, so one that has it, or a virtual screen, takes this over.
+        ...VIEW_UNAVAILABLE_CALLERS,
         ...tools.computer,
         ...(screen && { "computer.view": screen }),
         ...uploads.callers,

@@ -1404,6 +1404,22 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 80,
+    // The owner identifies a particular pairing. Neither its name nor its scopes identify it.
+    sql: `
+      ALTER TABLE devices ADD COLUMN owner_device INTEGER NOT NULL DEFAULT 0
+        CHECK (owner_device IN (0, 1));
+    `,
+  },
+  {
+    version: 81,
+    // After local access ends, only an explicit retry can use the saved sign-in for revocation.
+    sql: `
+      ALTER TABLE connections ADD COLUMN revoke_pending INTEGER NOT NULL DEFAULT 0
+        CHECK (revoke_pending IN (0, 1));
+    `,
+  },
+  {
+    version: 82,
     // The agent's work item an approval is for, by the id its item carries, when the agent named
     // it (`AgentRequest.itemId`). Null on every request before, and on any whose agent named none.
     sql: "ALTER TABLE requests ADD COLUMN item_id TEXT;",

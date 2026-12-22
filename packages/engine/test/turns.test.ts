@@ -904,7 +904,7 @@ describe("migration 38", () => {
   });
 });
 
-describe("migration 80", () => {
+describe("migration 82", () => {
   it("#4211: keeps the work item an approval is for, in its event and in the record", async () => {
     const agent = new ScriptedAgent({
       turns: [

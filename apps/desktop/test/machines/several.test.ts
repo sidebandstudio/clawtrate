@@ -1896,3 +1896,337 @@ describe("#4082: remove any computer in the list", () => {
     ).toEqual(["mini", "office"]);
   });
 });
+
+/**
+ * `box` and then `mini` added, `mini` in use; `box`'s engine has ended this Mac's session, so it
+ * reads Not connected. Every write so far has landed.
+ */
+async function endedAway() {
+  const { box, mini, fakes, transport } = await twoBoxes();
+  const files = keptFiles();
+  const ssh = held(sealedMachineStore(files.machines, fakeBox()));
+  const code = held(sealedComputerStore(files.computers, fakeBox()));
+  const runtime = await app(await thisMac(), transport, files, code.store, ssh.store);
+  await addMachine(runtime, "box");
+  await addMachine(runtime, "mini");
+  const [boxId, miniId] = [idOf(runtime, "box"), idOf(runtime, "mini")];
+  expect(runtime.client.state.botHomeId).toBe(miniId);
+  await box.owner.call("device.revoke", { deviceId: (await box.devices())[0]!.id });
+  await until(runtime.client.store, (state) =>
+    state.connection.machine?.list?.some((entry) => entry.id === boxId && entry.revoked),
+  );
+  await runtime.written();
+  return { box, mini, fakes, files, ssh, code, runtime, boxId, miniId };
+}
+
+/** Each machine's entry as the window is told it, by its name. */
+const listed = (runtime: App) =>
+  Object.fromEntries(
+    (runtime.client.state.connection.machine?.list ?? []).map((entry) => [entry.target, entry]),
+  );
+
+/** What the file keeps of each machine, by its name: in use, and whether its session is kept. */
+const onDisk = async (path: string) => {
+  const kept = await sealedMachineStore(path, fakeBox()).load();
+  return Object.fromEntries(
+    (kept === null ? [] : [kept, ...(kept.others ?? [])]).map((each) => [
+      each.name,
+      { current: each.current, paired: each.device.token !== "" },
+    ]),
+  );
+};
+
+describe("#4082: connect any computer over SSH again from its own page", () => {
+  it("#4082: Connect again on a computer not in use connects it there, and the one in use keeps its connection, its window and its place", async () => {
+    const { box, fakes, files, runtime, boxId, miniId } = await endedAway();
+    const miniClient = runtime.homeClients().get(miniId);
+    const view = runtime.session({});
+    onTestFinished(() => view.dispose());
+    const tasks = await until(runtime.client.store, (state) => {
+      const all = Object.values(state.tasksByBot).flat();
+      return all.length > 0 && all;
+    });
+    const task = tasks[0]!.key;
+    await view.apply({ type: "openSession", key: task });
+    const onMini = fakes.mini.calls.length;
+
+    expect(await press(runtime, { type: "machineConnectAgain", homeId: boxId })).toEqual({
+      state: "started",
+    });
+    expect((await ended(runtime, "box")).status).toBe("done");
+    // Paired again there, over SSH; nothing asked of mini.
+    expect(fakes.box.calls.filter((call) => call === "pair")).toHaveLength(2);
+    expect(await box.devices()).toHaveLength(1);
+    expect(fakes.mini.calls.slice(onMini)).toEqual([]);
+    await until(runtime.client.store, () =>
+      entries(runtime).some((each) => each.id === boxId && each.connected),
+    );
+    // Still on mini, with the same connection and the task the window had open.
+    expect(runtime.client.state.botHomeId).toBe(miniId);
+    expect(botNames(runtime.client.state)).toEqual(["Bea"]);
+    expect(runtime.homeClients().get(miniId)).toBe(miniClient);
+    expect([...view.openTasks()]).toEqual([task]);
+    expect(listed(runtime)).toMatchObject({
+      box: { revoked: false, current: false },
+      mini: { revoked: false, current: true },
+    });
+    await runtime.written();
+    expect(await onDisk(files.machines)).toEqual({
+      box: { current: false, paired: true },
+      mini: { current: true, paired: true },
+    });
+  });
+
+  it("#4082: Connect again pressed while another window sets a computer up or a removal runs answers busy, changes nothing, and is never made later", async () => {
+    const { fakes, ssh, code, runtime, boxId, miniId } = await endedAway();
+    const studio = await codeComputer("studio", "Cy");
+    const onBox = fakes.box.calls.length;
+
+    code.hold();
+    const adding = pressCode(runtime, {
+      type: "otherComputerConnect",
+      text: await studio.link(),
+      by: "another-window",
+    });
+    await code.saving;
+    expect(runtime.client.state.connection.machine?.setup).toEqual({ by: "another-window" });
+    expect(await press(runtime, { type: "machineConnectAgain", homeId: boxId })).toEqual({
+      state: "busy",
+    });
+    code.release();
+    await adding;
+
+    ssh.hold();
+    const removing = press(runtime, { type: "machineForget", homeId: miniId });
+    await ssh.saving;
+    expect(runtime.client.state.connection.machine?.setup).toEqual({ removal: true });
+    expect(
+      await press(runtime, { type: "machineConnectAgain", homeId: boxId, by: "this-window" }),
+    ).toEqual({ state: "busy" });
+    ssh.release();
+    expect(await removing).toEqual({ state: "removed" });
+    await runtime.written();
+
+    // Nothing of either press ran, then or once the change before it ended.
+    expect(fakes.box.calls.slice(onBox)).toEqual([]);
+    expect(runtime.client.state.connection.machine?.run?.name).not.toBe("box");
+    expect(listed(runtime).box).toMatchObject({ revoked: true });
+    // The next press is a change of its own, at once.
+    expect(await press(runtime, { type: "machineConnectAgain", homeId: boxId })).toEqual({
+      state: "started",
+    });
+    expect((await ended(runtime, "box")).status).toBe("done");
+  });
+
+  it("#4082: Connect again uses its new session only once its entry is written, and a write that fails lets that session go there and leaves the entry as it was", async () => {
+    const { box, fakes, files, ssh, runtime, boxId, miniId } = await endedAway();
+    const before = await readFile(files.machines);
+    const count = (call: string) => fakes.box.calls.filter((each) => each === call).length;
+    const was = { forwards: count("forward"), closes: count("close") };
+    ssh.hold();
+    expect(await press(runtime, { type: "machineConnectAgain", homeId: boxId })).toEqual({
+      state: "started",
+    });
+    await ssh.saving;
+    // Paired there, and not yet used here: still not connected.
+    expect(await box.devices()).toHaveLength(1);
+    expect(runtime.homeClients().has(boxId)).toBe(false);
+    expect(listed(runtime).box).toMatchObject({ revoked: true });
+    expect(entries(runtime).find((each) => each.id === boxId)).toMatchObject({ connected: false });
+
+    await failWrites(files.machines);
+    ssh.release();
+    expect((await ended(runtime, "box")).status).toBe("stopped");
+    // The session made there is let go, and nothing here changed.
+    expect(await box.devices()).toEqual([]);
+    expect(listed(runtime).box).toMatchObject({ revoked: true, current: false });
+    expect(runtime.homeClients().has(boxId)).toBe(false);
+    expect(runtime.client.state.botHomeId).toBe(miniId);
+    expect(await readFile(files.machines)).toEqual(before);
+    // Its own forward closed; the entry's stays as it was.
+    expect({ forwards: count("forward"), closes: count("close") }).toEqual({
+      forwards: was.forwards + 1,
+      closes: was.closes + 1,
+    });
+  });
+
+  it("#4082: a removal under way when Connect again is pressed wins: the entry never comes back, on the list or in the file, and no client or forward is left open", async () => {
+    const { fakes, files, ssh, runtime, boxId, miniId } = await endedAway();
+    const onBox = fakes.box.calls.length;
+    ssh.hold();
+    // Only remove it from this Mac, from one window; Connect again from another, meanwhile.
+    const removing = press(runtime, { type: "machineForget", homeId: boxId });
+    await ssh.saving;
+    expect(
+      await press(runtime, { type: "machineConnectAgain", homeId: boxId, by: "another-window" }),
+    ).toEqual({ state: "busy" });
+    ssh.release();
+    expect(await removing).toEqual({ state: "removed" });
+    // Its page, still open in that window: it isn't listed anymore.
+    expect(
+      await press(runtime, { type: "machineConnectAgain", homeId: boxId, by: "another-window" }),
+    ).toEqual({ state: "not-found" });
+    await runtime.written();
+
+    expect(fakes.box.calls.slice(onBox).filter((call) => call !== "close")).toEqual([]);
+    expect(entries(runtime).map((each) => each.id)).toEqual([miniId]);
+    expect(runtime.homeClients().has(boxId)).toBe(false);
+    expect(await onDisk(files.machines)).toEqual({ mini: { current: true, paired: true } });
+    const forwards = fakes.box.calls.filter((call) => call === "forward").length;
+    expect(fakes.box.calls.filter((call) => call === "close")).toHaveLength(forwards);
+  });
+
+  it("#4082: a computer's own Tailscale check is said on its entry alone, and another computer's Verify and Try again never open or clear it", async () => {
+    const { fakes, runtime, boxId, miniId } = await endedAway();
+    const answer = (link: string) => ({
+      link,
+      ...Promise.withResolvers<"approved" | "expired">(),
+    });
+    const checks = {
+      box: answer("https://login.tailscale.com/a/made-up-box"),
+      mini: answer("https://login.tailscale.com/a/made-up-mini"),
+    };
+    onTestFinished(() => {
+      checks.box.resolve("expired");
+      checks.mini.resolve("expired");
+    });
+    // mini, in use, drops, and its try by itself waits on its check.
+    fakes.mini.say.check = { link: checks.mini.link, answered: checks.mini.promise };
+    await fakes.mini.drop();
+    await until(runtime.client.store, () => listed(runtime).mini?.check?.state === "waiting");
+    // box, not in use, waits on its own, for Connect again pressed on its page.
+    fakes.box.say.check = { link: checks.box.link, answered: checks.box.promise };
+    await press(runtime, { type: "machineConnectAgain", homeId: boxId });
+    await until(runtime.client.store, () => listed(runtime).box?.check?.state === "waiting");
+
+    expect(listed(runtime).box?.check).toMatchObject({ name: "box", id: boxId });
+    expect(listed(runtime).mini?.check).toMatchObject({ name: "mini", id: miniId });
+    const opened: string[] = [];
+    const verify = (homeId: string) =>
+      answerMachineCommand(
+        { type: "machineVerify", homeId },
+        runtime,
+        () => true,
+        async (link) => {
+          opened.push(link);
+        },
+      );
+    await verify(miniId);
+    expect(opened).toEqual([checks.mini.link]);
+    await verify(boxId);
+    expect(opened).toEqual([checks.mini.link, checks.box.link]);
+
+    // mini's Try again: its own try only, and box's check stays as it was.
+    await pressCode(runtime, { type: "retryBotHome", homeId: miniId });
+    expect(listed(runtime).box?.check).toMatchObject({ state: "waiting", id: boxId });
+    expect(runtime.checkLink(boxId)).toBe(checks.box.link);
+    expect(runtime.checkLink(miniId)).toBe(checks.mini.link);
+    // Approved: box connects, and only its own check goes.
+    checks.box.resolve("approved");
+    expect((await ended(runtime, "box")).status).toBe("done");
+    expect(listed(runtime).box?.check).toBeUndefined();
+    expect(listed(runtime).mini?.check).toMatchObject({ state: "waiting", id: miniId });
+    expect(runtime.client.state.botHomeId).toBe(miniId);
+  });
+
+  it("#4082: Retry on a computer not in use says it connects, with its own check, until that try ends", async () => {
+    const local = await thisMac();
+    const { fakes, transport } = await twoBoxes();
+    const runtime = await app(local, transport, keptFiles());
+    await addMachine(runtime, "mini");
+    await addMachine(runtime, "box");
+    const miniId = idOf(runtime, "mini");
+    const { promise: answered, resolve: end } = Promise.withResolvers<"expired">();
+    onTestFinished(() => end("expired"));
+    const link = "https://login.tailscale.com/a/made-up-retry";
+    fakes.mini.say.check = { link, answered };
+    const tried = fakes.mini.calls.length;
+    await fakes.mini.drop();
+    // Its try by itself waits on the check, and nothing says so.
+    await until(runtime.client.store, () => fakes.mini.calls.slice(tried).includes("status"));
+    await later(0);
+    expect(listed(runtime).mini).not.toHaveProperty("trying");
+    expect(listed(runtime).mini).not.toHaveProperty("check");
+
+    await pressCode(runtime, { type: "retryBotHome", homeId: miniId });
+    await until(runtime.client.store, () => listed(runtime).mini?.check !== undefined);
+    expect(listed(runtime).mini).toMatchObject({
+      trying: true,
+      check: { state: "waiting", name: "mini", id: miniId },
+    });
+    expect(runtime.checkLink(miniId)).toBe(link);
+    // The computer in use has none, so the window's own prompt stays shut.
+    expect(runtime.checkLink()).toBeNull();
+
+    end("expired");
+    await until(runtime.client.store, () => listed(runtime).mini?.trying === undefined);
+    expect(listed(runtime).mini).not.toHaveProperty("check");
+    expect(runtime.checkLink(miniId)).toBeNull();
+  });
+
+  it("#4082: a switch made while Connect again of another computer connects stands: it finishes without switching back", async () => {
+    const { files, ssh, runtime, boxId } = await endedAway();
+    const here = runtime.client.state.botHomes!.find((home) => home.kind === "here")!.id;
+    ssh.hold();
+    await press(runtime, { type: "machineConnectAgain", homeId: boxId });
+    await ssh.saving;
+    // Back to This Mac meanwhile: in use at once.
+    expect(runtime.useBotHome(here)).toBe(true);
+    ssh.release();
+    expect((await ended(runtime, "box")).status).toBe("done");
+    await runtime.written();
+    expect(runtime.client.state.botHomeId).toBe(here);
+    expect(entries(runtime).filter((each) => each.current)).toEqual([]);
+    expect(listed(runtime).box).toMatchObject({ revoked: false, current: false });
+    expect(await onDisk(files.machines)).toEqual({
+      box: { current: false, paired: true },
+      mini: { current: false, paired: true },
+    });
+  });
+
+  it("#4082: after a relaunch, a computer that was not connected still is, and Connect again from its page connects it, not in use", async () => {
+    const { fakes, files, runtime, boxId, miniId } = await endedAway();
+    await runtime.close();
+    const again = await app(await thisMac(), routed(fakes), files);
+    expect(listed(again).box).toMatchObject({ revoked: true, current: false });
+    expect(again.homeClients().has(boxId)).toBe(false);
+    const pairs = fakes.box.calls.filter((call) => call === "pair").length;
+
+    expect(await press(again, { type: "machineConnectAgain", homeId: boxId })).toEqual({
+      state: "started",
+    });
+    expect((await ended(again, "box")).status).toBe("done");
+    expect(fakes.box.calls.filter((call) => call === "pair")).toHaveLength(pairs + 1);
+    expect(listed(again).box).toMatchObject({ revoked: false, current: false });
+    expect(again.client.state.botHomeId).toBe(miniId);
+    await until(again.client.store, () => entries(again).every((each) => each.connected));
+  });
+
+  it.each([
+    ["lands", true],
+    ["fails", false],
+  ] as const)(
+    "#4082: a quit while Connect again of a computer not in use is writing waits for it: when the write %s, the file and that engine agree",
+    async (_, lands) => {
+      const { box, fakes, files, ssh, runtime, boxId } = await endedAway();
+      const before = await readFile(files.machines);
+      ssh.hold();
+      await press(runtime, { type: "machineConnectAgain", homeId: boxId });
+      await ssh.saving;
+      const closing = runtime.close();
+      if (!lands) await failWrites(files.machines);
+      ssh.release();
+      await closing;
+
+      if (lands) {
+        expect((await onDisk(files.machines)).box).toEqual({ current: false, paired: true });
+        expect(await box.devices()).toHaveLength(1);
+      } else {
+        expect(await readFile(files.machines)).toEqual(before);
+        expect(await box.devices()).toEqual([]);
+      }
+      const forwards = fakes.box.calls.filter((call) => call === "forward").length;
+      expect(fakes.box.calls.filter((call) => call === "close")).toHaveLength(forwards);
+    },
+  );
+});

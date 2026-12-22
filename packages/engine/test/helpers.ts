@@ -7,10 +7,14 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
-/** No request named the work item it is for before migration 80. */
+/** No request named the work item it is for before migration 82. */
 export const BEFORE_REQUEST_ITEMS = "ALTER TABLE requests DROP COLUMN item_id;";
+/** Before a disconnect could wait for Google, no account carried a pending removal. */
+export const BEFORE_PENDING_REMOVAL = `${BEFORE_REQUEST_ITEMS} ALTER TABLE connections DROP COLUMN revoke_pending;`;
+/** Before personal devices, the record did not say which pairings belonged to the owner. */
+export const BEFORE_OWNER_DEVICES = `${BEFORE_PENDING_REMOVAL} ALTER TABLE devices DROP COLUMN owner_device;`;
 /** No routine kept what a bot's own change to it replaced before migration 78. */
-export const BEFORE_ROUTINE_UNDO = `${BEFORE_REQUEST_ITEMS} ALTER TABLE check_ins DROP COLUMN undo_json;`;
+export const BEFORE_ROUTINE_UNDO = `${BEFORE_OWNER_DEVICES} ALTER TABLE check_ins DROP COLUMN undo_json;`;
 /** No change a bot made to its own settings from its chat was kept before migration 77. */
 export const BEFORE_SETTING_CHANGES = `${BEFORE_ROUTINE_UNDO} DROP TABLE setting_changes; ALTER TABLE bots DROP COLUMN instructions_rev;`;
 /** No record said which files in a bot's references/ a person gave before migration 76. */
@@ -40,10 +44,7 @@ export const BEFORE_CONNECTIONS = `${BEFORE_PROGRESS} DROP TABLE connection_log;
 export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
-/**
- * A record from the release before the last migration (80): undoes that migration alone. Migration
- * 79 only widens a turn's failure kinds and a routine run's statuses, so it needs no undo.
- */
+/** A record with only the latest migration undone. */
 export const BEFORE_LAST_MIGRATION = BEFORE_REQUEST_ITEMS;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}

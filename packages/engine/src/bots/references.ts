@@ -4,7 +4,7 @@
 // or anyone else put there, under any name, is no reference, and is neither listed nor named to the
 // bot as one. A given file taken out of the folder, or changed, is one the bot no longer has. Nothing here grants anything: what a file says is information, and the bot is told so. What a person asks a bot to remember or to follow
 // from a reference goes to its memory and its skills, each with where it came from.
-import { unlinkSync } from "node:fs";
+import { readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
   asMessage,
@@ -95,6 +95,19 @@ const matches = (bytes: Uint8Array | undefined, given: GivenReference): boolean 
  * counts, and a bot with no such folder has none of them.
  */
 export function referenceFiles(folder: string, given: readonly GivenReference[]): ReferenceFile[] {
+  return givenBytes(folder, given).map((bytes, i) => ({
+    name: given[i]!.name,
+    size: given[i]!.size,
+    addedAt: given[i]!.addedAt,
+    missing: bytes === undefined,
+  }));
+}
+
+/**
+ * For each file the person gave (`given`), the bytes of it the bot has, read once, as
+ * `referenceFiles` finds it; undefined for one it no longer has.
+ */
+function givenBytes(folder: string, given: readonly GivenReference[]): (Uint8Array | undefined)[] {
   let folders: Folder[] | undefined;
   try {
     folders = folderOf(folder, false);
@@ -102,19 +115,57 @@ export function referenceFiles(folder: string, given: readonly GivenReference[])
     // A link or a file in the folder's place, or one that can't be looked at: none is there.
     folders = undefined;
   }
-  const files = given.map((each) => ({
-    name: each.name,
-    size: each.size,
-    addedAt: each.addedAt,
-    missing: !isName(each.name) || !matches(bytesOf(folders, each.name), each),
-  }));
+  const read = given.map((each) => {
+    if (!isName(each.name)) return undefined;
+    const bytes = bytesOf(folders, each.name);
+    return matches(bytes, each) ? bytes : undefined;
+  });
   try {
     if (folders !== undefined) confirmFolders(folders);
   } catch {
     // The folder changed meanwhile: what was read from it is no file the bot has.
-    return files.map((file) => ({ ...file, missing: true }));
+    return given.map(() => undefined);
+  }
+  return read;
+}
+
+/**
+ * The files the person gave (`given`) that the bot in `folder` still has, each with the bytes
+ * that matched what they gave, read once, for a copy of the bot to start with. More than
+ * `REFERENCE_FILES_MAX` fails as too large.
+ */
+export function readGivenFiles(
+  folder: string,
+  given: readonly GivenReference[],
+): { given: GivenReference; bytes: Uint8Array }[] {
+  const files = givenBytes(folder, given).flatMap((bytes, i) =>
+    bytes === undefined ? [] : [{ given: given[i]!, bytes }],
+  );
+  if (files.length > REFERENCE_FILES_MAX) {
+    throw new BotError("too-large", "the bot has too many files to copy");
   }
   return files;
+}
+
+/**
+ * The files a copy of a bot was given, from its own `references/` once its folder is made: only
+ * files that matched what the person gave its source were put there. The folder says which, whatever
+ * became of the source's since, as when the engine stopped before it recorded them.
+ */
+export function copiedFiles(folder: string): Omit<GivenReference, "addedAt">[] {
+  let folders: Folder[] | undefined;
+  let names: string[];
+  try {
+    folders = folderOf(folder, false);
+    if (folders === undefined) return [];
+    names = readdirSync(join(folder, REFERENCES_FOLDER));
+  } catch {
+    return [];
+  }
+  return names.filter(isName).flatMap((name) => {
+    const bytes = bytesOf(folders, name);
+    return bytes === undefined ? [] : [{ name, hash: hashText(bytes), size: bytes.byteLength }];
+  });
 }
 
 /**

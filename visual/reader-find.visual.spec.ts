@@ -12,6 +12,7 @@ import {
   OTTO_DISK,
   pressRowSettled,
   settle,
+  settleRow,
   SIZES,
 } from "./fixture.ts";
 
@@ -32,8 +33,14 @@ const count = (page: Page) => reader(page).getByTestId("reader-find").getByRole(
 const wrapLines = (page: Page) => reader(page).getByRole("button", { name: "Wrap lines" });
 
 /** Open `name` in the pane and wait for its body, coloured when it is code. */
-async function show(page: Page, name: string, body: string, coloured = false) {
-  await pressRowSettled(opener(page, name));
+async function show(
+  page: Page,
+  name: string,
+  body: string,
+  coloured = false,
+  block: "center" | "end" = "center",
+) {
+  await pressRowSettled(opener(page, name), block);
   await expect(reader(page)).toHaveAttribute("data-state", "content");
   await expect(reader(page)).toHaveAttribute("data-body", body);
   if (coloured) await expect(reader(page).locator(".code-view[data-highlighted]")).toBeVisible();
@@ -103,7 +110,9 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await open(page);
-      await show(page, "trip-notes.txt", "code");
+      // At the foot of the view, the end is more than a screen below: "Jump to latest" shows.
+      await show(page, "trip-notes.txt", "code", false, "end");
+      await expect(page.getByTestId("jump-latest")).toBeVisible();
       await expect(wrapLines(page)).toHaveAttribute("aria-pressed", "false");
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await still(page);
@@ -136,6 +145,28 @@ test.describe("reader find light 1440", () => {
 
 test.describe("reader find behaviour", () => {
   test.use({ ...contextFor(WIDE, "dark"), permissions: ["clipboard-read", "clipboard-write"] });
+
+  test("#4262: a file's row is left as far from the end whether or not the preview above it had loaded", async ({
+    page,
+  }) => {
+    const transcript = page.getByTestId("transcript");
+    const script = transcript.getByTestId("handed-code").last();
+    const below = async (loadedFirst: boolean) => {
+      await open(page);
+      if (loadedFirst) {
+        await settleRow(script);
+        await expect(script).toHaveAttribute("data-state", "shown");
+        await transcript.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+      }
+      await settleRow(opener(page, "trip-notes.txt"), "end");
+      await expect(page.getByTestId("jump-latest")).toBeVisible();
+      return transcript.evaluate(
+        (element) => element.scrollHeight - element.scrollTop - element.clientHeight,
+      );
+    };
+    const first = await below(true);
+    expect(Math.abs((await below(false)) - first)).toBeLessThan(1);
+  });
 
   test("F-629: typing marks every match, letter case ignored, and shows the count", async ({
     page,

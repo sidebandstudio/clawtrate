@@ -6,11 +6,12 @@
 // access: only the person does it, with its switch in the bot's settings.
 import { randomUUID } from "node:crypto";
 import { BotError, asMessage } from "./files.ts";
-import { readBotFile, writeBotFile } from "./index.ts";
+import { isBotFileWrite, readBotFile, writeBotFile } from "./index.ts";
 import { BOT_DECIDERS } from "./record.ts";
 import { LINE_JOB_CHARS } from "./make.ts";
 import type { EngineRecord } from "../record.ts";
 import type { Command, Decider, NewEvent, Payload, Projector, Reader } from "../types.ts";
+import { SETTING_UNDO_UNFINISHED } from "../wire/frames.ts";
 
 export type OwnSetting = "job" | "instructions" | "asking";
 
@@ -184,6 +185,18 @@ export const OWN_SETTING_DECIDERS: Record<string, Decider> = {
   "bot.setting.change": settingChange(() => true),
 
   /**
+   * The engine's, as `undoSetting` is about to put a file back: keeps which write (`write`) is that
+   * Undo's, so one that stops before its line is marked can be finished. Nothing shows it.
+   */
+  "bot.setting.undoing"(_state, command) {
+    const { changeId, write } = command.payload;
+    return {
+      events: [{ kind: "bot.setting.undoing", payload: { changeId, write } }],
+      effects: [],
+    };
+  },
+
+  /**
    * The engine's, once `undoSetting` put a file back, or for asking, to put it back: its line says
    * so. Asking's names what it was before (`before`) and what the change left (`after`), and puts it
    * back with `bot.update` in the same commit, while the bot's permissions are still `after`.
@@ -238,6 +251,12 @@ export const OWN_SETTING_PROJECTORS: Record<string, Projector> = {
     );
     instructionsChanged(db, String(p.changeId));
   },
+  // Kept after the hash the change left, a space between: the latest Undo's write.
+  "bot.setting.undoing"(db, event) {
+    db.prepare(
+      "UPDATE setting_changes SET after = substr(after, 1, 64) || ' ' || ? WHERE id = ?",
+    ).run(String(event.payload.write), String(event.payload.changeId));
+  },
   "bot.setting.undone"(db, event) {
     db.prepare(
       "UPDATE messages SET line_json = json_set(line_json, '$.undone', json('true')) WHERE id = ?",
@@ -261,6 +280,8 @@ export interface SettingChange {
   setting: OwnSetting;
   before: string | null;
   after: string;
+  /** The write its latest Undo put the file back with (`isBotFileWrite`), once one began. */
+  undoing: string | undefined;
 }
 
 export const OWN_SETTING_READERS: Record<string, Reader> = {
@@ -269,22 +290,59 @@ export const OWN_SETTING_READERS: Record<string, Reader> = {
       .prepare("SELECT * FROM setting_changes WHERE id = ? AND undone = 0")
       .get(String(payload.changeId));
     if (row === undefined) return { refused: SETTING_NOTHING_TO_UNDO };
+    const [after, undoing] = String(row.after).split(" ");
     return {
       value: {
         botId: String(row.bot_id),
         messageId: String(row.message_id),
         setting: String(row.setting) as OwnSetting,
         before: row.before_text == null ? null : String(row.before_text),
-        after: String(row.after),
+        after: after!,
+        undoing,
       } satisfies SettingChange,
     };
   },
 };
 
+/** An Undo whose file or record failed: Undo again may work, and its refusal says so by its kind. */
+export class UndoUnfinished extends BotError {
+  constructor() {
+    super("unavailable", asMessage(SETTING_UNDO_UNFINISHED));
+  }
+}
+
+/** Runs a step of an Undo. A file or record that failed may work next time; a refusal stays one. */
+function finishing<T>(step: () => T): T {
+  try {
+    return step();
+  } catch (error) {
+    if (error instanceof BotError && error.code === "changed") {
+      throw new BotError("invalid", asMessage(SETTING_CHANGED_SINCE));
+    }
+    if (error instanceof BotError && error.code !== "unavailable") throw error;
+    throw new UndoUnfinished();
+  }
+}
+
+/** Puts a file setting back, unless an Undo that stopped already has; `writing` keeps its write. */
+function putBack(botsRoot: string, change: SettingChange, writing: (write: string) => void): void {
+  const { botId, before, after, undoing } = change;
+  const name = SETTING_FILES[change.setting as Exclude<OwnSetting, "asking">];
+  const now = readBotFile(botsRoot, botId, name);
+  if (now.hash === after) {
+    writeBotFile(botsRoot, botId, name, before ?? "", now.hash, writing);
+  } else if (undoing === undefined || !isBotFileWrite(botsRoot, botId, name, undoing)) {
+    throw new BotError("invalid", asMessage(SETTING_CHANGED_SINCE));
+  }
+}
+
 /**
  * Undo of the change `changeId` of the bot `botId`: puts back what was there, with the write its
  * settings make, while the setting is as the change left it. Refused, with nothing changed, when it
- * is not. Its line is marked undone: for asking, in the commit that puts it back.
+ * is not. Its line is marked undone: for asking, in the commit that puts it back. A file is put back
+ * first, so an Undo can stop between the two: Undo again only marks the line, while the file is
+ * still the very one that Undo wrote. The same text written by anything later is another write, and
+ * refused. `UndoUnfinished` when the file or the record failed: Undo again may work.
  */
 export function undoSetting(
   record: EngineRecord,
@@ -300,17 +358,16 @@ export function undoSetting(
   const change = kept.value as SettingChange;
   if (change.botId !== botId) throw new BotError("invalid", asMessage(SETTING_NOTHING_TO_UNDO));
   const payload: Payload = { changeId, messageId: change.messageId };
+  // Each its own id: a refused one, kept under its id, never answers a later Undo.
+  const commit = (kind: string, given: Payload) =>
+    record.commit({ id: `${kind}:${changeId}:${randomUUID()}`, kind, payload: given, at });
   if (change.setting === "asking") {
     Object.assign(payload, { before: change.before, after: change.after });
   } else {
-    const name = SETTING_FILES[change.setting];
-    const now = readBotFile(botsRoot, botId, name);
-    if (now.hash !== change.after) throw new BotError("invalid", asMessage(SETTING_CHANGED_SINCE));
-    writeBotFile(botsRoot, botId, name, change.before ?? "", now.hash);
+    const writing = (write: string) => void commit("bot.setting.undoing", { changeId, write });
+    finishing(() => putBack(botsRoot, change, writing));
   }
-  // Each its own id: a refused one, kept under its id, never answers a later Undo.
-  const id = `setting-undo:${changeId}:${randomUUID()}`;
-  const undone = record.commit({ id, kind: "bot.setting.undo", payload, at });
+  const undone = finishing(() => commit("bot.setting.undo", payload));
   if (undone.receipt.status === "refused") {
     throw new BotError("invalid", asMessage(undone.receipt.error ?? SETTING_NOTHING_TO_UNDO));
   }
