@@ -35,6 +35,7 @@ import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
 import { allowedOn, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { macAsk } from "../needs-you/words.ts";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 
@@ -314,8 +315,8 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
       >
         <header className="request-head">
           <h2 className="request-title mac-title" id={`${domId}-title`}>
-            {remote && consent
-              ? card.plugin?.title?.replace(/this Mac$/, () => remote)
+            {consent
+              ? macAsk(card.plugin?.title ?? "", allowedOn(env.connection))
               : card.plugin?.title}
           </h2>
           {install && <InfoTip id={`${domId}-install`} about="installing Clawtrate" />}

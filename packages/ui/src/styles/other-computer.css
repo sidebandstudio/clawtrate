@@ -698,3 +698,19 @@ div.other-added p {
 .mh-cards > .pd-section + .settings-card {
   margin-top: 12px;
 }
+
+/* A work code, then where to use it, one under the other. */
+.settings-card > .settings-card-row.mh-work-code {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.mh-work-code > .fr-code {
+  margin: 0;
+}
+
+/* Remove's bots, apart from its buttons. */
+.mh-work-bots {
+  margin-bottom: var(--space-5);
+}

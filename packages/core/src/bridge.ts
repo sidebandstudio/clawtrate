@@ -91,6 +91,9 @@ import { type DeviceDecision, type DeviceListRead, type ShownRequest } from "./d
 import type { PhoneCodeAnswer, PhoneCodeRead, PhoneCodeRemoval } from "./phone-code.ts";
 import {
   MAX_OTHER_COMPUTER_LINK_CHARS,
+  type BackgroundEngine,
+  type BackgroundEngineAnswer,
+  type BackgroundEngineDrawn,
   type OtherComputerAnswer,
   type OtherComputerPhoneCode,
   type OtherComputerRead,
@@ -110,6 +113,7 @@ import {
   type PairedDeviceChange,
   type PairedDevicesRead,
 } from "./paired-devices.ts";
+import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
@@ -311,6 +315,18 @@ export type BridgeCommand =
   | { type: "retryBotHome"; homeId: string }
   | { type: "otherComputerPhoneCode"; retry?: boolean }
   /**
+   * The engine that runs in the background on this Mac (`connection.backgroundEngine`), answered by
+   * the desktop host alone, each for the person's press: look at it now; connect to it again
+   * (`sharing`: the button said it turns its sharing on); open Clawtrate without it; and remove it
+   * from this app while the app is open on it. `drawn`: what the screen showed when it was pressed.
+   * `backgroundEngineCheck` is a screen's own look as it opens, which only tells what it finds.
+   */
+  | { type: "backgroundEngineCheck" }
+  | { type: "backgroundEngineLook" }
+  | { type: "backgroundEngineConnect"; drawn: BackgroundEngineDrawn; sharing: boolean }
+  | { type: "backgroundEngineWithout"; drawn: BackgroundEngineDrawn }
+  | { type: "backgroundEngineRemove"; drawn: BackgroundEngineDrawn }
+  /**
    * A phone on the same Wi-Fi (`phone-wifi.ts`), answered by the desktop host for this computer's
    * own engine: turn its listener on the local network on and make a code for it, remove the phone
    * that joined with it, and turn sharing off, which takes every device out and the local network
@@ -350,6 +366,12 @@ export type BridgeCommand =
   | { type: "pairedDevices" }
   | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
   | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
+  /**
+   * The computers that run the engine in use's bots (`work-machines.ts`): make a code for another
+   * to join, or remove one.
+   */
+  | { type: "workCode" }
+  | { type: "workMachineRemove"; machineId: string }
   /**
    * Moving this computer's bots to the engine it joined (`move-bots.ts`): on this computer's
    * engine, move these; on the engine they go to, let a computer that joined it, one of
@@ -1677,6 +1699,11 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   useBotHome: boolean;
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
+  backgroundEngineCheck: void;
+  backgroundEngineLook: BackgroundEngineAnswer;
+  backgroundEngineConnect: BackgroundEngineAnswer;
+  backgroundEngineWithout: BackgroundEngineAnswer;
+  backgroundEngineRemove: BackgroundEngineAnswer;
   phoneWifiCode: PhoneWifiCode;
   phoneWifiOn: WifiOn;
   phoneAddressCode: PhoneAddressCode;
@@ -1693,6 +1720,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
+  workCode: WorkCode;
+  workMachineRemove: WorkMachineRemoval;
   moveBots: MoveStart;
   moveAllow: MoveAllow;
   suspend: void;
@@ -3036,6 +3065,36 @@ function routineSchedule(value: unknown): RoutineSchedule {
   };
 }
 
+/** What a screen drew of the background engine, as a press sends it: nothing more. */
+function drawnOf(value: unknown): BackgroundEngineDrawn {
+  if (typeof value !== "object" || value === null) throw new Error("Invalid drawn.");
+  const { state, offer, app } = value as Record<string, unknown>;
+  const states = [
+    "open",
+    "starting",
+    "held",
+    "stopped",
+    "gone",
+    "too-old",
+    "too-new",
+    "no-answer",
+  ] as const satisfies readonly BackgroundEngine["state"][];
+  const offers = [
+    "device-removed",
+    "computer-removed",
+    "session-unreadable",
+    "no-secure-storage",
+    "unfinished",
+    "sharing-off",
+    "opened-without",
+  ] as const satisfies readonly NonNullable<BackgroundEngine["offer"]>[];
+  return {
+    state: oneOf(state, states, "state"),
+    ...(offer !== undefined && { offer: oneOf(offer, offers, "offer") }),
+    app: oneOf(app, ["on", "beside"] as const, "app"),
+  };
+}
+
 function oneOf<T extends string>(value: unknown, options: readonly T[], what: string): T {
   if (!options.includes(value as T)) throw new Error(`invalid ${what}`);
   return value as T;
@@ -4295,6 +4354,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "phoneWifiOn":
     case "sharingOff":
       return { type: command.type };
+    case "backgroundEngineCheck":
+    case "backgroundEngineLook":
+      return { type: command.type };
+    case "backgroundEngineConnect":
+      if (typeof command.sharing !== "boolean") throw new Error("Invalid sharing.");
+      return { type: command.type, drawn: drawnOf(command.drawn), sharing: command.sharing };
+    case "backgroundEngineWithout":
+    case "backgroundEngineRemove":
+      return { type: command.type, drawn: drawnOf(command.drawn) };
     case "otherComputerPhoneCode":
       if (command.retry === undefined) return { type: command.type };
       if (typeof command.retry !== "boolean") throw new Error("Invalid retry.");
@@ -4372,7 +4440,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (command.homeId === undefined) return { type: command.type };
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "machinesFound":
+    case "workCode":
       return { type: command.type };
+    case "workMachineRemove":
+      return { type: command.type, machineId: id(command.machineId, "machine id") };
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];
       if (

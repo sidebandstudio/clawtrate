@@ -45,6 +45,7 @@ import {
 import { refreshNoteWords } from "./StatusStrip.tsx";
 import { holdFiles } from "./unsent-here.ts";
 import { useMachineChange } from "./machine-change.ts";
+import { macAsk } from "./needs-you/words.ts";
 import {
   changesHere,
   recordedRunEffort,
@@ -162,7 +163,15 @@ import {
 import { LeavingStatusLine, StatusLine } from "./StatusLine.tsx";
 import { useNothingNew } from "./nothing-new.ts";
 import { FindBar } from "./Find.tsx";
-import { contextWords, daysAgo, fullDate, machineName, sentence, stampTime } from "./format.ts";
+import {
+  allowedOn,
+  contextWords,
+  daysAgo,
+  fullDate,
+  machineName,
+  sentence,
+  stampTime,
+} from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
@@ -2056,12 +2065,17 @@ function needsYouOf(
   bots: Bot[],
   transcript: Transcript | undefined,
   may: { canApprove: boolean; canAnswer: boolean },
+  /** On a device that isn't the owner's, the computer the bots live on (`allowedOn`). */
+  on: string | undefined,
 ): { line: NeedsYou; title: string } | null {
   if (!transcript) return null;
   const oldest = oldestPending(transcript, may);
   if (oldest?.kind === "approval") {
     const card = transcript.approvals.find((card) => card.id === oldest.id)!;
-    if (card.action?.computer) return { line: null, title: card.plugin?.title ?? "" };
+    if (card.action?.computer) {
+      const title = card.plugin?.title ?? "";
+      return { line: null, title: card.action.computer === "consent" ? macAsk(title, on) : title };
+    }
     const text =
       card.kind === "plugin" && !card.action
         ? `${bot.name} needs your approval`
@@ -2602,7 +2616,8 @@ export function Conversation({
     (s) => ({ bots: s.bots, tasksByBot: s.tasksByBot }),
     shallowEqual,
   );
-  const needs = bot && needsYouOf(bot, bots, transcript, { canApprove, canAnswer });
+  const needs =
+    bot && needsYouOf(bot, bots, transcript, { canApprove, canAnswer }, allowedOn(connection));
   const lifecycle = bot ? lifecycleWords(bot, active, ended, needs?.title) : null;
   const waiting = useMemo(
     () => bots.filter((each) => tasksByBot[each.id]?.some((task) => task.status === "waiting")),

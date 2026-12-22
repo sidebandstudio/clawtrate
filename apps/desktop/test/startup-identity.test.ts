@@ -476,6 +476,7 @@ describe("this Mac's background engine as the app starts", () => {
         : null,
       store: { ...(store as object) },
       left: () => {},
+      attach: () => {},
     }));
     vi.doMock("../src/host/this-mac.ts", () => ({ openThisMac }));
     vi.doMock("../src/engine/mode.ts", async (importOriginal) => ({

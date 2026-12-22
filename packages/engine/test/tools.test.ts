@@ -90,6 +90,7 @@ import {
 } from "../src/tools/server.ts";
 import { asksFirst, DECLINED } from "../src/tools/asking.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
+import type { From } from "../src/turns/speaker.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
 /** A turn that waits until the test lets it go, then says `text`. */
@@ -5479,5 +5480,92 @@ describe("proof that a call is the engine's own", () => {
       expect(memoryChange(place, "ada", last)).toMatchObject({ state: "undone" });
       expect(memoryChange(place, "ada", first)).toMatchObject({ state: "changed" });
     }
+  });
+});
+
+describe("#3617: a bot's settings tools go by the words of its turn", () => {
+  const NOT_MANAGING =
+    "Someone in this task can't change bot settings, so you can't make this change here.";
+
+  /** A task of Ada's with a turn running on one message sent as `from`, and its session. */
+  const workingFrom = async (e: Awaited<ReturnType<typeof engine>>, from: From) => {
+    const taskId = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    const opened = e.opening.length;
+    const began = until(
+      e.record,
+      (event) => event.kind === "turn.began" && event.taskId === taskId,
+    );
+    const payload = { taskId, text: "Hello" };
+    e.record.commit({ id: randomUUID(), kind: "message.send", payload, at: 5000, from });
+    await began;
+    return { taskId, token: String(e.opening[opened]?.toolServer?.bearerToken) };
+  };
+
+  it("#3617: a settings tool refuses a turn without manage, before any card", async () => {
+    const e = await engine({ asks: true });
+    const { taskId, token } = await workingFrom(e, { allowed: "operate", owner: false });
+    const { call } = await e.client(token);
+    expect(await call("rename_bot", { name: "Pip" })).toEqual({ text: NOT_MANAGING, error: true });
+    expect(await call("set_job", { job: "Plans the garden." })).toEqual({
+      text: NOT_MANAGING,
+      error: true,
+    });
+    expect(e.record.snapshot(taskId).requests).toEqual([]);
+    expect(e.record.shell().bots.find((bot) => bot.id === "ada")?.name).toBe("Ada");
+    // Reading is not a change.
+    expect((await call("list_routines", {})).error).toBe(false);
+  });
+
+  it("#3617: a yes on the card changes nothing once words said without manage joined while it waited", async () => {
+    const e = await engine({ asks: true, canSteer: true });
+    listLevels(e.path);
+    const effort = () => e.record.view((state) => state.bot("ada")?.effort);
+    const before = effort();
+    expect(before).not.toBe("high");
+    const { taskId, token } = await workingFrom(e, { allowed: "manage", owner: false });
+    const { call } = await e.client(token);
+    const up = until(e.record, (event) => event.kind === "request.changed");
+    const changing = call("set_effort", { effort: "high" });
+    const { turnId, requestId } = (await up).payload;
+    const joined = e.record.commit({
+      id: randomUUID(),
+      kind: "message.send",
+      payload: { taskId, text: "Me too" },
+      at: 5000,
+      from: { allowed: "operate", owner: false },
+    });
+    expect(joined.events[0]?.payload).toMatchObject({ turnId, status: "steered" });
+    e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
+    expect(await changing).toEqual({ text: NOT_MANAGING, error: true });
+    expect(effort()).toBe(before);
+  });
+
+  it("#3617: an unmarked phone's message keeps them", async () => {
+    const e = await engine();
+    const { token } = await workingFrom(e, { allowed: "manage", owner: false });
+    const { call } = await e.client(token);
+    expect(await call("rename_bot", { name: "Pip" })).toEqual({
+      text: "Your name is now Pip.",
+      error: false,
+    });
+  });
+
+  it("#3617: an old routine keeps its bot's settings tools", async () => {
+    const e = await engine();
+    // Made with nothing recorded of who made it, as every routine from before was.
+    const schedule = { kind: "once", at: 86_400_000 };
+    const routine = { botId: "ada", name: "Morning", text: "Plan the day", schedule };
+    const checkInId = String(e.commit("checkin.create", routine).receipt.made[0]);
+    expect(e.record.view((state) => state.checkInSpeaker(checkInId))).toEqual({
+      person: null,
+      allowed: null,
+    });
+    const ran = e.commit("checkin.run", { checkInId });
+    const taskId = String(ran.events.find((event) => event.kind === "message.sent")?.taskId);
+    const { call } = await e.client(await e.sessionOf(taskId));
+    expect(await call("rename_bot", { name: "Pip" })).toEqual({
+      text: "Your name is now Pip.",
+      error: false,
+    });
   });
 });

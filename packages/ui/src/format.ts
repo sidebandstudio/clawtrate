@@ -1,4 +1,5 @@
 import { loopbackHost, type Bot, type ConnectionState } from "@clawtrate/core";
+import { BOTS_COMPUTER } from "./bots-computer.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -125,7 +126,7 @@ export const allowedOn = (connection: {
 }): string | undefined => {
   if (connection.scopes.includes("owner")) return undefined;
   const { computer } = connection;
-  return computer === undefined || computer === "this computer" ? "the bot's computer" : computer;
+  return computer === undefined || computer === "this computer" ? BOTS_COMPUTER : computer;
 };
 
 /** This Mac to its owner. A paired manager needs the engine to offer its own screen. */
