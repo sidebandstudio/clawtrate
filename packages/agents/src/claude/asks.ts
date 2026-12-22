@@ -31,7 +31,13 @@ import { isFileInside, isPathInside } from "../paths.ts";
 import { ruleRefusal, WRITE_TOOLS } from "../rule-check.ts";
 import { type Blocked, type BotRules, refusalText } from "../rules.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
-import { engineCard, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
+import {
+  cardText,
+  engineCard,
+  engineRefusal,
+  runsWithNoCard,
+  type EngineServer,
+} from "../engine-tools.ts";
 import { shownPath } from "../text.ts";
 import { ASK_TOOL } from "./events.ts";
 
@@ -236,6 +242,10 @@ export class Asks {
     if (engineTool !== undefined && runsWithNoCard(engineTool, count)) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
+    // A call the engine would refuse anyway is refused before the person is asked.
+    const refused =
+      engineTool === undefined ? undefined : engineRefusal(this.#engine!, engineTool, input);
+    if (refused !== undefined) return { behavior: "deny", message: refused, toolUseID };
     const lasting = this.#lasting(turnId, options.suggestions ?? []);
     const always =
       !toolName.startsWith("mcp__") && lasting.length > 0 && !options.suppressAlwaysAllowRule;
@@ -260,6 +270,7 @@ export class Asks {
             "approval",
             engineCard(this.#engine!, engineTool, input, count),
             choices,
+            cardText(engineTool, input),
           );
     const answer = await this.#wait(event, false, options.signal);
     const choice = answer && "optionId" in answer ? answer.optionId : DECLINE;
@@ -430,7 +441,7 @@ function request(
   kind: "question" | "approval",
   prompt: string,
   options: readonly RequestOption[],
-  extra: Pick<RequestEvent, "action"> = {},
+  extra: Pick<RequestEvent, "action" | "text" | "textCut"> = {},
 ): RequestEvent {
   return { type: "request", turnId, id, kind, prompt, options, status: "open", ...extra };
 }

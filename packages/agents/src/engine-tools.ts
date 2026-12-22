@@ -323,9 +323,87 @@ export function engineToolPrompt(
 }
 
 /** A card's words for a call of the engine's tool: the engine's own when it gives any. */
-export const engineCard = (
+export function engineCard(
   server: EngineServer,
   tool: string,
   input: Record<string, unknown>,
   count?: number,
-): string => server.card?.(tool, input) ?? engineToolPrompt(tool, input, { count });
+): string {
+  const said = server.card?.(tool, input);
+  return typeof said === "string" ? said : engineToolPrompt(tool, input, { count });
+}
+
+/**
+ * Why the engine refuses a call of its tool before any card, when it would refuse the call
+ * anyway: the call is refused with these words and the person is asked nothing. Undefined: ask.
+ */
+export function engineRefusal(
+  server: EngineServer,
+  tool: string,
+  input: Record<string, unknown>,
+): string | undefined {
+  const said = server.card?.(tool, input);
+  return typeof said === "object" ? said.refused : undefined;
+}
+
+/**
+ * A card keeps at most this many characters of a text whose first words it shows: as long as the
+ * longest message and routine text the engine's tools take (`MAX_ASKED_CHARS`). A longer text, such
+ * as a long job for a new bot, is kept to here and said to be cut.
+ */
+export const CARD_TEXT_MAX_CHARS = 20_000;
+
+/**
+ * What a card for `tool` shows the first words of (`engineToolPrompt`), with all the task is told
+ * for one that starts it: its title, a blank line, then its message. None for a name only.
+ */
+function wholeOf(tool: string, input: Record<string, unknown>): unknown {
+  switch (tool) {
+    case "start_task": {
+      const { title, message } = input;
+      if (firstWords(title) === undefined) return message;
+      return typeof message === "string" ? `${String(title)}\n\n${message}` : title;
+    }
+    case "message_bot":
+    case "change_routine_message":
+      return input.message;
+    case "make_bot":
+      return input.job;
+    case "schedule_check_in":
+      return input.text;
+    case "set_bot_model":
+    case "set_effort":
+    case "resume_routine":
+    case "change_routine_schedule":
+      return undefined;
+  }
+  return Object.values(input).find((value) => firstWords(value));
+}
+
+/**
+ * A character that may not show and that `cleanText` can leave in a card's words: an ignorable one,
+ * such as a joiner or a variation selector, or the blank braille pattern. The app decides which of
+ * them to write as their codes (`shownExactly` in `@clawtrate/core`).
+ */
+const MAY_NOT_SHOW = /[\p{Default_Ignorable_Code_Point}\u2800]/u;
+
+/**
+ * The whole text a card for a call of the engine's tool shows only the first words of, exactly as
+ * the call gives it, up to `CARD_TEXT_MAX_CHARS` (`textCut` past it); undefined when the card's
+ * words are that text as given, with nothing cut, folded into one line or left out, and it holds no
+ * character that may not show. A card for a task with a title shows the title's words alone, so the
+ * text has the title and the message.
+ */
+export function cardText(
+  tool: string,
+  input: Record<string, unknown>,
+): { readonly text: string; readonly textCut?: true } | undefined {
+  const given = wholeOf(tool, input);
+  if (typeof given !== "string" || given === "") return undefined;
+  if (firstWords(given) === given && !MAY_NOT_SHOW.test(given)) return undefined;
+  if (given.length <= CARD_TEXT_MAX_CHARS) return { text: given };
+  // Never half of a character written as two code units.
+  const last = given.charCodeAt(CARD_TEXT_MAX_CHARS - 1);
+  const end = last >= 0xd800 && last <= 0xdbff ? CARD_TEXT_MAX_CHARS - 1 : CARD_TEXT_MAX_CHARS;
+  return { text: given.slice(0, end), textCut: true };
+}

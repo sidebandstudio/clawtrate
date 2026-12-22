@@ -5,7 +5,14 @@ import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { MAX_TASK_CHAIN } from "./record.ts";
 import type { StoredEvent } from "../types.ts";
-import { defineTool, MAX_TASKS_PER_TURN, refuse, startCounted, type ToolContext } from "./tool.ts";
+import {
+  defineTool,
+  MAX_TASKS_PER_TURN,
+  refuse,
+  startCounted,
+  startRefusal,
+  type ToolContext,
+} from "./tool.ts";
 import { MAX_ASKED_BOT_CHARS, MAX_ASKED_CHARS } from "../wire/frames.ts";
 
 /** The other bot's reply that `message_bot` returns is cut to this many characters. */
@@ -71,6 +78,23 @@ function endedOf(
   return { kind: "turn.ended", payload: { turnId, status } };
 }
 
+/** The bot a message to `bot` goes to, or why none can be sent to it. */
+function recipient(context: ToolContext, bot: string) {
+  const target = botNamed(
+    context.record.view((state) => state.bots()),
+    bot,
+  );
+  if (target === undefined) return { refused: `No bot is named ${bot}.` };
+  if (target.id === context.botId) return { refused: "You cannot message yourself." };
+  if (target.status !== "ready") {
+    return { refused: `${target.name} is not ready: it is ${target.status}.` };
+  }
+  return { target };
+}
+
+/** What a message starts: a task of `botId` with `text`, its reply sent back unless waited for. */
+const startOf = (botId: string, text: string, replyBack: boolean) => ({ botId, text, replyBack });
+
 export const messageBot = defineTool({
   name: "message_bot",
   description:
@@ -89,22 +113,22 @@ export const messageBot = defineTool({
     message: z.string().min(1).max(MAX_ASKED_CHARS).describe("What to say to it."),
     wait: z.boolean().optional().describe("Whether to wait for its reply."),
   },
+  refusal({ bot, message, wait = false }, context) {
+    const to = recipient(context, bot);
+    if ("refused" in to) return to.refused;
+    return startRefusal(context, startOf(to.target.id, message, !wait), "message_bot");
+  },
   async run({ bot, message, wait = false }, context) {
-    const target = botNamed(
-      context.record.view((state) => state.bots()),
-      bot,
-    );
-    if (target === undefined) return refuse(`No bot is named ${bot}.`);
-    if (target.id === context.botId) return refuse("You cannot message yourself.");
-    if (target.status !== "ready")
-      return refuse(`${target.name} is not ready: it is ${target.status}.`);
+    const to = recipient(context, bot);
+    if ("refused" in to) return refuse(to.refused);
+    const { target } = to;
     // Held before the start, so a call that does not wait has its reply come back to this task.
     const release = wait ? context.holdWait() : undefined;
     let asked;
     let ended;
     let waited = false;
     try {
-      const payload = { botId: target.id, text: message, replyBack: release === undefined };
+      const payload = startOf(target.id, message, release === undefined);
       asked = startCounted(context, payload, "message_bot");
       const turnId = asked.firstTurnId;
       // Found, its first turn may have ended already: the answer is the record's, with no wait.

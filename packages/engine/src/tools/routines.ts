@@ -108,6 +108,20 @@ function foundWords(found: ShownCheckIn | undefined): string {
 
 type Line = Extract<TaskLine, { kind: "routine-changed" }>;
 
+/** The bot's change of its routine `checkInId`, as `checkin.bot.change` takes it. */
+function changeOf(
+  { botId, taskId }: Pick<ToolContext, "botId" | "taskId">,
+  checkInId: string,
+  what: RoutineChange,
+  given: { schedule?: Schedule; text?: string } = {},
+) {
+  return { botId, taskId, checkInId, change: what, ...given };
+}
+
+/** Why the change would be refused now, by its command's own decider; it only reads. */
+const changeRefusal = (context: ToolContext, ...asked: Parameters<typeof changeOf>) =>
+  context.refusal("checkin.bot.change", changeOf(...asked));
+
 /** Commits the bot's change and gives its line, or a refusal the agent reads. */
 function change(
   context: ToolContext,
@@ -115,14 +129,10 @@ function change(
   what: RoutineChange,
   given: { schedule?: Schedule; text?: string } = {},
 ): Line {
-  const { botId, taskId } = context;
-  const result: CommitResult = context.commit("checkin.bot.change", {
-    botId,
-    taskId,
-    checkInId,
-    change: what,
-    ...given,
-  });
+  const result: CommitResult = context.commit(
+    "checkin.bot.change",
+    changeOf(context, checkInId, what, given),
+  );
   if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
   const sent = result.events.find((event) => event.kind === "message.sent");
   return sent?.payload.line as Line;
@@ -219,12 +229,29 @@ export const resumeRoutine = defineTool({
     "shows a line saying so, and the person can undo it. Returns its next run, read back after " +
     "the change, or why it was refused.",
   input: { routine_id: ROUTINE_ID },
+  refusal: ({ routine_id }, context) => changeRefusal(context, context, routine_id, "resumed"),
   run({ routine_id }, context) {
     const line = change(context, routine_id, "resumed");
     const found = foundWords(readBack(context, routine_id));
     return said(`Resumed the routine "${line.name}". Read back: ${found}`, line);
   },
 });
+
+/** The schedule `change_routine_schedule` sets, as the Routines page writes it; or why not. */
+function scheduleOf({ days, time, time_zone }: { days: Day[]; time: string; time_zone: string }) {
+  const at = TIME.exec(time);
+  if (at === null) return TIME_REFUSED;
+  if (!ZONES.has(time_zone)) return ZONE_REFUSED;
+  const numbers = [...new Set(days.map((day: Day) => ROUTINE_DAYS.indexOf(day)))].sort(
+    (a, b) => a - b,
+  );
+  // Written as the Routines page writes a time on days: every day, weekdays, or the days listed.
+  const on =
+    numbers.length === 7 ? "*" : numbers.join() === "1,2,3,4,5" ? "1-5" : numbers.join(",");
+  const expression = `${Number(at[2])} ${Number(at[1])} * * ${on}`;
+  const schedule: Schedule = { kind: "cron", expression, timeZone: time_zone };
+  return schedule;
+}
 
 export const changeRoutineSchedule = defineTool({
   name: "change_routine_schedule",
@@ -243,18 +270,14 @@ export const changeRoutineSchedule = defineTool({
     time: z.string().describe("The time of day it runs, as HH:MM on a 24-hour clock."),
     time_zone: z.string().describe("The IANA time zone it keeps, such as Europe/Berlin."),
   },
-  run({ routine_id, days, time, time_zone }, context) {
-    const at = TIME.exec(time);
-    if (at === null) return refuse(TIME_REFUSED);
-    if (!ZONES.has(time_zone)) return refuse(ZONE_REFUSED);
-    const numbers = [...new Set(days.map((day: Day) => ROUTINE_DAYS.indexOf(day)))].sort(
-      (a, b) => a - b,
-    );
-    // Written as the Routines page writes a time on days: every day, weekdays, or the days listed.
-    const on =
-      numbers.length === 7 ? "*" : numbers.join() === "1,2,3,4,5" ? "1-5" : numbers.join(",");
-    const expression = `${Number(at[2])} ${Number(at[1])} * * ${on}`;
-    const schedule: Schedule = { kind: "cron", expression, timeZone: time_zone };
+  refusal({ routine_id, ...when }, context) {
+    const schedule = scheduleOf(when);
+    if (typeof schedule === "string") return schedule;
+    return changeRefusal(context, context, routine_id, "schedule", { schedule });
+  },
+  run({ routine_id, ...when }, context) {
+    const schedule = scheduleOf(when);
+    if (typeof schedule === "string") return refuse(schedule);
     const line = change(context, routine_id, "schedule", { schedule });
     const found = readBack(context, routine_id);
     const runs = found === undefined ? "" : `it runs ${runsWords(found.schedule)}, and `;
@@ -275,6 +298,8 @@ export const changeRoutineMessage = defineTool({
     routine_id: ROUTINE_ID,
     message: z.string().describe("Its new message, whole."),
   },
+  refusal: ({ routine_id, message }, context) =>
+    changeRefusal(context, context, routine_id, "message", { text: message }),
   run({ routine_id, message }, context) {
     const line = change(context, routine_id, "message", { text: message });
     const found = readBack(context, routine_id);

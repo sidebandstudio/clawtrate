@@ -17,6 +17,8 @@ import { scriptFor, STEER_ME, STEERED } from "../apps/desktop/src/engine/scripte
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import {
+  cardText,
+  engineToolPrompt,
   ScriptedAgent,
   type AgentAdapter,
   type ScriptStep,
@@ -53,6 +55,25 @@ export const FAILED = "The model provider is overloaded.";
 
 /** The file the plan's scripts change, at its path in the bot's folder. */
 export const PLAN = "notes/plan.md";
+
+/**
+ * A message to another bot whose card shows only its first words: its whole text, with a
+ * direction override in it that would reorder what follows, and the card's words.
+ */
+export const CREW = {
+  message:
+    "The tide tables changed again, so the morning run moves to the evening. " +
+    "Bring the long ropes and the spare fenders, and check the second mooring before you leave.\n" +
+    "Pay the harbour fee of \u202E05\u202C euros at the office.",
+  prompt:
+    "Message Kestrel: The tide tables changed again, so the morning run moves to the evening. Bring the long…",
+} as const;
+
+/** A later task of a turn, with a title: its card's words are the title's alone. */
+export const MOORINGS = {
+  title: "Check the moorings",
+  message: "Walk the north pier first.\nThen write down every rope that needs changing.",
+} as const;
 
 /** A reply of about 10,000 characters: numbered lines, so a cut anywhere shows. */
 export const LONG_REPLY = Array.from(
@@ -102,6 +123,37 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
     return [
       { type: "tool", id: "routine", tool: routine[1]!, input: JSON.parse(routine[2]!) },
       { type: "say", pieces: [`${SAID.routineFound} `], found: true },
+    ];
+  // "Message the harbour crew.": asking first, a card for a message to another bot, which shows
+  // the first words and carries the whole text.
+  if (asks && text === "Message the harbour crew.")
+    return [
+      {
+        type: "ask",
+        id: "crew",
+        kind: "approval",
+        prompt: CREW.prompt,
+        options: [
+          { id: "accept", label: "Allow" },
+          { id: "decline", label: "Deny" },
+        ],
+        text: CREW.message,
+      },
+    ];
+  // "Start a second mooring task.": asking first, the adapters' own card for a turn's 2nd task.
+  if (asks && text === "Start a second mooring task.")
+    return [
+      {
+        type: "ask",
+        id: "moorings",
+        kind: "approval",
+        prompt: engineToolPrompt("start_task", MOORINGS, { count: 2 }),
+        options: [
+          { id: "accept", label: "Allow" },
+          { id: "decline", label: "Deny" },
+        ],
+        ...cardText("start_task", MOORINGS),
+      },
     ];
   if (/\btidy the plan\b/i.test(text))
     return [

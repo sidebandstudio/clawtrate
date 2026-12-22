@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { CheckIn } from "../checkins/state.ts";
 import { BOT_MIN_EVERY_MS } from "../checkins/schedule.ts";
 import { MAX_BOT_CHECKINS } from "./record.ts";
-import { defineTool, refuse } from "./tool.ts";
+import type { Payload } from "../types.ts";
+import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
 /** A time with its offset from UTC, or `Z`: never one read in this computer's own zone. */
 const ZONED =
@@ -28,6 +29,53 @@ function zonedTime(text: string): number | undefined {
     (offsetMinute as number) < 60;
   if (!real) return undefined;
   return Date.parse(text);
+}
+
+/** What `schedule_check_in` is given, as the tool reads it. */
+interface Given {
+  readonly text: string;
+  readonly at?: string | undefined;
+  readonly every_minutes?: number | undefined;
+  readonly cron?: string | undefined;
+  readonly time_zone?: string | undefined;
+  readonly name?: string | undefined;
+  readonly new_task_each_time?: boolean | undefined;
+}
+
+/** The check-in a call schedules, as `checkin.schedule` takes it, or why its input can't be one. */
+function checkInOf(
+  input: Given,
+  context: Pick<ToolContext, "botId" | "taskId">,
+): { payload: Payload } | { refused: string } {
+  const given = [input.at, input.every_minutes, input.cron].filter((each) => each !== undefined);
+  if (given.length !== 1) return { refused: "Give exactly one of at, every_minutes or cron." };
+  let schedule;
+  if (input.at !== undefined) {
+    const at = zonedTime(input.at);
+    if (at === undefined || Number.isNaN(at)) {
+      return {
+        refused:
+          "at needs a real date and time in ISO 8601 with its offset, such as 2026-12-24T09:00Z.",
+      };
+    }
+    schedule = { kind: "once", at };
+  } else if (input.every_minutes !== undefined) {
+    schedule = { kind: "every", ms: input.every_minutes * 60_000 };
+  } else {
+    if (input.time_zone === undefined) return { refused: "A cron schedule needs its time_zone." };
+    schedule = { kind: "cron", expression: input.cron, timeZone: input.time_zone };
+  }
+  const { botId, taskId } = context;
+  return {
+    payload: {
+      botId,
+      taskId,
+      text: input.text,
+      schedule,
+      target: input.new_task_each_time === true ? "new-task" : "one-task",
+      ...(input.name === undefined ? {} : { name: input.name }),
+    },
+  };
 }
 
 export const scheduleCheckIn = defineTool({
@@ -69,33 +117,14 @@ export const scheduleCheckIn = defineTool({
       .describe("A short name of one line; made from the text when left out."),
     new_task_each_time: z.boolean().optional().describe("Whether each run starts a new task."),
   },
+  refusal(input, context) {
+    const asked = checkInOf(input, context);
+    return "refused" in asked ? asked.refused : context.refusal("checkin.schedule", asked.payload);
+  },
   run(input, context) {
-    const given = [input.at, input.every_minutes, input.cron].filter((each) => each !== undefined);
-    if (given.length !== 1) return refuse("Give exactly one of at, every_minutes or cron.");
-    let schedule;
-    if (input.at !== undefined) {
-      const at = zonedTime(input.at);
-      if (at === undefined || Number.isNaN(at)) {
-        return refuse(
-          "at needs a real date and time in ISO 8601 with its offset, such as 2026-12-24T09:00Z.",
-        );
-      }
-      schedule = { kind: "once", at };
-    } else if (input.every_minutes !== undefined) {
-      schedule = { kind: "every", ms: input.every_minutes * 60_000 };
-    } else {
-      if (input.time_zone === undefined) return refuse("A cron schedule needs its time_zone.");
-      schedule = { kind: "cron", expression: input.cron, timeZone: input.time_zone };
-    }
-    const { botId, taskId } = context;
-    const result = context.commit("checkin.schedule", {
-      botId,
-      taskId,
-      text: input.text,
-      schedule,
-      target: input.new_task_each_time === true ? "new-task" : "one-task",
-      ...(input.name === undefined ? {} : { name: input.name }),
-    });
+    const asked = checkInOf(input, context);
+    if ("refused" in asked) return refuse(asked.refused);
+    const result = context.commit("checkin.schedule", asked.payload);
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     const made = result.events.find((event) => event.kind === "checkin.created");
     const checkIn = made?.payload.checkIn as CheckIn;

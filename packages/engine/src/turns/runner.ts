@@ -1495,6 +1495,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           options: [...choices],
           status,
           ...(action === undefined ? {} : { action }),
+          ...(event.text === undefined ? {} : { text: event.text }),
+          ...(event.textCut === true ? { textCut: true } : {}),
         });
         return;
       }

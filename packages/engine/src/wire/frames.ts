@@ -1287,6 +1287,13 @@ export interface AgentRequest {
   answeredAt?: number;
   /** An approval open when the engine restarted, which the restart closed. */
   closedByRestart?: true;
+  /**
+   * The whole of the text an approval's prompt shows only the first words of, exactly as the call
+   * gives it, up to `CARD_TEXT_MAX_CHARS`; `textCut` when the call's is longer. None when the
+   * prompt shows it all, and on a request kept before the engine kept it.
+   */
+  text?: string;
+  textCut?: true;
 }
 
 /**

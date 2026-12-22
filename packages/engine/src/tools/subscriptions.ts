@@ -4,6 +4,7 @@
 // button sends (`agents.look`, `bot.update`), changes only what it names, and reads the result
 // back. No tool takes a key.
 import { z } from "zod";
+import type { BotRow } from "../bots/record.ts";
 import { botNamed } from "./message-bot.ts";
 import { defineTool, refuse, type Tool, type ToolContext, type ToolPrograms } from "./tool.ts";
 import { runsWithoutModel } from "../turns/commands.ts";
@@ -170,6 +171,63 @@ export const listSubscriptions = defineTool({
   },
 });
 
+/**
+ * The write `set_bot_model` makes and the bot it moves; that it would change nothing; or why it is
+ * refused. It only reads.
+ */
+function moveOf(
+  input: { bot?: string | undefined; subscription: string; model: string },
+  context: ToolContext,
+): { refused: string } | { unchanged: string } | { row: BotRow; payload: Record<string, unknown> } {
+  if (context.programs === undefined) return { refused: SUBSCRIPTION_REFUSALS.noPrograms };
+  const programs = context.programs;
+  const refusals = context.elsewhere ? ELSEWHERE_REFUSALS : SUBSCRIPTION_REFUSALS;
+  const { bots, to } = context.record.view((state) => ({
+    bots: state.bots().filter((each) => each.status !== "removed"),
+    to: state.subscription(input.subscription),
+  }));
+  const row =
+    input.bot === undefined
+      ? bots.find((each) => each.id === context.botId)
+      : botNamed(bots, input.bot);
+  if (context.elsewhere && row?.id !== context.botId)
+    return { refused: ELSEWHERE_REFUSALS.otherBot };
+  if (row === undefined) return { refused: SUBSCRIPTION_REFUSALS.noBot };
+  if (row.status !== "ready") return { refused: SUBSCRIPTION_REFUSALS.notReady };
+  // There a machine runs only its own sign-in of an agent: never one this engine named.
+  if (to === undefined || !isOffered(to.agent) || (context.elsewhere && !to.isDefault))
+    return { refused: refusals.noSubscription };
+  // A bot that asks first stays on an agent the engine can hold to it (`canAskFirst` in
+  // `agents/setup.ts`, as its row says): giving a bot more access is the person's press alone.
+  const holds = to.agent === row.agent || agentRow(programs, to.agent)?.canAskFirst === true;
+  if (row.permissions === "ask" && !holds) return { refused: asksFirstRefusal(row.name) };
+  // The agent's own choice only where a turn runs with no model chosen, as a turn checks it.
+  if (input.model === OWN_CHOICE && !runsWithoutModel(to.agent))
+    return { refused: refusals.noModel };
+  const models = modelsOf(context, programs, to);
+  const own = models.find((each) => each.isDefault);
+  const chosen = input.model === OWN_CHOICE ? null : models.find((each) => each.id === input.model);
+  if (chosen === undefined) return { refused: refusals.noModel };
+  const model = chosen === null ? null : chosen.id;
+  const effort = effortOn(chosen ?? own, row.effort);
+  const moving = to.id !== row.subscription || to.agent !== row.agent;
+  // It takes no effort: one that would change alone is no change asked for.
+  if (!moving && model === row.model) {
+    return { unchanged: `${row.name} already runs on that: nothing changed.` };
+  }
+  return {
+    row,
+    payload: {
+      botId: row.id,
+      ...(moving ? { agent: to.agent, subscription: to.id } : {}),
+      model,
+      effort,
+      by: "bot",
+      taskId: context.taskId,
+    },
+  };
+}
+
 export const setBotModel = defineTool({
   name: "set_bot_model",
   description:
@@ -192,50 +250,20 @@ export const setBotModel = defineTool({
       .string()
       .describe(`A model id from that subscription's list, or ${OWN_CHOICE} where it is offered.`),
   },
+  refusal(input, context) {
+    const move = moveOf(input, context);
+    if ("refused" in move) return move.refused;
+    return "payload" in move ? context.refusal("bot.update", move.payload) : undefined;
+  },
   async run(input, context) {
     const programs = need(context);
     const refusals = context.elsewhere ? ELSEWHERE_REFUSALS : SUBSCRIPTION_REFUSALS;
-    const { bots, to } = context.record.view((state) => ({
-      bots: state.bots().filter((each) => each.status !== "removed"),
-      to: state.subscription(input.subscription),
-    }));
-    const row =
-      input.bot === undefined
-        ? bots.find((each) => each.id === context.botId)
-        : botNamed(bots, input.bot);
-    if (context.elsewhere && row?.id !== context.botId) return refuse(ELSEWHERE_REFUSALS.otherBot);
-    if (row === undefined) return refuse(SUBSCRIPTION_REFUSALS.noBot);
-    if (row.status !== "ready") return refuse(SUBSCRIPTION_REFUSALS.notReady);
-    // There a machine runs only its own sign-in of an agent: never one this engine named.
-    if (to === undefined || !isOffered(to.agent) || (context.elsewhere && !to.isDefault))
-      return refuse(refusals.noSubscription);
-    // A bot that asks first stays on an agent the engine can hold to it (`canAskFirst` in
-    // `agents/setup.ts`, as its row says): giving a bot more access is the person's press alone.
-    const holds = to.agent === row.agent || agentRow(programs, to.agent)?.canAskFirst === true;
-    if (row.permissions === "ask" && !holds) return refuse(asksFirstRefusal(row.name));
-    // The agent's own choice only where a turn runs with no model chosen, as a turn checks it.
-    if (input.model === OWN_CHOICE && !runsWithoutModel(to.agent)) return refuse(refusals.noModel);
-    const models = modelsOf(context, programs, to);
-    const own = models.find((each) => each.isDefault);
-    const chosen =
-      input.model === OWN_CHOICE ? null : models.find((each) => each.id === input.model);
-    if (chosen === undefined) return refuse(refusals.noModel);
-    const model = chosen === null ? null : chosen.id;
-    const effort = effortOn(chosen ?? own, row.effort);
-    const moving = to.id !== row.subscription || to.agent !== row.agent;
-    // It takes no effort: one that would change alone is no change asked for.
-    if (!moving && model === row.model) {
-      return `${row.name} already runs on that: nothing changed.`;
-    }
+    const move = moveOf(input, context);
+    if ("refused" in move) return refuse(move.refused);
+    if ("unchanged" in move) return move.unchanged;
     // The one write the bot's settings send: a move names the agent and subscription with it.
-    const result = context.commit("bot.update", {
-      botId: row.id,
-      ...(moving ? { agent: to.agent, subscription: to.id } : {}),
-      model,
-      effort,
-      by: "bot",
-      taskId: context.taskId,
-    });
+    const result = context.commit("bot.update", move.payload);
+    const { row } = move;
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     // Read back from the record, and the subscription's sign-in as its last look found it.
     const now = context.record.view((state) => {

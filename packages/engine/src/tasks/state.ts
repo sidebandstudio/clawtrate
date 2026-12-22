@@ -88,6 +88,8 @@ const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String
 function askedAction(json: unknown): RequestAction | undefined {
   if (json == null) return undefined;
   const action = JSON.parse(String(json)) as RequestAction;
+  // Kept there with no action: only the whole text an engine tool's card cuts.
+  if (action.kind === undefined) return undefined;
   const paths = action.paths ?? [];
   return {
     kind: action.kind,

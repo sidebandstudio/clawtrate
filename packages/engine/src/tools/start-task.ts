@@ -1,6 +1,14 @@
 import { z } from "zod";
 import { MAX_TASK_CHAIN } from "./record.ts";
-import { defineTool, MAX_TASKS_PER_TURN, startCounted } from "./tool.ts";
+import { defineTool, MAX_TASKS_PER_TURN, startCounted, startRefusal } from "./tool.ts";
+
+/** The task a call starts: the bot's own, with its first message, title and hand-off. */
+const startOf = (botId: string, text: string, title: string | undefined, handoff: string) => ({
+  botId,
+  text,
+  ...(handoff !== "background" && { handoff }),
+  ...(title === undefined ? {} : { title }),
+});
 
 export const startTask = defineTool({
   name: "start_task",
@@ -28,15 +36,13 @@ export const startTask = defineTool({
       .optional()
       .describe("A short name for the task; made from the message when left out."),
   },
+  refusal({ message, title, handoff }, context) {
+    return startRefusal(context, startOf(context.botId, message, title, handoff), "start_task");
+  },
   run({ message, title, handoff }, context) {
     const { taskId, found } = startCounted(
       context,
-      {
-        botId: context.botId,
-        text: message,
-        ...(handoff !== "background" && { handoff }),
-        ...(title === undefined ? {} : { title }),
-      },
+      startOf(context.botId, message, title, handoff),
       "start_task",
     );
     const next =
