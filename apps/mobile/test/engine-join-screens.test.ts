@@ -5,7 +5,12 @@
 import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { initialState, type ClawtrateState, type ConnectionState } from "@clawtrate/core";
+import {
+  initialState,
+  type ClawtrateState,
+  type ConnectionState,
+  type JoinWait,
+} from "@clawtrate/core";
 import { BackIcon } from "../src/components/icons.tsx";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -36,6 +41,8 @@ const sheets = vi.hoisted(() => ({
 }));
 /** Each address the app asked the system to open. */
 const opened = vi.hoisted(() => [] as string[]);
+/** What went on the clipboard. */
+const copied = vi.hoisted(() => [] as string[]);
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -70,7 +77,12 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("expo-clipboard", () => ({
+  setStringAsync: async (text: string) => {
+    copied.push(text);
+    return true;
+  },
+}));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -599,6 +611,87 @@ describe("joining an engine, on screen", () => {
       expect(failure()).toEqual([]);
     },
   );
+
+  /** Engine codes whose one join waits as `join` says until Cancel, which uses its code up. */
+  function waitingCodes(join: JoinWait) {
+    const cancelled = vi.fn();
+    const engine = linkTo(HOST);
+    const codes: SetupCodes = {
+      inspect: () => ({
+        review: {
+          url: engine.url,
+          engine,
+          expiresAtMs: Date.now() + 60_000,
+          redeem: (waiting) =>
+            new Promise((resolve) => {
+              waiting?.(join);
+              codes.cancel = async () => {
+                cancelled();
+                resolve("code-refused");
+                return true;
+              };
+            }),
+        },
+      }),
+      cancel: async () => {},
+    };
+    return { codes, cancelled };
+  }
+
+  async function waitingPage(join: JoinWait) {
+    const { codes, cancelled } = waitingCodes(join);
+    const renderer = await draw(
+      createElement(SetupCodeEntry, { source: "paste", onBack: () => {} }),
+      {
+        setupCodes: codes,
+        engine: true,
+      },
+    );
+    const field = renderer.root.find(
+      (node) => (node.type as unknown) === "TextInput" && node.props.testID === "setup-code-field",
+    );
+    await act(async () => field.props.onChangeText(LINK));
+    await press(renderer, "review-setup-code");
+    await press(renderer, "connect-setup-code");
+    return { renderer, cancelled };
+  }
+
+  it("#4647: the waiting page says it waits for a yes on another device, with the administrator's command to copy, and without that line when the engine sent none", async () => {
+    const command = "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine";
+    const told = (await waitingPage({ expiresAt: Date.now() + 600_000, command })).renderer;
+    expect(spoken(told)).toEqual([
+      "Waiting for your yes on another device.",
+      "No other device? Run this in Terminal on your bots' computer:",
+      command,
+      "Copy command",
+      "Cancel",
+    ]);
+    // Drawn whole between its words, never broken after a hyphen or a slash (design rule 25).
+    expect(texts(told)[2]).toBe(command.replace(/[-/]/g, "$&\u2060"));
+    expect(labels(told)).toEqual(["Copy command", "Cancel"]);
+    copied.length = 0;
+    const copy = told.root.find(
+      (node) =>
+        (node.type as unknown) === "Pressable" && node.props.accessibilityLabel === "Copy command",
+    );
+    await act(async () => copy.props.onPress({ nativeEvent: {} }));
+    // Copy loads the clipboard's module when first pressed.
+    await vi.waitFor(() => expect(copied).toEqual([command]), { timeout: 5_000 });
+
+    const untold = (await waitingPage({ expiresAt: Date.now() + 600_000 })).renderer;
+    expect(texts(untold)).toEqual(["Waiting for your yes on another device.", "Cancel"]);
+    expect(labels(untold)).toEqual(["Cancel"]);
+  });
+
+  it("#4647: Cancel on the waiting page ends the join, and the code entry says the code no longer works", async () => {
+    const { renderer, cancelled } = await waitingPage({ expiresAt: Date.now() + 600_000 });
+    await press(renderer, "setup-code-waiting-cancel");
+    expect(cancelled).toHaveBeenCalledTimes(1);
+    expect(ids(renderer)).toContain("review-setup-code");
+    expect(texts(renderer)).toContain(
+      "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
+    );
+  });
 });
 
 describe("the engine's connection screens", () => {

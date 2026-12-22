@@ -64,6 +64,7 @@
     "test/engine-join.test.ts",
     "test/notifications.test.ts",
     "test/engine-join-screens.test.ts",
+    "test/join-wait.test.ts",
     "test/task-info.test.ts",
     "test/library-documents.test.ts",
     "test/engine-models.test.ts",

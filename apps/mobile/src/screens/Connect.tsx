@@ -3,7 +3,7 @@
 // the notice for an engine on another version, and the ended session. The row of
 // creatures stands at the foot.
 
-import type { ConnectionState } from "@clawtrate/core";
+import type { ConnectionState, JoinWait } from "@clawtrate/core";
 import { ENSEMBLE, showEnsemble } from "../presentation/ensemble.ts";
 import {
   breakableAddress,
@@ -13,9 +13,11 @@ import {
   ENGINE_CODE_WORDS as E,
   ENGINE_CONNECT_WORDS as EC,
   footWords,
+  JOIN_WORDS as J,
   PRIVACY_POLICY,
   PRODUCT_NAME,
   SETUP_CODE_WORDS as C,
+  shownCommand,
   SLOGAN,
 } from "../presentation/connect-words.ts";
 import { MACHINE_WORDS as M, overTailscale } from "../presentation/gateway-state.ts";
@@ -542,6 +544,11 @@ function Field({
   );
 }
 
+async function copyCommand(command: string): Promise<void> {
+  const { copyAndSay } = await import("./SelectText.tsx");
+  await copyAndSay(command, J.copied);
+}
+
 function EndCodeAttempt({
   label,
   testID,
@@ -654,7 +661,8 @@ type CodePage =
       engineHost?: string;
     }
   | { name: "review"; url: string; expiresAtMs: number; engine: EngineLink }
-  | { name: "connecting" };
+  /** With `join` once the engine holds the code until a yes from a device already connected. */
+  | { name: "connecting"; join?: JoinWait };
 
 export function SetupCodeEntry({
   source,
@@ -740,7 +748,9 @@ export function SetupCodeEntry({
     showPage({ name: "connecting" });
     let problem: Awaited<ReturnType<typeof found.review.redeem>>;
     try {
-      problem = await found.review.redeem();
+      problem = await found.review.redeem((join) => {
+        if (mounted.current) showPage({ name: "connecting", join });
+      });
     } catch {
       problem = "failed";
     }
@@ -750,7 +760,26 @@ export function SetupCodeEntry({
   };
 
   if (page.name === "connecting") {
-    const connecting = (
+    const command = page.join?.command;
+    const connecting = page.join ? (
+      <Column testID="setup-code-waiting">
+        <Txt accessibilityRole="header">{J.waiting}</Txt>
+        {command !== undefined && (
+          <>
+            <Txt color="text-muted">{J.noOther}</Txt>
+            <Txt
+              testID="setup-code-command"
+              accessibilityLabel={command}
+              style={{ fontFamily: FONTS.mono }}
+            >
+              {shownCommand(command)}
+            </Txt>
+            <Button label={J.copy} large onPress={() => void copyCommand(command)} />
+          </>
+        )}
+        <EndCodeAttempt label={J.cancel} testID="setup-code-waiting-cancel" onEnded={onBack} />
+      </Column>
+    ) : (
       <Column testID="setup-code-connecting">
         <Txt accessibilityRole="header">{W.connecting}</Txt>
         <EndCodeAttempt label="Back" testID="setup-code-connecting-back" onEnded={onBack} />
