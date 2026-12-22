@@ -237,6 +237,7 @@ import {
   engineSubscription,
   engineGoOn,
   engineBotRoutines,
+  ENGINE_PROPOSER,
   engineRoutine,
   engineHeld,
   ENGINE_LATE,
@@ -11939,6 +11940,94 @@ describe("the iOS app", () => {
       ]);
       expect(await engineMemory(url, credential, otto!)).toEqual([ENGINE_FORGOTTEN]);
       await shoot("forgot-row-put-back", "dark");
+    },
+  );
+
+  it(
+    "on the engine: #4531: on iPhone a brief can be cancelled, turned on and changed once, even after another device edits it",
+    { tags: ["engine"] },
+    async () => {
+      const { url, credential } = ownEngine();
+      const [bot] = await engineBots(url, credential, ["Maple"], ENGINE_PROPOSER);
+      onTestFinished(() => engineRemoveBots(url, credential, ["Maple"]));
+      const key = await engineTask(url, credential, bot!, "Brief me every weekday at 8", "Morning");
+      const edit = { id: "proposal-edit" };
+      const confirm = { id: "proposal-confirm" };
+      const friday = { id: "proposal-day-5" };
+      const read = () => engineBotRoutines(url, credential, bot!);
+      launch({ fresh: true, engine: true });
+      await steps("brief-cancel", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${bot}` }),
+        ...openBotTasks(bot!),
+        waitFor({ id: `task-${key}` }),
+        tap({ id: `task-${key}` }),
+        waitFor(confirm, 120_000),
+        see({ id: "proposal-reads", text: ".*your bots' work.*" }),
+        tap({ id: "proposal-cancel" }),
+        waitFor({ id: "proposal-cancelled" }),
+        notSee(confirm),
+      ]);
+      expect(await read()).toHaveLength(0);
+      await engineSend(url, credential, key, "Offer the same brief again");
+      await steps("brief-review", [
+        waitFor(confirm, 120_000),
+        scrollTo(edit, "UP"),
+        tap(edit),
+        scrollTo(friday, "UP"),
+        tap(friday),
+        scrollTo({ id: "proposal-phone" }, "DOWN"),
+        tap({ id: "proposal-phone" }),
+        scrollTo(confirm, "DOWN"),
+      ]);
+      await shoot("brief-review");
+      await steps("brief-on", [
+        tap(confirm),
+        waitFor({
+          text: ".*Turned on for Monday, Tuesday, Wednesday and Thursday at 8:00.*New York.*",
+        }),
+        notSee(confirm),
+      ]);
+      const made = await read();
+      expect(made).toMatchObject([
+        {
+          purpose: "brief",
+          taskId: key,
+          schedule: { expression: "0 8 * * 1,2,3,4", timeZone: "America/New_York" },
+          deliver: { chat: true, phone: false },
+        },
+      ]);
+      const id = made[0]!.id;
+      await engineSend(url, credential, key, "Make the brief 8:30");
+      await steps("brief-edit", [
+        waitFor({ ...confirm, text: "Save change" }, 120_000),
+        scrollTo(edit, "UP"),
+        tap(edit),
+        scrollTo(friday, "UP"),
+        tap(friday),
+      ]);
+      await engineCommand(url, credential, "checkin.update", {
+        checkInId: id,
+        reads: [{ kind: "tasks" }],
+      });
+      await steps("brief-retry", [
+        scrollTo({ text: "Start over" }, "DOWN"),
+        tap("Start over"),
+        scrollTo({ id: "proposal-reads", text: "Reads · Tasks that need you." }, "UP"),
+        scrollTo(confirm, "DOWN"),
+        tap(confirm),
+        waitFor({ text: ".*Changed to weekdays at 8:30.*New York.*" }),
+        notSee(confirm),
+      ]);
+      await shoot("brief-changed");
+      expect(await read()).toMatchObject([
+        {
+          id,
+          reads: [{ kind: "tasks" }],
+          schedule: { expression: "30 8 * * 1-5" },
+          deliver: { chat: true, phone: false },
+        },
+      ]);
     },
   );
 
