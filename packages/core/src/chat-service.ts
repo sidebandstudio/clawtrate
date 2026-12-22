@@ -1,0 +1,222 @@
+// What the channel service and an engine say to each other about Slack and Discord (#4187). The
+// service holds the official apps' sign-ins and passes messages on; the engine decides everything
+// else: who is linked, what a message may start and what may be posted. The service never stores or
+// logs `text`, a file or a `reply` token. Nothing connects to it yet.
+//
+// One WebSocket for each engine, opened by the engine, one JSON frame a message. The engine shows
+// who it is by signing the service's first frame, so knowing an engine's id gives nothing.
+
+export const CHAT_PROTOCOL = 1;
+/** A frame is refused above this, and `text` above its own bound. */
+export const CHAT_FRAME_MAX_BYTES = 256 * 1024;
+export const CHAT_TEXT_MAX_BYTES = 8 * 1024;
+/** The service says "working" or "not reachable" within this, whatever the engine does. */
+export const CHAT_SIGN_MS = 2_500;
+/** The engine has recorded a delivery by then, or the person is told it won't run. */
+export const CHAT_GOT_MS = 2_000;
+/** One post's text, in the characters each service takes. */
+export const CHAT_PART_MAX = { slack: 11_500, discord: 1_900 } as const;
+export const CHAT_FILE_MAX_BYTES = { slack: 32 * 1024 * 1024, discord: 20 * 1024 * 1024 } as const;
+export const CHAT_FILES_MAX = 10;
+
+export type ChatServiceName = "slack" | "discord";
+
+/** A place and the one person heard there, each by the service's own stable id. */
+export interface ChatServicePlace {
+  service: ChatServiceName;
+  installationId: string;
+  workspaceId: string;
+  placeId: string;
+  senderId: string;
+  /** `private` only where the service guarantees that this person alone sees a reply. */
+  audience: "private" | "shared";
+}
+
+/** A file named by a delivery. The engine may fetch it, by `id`, for ten minutes. */
+export interface ChatServiceFile {
+  id: string;
+  name: string;
+  type: string;
+  size: number;
+}
+
+/** How a bot looks on its replies: a name, and one of the pictures on Clawtrate's website. */
+export interface ChatFace {
+  name: string;
+  picture: string | null;
+}
+
+// --- Signing in ------------------------------------------------------------------------------
+
+/** First, from the service. */
+export interface ChatHello {
+  t: "hello";
+  protocol: number;
+  /** The service's own origin, which the signature binds. */
+  origin: string;
+  nonce: string;
+}
+/**
+ * The engine's answer: its Ed25519 public key (raw, base64url), and its signature over
+ * `chatSignInText`. `engineId` is `chatEngineId(key)`, so it can't be chosen.
+ */
+export interface ChatSignIn {
+  t: "engine";
+  protocol: number;
+  key: string;
+  signature: string;
+}
+export const chatSignInText = ({ origin, nonce }: Pick<ChatHello, "origin" | "nonce">): string =>
+  `clawtrate chat service ${CHAT_PROTOCOL}\n${origin}\n${nonce}`;
+/**
+ * The service's answer to a sign-in: the links it holds for this engine. The engine ends each of
+ * its own that isn't there, and sends `end` for each it doesn't know.
+ */
+export interface ChatReady {
+  t: "ready";
+  engineId: string;
+  links: string[];
+}
+
+// --- Linking ---------------------------------------------------------------------------------
+
+/** `reply` answers the call with this `id`; every call gets one. */
+export type ChatCall =
+  /**
+   * Someone wants to link. Answered with an address to open in that person's browser on the device
+   * that asked. It works once, in the browser that opened it, for ten minutes.
+   */
+  | { t: "call"; id: string; kind: "start"; service: ChatServiceName }
+  /**
+   * The one-use `code` that browser brought back to the device. Answered with who it was and which
+   * places they may link. Another engine's code, or a second use, is refused.
+   */
+  | { t: "call"; id: string; kind: "finish"; request: string; code: string }
+  /** The person confirmed one bot for one place. From now on it is delivered. */
+  | {
+      t: "call";
+      id: string;
+      kind: "link";
+      linkId: string;
+      request: string;
+      placeId: string;
+      face: ChatFace;
+    }
+  | { t: "call"; id: string; kind: "face"; linkId: string; face: ChatFace }
+  /** Unlinked, or a request given up. The last link of an installation revokes its sign-in. */
+  | { t: "call"; id: string; kind: "end"; linkId: string }
+  | { t: "call"; id: string; kind: "cancel"; request: string }
+  | ChatSend;
+
+export interface ChatStarted {
+  request: string;
+  url: string;
+  until: number;
+}
+export interface ChatFinished {
+  workspace: string;
+  person: string;
+  /** The private conversation first. A shared place is added once the person mentions the app there. */
+  places: { place: ChatServicePlace; name: string }[];
+}
+
+// --- What happens at Slack or Discord ---------------------------------------------------------
+
+/**
+ * Something the linked person did. Sent once for each `eventId`, the provider's own, however often
+ * the provider repeats it. The engine answers `got` once it is in its record.
+ */
+export type ChatDelivery = ChatServicePlace & {
+  t: "event";
+  linkId: string;
+  eventId: string;
+  sentAt: number;
+  /** The thread to answer in; the message itself when it began none. */
+  threadId: string;
+  /** The reply token of a Discord command: kept in memory alone, and handed back with each send. */
+  reply?: { token: string; until: number };
+  /**
+   * What Discord signed, byte for byte, with every command and press. The engine checks it against
+   * Discord's key for the app and reads the command from it alone.
+   */
+  signed?: { body: string; signature: string; timestamp: string };
+} & (
+    | { kind: "message"; text: string; files: ChatServiceFile[] }
+    /** "Ask" on one message. `own`: the linked person wrote it; else its words are a stranger's. */
+    | { kind: "ask"; text: string; files: ChatServiceFile[]; own: boolean; question: string }
+    /** Pressed on a card by the person it was shown to. */
+    | { kind: "press"; card: string; press: "post" | "dont" }
+    | { kind: "stop" }
+    /** The app was removed there, or its sign-in ended. The link is over at the service. */
+    | { kind: "removed"; why: "app-removed" | "sign-in-ended" | "place-gone" }
+  );
+export interface ChatGot {
+  t: "got";
+  linkId: string;
+  eventId: string;
+  /** `running` keeps the working line. Each other one is said in the service's fixed words. */
+  result: "running" | "waiting" | "refused" | "duplicate" | "full";
+}
+
+// --- What the engine wants posted --------------------------------------------------------------
+
+/**
+ * One post at most, for ever: the service consumes `sendId` before it calls the provider, and gives
+ * a repeat the outcome it kept. It never tries a post again by itself.
+ */
+export interface ChatSend {
+  t: "call";
+  id: string;
+  kind: "send";
+  sendId: string;
+  linkId: string;
+  threadId: string;
+  reply?: string;
+  what:
+    /** To everyone in the place. For a shared one the engine has its person's yes. */
+    | { as: "post"; text: string; files: string[] }
+    /**
+     * Shown to the linked person alone, with Post and Don't post. In the place itself when the
+     * thread has no reply yet, as nobody would find it there.
+     */
+    | { as: "card"; card: string; text: string; note?: string }
+    /** The card is settled elsewhere, as in Clawtrate: it goes. */
+    | { as: "card-gone"; card: string }
+    /** The working line and its Stop, or that it waits for the person in Clawtrate, or neither. */
+    | { as: "status"; status: "working" | "waiting" | "done" };
+}
+export type ChatSendOutcome =
+  | { outcome: "posted" }
+  /** It surely didn't go: `why` is one of a fixed list, never the provider's words. */
+  | { outcome: "failed"; why: ChatSendFailure }
+  /** It may have gone. Never sent again. */
+  | { outcome: "uncertain" };
+export type ChatSendFailure =
+  | "not-linked"
+  | "app-removed"
+  | "sign-in-ended"
+  | "permission-missing"
+  | "place-gone"
+  | "too-long"
+  | "too-late"
+  | "slow-down"
+  /** The person isn't there now, so a card would not be seen. */
+  | "away"
+  | "refused";
+
+export type ChatAnswer =
+  | {
+      t: "answer";
+      id: string;
+      ok: true;
+      value: ChatStarted | ChatFinished | ChatSendOutcome | null;
+    }
+  | {
+      t: "answer";
+      id: string;
+      ok: false;
+      why: "expired" | "used" | "not-yours" | "full" | "refused";
+    };
+
+export type ChatFromService = ChatHello | ChatReady | ChatDelivery | ChatAnswer;
+export type ChatFromEngine = ChatSignIn | ChatGot | ChatCall;
