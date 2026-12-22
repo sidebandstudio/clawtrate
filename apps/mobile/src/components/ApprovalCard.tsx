@@ -16,6 +16,7 @@ import {
   resolvedView,
   sendableDecisions,
 } from "../../../../packages/ui/src/cards/model.ts";
+import { macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH } from "../theme/index.ts";
@@ -29,6 +30,7 @@ export function ApprovalCard({
   taskKey,
   opened,
   enabled,
+  on,
   onRules,
 }: {
   card: Approval;
@@ -36,6 +38,8 @@ export function ApprovalCard({
   taskKey: string;
   opened: GatewayStamp;
   enabled: boolean;
+  /** The computer the bots live on (`allowedOn`). */
+  on: string | undefined;
   /** Opens the bot's Rules, where an action allowed for good is taken back. */
   onRules?: (() => void) | undefined;
 }) {
@@ -55,7 +59,8 @@ export function ApprovalCard({
         enabled={enabled}
       />
     );
-  const prompt = card.plugin?.title ?? "";
+  const asked = card.plugin?.title ?? "";
+  const prompt = card.action?.computer === "consent" ? macAsk(asked, on) : asked;
   const headline = card.action ? approvalHeadline(card.action, prompt) : null;
   const title = redact(headline?.words ?? prompt);
   const call = headline && redact(headline.call);
