@@ -9,7 +9,7 @@
   - heading "Disk almost full on the media box" [level=1]
   - heading "Loading messages…" [level=2]
   - button "Attach files"
-  - textbox "Offline. Messages send when you reconnect."
+  - textbox "Message Otto"
   - button "Send" [disabled]
   - status
 - status
