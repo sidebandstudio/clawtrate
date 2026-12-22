@@ -120,6 +120,7 @@ import {
 } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
+import { heldKeyboard } from "./computer-keyboard.ts";
 import { computerMode } from "./computer-mode.ts";
 import {
   answerOtherComputerCommand,
@@ -828,6 +829,12 @@ async function saveHandedFiles(
   }
 }
 
+/** A bot starting on this Mac doesn't take the keyboard from a person writing here. */
+const keyboard = heldKeyboard(
+  () => BrowserWindow.getFocusedWindow(),
+  () => app.focus({ steal: true }),
+);
+
 function localComputer(stopped?: () => void) {
   return appComputer(
     APP_ID,
@@ -835,6 +842,7 @@ function localComputer(stopped?: () => void) {
     () => systemPreferences.isTrustedAccessibilityClient(false),
     (url) => shell.openExternal(url),
     stopped,
+    keyboard,
   );
 }
 
@@ -1681,7 +1689,12 @@ const computer =
             socket,
             (stop) =>
               botComputer(
-                installedComputer(APP_ID, join(process.resourcesPath, "..", "Helpers"), stop),
+                installedComputer(
+                  APP_ID,
+                  join(process.resourcesPath, "..", "Helpers"),
+                  stop,
+                  keyboard,
+                ),
               ),
             menuItem.activity,
             ended,

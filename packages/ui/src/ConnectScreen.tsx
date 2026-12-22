@@ -10,6 +10,7 @@ import { CopyFace, useCopied } from "./copied.tsx";
 import { ChevronIcon, CopyIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { CommandText } from "./CommandText.tsx";
+import { GetHelpButton } from "./help-context.tsx";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { MACHINE_WORDS } from "./setup/machine-words.ts";
 
@@ -222,6 +223,8 @@ export function EngineConnect({
       >
         Try again
       </button>
+      {/* Get help's own checks (#1649), and the docs' troubleshooting beside them. */}
+      {repeated && <GetHelpButton size="lg" quiet={false} />}
       {repeated && (
         <a
           className="button"
@@ -230,7 +233,7 @@ export function EngineConnect({
           target="_blank"
           rel="noreferrer noopener"
         >
-          Get help
+          Troubleshooting
         </a>
       )}
     </div>
