@@ -562,7 +562,7 @@ export function Shell({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [selection.selectBot],
   );
-  const askSetup = (key: string, { ask, bot }: HeldAsk) => {
+  const askSetup = (key: string, { ask, bot, away }: HeldAsk) => {
     if (!stillOnSetupHome() || setupBridge.getState().botHomeId !== state.botHomeId) return;
     // Only to the bot it was made for, on its engine, as that engine made it.
     if (madeBotNow(bot, setupBridge.getState()) !== "here") return;
@@ -574,6 +574,10 @@ export function Shell({
     if (!going) return setSetupAsks((held) => askBecame(held, ask, null));
     const sending: SetupAsk = { ...going, state: "sending" };
     setSetupAsks((held) => askBecame(held, ask, sending));
+    // A message goes only to a task this window holds open. One whose chat isn't shown is held as
+    // a preview until it went, so the chat this window remembers stays.
+    const holds = away === true && shown.current !== key;
+    if (holds) void open(key, true);
     void sendSetup(
       going,
       key,
@@ -584,6 +588,8 @@ export function Shell({
       // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
       const kept = askAnswered(going, next);
       setSetupAsks((held) => askBecame(held, sending, kept));
+      if (holds && shown.current !== key && stillOnSetupHome())
+        void send({ type: "closeSession", key });
     });
   };
   // A bot made once New bot was closed (#3932): what it is to be sent is held for it as any is,

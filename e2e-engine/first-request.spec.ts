@@ -719,6 +719,42 @@ test("#3734: a lost Create whose subscription can't be used by the time it would
   }
 });
 
+test("#3931: a lost Create with New bot closed whose subscription can't be used any more sends nothing and says so beside the bots, and New bot opens from there with what was typed", async ({
+  page,
+}) => {
+  const { engine, url, creates, home, work } = await onTwoPlans(page, () => ({
+    as: "never",
+    words: NOT_CONFIRMED,
+  }));
+  try {
+    const dialog = await lostOnHome(page, home, work);
+    // Closed, it goes again at once, and is lost again.
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(() => creates.sent.length).toBe(2);
+
+    // Home goes, and a bot is listed that wasn't: nothing goes on another subscription.
+    await engine.owner.command("subscription.remove", {
+      subscriptionId: home.slice("claude:".length),
+    });
+    await makeBot(url, "Pell");
+    const notice = page.getByTestId("rail-notice");
+    await expect(notice).toContainText(
+      "Couldn't confirm Wrenna was made, and the subscription it was sent with can't be used now. Nothing more was sent. Check your bots for Wrenna before you make it again.",
+    );
+    await picture(page, "new-bot-choice-gone-closed", { widths: true });
+    await notice.getByRole("button", { name: "New bot" }).click();
+    await expect(dialog.getByRole("heading", { name: "Runs on" })).toBeVisible();
+    await expect(request(page)).toHaveValue(ASKED);
+    await expect(dialog.getByTestId("create-unconfirmed")).toHaveCount(0);
+    expect(creates.sent).toHaveLength(2);
+    expect(engine.owner.state.bots.map((each) => each.name).toSorted()).toEqual(["Ostrel", "Pell"]);
+    expect(engine.turns).toEqual([]);
+  } finally {
+    await engine.remove();
+  }
+});
+
 test("#3734: a lost Create stays with the engine it was sent to: first setup on another engine never sends it or its request, and it goes once back", async ({
   page,
 }) => {
@@ -1836,7 +1872,7 @@ test("#3931: a Create that fails with New bot closed is said beside the bots, an
     await expect(notice).toContainText(
       "Couldn't create Tamsin. Another bot is already called Tamsin.",
     );
-    await picture(page, "new-bot-failed-closed");
+    await picture(page, "new-bot-failed-closed", { widths: true });
     await notice.getByRole("button", { name: "New bot" }).click();
     await expect(dialog.getByRole("heading", { name: "Runs on" })).toBeVisible();
     await expect(request(page)).toHaveValue(ASKED);
@@ -1939,9 +1975,7 @@ async function openOn(
   on: AccountsEngine,
 ) {
   await listed(page, name).click();
-  await expect
-    .poll(() => computers.client.state.connection.gatewayId)
-    .toBe(on.address.engineId);
+  await expect.poll(() => computers.client.state.connection.gatewayId).toBe(on.address.engineId);
   await inItsChat(page, name);
   await expect(page.getByTestId("composer-input")).toBeEditable();
 }

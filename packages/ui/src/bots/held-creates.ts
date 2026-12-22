@@ -7,7 +7,7 @@ import { useEffect, useSyncExternalStore } from "react";
 import { sameShown } from "../stamp.ts";
 import {
   answeredAway,
-  choiceGoneWords,
+  choiceGoneAwayWords,
   choicesUsable,
   comesDue,
   connectionKey,
@@ -54,7 +54,7 @@ async function finish(bridge: Bridge): Promise<void> {
   const { choices } = attempt;
   // Never a bot that can't answer: what New bot says of it is said, and what was typed is kept.
   if (!choicesUsable(choices, state.accounts, state.connection.computer ?? "this computer"))
-    return void failAway(attempt, first, choiceGoneWords(choices.name));
+    return void failAway(attempt, first, choiceGoneAwayWords(choices.name));
   const tried = goAgain(
     attempt,
     state.bots.map((bot) => bot.id),

@@ -59,9 +59,14 @@ export const askLabel = (count: number, bot: string) =>
 export const unconfirmedWords = (bot: string) =>
   `Couldn't confirm ${bot} was made. Try again: if it was, ${bot} opens and no second one is made.`;
 
+const choiceGone = (bot: string) =>
+  `Couldn't confirm ${bot} was made, and the subscription it was sent with can't be used now. Nothing more was sent.`;
 /** Said there instead while the subscription or model that Create was sent with can't be used. */
 export const choiceGoneWords = (bot: string) =>
-  `Couldn't confirm ${bot} was made, and the subscription it was sent with can't be used now. Nothing more was sent. Close this, and check your bots for ${bot} before you make it again.`;
+  `${choiceGone(bot)} Close this, and check your bots for ${bot} before you make it again.`;
+/** The same, said by the shell once New bot is closed. */
+export const choiceGoneAwayWords = (bot: string) =>
+  `${choiceGone(bot)} Check your bots for ${bot} before you make it again.`;
 
 /** The new bot's chat, when its first request couldn't be sent: the request is kept, to send. */
 export const requestNotSentWords = (bot: string) => `Your first request to ${bot} wasn't sent.`;
@@ -213,8 +218,7 @@ export const attemptStands = (attempt: CreateAttempt, first = false) =>
 /** Whether it was sent and its answer is still to come. */
 export const createGoing = (attempt: CreateAttempt) => going.has(attempt.id);
 /** Whether it waits to be finished: sent and not answered yet, or its answer was lost. */
-export const createWaits = (attempt: CreateAttempt) =>
-  attempt.unconfirmed || createGoing(attempt);
+export const createWaits = (attempt: CreateAttempt) => attempt.unconfirmed || createGoing(attempt);
 
 /** The connection a try goes on: the engine, the target, and when it connected. */
 export const connectionKey = (
@@ -407,12 +411,7 @@ export function answeredAway(
       now.gatewayId === kept.on &&
       madeAway.give({
         bot: { on: kept.on, botId, made: createdAt },
-        ask: firstRequestAsk(
-          botId,
-          kept.request,
-          { gatewayId: kept.on, target: now.target },
-          kept,
-        ),
+        ask: firstRequestAsk(botId, kept.request, { gatewayId: kept.on, target: now.target }, kept),
         draft: unsentDraft(botId, kept.request, typedRequest(kept.typed)),
       });
     if (!given) return void attemptHeld(kept, first);
@@ -538,8 +537,7 @@ export const draftTaken = (
   bot: MadeBot,
 ): HeldDraft[] => [
   ...held.filter(
-    (each) =>
-      !placed.has(each.draft) && !(each.bot.on === bot.on && each.bot.botId === bot.botId),
+    (each) => !placed.has(each.draft) && !(each.bot.on === bot.on && each.bot.botId === bot.botId),
   ),
   { draft, bot },
 ];
