@@ -15,14 +15,14 @@ function machineOf(value: unknown): MoveMachine | null {
 
 export const MOVE_COMMANDS = {
   async moveBots({ botIds }, { client }): Promise<MoveStart> {
-    if (!client.state.connection.canAdmin) return { kind: "failed" };
+    if (!client.state.connection.canManage) return { kind: "failed" };
     return client.call("bots.move", { botIds }).then((value) => {
       const { moveId } = (value ?? {}) as { moveId?: unknown };
       return typeof moveId === "string" ? { kind: "started", moveId } : { kind: "failed" };
     }, refusedOr);
   },
   async moveMachines(_command, { client }) {
-    if (!client.state.connection.canAdmin) return { kind: "failed" };
+    if (!client.state.connection.canManage) return { kind: "failed" };
     const value = await client.read("machines.list", {}).catch(() => null);
     const machines = Array.isArray(value) ? value.map(machineOf) : [null];
     return machines.every((each) => each !== null)
@@ -30,7 +30,7 @@ export const MOVE_COMMANDS = {
       : { kind: "failed" };
   },
   async moveAllow({ machineId, bots }, { client }): Promise<MoveAllow> {
-    if (!client.state.connection.canAdmin) return { kind: "failed" };
+    if (!client.state.connection.canManage) return { kind: "failed" };
     return client
       .call("machine.move.allow", { machineId, bots })
       .then(() => ({ kind: "allowed" }), refusedOr);

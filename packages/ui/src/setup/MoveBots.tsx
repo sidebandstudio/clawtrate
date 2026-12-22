@@ -69,7 +69,7 @@ export function MoveBotsRow() {
   const { connection, engineWork } = useClawtrateState();
   const [open, setOpen] = useState(false);
   const move = engineWork?.move;
-  if (!connection.canAdmin || !(engineWork?.joined || move?.state === "moving")) return null;
+  if (!connection.canManage || !(engineWork?.joined || move?.state === "moving")) return null;
   const line =
     move?.state === "moving"
       ? W.rowMoving(move.moved, move.bots.length)
@@ -262,9 +262,9 @@ export function AllowMovesRow({ here }: { here: string }) {
   const { connection } = useClawtrateState();
   const [joined, setJoined] = useState(false);
   const [open, setOpen] = useState(false);
-  const canAdmin = connection.canAdmin;
+  const canManage = connection.canManage;
   useEffect(() => {
-    if (!canAdmin) return;
+    if (!canManage) return;
     let live = true;
     bridge.invoke({ type: "moveMachines" }).then(
       (read) => live && setJoined(read.kind === "listed" && read.machines.length > 0),
@@ -273,8 +273,8 @@ export function AllowMovesRow({ here }: { here: string }) {
     return () => {
       live = false;
     };
-  }, [bridge, canAdmin]);
-  if (!canAdmin || !joined) return null;
+  }, [bridge, canManage]);
+  if (!canManage || !joined) return null;
   return (
     <>
       <OpenRow title={W.allowTitle} line={W.allowRow(here)} onOpen={() => setOpen(true)} />

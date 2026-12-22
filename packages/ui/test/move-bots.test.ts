@@ -41,17 +41,17 @@ beforeAll(() => vi.stubGlobal("document", { activeElement: null }));
 const connection: ConnectionState = {
   ...initialState.connection,
   status: "connected",
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   engine: true,
 };
 
-function drawn(element: React.ReactElement, engineWork?: EngineWork, canAdmin = true) {
+function drawn(element: React.ReactElement, engineWork?: EngineWork, canManage = true) {
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" } as HostInfo,
     getState: () => ({
       ...initialState,
-      connection: { ...connection, canAdmin },
+      connection: { ...connection, canManage },
       ...(engineWork && { engineWork }),
     }),
     subscribe: () => () => {},
@@ -77,8 +77,8 @@ const move = (change: Partial<EngineMove>): EngineMove => ({
 
 describe("Move bots on this computer", () => {
   it("F-713 #2535: shows once this computer has joined another engine, and says how its move goes", () => {
-    const row = (work?: EngineWork, canAdmin = true) =>
-      drawn(createElement(MoveBotsRow), work, canAdmin);
+    const row = (work?: EngineWork, canManage = true) =>
+      drawn(createElement(MoveBotsRow), work, canManage);
     expect(row()).toBe("");
     expect(row({ joined: false })).toBe("");
     expect(row({ joined: true }, false)).toBe("");
