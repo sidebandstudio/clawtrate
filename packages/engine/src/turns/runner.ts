@@ -309,7 +309,7 @@ export const NO_SUBSCRIPTION_THERE =
 export interface BotSkills {
   link(botId: string): readonly LeftSkill[];
   /** The bot's own skills now, as a turn begins and ends: one made or changed between is its. */
-  read?(botId: string): ReadonlyMap<string, SeenSkill>;
+  read?(botId: string): ReadonlyMap<string, SeenSkill | null>;
 }
 
 /**
@@ -731,7 +731,7 @@ interface Running {
   /** The lines about the bot's skills said so far this turn. */
   skillLines: number;
   /** Its bot's own skills as it began, when they could be read. */
-  skillsBefore?: { botId: string; skills: ReadonlyMap<string, SeenSkill> };
+  skillsBefore?: { botId: string; skills: ReadonlyMap<string, SeenSkill | null> };
   /** The program's warnings this turn: those said in a line, those only counted, and its agent. */
   warnings: { said: number; more: number; agent?: string };
   /** When each streaming message, and each thought, was last written to the record. */
@@ -996,7 +996,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     });
   };
 
-  const readSkills = (botId: string): ReadonlyMap<string, SeenSkill> | undefined => {
+  const readSkills = (botId: string): ReadonlyMap<string, SeenSkill | null> | undefined => {
     try {
       return skills?.read?.(botId);
     } catch {

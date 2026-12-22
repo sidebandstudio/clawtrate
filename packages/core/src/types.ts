@@ -1418,6 +1418,7 @@ export type EngineLine =
   /**
    * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name` in a
    * turn; `undoLearnedSkill` naming `changeId` archives it. `undone` once the record says so.
+   * `noUndo` when there is none: Undo could not bring all of it back.
    */
   | {
       kind: "skill-learned";
@@ -1425,6 +1426,7 @@ export type EngineLine =
       changeId: string;
       name: string;
       change: "made" | "changed";
+      noUndo?: true;
       undone: boolean;
     }
   /**
