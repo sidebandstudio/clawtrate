@@ -351,31 +351,60 @@ describe("the connection to the engine", () => {
     expect(me.client.state.connection.computer).toBe("this Mac");
   });
 
-  it("#4509: a paired phone's client says studio.local, and one told how to show it says studio, the full name kept", async () => {
+  it("#4509: a paired phone's client says studio.local, and one told what is shown beside it says studio, the full name kept", async () => {
     const e = await engine([], {
       computer: { host: "studio.local", os: "macOS 26.1", arch: "arm64" },
     });
     const me = await peer(e.address);
     await connected(me.client);
-    const named = async (shownComputer?: (name: string) => string) => {
+    const named = async (beside?: string[]) => {
       const { code } = (await me.client.call("device.code.create", {})) as { code: string };
       const paired = createEngineClient({
         pair: { code, name: "Ada's" },
         onPaired: () => {},
         open: (url) => new WebSocket(url) as unknown as EngineSocket,
-        ...(shownComputer && { shownComputer }),
       });
       onTestFinished(() => paired.stop());
+      if (beside) paired.computersBeside(beside);
       void paired.connect({ url: e.address });
       await until(paired, (state) => state.connection.status === "connected");
       const { computer, gatewayName } = paired.state.connection;
       return { computer, gatewayName };
     };
-    // The iPhone app gives no way to show it: it says and keeps what the engine said.
+    // The iPhone app never tells its client: it says and keeps what the engine said.
     expect(await named()).toEqual({ computer: "studio.local", gatewayName: "studio.local" });
-    expect(await named((name) => name.replace(".local", ""))).toEqual({
+    expect(await named([])).toEqual({
       computer: "studio",
       gatewayName: "studio.local",
     });
+  });
+
+  it("#4568: a computer's name in the connection, a task and a subscription's line follows what is shown beside it", async () => {
+    const e = await engine([[{ type: "say", pieces: ["Done."] }]], {
+      computer: { host: "studio.local", os: "macOS 26.1", arch: "arm64" },
+      look: async () => ({ found: true, signedIn: true, models: [] }),
+    });
+    const me = await peer(e.address);
+    const { key } = await me.apply({ type: "newTask", botId: await bot(me), label: "Plan" });
+    const { code } = (await me.client.call("device.code.create", {})) as { code: string };
+    const { client } = await peer(e.address, { pair: { code, name: "Ada's" } });
+    client.follow(key);
+    const says = ({ connection, transcripts, accounts }: ClawtrateState) => [
+      connection.computer,
+      transcripts[key]?.runsOn,
+      accounts.accounts.find((each) => each.provider === "codex")?.detail,
+    ];
+    const full = ["studio.local", "studio.local", "Through Codex on studio.local."];
+    const short = ["studio", "studio", "Through Codex on studio."];
+    await until(client, (state) => says(state).join() === full.join());
+    client.computersBeside(["mini"]);
+    expect(says(client.state)).toEqual(short);
+    client.computersBeside(["mini", "studio"]);
+    expect(says(client.state)).toEqual(full);
+    client.computersBeside([]);
+    expect(says(client.state)).toEqual(short);
+    // To its owner it is this Mac, whatever is beside it.
+    me.client.computersBeside(["studio"]);
+    expect(me.client.state.connection.computer).toBe("this Mac");
   });
 });

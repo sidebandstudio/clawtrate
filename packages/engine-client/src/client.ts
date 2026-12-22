@@ -17,6 +17,7 @@ import {
   type Store,
   type Transcript,
 } from "@clawtrate/core";
+import { shownComputer as nameBeside } from "@clawtrate/engine/computer-name";
 import {
   ENGINE_PROTOCOL,
   isDeviceName,
@@ -43,7 +44,13 @@ import {
   SYSTEM_CLOCK,
   type EngineClock,
 } from "./clock.ts";
-import { DEVICE_NAME_ERROR, refusal, welcomed } from "./fold/connection.ts";
+import {
+  computerOf,
+  DEVICE_NAME_ERROR,
+  refusal,
+  welcomed,
+  type Welcome,
+} from "./fold/connection.ts";
 import {
   applyEvents,
   applyLive,
@@ -57,7 +64,7 @@ import {
   type EarlierPage,
   type TaskRecord,
 } from "./fold/record.ts";
-import { foldAccounts } from "./fold/accounts.ts";
+import { accountsOn, foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
 import { foldUsage } from "./fold/usage.ts";
 import { askedBotOf, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
@@ -125,8 +132,9 @@ export type EngineClientOptions = {
    */
   fileLimits?: SendLimits;
   /**
-   * How this app shows the name of another computer it is paired with (`ConnectionState.computer`).
-   * Without it the name is the engine's own, in full, as the iPhone app compares and keeps it.
+   * How this app shows the name of another computer it is paired with (`ConnectionState.computer`),
+   * until it is told of others beside it (`computersBeside`). Without it the name is the engine's
+   * own, in full.
    */
   shownComputer?(name: string): string;
   /**
@@ -204,6 +212,12 @@ export interface EngineClient extends HostClient {
    * `after`; or when this client stops first.
    */
   holds(taskId: string, id: string, after?: string): Promise<boolean | null>;
+  /**
+   * Shows this client's computer by the name the app's own rule gives it beside `names`, the other
+   * computers a screen shows, each in full: in the connection, and where the accounts and the
+   * tasks say it.
+   */
+  computersBeside(names: readonly string[]): void;
   /** A message of the task still on its way, by its row's id, as it shows. */
   going(taskId: string, rowId: string): Shown | undefined;
   read(kind: string, payload: Payload): Promise<unknown>;
@@ -346,6 +360,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let address: string | null = null;
   /** The engine this client last spoke to: what it holds is that engine's. */
   let engineId: string | null = null;
+  /** What that engine last said of its computer, and how its name is shown (`computersBeside`). */
+  let said: Pick<Welcome, "scopes" | "computer"> | null = null;
+  let shown = shownComputer;
   let socket: EngineSocket | null = null;
   let ready = false;
   let attempt = 0;
@@ -589,6 +606,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // the connected state makes is sent once, never again with it.
         requests.resend(send, frame);
         updates.welcomed(frame.startId, frame.version);
+        said = frame;
         // Connected, and in the same state each task followed behind until its follow on this
         // connection is answered: nothing reads it as in sync in between.
         update((state) => {
@@ -599,7 +617,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           }
           return {
             ...state,
-            connection: welcomed(state.connection, frame, clock.now(), fileLimits, shownComputer),
+            connection: welcomed(state.connection, frame, clock.now(), fileLimits, shown),
             transcripts,
           };
         });
@@ -1151,6 +1169,24 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     replacedBy(by) {
       took = by;
+    },
+    computersBeside(names) {
+      shown = (name) => nameBeside(name, names);
+      const was = store.get().connection.computer;
+      if (said === null || !was) return;
+      const computer = computerOf(said, shown);
+      if (computer === was) return;
+      update((state) => ({
+        ...state,
+        connection: { ...state.connection, computer },
+        accounts: accountsOn(state.accounts, was, computer),
+        transcripts: Object.fromEntries(
+          Object.entries(state.transcripts).map(([taskId, transcript]) => [
+            taskId,
+            transcript.runsOn ? { ...transcript, runsOn: computer } : transcript,
+          ]),
+        ),
+      }));
     },
     async holds(taskId, id, after) {
       const open = follows.has(taskId);

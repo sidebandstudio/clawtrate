@@ -905,6 +905,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       places.clear();
       for (const held of sessions) held.reading = null;
     }
+    // Each client writes its computer's name into its own state ("Runs on", a subscription's line),
+    // by what that computer's engine calls it, which may be neither its SSH name nor the person's.
+    const clients = homeClients();
+    const { local } = computers;
+    // This computer's own engine isn't told: it is "this Mac" there, not a name.
+    for (const [home, client] of clients)
+      if (client !== local)
+        client.computersBeside([
+          ...knownNames(home),
+          ...[...clients.values()].flatMap((each) =>
+            each === client || each === local ? [] : (each.state.connection.gatewayName ?? []),
+          ),
+        ]);
     keepViews();
     store.set(snapshot());
   };
