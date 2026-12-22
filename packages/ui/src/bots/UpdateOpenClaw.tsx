@@ -78,7 +78,7 @@ export function UpdatesWithOpenClaw({
   const state = useClawtrateState();
   const send = useCommand();
   const { connection } = state;
-  const asks = connection.status === "connected" && connection.canAdmin && !connection.engine;
+  const asks = connection.status === "connected" && connection.canManage && !connection.engine;
   useEffect(() => {
     if (asks) void send({ type: "checkOpenClawUpdate" }).catch(() => {});
   }, [asks, send, connection.gatewayId, connection.connectedAt]);
@@ -308,7 +308,7 @@ export function UpdateConfirm({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const update = connection.openclawUpdate;
-  const admin = connection.status === "connected" && connection.canAdmin;
+  const admin = connection.status === "connected" && connection.canManage;
   const press = async () => {
     setBusy(true);
     setError(null);

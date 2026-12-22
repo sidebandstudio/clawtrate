@@ -26,8 +26,8 @@ const admin: ConnectionState = {
   ...initialState.connection,
   status: "connected",
   scopes: ["operator.read", "operator.write", "operator.admin"],
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   serverVersion: "2026.11.10",
 };
 
@@ -285,7 +285,7 @@ describe("F-569: Settings › Models", () => {
   });
 
   it("without admin, the controls can't be changed", () => {
-    const html = render(accounts, { ...admin, canAdmin: false, scopes: ["operator.read"] });
+    const html = render(accounts, { ...admin, canManage: false, scopes: ["operator.read"] });
     expect(html).toContain("disabled");
     // Nothing that looks pressable is shown for what can't be changed.
     expect(html).not.toContain(">Remove<");

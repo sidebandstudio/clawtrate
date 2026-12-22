@@ -182,7 +182,7 @@ const change = (page: Page, which: Change | "back", machine: Use["machine"]) =>
                 : which === "another address"
                   ? { target: now.target + 1 }
                   : which === "no manage grant"
-                    ? { canAdmin: false }
+                    ? { canManage: false }
                     : machine === "ssh"
                       ? {
                           machine: {

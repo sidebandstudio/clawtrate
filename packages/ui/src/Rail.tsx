@@ -1222,7 +1222,7 @@ export const Rail = memo(function Rail({
     seen: string;
   } | null>(null);
   // A bot that leaves the list, or a connection that may no longer rename, ends its field.
-  const mayRename = interactive && connection.status === "connected" && connection.canAdmin;
+  const mayRename = interactive && connection.status === "connected" && connection.canManage;
   // Offered only on the bot list's own read of the live connection (`botListStamp`); a field
   // already open stays, and sends nothing once that read is no longer the live one.
   const botsShown = botListStamp(connection, discovery);

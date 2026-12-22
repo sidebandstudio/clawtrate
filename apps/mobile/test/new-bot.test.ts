@@ -179,8 +179,8 @@ async function sheet(
       status: "connected",
       // A protected address: the only kind at which the phone asks for admin.
       gatewayUrl: "wss://gateway.example",
-      canWrite: true,
-      canAdmin: admin,
+      canOperate: true,
+      canManage: admin,
       ...(options?.engine && { engine: true, computer: "Garden Mac" }),
     },
     accounts: {
@@ -958,8 +958,8 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
     ...stamp,
     status: "connected",
     gatewayUrl: "wss://gateway.example",
-    canWrite: true,
-    canAdmin: false,
+    canOperate: true,
+    canManage: false,
   };
   const send = vi.fn(async (command: BridgeCommand) =>
     command.type === "setBotJob" ? { job: command.job } : undefined,
@@ -997,7 +997,7 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
   await press("bot-job-access-ask");
   expect(send).toHaveBeenCalledWith({ type: "requestAccess", tier: "admin" });
 
-  connection = { ...connection, canAdmin: true };
+  connection = { ...connection, canManage: true };
   await act(async () => renderer.update(element()));
   await press("bot-job-change");
   const field = find("bot-job-field")[0]!;
@@ -1025,8 +1025,8 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
     ...stamp,
     status: "connected",
     gatewayUrl: "wss://gateway.example",
-    canWrite: true,
-    canAdmin: true,
+    canOperate: true,
+    canManage: true,
   };
   const send = vi.fn(async (command: BridgeCommand) =>
     command.type === "setBotJob" ? { job: command.job } : undefined,

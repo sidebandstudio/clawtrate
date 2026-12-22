@@ -605,7 +605,7 @@ export function routineCommands(
           ? all.map((each) => (each.id === next.id ? next : each))
           : [...all, next],
       );
-    const admin = () => get().connection.canAdmin;
+    const admin = () => get().connection.canManage;
     // A write names the gateway its draft came from, as the engine refuses one
     // that does not (routines.ts `blocked`): a save before the identity is read,
     // or after another gateway confirmed, is not sent.

@@ -87,7 +87,7 @@ describe("F-627: a job saved over one changed elsewhere, on the desktop", () => 
           bot: BOT,
           connection: {
             status: "connected",
-            canAdmin: true,
+            canManage: true,
             connectedAt: 1,
             engine: true,
           } as never,
@@ -149,7 +149,7 @@ describe("#4164: the job's Change button, on the desktop", () => {
           bot: BOT,
           connection: {
             status: "connected",
-            canAdmin: true,
+            canManage: true,
             connectedAt: 1,
             engine: true,
           } as never,

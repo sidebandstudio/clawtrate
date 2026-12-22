@@ -28,7 +28,7 @@ export function connected(
     status: "connected",
     gatewayId: "gateway-test",
     target: 1,
-    canWrite: true,
+    canOperate: true,
     canAnswer: true,
     canApprove: true,
     connectedAt: 1,

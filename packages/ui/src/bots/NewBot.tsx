@@ -321,14 +321,14 @@ export function NewBot({
     latest.current === draft &&
     matchesOpening(now.connection) &&
     onHome(now) &&
-    (!homeId || (now.connection.canAdmin && now.connection.canWrite && !now.connection.saved));
+    (!homeId || (now.connection.canManage && now.connection.canOperate && !now.connection.saved));
   const stands = () => {
     const now = bridge.getState();
     return sameDraft(now) && (!homeId || sameShown(now.connection, connection));
   };
   const shown = draft.picture ?? STARTER;
   const previewRef = useRef<HTMLSpanElement>(null);
-  const admin = connection.canAdmin && (!homeId || connection.canWrite);
+  const admin = connection.canManage && (!homeId || connection.canOperate);
   // The computer the bots run on.
   const computer = connection.computer ?? "this computer";
   // Why a bot can't be made here yet, on the waiting line: never an empty body.

@@ -36,16 +36,16 @@ describe("the fixture connection", () => {
       engine: true,
       computer: "this Mac",
       scopes: ["read", "operate", "manage", "owner"],
-      canAdmin: true,
+      canManage: true,
       canApprove: true,
     });
     const reader = await fixtureBridge({ access: "read" });
     expect(reader.getState().connection).toMatchObject({
       engine: true,
       scopes: ["read"],
-      canWrite: false,
+      canOperate: false,
       canApprove: false,
-      canAdmin: false,
+      canManage: false,
     });
   });
 

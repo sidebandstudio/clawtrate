@@ -434,7 +434,7 @@ export function routineBlocked(
     (command.listedOn !== undefined && command.listedOn !== connection.hello)
   )
     return { status: "not-sent", reason: "gateway" };
-  if (!(command.type === "runRoutineNow" ? connection.canWrite : connection.canAdmin))
+  if (!(command.type === "runRoutineNow" ? connection.canOperate : connection.canManage))
     return { status: "not-sent", reason: "admin" };
   return null;
 }

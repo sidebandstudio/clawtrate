@@ -497,7 +497,7 @@ function ForgetMemory({ call, env }: { call: ActionCall; env: ActionEnv }) {
     !call.isError &&
     title !== undefined &&
     botId !== undefined &&
-    state?.connection.canAdmin === true;
+    state?.connection.canManage === true;
   const [item, setItem] = useState<MemoryEntry | null>(null);
   const [forgot, setForgot] = useState(false);
   const [busy, setBusy] = useState(false);

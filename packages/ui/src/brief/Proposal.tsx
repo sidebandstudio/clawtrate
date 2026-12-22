@@ -264,7 +264,7 @@ function ProposalHere({
   // that may change it.
   if (
     !env.connection.briefRoutines ||
-    !env.connection.canAdmin ||
+    !env.connection.canManage ||
     messageId === undefined ||
     (routine !== null && !routine.change)
   )

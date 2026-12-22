@@ -1,13 +1,23 @@
-// The trackpad feedback module of the Mac app (mac/haptics.m): built while packaging into the app's
-// Helpers, beside its other helpers, so the app's signature covers it, and loaded by the main process
-// (src/main/haptics.ts). It is a Node-API module, whose interface is the same for every Node and
-// Electron, so it is built against the header of the Node running the build and needs no package.
+// The main process's own small modules in the Mac app: the trackpad's feedback (mac/haptics.m,
+// src/main/haptics.ts) and what keeps a waiting question's notification at a quit (mac/notices.m,
+// src/main/notices.ts). They are built while packaging into the app's Helpers, beside its other
+// helpers, so the app's signature covers them. Each is a Node-API module, whose interface is the same
+// for every Node and Electron, so it is built against the header of the Node running the build and
+// needs no package.
 
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { HAPTICS_FILE } from "../src/main/haptics.ts";
+import { NOTICES_FILE } from "../src/main/notices.ts";
+
+/** Each module: its file in Helpers, its source in mac/, and the system frameworks it uses. */
+const MODULES = [
+  { file: HAPTICS_FILE, source: "haptics.m", frameworks: ["AppKit"] },
+  { file: NOTICES_FILE, source: "notices.m", frameworks: ["Foundation", "UserNotifications"] },
+];
+export const MODULE_FILES = MODULES.map(({ file }) => file);
 
 /** The folder of Node's own headers, beside the Node that runs the build. */
 export function nodeHeaders(execPath: string = process.execPath): string {
@@ -17,19 +27,23 @@ export function nodeHeaders(execPath: string = process.execPath): string {
   return folder;
 }
 
-/** Build the module, for both Mac architectures, into the app's Helpers folder. */
-export function buildHaptics(helpers: string): void {
+/** Build the modules, for both Mac architectures, into the app's Helpers folder. */
+export function buildModules(helpers: string): void {
   mkdirSync(helpers, { recursive: true });
   // Its own temporary folder: clang leaves an empty folder there for each architecture.
-  const scratch = mkdtempSync(join(tmpdir(), "haptics-build-"));
+  const scratch = mkdtempSync(join(tmpdir(), "modules-build-"));
   try {
-    compile(helpers, scratch);
+    for (const module of MODULES) compile(module, helpers, scratch);
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
 }
 
-function compile(helpers: string, scratch: string): void {
+function compile(
+  { file, source, frameworks }: (typeof MODULES)[number],
+  helpers: string,
+  scratch: string,
+): void {
   execFileSync(
     "/usr/bin/xcrun",
     [
@@ -49,11 +63,10 @@ function compile(helpers: string, scratch: string): void {
       "dynamic_lookup",
       "-isystem",
       nodeHeaders(),
-      "-framework",
-      "AppKit",
-      join(import.meta.dirname, "mac", "haptics.m"),
+      ...frameworks.flatMap((framework) => ["-framework", framework]),
+      join(import.meta.dirname, "mac", source),
       "-o",
-      join(helpers, HAPTICS_FILE),
+      join(helpers, file),
     ],
     { env: { ...process.env, TMPDIR: scratch } },
   );
@@ -76,4 +89,16 @@ export function checkHaptics(app: string): void {
     typeof forceClick !== "function"
   )
     throw new Error(`${HAPTICS_FILE} did not load as the trackpad feedback module.`);
+}
+
+/** The module that keeps notifications at a quit, in a packaged app: signed, and it loads. */
+export function checkNotices(app: string): void {
+  const file = join(app, "Contents", "Helpers", NOTICES_FILE);
+  execFileSync("codesign", ["--verify", "--strict", "--all-architectures", file]);
+  const loaded = { exports: {} as { keep?: unknown } };
+  process.dlopen(loaded, file);
+  const { keep } = loaded.exports;
+  // Given nothing to keep, it changes nothing in this process.
+  if (typeof keep !== "function" || keep([]) !== 0)
+    throw new Error(`${NOTICES_FILE} did not load as the module that keeps notifications.`);
 }

@@ -20,7 +20,7 @@ const { create, act } = createRequire(import.meta.url)(
 };
 
 const state = {
-  connection: { status: "connected", canAdmin: true, gatewayId: "engine-a", target: 1 },
+  connection: { status: "connected", canManage: true, gatewayId: "engine-a", target: 1 },
   accounts: { bindings: [] as { botId: string; levels?: string[] }[] },
 };
 /** Each Undo sent, held until the test answers it. */

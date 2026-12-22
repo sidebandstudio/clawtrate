@@ -15,14 +15,14 @@ import {
   WRITE_SCOPE,
   type ConnectionState,
 } from "@clawtrate/core";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { QUESTION_WORDS } from "../../../../packages/ui/src/cards/question-draft.ts";
 
 /** Where this phone's access stands. */
 export type PhoneAccess =
   /**
-   * It holds what is needed: `operator.write`, so sending and stopping work and the gateway's
-   * unread is used; or, for answering, `operator.questions`.
+   * It holds what is needed: `operate`, so sending, stopping and answering work and the gateway's
+   * unread is used. On a gateway, `operator.write`, or for answering `operator.questions`.
    */
   | "writes"
   /** Read-only, with nothing asked: Request access. */
@@ -48,10 +48,10 @@ export type Need = "write" | "answer" | "admin";
 
 export function phoneAccess(connection: ConnectionState, need: Need = "write"): PhoneAccess {
   if (need === "admin") {
-    if (connection.canAdmin) return "writes";
+    if (connection.canManage) return "writes";
     if (!connection.upgrade.scopes.includes(ADMIN_SCOPE)) return "reads";
   } else {
-    if (need === "answer" ? connection.canAnswer : canWrite(connection)) return "writes";
+    if (need === "answer" ? connection.canAnswer : canOperate(connection)) return "writes";
     if (connection.fullPairing) return "granted-less";
   }
   switch (connection.upgrade.status) {
@@ -64,12 +64,15 @@ export function phoneAccess(connection: ConnectionState, need: Need = "write"): 
     case "approved":
       // An approval whose reconnect asked for admin and came back without it says what it got.
       if (need === "admin")
-        return connection.status === "connected" && connection.requestedScopes.includes(ADMIN_SCOPE)
+        return connection.status === "connected" &&
+          connection.gatewayRequestedScopes.includes(ADMIN_SCOPE)
           ? "granted-less"
           : "approved";
       // Until the reconnect asks for the scope, the approval's connection is still to come.
       return connection.status === "connected" &&
-        connection.requestedScopes.includes(need === "answer" ? QUESTIONS_SCOPE : WRITE_SCOPE)
+        connection.gatewayRequestedScopes.includes(
+          need === "answer" ? QUESTIONS_SCOPE : WRITE_SCOPE,
+        )
         ? "granted-less"
         : "approved";
     case "rejected":
@@ -86,7 +89,7 @@ export function phoneAccess(connection: ConnectionState, need: Need = "write"): 
  * while connected with write granted. Otherwise the phone's own reads count.
  */
 export const gatewayOwnsUnread = (connection: ConnectionState) =>
-  connection.status === "connected" && connection.canWrite;
+  connection.status === "connected" && connection.canOperate;
 
 export const ACCESS_WORDS = {
   adminNeeded: "Admin access needed",
@@ -190,14 +193,14 @@ function wordsFor(
           return {
             lead: encrypted ? `${adminFor} needs admin access.` : ADMIN_NEEDS_PROTECTED,
             rest: "",
-            action: canWrite(connection) && encrypted ? "Request admin access" : null,
+            action: canOperate(connection) && encrypted ? "Request admin access" : null,
           };
         return {
-          lead: canWrite(connection) ? `${ACCESS_WORDS.adminNeeded}.` : "Read-only.",
+          lead: canOperate(connection) ? `${ACCESS_WORDS.adminNeeded}.` : "Read-only.",
           rest: encrypted
             ? " Creating a bot changes the gateway's settings, which needs admin access. What you chose stays here while you ask."
             : ` Creating a bot changes the gateway's settings, which needs admin access. ${ADMIN_NEEDS_PROTECTED}`,
-          action: canWrite(connection) && encrypted ? "Request admin access" : null,
+          action: canOperate(connection) && encrypted ? "Request admin access" : null,
         };
       }
       return {

@@ -78,7 +78,7 @@ function words(sign: SignInState): string {
       },
     ],
   };
-  const connection = { ...initialState.connection, status: "connected" as const, canAdmin: true };
+  const connection = { ...initialState.connection, status: "connected" as const, canManage: true };
   const markup = renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge: { info } as ClawtrateBridge,

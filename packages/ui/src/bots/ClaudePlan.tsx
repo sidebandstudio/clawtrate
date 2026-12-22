@@ -79,7 +79,7 @@ export function ClaudePlan({
   const box = useRef<HTMLDivElement>(null);
   useFocusStays(box);
 
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   // The bots a person picks from: the gateway's own stays out by the same rule as every list (F-562).
   const pickable = bots.filter(
     (each) => !gatewayBotHidden(each, bots, state.showGatewayBot === true),

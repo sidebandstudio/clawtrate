@@ -162,7 +162,7 @@ function view(answer?: string) {
       ...initialState.connection,
       status: "connected",
       engine: true,
-      canWrite: true,
+      canOperate: true,
       canApprove: true,
       canAnswer: true,
     },

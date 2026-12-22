@@ -57,10 +57,10 @@ function stateOn(engine: boolean, may: { write: boolean }): ClawtrateState {
       target: 1,
       connectedAt: 9,
       serverVersion: "2026.12.1",
-      canWrite: may.write,
+      canOperate: may.write,
       canAnswer: may.write,
       canApprove: may.write,
-      canAdmin: may.write,
+      canManage: may.write,
       // A gateway's one-time offer; the engine never makes one, and its screen doesn't draw it.
       fullOffer: "offer",
       ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
@@ -319,7 +319,7 @@ describe("the same on a gateway", () => {
 describe("a task's turn errors and file changes on the engine", () => {
   const reason = "Codex Computer Use readiness failed: plugin/list timed out";
   /** The same Computer Use not-run twice in a row: the card offers its repair on a gateway. */
-  function notRunCard(engine: boolean, canAdmin: boolean): string {
+  function notRunCard(engine: boolean, canManage: boolean): string {
     const failed = (id: string, at: number): Run => ({
       ...newRun(id, { state: "running", origin: "local", bound: true }, at),
       state: "failed",
@@ -342,7 +342,7 @@ describe("a task's turn errors and file changes on the engine", () => {
       connection: {
         ...initialState.connection,
         status: "connected",
-        canAdmin,
+        canManage,
         ...(engine ? { engine: true as const } : {}),
       },
     };
@@ -360,8 +360,8 @@ describe("a task's turn errors and file changes on the engine", () => {
   }
 
   it("offers no Computer Use repair or admin request on a not-run card", () => {
-    for (const canAdmin of [true, false]) {
-      const html = notRunCard(true, canAdmin);
+    for (const canManage of [true, false]) {
+      const html = notRunCard(true, canManage);
       expect(html).not.toContain("Turn off Computer Use");
       expect(html).not.toContain("Request admin access");
     }

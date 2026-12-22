@@ -97,7 +97,7 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 import { ScreenFrame, useScreenInsets } from "../components/ScreenFrame.tsx";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { readView, viewKeys, writeView } from "../../../../packages/ui/src/actions/view-state.ts";
 import {
   askWords,
@@ -1024,7 +1024,7 @@ export function Chat({
     canApprove: state.connection.engine === true && state.connection.canApprove,
   };
   const scroller = useRef<LegendListRef>(null);
-  const writes = canWrite(state.connection);
+  const writes = canOperate(state.connection);
   const hasComposer = writes || runtime.sample !== undefined;
   // The composer's notice, kept while it is gone with the connection.
   const [composerNotice, keepComposerNotice] = useState<ComposerNotice | null>(null);
@@ -1318,7 +1318,7 @@ export function Chat({
   const here = answersHere(transcript, state.connection, opened);
   // Try again and the shelf's buttons that send act only where the connection writes, on the
   // gateway the chat was opened on.
-  const sends = canWrite(state.connection) && wait === null;
+  const sends = canOperate(state.connection) && wait === null;
   const thinkingHere =
     files?.drawnOn != null &&
     !elsewhere(files.drawnOn, opened) &&

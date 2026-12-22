@@ -90,8 +90,8 @@ const connectionOf = (engine: boolean, more: Partial<ConnectionState> = {}): Con
   gatewayId: READ.gatewayId,
   target: READ.target,
   connectedAt: READ.connectedAt,
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
   ...more,
 });
@@ -355,7 +355,7 @@ describe("New bot on the engine", () => {
     ];
     const cases = [
       { accounts: { status: "error" as const } },
-      { connection: { canAdmin: false } },
+      { connection: { canManage: false } },
       { connection: { gatewayId: null } },
     ];
     const said = (more: (typeof cases)[number]) =>
@@ -366,7 +366,7 @@ describe("New bot on the engine", () => {
   it("says on the waiting line why a bot can't be made here: no manage, or reconnecting", () => {
     const said = (more: Parameters<typeof draw>[2]) =>
       wait(draw({ engine: true }, undefined, more));
-    expect(said({ connection: { canAdmin: false } })).toBe(
+    expect(said({ connection: { canManage: false } })).toBe(
       "This Mac can't make bots on this Mac. To change that, add it again there with a new setup code.",
     );
     expect(said({ connection: { gatewayId: null } })).toBe(
@@ -490,7 +490,7 @@ describe("first-bot setup on the engine", () => {
     const cases = [
       { accounts: { status: "loading" as const } },
       { accounts: { status: "error" as const } },
-      { connection: { canAdmin: false } },
+      { connection: { canManage: false } },
     ];
     for (const more of cases) {
       const html = draw({ engine: true, first: true }, undefined, more);
@@ -502,7 +502,7 @@ describe("first-bot setup on the engine", () => {
     const said = (more: Parameters<typeof draw>[2]) =>
       wait(draw({ engine: true, first: true }, undefined, more));
     expect(said({ accounts: { status: "loading" } })).toBe("Looking for your agents…");
-    expect(said({ connection: { canAdmin: false, computer: "studio" } })).toBe(
+    expect(said({ connection: { canManage: false, computer: "studio" } })).toBe(
       "This Mac can't make bots on studio. To change that, add it again there with a new setup code.",
     );
     expect(said({ connection: { status: "reconnecting" } })).toBe(

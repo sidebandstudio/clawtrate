@@ -564,6 +564,15 @@
   min-width: 0;
   border: 0;
 }
+/* A page not drawn in its time goes on starting under the note that says so, at the size it has. */
+.interactive-content > iframe,
+.interactive-content > iframe + .handed-note {
+  grid-area: 1 / 1;
+}
+.interactive-content > iframe + .handed-note {
+  place-content: center;
+  background: var(--bg);
+}
 .interactive-wait {
   place-self: center;
   color: var(--text-muted);

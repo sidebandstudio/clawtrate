@@ -386,6 +386,11 @@ export class DesktopUpdateService {
     });
   }
 
+  /** An update was handed to the system in this run: it goes in as the app quits, or after. */
+  get handedOff(): boolean {
+    return this.handoff !== null;
+  }
+
   shutdown(): void {
     if (this.closed) return;
     this.closed = true;
