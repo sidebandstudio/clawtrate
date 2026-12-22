@@ -15,7 +15,7 @@ import type {
   TaskStatus,
   WorkMachine,
 } from "@clawtrate/core";
-import { plainPreview } from "@clawtrate/core";
+import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
 import { connectionsOf } from "./connections.ts";
 import {
   offeredBy,
@@ -171,6 +171,26 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
   };
 }
 
+/**
+ * The ids of a task's open requests, each as `askingOf` names one: only a list the engine gave in
+ * full and of the shape this app knows, never cut. Else none, and any request may still be open.
+ */
+function openRequestsOf(task: ShellTask): Pick<Task, "openRequests"> {
+  const open: unknown = task.openRequests;
+  if (
+    !Array.isArray(open) ||
+    open.length > MAX_OPEN_REQUEST_IDS ||
+    !open.every(
+      (each) =>
+        typeof each === "object" && each !== null && words(each.requestId) && words(each.turnId),
+    )
+  )
+    return {};
+  return {
+    openRequests: open.map((each) => cardId({ turnId: each.turnId, id: each.requestId })),
+  };
+}
+
 export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
   const asking = askingOf(task);
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
@@ -191,6 +211,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
     ...(asking === undefined ? {} : { asking }),
+    ...openRequestsOf(task),
     ...starterOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),

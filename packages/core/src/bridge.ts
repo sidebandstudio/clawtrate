@@ -1163,7 +1163,8 @@ export type BridgeCommand =
   | { type: "undoLearnedSkill"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
    * On the engine: put back what a bot ran on before another bot's Clawtrate tool moved it, its
-   * `runs-on-changed` line's `changeId`. Refused once the bot runs on something else again.
+   * `runs-on-changed` line's `changeId`. Refused once the bot runs on something else
+   * again, or any of it was chosen again.
    */
   | { type: "undoRunsOn"; botId: string; changeId: string; stamp: GatewayStamp }
   /**

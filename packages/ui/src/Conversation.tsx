@@ -193,7 +193,7 @@ import { itemIdentity, NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { prepareHistoryJump, rowAtEdge, turnAtLine } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
-import { openFoldsAround } from "./folds.ts";
+import { JUMP_OPENED, openFoldsAround } from "./folds.ts";
 import { foldCalls } from "./calls.ts";
 import { CallRow, type OpenedCalls } from "./CallRow.tsx";
 import { CallLayer, CallProvider } from "./Call.tsx";
@@ -240,7 +240,8 @@ const Turn = memo(function Turn({
   /** Who started the task, for the brief it wrote (F-565). */
   starter?: Starter | null;
 }) {
-  if (item.brief && starter) return <BriefTurn text={itemText(item)} starter={starter} />;
+  if (item.brief && starter)
+    return <BriefTurn text={itemText(item)} messageId={item.messageId} starter={starter} />;
   const role = item.role === "user" ? "user" : "assistant";
   const time = role === "user" && item.timestamp !== null ? fullDate(item.timestamp) : undefined;
   return (
@@ -900,7 +901,8 @@ const TranscriptView = memo(function TranscriptView({
   }, []);
   const follow = useCallback(() => {
     const element = scroller.current;
-    if (!element) return;
+    // A jump that opened a fold puts the view itself: its scroll is still to be seen (onScroll).
+    if (!element || element.querySelector(`[${JUMP_OPENED}]`)) return;
     // The browser reports a scroll a frame late, so an update can arrive before it. A view
     // moved up from where the end was put was scrolled away by the reader, and onScroll will
     // stop following it: so does this, instead of pulling it back (#3402).
@@ -1032,8 +1034,13 @@ const TranscriptView = memo(function TranscriptView({
     // Less than a pixel from where the end was put is rounding or a bounce: any more is the
     // reader's, and stops following however near the end it leaves them. Only a scroll down
     // that reaches the end follows it again, not the end coming to the reader (#3402).
+    // A jump into a fold it opened can scroll down past the old end, to a message with more below
+    // it: that is the jump's place, not the end followed (#4046).
     const kept =
-      following.current && followTop.current !== null && followTop.current - element.scrollTop < 1;
+      following.current &&
+      followTop.current !== null &&
+      followTop.current - element.scrollTop < 1 &&
+      !element.querySelector(`[${JUMP_OPENED}]`);
     const near = kept || (distance < 1 && element.scrollTop > lastTop.current);
     lastTop.current = element.scrollTop;
     if (kept && distance > 1 && !holdingQuestion.current) toEnd();

@@ -82,6 +82,14 @@ describe("Undo of a bot's own effort in an open task", () => {
     expect(drawn(applyEvents(open, [undone({})]))).toMatchObject({ from: "medium", undone: true });
   });
 
+  it("#4279: the line says which level Undo sets, and none where none was set", () => {
+    expect(drawn(snapshot({ ...LINE, from: "max", fromShown: "max" }))).toMatchObject({
+      from: "max",
+      back: "max",
+    });
+    expect(drawn(snapshot(LINE))).not.toHaveProperty("back");
+  });
+
   it("#4240: the engine's own mark of a newer change never reaches the drawn line", () => {
     expect(drawn(snapshot({ ...LINE, replacedBy: "c2" }))).toEqual({
       kind: "run-setting-changed",

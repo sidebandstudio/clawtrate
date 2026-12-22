@@ -16,7 +16,11 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { asMessage } from "../src/bots/files.ts";
 import { createBot, readBotFile, writeBotFile } from "../src/bots/index.ts";
-import { SETTING_CHANGED_SINCE, undoSetting } from "../src/bots/own-settings.ts";
+import {
+  SETTING_CHANGED_SINCE,
+  SETTING_NOTHING_TO_UNDO,
+  undoSetting,
+} from "../src/bots/own-settings.ts";
 import { ENGINE_PROTOCOL, startEngine, TOOLS_RULES } from "../src/index.ts";
 import type { EngineRecord } from "../src/record.ts";
 import { openDatabase } from "../src/schema.ts";
@@ -749,6 +753,51 @@ describe("#4239: Undo of a bot's own setting, and what the bot is told, when som
     d.undo(first!.changeId);
     expect(d.file("AGENTS.md").text).toBe(a);
     expect(d.lines().map((line) => line.undone)).toEqual([true, true]);
+  });
+
+  it("#4279: an older Undo marks the newer changes whose own Undo stopped, in any of the bot's tasks", async () => {
+    const d = direct();
+    const instructions = d.file("AGENTS.md").text;
+    const stops = d.failing("bot.setting.undo", broken);
+    await d.run(setInstructions, { text: "# Two\n" });
+    const first = d.lines()[0]!;
+    const made = { id: randomUUID(), kind: "task.create", payload: { botId: "ada" }, at: 2000 };
+    const other = String(d.record.commit(made).events[0]?.taskId);
+    d.context.taskId = other;
+    await d.run(setInstructions, { text: "# Three\n" });
+    await d.run(setInstructions, { text: "# Four\n" });
+    const newer = () =>
+      d.record
+        .snapshot(other)
+        .messages.flatMap(({ line }) => (line?.kind === "bot-setting-changed" ? [line] : []));
+    const [second, third] = newer();
+    // Each stops after its text is put back and before its line is marked.
+    for (const { changeId } of [third!, second!])
+      expect(() => d.undo(changeId, stops)).toThrow(unfinished);
+    expect(d.file("AGENTS.md").text).toBe("# Two\n");
+    expect(newer().map((line) => line.undone)).toEqual([false, false]);
+
+    d.undo(first.changeId);
+    expect(d.file("AGENTS.md").text).toBe(instructions);
+    expect([...d.lines(), ...newer()].map((line) => line.undone)).toEqual([true, true, true]);
+    for (const { changeId } of [first, second!, third!])
+      expect(() => d.undo(changeId)).toThrow(asMessage(SETTING_NOTHING_TO_UNDO));
+    expect(d.file("AGENTS.md").text).toBe(instructions);
+  });
+
+  it("#4279: a newer Undo leaves an older change whose own Undo stopped as it was", async () => {
+    const d = direct();
+    await d.run(setInstructions, { text: "# Mine\n" });
+    // The person saves while its Undo is on its way: theirs stays, and the change isn't undone.
+    const meets = d.failing("bot.setting.undoing", (command) => {
+      writeBotFile(d.root, "ada", "AGENTS.md", "# Theirs\n", d.file("AGENTS.md").hash);
+      return d.record.commit(command);
+    });
+    expect(() => d.undo(d.lines()[0]!.changeId, meets)).toThrow(changedSince);
+    await d.run(setInstructions, { text: "# Later\n" });
+    d.undo(d.lines()[1]!.changeId);
+    expect(d.file("AGENTS.md").text).toBe("# Theirs\n");
+    expect(d.lines().map((line) => line.undone)).toEqual([false, true]);
   });
 
   it("#4239: an Undo that can't be kept writes nothing, and one that meets a newer edit leaves it", async () => {

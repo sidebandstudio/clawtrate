@@ -552,3 +552,32 @@ describe("a reply doesn't stop a retry that waits for the reset (#4233)", () => 
     expect(await e.replies()).toEqual([REPLY]);
   });
 });
+
+describe("a reply kept for a retry the archive cancels (#4311)", () => {
+  it.each([
+    ["", false],
+    [", the engine restarting in between", true],
+  ])(
+    "#4311: the retry never runs after a restore, and the next message is given the reply, as after a cancel%s",
+    async (_, restarts) => {
+      const e = await engine();
+      const first = await e.send([ask("one", false), e.limited()]);
+      await e.ended(first);
+      await e.schedule(first);
+      await e.answer();
+      await e.cameBack();
+      await e.command("task.archive", { taskId: first.taskId });
+      expect((await e.task()).turns[0]).toMatchObject({
+        retry: { state: "cancelled", why: "stop" },
+      });
+      if (restarts) await e.restart();
+      await e.command("task.restore", { taskId: first.taskId });
+      await e.ended(await e.send([], "What did Bo say?"));
+      expect(e.given).toHaveLength(2);
+      expect(e.given[1]!.text).toContain("What did Bo say?");
+      expect(e.given[1]!.context).toContain(REPLY);
+      expect((await e.task()).turns).toHaveLength(2);
+      expect(await e.replies()).toEqual([REPLY]);
+    },
+  );
+});

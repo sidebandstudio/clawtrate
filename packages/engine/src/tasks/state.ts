@@ -14,8 +14,10 @@ import {
   ASKING_CALL_MAX_CHARS,
   ASKING_MAX_PATHS,
   ASKING_PROMPT_MAX_CHARS,
+  OPEN_REQUESTS_MAX,
   type RequestAction,
   type ShellAsking,
+  type ShellOpenRequest,
 } from "../wire/frames.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
@@ -103,27 +105,39 @@ function askedAction(json: unknown): RequestAction | undefined {
   };
 }
 
+/** The task states in which a task may have open requests, as `refreshTask` sets them. */
+const AT_WORK = ["waiting", "running", "queued"];
+
 /**
- * Each task's open request, the one it waits on: as `refreshTask` picks it, the first of its
- * running turn, else its first.
+ * Each waiting task's open request, the one it waits on: as `refreshTask` picks it, the first of
+ * its running turn, else its first. And each task at work with every request of it still open.
  */
-function openRequests(db: DatabaseSync): Map<string, ShellAsking> {
+function openRequests(db: DatabaseSync): {
+  asks: Map<string, ShellAsking>;
+  open: Map<string, ShellOpenRequest[]>;
+} {
   const picked = new Map<string, { row: Row; running: boolean }>();
-  // Each change refreshes the shell. Start with the waiting tasks so looking for one open
-  // request never scans the full history of answered requests in row order.
+  const open = new Map<string, ShellOpenRequest[]>();
+  // Each change refreshes the shell. Start with the tasks at work so looking for open requests
+  // never scans the full history of answered requests in row order.
   const rows = db
     .prepare(
       `SELECT requests.id, requests.turn_id, requests.task_id, requests.kind, requests.prompt,
-         requests.action_json, requests.created_at, turns.status AS turn_status
+         requests.action_json, requests.created_at, turns.status AS turn_status,
+         tasks.status AS task_status
        FROM tasks
          CROSS JOIN requests ON requests.task_id = tasks.id AND requests.status = 'open'
          JOIN turns ON turns.id = requests.turn_id
-       WHERE tasks.status = 'waiting' AND tasks.archived_at IS NULL
+       WHERE tasks.status IN (${AT_WORK.map(() => "?").join(", ")}) AND tasks.archived_at IS NULL
        ORDER BY requests.rowid`,
     )
-    .all();
+    .all(...AT_WORK);
   for (const row of rows) {
     const taskId = String(row.task_id);
+    const list = open.get(taskId) ?? [];
+    list.push({ requestId: String(row.id), turnId: String(row.turn_id) });
+    open.set(taskId, list);
+    if (row.task_status !== "waiting") continue;
     const running = row.turn_status === "running";
     const held = picked.get(taskId);
     if (held === undefined || (running && !held.running)) picked.set(taskId, { row, running });
@@ -140,12 +154,12 @@ function openRequests(db: DatabaseSync): Map<string, ShellAsking> {
       ...(action === undefined ? {} : { action }),
     });
   }
-  return asks;
+  return { asks, open };
 }
 
 /** The tasks not archived, pinned first, then by their last message (or creation), newest first. */
 export function shellTasks(db: DatabaseSync): ShellTask[] {
-  const asks = openRequests(db);
+  const { asks, open } = openRequests(db);
   return db
     .prepare(
       `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
@@ -189,7 +203,17 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
       ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
       ...(row.last_failure === "machine-away" && { cutOff: true as const }),
       ...(row.waits_for != null && { waitsFor: String(row.waits_for) }),
+      ...openRequestsOf(row, open.get(String(row.id)) ?? []),
     }));
+}
+
+/** A task's open requests while it is at work, left out when there are too many to list. */
+function openRequestsOf(
+  row: Row,
+  list: ShellOpenRequest[],
+): Pick<ShellTask, "openRequests"> | undefined {
+  if (!AT_WORK.includes(String(row.status)) || list.length > OPEN_REQUESTS_MAX) return undefined;
+  return { openRequests: list };
 }
 
 /** Each bot with how many archived tasks it has, omitted when none. */

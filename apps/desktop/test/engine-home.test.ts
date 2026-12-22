@@ -7,7 +7,13 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { agentsFor, engineAgents, engineHome, engineReachesHome } from "../src/engine/mode.ts";
+import {
+  agentsFor,
+  backgroundEngineHome,
+  engineAgents,
+  engineHome,
+  engineReachesHome,
+} from "../src/engine/mode.ts";
 import { startDesktopEngine, startEngineProcess } from "../src/engine/process.ts";
 import {
   fromThisComputer,
@@ -108,6 +114,25 @@ describe("the engine's home", () => {
       expect(readdirSync(run)).toEqual(["private"]);
     },
   );
+});
+
+describe("the background engine's folder the app looks in", () => {
+  it("is in the person's home only for a person's own launch", () => {
+    const person = vi.fn(() => "/the-person");
+    expect(backgroundEngineHome("production", null, person)).toBe(
+      join("/the-person", ".clawtrate-engine"),
+    );
+    person.mockClear();
+    for (const kind of ["refused", "windows", "sandbox"] as const) {
+      expect(backgroundEngineHome(kind, "/run/own", person)).toBe(
+        join("/run/own", "background-engine"),
+      );
+      expect(() => backgroundEngineHome(kind, null, person)).toThrow(
+        "An automated launch looks for an engine only in a data folder of its own.",
+      );
+    }
+    expect(person).not.toHaveBeenCalled();
+  });
 });
 
 describe("the engine's agents", () => {

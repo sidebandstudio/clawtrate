@@ -324,6 +324,19 @@ describe("#3704: progress notes fold into the run's list", () => {
     ]);
   });
 
+  it("#4046: a note in its run's list keeps its message's id, for a search result to land on", () => {
+    const named: FeedEntry<FeedRef> = {
+      type: "bubble",
+      id: "n1",
+      ref: { t: "text", text: "Checking the notes.", messageId: "m-note", progress: true },
+    };
+    const view = { commands: false, thinking: false, live: false };
+    const { hidden } = viewGroups(groupFeed<FeedRef>([named, action(look)], QUIET), view);
+    expect(hidden.flatMap((g) => (g.type === "bubble" ? [g.ref] : []))).toEqual([
+      { t: "note", text: "Checking the notes.", messageId: "m-note" },
+    ]);
+  });
+
   it("#3704: with thinking shown, a note stays in place", () => {
     const { shown } = viewGroups(groups, { commands: false, thinking: true, live: false });
     expect(keys(shown)).toEqual(["bubble", "bubble"]);
