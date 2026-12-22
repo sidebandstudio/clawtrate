@@ -56,6 +56,21 @@ function personWrote(context: ToolContext, event: StoredEvent): boolean {
   return context.record.view((state) => state.runningTurn(context.taskId)?.canSteer) === false;
 }
 
+/**
+ * How the first turn of a task an earlier attempt started has ended, as the event a wait takes
+ * would say: undefined while it is queued or running.
+ */
+function endedOf(
+  context: ToolContext,
+  turnId: string | undefined,
+): Pick<StoredEvent, "kind" | "payload"> | undefined {
+  const status = context.record.view((state) =>
+    turnId === undefined ? undefined : state.turn(turnId)?.status,
+  );
+  if (status === undefined || status === "queued" || status === "running") return undefined;
+  return { kind: "turn.ended", payload: { turnId, status } };
+}
+
 export const messageBot = defineTool({
   name: "message_bot",
   description:
@@ -85,40 +100,47 @@ export const messageBot = defineTool({
       return refuse(`${target.name} is not ready: it is ${target.status}.`);
     // Held before the start, so a call that does not wait has its reply come back to this task.
     const release = wait ? context.holdWait() : undefined;
-    let events;
+    let asked;
+    let ended;
+    let waited = false;
     try {
       const payload = { botId: target.id, text: message, replyBack: release === undefined };
-      events = startCounted(context, payload, "message_bot");
-    } catch (error) {
+      asked = startCounted(context, payload, "message_bot");
+      const turnId = asked.firstTurnId;
+      // Found, its first turn may have ended already: the answer is the record's, with no wait.
+      if (asked.found) ended = endedOf(context, turnId);
+      // Found and coming back here by itself, its reply starts a turn that carries on from it:
+      // waited for too, it would be answered twice.
+      if (ended === undefined && release !== undefined && !asked.comesBack) {
+        waited = true;
+        // Its first turn's end, or that turn cancelled before it started (by a Stop of this turn).
+        ended = await context.nextEvent(
+          (event) =>
+            ((event.kind === "turn.ended" || event.kind === "turn.cancelled") &&
+              event.payload.turnId === turnId) ||
+            personWrote(context, event),
+        );
+      }
+    } finally {
       release?.();
-      throw error;
     }
-    const taskId = String(events[0]?.taskId);
+    const { taskId, found } = asked;
     const started = `Started task ${taskId} of ${target.name}.`;
-    const naming = (text: string) => ({ text, startedTaskId: taskId });
-    if (!wait) return naming(started);
-    if (release === undefined) {
+    // A task an earlier attempt of this turn started is named by the call that started it alone.
+    const naming = (text: string) => (found ? text : { text, startedTaskId: taskId });
+    if (ended === undefined && !waited) {
+      // Found, its reply comes back here when it comes, as the wait it was asked with gave out.
+      if (found) context.commit("handoff.late", { taskId });
       return naming(
-        `${started} It did not wait for the reply: too many calls are waiting already.`,
+        wait && release === undefined
+          ? `${started} It did not wait for the reply: too many calls are waiting already.`
+          : started,
       );
     }
     const caller =
       context.elsewhere && context.turnId !== undefined
         ? context.startedThisTurn(context.turnId)
         : undefined;
-    const turnId = events.find((event) => event.kind === "message.sent")?.payload.startsTurn;
-    let ended;
-    try {
-      // Its first turn's end, or that turn cancelled before it started (by a Stop of this turn).
-      ended = await context.nextEvent(
-        (event) =>
-          ((event.kind === "turn.ended" || event.kind === "turn.cancelled") &&
-            event.payload.turnId === turnId) ||
-          personWrote(context, event),
-      );
-    } finally {
-      release();
-    }
     if (ended === undefined || !ended.kind.startsWith("turn.")) {
       // The reply still comes back here when it comes, with no turn of its own.
       context.commit("handoff.late", { taskId });

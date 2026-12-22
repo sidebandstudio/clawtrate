@@ -155,6 +155,7 @@ const toHandoff = (row: Row): Handoff => ({
   stop: orNull(row.stop, String) as HandoffStop | null,
   replyBack: row.reply_back === 1,
   replyLate: row.reply_back === 2,
+  taskOnly: row.reply_back === TASK_ONLY,
 });
 
 function destination(row: Row): Partial<WorkItem> {

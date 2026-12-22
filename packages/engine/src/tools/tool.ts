@@ -3,7 +3,15 @@ import type { z } from "zod";
 import type { AgentWork } from "../agents/setup.ts";
 import { readBotBytes } from "../bots/index.ts";
 import type { EngineRecord } from "../record.ts";
-import type { CommitResult, Message, Payload, StoredEvent } from "../types.ts";
+import type {
+  CommitResult,
+  Handoff,
+  Message,
+  Payload,
+  StateView,
+  StoredEvent,
+  Turn,
+} from "../types.ts";
 import type { FileStore } from "./files.ts";
 
 /** What a tool may use. The bot and task are the token's; a tool never takes them from its input. */
@@ -59,6 +67,8 @@ export interface ToolContext {
     count: number;
     handedOff?: boolean;
     replies?: Map<string, Message>;
+    /** Tasks an earlier attempt of this turn started, as its calls found them (`askedBefore`). */
+    found?: Set<string>;
   };
 }
 
@@ -72,29 +82,92 @@ export const MAX_TASKS_PER_TURN = 5;
 export type StartingTool = "message_bot" | "start_task";
 
 /**
- * Starts a task with `task.start` as the token's bot, counted against the running turn's limit;
- * the commit's events, or a refusal the agent reads. The task is bound to that turn and `tool`
- * in the same commit that makes it.
+ * The task an earlier attempt of `turn` started already for the same request, when `turn` retries
+ * a turn that stopped on a usage limit: from the failed turns it retries, oldest first, each in
+ * the order it made them, the first task started with the same tool, for the same bot, from
+ * exactly the same text with no files, that `found` does not hold yet. The text is the message the
+ * task's first turn was started with, never a later one. A `start_task` that hands the work over is
+ * never found: its turn ends handed off, not on a usage limit. Nor is a task whose first turn
+ * stopped on a usage limit itself, or was cancelled, its message with it. Undefined for any other
+ * turn, and when no earlier request is the same.
  */
-export function startCounted(
-  context: ToolContext,
-  payload: Payload,
-  tool: StartingTool,
-): CommitResult["events"] {
+export function askedBefore(
+  state: StateView,
+  turn: Turn,
+  ask: { tool: StartingTool; botId: string; text: unknown; handoff?: unknown },
+  found: ReadonlySet<string>,
+): Handoff | undefined {
+  if (turn.retryOf === undefined) return undefined;
+  if (ask.tool === "start_task" && ask.handoff !== undefined) return undefined;
+  const body = typeof ask.text === "string" ? ask.text.trim() : "";
+  if (body === "") return undefined;
+  const earlier: string[] = [];
+  for (let id: string | undefined = turn.retryOf; id !== undefined; id = state.turn(id)?.retryOf) {
+    earlier.unshift(id);
+  }
+  for (const handoff of earlier.flatMap((id) => state.handoffsOf(id))) {
+    if (found.has(handoff.taskId) || handoff.tool !== ask.tool || handoff.botId !== ask.botId) {
+      continue;
+    }
+    if (handoff.tool === "start_task" && (handoff.replyBack || handoff.taskOnly)) continue;
+    const ran = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
+    if (ran === undefined) continue;
+    // Its own run stopped on a usage limit too. Nothing runs it again, so this turn asks again.
+    if (ran.status === "failed" && ran.failureKind === "usage-limit") continue;
+    const asked = state.message(ran.messageId);
+    if (asked?.text === body && asked.files.length === 0) return handoff;
+  }
+  return undefined;
+}
+
+/** A task a call started, or found started already by an earlier attempt of its turn. */
+export interface Started {
+  taskId: string;
+  /** The task's first turn, as the task's start made it. */
+  firstTurnId: string | undefined;
+  /** An earlier attempt of the call's turn started it: this call started nothing. */
+  found?: true;
+  /** Found, and asked with no wait: its reply starts a turn of its own where it was asked. */
+  comesBack?: boolean;
+}
+
+/**
+ * Starts a task with `task.start` as the token's bot, counted against the running turn's limit,
+ * or a refusal the agent reads. The task is bound to that turn and `tool` in the same commit that
+ * makes it. A turn that retries one stopped on a usage limit starts nothing for a request an
+ * earlier attempt made already: it finds that task, once for each time the request was made
+ * (`askedBefore`), and the find counts against no limit.
+ */
+export function startCounted(context: ToolContext, payload: Payload, tool: StartingTool): Started {
   const turnId = runningTurn(context);
   const started = context.startedThisTurn(turnId);
+  const { botId, taskId } = context;
+  const ask = { tool, botId: String(payload.botId), text: payload.text, handoff: payload.handoff };
+  const found = context.record.view((state) => {
+    const turn = state.turn(turnId);
+    return turn && askedBefore(state, turn, ask, started.found ?? new Set());
+  });
+  if (found !== undefined) {
+    (started.found ??= new Set()).add(found.taskId);
+    const { taskId: at, turnId: first, replyBack: comesBack } = found;
+    return { taskId: at, firstTurnId: first ?? undefined, found: true, comesBack };
+  }
   if (started.count >= MAX_TASKS_PER_TURN) {
     return refuse(
       `This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`,
     );
   }
-  const { botId, taskId } = context;
   const startedBy = { botId, taskId, turnId, tool };
   const result = context.commit("task.start", { ...payload, startedBy });
   if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
   started.count += 1;
   if (tool === "start_task" && payload.handoff !== undefined) started.handedOff = true;
-  return result.events;
+  const sent = result.events.find((event) => event.kind === "message.sent");
+  const firstTurnId = sent?.payload.startsTurn;
+  return {
+    taskId: String(result.events[0]?.taskId),
+    firstTurnId: typeof firstTurnId === "string" ? firstTurnId : undefined,
+  };
 }
 
 /** A refusal the agent reads, as the tool's error. */
