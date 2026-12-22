@@ -10574,16 +10574,29 @@ describe("the iOS app", () => {
       ]);
       expect(await engineTasks(url, credential, ada!)).toHaveLength(2);
       await shoot("home-unsent", "dark");
-      await picturedSteps("home-switch", [
+      await steps("home-sent", [
         tap({ id: `recent-new:${ada}` }),
         waitFor({ id: "composer-field", text: `.*${words}.*` }),
         tap({ id: "send" }),
         waitFor(lit(`Noted: ${words}`), 90_000),
-        // The system's Back: held, it lists the pages beneath (#3490).
-        { longPressOn: back },
+      ]);
+      const held = await waitForLayout("Back", (at) => at.get(back.id)?.[0], { ms: 10_000 });
+      const heldX = Math.round((held.x1 + held.x2) / 2);
+      await picturedSteps("home-switch", [
+        // The system's Back: held, it lists the pages beneath (#3490). The menu opens under the
+        // finger, and letting go there chooses the row under it, so the hold slides below the
+        // menu's one row first (#4186), slowly: the menu opens only for a finger held still.
+        {
+          swipe: {
+            start: `${heldX},${Math.round((held.y1 + held.y2) / 2)}`,
+            end: `${heldX},${held.y2 + 40}`,
+            duration: 8_000,
+          },
+        },
         still,
-        // Held, Back opens its menu and the chat stays. If it went back instead, "Home" would name
-        // the whole list, and a tap on it would open the task in the middle.
+        // Held, Back opens its menu over itself and the chat stays. If it went back instead,
+        // "Home" would name the whole list, and a tap on it would open the task in the middle.
+        notSee(back),
         notSee(home),
         waitFor("Home"),
         capture("home-back-menu", "dark"),
