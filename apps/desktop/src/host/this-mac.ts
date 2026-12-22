@@ -426,7 +426,7 @@ export type ThisMacHooks = {
    */
   restart(): "restarting" | "working" | "quitting";
   /** The app's own engine's state, while it runs and is connected; else null. */
-  own(): Pick<ClawtrateState, "bots" | "connections"> | null;
+  own(): Pick<ClawtrateState, "bots" | "connections" | "engineWork"> | null;
   /** Adds a computer by its setup link and, with `show`, switches to it, as a typed code does. */
   add(link: string, show: boolean): Promise<OtherComputerAnswer>;
 };
@@ -928,7 +928,11 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     if (!empty || on) return empty;
     const state = own();
     return (
-      state !== null && state.bots.length === 0 && (state.connections?.accounts.length ?? 0) === 0
+      state !== null &&
+      state.bots.length === 0 &&
+      (state.connections?.accounts.length ?? 0) === 0 &&
+      // The last bot a move takes is gone from the list before the move is done with it.
+      state.engineWork?.move?.state !== "moving"
     );
   };
   const restarted = ({ restart }: ThisMacHooks): Done =>

@@ -2035,6 +2035,39 @@ describe("what the person can do about this Mac's background engine", () => {
     expect((await start(at)).here.status()).toMatchObject({ joined: true, offer: null });
   });
 
+  it.each(["Connect", "Try now"])(
+    "#4124: %s lists This Mac, with no restart, while a move of the app's last bot still runs",
+    async (button) => {
+      const at = mac();
+      const { owner, devices } = await background(at.home, { shares: button === "Connect" });
+      const opened = await start(at);
+      if (button === "Connect") {
+        await connected(opened.client!);
+        await presses(opened.here).press.without(drawn(opened.here));
+      }
+      await opened.quit();
+      const next = await start(at);
+      const { here } = next;
+      const { runtime } = await withOwn(at, next, { background: here });
+      // The bot has left the app's own engine, and the engine it goes to hasn't answered yet.
+      const bots = [{ id: "b1", name: "Wren" }];
+      const move = { id: "m1", bots, moved: 0, state: "moving" as const };
+      const { press, restarts } = presses(here, {
+        own: () => ({ bots: [], engineWork: { joined: true, move } }),
+        add: (link) => runtime.connect(link),
+      });
+      if (button === "Connect") {
+        expect(await press.connect(drawn(here), false)).toEqual({ kind: "done" });
+      } else {
+        await owner.call("device.code.create", {});
+        expect(await press.look()).toEqual({ kind: "done" });
+      }
+      expect(restarts()).toBe(0);
+      expect(here.status()).toMatchObject({ joined: true, offer: null });
+      await vi.waitFor(async () => expect(await devices()).toHaveLength(1));
+    },
+  );
+
   it("#4124: a press before the app has started, or once it quits, says so and does nothing", async () => {
     const at = mac();
     const { here, quit, devices } = await removedThere(at);
