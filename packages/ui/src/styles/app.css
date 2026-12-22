@@ -628,12 +628,13 @@ textarea {
   color: var(--text-faint);
 }
 
+/* As tall as what it holds: a time taller than a set height would hang below the title's line. */
 .task-mark {
   display: grid;
   flex: none;
   place-items: center;
   width: 12px;
-  height: 12px;
+  min-height: 12px;
 }
 
 .task-more .task-mark,
