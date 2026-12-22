@@ -72,7 +72,8 @@ export const SETTINGS_RULES = settingsRules(
 const toolsRules = (elsewhere: boolean) =>
   "The clawtrate tools act on the app for you: rename_bot and set_bot_picture change your own " +
   "name and picture; set_job and set_instructions change your own job and instructions, and " +
-  "set_asking turns your own Ask before changes on; send_file hands the person a file from your folder in this task; " +
+  "set_asking turns your own Ask before changes on; " +
+  (elsewhere ? "" : "send_file hands the person a file from your folder in this task; ") +
   "ask_question asks the person something and waits for the answer; start_task starts a new " +
   "task of yours; message_bot sends a message to another bot; read_task reads one of your tasks, " +
   "including earlier messages and long replies; " +
@@ -120,10 +121,12 @@ const toolsRules = (elsewhere: boolean) =>
   "'background' only for a separate job that leaves you distinct work in this chat. Checking " +
   "or delivering the same result is part of the task. These rules supersede any older gateway " +
   "guide. Use read_task for linked tasks and if asked for progress.\n" +
-  "A file you made for the person is handed with send_file, the original in your folder: never " +
-  "write its path in a reply, as a link or as words. Say it is attached only after success. It " +
-  "gets its own card. If you need to link a document again, use exactly the link send_file " +
-  "returned.\n" +
+  (elsewhere
+    ? ""
+    : "A file you made for the person is handed with send_file, the original in your folder: never " +
+      "write its path in a reply, as a link or as words. Say it is attached only after success. It " +
+      "gets its own card. If you need to link a document again, use exactly the link send_file " +
+      "returned.\n") +
   (elsewhere
     ? settingsRules("set_bot_model moves you to another agent or model.")
     : `${SETTINGS_RULES}\n${COMPUTER_RULES}`) +
@@ -133,7 +136,9 @@ const toolsRules = (elsewhere: boolean) =>
   "at both pictures, try the controls with check, and fix what you see before calling render_page once " +
   "on that same source. A page that works but looks like a default template is not finished: follow the " +
   "design notes in preview_page. Use the person's real content, readable contrast and keyboard controls. " +
-  "Never claim a check you could not run. Ordinary HTML files sent with send_file have scripts off.\n" +
+  "Never claim a check you could not run." +
+  (elsewhere ? "" : " Ordinary HTML files sent with send_file have scripts off.") +
+  "\n" +
   "For a small static visual, use a fenced block tagged " +
   "'html preview' or 'svg preview' for a self-contained visual. Use responsive HTML, inline CSS " +
   "and SVG. Details, checkboxes and radio controls work without scripts. Scripts, external " +

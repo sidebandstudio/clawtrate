@@ -828,10 +828,12 @@ export function createFixtureBridge(
   openedPictures: SavedFile[];
 } {
   const now = Date.now();
-  // Only OpenClaw upgrades a pairing, separates answering from writing, or has the
-  // Computer Use plugin. The engine keeps a retry's files itself.
+  // Only OpenClaw upgrades a pairing, separates answering from writing, has the Computer Use
+  // plugin, or judges a bot's name from its edits of its own file. The engine keeps a retry's
+  // files itself.
   const gateway =
     options.gateway === true ||
+    isBotNameScene(name) ||
     name.startsWith("access-") ||
     name === "approval-readonly" ||
     name === "question-readonly" ||

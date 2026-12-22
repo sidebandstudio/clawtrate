@@ -48,12 +48,28 @@ export interface MachineHub {
    */
   adapter(machineId: string, asked: RemoteFor): AgentAdapter | undefined;
   linked(machineId: string): boolean;
+  /**
+   * The runner's: the socket `session` was opened on closed while it was open, so how its turn
+   * ended there can't be known, even when its machine has linked again since.
+   */
+  dropped(session: AgentSession): boolean;
 }
 
 /** Why a turn with files doesn't run on a machine (#2531 copies them there). */
 export const NO_FILES_THERE = "Files can't go with a message to a bot on another machine yet.";
 /** Why a call there ended without its answer. */
 export const MACHINE_GONE = "The machine this bot works on disconnected.";
+/** A call there that ended as its machine's link closed, before it was answered. */
+export class MachineGoneError extends Error {
+  constructor() {
+    super(MACHINE_GONE);
+  }
+}
+/** A machine bots work on whose name isn't known any more. */
+export const ITS_MACHINE = "The machine this bot works on";
+/** Why a turn there ended whose machine's socket closed before its end was known (#2532). */
+export const cutOffLine = (machine = ITS_MACHINE): string =>
+  `${machine} disconnected. We couldn't confirm how this run ended.`;
 /** Why a call there ended when the machine never answered it, such as one too old to run turns. */
 export const NO_ANSWER_THERE = "The machine this bot works on didn't answer.";
 /** Why a turn there failed that its machine said finished, never having said it took it. */
@@ -87,6 +103,24 @@ export const LINE_CHARS = 4096;
 export const APPROVAL_CHARS = 32 * 1024;
 /** A work item's detail is cut to this long. */
 export const DETAIL_CHARS = 64 * 1024;
+/** A message is at most this long, past the longest reply a program writes. */
+export const MESSAGE_CHARS = 1024 * 1024;
+/**
+ * A turn takes at most this many messages, work items, approvals and questions, each counted once
+ * however often it changes: one every 9 seconds for a whole day.
+ */
+export const SHOWN_A_TURN = 10_000;
+/** At most this many of a turn's approvals and questions wait at once. */
+export const OPEN_ASKS = 64;
+/**
+ * The runner writes at most this much of a turn to the record: what the machine sent, a streaming
+ * reply each time it is written. A reply rewritten every 2 seconds as it streams counts each time,
+ * so this sits far above what a turn's own words take.
+ */
+export const KEPT_A_TURN = 128 * 1024 * 1024;
+/** Why a turn ended when its machine sent more than a turn takes, here or in the runner. */
+export const SENT_TOO_MUCH =
+  "The machine this bot works on sent more than a run can take, so the run was stopped.";
 /** At most this many commands in one list, and options in one request. */
 const MOST_COMMANDS = 512;
 const MOST_OPTIONS = 16;
@@ -283,6 +317,38 @@ function heardEvent(event: Members): AgentEvent | undefined {
   } as unknown as AgentEvent;
 }
 
+/** The turn a session runs now, as this side holds it. */
+interface Turn {
+  readonly id: string;
+  readonly calls: AbortController;
+  taken: boolean;
+  /** What it has taken of the machine's, by kind and id, and the approvals and questions open. */
+  readonly shown: Set<string>;
+  readonly open: Set<string>;
+}
+
+/**
+ * Whether `event` takes `turn` past what a turn takes (`MESSAGE_CHARS`, `SHOWN_A_TURN`,
+ * `OPEN_ASKS`); what it doesn't is counted. Another turn's goes on to the runner, which drops it.
+ */
+function pastLimits(turn: Turn | undefined, event: AgentEvent): boolean {
+  if (event.type !== "message" && event.type !== "work_item" && event.type !== "request") {
+    return false;
+  }
+  if (event.turnId !== turn?.id) return false;
+  if (event.type === "message" && event.text.length > MESSAGE_CHARS) return true;
+  const key = `${event.type}:${event.id}`;
+  if (!turn.shown.has(key)) {
+    if (turn.shown.size >= SHOWN_A_TURN) return true;
+    turn.shown.add(key);
+  }
+  if (event.type !== "request") return false;
+  if (event.status !== "open") return (turn.open.delete(event.id), false);
+  if (!turn.open.has(event.id) && turn.open.size >= OPEN_ASKS) return true;
+  turn.open.add(event.id);
+  return false;
+}
+
 /** A machine's capabilities for one agent, as it said them; none that don't fit. */
 function capabilitiesOf(value: unknown): AgentCapabilities | undefined {
   if (!isObject(value)) return undefined;
@@ -305,7 +371,7 @@ interface Remote {
    * The turn it runs now: only a tool call for it reaches this engine, and its calls in flight end
    * with it.
    */
-  turn: { readonly id: string; readonly calls: AbortController; taken: boolean } | undefined;
+  turn: Turn | undefined;
   /** The last turn the machine said ended. */
   ran?: string;
   readonly toolServer: ToolServer | undefined;
@@ -317,8 +383,11 @@ interface Remote {
    */
   readonly tickets: Map<string, string>;
   emit(event: AgentEvent): void;
-  /** Its program asked in `turnId` something that can't be shown, or not whole. */
-  unshown(turnId: unknown): void;
+  /**
+   * Ends `turnId`, the turn it runs now, failed in `message`, and the session, there as here: its
+   * program asked something that can't be shown, or not whole, or sent more than a turn takes.
+   */
+  stop(turnId: unknown, message: string): void;
 }
 
 interface Link {
@@ -338,6 +407,8 @@ export interface MachineHubOptions {
    * sent them for its cards, and no others.
    */
   names(botId: string): readonly { id: string; name: string }[];
+  /** A link is ready, its machine having said what its agents can do: once a link. */
+  back?(machineId: string): void;
 }
 
 const unanswered = (error: unknown): boolean =>
@@ -348,6 +419,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   const links = new Map<string, Link>();
   /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
   const heardOutside = new Map<string, number[]>();
+  /** The socket each session opened there runs on. */
+  const linkOf = new WeakMap<AgentSession, Link>();
 
   /**
    * `late`: what an answer that comes after the wait does, such as closing a session the machine
@@ -364,7 +437,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     answered?: () => void,
   ): Promise<unknown> =>
     new Promise((resolve, reject) => {
-      if (link.closed) return reject(new Error(MACHINE_GONE));
+      if (link.closed) return reject(new MachineGoneError());
       if (ended?.aborted) return reject(new Error(SESSION_CLOSED));
       const id = randomUUID();
       const closed = (): void => {
@@ -527,11 +600,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         }
         for (const listener of [...listeners]) listener(event);
       },
-      unshown(turnId) {
+      stop(turnId, message) {
         if (!isText(turnId) || turnId !== remote.turn?.id) return;
-        const failure = { kind: "other" as const, message: ASK_UNSHOWN };
+        const failure = { kind: "other" as const, message };
         remote.emit({ type: "turn_ended", turnId, outcome: "failed", failure });
-        // Its program waits on that approval there: the session ends, there as here.
+        // Its program waits on an answer there, or goes on sending: the session ends, there as here.
         closeThere();
         remote.emit({ type: "session", status: "closed" });
       },
@@ -610,7 +683,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         if (turn.files.length > 0) throw new Error(NO_FILES_THERE);
         endTurn();
         const calls = new AbortController();
-        remote.turn = { id: turn.turnId, calls, taken: false };
+        remote.turn = {
+          id: turn.turnId,
+          calls,
+          taken: false,
+          shown: new Set(),
+          open: new Set(),
+        };
         // Its start ends with the turn, or the session: one the machine ran to its end took it,
         // answered or not.
         // Taken as its answer is heard: its end may come in the same moment.
@@ -646,6 +725,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         await call(link, { kind: "call", sid, call: "close" }).catch(() => {});
       },
     };
+    linkOf.set(session, link);
     return session;
   };
 
@@ -681,7 +761,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                   return capabilities === undefined ? [] : [[agent, capabilities]];
                 }),
               );
+              // What waits for it is started once a link is ready: another list only says it again.
+              if (link.ready) return;
               link.ready = true;
+              options.back?.(machineId);
               return;
             }
             case "answer": {
@@ -700,10 +783,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               if (event === undefined) {
                 const { type, turnId } = body.event;
                 // Its program waits on an answer to what nobody here can see.
-                if (type === "request") remote.unshown(turnId);
+                if (type === "request") remote.stop(turnId, ASK_UNSHOWN);
                 return;
               }
               if (OUTSIDE_A_TURN.has(event.type) && !heardNow()) return;
+              if (pastLimits(remote.turn, event)) {
+                return remote.stop(body.event.turnId, SENT_TOO_MUCH);
+              }
               remote.emit(event);
               return;
             }
@@ -729,7 +815,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         close() {
           link.closed = true;
           if (links.get(machineId) === link) links.delete(machineId);
-          for (const waiting of link.calls.values()) waiting.reject(new Error(MACHINE_GONE));
+          for (const waiting of link.calls.values()) waiting.reject(new MachineGoneError());
           link.calls.clear();
           for (const remote of [...link.sessions.values()]) {
             remote.emit({ type: "session", status: "closed" });
@@ -738,6 +824,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       };
     },
     linked: (machineId) => links.get(machineId)?.ready === true,
+    dropped: (session) => linkOf.get(session)?.closed === true,
     adapter(machineId, asked) {
       const link = links.get(machineId);
       if (link?.ready !== true) return undefined;

@@ -801,6 +801,29 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       ).run(event.occurredAt, event.occurredAt, turnId);
     }
   },
+  "turn.requeued"(db, event) {
+    const turnId = value(event, "turnId");
+    db.prepare(
+      "UPDATE turns SET status = 'queued', started_at = NULL, can_steer = 0 WHERE id = ?",
+    ).run(turnId);
+    // Its attempt gave nothing, so it doesn't count as begun: the time limit counts from the begin
+    // whose input goes. Kept, ended, so the next attempt is a new one with ids of its own.
+    db.prepare(
+      `UPDATE turn_attempts SET phase = 'ended', started_at = NULL, updated_at = ?
+       WHERE turn_id = ? AND generation = (SELECT MAX(generation) FROM turn_attempts WHERE turn_id = ?)`,
+    ).run(event.occurredAt, turnId, turnId);
+  },
+  "turns.woken"(db, event) {
+    // Their starts are made anew behind this, in the order the turns were sent.
+    for (const turnId of event.payload.turnIds as string[]) {
+      db.prepare(
+        `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
+           updated_at = ?, last_error = 'Started again with its machine.'
+         WHERE kind = 'turn.start' AND status = 'pending'
+           AND json_extract(payload_json, '$.turnId') = ?`,
+      ).run(event.occurredAt, event.occurredAt, turnId);
+    }
+  },
   "agent.session"(db, event) {
     // Kept with the folder its session was opened in: the decider let it through only while that
     // folder is the one its subscription is confirmed on, in this same commit, so that is the one

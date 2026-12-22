@@ -236,6 +236,55 @@ test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: remo
   }
 });
 
+test("#4082: Remove from the page of a computer that isn't in use removes it, and This Mac stays in use", async ({
+  page,
+}) => {
+  test.setTimeout(150_000);
+  const dir = mkdtempSync(join(tmpdir(), "cm-"));
+  const stops: (() => Promise<unknown>)[] = [];
+  try {
+    const made = await openHost(page, dir, stops);
+    made.install.open();
+    await addBox(page);
+    const first = page.getByTestId("first-run");
+    await expect(first.getByText("On box", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press("Escape");
+    await expect(first).toHaveCount(0);
+
+    // Settings › Computers: back to This Mac, so box isn't in use.
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    const computers = settings.getByRole("button", { name: /^Computers/ }).first();
+    await computers.click();
+    const here = settings.locator('[data-machine="here"]');
+    await here.getByRole("button", { name: /^Switch/ }).click();
+    await expect
+      .poll(() => made.machines.client.state.botHomes?.find((home) => home.current)?.kind)
+      .toBe("here");
+    // The window goes to the computer now in use: Computers, opened again if it closed.
+    if ((await settings.count()) === 0) await page.keyboard.press("ControlOrMeta+,");
+    if (!(await here.isVisible())) await computers.click();
+    await expect(here).toContainText("Your bots");
+
+    const row = settings.locator('[data-machine="ssh"]');
+    await row.locator(".mh-open").click();
+    await settings.getByRole("button", { name: "Remove Clawtrate from box…" }).click();
+    const sheet = page.getByTestId("machine-remove");
+    await expect(sheet.getByRole("heading", { name: "Remove Clawtrate from box?" })).toBeVisible();
+    await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(sheet).toHaveCount(0, { timeout: 30_000 });
+    await expect(settings.getByTestId("machine-removed")).toContainText(
+      "Removed Clawtrate from box. Your bots and their files stay there.",
+    );
+    await expect(row).toHaveCount(0);
+    await expect(here).toContainText("Your bots");
+    expect(made.machines.client.state.connection.machine?.list ?? []).toEqual([]);
+  } finally {
+    for (const stop of stops) await stop().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("#2627: a setup code that connects from Settings › Add a machine closes both sheets itself, and the keyboard is back on Add a machine", async ({
   page,
 }) => {

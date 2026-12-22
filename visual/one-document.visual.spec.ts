@@ -24,8 +24,10 @@ const REPORT_WORD = "artifact_managed_media_d0c0a002-1b2c-4d3e-8f40-5a6b7c8d9e42
 const ROTA = "artifact_managed_media_d0c0a003-1b2c-4d3e-8f40-5a6b7c8d9e43";
 
 const library = (page: Page) => page.locator("#work-tabpanel-files");
-const report = (page: Page) => library(page).locator('[data-document="document-trail-report"]');
-const guide = (page: Page) => library(page).locator('[data-document="document-ridge-guide"]');
+const report = (page: Page) =>
+  library(page).locator('[data-document="d0c0e001-1b2c-4d3e-8f40-5a6b7c8d9e51"]');
+const guide = (page: Page) =>
+  library(page).locator('[data-document="d0c0e002-1b2c-4d3e-8f40-5a6b7c8d9e52"]');
 const pinned = (page: Page) => page.getByTestId("library-pinned");
 const chip = (page: Page, name: string) =>
   library(page).getByRole("button", { name: `Open ${name}`, exact: true });
@@ -142,7 +144,7 @@ for (const size of [WIDE, PHONE]) {
       await open(page);
       const fold = library(page).getByRole("button", { name: /^\d+ earlier files?$/ });
       // The first files of the task, and the guide counted once.
-      await expect(fold).toHaveText("7 earlier files");
+      await expect(fold).toHaveText("6 earlier files");
       await fold.click();
       const earlier = page.getByTestId("sent-earlier");
       await expect(guide(page)).toHaveAttribute("data-compact", "true");

@@ -111,5 +111,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto is working
+  - status: "Otto: I couldn't make that change."
 - status

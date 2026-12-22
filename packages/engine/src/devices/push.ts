@@ -7,11 +7,12 @@ import { ENGINE_PUSH, httpsAddressProblem } from "../address.ts";
 import { sealBrief, type PushKey } from "./brief.ts";
 
 /**
- * What happened: a question or an approval card waits, a turn ended finished or failed, or a
- * routine's run ended with a reply.
+ * What happened: a question or an approval card waits, a turn ended finished or failed, its
+ * machine disconnected before its end was known, or a routine's run ended with a reply.
  */
-export type PushKind = "question" | "approval" | "finished" | "failed" | "routine";
+export type PushKind = "question" | "approval" | "finished" | "failed" | "disconnected" | "routine";
 
+/** The kinds a device switches off: `failed` switches `disconnected` off with it. */
 const PUSH_KINDS: readonly string[] = ["question", "approval", "finished", "failed", "routine"];
 
 /** The environment setting that names the sender's address, https only. */
@@ -105,7 +106,9 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
     return payload.kind === "approval" ? "approval" : "question";
   }
   if (kind !== "turn.ended") return undefined;
-  if (payload.status === "failed") return "failed";
+  if (payload.status === "failed") {
+    return payload.failureKind === "machine-away" ? "disconnected" : "failed";
+  }
   if (payload.status !== "finished") return undefined;
   // The handoff itself only started the work. Its task will notify when the work is done.
   if (typeof payload.delegatedTaskId === "string") return undefined;
@@ -272,7 +275,7 @@ export function pushAllowed(
 ): boolean {
   if (choices === null) return true;
   const { quiet, offKinds = [], off = [], tasks = [] } = choices;
-  if (offKinds.includes(kind)) return false;
+  if (offKinds.includes(kind === "disconnected" ? "failed" : kind)) return false;
   if (quiet !== undefined && quiet.on !== false) {
     const minuteOf = (time: PushClockTime) => time.hour * 60 + time.minute;
     const parts = new Intl.DateTimeFormat("en-US", {

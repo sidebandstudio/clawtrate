@@ -1,0 +1,13 @@
+- status
+- region "mac-mini":
+  - button "Back to Computers"
+  - heading "mac-mini" [level=3]
+  - text: Over SSH Not connected
+  - button "Remove Clawtrate from mac-mini…"
+  - alertdialog "Remove Clawtrate from mac-mini?":
+    - heading "Remove Clawtrate from mac-mini?" [level=2]
+    - button "Close"
+    - alert: Couldn't update the list of computers. mac-mini is still on it.
+    - button "Try again"
+  - status
+- status

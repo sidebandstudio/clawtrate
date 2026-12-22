@@ -255,19 +255,19 @@ test.describe("library pins behaviour", () => {
   }) => {
     await open(page);
     const fold = library(page).getByRole("button", { name: /^\d+ earlier files?$/ });
-    await expect(fold).toHaveText("6 earlier files");
+    await expect(fold).toHaveText("5 earlier files");
     await fold.click();
     const earlier = page.getByTestId("sent-earlier");
     const name = (await earlier.locator(".file-name").first().textContent())!;
     await pin(page, name).click();
     await expect(pinned(page).locator(".file-name")).toHaveText([name]);
-    await expect(fold).toHaveText("5 earlier files");
+    await expect(fold).toHaveText("4 earlier files");
     await expect(earlier.locator(".file-name")).not.toContainText([name]);
     // Unpinned, with the fold closed: it opens, so the row and its focused pin stay in view.
     await fold.click();
     await expect(earlier).toHaveCount(0);
     await unpin(page, name).click();
-    await expect(fold).toHaveText("6 earlier files");
+    await expect(fold).toHaveText("5 earlier files");
     await expect(fold).toHaveAttribute("aria-expanded", "true");
     await expect(earlier.locator(".file-name").first()).toHaveText(name);
     await expect(pin(page, name)).toBeFocused();

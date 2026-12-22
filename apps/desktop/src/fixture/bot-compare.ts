@@ -4,6 +4,7 @@
 // reader. Made up here; nothing in it is anyone's.
 
 import type { ChatFileRead } from "@clawtrate/core";
+import type { Exchange } from "./engine-task.ts";
 
 const SECOND = 1000;
 
@@ -91,62 +92,41 @@ const CAMP_LOG_TEXT = Array.from(
 ).join("\n");
 
 /** The three answers that hand the files over, after the scene's own rows. */
-export function compareRows(
-  start: number,
-  attachment: (id: string, label: string, mimeType: string, size: number) => unknown,
-) {
+export function compareRows(start: number): Exchange[] {
   const first = notes(false);
   const second = notes(true);
   return [
     {
-      role: "user",
-      content: "Write up the trail notes and a packing list.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here are the notes and the list." },
-        attachment(NOTES_FIRST, COMPARE_NOTES, "text/markdown", first.length),
-        attachment(PACKING, "packing-list.txt", "text/plain", PACKING_LIST.length),
+      ask: "Write up the trail notes and a packing list.",
+      at: start + 120 * SECOND,
+      turn: "run-files-3",
+      reply: "Here are the notes and the list.",
+      repliedAt: start + 122 * SECOND,
+      files: [
+        { id: NOTES_FIRST, name: COMPARE_NOTES, type: "text/markdown", size: first.length },
+        { id: PACKING, name: "packing-list.txt", type: "text/plain", size: PACKING_LIST.length },
       ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
     },
     {
-      role: "user",
-      content: "Start half an hour earlier, and add the river crossing.",
-      timestamp: start + 300 * SECOND,
-      __openclaw: { id: "row-9", seq: 9 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Done. Here are the notes again." },
-        attachment(NOTES_SECOND, COMPARE_NOTES, "text/markdown", second.length),
+      ask: "Start half an hour earlier, and add the river crossing.",
+      at: start + 300 * SECOND,
+      turn: "run-files-4",
+      reply: "Done. Here are the notes again.",
+      repliedAt: start + 302 * SECOND,
+      files: [
+        { id: NOTES_SECOND, name: COMPARE_NOTES, type: "text/markdown", size: second.length },
       ],
-      timestamp: start + 302 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-10", seq: 10, runId: "run-files-4" },
     },
     {
-      role: "user",
-      content: "Send the camp log, and the notes once more.",
-      timestamp: start + 480 * SECOND,
-      __openclaw: { id: "row-11", seq: 11 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here is the log, and the notes." },
-        attachment(CAMP_LOG, "camp-log.txt", "text/plain", CAMP_LOG_TEXT.length),
-        attachment(NOTES_THIRD, COMPARE_NOTES, "text/markdown", second.length),
+      ask: "Send the camp log, and the notes once more.",
+      at: start + 480 * SECOND,
+      turn: "run-files-5",
+      reply: "Here is the log, and the notes.",
+      repliedAt: start + 482 * SECOND,
+      files: [
+        { id: CAMP_LOG, name: "camp-log.txt", type: "text/plain", size: CAMP_LOG_TEXT.length },
+        { id: NOTES_THIRD, name: COMPARE_NOTES, type: "text/markdown", size: second.length },
       ],
-      timestamp: start + 482 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-12", seq: 12, runId: "run-files-5" },
     },
   ];
 }
@@ -196,29 +176,26 @@ const longLine = (word: string) =>
   `${"cairn ridge saddle ford ".repeat(5_400)}${word} ${"ridge ".repeat(200)}`.trimEnd();
 
 /** The long-lines scene's answer: two one-line logs at the comparison's bound. */
-export function longRows(
-  start: number,
-  attachment: (id: string, label: string, mimeType: string, size: number) => unknown,
-) {
+export function longRows(start: number): Exchange[] {
+  const log = (id: string, name: string, text: string) => ({
+    id,
+    name,
+    type: "text/plain",
+    size: text.length,
+  });
   return [
     {
-      role: "user",
-      content: "Send the two route logs.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here they are." },
-        attachment(LONG_A, "route-log.txt", "text/plain", longLine("north").length),
-        attachment(LONG_B, "route-log.txt", "text/plain", longLine("south").length),
-        attachment(BUSY_A, "gauge-log.txt", "text/plain", busy("A").length),
-        attachment(BUSY_B, "gauge-log.txt", "text/plain", busy("B").length),
+      ask: "Send the two route logs.",
+      at: start + 120 * SECOND,
+      turn: "run-files-3",
+      reply: "Here they are.",
+      repliedAt: start + 122 * SECOND,
+      files: [
+        log(LONG_A, "route-log.txt", longLine("north")),
+        log(LONG_B, "route-log.txt", longLine("south")),
+        log(BUSY_A, "gauge-log.txt", busy("A")),
+        log(BUSY_B, "gauge-log.txt", busy("B")),
       ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
     },
   ];
 }

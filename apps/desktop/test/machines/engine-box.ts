@@ -282,6 +282,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
             }),
           });
         case "install":
+          uninstalled = false;
           return answer({ stdout: lines({ result: say.install ?? "installed" }) });
         case "service":
           return json(say.service ?? { installed: true, running: true, lingering: "on" });
