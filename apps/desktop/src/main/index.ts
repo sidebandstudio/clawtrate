@@ -1094,7 +1094,7 @@ async function startInterface(): Promise<void> {
     // This Mac's background engine: the same guard, and none once the app quits.
     if (isBackgroundEngineCommand(command)) {
       const still = stillAppPage(event);
-      return answerBackgroundEngineCommand(command, backgroundEngine, () => !quitting && still());
+      return answerBackgroundEngineCommand(command, backgroundEngine, still, () => quitting);
     }
     // Another computer's setup link is a credential: only the app's own page uses one, only while
     // that page is still there, and only values come back.

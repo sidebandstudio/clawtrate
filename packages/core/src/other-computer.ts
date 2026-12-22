@@ -58,12 +58,27 @@ export type BackgroundEngineAnswer =
   | { kind: "sharing-off" }
   /** One of the app's own bots is working, so Clawtrate doesn't restart. */
   | { kind: "working" }
-  /** Another press is under way, or Clawtrate is quitting: nothing was done. */
-  | { kind: "busy" }
+  /** Nothing was done for now: `message` says why, and when to press again. */
+  | { kind: "busy"; message: string }
   /** It didn't connect, and nothing is left there: "Couldn't connect. Press Try again." */
   | { kind: "failed" }
-  /** Not on this host, this page or this build. */
-  | { kind: "refused" };
+  /** Nothing was done, and pressing again won't change that: `message` says what to do instead. */
+  | { kind: "refused"; message: string };
+
+/** What a press that did nothing says (`BackgroundEngineAnswer`'s `message`). */
+export const BACKGROUND_ENGINE_SAYS = {
+  /** Another press is under way. */
+  pressing: "Clawtrate is still doing what you asked. Try again once it's done.",
+  /** Clawtrate hasn't finished starting. */
+  starting: "Clawtrate is still starting. Try again in a moment.",
+  /** Clawtrate is quitting, or restarting. */
+  quitting: "Clawtrate is quitting. Open it again to try.",
+  /** The button isn't one for what is so now. */
+  "not-offered":
+    "You can't do that from here now. Close this and open it again to see what you can do.",
+  /** Not Clawtrate's own window, or a version of Clawtrate that doesn't do this. */
+  "not-here": "Clawtrate can't do that here. Use the Clawtrate app on this Mac.",
+} as const;
 
 /** A pasted setup link, read before anything connects. */
 export type OtherComputerRead =

@@ -3,7 +3,7 @@
 // are answered here and not by a window's session: only for the app's own page while it is still
 // there (`caller`), only by a launch that looks for that engine at all, and always as a value.
 
-import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
+import { BACKGROUND_ENGINE_SAYS, type BridgeCommand, type BridgeResultFor } from "@clawtrate/core";
 import type { ThisMac } from "../host/this-mac.ts";
 
 export type BackgroundEngineCommand = Extract<
@@ -22,19 +22,25 @@ export const isBackgroundEngineCommand = (
   command: BridgeCommand,
 ): command is BackgroundEngineCommand => command.type.startsWith("backgroundEngine");
 
-/** One of them, on `here`; refused when this launch doesn't look for it, or for another page. */
+/**
+ * One of them, on `here`; refused when this launch doesn't look for it, or for another page, and
+ * busy once the app quits.
+ */
 export async function answerBackgroundEngineCommand<C extends BackgroundEngineCommand>(
   command: C,
   here: Pick<ThisMac, "press" | "check"> | null,
   caller: () => boolean,
+  quitting: () => boolean = () => false,
 ): Promise<BridgeResultFor<C>> {
   type Answer = BridgeResultFor<C>;
   // A screen's look answers nothing: what it found is on the state.
   if (command.type === "backgroundEngineCheck") {
-    if (here !== null && caller()) await here.check().catch(() => {});
+    if (here !== null && caller() && !quitting()) await here.check().catch(() => {});
     return undefined as Answer;
   }
-  if (here === null || !caller()) return { kind: "refused" } as Answer;
+  if (here === null || !caller())
+    return { kind: "refused", message: BACKGROUND_ENGINE_SAYS["not-here"] } as Answer;
+  if (quitting()) return { kind: "busy", message: BACKGROUND_ENGINE_SAYS.quitting } as Answer;
   try {
     switch (command.type) {
       case "backgroundEngineLook":

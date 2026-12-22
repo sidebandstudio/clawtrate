@@ -1799,7 +1799,7 @@ describe("what the person can do about this Mac's background engine", () => {
     expect(await (await background(at.home)).devices()).toEqual([]);
   });
 
-  it("#4124: a second press while one runs is refused, and one device is made", async () => {
+  it("#4124: a second press while one runs says to try again once it's done, and one device is made", async () => {
     const at = mac();
     const { here, devices } = await removedThere(at);
     const { press, restarts } = presses(here);
@@ -1809,7 +1809,11 @@ describe("what the person can do about this Mac's background engine", () => {
       press.connect(shown, false),
       press.look(),
     ]);
-    expect(answers).toEqual([{ kind: "done" }, { kind: "busy" }, { kind: "busy" }]);
+    const busy = {
+      kind: "busy",
+      message: "Clawtrate is still doing what you asked. Try again once it's done.",
+    };
+    expect(answers).toEqual([{ kind: "done" }, busy, busy]);
     expect(await devices()).toHaveLength(1);
     expect(restarts()).toBe(1);
   });
@@ -2000,7 +2004,7 @@ describe("what the person can do about this Mac's background engine", () => {
     },
   );
 
-  it("#4124: Open without them and Remove are refused beside the app's own bots, and nothing changes", async () => {
+  it("#4124: Open without them and Remove beside the app's own bots say what to do, and nothing changes", async () => {
     const at = mac();
     await ownWithABot(at);
     const { devices } = await background(at.home);
@@ -2009,8 +2013,13 @@ describe("what the person can do about this Mac's background engine", () => {
     const { press, restarts } = presses(first.here);
     const shown = drawn(first.here);
     expect(shown.app).toBe("beside");
-    expect(await press.without(shown)).toEqual({ kind: "refused" });
-    expect(await press.remove(shown)).toEqual({ kind: "refused" });
+    const refused = {
+      kind: "refused",
+      message:
+        "You can't do that from here now. Close this and open it again to see what you can do.",
+    };
+    expect(await press.without(shown)).toEqual(refused);
+    expect(await press.remove(shown)).toEqual(refused);
     expect(restarts()).toBe(0);
     expect(await devices()).toHaveLength(1);
     expect(existsSync(join(at.notes, "without.json"))).toBe(false);
@@ -2026,20 +2035,27 @@ describe("what the person can do about this Mac's background engine", () => {
     expect((await start(at)).here.status()).toMatchObject({ joined: true, offer: null });
   });
 
-  it("#4124: no press is answered before the app has started, or once it quits", async () => {
+  it("#4124: a press before the app has started, or once it quits, says so and does nothing", async () => {
     const at = mac();
     const { here, quit, devices } = await removedThere(at);
     const shown = drawn(here);
-    expect(await here.press.connect(shown, false)).toEqual({ kind: "refused" });
-    expect(await here.press.look()).toEqual({ kind: "refused" });
+    const starting = {
+      kind: "busy",
+      message: "Clawtrate is still starting. Try again in a moment.",
+    };
+    expect(await here.press.connect(shown, false)).toEqual(starting);
+    expect(await here.press.look()).toEqual(starting);
     const { restarts } = presses(here);
     await quit();
-    expect(await here.press.connect(shown, false)).toEqual({ kind: "refused" });
+    expect(await here.press.connect(shown, false)).toEqual({
+      kind: "busy",
+      message: "Clawtrate is quitting. Open it again to try.",
+    });
     expect(await devices()).toEqual([]);
     expect(restarts()).toBe(0);
   });
 
-  it("#4124: with the switch off, or from another page, every press is refused and nothing runs", async () => {
+  it("#4124: with the switch off, from another page, or while quitting, every press says why and nothing runs", async () => {
     expect(JOINS_THIS_MAC).toBe(false);
     const shown: BackgroundEngineDrawn = { state: "open", offer: "sharing-off", app: "beside" };
     const commands: BridgeCommand[] = [
@@ -2058,23 +2074,37 @@ describe("what the person can do about this Mac's background engine", () => {
       },
       check: async () => void pressed.push("check"),
     };
+    const refused = {
+      kind: "refused",
+      message: "Clawtrate can't do that here. Use the Clawtrate app on this Mac.",
+    };
     for (const command of commands) {
       const sent = command as BackgroundEngineCommand;
       expect(isBackgroundEngineCommand(command)).toBe(true);
-      expect(await answerBackgroundEngineCommand(sent, null, () => true)).toEqual({
-        kind: "refused",
-      });
-      expect(await answerBackgroundEngineCommand(sent, here, () => false)).toEqual({
-        kind: "refused",
-      });
+      expect(await answerBackgroundEngineCommand(sent, null, () => true)).toEqual(refused);
+      expect(await answerBackgroundEngineCommand(sent, here, () => false)).toEqual(refused);
+      expect(
+        await answerBackgroundEngineCommand(
+          sent,
+          here,
+          () => true,
+          () => true,
+        ),
+      ).toEqual({ kind: "busy", message: "Clawtrate is quitting. Open it again to try." });
     }
     // A screen's look answers nothing, and doesn't look either.
-    for (const [given, caller] of [
-      [null, true],
-      [here, false],
+    for (const [given, caller, quitting] of [
+      [null, true, false],
+      [here, false, false],
+      [here, true, true],
     ] as const)
       expect(
-        await answerBackgroundEngineCommand({ type: "backgroundEngineCheck" }, given, () => caller),
+        await answerBackgroundEngineCommand(
+          { type: "backgroundEngineCheck" },
+          given,
+          () => caller,
+          () => quitting,
+        ),
       ).toBeUndefined();
     expect(pressed).toEqual([]);
   });
@@ -2238,5 +2268,231 @@ describe("what the person can do about this Mac's background engine", () => {
     const [, , pressed] = await Promise.all([here.check(), here.check(), press.look()]);
     expect(pressed).toEqual({ kind: "done" });
     expect(asked.every((request) => request === "status")).toBe(true);
+  });
+
+  /** A new code for this Mac's engine at `host`, as Add a computer makes it. */
+  const linkFor = async (owner: EngineClient, host: string) => {
+    const { code } = (await owner.call("device.code.create", { host })) as { code: string };
+    return engineLink(host, code);
+  };
+  /** The names the list shows beside the app's own engine. */
+  const names = ({ runtime }: Awaited<ReturnType<typeof withOwn>>) =>
+    (runtime.client.state.botHomes ?? []).map(({ name }) => name);
+
+  it.each(["device", "sharing"] as const)(
+    "#4124: Connect works at the start after the %s there ended while the app was closed",
+    async (how) => {
+      const at = mac();
+      const { owner, devices } = await background(at.home);
+      const first = await start(at);
+      await connected(first.client!);
+      await first.quit();
+      if (how === "device")
+        await owner.call("device.revoke", { deviceId: (await devices())[0]!.id });
+      else await owner.call("sharing.off", {});
+      const { here } = await start(at);
+      expect(here.engine).toBeNull();
+      const { press, restarts } = presses(here, { own: nothing });
+      expect(await press.connect(drawn(here), how === "sharing")).toEqual({ kind: "done" });
+      expect(await press.look()).toEqual({ kind: "done" });
+      expect(restarts()).toBe(1);
+      expect(await devices()).toHaveLength(1);
+      expect((await start(at)).here.status()).toMatchObject({ joined: true, offer: null });
+    },
+  );
+
+  /** Opened without This Mac, then started again, with `bots` in the app's own engine or none. */
+  async function openedWithout(at: Mac, bots: boolean) {
+    const engine = await background(at.home);
+    const opened = await start(at);
+    await connected(opened.client!);
+    expect(await presses(opened.here).press.without(drawn(opened.here))).toEqual({
+      kind: "done",
+    });
+    await opened.quit();
+    if (bots) await ownWithABot(at);
+    const second = await start(at);
+    expect(second.here.shown()).toMatchObject({ offer: "opened-without", app: "beside" });
+    const app = await withOwn(at, second, { background: second.here });
+    return { ...engine, second, app };
+  }
+
+  it.each([true, false])(
+    "#4124: opened without This Mac, then added with a setup link and removed: removed stays removed after a restart (own bots: %s)",
+    async (bots) => {
+      const at = mac();
+      const { owner, port, devices, second, app } = await openedWithout(at, bots);
+      expect(await app.runtime.connect(await linkFor(owner, `127.0.0.1:${port}`))).toEqual({
+        kind: "connected",
+      });
+      // The session kept out of the list is let go of: This Mac is the list's now.
+      expect(await keptAt(at)).toHaveLength(1);
+      await vi.waitFor(async () => expect(await devices()).toHaveLength(1));
+      expect(existsSync(join(at.notes, "without.json"))).toBe(false);
+      expect(await app.runtime.forget()).toEqual({ state: "removed" });
+      expect(second.here.status()).toMatchObject({ joined: false, offer: "computer-removed" });
+      await vi.waitFor(async () => expect(await devices()).toEqual([]));
+      await app.quit();
+      expect(await keptAt(at)).toEqual([]);
+      const next = await start(at);
+      expect(next.here.status()).toMatchObject({ joined: false, offer: "computer-removed" });
+      expect(await devices()).toEqual([]);
+    },
+  );
+
+  it("#4124: opened without This Mac, then added with a setup link: the next start lists it once", async () => {
+    const at = mac();
+    const { owner, port, devices, app } = await openedWithout(at, true);
+    await app.runtime.connect(await linkFor(owner, `127.0.0.1:${port}`));
+    await app.quit();
+    const next = await start(at);
+    expect(next.here.status()).toMatchObject({ joined: true, offer: null });
+    const again = await withOwn(at, next, { background: next.here });
+    expect(names(again).filter((name) => name === "This Mac")).toHaveLength(1);
+    expect(await devices()).toHaveLength(1);
+  });
+
+  it.each(["answers", "is stopped"])(
+    "#4124: opened without This Mac, Connect beside the app's own bots, Try now, Remove: removed stays removed after a restart (the engine %s at Try now)",
+    async (how) => {
+      const at = mac();
+      const engine = await openedWithout(at, true);
+      const { second, app, devices } = engine;
+      const { press } = presses(second.here, { add: (link) => app.runtime.connect(link) });
+      expect(await press.connect(drawn(second.here), false)).toEqual({ kind: "done" });
+      expect(await keptAt(at)).toHaveLength(1);
+      if (how === "is stopped") await engine.close();
+      expect(await press.look()).toEqual({ kind: "done" });
+      expect(await app.runtime.forget()).toEqual({ state: "removed" });
+      expect(await keptAt(at)).toEqual([]);
+      expect(second.here.status()).toMatchObject({ joined: false, offer: "computer-removed" });
+      await app.quit();
+      if (how === "is stopped") await background(at.home, { port: engine.port });
+      const next = await start(at);
+      expect(next.here.status()).toMatchObject({ joined: false, offer: "computer-removed" });
+      const listed = await withOwn(at, next, { background: next.here });
+      expect(names(listed)).not.toContain("This Mac");
+      expect(await keptAt(at)).toEqual([]);
+      if (how === "answers") await vi.waitFor(async () => expect(await devices()).toEqual([]));
+    },
+  );
+
+  it("#4124: the app open on This Mac connects again after the same engine was added by another address and restarted", async () => {
+    const at = mac();
+    const engine = await background(at.home);
+    const far = "studio.example.com";
+    const open = (url: string, host?: string) =>
+      url.includes(far) ? dial(`ws://127.0.0.1:${engine.port}/ws`, far) : dial(url, host);
+    const first = await start(at, { open });
+    await connected(first.client!);
+    const local = (await first.here.engine!.started) as Parameters<
+      typeof withOtherComputer
+    >[0]["local"];
+    const runtime = await withOtherComputer({
+      local,
+      store: first.here.store,
+      open: first.open,
+      deviceName: "Studio Mac",
+      left: first.here.left,
+      background: first.here,
+    });
+    onTestFinished(() => runtime.client.stop());
+    expect(await runtime.connect(await linkFor(engine.owner, far))).toEqual({
+      kind: "connected",
+    });
+    expect(first.here.status()).toMatchObject({ joined: true, offer: null });
+    await engine.close();
+    await until(first.client!.store, (state) => state.connection.status !== "connected");
+    await background(at.home, { port: engine.port });
+    await connected(first.client!);
+    expect(first.here.status()).toMatchObject({ joined: true, offer: null });
+  });
+
+  it("#4124: opened without This Mac before it said which it is, then added with a setup link: the next start lists it and offers nothing", async () => {
+    const at = mac();
+    const held = await standIn(at.home, () => ({
+      ok: false,
+      reason: "starting",
+      version: "0.2.0",
+    }));
+    const opened = await start(at);
+    expect(opened.here.engine).not.toBeNull();
+    expect(await presses(opened.here).press.without(drawn(opened.here))).toEqual({
+      kind: "done",
+    });
+    await opened.quit();
+    await ownWithABot(at);
+    const second = await start(at);
+    expect(second.here.shown()).toMatchObject({ offer: "opened-without" });
+    await held.close();
+    const { owner, port } = await background(at.home);
+    const app = await withOwn(at, second, { background: second.here });
+    expect(await app.runtime.connect(await linkFor(owner, `127.0.0.1:${port}`))).toEqual({
+      kind: "connected",
+    });
+    await app.quit();
+    const next = await start(at);
+    expect(next.here.status()).toMatchObject({ joined: true, offer: null });
+    expect(await next.here.store.load()).not.toBeNull();
+    expect(existsSync(join(at.notes, "without.json"))).toBe(false);
+  });
+
+  it("#4124: Connect again after a typed code's engine moved leaves one device there and keeps the person's name for it", async () => {
+    const at = mac();
+    const first = await background(at.home);
+    await typed(at, first);
+    const store = sealedComputerStore(at.kept, fakeBox());
+    await store.save({ ...(await store.load())!, called: "Kitchen" });
+    await first.close();
+    const moved = await background(at.home, { port: await freePort(first.port) });
+    joinNotes(at.notes).set(moved.engine.engineId, "trying");
+    const { here } = await start(at);
+    expect(here.shown()).toMatchObject({ offer: "unfinished", app: "beside" });
+    const { press, restarts } = presses(here, { own: nothing });
+    expect(await press.connect(drawn(here), false)).toEqual({ kind: "done" });
+    expect(restarts()).toBe(1);
+    await vi.waitFor(async () => expect(await moved.devices()).toHaveLength(1));
+    const kept = await keptAt(at);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ called: "Kitchen", host: `127.0.0.1:${moved.port}` });
+    expect((await moved.devices())[0]!.id).toBe(kept[0]!.device.id);
+  });
+
+  it("#4124: Turn on sharing and connect after a typed code's engine moved lists This Mac once", async () => {
+    const at = mac();
+    const first = await background(at.home);
+    await typed(at, first);
+    await ownWithABot(at);
+    await first.owner.call("sharing.off", {});
+    await first.close();
+    const moved = await background(at.home, { port: await freePort(first.port), shares: false });
+    const second = await start(at);
+    expect(second.here.shown()).toMatchObject({ offer: "sharing-off", app: "beside" });
+    const app = await withOwn(at, second, { background: second.here });
+    const { press } = presses(second.here, { add: (link) => app.runtime.connect(link) });
+    expect(await press.connect(drawn(second.here), true)).toEqual({ kind: "done" });
+    expect(names(app).filter((name) => name === "This Mac")).toHaveLength(1);
+    expect(await keptAt(at)).toHaveLength(1);
+    // The session for the address it left is ended over the new one.
+    await vi.waitFor(async () => expect(await moved.devices()).toHaveLength(1));
+  });
+
+  it("#4124: Remove lets go of the earlier sessions there too, which the session in use was still to end", async () => {
+    const at = mac();
+    const engine = await background(at.home);
+    await typed(at, engine);
+    await typed(at, engine, "localhost");
+    const [earlier, later] = await keptAt(at);
+    await sealedComputerStore(at.kept, fakeBox()).save({
+      ...later!,
+      toEnd: [earlier!.device.id],
+    });
+    expect(await engine.devices()).toHaveLength(2);
+    const { here, client } = await start(at);
+    await connected(client!);
+    const { press, restarts } = presses(here);
+    expect(await press.remove(drawn(here))).toEqual({ kind: "done" });
+    expect(restarts()).toBe(1);
+    expect(await engine.devices()).toEqual([]);
   });
 });
