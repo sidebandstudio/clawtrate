@@ -10,6 +10,7 @@ import {
   NOW,
   openFixture,
   OTTO_DISK,
+  paintedFinal,
   settle,
   showList,
   SIZES,
@@ -2019,6 +2020,8 @@ for (const width of [320, 390]) {
         const message = page.locator(`[data-message="${row}"]`);
         const pills = message.getByTestId("reaction");
         await expect(pills).toHaveCount(4);
+        // Let the new reactions finish moving the transcript before positioning it by hand.
+        await paintedFinal(page);
         const header = (await page.locator(".conversation-header").boundingBox())!;
         await topAt(message.locator(".msg > .bubble"), header.y + header.height + 10);
         await settle(page);
