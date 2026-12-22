@@ -96,6 +96,7 @@
       - button "Personality"
     - region "Memory":
       - button "Memory"
+      - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
       - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.

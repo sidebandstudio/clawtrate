@@ -77,11 +77,19 @@
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: Can you check the backup log from last night too?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "You":
       - paragraph: Skip the photos folder.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - text: Telling it now…
     - paragraph: Spare laptop disconnected. We couldn't confirm how this run ended.
-    - group: Couldn't finish 1 action 1 unknown
+    - group: Disconnected 1 action 1 unknown
     - status
   - text: Waiting for Spare laptop Then send me a summary.
   - button "Edit"
@@ -90,5 +98,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto couldn't finish
+  - status: Spare laptop disconnected. We couldn't confirm how this run ended.
 - status

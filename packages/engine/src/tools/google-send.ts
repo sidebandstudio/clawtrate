@@ -24,7 +24,7 @@ function refusal(why: Exclude<GrantUse, "ask" | "allow"> | "changed", address: s
     case "stale":
       return `Your permission to send Gmail from ${address} was given before your agent changed or you were set up again, so it no longer applies. Only the owner can set it again.`;
     case "unconfirmed":
-      return `The identity of ${address} is not confirmed. The owner needs to reconnect it.`;
+      return `The identity of ${address} is not confirmed, so it can't be used. The owner can only disconnect it.`;
     case "disconnected":
       return `${address} is not connected. The owner needs to reconnect it.`;
     case "missing-scope":
@@ -138,7 +138,7 @@ export function sendGmail(use: GoogleUse) {
         logged = true;
       };
       const grantNow = (since?: number | null): Exclude<GrantUse, "allow"> | "changed" => {
-        // A confirmed disconnect under way stops the account here, before its record says so.
+        // A confirmed disconnect under way stops the account here, as its record does.
         if (use.stopping(connectionId)) return "disconnected";
         const why = record.view((state) => state.grantUse(connectionId, botId, "send"));
         // Send is never Allow; a record that said so is read as Off.
@@ -151,6 +151,8 @@ export function sendGmail(use: GoogleUse) {
       const renamed = () =>
         record.view((state) => state.connection(connectionId))?.address !== from;
       const replaced = new AbortController();
+      // The owner disconnected the account while the card waited: the engine closed the card.
+      const disconnected = new AbortController();
       let requestId: string | undefined;
       let turnId = "";
       // What an approved email ends as if anything fails from here: not sent before Gmail has it,
@@ -163,6 +165,7 @@ export function sendGmail(use: GoogleUse) {
       const moved =
         "The account's address changed after the person saw the email, so it was not sent. Ask again if it should still go.";
       const halted = "This was stopped before the email went, so it was not sent.";
+      const gone = `${from} is not connected any more, so this email was not sent.`;
       // Someone stopped it since the approval: the call ended, the turn or its task was stopped,
       // archived or deleted, or the record no longer holds this email as sending.
       const stopped = () =>
@@ -188,6 +191,12 @@ export function sendGmail(use: GoogleUse) {
         const since = record.view((state) => state.grantSince(connectionId, botId, "send"));
         turnId = runningTurn(context);
         requestId = `mail-${randomUUID()}`;
+        record.pendingMail.set(requestId, {
+          turnId,
+          connectionId,
+          digest: mail.digest,
+          stop: () => disconnected.abort(),
+        });
         const request = {
           turnId,
           requestId,
@@ -216,12 +225,16 @@ export function sendGmail(use: GoogleUse) {
             turnId,
             requestId,
             () => (opened = context.commit("turn.request", request).events.length > 0),
-            AbortSignal.any([signal, replaced.signal]),
+            AbortSignal.any([signal, replaced.signal, disconnected.signal]),
           )
           .finally(() => {
             others.delete(replace);
             if (others.size === 0 && waiting.get(taskId) === others) waiting.delete(taskId);
           });
+        if (disconnected.signal.aborted) {
+          log("denied");
+          return refuse(`The owner disconnected ${from}, so this email was not sent.`);
+        }
         if (!opened) return refuse("This task has no turn running.");
         if (answer === undefined) {
           if (replaced.signal.aborted) {
@@ -248,6 +261,7 @@ export function sendGmail(use: GoogleUse) {
         const now = grantNow(since);
         if (now !== "ask") {
           mark("refused");
+          if (now === "disconnected") return refuse(gone);
           return refuse(refusal(now === "off" || now === "stale" ? "changed" : now, from));
         }
         if (renamed()) {
@@ -259,6 +273,10 @@ export function sendGmail(use: GoogleUse) {
         try {
           token = await use.access(connectionId, signal);
         } catch {
+          if (grantNow(since) === "disconnected") {
+            mark("refused");
+            return refuse(gone);
+          }
           const halt = stopped();
           mark("not-sent");
           log("failed");
@@ -269,14 +287,20 @@ export function sendGmail(use: GoogleUse) {
         }
         // From here to the request nothing is waited for, so nothing can come between these checks
         // and the email.
-        if (stopped()) {
+        const approvedBy = record.pendingMail.get(requestId)?.approvedBy;
+        if (
+          stopped() ||
+          (approvedBy !== "owner" && !approvedBy?.()) ||
+          record.view((s) => s.request(turnId, requestId!)?.action?.mail?.digest) !== mail.digest
+        ) {
           mark("not-sent");
           log("failed");
           return refuse(halted);
         }
-        if (grantNow(since) !== "ask") {
+        const last = grantNow(since);
+        if (last !== "ask") {
           mark("refused");
-          return refuse(refusal("changed", from));
+          return refuse(last === "disconnected" ? gone : refusal("changed", from));
         }
         if (renamed()) {
           mark("voided");
@@ -321,6 +345,8 @@ export function sendGmail(use: GoogleUse) {
         if (sent) return confirmed;
         if (ending.state === "unconfirmed") return refuse(unconfirmed);
         throw error;
+      } finally {
+        if (requestId) record.pendingMail.delete(requestId);
       }
     },
   });

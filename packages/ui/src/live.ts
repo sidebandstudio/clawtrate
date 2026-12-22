@@ -625,6 +625,8 @@ export function lifecycleWords(
   if (!last || !last.outcomeKnown) return null;
   if (last.state === "stopped") return "Stopped";
   if (last.state === "completed") return `${bot.name} finished`;
+  // Its machine dropped before its end was known: the engine's own line, never a failure.
+  if (last.state === "failed" && last.error?.kind === "machine-away") return last.error.message;
   if (last.state === "failed") return `${bot.name} couldn't finish`;
   return null;
 }

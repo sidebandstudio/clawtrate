@@ -2,10 +2,10 @@
 // (`bot-files.ts`): a long report with headings at three levels, one that looks like a link, one
 // that looks like markup and one longer than the outline shows; an index of more headings than
 // the outline lists; a note with one heading; and a script and a picture, which have no outline.
-// Everything is made up here, in the gateway's own shapes, as the other scenes are.
+// Everything is made up here, as the engine records it, as the other scenes are.
 
 import type { ChatFileRead } from "@clawtrate/core";
-import { OPEN_TASK } from "./data.ts";
+import type { Exchange } from "./engine-task.ts";
 
 const SECOND = 1000;
 const REPORT = "artifact_managed_media_4d5e6f7a-8b9c-4d0e-a1f2-3b4c5d6e7f80";
@@ -100,42 +100,23 @@ export const OUTLINE_SCRIPT =
 const PICTURE_PNG =
   "iVBORw0KGgoAAAANSUhEUgAAADAAAAAgCAIAAADbtmxLAAAARklEQVR42mOwqQjAinq25GFFtFbPMOqgUQeNOmjEOWigLMalftRBow4addDIc9BoST3qoFEHjTpotD00WnWMOmjUQSPcQQDbhRZ5rWTLkgAAAABJRU5ErkJggg==";
 
-const outgoing = (artifactId: string) =>
-  `/api/chat/media/outgoing/${encodeURIComponent(OPEN_TASK)}/${artifactId.slice(-36)}/full`;
-const attachment = (artifactId: string, label: string, mimeType: string, sizeBytes: number) => ({
-  type: "attachment",
-  attachment: {
-    artifactId,
-    url: outgoing(artifactId),
-    kind: "document",
-    label,
-    mimeType,
-    sizeBytes,
-  },
-});
-
 /** The outline scene's later answer: the report, the index, the note, a script and a picture. */
-export function outlineRows(start: number) {
+export function outlineRows(start: number): Exchange[] {
+  const file = (id: string, name: string, type: string, size: number) => ({ id, name, type, size });
   return [
     {
-      role: "user",
-      content: "Write up the garden plan, with the plant index and the watering note.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here they are, with the script and a sketch of the beds." },
-        attachment(REPORT, "garden-plan.md", "text/markdown", OUTLINE_REPORT.length),
-        attachment(INDEX, "plant-index.md", "text/markdown", OUTLINE_INDEX.length),
-        attachment(NOTE, "watering-note.md", "text/markdown", OUTLINE_NOTE.length),
-        attachment(SCRIPT, "water_beds.py", "text/x-python", OUTLINE_SCRIPT.length),
-        attachment(PICTURE, "bed-sketch.png", "image/png", 127),
+      ask: "Write up the garden plan, with the plant index and the watering note.",
+      at: start + 120 * SECOND,
+      turn: "run-files-3",
+      reply: "Here they are, with the script and a sketch of the beds.",
+      repliedAt: start + 122 * SECOND,
+      files: [
+        file(REPORT, "garden-plan.md", "text/markdown", OUTLINE_REPORT.length),
+        file(INDEX, "plant-index.md", "text/markdown", OUTLINE_INDEX.length),
+        file(NOTE, "watering-note.md", "text/markdown", OUTLINE_NOTE.length),
+        file(SCRIPT, "water_beds.py", "text/x-python", OUTLINE_SCRIPT.length),
+        file(PICTURE, "bed-sketch.png", "image/png", 127),
       ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
     },
   ];
 }

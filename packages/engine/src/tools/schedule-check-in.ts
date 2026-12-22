@@ -1,8 +1,9 @@
 import { z } from "zod";
 import type { CheckIn } from "../checkins/state.ts";
-import { BOT_MIN_EVERY_MS } from "../checkins/schedule.ts";
-import { MAX_BOT_CHECKINS } from "./record.ts";
-import { defineTool, refuse } from "./tool.ts";
+import { BOT_MIN_EVERY_MS, nextRun, parseSchedule } from "../checkins/schedule.ts";
+import type { Payload } from "../types.ts";
+import { MAX_BOT_CHECKINS, ownCheckInName } from "./record.ts";
+import { askedIn, defineTool, madeBefore, nextAskId, refuse, type ToolResult } from "./tool.ts";
 
 /** A time with its offset from UTC, or `Z`: never one read in this computer's own zone. */
 const ZONED =
@@ -30,6 +31,35 @@ function zonedTime(text: string): number | undefined {
   return Date.parse(text);
 }
 
+const TOOL = "check-in";
+
+/** What makes two asks for a check-in the same: its message, schedule, place to run and name. */
+function sameAsk({ text, schedule, target, name }: Payload): unknown {
+  const body = String(text).trim();
+  // As the record keeps it, with no time an `every` counts from: that is the time it was made.
+  const kept = parseSchedule({ anchor: 0, ...(schedule as Payload) });
+  return [body, kept, target, ownCheckInName(name, body).trim()];
+}
+
+/**
+ * What a retry is told of the check-in `id` that an earlier attempt of its turn made: what that
+ * attempt was told, while it is as it was made. One changed, turned off or removed since is left
+ * so, and the bot is told which.
+ */
+function toldAgain(checkIn: CheckIn | undefined, id: string): ToolResult {
+  const said = (what: string) => ({
+    text: `You already scheduled the check-in ${id}. ${what}`,
+    existed: true as const,
+  });
+  if (checkIn === undefined) return said("It has been removed since: don't schedule it again.");
+  if (checkIn.pausedReason !== null) return said("It has been turned off since: leave it off.");
+  if (checkIn.changeId !== id) return said("It has been changed since: leave it as it is.");
+  return { text: scheduled(id, nextRun(checkIn.schedule, checkIn.createdAt)), existed: true };
+}
+
+const scheduled = (id: string, first: number | null): string =>
+  `Scheduled the check-in ${id}. Its first run is at ${new Date(Number(first)).toISOString()}.`;
+
 export const scheduleCheckIn = defineTool({
   name: "schedule_check_in",
   description:
@@ -38,7 +68,10 @@ export const scheduleCheckIn = defineTool({
     "from now) or cron (with time_zone). Its runs come to this task unless new_task_each_time is " +
     "true. This task shows a line saying what was scheduled. Returns the check-in's id and its " +
     `first run. You can hold at most ${MAX_BOT_CHECKINS} check-ins you scheduled, and none runs ` +
-    `more often than every ${BOT_MIN_EVERY_MS / 60_000} minutes. The person sees your check-ins ` +
+    `more often than every ${BOT_MIN_EVERY_MS / 60_000} minutes; one you schedule in a ` +
+    "routine's run, or in work that run led to, first runs at least " +
+    `${BOT_MIN_EVERY_MS / 60_000} minutes after that run. ` +
+    "The person sees your check-ins " +
     "as routines, on the Routines page; list_routines lists them, and the routine tools change " +
     "or remove one.",
   input: {
@@ -85,21 +118,33 @@ export const scheduleCheckIn = defineTool({
       if (input.time_zone === undefined) return refuse("A cron schedule needs its time_zone.");
       schedule = { kind: "cron", expression: input.cron, timeZone: input.time_zone };
     }
-    const { botId, taskId } = context;
-    const result = context.commit("checkin.schedule", {
+    const { botId, taskId, record } = context;
+    const ask = {
       botId,
       taskId,
       text: input.text,
       schedule,
       target: input.new_task_each_time === true ? "new-task" : "one-task",
       ...(input.name === undefined ? {} : { name: input.name }),
-    });
+    };
+    // A turn that retries one stopped on a usage limit schedules nothing an earlier attempt did.
+    const same = sameAsk(ask);
+    // The check-in's id is the first its command made.
+    const before = madeBefore(context, (state, earlier) =>
+      askedIn(state, TOOL, earlier, same).made.map(([id]) => ({ id: id! })),
+    );
+    if (before !== undefined) {
+      return toldAgain(
+        record.view((state) => state.checkIn(before.id)),
+        before.id,
+      );
+    }
+    const result = context.commit("checkin.schedule", ask, nextAskId(context, TOOL, same));
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     const made = result.events.find((event) => event.kind === "checkin.created");
     const checkIn = made?.payload.checkIn as CheckIn;
-    const first = new Date(Number(checkIn.nextRunAt)).toISOString();
     return {
-      text: `Scheduled the check-in ${checkIn.id}. Its first run is at ${first}.`,
+      text: scheduled(checkIn.id, checkIn.nextRunAt),
       ...(typeof checkIn.name === "string" ? { title: checkIn.name } : {}),
     };
   },

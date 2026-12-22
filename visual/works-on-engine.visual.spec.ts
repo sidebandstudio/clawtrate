@@ -187,7 +187,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const sheet = await chooseMachine(page, "MacBook Air");
       await expect(sheet.getByRole("heading")).toHaveText("Move Otto to MacBook Air?");
       await expect(sheet).toContainText(
-        "From its next task, Otto works on MacBook Air, and its working files stay on This Mac. Choose what it runs on there.",
+        "From its next task, Otto works on MacBook Air, and its working files stay on this Mac. Choose what it runs on there.",
       );
       // Codex isn't signed in there: only Claude Code is listed, and it is chosen.
       const choices = sheet.getByRole("radio");

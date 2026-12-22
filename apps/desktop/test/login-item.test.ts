@@ -111,6 +111,26 @@ describe("Clawtrate opens at login so bots can keep using this Mac", () => {
     expect(once.marked).toBe(true);
   });
 
+  it("#4169: a login item removed while the app starts stays removed at the next start", () => {
+    const items = loginItems("enabled");
+    const once = mark();
+    // There at the first read, and removed by the person before any other.
+    const removedOnceRead: LoginItems = {
+      status: () => {
+        const read = items.status();
+        items.remove();
+        return read;
+      },
+      register: items.register,
+    };
+    loginItemKeeper(true, removedOnceRead, once)(engine(["otto"]));
+    expect(once.marked).toBe(true);
+    // The next start adds nothing.
+    loginItemKeeper(true, items, once)(engine(["otto"]));
+    expect(items.status()).toBe("not-registered");
+    expect(items.added).toBe(0);
+  });
+
   it("#4123: a mark that can't be kept adds nothing, so a removal can never be undone by a lost mark", () => {
     const items = loginItems();
     expect(keepOpenAtLogin(true, engine(["otto"]), items, mark(false))).toBe("failed");

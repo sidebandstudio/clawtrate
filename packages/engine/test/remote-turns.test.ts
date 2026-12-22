@@ -43,19 +43,25 @@ import {
   createMachineHub,
   cutOffLine,
   DETAIL_CHARS,
+  KEPT_A_TURN,
   LINE_CHARS,
   type MachineHub,
+  MESSAGE_CHARS,
   NAME_CHARS,
   NO_ANSWER_THERE,
   NEVER_STARTED,
   NO_FILES_THERE,
+  OPEN_ASKS,
   OUTSIDE_A_TURN_A_MINUTE,
+  SENT_TOO_MUCH,
   SESSION_CLOSED,
+  SHOWN_A_TURN,
 } from "../src/remote.ts";
 import { botFile, FILES_ELSEWHERE } from "../src/tools/tool.ts";
 import { HARD_FRAME_BYTES } from "../src/server.ts";
 import { MAX_LANES } from "../src/worker.ts";
 import { MAX_CLIENT_FRAME_BYTES } from "../src/wire/protocol.ts";
+import type * as Remote from "../src/remote.ts";
 import type { Payload } from "../src/types.ts";
 import {
   CONVERSATIONS_FILE,
@@ -84,6 +90,12 @@ vi.mock("node:fs", async (original) => ({
   watch: () => {
     throw new Error("no watcher here");
   },
+}));
+
+// A run's limit on what it writes, lowered here so a turn reaches it in moments.
+vi.mock("../src/remote.ts", async (actual) => ({
+  ...(await actual<typeof Remote>()),
+  KEPT_A_TURN: 4 * 1024 * 1024,
 }));
 
 // Two engines and the machine's link on one computer: more than `waitFor`'s second, on a busy one.
@@ -549,9 +561,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       await call("replace_memory", { scope, item, text }),
       await call("forget", { scope, item }),
     ]) {
-      expect
-        .soft(result)
-        .toEqual({ error: true, text: "On another computer, a bot keeps only its own memory." });
+      expect.soft(result).toMatchObject({ error: true });
     }
     expect(readFileSync(profile, "utf8")).toBe(before);
   });
@@ -712,7 +722,13 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
 
   it("#2531: at home a bot keeps the profile, other bots' jobs, linked tasks and their work in briefs", async () => {
     const { instructions, call, other, client } = await reading(true);
-    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("read_calendar");
+    const tools = (await client.listTools()).tools;
+    expect(tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["read_calendar", "send_file"]),
+    );
+    expect(
+      tools.find((tool) => tool.name === "remember")?.inputSchema.properties?.scope,
+    ).toMatchObject({ enum: ["personal", "bot", "task"] });
     expect(instructions).toContain("Prefers jasmine tea.");
     expect(instructions).toContain("Tracks shipments.");
     expect(await call("remember", { scope: "personal", text: "Prefers coffee." })).toMatchObject({
@@ -805,6 +821,26 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       "computer tool",
     ]) {
       expect.soft(instructions).not.toContain(words);
+    }
+  });
+
+  it("#2531: a remote session has no send_file, which can't take a file from its folder there, and isn't told of it", async () => {
+    const { client, instructions } = await reading();
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).toContain("render_page");
+    expect(names).not.toContain("send_file");
+    expect(instructions).not.toContain("send_file");
+  });
+
+  it("#2531: a remote session's memory tools offer only its own memory and this task's notes, never the person's profile", async () => {
+    const { client } = await reading();
+    const tools = (await client.listTools()).tools.filter((tool) =>
+      ["remember", "forget", "replace_memory"].includes(tool.name),
+    );
+    expect(tools).toHaveLength(3);
+    for (const tool of tools) {
+      expect.soft(tool.inputSchema.properties?.scope).toMatchObject({ enum: ["bot", "task"] });
+      expect.soft(JSON.stringify(tool)).not.toMatch(/personal|profile/);
     }
   });
 
@@ -1295,6 +1331,38 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       path: "notes.md",
     });
     expect(read).toHaveProperty("refused");
+  });
+
+  it("#2531: a turn there writes at most its limit to the home's record, and the run says why it stopped", async () => {
+    const reply = "w".repeat(256 * 1024);
+    const replies = KEPT_A_TURN / reply.length + 2;
+    const program = scripted(
+      Array.from({ length: replies }, () => ({ type: "say", pieces: [reply] }) as const),
+    );
+    let closed = false;
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      openSession: async (input) => {
+        const session = await program.openSession(input);
+        session.subscribe((event) => {
+          if (event.type === "session" && event.status === "closed") closed = true;
+        });
+        return session;
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Write it all out.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: SENT_TOO_MUCH }]),
+    );
+    const kept = (await snapshot(at.me, at.taskId)).messages.filter((each) => each.role === "bot");
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(replies);
+    const chars = kept.reduce((sum, each) => sum + String(each.text).length, 0);
+    expect(chars).toBeLessThanOrEqual(KEPT_A_TURN);
+    // Its session closed there too, so its program sends no more.
+    await settle(() => expect(closed).toBe(true));
   });
 
   it("#2531: an approval waits for the person there, and their answer reaches the machine", async () => {
@@ -2278,6 +2346,65 @@ describe("the home's remote adapter", () => {
       { id: "r3" },
     ]);
     expect((kept[2] as { options: unknown }).options).toEqual([{ id: "o1", label: "Choose" }]);
+  });
+
+  const sentTooMuch = [
+    {
+      type: "turn_ended",
+      turnId: "t1",
+      outcome: "failed",
+      failure: { kind: "other", message: SENT_TOO_MUCH },
+    },
+    { type: "session", status: "closed" },
+  ];
+
+  it("#2531: a message from a machine longer than a run takes ends its turn, and closes its session there as here", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const message = { type: "message", turnId: "t1", id: "m1", streaming: true };
+    at.event({ ...message, text: "m".repeat(MESSAGE_CHARS) });
+    at.event({ ...message, text: "m".repeat(MESSAGE_CHARS + 1) });
+    expect(at.seen.filter((each) => each.type === "message")).toHaveLength(1);
+    expect(at.seen.slice(-2)).toEqual(sentTooMuch);
+    expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
+  });
+
+  it("#2531: a run takes a machine's messages, actions and asks up to its limit, each counted once however often it changes", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const item = { type: "work_item", turnId: "t1", kind: "command", title: "ls" };
+    for (let n = 0; n < SHOWN_A_TURN; n += 1) at.event({ ...item, id: `i${n}`, status: "running" });
+    at.event({ ...item, id: "i0", status: "completed" });
+    expect(at.seen.filter((each) => each.type === "work_item")).toHaveLength(SHOWN_A_TURN + 1);
+    at.event({ type: "message", turnId: "t1", id: "m1", text: "One more.", streaming: false });
+    expect(at.seen.some((each) => each.type === "message")).toBe(false);
+    expect(at.seen.slice(-2)).toEqual(sentTooMuch);
+    expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
+  });
+
+  it("#2531: a machine's approvals and questions wait only up to a limit at once: an answered one makes room, and one more ends the turn", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const options = [{ id: "allow", label: "Allow" }];
+    const asking = (id: string, status = "open") =>
+      at.event({
+        type: "request",
+        turnId: "t1",
+        id,
+        kind: "approval",
+        prompt: "Run it?",
+        options,
+        status,
+      });
+    for (let n = 0; n < OPEN_ASKS; n += 1) asking(`r${n}`);
+    asking("r0", "answered");
+    asking(`r${OPEN_ASKS}`);
+    // Open already: not one more.
+    asking("r1");
+    expect(at.seen.filter((each) => each.type === "request")).toHaveLength(OPEN_ASKS + 3);
+    asking("one-more");
+    expect(at.seen.slice(-2)).toEqual(sentTooMuch);
+    expect(at.sent.at(-1)).toMatchObject({ kind: "call", sid: at.sid, call: "close" });
   });
 
   it("#2531: a machine's reports outside a turn count by machine, whichever of its sockets they come on", async () => {

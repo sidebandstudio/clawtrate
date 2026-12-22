@@ -95,6 +95,26 @@ function standInBonjour(): Stand {
   return stand;
 }
 
+let nextPort = 20_000 + (process.pid % 10_000);
+/**
+ * A port nothing listens on, another each time, and below every system's range of ports handed out
+ * at random, as `DEFAULT_LAN_PORT` is. An engine lets its port go when it closes and takes it again
+ * at its next start: one from that range could go to any server a test starts in between (#4261).
+ */
+async function freePort(): Promise<number> {
+  for (;;) {
+    const port = nextPort++;
+    const server = createServer();
+    const free = await new Promise<boolean>((resolve) => {
+      server.once("error", () => resolve(false));
+      server.listen(port, "127.0.0.1", () => resolve(true));
+    });
+    if (!free) continue;
+    await new Promise((resolve) => server.close(resolve));
+    return port;
+  }
+}
+
 interface Started {
   engine: Engine;
   me: Peer;
@@ -121,8 +141,8 @@ async function engineIn(
     bonjour: stand.bonjour,
     addresses: options.addresses ?? (() => ["127.0.0.1"]),
     bindHost: "127.0.0.1",
-    // The system picks it, so tests never meet on the default.
-    firstPort: options.firstPort ?? 0,
+    // Never the default, which a person's own engine may hold.
+    firstPort: options.firstPort ?? (await freePort()),
     ...(options.platform && { platform: options.platform }),
   };
   const clock = manualClock();
@@ -153,8 +173,8 @@ async function ask(peer: Peer, kind: string, payload: Frame = {}) {
 type Shown = { port: number; pin: string; addresses: string[] };
 const turnOn = async (peer: Peer, payload: Frame = {}): Promise<Shown> => {
   const on = await ask(peer, "lan.on", payload);
-  expect(on).toHaveProperty("value");
-  return (on as { value: Shown }).value;
+  if ("refused" in on) throw new Error(`lan.on was refused: ${String(on.refused)}`);
+  return on.value as Shown;
 };
 
 async function shellLan(peer: Peer): Promise<ShellLan> {
@@ -373,6 +393,43 @@ describe("without openssl", () => {
 });
 
 describe("the listener on the local network", () => {
+  it("#3617: a Wi-Fi pairing cannot see or change the owner's mark", async () => {
+    const { me } = await engineIn(join(tempDir("lan-"), "home"));
+    const on = await turnOn(me);
+    const { device, frame } = await pairOver(
+      on.port,
+      on.pin,
+      codeOf(await ask(me, "device.code.create")),
+    );
+    const { id } = (frame as { device: { id: string } }).device;
+    expect(await ask(me, "device.owner.set", { deviceId: id, ownerDevice: true })).toEqual({
+      value: null,
+    });
+    device.send({
+      t: "call",
+      id: "mark",
+      kind: "device.owner.set",
+      payload: { deviceId: id, ownerDevice: false },
+    });
+    expect(await device.next()).toMatchObject({
+      t: "answer",
+      id: "mark",
+      ok: false,
+      reason: "not allowed",
+    });
+    device.send({ t: "read", id: "list", kind: "devices.list", payload: {} });
+    const list = await device.next();
+    expect(list).toMatchObject({ t: "answer", id: "list", ok: true, value: [{ id }] });
+    expect((list.value as Frame[])[0]).not.toHaveProperty("ownerDevice");
+    me.send({ t: "read", id: "mine", kind: "devices.list", payload: {} });
+    expect(await me.next()).toMatchObject({
+      t: "answer",
+      id: "mine",
+      ok: true,
+      value: [{ id, ownerDevice: true }],
+    });
+  });
+
   it("lets in a device that checks the pin, with a code that carries the pin", async () => {
     const { engine, me } = await engineIn(join(tempDir("lan-"), "home"));
     const on = await turnOn(me);
@@ -602,6 +659,28 @@ describe("the local network's port", () => {
     await new Promise((resolve) => other.close(resolve));
     expect(await turnOn(third.me)).toMatchObject({ port: on.port, pin: on.pin });
   });
+
+  it("#4261: is one the system never hands out here, so no other server gets it between two starts", async () => {
+    const { me } = await engineIn(join(tempDir("lan-"), "home"));
+    const handedOutFrom =
+      process.platform === "linux"
+        ? Number(readFileSync("/proc/sys/net/ipv4/ip_local_port_range", "utf8").split(/\s+/)[0])
+        : 49_152;
+    expect((await turnOn(me)).port).toBeLessThan(handedOutFrom);
+  });
+
+  it("#4261: a refusal here says why, as when another server took the port between two starts", async () => {
+    const home = join(tempDir("lan-"), "home");
+    const first = await engineIn(home);
+    const on = await turnOn(first.me);
+    await first.engine.close();
+    rmSync(join(home, LAN_FOLDER, LAN_CERT_FILE));
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(on.port, "127.0.0.1", resolve));
+    onTestFinished(() => new Promise<void>((resolve) => other.close(() => resolve())));
+    const second = await engineIn(home);
+    await expect(turnOn(second.me)).rejects.toThrow(lanPortTaken(on.port));
+  });
 });
 
 describe("the computer's addresses", () => {
@@ -646,15 +725,6 @@ describe("the computer's addresses", () => {
     ).toEqual([dotted(192, 168, 1, 20), dotted(10, 0, 0, 7)]);
   });
 });
-
-/** A port nothing listens on just now. */
-async function freePort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const { port } = server.address() as { port: number };
-  await new Promise((resolve) => server.close(resolve));
-  return port;
-}
 
 /** The next shell frame whose `lan` matches. */
 async function lanUntil(peer: Peer, match: (lan: ShellLan) => boolean): Promise<ShellLan> {

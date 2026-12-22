@@ -79,14 +79,19 @@ import {
   LATE_REPLIES_INTRO,
 } from "../src/turns/handoff.ts";
 import { browserPath } from "../src/tools/page-preview.ts";
-import { CALL_TURN_HEADER, NOT_ITS_TURN } from "../src/tools/server.ts";
+import {
+  CALL_TURN_HEADER,
+  MAX_CALLS_HELD,
+  NOT_ITS_TURN,
+  PROGRESS_MS,
+} from "../src/tools/server.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
-/** A turn that waits until the test lets it go, then says "Done". */
-const HOLD: ScriptStep[] = [
+/** A turn that waits until the test lets it go, then says `text`. */
+const hold = (text = "Done"): ScriptStep[] => [
   { type: "pause", ms: 1 },
-  { type: "say", pieces: ["Done"] },
+  { type: "say", pieces: [text] },
 ];
 
 /** Resolves with the first committed event that matches. */
@@ -115,6 +120,8 @@ async function engine(
     /** The agent takes the engine's receipts on its calls (`engineReceipts`). */
     receipts?: boolean;
     canSteer?: boolean;
+    /** What each turn says once let go; "Done" when not given. */
+    says?: string;
   } = {},
 ) {
   const path = recordPath();
@@ -125,7 +132,7 @@ async function engine(
   let released = false;
   const held: (() => void)[] = [];
   const agent = new ScriptedAgent({
-    turns: Array.from({ length: 10 }, () => HOLD),
+    turns: Array.from({ length: 10 }, () => hold(options.says)),
     capabilities: { canSteer: options.canSteer ?? false },
     clock: {
       sleep: () =>
@@ -355,6 +362,21 @@ describe("tools for agents", () => {
           "of them changes it.",
       );
     }
+  });
+
+  it("#4296: a bot with the computer is told to ask before it sends, posts, buys, deletes or changes an account or a setting", async () => {
+    const e = await engine({ computerHost: null });
+    const { input, token } = await e.working();
+    const { mcp } = await e.client(token);
+    const tools = (await mcp.listTools()).tools;
+    const listing = tools.find((tool) => tool.name === "computer");
+    for (const words of [input.instructions, listing?.description])
+      expect(words).toContain(
+        "Before you click something that sends, posts, buys, deletes, or changes an account or a " +
+          "setting for the person, ask them with ask_question, unless they already asked for " +
+          "exactly that.",
+      );
+    expect(tools.some((tool) => tool.name === "ask_question")).toBe(true);
   });
 
   it("F-141 #3348: a Mac whose engine runs in the background, with no host, says so plainly without opening a card", async () => {
@@ -1333,6 +1355,35 @@ if (process.argv[2] === "serve") {
     expect(perform).toHaveBeenCalledTimes(4);
   });
 
+  it("#4296: once the person allows the computer for a task, no action after it puts up another card", async () => {
+    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => ({
+      status: action === "check" ? "ready" : "confirmed",
+    }));
+    const e = await engine({ computerHost: { perform, close: vi.fn() } });
+    const peer = await owner(e.server.port);
+    const { token } = await e.working();
+    const { call } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const first = call("computer", { action: "key", keys: "cmd+space" });
+    const { turnId, requestId } = (await asked).payload;
+    peer.send({
+      t: "command",
+      id: "allow",
+      kind: "request.answer",
+      payload: { turnId, requestId, answer: { optionId: "allow_once" } },
+    });
+    expect(await peer.next()).toMatchObject({ ok: true });
+    expect((await first).error).toBe(false);
+    for (const action of [
+      { action: "click", x: 5, y: 5 },
+      { action: "type", text: "Hello" },
+      { action: "key", keys: "enter" },
+    ])
+      expect((await call("computer", action)).error).toBe(false);
+    const cards = e.record.eventsAfter(0).filter((event) => event.kind === "request.changed");
+    expect(new Set(cards.map((event) => event.payload.requestId))).toEqual(new Set([requestId]));
+  });
+
   it("F-721 Always allow carries to the next task and switching off stops the bot", async () => {
     const close = vi.fn();
     const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => ({
@@ -2053,6 +2104,8 @@ if (process.argv[2] === "serve") {
       "set_job",
       "set_instructions",
       "set_asking",
+      "set_effort",
+      "set_fast_mode",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
@@ -2073,6 +2126,7 @@ if (process.argv[2] === "serve") {
       "change_routine_schedule",
       "change_routine_message",
       "make_bot",
+      "set_effort",
       "set_bot_model",
     ]);
     for (const tool of TOOLS) {
@@ -2110,6 +2164,17 @@ if (process.argv[2] === "serve") {
     e.commit("bot.rename", { botId: "scout", name: "Keeper" });
     await done;
     expect(card("scout")).toBe("Message Keeper: Check the build");
+  });
+
+  it("#3873: names on an effort card the bot itself, as it is called now, and the level as the effort menu does", async () => {
+    const e = await engine();
+    const { input } = await e.working();
+    const card = (effort: string) => input.engineToolCard?.("set_effort", { effort });
+    expect(card("high")).toBe("Change how hard Ada thinks: High");
+    const done = until(e.record, (event) => event.kind === "bot.settled");
+    e.commit("bot.rename", { botId: "ada", name: "Pip" });
+    await done;
+    expect(card("low")).toBe("Change how hard Pip thinks: Low");
   });
 
   it("refuses its own bot a name another bot has, with the sentence a person's rename gets", async () => {
@@ -2417,6 +2482,181 @@ if (process.argv[2] === "serve") {
     const { messages, turns } = e.record.snapshot(taskId);
     expect(messages.map((message) => message.text)).toContain('Answer to "Which day?": Monday');
     expect(turns.map((turn) => turn.status)).toEqual(["finished", "finished"]);
+  });
+
+  it("#4255: a call that waits for a person says it is still under way, so its program keeps waiting", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { mcp } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const told: number[] = [];
+    let heard = () => {};
+    const reply = mcp.callTool(
+      { name: "ask_question", arguments: { question: "Which day?", options: ["Monday"] } },
+      undefined,
+      { onprogress: ({ progress }) => void (told.push(progress), heard()) },
+    );
+    const { payload } = await asked;
+    for (let n = 0; n < 3; n += 1) {
+      const next = new Promise<void>((resolve) => (heard = resolve));
+      vi.advanceTimersByTime(PROGRESS_MS);
+      await next;
+    }
+    expect(told).toEqual([1, 2, 3]);
+    e.commit("request.answer", {
+      turnId: payload.turnId,
+      requestId: payload.requestId,
+      answer: { optionId: "option-1" },
+    });
+    expect((await reply).content).toEqual([{ type: "text", text: "Monday" }]);
+    // Given in the call, it is not sent again as a message once the turn ends.
+    e.release();
+    await e.worker.drain();
+    const { messages, turns } = e.record.snapshot(taskId);
+    expect(messages.filter(({ text }) => text.startsWith("Answer to"))).toHaveLength(0);
+    expect(turns).toHaveLength(1);
+  });
+
+  it("#4255: a call its program gives up with its connection left open ends: the question stays open, and its answer comes once, as a message", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { mcp } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const stop = new AbortController();
+    const reply = mcp.callTool(
+      { name: "ask_question", arguments: { question: "Which day?", options: ["Monday"] } },
+      undefined,
+      { signal: stop.signal },
+    );
+    const { payload } = await asked;
+    // The program only says it gave the call up; the engine closes the connection it left open.
+    const ended = e.closed.at(-1);
+    stop.abort();
+    await expect(reply).rejects.toThrow();
+    await ended;
+    expect(e.record.snapshot(taskId).requests.at(-1)?.status).toBe("open");
+
+    e.commit("request.answer", {
+      turnId: payload.turnId,
+      requestId: payload.requestId,
+      answer: { optionId: "option-1" },
+    });
+    e.release();
+    await e.worker.drain();
+    const { messages, turns } = e.record.snapshot(taskId);
+    expect(messages.filter(({ text }) => text === 'Answer to "Which day?": Monday')).toHaveLength(
+      1,
+    );
+    expect(turns.map((turn) => turn.status)).toEqual(["finished", "finished"]);
+  });
+
+  it("#4255: an answer given while its run is being stopped shows once and starts one run", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const reply = call("ask_question", { question: "Which day?", options: ["Monday"] }).catch(
+      () => undefined,
+    );
+    const { payload } = await asked;
+    // Asked to stop and answered before the run has ended.
+    e.commit("turn.stop", { turnId: payload.turnId });
+    expect(e.record.snapshot(taskId).turns[0]?.status).toBe("running");
+    e.commit("request.answer", {
+      turnId: payload.turnId,
+      requestId: payload.requestId,
+      answer: { optionId: "option-1" },
+    });
+    expect((await reply)?.text).not.toBe("Monday");
+    e.release();
+    await e.worker.drain();
+    const { messages, turns } = e.record.snapshot(taskId);
+    expect(messages.filter(({ text }) => text === 'Answer to "Which day?": Monday')).toHaveLength(
+      1,
+    );
+    expect(turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
+  });
+
+  it.each([true, false])(
+    "#4255: the person's message ends a wait for another bot, which works on (into the running turn: %s)",
+    async (canSteer) => {
+      const e = await engine({ canSteer });
+      const mine = await e.working("ada");
+      const { call } = await e.client(mine.token);
+      const sent = call("message_bot", { bot: "Bo", message: "How many loaves?", wait: true });
+      const started = () =>
+        e.record.shell().tasks.find((task) => task.botId === "bo" && !task.isMain);
+      await vi.waitFor(() =>
+        expect(e.record.snapshot(String(started()?.id)).turns[0]?.status).toBe("running"),
+      );
+      const boTask = started()!.id;
+      e.commit("message.send", { taskId: mine.taskId, text: "Leave the loaves." });
+      const { text, error } = await sent;
+      expect(error).toBe(false);
+      expect(text).toBe(
+        `Started task ${boTask} of Bo. Its reply did not come in time. It comes back to this task when it does.`,
+      );
+      expect(e.record.snapshot(boTask).turns[0]?.status).toBe("running");
+      e.release();
+      await e.worker.drain();
+      const replies = e.record
+        .snapshot(mine.taskId)
+        .messages.filter((message) => message.fromTask === boTask);
+      expect(replies).toHaveLength(1);
+    },
+  );
+
+  it("#4255: a call given up by an id two calls of the session carry ends neither", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    // Two clients count their calls the same way, so both waiting calls have one id.
+    const [one, two] = [await e.client(token), await e.client(token)];
+    const stop = new AbortController();
+    const open = () => e.record.snapshot(taskId).requests.filter(({ status }) => status === "open");
+    const given = one.mcp.callTool(
+      { name: "ask_question", arguments: { question: "Which day?" } },
+      undefined,
+      { signal: stop.signal },
+    );
+    await vi.waitFor(() => expect(open()).toHaveLength(1));
+    const kept = two.call("ask_question", { question: "Which hour?" });
+    await vi.waitFor(() => expect(open()).toHaveLength(2));
+    stop.abort();
+    await expect(given).rejects.toThrow();
+    const hour = open().find(({ prompt }) => prompt === "Which hour?")!;
+    e.commit("request.answer", {
+      turnId: hour.turnId,
+      requestId: hour.id,
+      answer: { text: "Nine." },
+    });
+    expect(await kept).toEqual({ text: "The person answered: Nine.", error: false });
+  });
+
+  it("#4255: calls that wait leave room for the bot's other tools, and past the most a session holds a call given up still frees its place", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { mcp, call } = await e.client(token);
+    const open = () => e.record.snapshot(taskId).requests.filter(({ status }) => status === "open");
+    const stop = new AbortController();
+    const works = async () => (await call("list_routines", {})).error === false;
+    for (let n = 0; n < MAX_CALLS_HELD; n += 1) {
+      mcp
+        .callTool(
+          { name: "ask_question", arguments: { question: `Question ${n}?` } },
+          undefined,
+          n === 0 ? { signal: stop.signal } : undefined,
+        )
+        .catch(() => {});
+      await vi.waitFor(() => expect(open()).toHaveLength(n + 1));
+      // The request that brings the first past the four that may be at work, and one more.
+      if (n === 4 || n === 5) expect(await works()).toBe(true);
+    }
+    await expect(works()).rejects.toMatchObject({ code: 429 });
+    stop.abort();
+    await vi.waitFor(async () => expect(await works()).toBe(true));
+    expect(open()).toHaveLength(MAX_CALLS_HELD);
   });
 
   it("F-587: requires a delivery choice and closes the starting turn even when the program loses the receipt", async () => {
@@ -2933,6 +3173,29 @@ if (process.argv[2] === "serve") {
     expect(
       await elsewhere.call("render_page", { title: "Budget", html: "<p>x</p>", revises: first }),
     ).toMatchObject({ error: true });
+  });
+
+  it("#4210: each revision of a page names the page's first version, also a revision of a revision", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const last = () => e.record.snapshot(taskId).messages.at(-1)?.file;
+    const publish = async (html: string, revises?: string) => {
+      const input = { title: "Budget", html, ...(revises === undefined ? {} : { revises }) };
+      expect((await call("render_page", input)).error).toBe(false);
+      return last()!;
+    };
+    const first = await publish("<p>Budget</p>");
+    expect(first.page).toBeUndefined();
+    const second = await publish("<p>Revised</p>", first.id);
+    expect(second).toMatchObject({ updates: first.id, page: first.id });
+    const third = await publish("<p>Again</p>", second.id);
+    expect(third).toMatchObject({ updates: second.id, page: first.id });
+    // Another revision of the second is the same page too.
+    const branch = await publish("<p>Other</p>", second.id);
+    expect(branch).toMatchObject({ updates: second.id, page: first.id });
+    // A page that revises none starts a page of its own.
+    expect((await publish("<p>New</p>")).page).toBeUndefined();
   });
 
   it("#3866 a message that replies to a page of this task gives the bot that page's name and id", async () => {
@@ -3797,6 +4060,43 @@ if (process.argv[2] === "serve") {
     expect(read.left_out).toBeGreaterThan(0);
     expect(read.messages.length + read.left_out).toBe(READ_TASK_MESSAGES);
     expect(read.messages.at(-1)?.text.startsWith(String(READ_TASK_MESSAGES - 1))).toBe(true);
+  });
+
+  /** Bo's reply `says`, as `message_bot` hands it to Ada. */
+  const replyOf = async (says: string) => {
+    const e = await engine({ says });
+    const { call } = await e.client((await e.working()).token);
+    const reply = call("message_bot", { bot: "Bo", message: "Write it", wait: true });
+    await vi.waitFor(() => expect(e.held).toHaveLength(2));
+    // Bo's turn ends; Ada's, which waits for it, runs on.
+    e.held.splice(1)[0]!();
+    return reply;
+  };
+  const LEFT_OUT = "\n[The rest is left out.]";
+
+  it.each([
+    ["two-unit emoji", "x", "\u{1fab4}", 7],
+    ["a family of joined emoji", "x", "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}", 1],
+    ["an emoji with a skin tone", "xx", "\u{1f44d}\u{1f3fd}", 3],
+    ["flags", "xx", "\u{1f1f8}\u{1f1ea}", 3],
+    ["a letter with its accents", "xx", "e\u0301\u0323", 4],
+    ["emoji that end at the limit", "", "\u{1fab4}", 8],
+  ])("#3977: a long tool result ends in whole characters: %s", async (_, before, char, kept) => {
+    // A reply holds at most 8,000 characters, so these are 16 units each: they leave the last 16.
+    const filled = `e${"\u0301".repeat(15)}`.repeat(MAX_TOOL_RESULT_CHARS / 16 - 1) + before;
+    expect(await replyOf(filled + char.repeat(20))).toEqual({
+      text: `${filled}${char.repeat(kept)}${LEFT_OUT}`,
+      error: false,
+    });
+  });
+
+  it("#3977: a tool result that is one endless character is still cut near the limit, between code points", async () => {
+    const endless = "\u{1f469}\u200d".repeat(30_000);
+    // The limit falls between the two halves of an emoji.
+    expect(await replyOf(endless)).toEqual({
+      text: `${endless.slice(0, MAX_TOOL_RESULT_CHARS - 1)}${LEFT_OUT}`,
+      error: false,
+    });
   });
 
   it("reports its own picture's outcome, not another change of its bot that settled first", async () => {

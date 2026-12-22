@@ -9,7 +9,7 @@ import {
   type Brief,
 } from "../briefs/state.ts";
 import type { GivenItem } from "../briefs/commands.ts";
-import { defineTool, refuse, runningTurn } from "./tool.ts";
+import { defineTool, refuse, retriedTurns, runningTurn, type ToolContext } from "./tool.ts";
 
 const id = z.string().min(1).max(MAX_BRIEF_ID_CHARS);
 
@@ -51,6 +51,27 @@ const given = (rows: z.infer<typeof item>[]): GivenItem[] =>
       : { answers: row.answers.map((answer) => ({ turnId: answer.turn_id, id: answer.id })) }),
   }));
 
+/** Said to a turn that retries one stopped on a usage limit after it published its brief. */
+export const BRIEF_KEPT =
+  "Your brief is already published in this task, from before the usage limit. " +
+  "Don't write or publish it again.";
+
+/** Whether the running turn `turnId` retries one that published its brief: a retry keeps that one. */
+export const publishedBefore = ({ record, taskId }: ToolContext, turnId: string): boolean =>
+  record.view((state) => {
+    const turn = state.turn(turnId);
+    const earlier = turn?.status === "running" ? retriedTurns(state, turn) : [];
+    return (
+      earlier.length > 0 &&
+      state
+        .messages(taskId)
+        .some(
+          (each) =>
+            each.brief !== undefined && each.turnId != null && earlier.includes(each.turnId),
+        )
+    );
+  });
+
 export const publishBrief = defineTool({
   name: "publish_brief",
   description:
@@ -75,6 +96,7 @@ export const publishBrief = defineTool({
     const { botId, taskId } = context;
     // Held to the turn this call was made in: a call of a run that has ended publishes nothing.
     const turnId = context.turnId ?? runningTurn(context);
+    if (publishedBefore(context, turnId)) return { text: BRIEF_KEPT, existed: true };
     const result = context.commit("brief.publish", {
       botId,
       taskId,

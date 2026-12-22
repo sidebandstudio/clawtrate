@@ -142,9 +142,9 @@ test.describe("reader steps behaviour", () => {
   }) => {
     await open(page);
     const names = await page.locator(".transcript .bot-file-name").allTextContents();
-    expect(names).toHaveLength(10);
-    // The file the gateway never handed over and the one over the size limit are passed by.
-    const opens = names.filter((name) => !["gps-track.bin", "trail-photos.zip"].includes(name));
+    expect(names).toHaveLength(9);
+    // The one over the size limit is passed by.
+    const opens = names.filter((name) => name !== "trail-photos.zip");
     expect(opens).toHaveLength(8);
     await show(page, opens[0]!);
     await expect(place(page)).toHaveText("File 1 of 8");

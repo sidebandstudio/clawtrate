@@ -36,6 +36,7 @@ import {
   failVersion,
   firstVersion,
   followEditRuns,
+  goneVersion,
   heldEdits,
   meetVersions,
   PAGE_EDIT_WORDS,
@@ -464,6 +465,11 @@ function PageSheet({
   useEffect(() => {
     if (version !== null) return () => dropEmptyDraft(version);
   }, [version]);
+  // A version the engine no longer keeps will never be drawn: a request it answers waits no more.
+  const goneId = read.status === "failed" && read.gone ? file.artifactId : null;
+  useEffect(() => {
+    if (goneId !== null) goneVersion(goneId);
+  }, [goneId]);
   const run = version === null ? null : editRunOf(version);
   const outcome = latest === null ? null : editOutcomeOf(latest);
   // After each draw: a request ends with what the record says and with the version drawn starting.

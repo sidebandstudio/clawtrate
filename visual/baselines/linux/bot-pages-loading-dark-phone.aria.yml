@@ -19,14 +19,14 @@
     - button "Save ridge-loop.html": Save
     - status
     - text: Loading ridge-loop.html…
-    - button "legs.json, JSON, 695 B. Open in the Work pane.": legs.json JSON · 695 B
-    - button "Save legs.json": Save
-    - status
-    - text: Loading legs.json…
     - toolbar "Actions for Otto's message":
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
+    - button "legs.json, JSON, 695 B. Open in the Work pane.": legs.json JSON · 695 B
+    - button "Save legs.json": Save
+    - status
+    - text: Loading legs.json…
     - group "You":
       - paragraph: And the atlas and the photos?
     - toolbar "Actions for your message":
@@ -39,6 +39,10 @@
     - button "Save trail-atlas.html": Save
     - status
     - paragraph: trail-atlas.html is 3.2 MB. Clawtrate draws pages here up to 256 KB.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - button "ridge-photos.html, HTML, 18 KB. Open in the Work pane.": ridge-photos.html HTML · 18 KB
     - button "Save ridge-photos.html": Save
     - status
@@ -47,10 +51,6 @@
     - button "Save map-tiles.html": Save
     - status
     - text: Loading map-tiles.html…
-    - toolbar "Actions for Otto's message":
-      - button "Add a reaction to Otto's message"
-      - button "Reply in a thread to Otto's message"
-      - button "More for Otto's message"
     - group "You":
       - paragraph: How do I use it for three legs?
     - toolbar "Actions for your message":

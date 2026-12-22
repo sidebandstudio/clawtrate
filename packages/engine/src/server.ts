@@ -53,6 +53,7 @@ import type {
   BotAgent,
   BotPurged,
   DevicePaired,
+  GoogleOffer,
   Message,
   Sharing,
   ShellLan,
@@ -132,6 +133,8 @@ export interface EngineServerOptions {
   /** An installed app can accept a bot grant without sharing a viewer. */
   macComputer?: true | "access";
   virtualScreen?: true;
+  /** Said in the local owner's `welcome` alone, with or without an account. */
+  google?: GoogleOffer;
   /** Origins let in besides the server's own. A socket from a browser page sends one. */
   allowedOrigins?: readonly string[];
   /**
@@ -360,7 +363,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const key = JSON.stringify([request.turnId, request.id, deviceId ?? null]);
     if (refusedSends.has(key)) return;
     const target = record.view((state) => {
-      const connectionId = state.connectionFor(from)?.id;
+      const connectionId =
+        record.pendingMail.get(request.id)?.connectionId ?? state.connectionFor(from)?.id;
       const botId = state.task(request.taskId)?.botId;
       return connectionId && botId ? { connectionId, botId } : undefined;
     });
@@ -406,8 +410,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     [...connections].some((connection) => connection.deviceId === id && !connection.refused);
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...record.readers(),
-    "devices.list": () => ({ value: devices.list(deviceConnected) }),
-    "machines.list": () => ({ value: devices.list(deviceConnected, true) }),
+    "devices.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
+      value: devices.list(deviceConnected, caller?.localOwner ? "owner" : "devices"),
+    }),
+    "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),
     "help.check": (payload: Payload) => readHelp(record, programs, payload, clock.now()),
     ...readers,
   };
@@ -481,7 +487,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.scopes?.includes("manage") === true;
   /** Each machine bots work on, with its agents' own sign-ins while its link says them. */
   const shellMachines = (kinds: ReadonlySet<string>): ShellMachine[] =>
-    devices.list(deviceConnected, true).map((machine) => {
+    devices.list(deviceConnected, "machines").map((machine) => {
       const signIns = machine.connected ? machines?.signIns(machine.id) : undefined;
       if (signIns === undefined) return machine;
       const agents = Object.entries(signIns)
@@ -491,6 +497,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     });
   const seesAccounts = (connection: Connection): boolean =>
     connection.scopes?.includes("owner") === true;
+  // A Host header alone cannot make an externally bound listener local. Neither the device-only
+  // listener nor a paired session on loopback can act for the owner.
+  const isLocalOwner = (
+    connection: Connection,
+    scopes: readonly Scope[],
+    deviceId: string | undefined,
+  ): boolean =>
+    deviceId === undefined &&
+    scopes.includes("owner") &&
+    !connection.deviceHost &&
+    loopbackOnly &&
+    loopback.includes(connection.host);
   const seesLan = (connection: Connection): boolean =>
     connection.deviceId === undefined || connection.lan;
   const shellKey = (connection: Connection): string =>
@@ -523,6 +541,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     scopes: readonly Scope[],
     frame: ClientFrame & { t: "command" },
     deviceId: string | undefined,
+    localOwner: boolean,
   ): ServerFrame => {
     const { id, kind, payload } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
@@ -538,6 +557,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const needs = commandScope(kind);
     if (needs === undefined) return { t: "result", id, ok: false, reason: "unknown command" };
     if (!scopes.includes(needs)) return { t: "result", id, ok: false, reason: "not allowed" };
+    // A new grant is the local owner's alone. The owner's credential through another host or a
+    // listener on every address can still take access away (Off, Remove), never give it.
+    if (kind === "grant.set" && payload.mode !== "off" && !localOwner)
+      return { t: "result", id, ok: false, reason: "not allowed" };
     // A settle goes under the one id made from its start's, checked before the record, so no other
     // receipt kept under the id it came with is read out or given back: the same words for all.
     if (
@@ -566,8 +589,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
     }
     try {
-      // An email a bot asks to send goes only from the app of the person who connected its
-      // account. Declining or skipping sends nothing, so any device that answers cards may.
+      // The original owner still approves directly. A paired device must belong to the
+      // person who connected this particular account. Declining or skipping sends nothing.
+      let approved: (() => void) | undefined;
       if (kind === "request.answer") {
         const { turnId, requestId } = payload;
         const request =
@@ -576,10 +600,33 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             : undefined;
         const mail = request?.action?.mail;
         const chosen = (payload.answer as { optionId?: unknown } | null)?.optionId;
-        if (request && mail && chosen !== DECLINE && !connectedAccounts(scopes, deviceId)) {
-          if (chosen === MAIL_SEND) refusedSend(request, mail.from, deviceId);
-          const machine = options.computer?.host;
-          return { t: "result", id, ok: false, reason: mailNotYours(mail.from, machine) };
+        if (request?.status === "open" && mail && chosen !== DECLINE) {
+          const call = record.pendingMail.get(request.id);
+          const pending =
+            call?.turnId === request.turnId && call.digest === mail.digest ? call : undefined;
+          const owner = connectedAccounts(scopes, deviceId);
+          const paired = deviceId !== undefined && devices.ownerApproval(deviceId);
+          const permitted = () =>
+            !!paired &&
+            paired() &&
+            pending !== undefined &&
+            record.view((state) => state.connectedHere(pending.connectionId));
+          if (!owner && (chosen !== MAIL_SEND || !permitted())) {
+            if (chosen === MAIL_SEND) refusedSend(request, mail.from, deviceId);
+            return {
+              t: "result",
+              id,
+              ok: false,
+              reason: mailNotYours(mail.from, options.computer?.host),
+            };
+          }
+          // The normal answer check still requires this card's digest. Only the command
+          // that actually moved this request to sending may record who approved it.
+          if (pending && chosen === MAIL_SEND) {
+            approved = () => {
+              pending.approvedBy = owner ? "owner" : permitted;
+            };
+          }
         }
       }
       if (kind === "request.answer") {
@@ -614,6 +661,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         at: clock.now(),
         ...(deviceId && { deviceId }),
       });
+      if (committed && receipt.status === "accepted") approved?.();
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
       // before these formats may hold, is never given back, nor any of its words or ids.
@@ -957,7 +1005,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    */
   const thereNow = (worksOn: unknown): Payload => {
     if (worksOn === null) return { known: true, ready: readyHere() };
-    const machine = devices.list(deviceConnected, true).find(({ id }) => id === worksOn);
+    const machine = devices.list(deviceConnected, "machines").find(({ id }) => id === worksOn);
     if (machine === undefined) return { known: false };
     const linked = machines?.linked(machine.id) === true;
     const signIns = linked ? machines!.signIns(machine.id) : undefined;
@@ -990,7 +1038,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
   // A machine whose end was not kept, as when the engine stopped first: its bots come back now.
-  const machinesNow = devices.list(() => false, true).map(({ id }) => id);
+  const machinesNow = devices.list(() => false, "machines").map(({ id }) => id);
   for (const machineId of record.machinesWorkedOn()) {
     if (!machinesNow.includes(machineId)) machineGone(machineId);
   }
@@ -1017,6 +1065,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     send(connection, {
       t: "welcome",
       ...(scopes.includes("owner") && { connections: true as const }),
+      // What a new Google sign-in offers here and whether Disconnect works: the owner on this
+      // computer alone is told, and nothing of any account.
+      ...(options.google &&
+        isLocalOwner(connection, scopes, deviceId) && {
+          google: { groups: [...options.google.groups], disconnect: options.google.disconnect },
+        }),
       replyQuotes: true,
       pushKinds: true,
       routineRestore: true,
@@ -1106,7 +1160,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       case "hello":
         return refuse(connection, "malformed");
       case "command":
-        return send(connection, command(scopes, frame, deviceId));
+        return send(
+          connection,
+          command(scopes, frame, deviceId, isLocalOwner(connection, scopes, deviceId)),
+        );
       case "read":
       case "call": {
         if (frame.t === "call" && frame.kind === UNDERSTANDS) {
@@ -1150,7 +1207,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         };
         const deviceName =
           deviceId && frame.kind === "computer.view" ? devices.name(deviceId) : undefined;
-        const caller = { deviceId, host: connection.host, ...(deviceName && { deviceName }) };
+        const localOwner = isLocalOwner(connection, scopes, deviceId);
+        const caller: Caller = {
+          deviceId,
+          host: connection.host,
+          ...(localOwner && { localOwner: true }),
+          ...(deviceName && { deviceName }),
+        };
         const answer = direct(scopes, frame, connection, caller);
         if (answer instanceof Promise) return void answer.then(reply);
         return reply(answer);
@@ -1373,6 +1436,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const address = http.address();
   if (address === null || typeof address === "string") throw new Error("The server has no port.");
   const loopback = ["127.0.0.1", "localhost", "[::1]"].map((name) => `${name}:${address.port}`);
+  const loopbackOnly = address.address === "127.0.0.1" || address.address === "::1";
   const hosts = (options.allowedHosts ?? loopback).map((host) => host.toLowerCase());
   // An agent reaches the tools on the loopback name of the address listened on, and `/mcp` answers
   // to that name and port as well as to the allowed hosts.

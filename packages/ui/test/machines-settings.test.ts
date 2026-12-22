@@ -99,6 +99,7 @@ function page(connection: ConnectionState, shown: Machine = machine(connection))
         other: shown.kind === "here" ? null : (connection.otherComputer ?? null),
         onDetails: null,
         onRemove: () => {},
+        onConnectAgain: () => {},
         onClose: () => {},
         phoneAsk: 0,
         onPhoneAsked: () => {},
@@ -301,6 +302,7 @@ describe("an SSH machine's phone", () => {
         here: "this Mac",
         removal: null,
         onRemoved() {},
+        onGone() {},
         onClose() {},
       }),
     );
@@ -393,16 +395,70 @@ describe("#3973: several computers over SSH", () => {
       ["box", "ended"],
       ["mini", "connected"],
     ]);
-    // Not in use: its page says its state, and offers nothing to set it up again or remove it.
+    // Not in use: its page says its state. #4082: it can be removed, as the one in use can, and
+    // connected again from there.
     const ended = page(connection, rows[1]);
     expect(ended).toContain(">Over SSH<");
     expect(ended).toContain(">Not connected<");
-    for (const button of [">Connect again<", ">Retry<", ">Switch<", "Remove"])
-      expect(ended).not.toContain(button);
+    expect(ended).toContain(">Connect again<");
+    for (const button of [">Retry<", ">Switch<"]) expect(ended).not.toContain(button);
+    expect(ended).toContain(">Remove Clawtrate from box…<");
     const connected = page(connection, rows[2]);
     expect(connected).toContain(">Connected<");
     expect(connected).toContain(">Switch<");
-    expect(connected).not.toContain("Remove");
+    expect(connected).toContain(">Remove Clawtrate from mini…<");
+  });
+
+  it("#4082: another computer's page over SSH says its own connecting, its own check with Verify, and Retry while it is offline", () => {
+    const entry = (id: string, revoked: boolean) => ({
+      id,
+      target: id,
+      name: id,
+      current: false,
+      revoked,
+      removal: null,
+    });
+    const homes = [hereHome, sshHome("box", "box", false), sshHome("mini", "mini", false)];
+    const at = (connection: ConnectionState, name: string) =>
+      page(
+        connection,
+        machinesOf(connection, [], "darwin", homes).find((each) => each.name === name),
+      );
+    const run = { name: "box", step: "connect", status: "running" as const, results: {} };
+    const list = [entry("box", true), entry("mini", false)];
+    const connecting: ConnectionState = { ...base, machine: { kept: list[0]!, list, run } };
+    // box connects again: said on its page alone, with nothing to press meanwhile.
+    const box = at(connecting, "box");
+    expect(box).toContain(">Connecting…<");
+    expect(box).not.toContain(">Connect again<");
+    expect(at(connecting, "mini")).not.toContain(">Connecting…<");
+    // mini, offline: Retry on its own page.
+    const mini = at(connecting, "mini");
+    expect(mini).toContain(">Offline<");
+    expect(mini).toContain(">Retry<");
+    // Pressed, it connects until that try ends.
+    const pressed = [list[0]!, { ...list[1]!, trying: true as const }];
+    const trying = at({ ...base, machine: { kept: list[0]!, list: pressed, run } }, "mini");
+    expect(trying).toContain(">Connecting…<");
+    expect(trying).not.toContain(">Retry<");
+    // box's own check, on its entry: said with Verify on box's page, never on mini's.
+    const check = { state: "waiting" as const, name: "box", key: 1, id: "box" };
+    const checked: ConnectionState = {
+      ...base,
+      machine: { kept: list[0]!, list: [{ ...list[0]!, check }, list[1]!], run, check },
+    };
+    expect(at(checked, "box")).toContain("Tailscale needs you to verify access to box.");
+    expect(at(checked, "box")).toContain(">Verify<");
+    expect(at(checked, "mini")).not.toContain("verify access");
+    expect(at(checked, "mini")).not.toContain(">Verify<");
+    // Removed there, and only the list's write left: Remove finishes it, never Connect again.
+    const left = [{ ...list[0]!, removal: { state: "save-failed" } }, list[1]!];
+    const removed: ConnectionState = {
+      ...base,
+      machine: { kept: left[0]!, list: left, run: null },
+    };
+    expect(at(removed, "box")).toContain(">Not connected<");
+    expect(at(removed, "box")).not.toContain(">Connect again<");
   });
 
   it("#3973: a connected computer over SSH with no way said reads plain Connected", () => {
@@ -448,6 +504,45 @@ describe("#3973: several computers over SSH", () => {
     // The second's session there ended: it reads Offline.
     expect(ssh.map((row) => row.state)).toEqual(
       names.map((_, i) => (i === 1 ? "offline" : "connected")),
+    );
+  });
+});
+
+describe("#4082: removing any computer", () => {
+  /** The Remove sheet for `homelab`, not in use, opened on the host's last `removal`. */
+  const sheet = (removal: MachineResult | null) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: {
+          info: { kind: "desktop", version: "1.0.0" } as HostInfo,
+          getState: () => ({ ...initialState, connection: base }),
+          subscribe: () => () => {},
+          send: () => new Promise(() => {}),
+          invoke: () => new Promise(() => {}),
+        } as unknown as ClawtrateBridge,
+        children: createElement(RemoveSheet, {
+          machine: { kind: "ssh", name: "homelab", current: false, how: "ssh", state: "ended" },
+          here: "this Mac",
+          removal,
+          onRemoved() {},
+          onGone() {},
+          onClose() {},
+        }),
+      }),
+    ).replaceAll("&#x27;", "'");
+
+  it("#4082: a removal whose write here failed says the computer is still listed, with Try again only", () => {
+    const failed = { state: "save-failed" } as MachineResult;
+    expect(removeFailed(failed, "homelab")).toBe(
+      "Couldn't update the list of computers. homelab is still on it.",
+    );
+    const drawn = sheet(failed);
+    expect(drawn).toContain("Couldn't update the list of computers. homelab is still on it.");
+    expect(drawn).toContain(">Try again<");
+    expect(drawn).not.toContain("Only remove it from");
+    // One Clawtrate couldn't be removed from still offers it.
+    expect(sheet({ state: "remove-failed", at: "service" } as MachineResult)).toContain(
+      "Only remove it from this Mac",
     );
   });
 });

@@ -150,6 +150,7 @@
       - button "Personality"
     - region "Memory":
       - button "Memory"
+      - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
       - text: Ask before changes Otto asks you before it changes anything or runs a command that changes something.
@@ -162,7 +163,7 @@
       - dialog "Move Otto to Mac mini?":
         - heading "Move Otto to Mac mini?" [level=2]
         - button "Close"
-        - paragraph: From its next task, Otto works on Mac mini, and its working files stay on This Mac. Choose what it runs on there.
+        - paragraph: From its next task, Otto works on Mac mini, and its working files stay on this Mac. Choose what it runs on there.
         - radiogroup "Runs on":
           - listitem:
             - radio "Claude Code Signed in on Mac mini"

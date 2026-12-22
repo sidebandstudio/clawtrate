@@ -161,6 +161,17 @@ function cutTo(text: string, limit: number): string {
 }
 
 /**
+ * An item's name as a passage carries it: on one line, each run of spaces one space, trimmed, and
+ * cut to `MAX_QUOTE_TITLE_CHARS` with "…". A file is matched to a quote by its name in this form.
+ */
+export function quoteTitle(name: string): string {
+  const flat = name.replace(/\s+/g, " ").trim();
+  return flat.length > MAX_QUOTE_TITLE_CHARS
+    ? `${cutTo(flat, MAX_QUOTE_TITLE_CHARS - 1).trimEnd()}…`
+    : flat;
+}
+
+/**
  * A passage from what the person selected in an item, or null when the selection holds nothing
  * but space. Line breaks are kept; the passage is cut to `MAX_QUOTE_CHARS` and the item's name to
  * `MAX_QUOTE_TITLE_CHARS`, on one line.
@@ -173,13 +184,9 @@ export function quoteOf(selected: string, title: string, where: string | null): 
     .replace(/^(?:[ \t]*\n)+/, "")
     .trimEnd();
   if (!text.trim()) return null;
-  const name = title.replace(/\s+/g, " ").trim();
   const cut = text.length > MAX_QUOTE_CHARS;
   return {
-    title:
-      name.length > MAX_QUOTE_TITLE_CHARS
-        ? `${cutTo(name, MAX_QUOTE_TITLE_CHARS - 1).trimEnd()}…`
-        : name,
+    title: quoteTitle(title),
     where,
     text: cut ? cutTo(text, MAX_QUOTE_CHARS).trimEnd() : text,
     cut,

@@ -58,6 +58,10 @@ export type KeptMachineEntry = KeptMachineState & {
   id: string;
   /** The name `ssh` reaches it by. */
   target: string;
+  /** Retry was pressed for it, and that try is under way. */
+  trying?: true;
+  /** Its own Tailscale check, while one is shown for it (`MachineState.check`); none otherwise. */
+  check?: MachineCheck;
 };
 
 /** The machines on the connection the window draws. */
@@ -69,11 +73,14 @@ export type MachineState = {
   run: MachineRun | null;
   check?: MachineCheck;
   /**
-   * A setup runs (an add of either kind, or Connect again), one at a time across the app: `by`, the
-   * window that pressed it, when it said.
+   * A change to the computers runs (an add of either kind, Connect again, or a removal), one at a
+   * time across the app: `by`, the window that pressed it, when it said; `removal`, a removal.
    */
-  setup?: { by?: string };
+  setup?: { by?: string; removal?: true };
 };
+
+/** What a press on the computers says while a change to them runs, other than another window's setup. */
+export const COMPUTERS_BUSY = "A computer is being added or removed. Try again when that's done.";
 
 /**
  * Tailscale holds the try under way, on the machine `name`, for a check the person makes in the
@@ -82,7 +89,13 @@ export type MachineState = {
  * the try, for Add and Connect again. Its page stays with the desktop host, which opens it on
  * `machineVerify`.
  */
-export type MachineCheck = { state: "waiting" | "ended"; name: string; key: number };
+export type MachineCheck = {
+  state: "waiting" | "ended";
+  name: string;
+  key: number;
+  /** The id of the machine kept here that it is for; absent while that machine is first added. */
+  id?: string;
+};
 
 /** The most machines the window is told of. */
 export const MAX_KEPT_MACHINES = 64;

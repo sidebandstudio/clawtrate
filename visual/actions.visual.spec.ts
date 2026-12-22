@@ -772,7 +772,8 @@ test.describe("action cards", () => {
   test("F-091: a call waiting for approval is its waiting card, then the approval card, counted once", async ({
     page,
   }) => {
-    await open(page, "run-waiting");
+    // On the gateway until the engine links an approval to the call it waits on (#4211).
+    await open(page, "run-waiting", "light", "&gateway=on");
     const waiting = cards(page).last();
     await expect(line(waiting)).toHaveAccessibleName(
       /^Wants to run rm -rf \/srv\/media\/cache\/thumbs, waiting for you$/,

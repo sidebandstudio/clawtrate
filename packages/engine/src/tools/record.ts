@@ -4,7 +4,8 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
 import { clockTime, createCheckIn, lineZone, nameFrom } from "../checkins/commands.ts";
-import { BOT_MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { BOT_MIN_EVERY_MS, nextRun, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { soonAfterRun } from "../checkins/bot-changes.ts";
 import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
@@ -17,13 +18,29 @@ import {
   whyCommandRefused,
   whyNotRunnable,
 } from "../turns/commands.ts";
-import type { Decider, NewEvent, Payload, Projector, Reader, StateView, Turn } from "../types.ts";
+import type {
+  Decider,
+  Handoff,
+  Message,
+  NewEvent,
+  Payload,
+  Projector,
+  Reader,
+  StateView,
+  TaskFile,
+  Turn,
+} from "../types.ts";
 import { AGENT_NAMES, MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { nameInLine } from "../bots/make.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
+import { retriedTurns } from "./tool.ts";
 import { copyFiles, type NamedFile } from "./put.ts";
+
+/** The reply of a handoff's first turn as it came back to the task that asked, once it has. */
+export const cameBack = (state: StateView, handoff: Handoff): Message | undefined =>
+  state.messages(handoff.sourceTaskId).find((message) => message.fromTask === handoff.taskId);
 
 /**
  * The files a handoff carries: those of the request its turn answers, then those of each steer of
@@ -122,6 +139,10 @@ function howOften(schedule: Schedule): string {
   return minutes === 60 ? "every hour" : `every ${minutes / 60} hours`;
 }
 
+/** A check-in's name as its bot gives it, else one made from its text. */
+export const ownCheckInName = (named: unknown, body: string): string =>
+  typeof named === "string" ? named : nameFrom(titleFrom(body)) || "Routine";
+
 const words = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
 
@@ -130,7 +151,10 @@ const hashPath = (taskId: string, path: string) =>
 
 export function toolView(
   db: DatabaseSync,
-): Pick<StateView, "taskFileBytes" | "handedFile" | "handedAtPath" | "canUseMac"> {
+): Pick<
+  StateView,
+  "taskFileBytes" | "handedFile" | "handedAtPath" | "filesHandedIn" | "canUseMac"
+> {
   return {
     canUseMac(botId, taskId) {
       return (
@@ -159,6 +183,23 @@ export function toolView(
         .get(taskId, hash);
       return row === undefined ? undefined : String(row.id);
     },
+    filesHandedIn: (taskId, turnId) =>
+      db
+        .prepare(
+          `SELECT files.id, files.name, files.type, files.hash,
+             json_extract(messages.file_json, '$.updates') AS updates
+           FROM messages JOIN files ON files.id = json_extract(messages.file_json, '$.id')
+           WHERE messages.task_id = ? AND messages.turn_id = ? AND messages.file_json IS NOT NULL
+           ORDER BY messages.ordinal`,
+        )
+        .all(taskId, turnId)
+        .map((row) => ({
+          id: String(row.id),
+          name: String(row.name),
+          type: String(row.type),
+          hash: String(row.hash),
+          ...(row.updates == null ? {} : { updates: String(row.updates) }),
+        })),
     handedAtPath(taskId, pathHash) {
       // Linking an older delivery again makes it the latest for this path, regardless of its age.
       const row = db
@@ -350,6 +391,31 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
 
   /**
+   * A retry's `message_bot` call gives the reply to a request an earlier attempt made and stopped
+   * waiting for: one still to come is the call's alone, as the first call's was, until its own
+   * wait ends (`handoff.late`); one that came back already, and was given to no turn, is given.
+   */
+  "handoff.take"(state, command) {
+    const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
+    const handoff = state.handoffOf(taskId);
+    if (handoff?.tool !== "message_bot") return NONE;
+    const { sourceTaskId, replyLate } = handoff;
+    const back = cameBack(state, handoff);
+    if (back !== undefined) {
+      if (state.given(back.id) || state.turnOfMessage(back.id) !== undefined) return NONE;
+      const payload = { messageId: back.id };
+      return {
+        events: [{ kind: "message.handed", taskId: sourceTaskId, payload }],
+        effects: [],
+      };
+    }
+    const status = handoff.turnId === null ? undefined : state.turn(handoff.turnId)?.status;
+    if (!replyLate || (status !== "queued" && status !== "running")) return NONE;
+    const payload = { taskId, late: false };
+    return { events: [{ kind: "handoff.late", taskId: sourceTaskId, payload }], effects: [] };
+  },
+
+  /**
    * A new task of a ready bot with its first message, which starts a turn, all in one commit. The
    * task keeps which bot and task started it and is one deeper than that task; a message from
    * another bot is marked as that bot's, and refused when that bot is closed to it. Its name is
@@ -483,7 +549,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   /**
    * A check-in the bot schedules for itself from a task of its own: made by the bot, on, going to
    * that task unless it asks for a new task each run, with a line in the task saying when it runs.
-   * An `every` counts from now. Held to the bot's own limits: how many, and how often.
+   * An `every` counts from now. Held to the bot's own limits: how many, and how often; in work a
+   * routine's run led to, its first run no sooner than that minimum after that run.
    */
   "checkin.schedule"(state, command, newId) {
     const { botId, taskId, text, target } = command.payload;
@@ -520,10 +587,22 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
         refused: `A check-in you schedule runs at most every ${BOT_MIN_EVERY_MS / 60_000} minutes.`,
       };
     }
+    // In work a routine's run led to, a check-in that would run soon after it is that routine
+    // running again: held to the same minimum from that run.
+    const zone = lineZone(schedule);
+    const soonest = nextRun(schedule, command.at);
+    const soon = soonest === null ? undefined : soonAfterRun(state, bot.id, task.id, soonest, zone);
+    if (soonest !== null && soon !== undefined) {
+      return {
+        refused:
+          `That would run it first at ${clockTime(soonest, zone)}, ${soon.after}. A check-in you ` +
+          `schedule ${soon.within} runs no sooner than ${BOT_MIN_EVERY_MS / 60_000} minutes ` +
+          "after that run.",
+      };
+    }
     const body = words(text) ?? "";
     // A name given is checked as every check-in's is; without one, it is made from the text.
-    const named = command.payload.name;
-    const name = typeof named === "string" ? named : nameFrom(titleFrom(body)) || "Routine";
+    const name = ownCheckInName(command.payload.name, body);
     const payload = { botId: bot.id, name, text: body, schedule, target };
     const created = createCheckIn(state, { ...command, payload }, newId, "bot");
     if ("refused" in created) return created;
@@ -581,17 +660,19 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const pathHash = typeof path === "string" ? hashPath(task.id, path) : undefined;
     // A page names the page of this task it revises; any other name is refused.
     const { revises } = command.payload;
-    const revised =
+    const revisedFile =
       typeof revises === "string"
         ? messages.find(
             (each) =>
               each.file?.id === revises &&
               each.file.type === "application/vnd.clawtrate.page" &&
               type === "application/vnd.clawtrate.page",
-          )?.file?.id
+          )?.file
         : undefined;
+    const revised = revisedFile?.id;
     if (revises !== undefined && revised === undefined)
       return { refused: "That page isn't one of this conversation's pages." };
+    const page = revisedFile && firstPageVersion(messages, revisedFile);
     const previous =
       revised ??
       (linked === true && pathHash !== undefined
@@ -602,18 +683,26 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       typeof command.payload.document === "string"
         ? oneLine(command.payload.document).slice(0, MAX_DOCUMENT_NAME_CHARS)
         : "";
-    // Only within one turn: a document sent again later is another delivery of it.
+    // Only within one turn and the ones it retries, whose formats it doesn't send again: a document
+    // sent again later is another delivery of it.
+    const turn = turnId === null ? undefined : state.turn(turnId);
+    const attempts = turn === undefined ? [] : [...retriedTurns(state, turn), turn.id];
     const same =
-      named === "" || turnId === null
+      named === ""
         ? undefined
-        : messages.find((each) => each.turnId === turnId && each.file?.document?.name === named)
-            ?.file?.document;
+        : messages.find(
+            (each) =>
+              each.turnId != null &&
+              attempts.includes(each.turnId) &&
+              each.file?.document?.name === named,
+          )?.file?.document;
     const file = {
       id: newId(),
       name: String(name),
       type: String(type),
       size,
       ...(previous && { updates: previous }),
+      ...(page && { page }),
       ...(named !== "" && { document: { id: same?.id ?? newId(), name: named } }),
     };
     const payload = {
@@ -629,6 +718,22 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
   },
 };
 
+/**
+ * The first version of the page `file` is a version of: the one each of its revisions names as its
+ * `page`. A revision recorded before revisions named it is followed back by what it `updates`.
+ */
+function firstPageVersion(messages: readonly Message[], file: TaskFile): string {
+  let at = file;
+  const seen = new Set<string>();
+  while (at.page === undefined && at.updates !== undefined && !seen.has(at.id)) {
+    seen.add(at.id);
+    const before = messages.find((each) => each.file?.id === at.updates)?.file;
+    if (!before) break;
+    at = before;
+  }
+  return at.page ?? at.id;
+}
+
 export const TOOL_PROJECTORS: Record<string, Projector> = {
   "computer.changed"(db, { payload }) {
     const { botId, taskId, on } = payload;
@@ -639,9 +744,13 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE bots SET can_use_mac = ? WHERE id = ?").run(Number(on), String(botId));
     if (!on) db.prepare("UPDATE tasks SET can_use_mac = 0 WHERE bot_id = ?").run(String(botId));
   },
+  /** With `late: false`, a call waits for the reply again, and it no longer comes back by itself. */
   "handoff.late"(db, event) {
-    db.prepare("UPDATE handoffs SET reply_back = 2 WHERE task_id = ? AND reply_back = 0").run(
+    const [from, to] = event.payload.late === false ? [2, 0] : [0, 2];
+    db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ? AND reply_back = ?").run(
+      to!,
       String(event.payload.taskId),
+      from!,
     );
   },
   "task.origin"(db, event) {

@@ -119,6 +119,24 @@ export const LINE_CHARS = 4096;
 export const APPROVAL_CHARS = 32 * 1024;
 /** A work item's detail is cut to this long. */
 export const DETAIL_CHARS = 64 * 1024;
+/** A message is at most this long, past the longest reply a program writes. */
+export const MESSAGE_CHARS = 1024 * 1024;
+/**
+ * A turn takes at most this many messages, work items, approvals and questions, each counted once
+ * however often it changes: one every 9 seconds for a whole day.
+ */
+export const SHOWN_A_TURN = 10_000;
+/** At most this many of a turn's approvals and questions wait at once. */
+export const OPEN_ASKS = 64;
+/**
+ * The runner writes at most this much of a turn to the record: what the machine sent, a streaming
+ * reply each time it is written. A reply rewritten every 2 seconds as it streams counts each time,
+ * so this sits far above what a turn's own words take.
+ */
+export const KEPT_A_TURN = 128 * 1024 * 1024;
+/** Why a turn ended when its machine sent more than a turn takes, here or in the runner. */
+export const SENT_TOO_MUCH =
+  "The machine this bot works on sent more than a run can take, so the run was stopped.";
 /** At most this many commands in one list, and options in one request. */
 const MOST_COMMANDS = 512;
 const MOST_OPTIONS = 16;
@@ -315,6 +333,38 @@ function heardEvent(event: Members): AgentEvent | undefined {
   } as unknown as AgentEvent;
 }
 
+/** The turn a session runs now, as this side holds it. */
+interface Turn {
+  readonly id: string;
+  readonly calls: AbortController;
+  taken: boolean;
+  /** What it has taken of the machine's, by kind and id, and the approvals and questions open. */
+  readonly shown: Set<string>;
+  readonly open: Set<string>;
+}
+
+/**
+ * Whether `event` takes `turn` past what a turn takes (`MESSAGE_CHARS`, `SHOWN_A_TURN`,
+ * `OPEN_ASKS`); what it doesn't is counted. Another turn's goes on to the runner, which drops it.
+ */
+function pastLimits(turn: Turn | undefined, event: AgentEvent): boolean {
+  if (event.type !== "message" && event.type !== "work_item" && event.type !== "request") {
+    return false;
+  }
+  if (event.turnId !== turn?.id) return false;
+  if (event.type === "message" && event.text.length > MESSAGE_CHARS) return true;
+  const key = `${event.type}:${event.id}`;
+  if (!turn.shown.has(key)) {
+    if (turn.shown.size >= SHOWN_A_TURN) return true;
+    turn.shown.add(key);
+  }
+  if (event.type !== "request") return false;
+  if (event.status !== "open") return (turn.open.delete(event.id), false);
+  if (!turn.open.has(event.id) && turn.open.size >= OPEN_ASKS) return true;
+  turn.open.add(event.id);
+  return false;
+}
+
 /** A machine's capabilities for one agent, as it said them; none that don't fit. */
 function capabilitiesOf(value: unknown): AgentCapabilities | undefined {
   if (!isObject(value)) return undefined;
@@ -337,7 +387,7 @@ interface Remote {
    * The turn it runs now: only a tool call for it reaches this engine, and its calls in flight end
    * with it.
    */
-  turn: { readonly id: string; readonly calls: AbortController; taken: boolean } | undefined;
+  turn: Turn | undefined;
   /** The last turn the machine said ended. */
   ran?: string;
   readonly toolServer: ToolServer | undefined;
@@ -349,8 +399,11 @@ interface Remote {
    */
   readonly tickets: Map<string, string>;
   emit(event: AgentEvent): void;
-  /** Its program asked in `turnId` something that can't be shown, or not whole. */
-  unshown(turnId: unknown): void;
+  /**
+   * Ends `turnId`, the turn it runs now, failed in `message`, and the session, there as here: its
+   * program asked something that can't be shown, or not whole, or sent more than a turn takes.
+   */
+  stop(turnId: unknown, message: string): void;
 }
 
 interface Link {
@@ -565,11 +618,11 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         }
         for (const listener of [...listeners]) listener(event);
       },
-      unshown(turnId) {
+      stop(turnId, message) {
         if (!isText(turnId) || turnId !== remote.turn?.id) return;
-        const failure = { kind: "other" as const, message: ASK_UNSHOWN };
+        const failure = { kind: "other" as const, message };
         remote.emit({ type: "turn_ended", turnId, outcome: "failed", failure });
-        // Its program waits on that approval there: the session ends, there as here.
+        // Its program waits on an answer there, or goes on sending: the session ends, there as here.
         closeThere();
         remote.emit({ type: "session", status: "closed" });
       },
@@ -648,7 +701,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         if (turn.files.length > 0) throw new Error(NO_FILES_THERE);
         endTurn();
         const calls = new AbortController();
-        remote.turn = { id: turn.turnId, calls, taken: false };
+        remote.turn = {
+          id: turn.turnId,
+          calls,
+          taken: false,
+          shown: new Set(),
+          open: new Set(),
+        };
         // Its start ends with the turn, or the session: one the machine ran to its end took it,
         // answered or not.
         // Taken as its answer is heard: its end may come in the same moment.
@@ -750,10 +809,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               if (event === undefined) {
                 const { type, turnId } = body.event;
                 // Its program waits on an answer to what nobody here can see.
-                if (type === "request") remote.unshown(turnId);
+                if (type === "request") remote.stop(turnId, ASK_UNSHOWN);
                 return;
               }
               if (OUTSIDE_A_TURN.has(event.type) && !heardNow()) return;
+              if (pastLimits(remote.turn, event)) {
+                return remote.stop(body.event.turnId, SENT_TOO_MUCH);
+              }
               remote.emit(event);
               return;
             }

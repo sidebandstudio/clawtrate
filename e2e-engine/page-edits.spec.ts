@@ -968,6 +968,100 @@ test("#3866 an edit applied again after a send never confirmed stays the person'
   await expect(apply).toBeEnabled();
 });
 
+/**
+ * The page's bridge socket, tapped before it opens: once `first` names the page, each read of
+ * another version is answered as `answer` says at that moment, "pass" letting it through.
+ */
+async function readRevisionsAs(
+  page: Page,
+  answer: () => "gone" | "failed" | "pass",
+  first: () => string,
+) {
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const sent = JSON.parse(String(message)) as {
+        id: string;
+        command?: { type: string; artifactId?: string };
+      };
+      const read = sent.command?.type === "readChatFile" ? sent.command.artifactId : undefined;
+      const now = answer();
+      if (read === undefined || first() === "" || read === first() || now === "pass")
+        return server.send(message);
+      const value =
+        now === "gone"
+          ? { status: "failed", message: "This file is gone.", gone: true }
+          : { status: "failed", message: "The engine didn't answer." };
+      ws.send(JSON.stringify({ type: "result", id: sent.id, ok: true, value }));
+    });
+    server.onMessage((message) => ws.send(message));
+  });
+}
+
+test("#4210: an answering page whose contents are gone for good ends Applying and gives the edits back", async ({
+  page,
+}) => {
+  let first = "";
+  await readRevisionsAs(
+    page,
+    () => "gone",
+    () => first,
+  );
+  await budgetOn(page, "Hexham");
+  const { host, title, status } = sheet(page);
+  first = (await host.getAttribute("data-page"))!;
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, title, "Shorter, please.");
+  next = "revise";
+  await host.getByRole("button", { name: "Apply 1 edit" }).click();
+  await expect(status).toHaveText("Applying 1 edit to this page…");
+  await letGo();
+  await turnOver(page, "Hexham");
+  await host.scrollIntoViewIfNeeded();
+  await expect(host.getByTestId("handed-note")).toHaveText(
+    `Couldn't open ${BUDGET.title}.html. This file is gone.Try again`,
+  );
+  await expect(status).toBeEmpty();
+  await expect(title).toHaveText(BUDGET.title);
+  await expect(
+    host.getByRole("region", { name: "Pending edits · 1" }).getByRole("listitem"),
+  ).toHaveText([`1The heading “${BUDGET.title}”Shorter, please.`]);
+  await expect(host.getByRole("button", { name: "Apply 1 edit" })).toBeEnabled();
+});
+
+test("#4210: an answering page whose read only failed keeps Applying, and Try again applies the edits", async ({
+  page,
+}) => {
+  let first = "";
+  let read: "failed" | "pass" = "failed";
+  await readRevisionsAs(
+    page,
+    () => read,
+    () => first,
+  );
+  await budgetOn(page, "Alnmouth");
+  const { host, title, status } = sheet(page);
+  first = (await host.getAttribute("data-page"))!;
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, title, "Shorter, please.");
+  next = "revise";
+  await host.getByRole("button", { name: "Apply 1 edit" }).click();
+  await letGo();
+  await turnOver(page, "Alnmouth");
+  await host.scrollIntoViewIfNeeded();
+  const note = host.getByTestId("handed-note");
+  await expect(note).toHaveText(
+    `Couldn't open ${BUDGET.title}.html. The engine didn't answer.Try again`,
+  );
+  await expect(status).toHaveText("Applying 1 edit to this page…");
+  await expect(title).toHaveText(BUDGET.title);
+  read = "pass";
+  await note.getByRole("button", { name: "Try again" }).click();
+  await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
+  await expect(status).toHaveText("1 edit applied.");
+  await expect(host.getByRole("region", { name: /^Pending edits/ })).toHaveCount(0);
+});
+
 /** The part of an element that is really drawn, cut by whatever cuts it; null when none is. */
 const drawnRect = (locator: Locator): Promise<Rect | null> =>
   locator.evaluate(

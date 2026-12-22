@@ -65,6 +65,7 @@ import {
   type ConnectAttempt,
   repairOutcome,
   type HelpRead,
+  type MemoryItems,
   type SetupState,
   initialComputerState,
 } from "@clawtrate/core";
@@ -141,6 +142,7 @@ import { ASKING_TASK, BRIEF_TASK, briefCommands, withBriefs } from "./briefs.ts"
 import { checkInCommands, fixtureCheckIns, type CheckInParams } from "./check-ins.ts";
 import { memoryCommands, memoryItemCommands, turnContext } from "./memory.ts";
 import { SKILL_COMMANDS, skillCommands } from "./skills.ts";
+import { REFERENCE_COMMANDS, referenceCommands } from "./references.ts";
 import { fixtureUsage, NO_USAGE_PARAMS, usageCommand, type UsageParams } from "./usage.ts";
 import {
   fixtureGatewaySettings,
@@ -827,10 +829,12 @@ export function createFixtureBridge(
   openedPictures: SavedFile[];
 } {
   const now = Date.now();
-  // Only OpenClaw upgrades a pairing, separates answering from writing, or has the
-  // Computer Use plugin. The engine keeps a retry's files itself.
+  // Only OpenClaw upgrades a pairing, separates answering from writing, has the Computer Use
+  // plugin, or judges a bot's name from its edits of its own file. The engine keeps a retry's
+  // files itself.
   const gateway =
     options.gateway === true ||
+    isBotNameScene(name) ||
     name.startsWith("access-") ||
     name === "approval-readonly" ||
     name === "question-readonly" ||
@@ -1185,6 +1189,10 @@ export function createFixtureBridge(
   const outside = outsideList(now, routineParams);
   const routineCommand = routineCommands(now, routineParams, outside);
   const briefCommand = briefCommands(options.briefTurnOn ?? null, routineParams, outside);
+  const references = referenceCommands(
+    Date.now,
+    (botId) => memoryItems({ type: "listMemoryItems", botId }) as Promise<MemoryItems>,
+  );
   let latestAccessRequest = 0;
   async function apply(command: BridgeCommand, view = PAGE_VIEW): Promise<unknown> {
     const searched = searchCommand(command, () => state);
@@ -1363,7 +1371,17 @@ export function createFixtureBridge(
       const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";
       if (writes && !state.connection.canAdmin)
         throw new Error("Changing skills requires admin access.");
-      return skills(command as Parameters<typeof skills>[0]);
+      const answer = await skills(command as Parameters<typeof skills>[0]);
+      if (command.type === "addBotSkill" || command.type === "removeBotSkill")
+        references.noteSkill(command);
+      return answer;
+    }
+    if (REFERENCE_COMMANDS.includes(command.type)) {
+      sent.push(command);
+      const writes = command.type === "addBotReference" || command.type === "removeBotReference";
+      if (writes && !state.connection.canAdmin)
+        throw new Error("Changing a bot's files requires admin access.");
+      return references.run(command as Parameters<typeof references.run>[0]);
     }
     // On an engine that keeps briefs, its brief routines are read where they are kept: the state.
     const brief = briefCommand(command, () => state, set);
