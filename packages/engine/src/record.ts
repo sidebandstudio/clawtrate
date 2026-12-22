@@ -323,7 +323,8 @@ export class EngineRecord {
 
   /**
    * The person gave the bot the file `name`, now in its `references/` with `hash` and `size`. It
-   * takes the place of any row of that name, taken back or not, and `dropped` leave the record:
+   * takes the place of any row of that name, taken back or not, always with a later time, so the
+   * two are told apart when given in the same millisecond, and `dropped` leave the record:
    * rows of a name the folder takes as the same, and a missing one whose place it takes.
    * `imported`: it came with an imported bot; given again by the person, it is theirs.
    */
@@ -343,7 +344,7 @@ export class EngineRecord {
         .prepare(
           `INSERT INTO bot_references (bot_id, name, added_at, hash, size, imported, removed_at)
            VALUES (?, ?, ?, ?, ?, ?, NULL)
-           ON CONFLICT (bot_id, name) DO UPDATE SET added_at = excluded.added_at,
+           ON CONFLICT (bot_id, name) DO UPDATE SET added_at = max(excluded.added_at, added_at + 1),
              hash = excluded.hash, size = excluded.size, imported = excluded.imported,
              removed_at = NULL`,
         )

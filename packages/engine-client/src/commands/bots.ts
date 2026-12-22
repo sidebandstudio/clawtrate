@@ -383,8 +383,12 @@ export const BOT_COMMANDS = {
   },
   async removeBotReference(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, name } = command;
-    await client.call("bot.reference.remove", { botId, name });
+    const { botId, name, listed } = command;
+    await client.call("bot.reference.remove", {
+      botId,
+      name,
+      ...(listed === undefined ? {} : { listed }),
+    });
   },
   // The bot's own skills from its folder: one in `skills/`, or one its agent wrote where its program
   // looks (`.claude/skills`, `.agents/skills`), which only the agent changes.

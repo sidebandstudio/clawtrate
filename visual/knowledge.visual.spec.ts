@@ -59,6 +59,10 @@ for (const size of sizes)
           knowledge(page).getByRole("radio", { name: /^Use this file/ }),
         ).toHaveAttribute("aria-checked", "true");
         await addFile(page);
+        // A picked file's name can be changed too (#4228).
+        await expect(knowledge(page).getByRole("textbox", { name: "File name" })).toHaveValue(
+          "trip.txt",
+        );
         await expect(knowledge(page).getByTestId("knowledge-has")).toContainText(
           "Nothing given yet.",
         );

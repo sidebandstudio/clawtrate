@@ -50,6 +50,7 @@ import { awayMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
 import { shownStamp } from "./stamp.ts";
+import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -167,27 +168,6 @@ type Attached = {
   /** For a picture over 5 MB, the reduced copy its tile opens larger instead of the file. */
   opened?: string | null;
 };
-
-// Drafts are the person's unsent words: kept per gateway and task for this
-// viewer, in memory and, where the browser allows it, across reloads.
-const drafts = new Map<string, string>();
-export function readDraft(key: string): string {
-  if (drafts.has(key)) return drafts.get(key)!;
-  try {
-    return localStorage.getItem(`clawtrate.draft.${key}`) ?? "";
-  } catch {
-    return "";
-  }
-}
-export function writeDraft(key: string, text: string): void {
-  drafts.set(key, text);
-  try {
-    if (text) localStorage.setItem(`clawtrate.draft.${key}`, text);
-    else localStorage.removeItem(`clawtrate.draft.${key}`);
-  } catch {
-    // Storage may be unavailable; the draft still lives for this page.
-  }
-}
 
 // Beside a draft's words, the keys of the tasks added to it, in order, and nothing else about them:
 // kept the same way and as long as the words.
