@@ -183,7 +183,8 @@ export type ChatDelivery = ChatServicePlace & {
   reply?: { token: string; until: number };
   /**
    * What Discord signed, byte for byte, with every command and press. The engine checks it against
-   * Discord's key for the app and reads the command from it alone.
+   * Discord's key for the app and reads the command from it alone. Discord signs no mention and no
+   * direct message, so those come without it and without `reply`.
    */
   signed?: { body: string; signature: string; timestamp: string };
 } & (
@@ -249,7 +250,7 @@ export const chatFileText = (given: {
 export interface ChatFileHandedOver {
   id: string;
 }
-export type ChatFileSend = Pick<ChatSend, "sendId" | "at" | "threadId"> & { reply: string };
+export type ChatFileSend = Pick<ChatSend, "sendId" | "at" | "threadId" | "reply">;
 
 // --- What the engine wants posted --------------------------------------------------------------
 

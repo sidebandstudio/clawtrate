@@ -120,8 +120,8 @@ function fileSend(value: string): ChatFileSend | null {
     return typeof sendId === "string" &&
       typeof at === "number" &&
       typeof threadId === "string" &&
-      typeof reply === "string"
-      ? { sendId, at, threadId, reply }
+      (reply === undefined || typeof reply === "string")
+      ? { sendId, at, threadId, ...(reply !== undefined && { reply }) }
       : null;
   } catch {
     return null;
