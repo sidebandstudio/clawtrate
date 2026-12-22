@@ -3,6 +3,7 @@
 // out, the model and effort this gateway lists or doesn't; and the refusal wrapper. Made up.
 import {
   madeWithout,
+  mayBeWithout,
   type BotExportRead,
   type BotFile,
   type ImportModelCheck,
@@ -299,6 +300,15 @@ describe("#3870 the files an owner gave the bot", () => {
     );
     expect(madeWithout("Wren", ["a.txt", "b.txt", "c.txt"])).toBe(
       "Wren was made without a.txt, b.txt and c.txt. Give them again from its Knowledge page.",
+    );
+  });
+
+  it("#3870: a bot that may have the files after all isn't said to be without them", () => {
+    expect(mayBeWithout("Wren", ["trip.txt"])).toBe(
+      "Wren was made, but trip.txt may not have been added. Look on its Knowledge page.",
+    );
+    expect(mayBeWithout("Wren", ["trip.txt", "notes.txt"])).toBe(
+      "Wren was made, but trip.txt and notes.txt may not have been added. Look on its Knowledge page.",
     );
   });
 });

@@ -121,6 +121,20 @@ const record = (value: unknown): Record<string, unknown> | null =>
 
 const quoted = (text: string) => `“${text.length > 64 ? `${text.slice(0, 63)}…` : text}”`;
 
+/**
+ * A given file's name as a refusal shows it: short, with no control or direction character and no
+ * quotation mark, so that a name written as a sentence can't pass for one of Clawtrate's own.
+ */
+const shownName = (name: string) => {
+  const plain = name
+    .replace(new RegExp(JOB_UNSAFE, "g"), " ")
+    .replace(
+      /["'`\p{Pi}\p{Pf}\u201a\u201e\u2032-\u2037\u275b-\u2760\u301d-\u301f\uff02\uff07]/gu,
+      "",
+    );
+  return `“${plain.length > 40 ? `${plain.slice(0, 39)}…` : plain}”`;
+};
+
 // The engine's rules for a file it is given (`addReferenceFile`; test/given-files-parity.test.ts
 // holds them alike): a plain name, which no path, link or hidden file is, never one Windows takes
 // for a device or the engine for its own half-written file; and text with no control character but
@@ -147,14 +161,14 @@ function givenFiles(value: unknown): BotFileGiven[] | string {
     if (!entry) return GIVEN_FILE_REFUSED.entry(kind(each));
     const { name, text } = entry;
     if (typeof name !== "string" || name === "") return GIVEN_FILE_REFUSED.noName;
-    const shown = quoted(name.replace(new RegExp(JOB_UNSAFE, "g"), " "));
+    const shown = shownName(name);
     if (!isGivenName(name)) return GIVEN_FILE_REFUSED.name(shown);
     // A folder may take two names that differ only in capitals as one.
     const other = named.get(name.toLowerCase());
     if (other !== undefined)
       return other === name
         ? GIVEN_FILE_REFUSED.twice(shown)
-        : GIVEN_FILE_REFUSED.capitals(quoted(other), shown);
+        : GIVEN_FILE_REFUSED.capitals(shownName(other), shown);
     named.set(name.toLowerCase(), name);
     if (text === undefined || text === null) return GIVEN_FILE_REFUSED.noText(shown);
     if (typeof text !== "string") return GIVEN_FILE_REFUSED.text(shown, kind(text));

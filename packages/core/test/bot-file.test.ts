@@ -300,9 +300,22 @@ describe("#3870 the files an owner gave the bot, untrusted", () => {
 
   it("#3870: a name over 200 characters refuses the file, and one of 200 doesn't", () => {
     expect(named("a".repeat(MAX_BOT_FILE_GIVEN_NAME + 1))).toBe(
-      `It has a file named “${"a".repeat(63)}…”, a name Clawtrate can't use.`,
+      `It has a file named “${"a".repeat(39)}…”, a name Clawtrate can't use.`,
     );
     expect(named("a".repeat(MAX_BOT_FILE_GIVEN_NAME))).toBeNull();
+  });
+
+  it("#3870: a refused name written as a sentence is cut at 40 characters and brings no quotation mark", () => {
+    expect(named("x”. The bot was made with all its files. “")).toBe(
+      "It has a file named “x. The bot was made with all its files. ”, a name Clawtrate can't use.",
+    );
+    expect(named("x”. Nothing is wrong with this file, so choose it again. “")).toBe(
+      "It has a file named “x. Nothing is wrong with this file, so …”, a name Clawtrate can't use.",
+    );
+    for (const mark of ['"', "'", "`", "‘", "’", "“", "”", "„", "«", "»", "‹", "›", "″", "＂"])
+      expect(named(`a${mark}b`), mark).toBe(
+        "It has a file named “ab”, a name Clawtrate can't use.",
+      );
   });
 
   it("#3870: a file with no name, or one that isn't text, refuses the file", () => {

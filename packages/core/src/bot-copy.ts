@@ -151,8 +151,11 @@ export type BotCopyOutcome =
    * account is its own now, or gone, or the one chosen can't be the copy's). The dialog asks again.
    */
   | { kind: "account-changed"; message: string }
-  /** `notAdded`: an import's files for the bot that it was made without, by name. */
-  | { kind: "made"; plan: CopyPlan; notAdded?: string[] };
+  /**
+   * `notAdded`: an import's files for the bot that it was made without, by name. `unsure`: the
+   * answer for one of them was lost and the bot's list couldn't be read, so it may have them.
+   */
+  | { kind: "made"; plan: CopyPlan; notAdded?: string[]; unsure?: true };
 
 export const ACCOUNT_CHANGED =
   "The accounts on the gateway changed since this was read. Choose the copy's account again.";

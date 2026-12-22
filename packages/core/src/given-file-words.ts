@@ -44,3 +44,6 @@ const list = (names: readonly string[]) =>
 /** After Add Bot, when the bot was made and doesn't have some of them. */
 export const madeWithout = (bot: string, names: readonly string[]) =>
   `${bot} was made without ${list(names)}. Give ${names.length === 1 ? "it" : "them"} again from its Knowledge page.`;
+/** The same, when the connection went before it was known whether the bot has them. */
+export const mayBeWithout = (bot: string, names: readonly string[]) =>
+  `${bot} was made, but ${list(names)} may not have been added. Look on its Knowledge page.`;

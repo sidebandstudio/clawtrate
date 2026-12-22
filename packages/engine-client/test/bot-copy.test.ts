@@ -12,6 +12,7 @@ import {
   type BridgeSession,
 } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { OutcomeUnknownError } from "../src/errors.ts";
 import { createEngineSession } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -443,14 +444,17 @@ describe("a bot copied, exported and imported on the engine", () => {
     const source = await bot(me);
     expect((await me.apply({ type: "readBotExport", botId: source })).references).toEqual([]);
     const id = attach(store, { ...FILE, references: [TRIP, NOTES] });
-    expect(await importShown(session, me, id, "Wren")).toMatchObject({
+    const outcome = await importShown(session, me, id, "Wren");
+    expect(outcome).toMatchObject({
       kind: "made",
       plan: { name: "Wren" },
       notAdded: ["trip.txt", "notes.txt"],
     });
+    // Refused outright, so it is sure.
+    expect(outcome).not.toHaveProperty("unsure");
   });
 
-  it("#3870: an import whose connection goes part way has made the bot, and names the files it left out", async () => {
+  it("#3870: an import whose connection goes part way has made the bot, and names the files it may not have", async () => {
     const { me, home, store, session } = await setUp({
       withhold: (frame) =>
         frame.kind === "bot.reference.add" &&
@@ -468,8 +472,48 @@ describe("a bot copied, exported and imported on the engine", () => {
     );
     me.sockets[0]!.socket.terminate();
     const outcome = await importing;
-    expect(outcome).toMatchObject({ kind: "made", notAdded: ["notes.txt", "Prices.csv"] });
+    expect(outcome).toMatchObject({
+      kind: "made",
+      notAdded: ["notes.txt", "Prices.csv"],
+      unsure: true,
+    });
     if (outcome.kind !== "made") return;
     expect(readdirSync(join(home, "bots", outcome.plan.botId, "references"))).toEqual(["trip.txt"]);
+  });
+
+  it("#3870: a file whose answer was lost is not said to be missing when the bot's list can't be read", async () => {
+    const { me, home, store, session } = await setUp({ reconnect: false });
+    await bot(me);
+    // The engine takes the file; the connection ends before its answer is read.
+    const [{ sent }] = me.sockets as [Peer["sockets"][number]];
+    me.hold.when = (frame) =>
+      frame.t === "answer" &&
+      sent.some((each) => each.kind === "bot.reference.add" && each.id === frame.id);
+    me.hold.onHeld = () => me.sockets[0]!.socket.terminate();
+    const id = attach(store, { ...FILE, references: [TRIP] });
+    const outcome = await importShown(session, me, id, "Wren");
+    expect(outcome).toMatchObject({ kind: "made", notAdded: ["trip.txt"], unsure: true });
+    if (outcome.kind !== "made") return;
+    expect(readdirSync(join(home, "bots", outcome.plan.botId, "references"))).toEqual(["trip.txt"]);
+  });
+
+  it("#3870: a file whose answer was lost is never looked for on another engine", async () => {
+    const { me, store, session } = await setUp();
+    await bot(me);
+    const other = await engine([]);
+    const call = me.client.call.bind(me.client);
+    vi.spyOn(me.client, "call").mockImplementation(async (kind, payload) => {
+      if (kind !== "bot.reference.add") return call(kind, payload);
+      // The answer is lost, and the app is on another engine by the time that is known.
+      me.client.suspend();
+      await me.client.connect({ url: other.address });
+      await until(me.client, (state) => state.connection.status === "connected");
+      throw new OutcomeUnknownError();
+    });
+    const id = attach(store, { ...FILE, references: [TRIP] });
+    const outcome = await importShown(session, me, id, "Wren");
+    expect(outcome).toMatchObject({ kind: "made", notAdded: ["trip.txt"], unsure: true });
+    expect(me.sockets.at(-1)!.requested).toBe(other.address);
+    expect(me.sockets.at(-1)!.sent.map((frame) => frame.kind)).not.toContain("bot.references");
   });
 });

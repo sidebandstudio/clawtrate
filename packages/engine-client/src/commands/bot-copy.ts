@@ -192,27 +192,35 @@ async function givenFiles(client: EngineClient, botId: string) {
 /**
  * Gives the made bot each file, one after another, only on the engine `stamp` names, and answers
  * the names of those it was made without: the engine refused them, or the connection went.
+ * `unsure` when an answer was lost and that engine's list can't be read: the bot may have them.
  */
 async function give(
   client: EngineClient,
   stamp: ReadStamp,
   botId: string,
   files: readonly BotFileGiven[],
-): Promise<string[]> {
+): Promise<{ notAdded: string[]; unsure?: true }> {
+  // Another engine can have a bot of this id.
+  const here = () => sameStamp(stamp, gatewayStamp(client.state.connection));
   const missed: string[] = [];
+  let lost = false;
   for (const { name, text } of files) {
     try {
-      // Another engine can have a bot of this id.
-      if (!sameStamp(stamp, gatewayStamp(client.state.connection))) throw new Error(name);
+      if (!here()) throw new Error(name);
       await client.call("bot.reference.add", { botId, name, text });
-    } catch {
+    } catch (error) {
       missed.push(name);
+      lost ||= error instanceof OutcomeUnknownError;
     }
   }
-  if (missed.length === 0) return missed;
+  if (!lost) return { notAdded: missed };
   // One whose answer was lost may be there all the same.
-  const now = await client.readNow("bot.references", { botId })?.then(has, () => []);
-  return missed.filter((name) => !now?.some((file) => file.name === name));
+  const now = here()
+    ? await client.readNow("bot.references", { botId })?.then(has, () => null)
+    : null;
+  return now
+    ? { notAdded: missed.filter((name) => !now.some((file) => file.name === name)) }
+    : { notAdded: missed, unsure: true };
 }
 
 /** The made bot, ready, as a plan the screens open; a refusal or failure sent nothing more. */
@@ -403,7 +411,7 @@ export const BOT_COPY_COMMANDS = {
       { stamp: command.stamp, sourceId: "file", name, origin: "file" },
     );
     if (outcome.kind !== "made" || file.references === undefined) return outcome;
-    const notAdded = await give(client, command.stamp, outcome.plan.botId, file.references);
-    return notAdded.length > 0 ? { ...outcome, notAdded } : outcome;
+    const given = await give(client, command.stamp, outcome.plan.botId, file.references);
+    return given.notAdded.length > 0 ? { ...outcome, ...given } : outcome;
   },
 } satisfies Handlers;

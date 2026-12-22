@@ -5,8 +5,8 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { BotReferences } from "@clawtrate/core";
 import { expect, test } from "@playwright/test";
+import type { BotReferences } from "../packages/core/src/index.ts";
 import { botFile, botNamed, botsRoot, keptBot, pictureBytes } from "./bot-folder.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { PNG, seedBot, seedCommand, seedFullBot } from "./seed.ts";
@@ -107,7 +107,7 @@ test("#3870: a bot exported and imported on another engine keeps the files its o
 }) => {
   const TRIP = { name: "trip.txt", text: "Train at 9:15 AM.\r\nPlatform 4\n" };
   const NOTES = { name: "notes.md", text: "# Notes\n\nBring the keys.\n" };
-  const botId = await seedBot(URL, "Sorrel");
+  const botId = await seedBot(URL, "Tormentil");
   for (const file of [TRIP, NOTES])
     await seedCommand(URL, (stamp) => ({ type: "addBotReference", botId, ...file, stamp }));
   // One the bot wrote beside them itself.
@@ -116,7 +116,7 @@ test("#3870: a bot exported and imported on another engine keeps the files its o
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Sorrel(,|$)/ })
+    .getByRole("button", { name: /^Tormentil(,|$)/ })
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
@@ -134,7 +134,7 @@ test("#3870: a bot exported and imported on another engine keeps the files its o
   const file = readFileSync(await download.path());
   expect(JSON.parse(file.toString("utf8"))).toMatchObject({
     formatVersion: 2,
-    bot: { name: "Sorrel", references: [NOTES, TRIP] },
+    bot: { name: "Tormentil", references: [NOTES, TRIP] },
   });
 
   const record = engineRecord();
@@ -146,16 +146,16 @@ test("#3870: a bot exported and imported on another engine keeps the files its o
     await page.getByRole("menuitem", { name: "Import a bot file…" }).click();
     const review = page.getByTestId("import-bot");
     await review.getByTestId("import-input").setInputFiles({
-      name: "sorrel.clawtrate-bot.json",
+      name: "tormentil.clawtrate-bot.json",
       mimeType: "application/json",
       buffer: file,
     });
     await expect(review.getByTestId("import-given")).toContainText("trip.txt");
-    expect(botNamed("Sorrel", record.run)).toBeNull();
+    expect(botNamed("Tormentil", record.run)).toBeNull();
     await review.getByTestId("import-add").click();
     await expect(review).toHaveCount(0);
 
-    const madeId = botNamed("Sorrel", record.run)!;
+    const madeId = botNamed("Tormentil", record.run)!;
     for (const { name, text } of [TRIP, NOTES])
       expect(botFile(madeId, join("references", name), record.run)).toBe(text);
     expect(existsSync(join(botsRoot(record.run), madeId, "references", "own.txt"))).toBe(false);

@@ -4,7 +4,7 @@
 // bot-copy.ts in the fixture lists its states. Dark first, at 1440 and phone width. Every file
 // here is made up.
 import { test, type Page } from "@playwright/test";
-import type { BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
+import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, settle, showList, SIZES } from "./fixture.ts";
 
 const PIP = "scene=main&bot=pip&panel=open&tab=settings";
@@ -44,10 +44,13 @@ const COMES_WITH = {
   bot: { ...FILE.bot, references: [TRIP, NOTES] },
 };
 
-/** The bot has `files` its owner gave it, and one it is made with ends without those `left` out. */
-const giveFiles = (page: Page, files: (typeof TRIP)[], left: string[] = []) =>
+/**
+ * The bot has `files` its owner gave it, and one it is made with ends without those `left` out,
+ * `unsure` when it may have them.
+ */
+const giveFiles = (page: Page, files: (typeof TRIP)[], left: string[] = [], unsure = false) =>
   page.evaluate(
-    ({ files, left }) => {
+    ({ files, left, unsure }) => {
       const w = window as unknown as { clawtrateFixture: ClawtrateBridge };
       const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
       w.clawtrateFixture.invoke = (async (command: BridgeCommand) => {
@@ -63,12 +66,41 @@ const giveFiles = (page: Page, files: (typeof TRIP)[], left: string[] = []) =>
             })),
           };
         return command.type === "importBot" && answer.kind === "made" && left.length > 0
-          ? { ...answer, notAdded: left }
+          ? { ...answer, notAdded: left, ...(unsure ? { unsure } : {}) }
           : answer;
       }) as ClawtrateBridge["invoke"];
     },
-    { files, left },
+    { files, left, unsure },
   );
+
+type HeldReads = { heldReads: { name: string; end(text: string | null): void }[] };
+/** Each later read of a given file waits, in the order asked, for `endRead`. */
+const holdReads = (page: Page) =>
+  page.evaluate(() => {
+    const w = window as unknown as { clawtrateFixture: ClawtrateBridge } & HeldReads;
+    const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+    w.heldReads = [];
+    w.clawtrateFixture.invoke = ((command: BridgeCommand) =>
+      command.type === "readBotReference"
+        ? new Promise((resolve, reject) =>
+            w.heldReads.push({
+              name: command.name,
+              end: (text) => (text === null ? reject(new Error("Not read.")) : resolve({ text })),
+            }),
+          )
+        : invoke(command as never)) as ClawtrateBridge["invoke"];
+  });
+/** Ends read `at` with `text`, or as a failure with null, and lets the page take it in. */
+async function endRead(page: Page, at: number, text: string | null) {
+  await page.waitForFunction((at) => (window as unknown as HeldReads).heldReads.length > at, at);
+  await page.evaluate(
+    async ({ at, text }) => {
+      (window as unknown as HeldReads).heldReads[at]!.end(text);
+      await new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve, 0)));
+    },
+    { at, text },
+  );
+}
 
 async function openExport(
   page: Page,
@@ -330,10 +362,70 @@ for (const size of SHOWN)
       await dialog.getByRole("button", { name: "Open", exact: true }).click();
       await expect(dialog).toHaveCount(0);
     });
+
+    test("#3870: a bot whose files may not have been added says so, by the name it was given", async ({
+      page,
+    }) => {
+      const dialog = await openImport(page, "engine=on&access=admin");
+      await giveFiles(page, [], [TRIP.name], true);
+      await dialog.getByTestId("import-input").setInputFiles(asFile(COMES_WITH));
+      const given = dialog.getByTestId("import-given");
+      await dialog.getByTestId("import-name").fill("Robin");
+      await expect(given).toContainText(
+        "Robin reads these when they help, so look through them first. They can't change what Robin is allowed to do.",
+      );
+      await dialog.getByTestId("import-add").click();
+      await expect(dialog.getByTestId("import-not-added")).toHaveText(
+        "Robin was made, but trip.txt may not have been added. Look on its Knowledge page.",
+      );
+      await settle(page);
+      await expect(page).toHaveScreenshot(`import-bot-unsure-${size.name}.png`);
+    });
   });
 
 test.describe("behaviour", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
+
+  test("#3870: only the latest read of a file you gave the bot changes what Export shows", async ({
+    page,
+  }) => {
+    const dialog = await openExport(page, "engine=on&access=admin&exportsave=ok", "dark", [
+      TRIP,
+      NOTES,
+    ]);
+    await holdReads(page);
+    const given = dialog.getByTestId("export-given");
+    const trip = given.getByRole("checkbox", { name: /trip\.txt/ });
+    const failed = given.getByText("Couldn't read trip.txt. Tick it to try again.");
+
+    // Ticked, unticked and ticked again: the second read's text stays when the first one fails.
+    await trip.check();
+    await trip.uncheck();
+    await trip.check();
+    await endRead(page, 1, TRIP.text);
+    await expect(given.locator("pre")).toHaveText(TRIP.text);
+    await endRead(page, 0, null);
+    await expect(trip).toBeChecked();
+    await expect(given.locator("pre")).toHaveText(TRIP.text);
+    await expect(failed).toHaveCount(0);
+
+    // Unticked while Reload reads it again: it stays out.
+    await dialog.getByRole("button", { name: /^Reload from/ }).click();
+    await trip.uncheck();
+    await endRead(page, 2, TRIP.text);
+    await expect(trip).not.toBeChecked();
+    await expect(dialog.getByText("None of these files go with the export.")).toBeVisible();
+
+    // Unticked before its read fails: nothing is said. The latest one that fails does say so.
+    await trip.check();
+    await trip.uncheck();
+    await endRead(page, 3, null);
+    await expect(failed).toHaveCount(0);
+    await trip.check();
+    await endRead(page, 4, null);
+    await expect(failed).toBeVisible();
+    await expect(trip).not.toBeChecked();
+  });
 
   test("F-049: a closed save dialog wrote nothing, and Try again sends the same bytes", async ({
     page,

@@ -17,6 +17,7 @@ import {
   MAX_BOT_FILE_BYTES,
   MAX_BOT_FILE_PICTURE_SIDE,
   madeWithout,
+  mayBeWithout,
   readBotFile,
   sameStamp,
   type BotCopyOutcome,
@@ -88,8 +89,8 @@ type Phase =
       botId: string | null;
       checking?: boolean;
     }
-  /** Made, without some of the file's files for the bot. */
-  | { at: "not-added"; botId: string; name: string; files: string[] }
+  /** Made, without some of the file's files for the bot: `line` names them. */
+  | { at: "not-added"; botId: string; line: string }
   | { at: "result"; chosen: Chosen; plan: CopyPlan; working?: "check" | "retry"; error?: string };
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -246,10 +247,11 @@ export function ImportBot({
       setPhase({ at: "unconfirmed", chosen, listed: outcome.listed, botId: outcome.botId });
       setSaid("Couldn't confirm creation");
     } else if (engine) {
-      const { plan, notAdded } = outcome;
+      const { plan, notAdded, unsure } = outcome;
       if (notAdded === undefined) return onClose(plan.botId);
-      setPhase({ at: "not-added", botId: plan.botId, name: plan.name, files: notAdded });
-      setSaid(madeWithout(plan.name, notAdded));
+      const line = (unsure ? mayBeWithout : madeWithout)(plan.name, notAdded);
+      setPhase({ at: "not-added", botId: plan.botId, line });
+      setSaid(line);
     } else {
       setPhase({ at: "result", chosen, plan: outcome.plan });
       setSaid(
@@ -415,7 +417,7 @@ export function ImportBot({
     const { botId } = phase;
     body = (
       <Note tone="warn" testId="import-not-added">
-        <p>{madeWithout(phase.name, phase.files)}</p>
+        <p>{phase.line}</p>
       </Note>
     );
     foot = (
@@ -599,7 +601,7 @@ export function ImportBot({
           {file.references !== undefined && (
             <div className="b-import-row" data-testid="import-given">
               <h3 className="b-group">{COMES_WITH_HEADING}</h3>
-              <p className="b-hint">{comesWithLine(file.name)}</p>
+              <p className="b-hint">{comesWithLine(named ?? file.name)}</p>
               {file.references.map((each) => {
                 const key = `given:${each.name}`;
                 const open = shown.has(key);

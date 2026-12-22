@@ -125,6 +125,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-file.ts:TOP_FIELDS": "static, a Clawtrate file's four fields",
   "packages/core/src/bot-file.ts:BOT_FIELDS": "static, the six fields of a file's bot",
   "packages/core/src/bot-file.ts:FILE_FIELDS": "static, the two instruction files a file can hold",
+  "packages/core/src/bot-file.ts:GIVEN_FIELDS": "static, the two fields of a file given to the bot",
   "packages/core/src/scopes.ts:IMPLIED_BY_WRITE": "static, the scopes write implies",
   // Static templates: initial or empty values inside plain objects, copied, never grown.
   "packages/core/src/approvals.ts:DEFAULT_DECISIONS.exec": "static, three decisions",

@@ -127,10 +127,18 @@ export function ExportBot({
     };
   }, []);
   const [beginRead] = useState(newestOnly);
+  // Each given file's reads: one that a later tick, untick or reload overtook changes nothing.
+  const turns = useRef(new Map<string, ReturnType<typeof newestOnly>>());
+  const beginGiven = useCallback((name: string) => {
+    const begin = turns.current.get(name) ?? newestOnly();
+    turns.current.set(name, begin);
+    return begin();
+  }, []);
   // `before`: the values shown, so a reload that changes the selected bytes says so.
   const load = useCallback(
     (before: { key: string } | null = null) => {
       const newest = beginRead();
+      const latest = new Map([...given.keys()].map((name) => [name, beginGiven(name)] as const));
       bridge.invoke({ type: "readBotExport", botId: bot.id }).then(
         async (read) => {
           const picture = await decodePicture(read);
@@ -149,7 +157,20 @@ export function ExportBot({
           const stillGiven = new Map(
             again.flatMap((file) => (file === null ? [] : [[file.name, file.text] as const])),
           );
-          setGiven(stillGiven);
+          // One ticked or unticked since this reload began stays as it is now.
+          const here = (read.references ?? []).map(({ name }) => name);
+          const reread = new Set(here.filter((name) => latest.get(name)?.()));
+          // Nor does a read still on its way bring back one the bot no longer has.
+          for (const name of turns.current.keys()) if (!here.includes(name)) beginGiven(name);
+          setGiven(
+            (was) =>
+              new Map(
+                here.flatMap((name) => {
+                  const text = (reread.has(name) ? stillGiven : was).get(name);
+                  return text === undefined ? [] : [[name, text] as const];
+                }),
+              ),
+          );
           setUnread(new Set());
           setPhase({
             at: "review",
@@ -164,7 +185,7 @@ export function ExportBot({
           live.current && newest() && setPhase({ at: "read-failed", message: message(error) }),
       );
     },
-    [bridge, bot.id, beginRead, chosen, given],
+    [bridge, bot.id, beginRead, beginGiven, chosen, given],
   );
   // Read once when the dialog opens; Reload reads again.
   const opened = useRef(false);
@@ -218,15 +239,16 @@ export function ExportBot({
         else next.delete(name);
         return next;
       });
+    const latest = beginGiven(name);
     failed(false);
     if (!on) return put(undefined);
     put(null);
     bridge.invoke({ type: "readBotReference", botId: bot.id, name }).then(
-      // Not one the person has left out again meanwhile.
-      ({ text }) =>
-        live.current && setGiven((was) => (was.has(name) ? new Map(was).set(name, text) : was)),
+      ({ text }) => {
+        if (live.current && latest()) put(text);
+      },
       () => {
-        if (!live.current) return;
+        if (!live.current || !latest()) return;
         put(undefined);
         failed(true);
       },
