@@ -1,6 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type * as fs from "node:fs";
-import { readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -140,6 +147,76 @@ describe("a bot missing its folder", () => {
     });
     expect(scheduler.tick()).toBe(sent);
     expect(record.view((state) => state.bot(BOT_ID))).toMatchObject(row);
+  });
+
+  it.each([
+    ["change", "bot.update", { model: "m-2" }],
+    ["picture", "bot.picture", { picture: null }],
+  ] as const)(
+    "#3035: a queued %s never writes the bot's settings into a folder at its path that lacks them",
+    async (_, kind, payload) => {
+      const botsRoot = tempDir("bots-");
+      const record = testRecord(recordPath(), { botsRoot });
+      commit(record, "bot.update", { botId: BOT_ID, model: "m-1" }, "update-1");
+      commit(record, kind, { botId: BOT_ID, ...payload }, "second");
+      const handlers = botEffectHandlers(record, botsRoot);
+      let runs = 0;
+      for (const name of ["bot.change", "bot.picture"]) {
+        const handler = handlers[name]!;
+        handlers[name] = async (effect) => {
+          // As when it waits for a free lane: once the first has found the folder gone and marked
+          // the bot missing, an empty folder is made at its path.
+          if (++runs === 2) {
+            await vi.waitFor(
+              () => expect(record.view((s) => s.bot(BOT_ID)?.failure)).toBe("missing"),
+              { timeout: 5_000, interval: 5 },
+            );
+            mkdirSync(join(botsRoot, BOT_ID));
+          }
+          return handler(effect);
+        };
+      }
+      await record.startWorker({ handlers }).drain();
+      expect(runs).toBe(2);
+      expect(existsSync(join(botsRoot, BOT_ID, "bot.json"))).toBe(false);
+      const read = botReaders({ record, botsRoot })["bot.file"]!;
+      const answer = await read({ botId: BOT_ID, name: "SOUL.md" }, new AbortController().signal);
+      expect(answer).not.toHaveProperty("value");
+      expect(record.view((state) => state.bot(BOT_ID))).toMatchObject({
+        status: "failed",
+        failure: "missing",
+      });
+    },
+  );
+
+  it("#3035: a one-time routine due while its bot is missing its folder keeps its run until the bot is ready", () => {
+    let checkInId = "";
+    const { botsRoot, record } = missingBot((ready) => {
+      const schedule = { kind: "once", at: T0 + HOUR };
+      const created = commit(
+        ready,
+        "checkin.create",
+        { botId: BOT_ID, name: "Morning", text: "Plan the day.", schedule },
+        "checkin-1",
+      );
+      checkInId = created.receipt.made[0]!;
+    });
+    let now = T0 + HOUR;
+    const scheduler = createCheckInScheduler({
+      record,
+      clock: { now: () => now, after: () => () => {} },
+      recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+    });
+    expect(scheduler.tick()).toBe(0);
+    expect(scheduler.tick()).toBe(0);
+    expect(record.view((state) => state.checkIn(checkInId))).toMatchObject({
+      enabled: true,
+      nextRunAt: T0 + HOUR,
+    });
+    putBack(botsRoot, true);
+    now += HOUR;
+    expect(scheduler.tick()).toBe(1);
+    expect(record.view((state) => state.checkIn(checkInId))).toMatchObject({ enabled: false });
   });
 });
 

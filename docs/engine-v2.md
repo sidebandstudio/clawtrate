@@ -1152,7 +1152,7 @@ At start the engine checks the folders against its record. While it runs, a turn
 
 Check again repeats the Instructions read. For a missing bot the engine first checks the folder's `bot.json` against the bot's id and creation time, and reads the file from that same folder: one put at the path in between fails the read. Once the files can be read again, the shell shows the bot as ready and drops the path. This check only reads that bot's files. It never repairs files, moves folders or resends a message.
 
-A queued change whose write finds the bot's own `bot.json` makes a missing bot ready again; one that wrote over a `bot.json` gone or broken leaves it missing. Before a routine of a missing bot fires, the scheduler makes the same check of its folder, so a folder put back runs the routine, and a one-time routine is not used up on a failure.
+A queued change whose write finds the bot's own `bot.json` makes a missing bot ready again; one that wrote over a `bot.json` gone or broken leaves it missing. Once the bot is marked missing, a change writes only over its own `bot.json`: a folder at its path without it is left as it is, so the write never makes that folder pass for the bot's. Before a routine of a missing bot fires, the scheduler makes the same check of its folder, so a folder put back runs the routine. A one-time routine whose bot is still missing its folder is not fired: it stays due, and runs once the bot is ready again, so its only run is not used up on a failure.
 
 ### A bot's label
 

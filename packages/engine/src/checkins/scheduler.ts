@@ -60,6 +60,13 @@ export function createCheckInScheduler(options: {
     for (const { id, botId, nextRunAt: slot } of due) {
       try {
         recheckBot?.(botId);
+        // A one-time routine waits for its bot's folder, as fired it would spend its only run on
+        // a failure; it stays due, so it runs once the bot is ready again.
+        const waits = record.view(
+          (state) =>
+            state.bot(botId)?.failure === "missing" && state.checkIn(id)?.schedule.kind === "once",
+        );
+        if (waits) continue;
         const payload = { checkInId: id, slot };
         const machine = away?.(botId);
         const fired = record.commit({
