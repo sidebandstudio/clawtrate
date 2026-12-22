@@ -1,35 +1,68 @@
 // A copy of a bot keeps the files the person gave it (#3870): each one the source still has, as it
 // was given, and nothing else of its `references/`. The copy records them with the bot it is ready
 // with, and a copy that fails, or that an engine stopped partway through, leaves none half made.
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import type * as Fs from "node:fs";
 import {
+  constants,
   cpSync,
   existsSync,
+  fstatSync,
   linkSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   BOT_COPY_MAX_BYTES,
+  BOT_FILE_MAX_BYTES,
   botEffectHandlers,
   checkBots,
   SKILL_MAX_BYTES,
+  startEngine,
   type EngineRecord,
   type EffectHandler,
 } from "../../src/index.ts";
 import { hashText } from "../../src/bots/files.ts";
-import { REFERENCE_FILES_MAX } from "../../src/bots/references.ts";
+import { removeBot } from "../../src/bots/index.ts";
+import { REFERENCE_FILES_MAX, REFERENCE_GONE } from "../../src/bots/references.ts";
 import { botCallers, botReaders, createBotResolver } from "../../src/bots/work.ts";
 import { recordPath, testRecord } from "../helpers.ts";
+import { manualClock, owner, SECRET } from "../socket.ts";
+
+/** What a test does as a file is opened (before), or once some of one has been read. */
+const disk = vi.hoisted(() => ({
+  onOpen: undefined as ((path: string, flags: unknown) => void) | undefined,
+  onRead: undefined as ((fd: number) => void) | undefined,
+}));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof Fs>();
+  const openSync = ((...args: Parameters<typeof fs.openSync>) => {
+    disk.onOpen?.(String(args[0]), args[1]);
+    return fs.openSync(...args);
+  }) as typeof fs.openSync;
+  const readFileSync = ((...args: Parameters<typeof fs.readFileSync>) => {
+    disk.onOpen?.(String(args[0]), "r");
+    return fs.readFileSync(...args);
+  }) as typeof fs.readFileSync;
+  const readSync = ((...args: Parameters<typeof fs.readSync>) => {
+    const read = fs.readSync(...args);
+    disk.onRead?.(args[0]);
+    return read;
+  }) as typeof fs.readSync;
+  const mocked = { ...fs, openSync, readFileSync, readSync };
+  return { ...mocked, default: mocked };
+});
 
 const NOTES = { name: "Notes", job: "Keeps notes.", agent: "codex" };
 const TRIP = "The harbour train leaves at 9:15 from platform 4.\n";
@@ -71,37 +104,64 @@ async function worked() {
     const bot = record.shell().bots.find((each) => each.id === id);
     return bot && [bot.status, bot.failure];
   };
+  const whys = new Map<string, unknown>();
+  record.subscribe((event) => {
+    if (event.kind === "bot.purged") whys.set(String(event.payload.botId), event.payload.copy);
+  });
+  /** Why the copy `id` failed, once no bot is left of it. */
+  const failed = (id: string) => (status(id) === undefined ? whys.get(id) : status(id));
   let n = 0;
   const duplicate = async (name: string) => {
     commit(record, "bot.duplicate", { botId: "notes", name }, `dup-${++n}`);
     await worker.drain();
   };
-  return { root, path, record, from: join(root, "notes"), status, duplicate };
+  return { root, path, record, worker, from: join(root, "notes"), status, failed, duplicate };
 }
 
-/** The rows of the files the bot `botId` was given, straight from the record at `path`. */
-function rowsOf(path: string, botId: string) {
+/** The rows of the bot `botId` in `table`, straight from the record at `path`: its given files. */
+function rowsOf(path: string, botId: string, table = "bot_references") {
   const db = new DatabaseSync(path);
   try {
-    return db.prepare("SELECT name FROM bot_references WHERE bot_id = ?").all(botId);
+    return db.prepare(`SELECT bot_id FROM ${table} WHERE bot_id = ?`).all(botId);
   } finally {
     db.close();
   }
 }
 
 /**
- * A named pipe at `path` that no one writes to. A writer opens it 10 s on, so a read that blocks
- * on it still ends; `waited()` says whether one had to wait that long.
+ * A named pipe at `path` that no one writes to. An open that would wait for a writer fails at once
+ * instead; `waited()` says whether there was one.
  */
 function pipeAt(path: string) {
   execFileSync("mkfifo", [path]);
-  const writer = spawn("sh", ["-c", 'sleep 10; : > "$0.writing"; : > "$0"', path], {
-    stdio: "ignore",
-  });
+  let waited = false;
+  disk.onOpen = (opened, flags) => {
+    if (opened !== path) return;
+    if (typeof flags === "number" && (flags & constants.O_NONBLOCK) !== 0) return;
+    waited = true;
+    throw new Error("this open would wait for a writer");
+  };
   onTestFinished(() => {
-    writer.kill();
+    disk.onOpen = undefined;
   });
-  return { waited: () => existsSync(`${path}.writing`) };
+  return { waited: () => waited };
+}
+
+/** Runs `change` once, in the middle of the next read of the file now at `path`. */
+function duringRead(path: string, change: () => void) {
+  const file = statSync(path);
+  let done = false;
+  disk.onRead = (fd) => {
+    const read = fstatSync(fd);
+    if (read.dev !== file.dev || read.ino !== file.ino) return;
+    disk.onRead = undefined;
+    done = true;
+    change();
+  };
+  onTestFinished(() => {
+    disk.onRead = undefined;
+  });
+  return { done: () => done };
 }
 
 describe("a copy of a bot and the files the person gave it", () => {
@@ -218,7 +278,7 @@ describe("a copy of a bot and the files the person gave it", () => {
     write(w.from, "AGENTS.md", "x");
     const folders = readdirSync(w.root).sort();
     await w.duplicate("Past");
-    expect(w.status("past")).toEqual(["failed", "too-large"]);
+    expect(w.failed("past")).toEqual({ failure: "too-large" });
     expect(readdirSync(w.root).sort()).toEqual(folders);
     expect(rowsOf(w.path, "past")).toEqual([]);
   });
@@ -235,7 +295,7 @@ describe("a copy of a bot and the files the person gave it", () => {
     w.record.giveReference("notes", "extra.txt", 2000, hashText("Extra.\n"), 7);
     const folders = readdirSync(w.root).sort();
     await w.duplicate("Past");
-    expect(w.status("past")).toEqual(["failed", "too-large"]);
+    expect(w.failed("past")).toEqual({ failure: "too-large" });
     expect(readdirSync(w.root).sort()).toEqual(folders);
     expect(rowsOf(w.path, "past")).toEqual([]);
   });
@@ -352,5 +412,328 @@ describe("a copy of a bot and the files the person gave it", () => {
     expect(text).not.toContain("own.txt");
     // Named, never pasted in.
     expect(text).not.toContain("9:15");
+  });
+
+  it.each([
+    {
+      swap: "replaced",
+      change: (path: string) => {
+        writeFileSync(`${path}.new`, "Another file.\n");
+        renameSync(`${path}.new`, path);
+      },
+    },
+    { swap: "deleted", change: (path: string) => rmSync(path) },
+  ])(
+    "#4243: a given file $swap while it is read is not listed, read or copied, and the copy fails instead of going without it",
+    async ({ change }) => {
+      const w = await worked();
+      const bots = botsOf(w.record, w.root);
+      const path = join(w.from, "references/trip.txt");
+      const row = { name: "trip.txt", size: Buffer.byteLength(TRIP), addedAt: expect.any(Number) };
+      bots.give("notes", "trip.txt", TRIP);
+
+      let read = duringRead(path, () => change(path));
+      expect(bots.listed("notes")).toEqual([{ ...row, missing: true }]);
+      expect(read.done()).toBe(true);
+
+      writeFileSync(path, TRIP);
+      read = duringRead(path, () => change(path));
+      const reads = botReaders({ record: w.record, botsRoot: w.root });
+      const reference = reads["bot.reference"] as (payload: object) => unknown;
+      expect(reference({ botId: "notes", name: "trip.txt" })).toEqual({ refused: REFERENCE_GONE });
+      expect(read.done()).toBe(true);
+
+      writeFileSync(path, TRIP);
+      const folders = readdirSync(w.root).sort();
+      read = duringRead(path, () => change(path));
+      await w.duplicate("Copy");
+      expect(read.done()).toBe(true);
+      expect(w.failed("copy")).toEqual({ failure: "changed", file: "trip.txt" });
+      expect(readdirSync(w.root).sort()).toEqual(folders);
+      expect(rowsOf(w.path, "copy")).toEqual([]);
+
+      // Copied again once it is still, it has the file.
+      writeFileSync(path, TRIP);
+      await w.duplicate("Second");
+      expect(w.status("second")).toEqual(["ready", null]);
+      expect(bots.listed("second")).toEqual([row]);
+    },
+  );
+
+  it("#4243: a copy fails when a given file can't be read or its source is moved away meanwhile, never made without its files", async () => {
+    const w = await worked();
+    const bots = botsOf(w.record, w.root);
+    bots.give("notes", "hotel.md", HOTEL);
+    bots.give("notes", "trip.txt", TRIP);
+    const folders = readdirSync(w.root).sort();
+
+    duringRead(join(w.from, "references/trip.txt"), () => {
+      throw Object.assign(new Error("EIO: i/o error, read"), { code: "EIO" });
+    });
+    await w.duplicate("Unread");
+    expect(w.failed("unread")).toEqual({ failure: "unavailable", file: "trip.txt" });
+
+    const away = join(tempDir("away-"), "notes");
+    duringRead(join(w.from, "references/hotel.md"), () => renameSync(w.from, away));
+    await w.duplicate("Moved");
+    // No file's doing, so none is named.
+    expect(w.failed("moved")).toEqual({ failure: "changed" });
+    renameSync(away, w.from);
+
+    expect(readdirSync(w.root).sort()).toEqual(folders);
+    expect([rowsOf(w.path, "unread"), rowsOf(w.path, "moved")]).toEqual([[], []]);
+  });
+
+  it.each([
+    { how: "edited", change: (path: string) => writeFileSync(path, "Changed since.\n") },
+    { how: "deleted", change: (path: string) => rmSync(path) },
+    // As long as what was given, and in its place.
+    { how: "swapped", change: (path: string) => writeFileSync(path, TRIP.replace("9:15", "8:15")) },
+  ])(
+    "#4243: a given file $how after a copy began and before its own turn fails the copy, naming it, while one changed before is left out",
+    async ({ change }) => {
+      const w = await worked();
+      const bots = botsOf(w.record, w.root);
+      for (const name of ["before.txt", "hotel.md", "trip.txt"])
+        bots.give("notes", name, name === "trip.txt" ? TRIP : HOTEL);
+      writeFileSync(join(w.from, "references/before.txt"), HOTEL.replace("12", "14"));
+      const folders = readdirSync(w.root).sort();
+      const path = join(w.from, "references/trip.txt");
+      // Once the step that reads the file before it is over.
+      const read = duringRead(join(w.from, "references/hotel.md"), () =>
+        queueMicrotask(() => change(path)),
+      );
+      await w.duplicate("Copy");
+      expect(read.done()).toBe(true);
+      expect(w.failed("copy")).toEqual({ failure: "changed", file: "trip.txt" });
+      expect(readdirSync(w.root).sort()).toEqual(folders);
+
+      writeFileSync(path, TRIP);
+      await w.duplicate("Copy");
+      expect(w.status("copy")).toEqual(["ready", null]);
+      expect(readdirSync(join(w.root, "copy", "references")).sort()).toEqual([
+        "hotel.md",
+        "trip.txt",
+      ]);
+    },
+  );
+
+  it("#4243: a bot removed between two files of its copy fails the copy, which names no file and leaves no folder", async () => {
+    const w = await worked();
+    const bots = botsOf(w.record, w.root);
+    bots.give("notes", "hotel.md", HOTEL);
+    bots.give("notes", "trip.txt", TRIP);
+    const { createdAt } = w.record.shell().bots.find((bot) => bot.id === "notes")!;
+    // Its folder goes as the bot's removal moves it, once the first file's step is over.
+    const read = duringRead(join(w.from, "references/hotel.md"), () =>
+      queueMicrotask(() => removeBot(w.root, "notes", 2000, createdAt)),
+    );
+    await w.duplicate("Copy");
+    expect(read.done()).toBe(true);
+    expect(existsSync(w.from)).toBe(false);
+    expect(w.failed("copy")).toEqual({ failure: "changed" });
+    expect(existsSync(join(w.root, "copy"))).toBe(false);
+    expect(readdirSync(w.root).filter((name) => name.startsWith(".creating-"))).toEqual([]);
+    expect(rowsOf(w.path, "copy")).toEqual([]);
+  });
+
+  it("#4243: a late report that a copy failed takes nothing from a copy that is ready", async () => {
+    const w = await worked();
+    const bots = botsOf(w.record, w.root);
+    bots.give("notes", "trip.txt", TRIP);
+    await w.duplicate("Copy");
+    const listed = bots.listed("copy");
+    const copy = { failure: "changed", file: "trip.txt" };
+    commit(w.record, "bot.settle", { botId: "copy", work: "create", ok: false, copy });
+    expect(w.status("copy")).toEqual(["ready", null]);
+    expect(rowsOf(w.path, "copy", "tasks")).toHaveLength(1);
+    expect(bots.listed("copy")).toEqual(listed);
+  });
+
+  it("#4243: a file that can't be read stays on the bot's list, and once it is taken off a copy of the same name is made without it", async () => {
+    const w = await worked();
+    const bots = botsOf(w.record, w.root);
+    bots.give("notes", "hotel.md", HOTEL);
+    bots.give("notes", "trip.txt", TRIP);
+    const path = join(w.from, "references/trip.txt");
+    disk.onOpen = (opened) => {
+      if (opened === path) throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+    };
+    onTestFinished(() => {
+      disk.onOpen = undefined;
+    });
+    await w.duplicate("Copy");
+    expect(w.failed("copy")).toEqual({ failure: "unavailable", file: "trip.txt" });
+
+    const hotel = { name: "hotel.md", size: Buffer.byteLength(HOTEL), addedAt: expect.any(Number) };
+    const trip = { name: "trip.txt", size: Buffer.byteLength(TRIP), addedAt: expect.any(Number) };
+    expect(bots.listed("notes")).toEqual([hotel, { ...trip, missing: true }]);
+    bots.remove("notes", "trip.txt");
+    expect(bots.listed("notes")).toEqual([hotel]);
+
+    await w.duplicate("Copy");
+    expect(w.status("copy")).toEqual(["ready", null]);
+    expect(bots.listed("copy")).toEqual([hotel]);
+    expect(readdirSync(join(w.root, "copy", "references"))).toEqual(["hotel.md"]);
+  });
+
+  it("#4243: a copy that fails leaves no bot, no task and no folder, and names a file of the bot's own that changed", async () => {
+    const w = await worked();
+    const bots = () => w.record.shell().bots.map((bot) => bot.id);
+    const [before, folders] = [bots(), readdirSync(w.root).sort()];
+    const agents = join(w.from, "AGENTS.md");
+    write(w.from, "AGENTS.md", "Be brief.\n");
+    const read = duringRead(agents, () => {
+      writeFileSync(`${agents}.new`, "Be long.\n");
+      renameSync(`${agents}.new`, agents);
+    });
+    await w.duplicate("Copy");
+    expect(read.done()).toBe(true);
+    expect(w.failed("copy")).toEqual({ failure: "changed", file: "AGENTS.md" });
+    expect(bots()).toEqual(before);
+    expect(rowsOf(w.path, "copy", "tasks")).toEqual([]);
+    expect(readdirSync(w.root).sort()).toEqual(folders);
+  });
+
+  it("#4243: a copy that fails because a file of the bot's own can't be read names no file, as it can't be taken off the bot's list", async () => {
+    const w = await worked();
+    const folders = readdirSync(w.root).sort();
+    disk.onOpen = (opened) => {
+      if (opened === join(w.from, "AGENTS.md"))
+        throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+    };
+    onTestFinished(() => {
+      disk.onOpen = undefined;
+    });
+    await w.duplicate("Copy");
+    expect(w.failed("copy")).toEqual({ failure: "unavailable" });
+    expect(readdirSync(w.root).sort()).toEqual(folders);
+  });
+
+  it("#4243: a copy whose folder is in place when its last step fails is made, with its files", async () => {
+    const w = await worked();
+    const bots = botsOf(w.record, w.root);
+    bots.give("notes", "trip.txt", TRIP);
+    let failed = false;
+    // The bots' root is opened only to save the new folder's name in it, after the rename.
+    disk.onOpen = (opened) => {
+      if (opened !== w.root) return;
+      failed = existsSync(join(w.root, "copy", "bot.json"));
+      throw Object.assign(new Error("EIO"), { code: "EIO" });
+    };
+    onTestFinished(() => {
+      disk.onOpen = undefined;
+    });
+    await w.duplicate("Copy");
+    expect(failed).toBe(true);
+    expect(w.status("copy")).toEqual(["ready", null]);
+    expect(bots.listed("copy")).toEqual([
+      { name: "trip.txt", size: Buffer.byteLength(TRIP), addedAt: 1000 },
+    ]);
+  });
+
+  it("#4243: a file taken back and one given anew while a copy is made are in it as they are then", async () => {
+    const w = await worked();
+    const bots = botsOf(w.record, w.root);
+    bots.give("notes", "first.txt", "First.\n");
+    bots.give("notes", "hotel.md", HOTEL);
+    bots.give("notes", "trip.txt", TRIP);
+    const later = "Another room, on the second floor.\n";
+    const read = duringRead(join(w.from, "references/first.txt"), () => {
+      bots.remove("notes", "trip.txt");
+      bots.remove("notes", "hotel.md");
+      bots.give("notes", "hotel.md", later);
+    });
+    await w.duplicate("Copy");
+    expect(read.done()).toBe(true);
+    expect(w.status("copy")).toEqual(["ready", null]);
+    expect(bots.listed("copy")).toEqual([
+      { name: "first.txt", size: 7, addedAt: 1000 },
+      { name: "hotel.md", size: Buffer.byteLength(later), addedAt: 1000 },
+    ]);
+    const references = join(w.root, "copy", "references");
+    expect(readdirSync(references).sort()).toEqual(["first.txt", "hotel.md"]);
+    expect(readFileSync(join(references, "hotel.md"), "utf8")).toBe(later);
+  });
+
+  it("#4243: a copy with as many and as large given files as a bot can have lets another bot's work through while it is made", async () => {
+    const w = await worked();
+    const bots = botsOf(w.record, w.root);
+    for (let i = 1; i <= REFERENCE_FILES_MAX; i++) {
+      const start = `${i}\n`;
+      bots.give("notes", `f${i}.txt`, start + "x".repeat(BOT_FILE_MAX_BYTES - start.length));
+    }
+    commit(w.record, "bot.duplicate", { botId: "notes", name: "Copy" }, "c-copy");
+    commit(w.record, "bot.create", { ...NOTES, name: "Other" }, "c-other");
+    // Counts the times other work could run, and how far the copy was once the other bot was ready.
+    let turns = 0;
+    let copyThen: unknown;
+    let counting = true;
+    const look = () => {
+      turns += 1;
+      if (copyThen === undefined && w.status("other")?.[0] === "ready") copyThen = w.status("copy");
+      if (counting) setImmediate(look);
+    };
+    setImmediate(look);
+    await w.worker.drain();
+    counting = false;
+    expect(copyThen).toEqual(["creating", null]);
+    // Between any two files, read or written.
+    expect(turns).toBeGreaterThanOrEqual(2 * REFERENCE_FILES_MAX);
+    expect(w.status("copy")).toEqual(["ready", null]);
+    expect(bots.listed("copy")).toHaveLength(REFERENCE_FILES_MAX);
+    expect(bots.listed("copy")).not.toContainEqual(expect.objectContaining({ missing: true }));
+  });
+
+  it("#4243: a copy cut off while it is prepared leaves nothing after the next start, which makes it whole", async () => {
+    const home = tempDir("engine-home-");
+    const root = join(home, "bots");
+    mkdirSync(root);
+    const record = testRecord(join(home, "record.sqlite"), { newId: randomUUID });
+    const worker = record.startWorker({ handlers: botEffectHandlers(record, root) });
+    commit(record, "bot.create", NOTES);
+    await worker.drain();
+    const bots = botsOf(record, root);
+    bots.give("notes", "hotel.md", HOTEL);
+    bots.give("notes", "trip.txt", TRIP);
+    // The home as a stop leaves it, with one of the copy's two files written.
+    const cut = join(tempDir("engine-cut-"), "home");
+    disk.onOpen = (path) => {
+      if (!path.includes(".creating-") || !path.endsWith("trip.txt")) return;
+      disk.onOpen = undefined;
+      cpSync(home, cut, { recursive: true });
+    };
+    onTestFinished(() => {
+      disk.onOpen = undefined;
+    });
+    commit(record, "bot.duplicate", { botId: "notes", name: "Copy" });
+    await worker.drain();
+    const halfMade = () =>
+      readdirSync(join(cut, "bots")).filter((name) => name.startsWith(".creating-"));
+    const left = halfMade();
+    expect(left).toHaveLength(1);
+    expect(readdirSync(join(cut, "bots", left[0]!, "references"))).toEqual(["hotel.md"]);
+
+    const engine = await startEngine({
+      home: cut,
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+      clock: manualClock(),
+    });
+    onTestFinished(() => engine.close());
+    expect(existsSync(join(cut, "bots", left[0]!))).toBe(false);
+    const peer = await owner(engine.port);
+    peer.send({ t: "follow", stream: "shell" });
+    for (;;) {
+      const frame = await peer.next();
+      const shown = frame.t === "shell" ? (frame.bots as { id: string; status: string }[]) : [];
+      if (shown.some((bot) => bot.id === "copy" && bot.status === "ready")) break;
+    }
+    expect(halfMade()).toEqual([]);
+    expect(readdirSync(join(cut, "bots", "copy", "references")).sort()).toEqual([
+      "hotel.md",
+      "trip.txt",
+    ]);
   });
 });

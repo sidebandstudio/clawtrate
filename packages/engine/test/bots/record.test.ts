@@ -1878,6 +1878,12 @@ describe("a copy of a bot", () => {
       const bot = record.shell().bots.find((each) => each.id === id);
       return bot && [bot.status, bot.failure];
     };
+    const whys = new Map<string, unknown>();
+    record.subscribe((event) => {
+      if (event.kind === "bot.purged") whys.set(String(event.payload.botId), event.payload.copy);
+    });
+    /** Why the copy `id` failed, once no bot is left of it. */
+    const failed = (id: string) => (status(id) === undefined ? whys.get(id) : status(id));
     /** A ready bot `notes`, its folder's path. */
     const source = async (payload: Frame = NOTES) => {
       commit(record, "bot.create", payload, "c-source");
@@ -1886,7 +1892,7 @@ describe("a copy of a bot", () => {
     };
     let n = 0;
     const duplicate = (payload: Frame) => commit(record, "bot.duplicate", payload, `dup-${++n}`);
-    return { root, path, record, worker, hook, status, source, duplicate };
+    return { root, path, record, worker, hook, status, failed, source, duplicate };
   }
 
   const write = (folder: string, path: string, text: string | Uint8Array) => {
@@ -2126,10 +2132,10 @@ describe("a copy of a bot", () => {
       const name = `Copy ${++n}`;
       w.duplicate({ botId: "notes", name });
       await w.worker.drain();
-      return w.status(`copy-${n}`);
+      return w.failed(`copy-${n}`);
     };
     const left = async () => {
-      expect(await tried()).toEqual(["failed", "too-large"]);
+      expect(await tried()).toEqual({ failure: "too-large" });
       expect(readdirSync(w.root).sort()).toEqual(folders.sort());
     };
     // Files and folders: `skills`, `skills/many` and what it holds.
@@ -2185,7 +2191,7 @@ describe("a copy of a bot", () => {
     mkdirSync(join(from, `skills/deep/${chain(BOT_COPY_DEPTH_MAX + 1)}`));
     w.duplicate({ botId: "notes", name: "Past" });
     await w.worker.drain();
-    expect(w.status("past")).toEqual(["failed", "too-large"]);
+    expect(w.failed("past")).toEqual({ failure: "too-large" });
     expect(readdirSync(w.root).sort()).toEqual(folders);
   });
 

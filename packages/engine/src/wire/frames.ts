@@ -2388,11 +2388,13 @@ export interface DevicePaired {
 
 /**
  * A bot deleted for good has gone: its id, and where its folder went, the person's Trash or
- * deleted, as its `bot.purged` event says (none for a bot that had no folder).
+ * deleted, as its `bot.purged` event says (none for a bot that had no folder). A copy that failed
+ * goes the same way, with why, and the name of the file that stopped it when one did.
  */
 export interface BotPurged {
   botId: string;
   folder?: "trash" | "deleted";
+  copy?: { failure: BotFailure; file?: string };
 }
 
 /** The most characters of a device's name. */

@@ -67,6 +67,7 @@ import {
   AGENT_NAMES,
   NOT_OFFERED_LINE,
   type BotFailure,
+  type BotPurged,
   type BotStatus,
   type RunsOnLine,
   type ShellBot,
@@ -686,6 +687,12 @@ function instructionsOf(state: StateView, payload: Payload): Payload {
   return { instructionsFrom: source.id };
 }
 
+/** The bot `payload` names goes from the record, with everything of its tasks. */
+function purged(state: StateView, payload: BotPurged): Decision {
+  const gone = goneHandoffs(state, state.pendingHandoffsTo(payload.botId));
+  return { events: [...gone, { kind: "bot.purged", payload: { ...payload } }], effects: [] };
+}
+
 /** What a bot's file work settles in its row. */
 function settle(state: StateView, command: Command, newId: () => string): Decision {
   const { botId, work, ok, bot, set, entry, failure, rename, requestId, makeId, pictureSet, own } =
@@ -708,6 +715,8 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     };
   /** A copy's files the person gave its source, which it has, with when it was given them. */
   const { references } = command.payload as { references?: GivenReference[] };
+  /** Why a copy of a bot failed. */
+  const { copy } = command.payload as { copy?: BotPurged["copy"] };
   const row = state.bot(botId);
   if (row === undefined) return NOTHING;
   // Work that never ran on the bot's folder: its row keeps what it had, its failure included.
@@ -715,6 +724,8 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   const failed = ok ? null : (failure ?? "unavailable");
   if (work === "create") {
     if (row.status !== "creating") return NOTHING;
+    // A copy that failed made no folder, and leaves no bot either: its row and its task go.
+    if (!ok && copy !== undefined) return purged(state, { botId, copy });
     const payload = ok
       ? {
           botId,
@@ -733,8 +744,7 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     // Where its folder went: the person's Trash, or deleted. None for a bot that had no folder.
     const { folder } = command.payload as { folder?: FolderGone };
     const went = folder === "trash" || folder === "deleted" ? { folder } : {};
-    const gone = goneHandoffs(state, state.pendingHandoffsTo(botId));
-    return { events: [...gone, { kind: "bot.purged", payload: { botId, ...went } }], effects: [] };
+    return purged(state, { botId, ...went });
   }
   const patch: Payload = { botId, done: 1, failure: failed };
   // A change finds the folder as it is, and `bot.folder` leaves a row with queued work to it. Gone,
