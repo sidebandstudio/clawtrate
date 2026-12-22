@@ -4,7 +4,7 @@
 // scripted agent.
 import { channel } from "node:diagnostics_channel";
 import type * as nodeFs from "node:fs";
-import { readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -980,6 +980,27 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       expect(bytes).not.toContain(at.work);
       expect(bytes).not.toContain(MACHINE_ENV.HOME);
     }
+  });
+
+  it("#4490: a skill changed here opens no new session there, which gets none of the bot's skills", async () => {
+    const agent = scripted(
+      ...Array.from({ length: 2 }, () => [{ type: "say" as const, pieces: ["Done"] }]),
+    );
+    const at = await machineAndHome(agent);
+    const finished = (count: number) =>
+      settle(async () =>
+        expect((await at.turns()).map(({ status }) => status)).toEqual(
+          Array(count).fill("finished"),
+        ),
+      );
+    await at.send("Hello");
+    await finished(1);
+    const skill = join(at.engineHome, "bots", at.botId, "skills", "tide");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "Read the tide table.\n");
+    await at.send("Again");
+    await finished(2);
+    expect(agent.opened).toHaveLength(1);
   });
 
   it("#2531: Stop ends a turn running there", async () => {

@@ -158,6 +158,22 @@ describe("previewing a task's next turn", () => {
     expect(text).not.toContain("archive");
   });
 
+  it("#4490: after a skill changed, is what the turn that opens the session anew gets", async () => {
+    const { home, agent, peer, botId, taskId } = await setUp(true);
+    const skill = join(home, "bots", botId, "skills", "tide");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "Read the tide table.\n");
+    await turn(peer, taskId, "Hello");
+    const kept = (await read(peer, { botId, taskId })) as TurnContext;
+    writeFileSync(join(skill, "SKILL.md"), "Read it twice.\n");
+    const changed = (await read(peer, { botId, taskId })) as TurnContext;
+    // The session that goes on was told; the one opened anew is told everything again.
+    expect(changed.note).not.toBe(kept.note);
+    await turn(peer, taskId, "Again");
+    expect(agent.opened).toHaveLength(2);
+    expect(agent.started[1]?.context).toBe(changed.note);
+  });
+
   it("#3561: of the main task when none is named, says what the size limit left out", async () => {
     const { home, agent, peer, botId, taskId } = await setUp();
     // The profile takes at most its share, whatever is left of the limit.
