@@ -121,20 +121,20 @@ export async function caughtUp(
 ): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
-  const stops: (() => void)[] = [];
+  const over = new AbortController();
   // No read goes on a connection that is closing. It still says connected a moment longer.
   const left = ({ store }: Pick<EngineClient, "store">) =>
     new Promise<void>((resolve) => {
       const check = () => {
         if (store.get().connection.status !== "connected") resolve();
       };
-      stops.push(store.subscribe(check));
+      over.signal.addEventListener("abort", store.subscribe(check));
       check();
     });
   const read = clients.map((client) => client.readNow("devices.list", {}) ?? left(client));
   await Promise.race([Promise.allSettled(read), late]);
   clearTimeout(timer);
-  for (const stop of stops) stop();
+  over.abort();
 }
 
 /**
