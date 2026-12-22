@@ -288,6 +288,54 @@ describe("a copy of a bot and the files the person gave it", () => {
     expect(readdirSync(root).filter((name) => name.startsWith("."))).toEqual([]);
   });
 
+  it("#3870: a copy whose folder was made before a stop lists what that folder holds at the next start, though the file was taken back from the source meanwhile", async () => {
+    const root = tempDir("bots-");
+    const path = recordPath();
+    const first = testRecord(path);
+    const worker = first.startWorker({ handlers: botEffectHandlers(first, root) });
+    commit(first, "bot.create", NOTES);
+    await worker.drain();
+    await worker.stop();
+    const bots = botsOf(first, root);
+    bots.give("notes", "trip.txt", TRIP);
+    bots.give("notes", "hotel.md", HOTEL);
+    commit(first, "bot.duplicate", { botId: "notes", name: "Copy" }, "c-copy");
+    const db = new DatabaseSync(path);
+    const queued = db
+      .prepare("SELECT payload_json FROM effects WHERE kind = 'bot.create' AND status = 'pending'")
+      .all()
+      .map((row) => JSON.parse(String(row.payload_json)) as Record<string, unknown>);
+    db.close();
+    // The folder is renamed into place, and the engine stops before that is recorded.
+    const create = botEffectHandlers(first, root)["bot.create"] as EffectHandler;
+    const payload = queued.find((each) => each.botId === "copy")!;
+    await create({ id: "e-copy", kind: "bot.create", payload } as never);
+    first.close();
+
+    // Started again: one file is taken back from the source, and the other given anew, before the
+    // work is done.
+    const second = testRecord(path, { newId: randomUUID });
+    const again = botsOf(second, root);
+    again.remove("notes", "trip.txt");
+    again.remove("notes", "hotel.md");
+    again.give("notes", "hotel.md", "Another room.\n");
+    await second.startWorker({ handlers: botEffectHandlers(second, root) }).drain();
+    const files = () => readdirSync(join(root, "copy", "references")).sort();
+    expect(files()).toEqual(["hotel.md", "trip.txt"]);
+    expect(again.listed("copy")).toEqual([
+      { name: "hotel.md", size: Buffer.byteLength(HOTEL), addedAt: 1000 },
+      { name: "trip.txt", size: Buffer.byteLength(TRIP), addedAt: 1000 },
+    ]);
+    // The copy's own: read, and taken back, as any given file is.
+    const read = botReaders({ record: second, botsRoot: root })["bot.reference"] as (
+      payload: object,
+    ) => unknown;
+    expect(read({ botId: "copy", name: "trip.txt" })).toMatchObject({ value: { text: TRIP } });
+    again.remove("copy", "trip.txt");
+    expect(files()).toEqual(["hotel.md"]);
+    expect(again.listed("copy")).toMatchObject([{ name: "hotel.md" }]);
+  });
+
   it("#3870: a copy's first session is told of its given files as a bot given them is", async () => {
     const w = await worked();
     const bots = botsOf(w.record, w.root);

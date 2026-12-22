@@ -66,6 +66,7 @@ import { splitSkill } from "./skill-file.ts";
 import { isSkillName } from "./skills.ts";
 import {
   addReferenceFile,
+  copiedFiles,
   foldedName,
   readReferenceFile,
   REFERENCE_FILES_MAX,
@@ -159,9 +160,6 @@ export function botEffectHandlers(
   const handlers: Record<string, EffectHandler> = {
     "bot.create": report("create", (payload) => {
       const copyOf = typeof payload.copyOf === "string" ? payload.copyOf : undefined;
-      // The files the person gave the source, as the record has them now: a copy gets those of them
-      // the source still has.
-      const given = copyOf === undefined ? [] : record.referencesGiven(copyOf);
       const bot =
         madeBefore(botsRoot, payload) ??
         createBot(botsRoot, {
@@ -174,7 +172,9 @@ export function botEffectHandlers(
             instructionsFrom: payload.instructionsFrom,
           }),
           ...(typeof payload.soul === "string" && { soul: payload.soul }),
-          ...(copyOf !== undefined && { copyOf, references: given }),
+          // A copy gets the files the person gave the source, as the record has them now, that the
+          // source still has.
+          ...(copyOf !== undefined && { copyOf, references: record.referencesGiven(copyOf) }),
           agent: payload.agent as Bot["agent"],
           // A copy's picture is its source's, read with its files.
           picture: payload.copyOf === undefined ? pictureInput(payload.picture) : null,
@@ -184,12 +184,13 @@ export function botEffectHandlers(
           permissions: payload.permissions as Bot["permissions"],
           at: payload.createdAt as number,
         });
-      // A copy is given those of them now in its own folder as they were given, from when it was
-      // made: what it was given at once, or, made before the engine stopped, what it was given then.
-      const files = referenceFiles(join(botsRoot, bot.id), given);
-      const references = given.flatMap(({ name, hash, size }, i) =>
-        files[i]!.missing ? [] : [{ name, addedAt: bot.createdAt, hash, size }],
-      );
+      if (copyOf === undefined) return { bot };
+      // Given from when the copy was made: what its own folder holds, so its list and its files
+      // always match, also for one made before the engine stopped.
+      const references = copiedFiles(join(botsRoot, bot.id)).map((file) => ({
+        ...file,
+        addedAt: bot.createdAt,
+      }));
       return { bot, ...(references.length > 0 && { references }) };
     }),
     "bot.move": report("create", (payload) => ({

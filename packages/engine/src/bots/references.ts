@@ -4,7 +4,7 @@
 // or anyone else put there, under any name, is no reference, and is neither listed nor named to the
 // bot as one. A given file taken out of the folder, or changed, is one the bot no longer has. Nothing here grants anything: what a file says is information, and the bot is told so. What a person asks a bot to remember or to follow
 // from a reference goes to its memory and its skills, each with where it came from.
-import { unlinkSync } from "node:fs";
+import { readdirSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import {
   asMessage,
@@ -145,6 +145,27 @@ export function readGivenFiles(
     throw new BotError("too-large", "the bot has too many files to copy");
   }
   return files;
+}
+
+/**
+ * The files a copy of a bot was given, from its own `references/` once its folder is made: only
+ * files that matched what the person gave its source were put there. The folder says which, whatever
+ * became of the source's since, as when the engine stopped before it recorded them.
+ */
+export function copiedFiles(folder: string): Omit<GivenReference, "addedAt">[] {
+  let folders: Folder[] | undefined;
+  let names: string[];
+  try {
+    folders = folderOf(folder, false);
+    if (folders === undefined) return [];
+    names = readdirSync(join(folder, REFERENCES_FOLDER));
+  } catch {
+    return [];
+  }
+  return names.filter(isName).flatMap((name) => {
+    const bytes = bytesOf(folders, name);
+    return bytes === undefined ? [] : [{ name, hash: hashText(bytes), size: bytes.byteLength }];
+  });
 }
 
 /**
