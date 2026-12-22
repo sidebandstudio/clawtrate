@@ -6,6 +6,7 @@
 // through `tool` frames, which this side answers with the session's token, kept here.
 import { randomUUID } from "node:crypto";
 import {
+  CARD_TEXT_MAX_CHARS,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
@@ -246,7 +247,9 @@ function fitsEvent(event: Members): boolean {
         listOf(event.options, (option) => isName(option.id) && isLine(option.label)) &&
         (event.options as unknown[]).length <= MOST_OPTIONS &&
         ["open", "answered", "dismissed"].includes(event.status as string) &&
-        maybe(event.itemId, isName)
+        maybe(event.itemId, isName) &&
+        maybe(event.text, (text) => isText(text) && text.length <= CARD_TEXT_MAX_CHARS) &&
+        maybe(event.textCut, (cut) => cut === true)
       );
     case "turn_ended": {
       if (!isText(turnId)) return false;

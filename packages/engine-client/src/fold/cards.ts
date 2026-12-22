@@ -170,7 +170,9 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     plugin: {
       title: request.prompt,
       description: null,
-      detail: null,
+      // The whole text the prompt shows only the first words of, opened from the card.
+      detail: request.text ?? null,
+      ...(request.textCut === true && { detailCut: true }),
       severity: null,
       pluginId: null,
       toolName: null,

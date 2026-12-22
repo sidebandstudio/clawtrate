@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { seedBot } from "./seed.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
-import { SAID, startScriptEngine } from "./script-engine.ts";
+import { CREW, MOORINGS, SAID, startScriptEngine } from "./script-engine.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
@@ -81,6 +81,45 @@ test("#3747: a bot made in New bot as it opens asks before its first change, on 
     await expect(transcript.getByText(SAID.tidied)).toHaveCount(0);
     await approval.getByRole("button", { name: "Allow", exact: true }).click();
     await expect(transcript.getByText(SAID.tidied)).toBeVisible();
+  } finally {
+    await own.stop();
+  }
+});
+
+test("#4168: a card that shows a message's first words opens on the whole message, exactly as it will be sent", async ({
+  page,
+}) => {
+  const own = await startScriptEngine();
+  try {
+    await seedBot(own.url, "Heron");
+    await page.goto(own.url);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Heron(,|$)/ })
+      .click();
+    await page.getByTestId("composer-input").fill("Message the harbour crew.");
+    await page.getByTestId("composer-input").press("Enter");
+    const approval = page.getByTestId("approval-card");
+    await expect(approval).toContainText(CREW.prompt);
+    await approval.getByText("Show full request", { exact: true }).click();
+    await expect(approval.locator(".request-inset code")).toHaveText(
+      CREW.message.replace("\u202E", "[U+202E]").replace("\u202C", "[U+202C]"),
+    );
+    await expect(approval).toContainText(
+      "This has characters that don't show, or that change the order of the text. Each is written here as its code, such as [U+202E]. They're sent as they are.",
+    );
+
+    // A later task's card names its title, and opens on the title and the whole message.
+    await approval.getByRole("button", { name: "Deny", exact: true }).click();
+    await expect(approval).toHaveAttribute("data-state", "denied");
+    await page.getByTestId("composer-input").fill("Start a second mooring task.");
+    await page.getByTestId("composer-input").press("Enter");
+    const second = page.locator('[data-testid="approval-card"][data-state="pending"]');
+    await expect(second).toContainText(`Start a 2nd task of its own this turn: ${MOORINGS.title}`);
+    await second.getByText("Show full request", { exact: true }).click();
+    expect(await second.locator(".request-inset code").textContent()).toBe(
+      `${MOORINGS.title}\n\n${MOORINGS.message}`,
+    );
   } finally {
     await own.stop();
   }

@@ -40,7 +40,7 @@ import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import { APPROVE_TOOL_CALL, describeAsk, engineToolCall, ownSettingsRefusal } from "./requests.ts";
 import { handshake, NoAnswerError, Rpc, SYSTEM_CLOCK, type RpcId } from "./rpc.ts";
 import { Secrets } from "./scrub.ts";
-import { engineServer, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
+import { engineRefusal, engineServer, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
 import { OwnSettings } from "../settings-files.ts";
 import { notificationEffect } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
@@ -490,6 +490,11 @@ export class CodexSession implements AgentSession {
     if (call !== undefined && runsWithNoCard(call.tool, count)) {
       const result = refusalNow(this.#input) === undefined ? APPROVE_TOOL_CALL : ask.reply([null]);
       return this.#rpc.respond(rpcId, result);
+    }
+    // A call the engine would refuse anyway is declined before the person is asked. Codex's reply
+    // carries no words, so the bot is told only that it was declined.
+    if (call !== undefined && engineRefusal(this.#engine!, call.tool, call.input) !== undefined) {
+      return this.#rpc.respond(rpcId, ask.reply([null]));
     }
     const shown =
       count === undefined ? ask : describeAsk(method, params, own, this.#engine, count, changed);

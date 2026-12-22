@@ -31,6 +31,45 @@ function commit(context: ToolContext, payload: Record<string, unknown>): void {
   if (result.receipt.status === "refused") refuse(result.receipt.error ?? NOT_SAVED);
 }
 
+/**
+ * What a change of the bot's effort to `effort` is made from, or what to say when it would change
+ * nothing; refused when it can't be made. It only reads.
+ */
+function effortChange(effort: string, context: ToolContext) {
+  const { bot, task, model } = own(context);
+  const offered = model?.efforts ?? [];
+  // A level its model dropped is still what its runs are sent (`choiceFor` in `turns/runner.ts`),
+  // whatever the effort menu shows.
+  const dropped = model && bot.effort !== null && !offered.includes(bot.effort);
+  const shown = effortOn(model, null);
+  // A task's own effort is its turns', over the bot's (`choiceFor`).
+  const kept =
+    task.effort === null ? "" : `This task has its own effort, ${task.effort}, which it keeps`;
+  const still = dropped
+    ? ` Your effort is still ${bot.effort}, which your model doesn't offer: your runs are sent it` +
+      `${shown === null ? "" : `, though your settings show ${shown}`}.${kept && ` ${kept}.`}`
+    : "";
+  if (offered.length === 0) {
+    return refuse(`Your model doesn't offer a choice of effort. Nothing was changed.${still}`);
+  }
+  if (!offered.includes(effort)) {
+    return refuse(
+      `Your model doesn't offer that effort. It offers: ${offered.join(", ")}. Nothing was changed.${still}`,
+    );
+  }
+  if (bot.effort === effort) {
+    return { unchanged: `Your effort is already ${effort}. Nothing was changed.` };
+  }
+  if (bot.effort === null && shown === effort) {
+    return {
+      unchanged:
+        "None of your model's levels is set for you, so it uses its own, which your settings show " +
+        `as ${effort}. Nothing was changed.`,
+    };
+  }
+  return { bot, dropped, shown, kept };
+}
+
 export const setEffort = defineTool({
   name: "set_effort",
   description:
@@ -45,35 +84,16 @@ export const setEffort = defineTool({
       .max(MODEL_TEXT_MAX_CHARS)
       .describe("One of the levels your model offers, such as low, medium or high."),
   },
+  refusal({ effort }, context) {
+    if ("unchanged" in effortChange(effort, context)) return undefined;
+    const { botId, taskId } = context;
+    const payload = { botId, taskId, setting: "effort", effort };
+    return context.refusal("bot.run-setting.change", payload);
+  },
   run({ effort }, context) {
-    const { bot, task, model } = own(context);
-    const offered = model?.efforts ?? [];
-    // A level its model dropped is still what its runs are sent (`choiceFor` in `turns/runner.ts`),
-    // whatever the effort menu shows.
-    const dropped = model && bot.effort !== null && !offered.includes(bot.effort);
-    const shown = effortOn(model, null);
-    // A task's own effort is its turns', over the bot's (`choiceFor`).
-    const kept =
-      task.effort === null ? "" : `This task has its own effort, ${task.effort}, which it keeps`;
-    const still = dropped
-      ? ` Your effort is still ${bot.effort}, which your model doesn't offer: your runs are sent it` +
-        `${shown === null ? "" : `, though your settings show ${shown}`}.${kept && ` ${kept}.`}`
-      : "";
-    if (offered.length === 0) {
-      return refuse(`Your model doesn't offer a choice of effort. Nothing was changed.${still}`);
-    }
-    if (!offered.includes(effort)) {
-      return refuse(
-        `Your model doesn't offer that effort. It offers: ${offered.join(", ")}. Nothing was changed.${still}`,
-      );
-    }
-    if (bot.effort === effort) return `Your effort is already ${effort}. Nothing was changed.`;
-    if (bot.effort === null && shown === effort) {
-      return (
-        "None of your model's levels is set for you, so it uses its own, which your settings show " +
-        `as ${effort}. Nothing was changed.`
-      );
-    }
+    const change = effortChange(effort, context);
+    if ("unchanged" in change) return change.unchanged;
+    const { bot, dropped, shown, kept } = change;
     commit(context, { setting: "effort", effort });
     const now = context.record.view((state) => state.bot(context.botId)?.effort ?? null);
     if (now !== effort) return `Your effort is ${now ?? "not set"} now, not ${effort}.`;

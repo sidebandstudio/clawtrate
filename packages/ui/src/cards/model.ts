@@ -20,7 +20,15 @@ import type {
   Task,
   TranscriptItem,
 } from "@clawtrate/core";
-import { approvalHeadline, cleanLine, MAX_TITLE_CHARS, startedTaskOf } from "@clawtrate/core";
+import {
+  approvalHeadline,
+  cleanLine,
+  firstUnseen,
+  MAX_PLUGIN_DETAIL_CHARS,
+  MAX_TITLE_CHARS,
+  shownExactly,
+  startedTaskOf,
+} from "@clawtrate/core";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
 import type { RawContent } from "./raw.ts";
 import { timeOf, tookOf } from "./raw-format.ts";
@@ -214,7 +222,19 @@ export function approvalView(
       middle: "",
       machine: null,
     };
-    if (card.plugin.detail) exact = { label: "Detail", text: card.plugin.detail };
+    // Exactly as it will be sent, what would not show written as its code, and said to be.
+    const unseen = card.plugin.detail ? firstUnseen(card.plugin.detail) : undefined;
+    if (card.plugin.detail) exact = { label: "Detail", text: shownExactly(card.plugin.detail) };
+    if (unseen !== undefined) {
+      rows.push({
+        label: "Hidden",
+        value: `This has characters that don't show, or that change the order of the text. Each is written here as its code, such as ${unseen}. They're sent as they are.`,
+      });
+    }
+    if (card.plugin.detail && card.plugin.detailCut) {
+      const most = MAX_PLUGIN_DETAIL_CHARS.toLocaleString("en-US");
+      rows.push({ label: "Cut", value: `Only its first ${most} characters are shown.` });
+    }
     if (card.plugin.pluginId) rows.push({ label: "Plugin", value: card.plugin.pluginId });
     if (card.plugin.toolName) rows.push({ label: "Tool", value: card.plugin.toolName, mono: true });
     if (card.plugin.severity) rows.push({ label: "Severity", value: card.plugin.severity });

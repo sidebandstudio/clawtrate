@@ -508,9 +508,14 @@ describe("a bot's tools for its own routines", () => {
   it("#4118: a card names only the bot's own routine", async () => {
     const e = await engine();
     const theirs = e.routine({ name: "Bo's own" }, "bo");
-    for (const routine_id of [theirs, "nowhere", 4]) {
-      expect(e.card("resume_routine", { routine_id })).toBeUndefined();
+    // Another's is refused before any card, as the change would be (#4168), and so is an id that
+    // is no text.
+    for (const routine_id of [theirs, "nowhere"]) {
+      expect(e.card("resume_routine", { routine_id })).toEqual({ refused: NOT_YOUR_ROUTINE });
     }
+    expect(e.card("resume_routine", { routine_id: 4 })).toEqual({
+      refused: expect.stringContaining("Invalid arguments for tool resume_routine"),
+    });
   });
 
   it("#4118: Undo of a change is refused once the person changed the routine since", async () => {

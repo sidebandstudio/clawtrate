@@ -104,6 +104,16 @@ const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
     });
   });
 
+/** Lists, for the bots' subscription in the record at `path`, a model that offers three efforts. */
+function listLevels(path: string) {
+  const levels = { efforts: ["low", "medium", "high"], defaultEffort: "medium", fast: false };
+  const db = new DatabaseSync(path);
+  db.prepare(
+    "INSERT INTO subscription_state (subscription_id, models_json, models_at) VALUES (?, ?, 1)",
+  ).run("codex", JSON.stringify([{ id: "one", name: "One", isDefault: true, ...levels }]));
+  db.close();
+}
+
 /**
  * A record with two ready bots, Ada and Bo, in a bots folder, a turn runner whose scripted agent
  * holds each turn until `release`, the tool endpoint on the engine's server, and a worker.
@@ -2129,6 +2139,11 @@ if (process.argv[2] === "serve") {
       "set_effort",
       "set_bot_model",
     ]);
+    // Each says before its card why its call would be refused (#4168).
+    for (const tool of TOOLS) {
+      const asks = !OWN_TOOLS.has(tool.name) || tool.name === "start_task";
+      expect(tool.refusal !== undefined, tool.name).toBe(asks);
+    }
     for (const tool of TOOLS) {
       const title = tool.name.replace(
         /(^|_)(\w)/g,
@@ -2157,9 +2172,11 @@ if (process.argv[2] === "serve") {
     expect(card("scout")).toBe("Message Helper: Check the build");
     expect(card("SCOUT")).toBe("Message Scout: Check the build");
     expect(card("bo")).toBe("Message Bo: Check the build");
-    // No bot: the adapter's own sentence, the name in quotes as typed.
-    expect(card("Nobody")).toBeUndefined();
-    expect(input.engineToolCard?.("make_bot", { name: "Scout" })).toBeUndefined();
+    // No bot: refused before any card, in message_bot's own words (#4168).
+    expect(card("Nobody")).toEqual({ refused: "No bot is named Nobody." });
+    // A call it would take, with no other bot to name: the card keeps the tool's own words.
+    const checkIn = { text: "Check the build", every_minutes: 60 };
+    expect(input.engineToolCard?.("schedule_check_in", checkIn)).toBeUndefined();
     done = settled();
     e.commit("bot.rename", { botId: "scout", name: "Keeper" });
     await done;
@@ -2168,6 +2185,7 @@ if (process.argv[2] === "serve") {
 
   it("#3873: names on an effort card the bot itself, as it is called now, and the level as the effort menu does", async () => {
     const e = await engine();
+    listLevels(e.path);
     const { input } = await e.working();
     const card = (effort: string) => input.engineToolCard?.("set_effort", { effort });
     expect(card("high")).toBe("Change how hard Ada thinks: High");
@@ -2175,6 +2193,24 @@ if (process.argv[2] === "serve") {
     e.commit("bot.rename", { botId: "ada", name: "Pip" });
     await done;
     expect(card("low")).toBe("Change how hard Pip thinks: Low");
+  });
+
+  it("#4168: an effort the bot's model doesn't offer is refused before a card, in the words its call gets", async () => {
+    const e = await engine();
+    const { input, token } = await e.working();
+    const { call } = await e.client(token);
+    const card = (effort: string) => input.engineToolCard?.("set_effort", { effort });
+    // No model with levels is listed yet: there is no choice of effort.
+    const none = await call("set_effort", { effort: "high" });
+    expect(none.error).toBe(true);
+    expect(card("high")).toEqual({ refused: none.text });
+    listLevels(e.path);
+    const past = await call("set_effort", { effort: "max" });
+    expect(past.error).toBe(true);
+    expect(past.text).not.toBe(none.text);
+    expect(card("max")).toEqual({ refused: past.text });
+    // One it offers asks.
+    expect(card("high")).toBeTypeOf("string");
   });
 
   it("refuses its own bot a name another bot has, with the sentence a person's rename gets", async () => {

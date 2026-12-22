@@ -59,6 +59,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-names.ts:CONVERSATION_TOOLS":
     "static, the tools that return another conversation's history or results",
   "packages/core/src/bot-names.ts:NAME_WRITES": "static, the tools that write the name line",
+  "packages/core/src/approvals.ts:JOINING_SCRIPTS": "static, the scripts whose letters join",
   "packages/core/src/send-marker.ts:ABORT_WORDS": "static, the gateway's 43 stop words",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",

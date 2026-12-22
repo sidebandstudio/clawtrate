@@ -808,6 +808,8 @@ export const PROJECT: Record<string, Projector> = {
         createdAt: event.occurredAt,
         ...(payload.action === undefined ? {} : { action: payload.action as RequestAction }),
         ...(typeof payload.itemId === "string" ? { itemId: payload.itemId } : {}),
+        ...(typeof payload.text === "string" ? { text: payload.text } : {}),
+        ...(payload.textCut === true ? { textCut: true as const } : {}),
       };
       next = { ...record, requests: [...record.requests, request] };
     } else if (action?.mail !== undefined) {

@@ -1504,6 +1504,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           status,
           ...(action === undefined ? {} : { action }),
           ...(itemId === undefined ? {} : { itemId }),
+          ...(event.text === undefined ? {} : { text: event.text }),
+          ...(event.textCut === true ? { textCut: true } : {}),
         });
         return;
       }

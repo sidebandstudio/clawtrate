@@ -357,6 +357,11 @@ export const MAX_OPTION_CHARS = 512;
 export const MAX_ANSWER_CHARS = 512;
 /** An approval's command, or the text a plugin or system-agent approval asks about. Past it only deny is offered until the whole text is read. */
 export const MAX_COMMAND_CHARS = 8_192;
+/**
+ * A plugin approval's detail: on the engine, the whole text an engine tool's card shows the first
+ * words of, which the engine keeps up to this many characters (`CARD_TEXT_MAX_CHARS`).
+ */
+export const MAX_PLUGIN_DETAIL_CHARS = 20_000;
 /** An approval's other descriptive fields (directory, path, warning, description). */
 export const MAX_APPROVAL_FIELD_CHARS = 2_048;
 /** Records kept as received: an approval's or question's record, scope, analysis or run plan. */
@@ -823,7 +828,8 @@ const execDetail = object<ExecApprovalDetail>()({
 const pluginDetail = object<PluginApprovalDetail>()({
   title: text(MAX_APPROVAL_FIELD_CHARS),
   description: text(MAX_APPROVAL_FIELD_CHARS),
-  detail: text(MAX_COMMAND_CHARS),
+  detail: text(MAX_PLUGIN_DETAIL_CHARS),
+  detailCut: FLAG,
   severity: NAME,
   pluginId: NAME,
   toolName: ID,
