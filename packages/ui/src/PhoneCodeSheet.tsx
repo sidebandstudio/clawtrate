@@ -5,6 +5,7 @@
 // computer's sheet and a machine's page draw the same sheet. Drawn inside a `Dialog`.
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { toQR } from "toqr";
 import { Dialog } from "./bots/Dialog.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
@@ -297,7 +298,10 @@ export function JoinedPanel({
   );
 }
 
-/** Panel 6: Remove asks first, because it can't be undone. */
+/**
+ * Panel 6: Remove asks first, because it can't be undone. Drawn beside the sheet, not inside it: the
+ * sheet is out of sight while this is open.
+ */
 function RemoveAsk({
   name,
   onCancel,
@@ -307,7 +311,7 @@ function RemoveAsk({
   onCancel: () => void;
   onRemove: () => void;
 }) {
-  return (
+  return createPortal(
     <Dialog
       kind="confirm"
       labelledBy="phone-remove-title"
@@ -330,7 +334,8 @@ function RemoveAsk({
           </button>
         </div>
       </div>
-    </Dialog>
+    </Dialog>,
+    document.body,
   );
 }
 

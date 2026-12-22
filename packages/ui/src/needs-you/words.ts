@@ -45,13 +45,21 @@ function allowing(asking: TaskAsking, bot: string): string {
 
 const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
 
-/** A row's words: its kind, the decision, what answering changes, and where it came from. */
-export function needsYouWords(row: NeedsYouRow, settled = false) {
+/**
+ * A row's words: its kind, the decision, what answering changes, and where it came from. `on`, on a
+ * device that isn't the owner's: the computer where what only the owner may allow is allowed
+ * (`allowedOn`).
+ */
+export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const { asking, botName } = row;
   const kind = asking.kind === "approval" ? "Approval" : "Question";
   const decision = oneLine(asking.prompt) || (asking.kind === "approval" ? "Allow this?" : "");
   const change =
-    asking.kind === "approval" ? allowing(asking, botName) : `Your answer lets ${botName} go on.`;
+    asking.kind !== "approval"
+      ? `Your answer lets ${botName} go on.`
+      : asking.ownerOnly && on !== undefined
+        ? `${botName} waits until you allow it on ${on}.`
+        : allowing(asking, botName);
   const from = `${botName} · ${row.taskTitle}`;
   return {
     kind: settled ? NO_LONGER_WAITING : kind,

@@ -54,6 +54,16 @@ describe("#3783: a row of what needs you", () => {
     expect(change()).toBe("Fern waits until you allow or decline it.");
   });
 
+  it("#4299: an approval only the owner may allow says, on another device, where to allow it", () => {
+    const change = (more: Partial<TaskAsking>, on?: string) =>
+      needsYouWords(row(asking("a", "approval", "Open the page?", more)), false, on).change;
+    const both = "Fern waits until you allow or decline it.";
+    expect(change({ ownerOnly: true }, "studio")).toBe("Fern waits until you allow it on studio.");
+    // On the owner's own app, and for an approval any device may allow.
+    expect(change({ ownerOnly: true })).toBe(both);
+    expect(change({}, "studio")).toBe(both);
+  });
+
   it("settled, it is quiet: no longer waiting, with no line of what answering would change", () => {
     const words = needsYouWords(row(asking("q1", "question", "Which bed?")), true);
     expect(words.kind).toBe(NO_LONGER_WAITING);
