@@ -1,8 +1,10 @@
 // Checks compare codes, links and pins as yes or no, so a failure never prints one.
 import { createHash } from "node:crypto";
 import { expect, it, onTestFinished } from "vitest";
-import { engineLink, isEngineLink, parseEngineLink } from "../../engine-client/src/link.ts";
-import { createDevices } from "../src/devices/devices.ts";
+import { createDevices } from "../../engine/src/devices/devices.ts";
+import { testRecord } from "../../engine/test/helpers.ts";
+import { manualClock } from "../../engine/test/socket.ts";
+import { engineLink, isEngineLink, parseEngineLink } from "../src/link.ts";
 import {
   CODE_MS,
   engineEnrollment,
@@ -14,8 +16,6 @@ import {
   type Ask,
   type Service,
 } from "./device-enrollment.ts";
-import { testRecord } from "./helpers.ts";
-import { manualClock } from "./socket.ts";
 
 const MINUTE = 60_000;
 const OWNER = { person: "ada", role: "owner" };
@@ -26,7 +26,22 @@ const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 function setup() {
   const clock = manualClock();
   type Engine = ReturnType<typeof engineEnrollment>;
-  type Computer = ReturnType<typeof computer>;
+  type Computer = {
+    readonly pin: string;
+    readonly warnings: string[];
+    online: boolean;
+    link: { account: string; person: string } | null;
+    engine: Engine;
+    restart(): void;
+    /** The code's link, for a test that needs one. */
+    show(ask: Ask): string;
+    shows(ask: Ask, by?: typeof OWNER): boolean;
+    /** Whether the entrance is open to a key that has the link. */
+    admits(link: string, key: string): boolean;
+    /** Goes straight to the computer with a photo of the link, past the phone's own checks. */
+    redeems(link: string, key: string): boolean;
+    works(key: string): boolean;
+  };
   type Route = { computer: Computer; account: string; id: string; selector: string };
   const computers: Computer[] = [];
   const routes: Route[] = [];
@@ -65,7 +80,7 @@ function setup() {
     else notice();
   }
 
-  function computer(name: string) {
+  function computer(name: string): Computer {
     const pin = pinFor(name);
     const make = (): Engine =>
       engineEnrollment({
@@ -76,31 +91,27 @@ function setup() {
           self.warnings.push(message);
         },
       });
-    const self = {
+    const self: Computer = {
       pin,
-      warnings: [] as string[],
+      warnings: [],
       online: true,
-      link: { account: "account-1", person: "ada" } as { account: string; person: string } | null,
+      link: { account: "account-1", person: "ada" },
       engine: make(),
-      restart(): void {
+      restart() {
         self.engine = make();
       },
-      /** The code's link, for a test that needs one. */
-      show(ask: Ask): string {
+      show(ask) {
         const link = self.engine.showCode(ask.id, OWNER);
         if (link === null) throw new Error("no code was shown");
         return link;
       },
-      shows: (ask: Ask, by = OWNER): boolean => self.engine.showCode(ask.id, by) !== null,
-      /** Whether the entrance is open to a key that has the link. */
-      admits: (link: string, key: string): boolean =>
-        self.engine.enter(parseEnrollLink(link)!.target, key) !== null,
-      /** Goes straight to the computer with a photo of the link, past the phone's own checks. */
-      redeems(link: string, key: string): boolean {
+      shows: (ask, by = OWNER) => self.engine.showCode(ask.id, by) !== null,
+      admits: (link, key) => self.engine.enter(parseEnrollLink(link)!.target, key) !== null,
+      redeems(link, key) {
         const { target, code } = parseEnrollLink(link)!;
         return self.engine.enter(target, key)?.redeem(code) ?? false;
       },
-      works: (key: string): boolean => self.engine.connect(key) !== null,
+      works: (key) => self.engine.connect(key) !== null,
     };
     computers.push(self);
     return self;

@@ -2,7 +2,7 @@
 // its code. The TLS session, the account service and the relay are stand-ins given by the test. It
 // opens no port, keeps no sign-in and starts no work. No build uses it.
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { PIN_PATTERN } from "../../engine-client/src/link.ts";
+import { PIN_PATTERN } from "../src/link.ts";
 
 /** The longest a request lasts, from when the phone made it. */
 export const REQUEST_MS = 15 * 60_000;
