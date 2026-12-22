@@ -52,7 +52,7 @@ import { pressQuestion } from "./cards/question-press.ts";
 import { shownStamp } from "./stamp.ts";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
-import { holdFiles } from "./unsent-here.ts";
+import { holdFiles, holdWords } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import {
   ArrowUpIcon,
@@ -631,6 +631,10 @@ export function Composer({
     holdFiles(draftKey, files.length);
     return () => holdFiles(draftKey, keptFilesOf(gateway, taskKey).length);
   }, [draftKey, gateway, taskKey, files.length]);
+  useEffect(() => {
+    holdWords(draftKey, text !== "");
+    return () => holdWords(draftKey, false);
+  }, [draftKey, text]);
   // Passages from "Ask about this", sent above the words; they stay with this task and gateway.
   // The task's session, once its history named one: a task that later takes this key is another.
   const sessionId = transcript?.sessionId || undefined;

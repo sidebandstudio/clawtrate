@@ -211,6 +211,33 @@ test("F-231: background downloads stay off until switched on", async ({ page }) 
   await expect(background).toHaveAttribute("aria-checked", "false");
 });
 
+for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
+  test.describe(size.name, () => {
+    test.use(contextFor(size));
+    test(`#4317: with background downloads on, a Mac installs while idle until switched off, at ${size.name}`, async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=main&updates=offered", "dark");
+      await page.keyboard.press("ControlOrMeta+,");
+      await page.getByRole("button", { name: "Updates", exact: true }).click();
+      const idle = page.getByRole("switch", { name: "Install while this Mac is idle" });
+      await expect(idle).toHaveCount(0);
+      await page.getByRole("switch", { name: "Download updates in the background" }).click();
+      await expect(idle).toHaveAttribute("aria-checked", "true");
+      await expect(idle).toHaveAccessibleDescription(
+        "Only when the screen is locked, the Mac has been idle for 10 minutes, and no bot is working or waiting for you.",
+      );
+      expect(
+        await page
+          .locator(".idle-install small")
+          .evaluate((line) => line.scrollWidth <= line.clientWidth),
+      ).toBe(true);
+      await picture(page.getByTestId("settings"), `updates/idle-install-${size.name}.png`);
+      await idle.click();
+      await expect(idle).toHaveAttribute("aria-checked", "false");
+    });
+  });
+
 test("F-030: opens Updates from the footer and keeps keyboard focus on the chosen track", async ({
   page,
 }) => {

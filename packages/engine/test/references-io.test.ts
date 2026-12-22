@@ -8,6 +8,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -264,6 +265,23 @@ it("#3867: a file asked about is here, gone, changed or unread, and one never gi
   }
   disk.failNext = 1;
   expect(standing(folder, given, "here.txt").now).toEqual([["here.txt", "here"]]);
+});
+
+it("#4472: with a link in place of the bot's folder of files, each file in it counts as removed", () => {
+  const { folder, given } = givenFiles({ "trip.txt": TRIP, "seat.txt": "14C\n" });
+  const elsewhere = tempDir("references-elsewhere-");
+  renameSync(join(folder, "references"), join(elsewhere, "references"));
+  symlinkSync(join(elsewhere, "references"), join(folder, "references"));
+  writeFileSync(join(elsewhere, "references", "seat.txt"), "Row 14, by the window.\n");
+  expect(standing(folder, given, "trip.txt", "seat.txt")).toEqual({
+    now: [
+      ["trip.txt", "gone"],
+      ["seat.txt", "gone"],
+    ],
+    bytes: 0,
+  });
+  for (const name of ["trip.txt", "TRIP.txt"])
+    expect(readBy(folder, given, `references/${name}`)).toMatchObject({ read: [], bytes: 0 });
 });
 
 /** Which given files a call of `paths` read, with the looks and the bytes it took to say so. */

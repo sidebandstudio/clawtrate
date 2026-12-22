@@ -80,6 +80,8 @@ interface Session {
   lastSeenAt: number;
   /** The last use this process saw, which may be later. */
   lastUse: number;
+  /** The last frame this process saw from it other than the keep-alive `ping`; never written. */
+  activeAt?: number;
   claimed: boolean;
   ownerDevice: boolean;
   markVersion?: number;
@@ -137,9 +139,9 @@ export interface Devices {
   authenticate(token: string, via: Via): { id: string; scopes: Scope[] } | undefined;
   /**
    * A frame from the session's socket: whether it may be served. One past its time is ended
-   * here, before its last use moves.
+   * here, before its last use moves. `active` is false for the keep-alive `ping`.
    */
-  use(id: string): boolean;
+  use(id: string, active?: boolean): boolean;
   /** Writes the session's last use, when it is later than the one written: its last socket closed. */
   flush(id: string): void;
   /** Ends the session, a device's or with `machine` a machine's; false for no such session. */
@@ -295,12 +297,13 @@ export function createDevices(options: DevicesOptions): Devices {
     host === null ? !via.deviceHost : host === via.host;
 
   /** A use of a live session: its last use moves, and is written once in a while. */
-  const touch = (session: Session): void => {
+  const touch = (session: Session, active = true): void => {
     if (!session.claimed) {
       session.claimed = true;
       rows.claim(session.id);
     }
     session.lastUse = now();
+    if (active) session.activeAt = session.lastUse;
     if (session.lastUse - session.lastSeenAt < LAST_SEEN_WRITE_MS) return;
     session.lastSeenAt = session.lastUse;
     rows.seen(session.id, session.lastSeenAt);
@@ -360,14 +363,14 @@ export function createDevices(options: DevicesOptions): Devices {
       touch(found);
       return { id: found.id, scopes: [...found.scopes] };
     },
-    use(id) {
+    use(id, active = true) {
       const session = sessions.get(id);
       if (session === undefined) return false;
       if (expired(session)) {
         end([id]);
         return false;
       }
-      touch(session);
+      touch(session, active);
       return true;
     },
     flush(id) {
@@ -447,6 +450,8 @@ export function createDevices(options: DevicesOptions): Devices {
           createdAt: session.createdAt,
           lastSeenAt: Math.max(session.lastSeenAt, session.lastUse),
           connected: connected(session.id),
+          ...(view !== "machines" &&
+            session.activeAt !== undefined && { activeAt: session.activeAt }),
           ...(view === "owner" && session.ownerDevice && { ownerDevice: true as const }),
         })),
     offs: () => offs,

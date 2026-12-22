@@ -520,6 +520,7 @@ export function Updates({
   download,
   restart,
   setBackgroundDownload,
+  setIdleInstall,
   waitingMessages = "",
   last = null,
 }: ReturnType<typeof useDesktopUpdateSnapshot> & {
@@ -784,6 +785,29 @@ export function Updates({
               aria-labelledby="background-download-label"
               aria-describedby="background-download-line"
               onClick={() => void setBackgroundDownload(s.backgroundDownload !== true)}
+            />
+          </div>
+        )}
+        {/* A Mac's alone, and only while it has updates to install. */}
+        {backgroundSwitch && s.backgroundDownload && s.idleInstall !== undefined && (
+          <div className="settings-card-row idle-install">
+            <span className="settings-card-text">
+              <span className="settings-card-title" id="idle-install-label">
+                Install while this Mac is idle
+              </span>
+              <small id="idle-install-line">
+                Only when the screen is locked, the Mac has been idle for 10 minutes, and no bot is
+                working or waiting for you.
+              </small>
+            </span>
+            <button
+              type="button"
+              className="b-switch"
+              role="switch"
+              aria-checked={s.idleInstall}
+              aria-labelledby="idle-install-label"
+              aria-describedby="idle-install-line"
+              onClick={() => void setIdleInstall(!s.idleInstall)}
             />
           </div>
         )}

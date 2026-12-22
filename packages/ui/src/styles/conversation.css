@@ -2145,6 +2145,7 @@ button.status-line[data-tool]:hover > .status-meter {
 
 /* data-hover: a mouse, or a pen above the screen, is over the message (Messages.tsx). */
 .msg-unit[data-hover] > .msg-actions,
+.files-message[data-hover] > .msg-actions,
 .msg-actions:focus-within,
 .msg-actions[data-open="true"] {
   opacity: 1;
@@ -2152,10 +2153,17 @@ button.status-line[data-tool]:hover > .status-meter {
 }
 
 /* A finger held on a message opens its actions, not a text selection or the system's callout. */
-.msg-unit[data-touching] {
+.msg-unit[data-touching],
+.files-message[data-touching] {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* Nor the browser's own highlight on the file, which is drawn over the open menu, and also once the
+   finger has lifted. */
+.files-message {
+  -webkit-tap-highlight-color: transparent;
 }
 
 .msg-actions .icon-button {
@@ -2176,7 +2184,7 @@ button.status-line[data-tool]:hover > .status-meter {
   z-index: 4;
 }
 
-.msg-actions[data-side="user"] .msg-actions-menu {
+.msg-actions:is([data-side="user"], [data-side="files"]) .msg-actions-menu {
   right: 0;
   left: auto;
 }

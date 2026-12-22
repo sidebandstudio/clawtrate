@@ -4,7 +4,7 @@
 // macOS's Login Items setting turns it off. Clawtrate adds itself once, and keeps that it did, so
 // a person who removed it there keeps it removed.
 
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { ClawtrateState } from "@clawtrate/core";
 import { staysOnLastClose } from "./menu-bar.ts";
 
@@ -75,6 +75,36 @@ export const afterLoginStart = (
   openAsked: boolean,
   stays: boolean,
 ): "window" | "menu bar" | "quit" => (openAsked ? "window" : stays ? "menu bar" : "quit");
+
+/** How long after a quit for an update the launch macOS makes of the new version may come. */
+export const UPDATE_RELAUNCH_MS = 10 * 60_000;
+
+/**
+ * A quit for an update with no window open (#4317): the time, kept as a file in the data folder, so
+ * the new version comes back as the app was, in the menu bar alone. Not kept, it opens its window.
+ */
+export function closedForUpdate(path: string, now = Date.now()): void {
+  try {
+    writeFileSync(path, String(now), { mode: 0o600 });
+  } catch {
+    // The new version opens its window, as after Restart to Update.
+  }
+}
+
+/**
+ * Whether this launch is the one that follows `closedForUpdate`: read once, and only within
+ * `UPDATE_RELAUNCH_MS` of that quit, so a launch of the person's own later still opens the window.
+ */
+export function cameBackClosed(path: string, now = Date.now()): boolean {
+  let at: number;
+  try {
+    at = Number(readFileSync(path, "utf8"));
+    rmSync(path, { force: true });
+  } catch {
+    return false;
+  }
+  return now >= at && now - at < UPDATE_RELAUNCH_MS;
+}
 
 /** Kept as a file in the data folder, there once Clawtrate added itself. */
 export function addedOnceFile(path: string): AddedOnce {

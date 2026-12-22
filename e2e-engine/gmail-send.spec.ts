@@ -164,6 +164,62 @@ test("#4108: the bot asks, the email shows whole, Send sends it once and Sent fo
   }
 });
 
+test("#4177: after a press on Send or Don't send, by keyboard or mouse, focus is on the card's result, and a card answered elsewhere takes none", async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(120_000);
+  const { google, engine, send } = await withAccount();
+  const second = await browser.newPage();
+  try {
+    await send("ask");
+    await engine.openAsOwner(page);
+    await botRow(page, "Wren").click();
+    await engine.openPaired(second);
+    await botRow(second, "Wren").click();
+    const cards = transcript(page).getByTestId("mail-card");
+    const asked = (count: number) =>
+      expect(transcript(page).getByText(ASKED, { exact: true })).toHaveCount(count);
+
+    // Send by keyboard: focus goes to the result.
+    await say(page, SEND);
+    const first = cards.nth(0);
+    await first.getByRole("button", { name: "Send", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect(first.getByRole("heading", { level: 2 })).toHaveText("Sent");
+    await expect(first.locator(".mail-line")).toBeFocused();
+    await asked(1);
+
+    // Don't send by keyboard on the paired app: focus goes to its result there. The owner's app,
+    // with focus on Send and no press, gives its result none.
+    await say(page, SEND);
+    const next = cards.nth(1);
+    await next.getByRole("button", { name: "Send", exact: true }).focus();
+    const away = transcript(second).getByTestId("mail-card").nth(1);
+    await away.getByRole("button", { name: "Don’t send" }).focus();
+    await second.keyboard.press("Space");
+    await expect(away.getByRole("heading", { level: 2 })).toHaveText("Not sent");
+    await expect(away.locator(".mail-line")).toBeFocused();
+    await expect(next.getByRole("heading", { level: 2 })).toHaveText("Not sent");
+    await expect(next.getByRole("button")).toHaveCount(0);
+    await expect(next.locator(".mail-line")).not.toBeFocused();
+    await asked(2);
+
+    // Don't send by mouse: focus goes to the result.
+    await say(page, SEND);
+    const last = cards.nth(2);
+    await last.getByRole("button", { name: "Don’t send" }).click();
+    await expect(last.getByRole("heading", { level: 2 })).toHaveText("Not sent");
+    await expect(last).toContainText("It was declined.");
+    await expect(last.locator(".mail-line")).toBeFocused();
+    expect(google.fake.sent).toHaveLength(1);
+  } finally {
+    await second.close();
+    await engine.remove();
+    await google.close();
+  }
+});
+
 test("#4108: an email whose account was renamed after it was shown is voided and needs a new approval; a send Gmail refuses reads Not sent", async ({
   page,
 }) => {
