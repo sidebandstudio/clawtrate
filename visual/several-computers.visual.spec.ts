@@ -724,6 +724,7 @@ for (const theme of ["dark", "light"] as const) {
         const settings = await open(page, theme, ["homelab"]);
         const list = settings.getByTestId("machines");
         await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         const sheet = page.getByTestId("add-machine");
         await sheet.getByRole("textbox").fill("mac-mini");
         await sheet.getByRole("button", { name: "Add", exact: true }).click();
