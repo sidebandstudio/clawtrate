@@ -516,6 +516,7 @@ describe("joining an engine, on screen", () => {
       engine: true,
       engineSession: {
         computer: "Garden Mac",
+        named: true,
         host: "garden.example.com:443",
         name: "iPhone 17",
         forget,
@@ -569,6 +570,7 @@ describe("joining an engine, on screen", () => {
           engine: true,
           engineSession: {
             computer: "Garden Mac",
+            named: true,
             host: "garden.example.com:443",
             name: "iPhone 17",
             forget,
