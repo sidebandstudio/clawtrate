@@ -570,8 +570,14 @@ describe("briefOf", () => {
     expect(approval({ kind: "file_change", paths: ["a", "b"] })).toBe("Wants to change 2 files");
     expect(approval({ kind: "file_change", paths: ["a\u202eb"] })).toBe("Wants to edit a file");
     expect(approval({ kind: "tool", tool: "Private arguments" })).toBe("Wants to use a tool");
-    expect(approval({ kind: "access", computer: "consent" })).toBe("Wants to use this Mac");
     expect(approval()).toBe("Needs your approval.");
+  });
+
+  it("#4445: a request to use the Mac says it is the one the bot runs on", () => {
+    const mac = { kind: "access", computer: "consent" };
+    expect(asked("Ada wants to use this Mac", "approval", mac)).toBe(
+      "Wants to use the Mac it runs on",
+    );
   });
 
   it("F-709: sends no brief for a failure", () => {
