@@ -249,6 +249,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "platform",
     "save",
     "saveHanded",
+    "saveHandedFiles",
     "send",
     "setBackground",
     "setBadge",

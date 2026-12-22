@@ -1,7 +1,9 @@
 // New bot's optional first request (#3734), on its Runs on step above Create, and first setup's:
-// the field, the example a press fills in, and the line that says what each button sends.
+// the field, the example a press fills in, and the line that says what each button sends. And the
+// line in the new bot's chat while that request wasn't sent and the chat already holds messages.
 
 import { useLayoutEffect, useRef } from "react";
+import { useClippedText } from "../clipped-text.ts";
 import {
   FILL_EXAMPLE,
   FIRST_REQUEST,
@@ -9,8 +11,11 @@ import {
   MAX_FIRST_REQUEST_CHARS,
   requestGiven,
   requestLine,
+  requestNotSentWords,
   requestPlaceholder,
+  sendRequestWords,
 } from "./first-request.ts";
+import { NOT_NOW } from "./setup-offers.ts";
 
 export function FirstRequestField({
   bot,
@@ -100,5 +105,69 @@ export function FirstRequestField({
         {requestLine(bot, request, plain, count)}
       </p>
     </>
+  );
+}
+
+/**
+ * A first request that wasn't sent, above the composer of a chat that holds messages (#4436): an
+ * empty chat offers it in its own place. It stays until it goes, or "Not now" takes it away. One
+ * longer than two lines is cut there, and its title has it whole.
+ */
+export function FirstRequestLine({
+  bot,
+  request,
+  refused,
+  disabled,
+  onAsk,
+  onDrop,
+}: {
+  bot: string;
+  request: string;
+  /** Why a press of its button here was refused, in the engine's words. */
+  refused: string | undefined;
+  disabled: boolean;
+  onAsk: () => void;
+  onDrop: () => void;
+}) {
+  const [measure, clipped] = useClippedText(request);
+  return (
+    <div className="c-composer-notes">
+      <section
+        className="c-composer-note name-line made-line"
+        data-tone="neutral"
+        aria-label={FIRST_REQUEST}
+        data-testid="request-line"
+      >
+        <div className="name-line-words">
+          <p role="status">
+            {requestNotSentWords(bot)}
+            {refused && ` ${refused}`}
+          </p>
+          <p ref={measure} className="made-line-job" title={clipped ? request : undefined}>
+            {request}
+          </p>
+        </div>
+        <div className="name-line-actions">
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            disabled={disabled}
+            onClick={onAsk}
+          >
+            {sendRequestWords(bot)}
+          </button>
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            data-variant="quiet"
+            onClick={onDrop}
+          >
+            {NOT_NOW}
+          </button>
+        </div>
+      </section>
+    </div>
   );
 }

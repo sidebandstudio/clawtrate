@@ -67,7 +67,7 @@ import {
   unsentDraft,
   type CreateChoices,
 } from "../src/bots/first-request.ts";
-import type { SetupAsk } from "../src/bots/setup-ask.ts";
+import { sendSetup, type SetupAsk } from "../src/bots/setup-ask.ts";
 import { recall, remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
 
@@ -921,6 +921,42 @@ describe("Refused first requests, kept per engine and bot", () => {
       madeOn(ON, "otto"),
     );
     expect(heldAskFor(held, listed, "ada")).toBeNull();
+  });
+
+  it("#4436: a request not sent yet stays through an ask to set its own bot up, sent or refused, until it goes", () => {
+    const ada = request("ada", "Refused.");
+    const ask: SetupAsk = { ...setUp("ada"), state: "send" };
+    let held = askTaken([], ada, madeOn(ON, "ada"));
+    held = askTaken(held, ask, madeOn(ON, "ada"));
+    // The ask to set up goes by itself, and the request is offered while it is on its way.
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(ask);
+    const sending: SetupAsk = { ...ask, state: "sending" };
+    held = askBecame(held, ask, sending);
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(ada);
+    // Sent, or refused with its own line: either way the request is still the one offered.
+    const refused: SetupAsk = { ...ask, state: "unasked" };
+    expect(heldAskFor(askBecame(held, sending, refused), listed, "ada")?.ask).toBe(ada);
+    held = askBecame(held, sending, null);
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(ada);
+    expect(askBecame(held, ada, null)).toEqual([]);
+  });
+
+  it("#4436: a request and an ask to set its bot up, both still to send, go one after the other", () => {
+    const ada = request("ada");
+    const ask: SetupAsk = { ...setUp("ada"), state: "send" };
+    let held = askTaken(askTaken([], ada, madeOn(ON, "ada")), ask, madeOn(ON, "ada"));
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(ada);
+    const sending: SetupAsk = { ...ada, state: "sending" };
+    held = askBecame(held, ada, sending);
+    expect(heldAskFor(held, listed, "ada")?.ask).toBe(sending);
+    expect(heldAskFor(askBecame(held, sending, null), listed, "ada")?.ask).toBe(ask);
+  });
+
+  it("#4436: a first request that went and whose answer was lost is never offered as unsent", async () => {
+    const lost = async () => {
+      throw Object.assign(new Error("The connection was lost."), { unanswered: true });
+    };
+    expect(await sendSetup(request("ada"), "ada-main", STAMP, lost, true)).toBeNull();
   });
 
   it("#3734: a request goes once it is sent, and a refusal is kept in its place", () => {

@@ -1,24 +1,37 @@
 // A request to show part of a bot's settings from outside the Work pane: "Change model",
 // "Change account" and "Connect an account" under a message the gateway couldn't run (#663),
-// "Set what it's for" under a bot with no job (#1444), and Rules after "Always allow" (#3705), open
-// the pane's Settings tab on that part.
+// "Set what it's for" under a bot with no job (#1444), Rules after "Always allow" (#3705), and a file
+// an answer read (#3867), open the pane's Settings tab on that part.
 // The shell registers how it opens the pane; the tab shows the newest request it has not shown
 // yet, as `usage/navigation.ts` does for the Usage page. One press and the part is open (#1647):
 // the job's field, the model menu or the Change account page, not only the focus moved to it.
 
 import { useSyncExternalStore } from "react";
 
-export type BotSettingsPart = "model" | "account" | "connect" | "job" | "rules" | "runs-on";
-export type BotSettingsRequest = { botId: string; part: BotSettingsPart; seq: number };
+export type BotSettingsPart =
+  | "model"
+  | "account"
+  | "connect"
+  | "job"
+  | "rules"
+  | "runs-on"
+  | "knowledge";
+export type BotSettingsRequest = {
+  botId: string;
+  part: BotSettingsPart;
+  /** For `knowledge`: the file to open on its page. */
+  file?: string;
+  seq: number;
+};
 
 let request: BotSettingsRequest | null = null;
 let seq = 0;
 let opener: ((botId: string) => void) | null = null;
 const listeners = new Set<() => void>();
 
-export function requestBotSettings(botId: string, part: BotSettingsPart): void {
+export function requestBotSettings(botId: string, part: BotSettingsPart, file?: string): void {
   seq += 1;
-  request = { botId, part, seq };
+  request = { botId, part, ...(file === undefined ? {} : { file }), seq };
   opener?.(botId);
   for (const listener of listeners) listener();
 }
@@ -71,6 +84,9 @@ export function settlement(
     const row = usable("[data-bs='subscription']");
     return row ? { focus: row, press: true } : null;
   }
+  // The Knowledge page, from a file under an answer: the page puts focus on the file it opens.
+  if (request.part === "knowledge")
+    return control("[data-bs-focus]") === null ? null : { focus: null, press: false };
   if (request.part === "connect") {
     const focus = usable("[data-bs-connect]");
     return focus ? { focus, press: false } : null;

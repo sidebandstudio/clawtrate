@@ -11,6 +11,7 @@ import type { SettingsView } from "./settings.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type { Retry } from "./turns/retry.ts";
+import type { From, Speaker } from "./turns/speaker.ts";
 import type {
   AgentRequest,
   Call,
@@ -52,6 +53,12 @@ export type {
 export interface Command {
   /** Authenticated device, supplied by the server outside the client payload. */
   deviceId?: string;
+  /**
+   * What the connection that sent it was allowed, and whether it was the original owner's own
+   * (the owner's credential, or a device the owner marked as theirs), supplied by the server.
+   * Absent for the engine's own commands.
+   */
+  from?: From;
   id: string;
   kind: string;
   payload: Payload;
@@ -162,6 +169,19 @@ export interface StateView
    * bot's, a check-in's, an import's or the first message of a task a bot started.
    */
   sentByClient(id: string): boolean;
+  /** Who a message is from and what they were allowed, as recorded; nulls where nothing was. */
+  speakerOf(id: string): Speaker;
+  /**
+   * Who a turn's words are from, one for each: its own message, every person's message in the turns
+   * `turnIds`, given or still waiting, and the late replies given with it (`lateReplies`), each of
+   * those `late`. Reads only who each is from, never the task's messages themselves.
+   */
+  wordsOf(
+    turn: Pick<Turn, "taskId" | "messageId">,
+    turnIds: readonly string[],
+  ): (Speaker & { late: boolean })[];
+  /** The original owner's reference (`local_person`), or null before anything made it. */
+  ownerPerson(): string | null;
   /**
    * What a person's message in the bot's task `taskId` that links the task `linkedId` lets its bot
    * read now, by the rule `linkStateOf` holds: unlinked only when every such message's link is;
@@ -260,6 +280,11 @@ export interface StateView
   sendingMail(): AgentRequest[];
   /** Every email card a live call has open on the account, still waiting for the person. */
   waitingMail(connectionId: string): AgentRequest[];
+  /**
+   * Every email card still open for the person, oldest first. At start, before any call can open
+   * one, these are the cards a process that ended left waiting, which nothing can send any more.
+   */
+  unansweredMail(): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */
@@ -330,6 +355,11 @@ export interface Handoff {
   stop: HandoffStop | null;
   /** Return the first turn's answer. A same-bot task delivers it without starting another turn. */
   replyBack: boolean;
+  /**
+   * The call waited and its program gave it up: the reply goes back as `replyBack` says while the
+   * call's run goes on, and late once that run ends without finishing.
+   */
+  gaveUp: boolean;
   /**
    * Its first turn's reply goes back to the source task with no turn of its own: the call waited,
    * and its wait ended before the reply came.

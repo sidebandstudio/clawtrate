@@ -22,6 +22,7 @@ import {
   type RawRecord,
 } from "./mapping.ts";
 import { filePathsOf } from "./file-paths.ts";
+import type { ReferenceRead } from "./memory.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
 import { steersInto } from "./no-reply.ts";
 import type { Transcript, TranscriptItem } from "./types.ts";
@@ -735,6 +736,12 @@ export type Run = {
    * started (two may be one bot's) and that task's bot. Absent when none.
    */
   handoffs?: { taskId: string; botId: string; stop: HandoffStop }[];
+  /**
+   * On the engine, the files the person gave the bot that this run read, each once, in the order
+   * first read: only those its agent's program said it read (#3867). Absent when none, or when the
+   * program said nothing of it.
+   */
+  filesRead?: ReferenceRead[];
   /**
    * This client stopped the run because that many of its tool calls in a row timed out
    * (F-101). 0 once that stop failed (the gateway refused it): the run goes

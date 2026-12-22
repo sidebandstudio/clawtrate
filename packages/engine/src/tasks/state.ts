@@ -95,15 +95,23 @@ const fileNames = (row: string): string =>
  */
 const shown = (row: string): string => `trim(${row}.text || ' ' || ${fileNames(row)})`;
 
+/**
+ * The brief of a task its own bot started, as SQL on the joined messages and tasks rows: the task's
+ * first message, in the person's place but sent by no person, routine or other bot. A person's own
+ * message there stays theirs, also once the brief is removed and theirs is the first.
+ */
+const BRIEF = `(tasks.started_by_bot = tasks.bot_id AND messages.role = 'person'
+  AND messages.check_in_id IS NULL AND messages.from_bot IS NULL AND messages.by_client = 0
+  AND messages.ordinal = (SELECT MIN(first.ordinal) FROM messages AS first
+    WHERE first.task_id = messages.task_id))`;
+
 /** One line of an agent's words, cut at a word: what an `asking` carries of them. */
 const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
 
 /** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
-function askedAction(json: unknown): RequestAction | undefined {
-  if (json == null) return undefined;
-  const action = JSON.parse(String(json)) as RequestAction;
-  // Kept there with no action: only the whole text an engine tool's card cuts.
-  if (action.kind === undefined) return undefined;
+function askedAction(action: RequestAction | undefined): RequestAction | undefined {
+  // Kept there with no action: the whole text an engine tool's card cuts, and `ownerOnly`.
+  if (action?.kind === undefined) return undefined;
   const paths = action.paths ?? [];
   return {
     kind: action.kind,
@@ -158,7 +166,11 @@ function openRequests(db: DatabaseSync): {
   }
   const asks = new Map<string, ShellAsking>();
   for (const [taskId, { row }] of picked) {
-    const action = askedAction(row.action_json);
+    const kept =
+      row.action_json == null
+        ? undefined
+        : (JSON.parse(String(row.action_json)) as RequestAction & Pick<ShellAsking, "ownerOnly">);
+    const action = askedAction(kept);
     asks.set(taskId, {
       requestId: String(row.id),
       turnId: String(row.turn_id),
@@ -166,6 +178,7 @@ function openRequests(db: DatabaseSync): {
       prompt: cutLine(row.prompt, ASKING_PROMPT_MAX_CHARS),
       createdAt: Number(row.created_at),
       ...(action === undefined ? {} : { action }),
+      ...(kept?.ownerOnly === true && { ownerOnly: true }),
     });
   }
   return { asks, open };
@@ -418,7 +431,7 @@ function withFold(db: DatabaseSync): DatabaseSync {
 }
 
 /** The most of `text` whose JSON, without its quotes, takes at most `max` bytes: whole characters. */
-function cutForWire(text: string, max: number): string {
+export function cutForWire(text: string, max: number): string {
   let bytes = 0;
   let end = 0;
   for (const char of text) {
@@ -472,7 +485,8 @@ export const TASK_READERS: Record<string, Reader> = {
     const scanned = withFold(db)
       .prepare(
         `SELECT messages.id, messages.task_id, messages.role, messages.created_at,
-           messages.check_in_id, tasks.bot_id, tasks.title,
+           messages.check_in_id, messages.from_bot, tasks.bot_id, tasks.title,
+           ${BRIEF} AS brief,
            CASE WHEN instr(fold(${shown("messages")}), ?) > 0 THEN ${shown("messages")} END AS hit
          FROM messages JOIN tasks ON tasks.id = messages.task_id
          WHERE messages.role <> 'system' AND (? IS NULL OR tasks.bot_id = ?)
@@ -506,9 +520,12 @@ export const TASK_READERS: Record<string, Reader> = {
       botId: String(row.bot_id),
       title: String(row.title),
       messageId: String(row.id),
-      role: String(row.role),
+      // A brief is its own bot's words: an app from before names that bot as it names its reply.
+      role: row.brief === 1 ? "bot" : String(row.role),
       // A routine's message is the person's role, sent by the routine.
       ...(row.check_in_id == null ? {} : { checkInId: String(row.check_in_id) }),
+      // Another bot's message in the person's place, named by the bot that sent it.
+      ...(row.check_in_id == null && row.from_bot != null ? { fromBot: String(row.from_bot) } : {}),
       createdAt: Number(row.created_at),
       ...excerptOf(row),
     }));

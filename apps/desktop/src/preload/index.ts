@@ -8,6 +8,7 @@ import type {
   BridgeCommand,
   ChatLinkDelivery,
   GatewayStamp,
+  HandedFilesSaveResult,
   HandedSaveResult,
   HapticKind,
   ClawtrateState,
@@ -61,6 +62,12 @@ export type DesktopHostApi = {
     name: string;
     stamp: GatewayStamp;
   }): Promise<HandedSaveResult>;
+  /** Save several of them into one folder the person chooses, by their ids; never over a file there. */
+  saveHandedFiles(files: {
+    taskId: string;
+    fileIds: string[];
+    stamp: GatewayStamp;
+  }): Promise<HandedFilesSaveResult>;
   /** Open a picture's bytes in the system's default app for its type; the main process checks them. */
   openPicture(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
   /**
@@ -247,6 +254,7 @@ const api: DesktopHostApi = {
   attach: (file) => ipcRenderer.invoke("clawtrate:attach", file, origin),
   save: (file) => ipcRenderer.invoke("clawtrate:save", file),
   saveHanded: (file) => ipcRenderer.invoke("clawtrate:saveHanded", file),
+  saveHandedFiles: (files) => ipcRenderer.invoke("clawtrate:saveHandedFiles", files),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
   pasteSetupLink: () => ipcRenderer.invoke("clawtrate:pasteSetupLink"),
   chooseFolder: () => ipcRenderer.invoke("clawtrate:chooseFolder"),

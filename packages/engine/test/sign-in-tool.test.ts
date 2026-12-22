@@ -40,11 +40,12 @@ import {
 } from "../src/index.ts";
 import { subscriptionDeciders } from "../src/subscriptions/record.ts";
 import { CHANGED } from "../src/tools/asking.ts";
+import { SETTINGS_RULES } from "../src/tools/index.ts";
 import { createTurnSignIns, SIGN_IN_WORDS, signInAgent, signInFor } from "../src/tools/sign-in.ts";
-import { SUBSCRIPTION_REFUSALS } from "../src/tools/subscriptions.ts";
+import { ADD_TOOL_REFUSALS, SUBSCRIPTION_REFUSALS } from "../src/tools/subscriptions.ts";
 import { ToolRefusal, type ToolContext, type ToolPrograms } from "../src/tools/tool.ts";
 import { briefTurnText } from "../src/turns/handoff.ts";
-import { createOwnerMarks, MAX_OWNER_MARKS } from "../src/turns/owner-marks.ts";
+import { ownerOnly, type From } from "../src/turns/speaker.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import type { CommitResult, Effect } from "../src/types.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
@@ -53,9 +54,11 @@ import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } fro
 
 const ASK = "Sign in to Codex";
 const NOT_THE_OWNER =
-  "A sign-in page opens only when the owner asks for it in Clawtrate on the computer this bot " +
-  "runs on. Ask there, or use Settings › Subscriptions.";
+  "A sign-in page opens only when the owner asks for it in Clawtrate on the bot's computer. " +
+  "Ask there, or use Settings › Subscriptions.";
 const STOPPED = "The Codex sign-in was stopped.";
+/** What the server says of a command from the owner's own app. */
+const OWNERS: From = { allowed: "owner", owner: true };
 
 const MODELS = [1, 2, 3, 4, 5].map((n) => ({
   id: `model-${n}`,
@@ -516,13 +519,20 @@ describe("#4127: only the owner's own message lets a sign-in start", () => {
   it("#4127: what a message says of its own sender counts for nothing", async () => {
     const e = await engineWith({ [ASK]: [signIn("sign")] });
     const device = await e.pairDevice();
-    const claims = { owner: true, scopes: ["owner"], byOwner: true };
+    const claims = {
+      owner: true,
+      scopes: ["owner"],
+      byOwner: true,
+      speaker: { owner: true, allowed: "owner" },
+      from: { owner: true, allowed: "owner" },
+    };
     await send(device, "command", "message.send", { taskId: e.taskId, text: ASK, ...claims });
     expect(refusal(await e.ended(1), "sign")).toBe(NOT_THE_OWNER);
     expect(e.stand.launches).toEqual([]);
   });
 
-  it("#4127: a mark is held only while its message waits or runs, so a retry of it has none", async () => {
+  /** A record whose one turn runs, started by the owner's message, and how to say who its words are from. */
+  function ownersTurn() {
     const path = recordPath();
     const record = testRecord(path);
     onTestFinished(() => record.close());
@@ -530,107 +540,80 @@ describe("#4127: only the owner's own message lets a sign-in start", () => {
     const db = new DatabaseSync(path);
     db.exec("UPDATE bots SET subscription = 'codex'");
     db.close();
-    const marks = createOwnerMarks(record);
     const taskId = taskIdOf(createTask(record));
     let next = 0;
-    const commit = (kind: string, payload: Frame): CommitResult =>
-      record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next });
-
-    // The owner's message, begun, and one that waits behind it.
-    marks.sent(sendMessage(record, taskId, "one").events);
-    marks.sent(sendMessage(record, taskId, "two").events);
-    const [one, two] = record.snapshot(taskId).turns.map((turn) => turn.id) as [string, string];
+    const commit = (kind: string, payload: Frame, from?: From): CommitResult =>
+      record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next, ...(from && { from }) });
+    const only = (turnId: string) => record.view((state) => ownerOnly(state, turnId));
+    commit("message.send", { taskId, text: "one" }, OWNERS);
+    const turnId = record.snapshot(taskId).turns[0]!.id;
     // A turn that only waits is not running: nothing may start in it.
-    expect(marks.only(one)).toBe(false);
-    commit("turn.begin", { turnId: one, subscriptionId: "codex" });
-    expect(marks.only(one)).toBe(true);
-    expect(marks.size).toBe(2);
-    const failure = {
-      failureKind: "usage-limit",
-      failureMessage: "The usage limit was reached.",
-      resetsAt: 50_000,
+    expect(only(turnId)).toBe(false);
+    commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
+    expect(only(turnId)).toBe(true);
+    /** Ends the turn on its plan's limit, and gives the turn the engine runs its message in again. */
+    const triedAgain = async () => {
+      const failure = {
+        failureKind: "usage-limit",
+        failureMessage: "The usage limit was reached.",
+        resetsAt: 50_000,
+      };
+      commit("turn.end", { turnId, status: "failed", ...failure });
+      expect(only(turnId)).toBe(false);
+      commit("turn.retry.schedule", { turnId });
+      const effect = { payload: { turnId } } as unknown as Effect;
+      const due = (await retryEffectHandlers(record)["turn.retry"]!(effect))!;
+      commit(due.kind, due.payload);
+      const retry = record.snapshot(taskId).turns.find((turn) => turn.status === "queued")!;
+      commit("turn.begin", { turnId: retry.id, subscriptionId: "codex" });
+      expect(record.view((state) => state.turn(retry.id)?.status)).toBe("running");
+      return retry.id;
     };
-    commit("turn.end", { turnId: one, status: "failed", ...failure });
-    expect(marks.only(one)).toBe(false);
-    expect(marks.size).toBe(1);
+    return { taskId, commit, only, triedAgain };
+  }
 
-    // Cancelled while it waited: gone too.
-    const { messageId } = record.snapshot(taskId).turns.find((turn) => turn.id === two)!;
-    commit("queued.cancel", { messageId });
-    expect(marks.size).toBe(0);
-
-    // The first message, run again: its sender is no longer known, so nobody's.
-    commit("turn.retry.schedule", { turnId: one });
-    const effect = { payload: { turnId: one } } as unknown as Effect;
-    const due = (await retryEffectHandlers(record)["turn.retry"]!(effect))!;
-    commit(due.kind, due.payload);
-    const retry = record.snapshot(taskId).turns.find((turn) => turn.status === "queued")!;
-    commit("turn.begin", { turnId: retry.id, subscriptionId: "codex" });
-    expect(record.view((state) => state.turn(retry.id)?.status)).toBe("running");
-    expect(marks.only(retry.id)).toBe(false);
-
-    // With its task.
-    const other = taskIdOf(createTask(record, "create-2"));
-    marks.sent(sendMessage(record, other, "three").events);
-    expect(marks.size).toBe(1);
-    commit("task.delete", { taskId: other });
-    expect(marks.size).toBe(0);
-    marks.close();
+  it("#3617: the owner's words count only while their turn runs, and a retry of the owner's message is still theirs", async () => {
+    const { only, triedAgain } = ownersTurn();
+    expect(only(await triedAgain())).toBe(true);
   });
 
-  it("#4127: a joined message counts until its turn ends, and one never given keeps its mark for its own turn", () => {
-    const record = testRecord();
+  it("#3617: a device's message that joined the owner's turn still counts when that turn is tried again", async () => {
+    const { taskId, commit, only, triedAgain } = ownersTurn();
+    const device: From = { allowed: "manage", owner: false };
+    const [messageId] = commit("message.send", { taskId, text: "two" }, device).receipt.made;
+    commit("message.hand", { messageId });
+    expect(only(await triedAgain())).toBe(false);
+  });
+
+  it("#3617: a joined message counts while it is in the turn, and the owner's words still count after the engine starts again", () => {
+    const path = recordPath();
+    let record = testRecord(path);
     onTestFinished(() => record.close());
-    const marks = createOwnerMarks(record);
-    onTestFinished(() => marks.close());
     const taskId = taskIdOf(createTask(record));
     let next = 0;
-    const commit = (kind: string, payload: Frame): CommitResult =>
-      record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next });
-    marks.sent(sendMessage(record, taskId, "one").events);
+    const commit = (kind: string, payload: Frame, from?: From): CommitResult =>
+      record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next, ...(from && { from }) });
+    const only = (turnId: string) => record.view((state) => ownerOnly(state, turnId));
+    commit("message.send", { taskId, text: "one" }, OWNERS);
     const turnId = record.snapshot(taskId).turns[0]!.id;
     commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
-    // The engine started again, or anything else that was not told: nobody's.
-    const fresh = createOwnerMarks(record);
-    expect(fresh.only(turnId)).toBe(false);
-    fresh.close();
+    // The engine started again: what it recorded is still there.
+    record.close();
+    let again = 0;
+    record = testRecord(path, { newId: () => `again-${++again}` });
+    expect(only(turnId)).toBe(true);
     // The owner's own joins: still only the owner's words.
-    const joined = sendMessage(record, taskId, "two");
-    marks.sent(joined.events);
-    const joinedId = joined.receipt.made[0]!;
-    expect(marks.only(turnId)).toBe(true);
-    // Someone else's joins: no longer.
-    const other = sendMessage(record, taskId, "three").receipt.made[0]!;
-    expect(marks.only(turnId)).toBe(false);
-    commit("message.hand", { messageId: other });
-    commit("turn.end", { turnId, status: "finished" });
-    // The first is done with; the joined one was never given, so it still waits for its turn.
-    expect(marks.size).toBe(1);
-    expect(record.view((state) => state.given(joinedId))).toBe(false);
-  });
-
-  it("#4127: at most so many marks are held, and the oldest go first", () => {
-    const record = testRecord();
-    onTestFinished(() => record.close());
-    const marks = createOwnerMarks(record);
-    onTestFinished(() => marks.close());
-    const taskId = taskIdOf(createTask(record));
-    const first = sendMessage(record, taskId, "one");
-    marks.sent(first.events);
-    const turnId = record.snapshot(taskId).turns[0]!.id;
-    record.commit({
-      id: "begin",
-      kind: "turn.begin",
-      payload: { turnId, subscriptionId: "codex" },
-      at: 3000,
-    });
-    expect(marks.only(turnId)).toBe(true);
-    const [sent] = first.events.filter((event) => event.kind === "message.sent");
-    for (let n = 0; n < MAX_OWNER_MARKS; n += 1) {
-      marks.sent([{ ...sent!, payload: { ...sent!.payload, messageId: `later-${n}` } }]);
-    }
-    expect(marks.size).toBe(MAX_OWNER_MARKS);
-    expect(marks.only(turnId)).toBe(false);
+    commit("message.send", { taskId, text: "two" }, OWNERS);
+    expect(only(turnId)).toBe(true);
+    // A paired device's joins: no longer.
+    commit("message.send", { taskId, text: "three" }, { allowed: "manage", owner: false });
+    expect(only(turnId)).toBe(false);
+    // So does a message the engine was told nothing of.
+    const fresh = taskIdOf(createTask(record, "create-2"));
+    commit("message.send", { taskId: fresh, text: "four" });
+    const unknown = record.snapshot(fresh).turns[0]!.id;
+    commit("turn.begin", { turnId: unknown, subscriptionId: "codex" });
+    expect(only(unknown)).toBe(false);
   });
 });
 
@@ -779,6 +762,61 @@ describe("#4127: one sign-in at a time for an agent's subscriptions", () => {
   });
 });
 
+describe("#4119: a bot that asks first adds a named subscription", () => {
+  const ADD = "Add my side account";
+
+  it("#4119: its card names it, a name taken while the card is up is refused after the yes, and a free one is added by a paired device's yes too", async () => {
+    const add = (id: string, name: string) =>
+      tool(id, "add_subscription", { agent: "codex", name });
+    const plays = { [ADD]: [add("taken", "Work"), add("side", "Side"), add("free", "Shop")] };
+    const e = await engineWith(plays, { bot: { permissions: "ask" } });
+    const device = await e.pairDevice();
+    const settingsAdds = (name: string) =>
+      send(e.peer, "command", "subscription.add", { agent: "codex", name });
+    const names = async () =>
+      ((await shellOf(e.peer)).subscriptions as Frame[])
+        .filter((each) => each.agent === "codex" && each.isDefault !== true)
+        .map((each) => each.name)
+        .sort();
+    const folders = () => readdirSync(join(e.home, "subscriptions"));
+    const allow = async (by: Peer, card: Frame) =>
+      send(by, "command", "request.answer", {
+        ...{ turnId: card.turnId, requestId: card.id },
+        answer: { optionId: "allow_once" },
+      });
+    const taken = "Another subscription of that agent has that name.";
+    expect(await settingsAdds("Work")).toMatchObject({ ok: true });
+
+    await e.say(ADD);
+    let shown = await e.when((each) => openCard(each) !== undefined);
+    // A name already taken asks for nothing.
+    expect(refusal(shown, "taken")).toBe(taken);
+    expect(shown.requests).toHaveLength(1);
+    const first = openCard(shown)!;
+    expect(first).toMatchObject({
+      kind: "approval",
+      prompt: 'Add a subscription of Codex named "Side"',
+    });
+    expect(first.ownerOnly).toBeUndefined();
+    expect(folders()).toHaveLength(1);
+
+    // The person adds one of that name in Settings, in another case, then allows the bot's.
+    expect(await settingsAdds("side")).toMatchObject({ ok: true });
+    expect(await allow(e.peer, first)).toMatchObject({ ok: true });
+    shown = await e.when((each) => openCard(each) !== undefined && openCard(each)!.id !== first.id);
+    expect(refusal(shown, "side")).toBe(taken);
+    expect(await names()).toEqual(["Work", "side"]);
+    expect(folders()).toHaveLength(2);
+
+    // Not the owner's alone, as a sign-in is: a device that may answer the bot's cards allows it.
+    expect(await allow(device, openCard(shown)!)).toMatchObject({ ok: true });
+    shown = await e.ended(1);
+    expect(item(shown, "free")).toMatchObject({ status: "completed" });
+    expect(await names()).toEqual(["Shop", "Work", "side"]);
+    expect(folders()).toHaveLength(3);
+  });
+});
+
 describe("#4119: a bot signs in a named subscription", () => {
   /** An engine whose turns for `ASK` sign in the input each holds, and a named Codex one, Work. */
   async function named(count = 1) {
@@ -822,6 +860,31 @@ describe("#4119: a bot signs in a named subscription", () => {
     ]);
   });
 
+  it("#3617: a named subscription goes by who the record says spoke: a device's message never signs it in, alone or in the owner's turn, and the owner's does", async () => {
+    const input: Frame = { agent: "codex" };
+    const e = await engineWith({
+      [ASK]: [tool("sign", "sign_in_agent", input)],
+      "Wait for me": [{ type: "heed", saying: "Heard: " }, tool("joined", "sign_in_agent", input)],
+    });
+    input.subscription = madeBy(
+      await send(e.peer, "command", "subscription.add", { agent: "codex", name: "Work" }),
+    );
+    const device = await e.pairDevice();
+    await e.say(ASK, { by: device });
+    expect(refusal(await e.ended(1), "sign")).toBe(NOT_THE_OWNER);
+
+    await e.say("Wait for me");
+    await e.when((shown) => (shown.turns as Frame[]).at(-1)?.status === "running");
+    await e.say("Go ahead", { by: device });
+    expect(refusal(await e.ended(2), "joined")).toBe(NOT_THE_OWNER);
+    expect(e.stand.launches).toEqual([]);
+
+    await e.say(ASK);
+    await e.launched(1);
+    e.stand.signIn();
+    expect(replies(await e.ended(3)).at(-1)).toBe("Codex (Work) is signed in.");
+  });
+
   it("#4119: an id that isn't listed, or is another agent's, is refused before anything opens", async () => {
     const { e, inputs } = await named(2);
     const claude = madeBy(
@@ -853,7 +916,7 @@ describe("#4119: a bot signs in a named subscription", () => {
     const up = openCard(shown)!;
     expect(up).toMatchObject({
       kind: "approval",
-      prompt: `Open Codex (${name})'s sign-in page on this computer`,
+      prompt: `Open Codex (${name})'s sign-in page on the bot's computer`,
       ownerOnly: true,
     });
     const allow = { turnId: up.turnId, requestId: up.id, answer: { optionId: "allow_once" } };
@@ -987,7 +1050,7 @@ describe("#4127: a sign-in that didn't finish is a failed card with its reason",
     e.stand.args = [...CODEX_SIGN_IN, "--else"];
     await ask();
     expect(said).toEqual([
-      "Codex isn't on this computer.",
+      "Codex isn't on the bot's computer.",
       "This sign-in needs a code. Use Settings › Subscriptions.",
       "The Codex sign-in couldn't start.",
     ]);
@@ -1000,8 +1063,8 @@ describe("#4127: a sign-in that didn't finish is a failed card with its reason",
     });
     await e.say(ASK);
     expect(replies(await e.ended(1))).toEqual([
-      "Only the person can sign in to OpenCode, from Terminal on this computer.",
-      "Only the person can sign in to Kiro, from Terminal on this computer.",
+      "Only the person can sign in to OpenCode, from Terminal on the bot's computer.",
+      "Only the person can sign in to Kiro, from Terminal on the bot's computer.",
       "That agent isn't listed. Call list_subscriptions for the ids.",
     ]);
     expect(e.stand.launches).toEqual([]);
@@ -1085,7 +1148,10 @@ describe("#4127: a refusal before the card", () => {
     const commit = (kind: string, payload: Frame) =>
       record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next });
     const begin = () => {
-      sendMessage(record, taskId, `message-${++next}`);
+      // The owner's own message, as the server stamps it.
+      const payload = { taskId, text: "Hello" };
+      const id = `message-${++next}`;
+      record.commit({ id, kind: "message.send", payload, at: 3000 + next, from: OWNERS });
       const turnId = record.snapshot(taskId).turns.find((turn) => turn.status === "queued")!.id;
       commit("turn.begin", { turnId, subscriptionId: "codex" });
       return turnId;
@@ -1103,7 +1169,6 @@ describe("#4127: a refusal before the card", () => {
       record,
       clock,
       programs,
-      owners: { only: () => true },
       botsRoot: tempDir("bots-"),
       home: tempDir("home-"),
     });
@@ -1176,6 +1241,32 @@ describe("#4127: a refusal before the card", () => {
   });
 });
 
+it("#4442: every sentence of a sign-in says the bot's computer, never this computer", () => {
+  const said = Object.values(SIGN_IN_WORDS).map((words) =>
+    typeof words === "string" ? words : words("Codex"),
+  );
+  expect(SIGN_IN_WORDS.card("Codex")).toBe("Open Codex's sign-in page on the bot's computer");
+  for (const words of [
+    ...said,
+    SUBSCRIPTION_REFUSALS.noPrograms,
+    ADD_TOOL_REFUSALS.notHere("codex"),
+    ADD_TOOL_REFUSALS.noSignIn("codex"),
+    signInAgent.description,
+    SETTINGS_RULES,
+  ]) {
+    expect(words).not.toMatch(/this computer|computer this bot/u);
+  }
+});
+
+it("#4442: a bot that lists the subscriptions reads that a program isn't on the bot's computer", async () => {
+  const e = await engineWith({ [ASK]: [tool("list", "list_subscriptions", {})] });
+  e.stand.looks.codex = { found: false };
+  await e.say(ASK);
+  const [list] = replies(await e.ended(1));
+  expect(list).toContain("its program isn't on the bot's computer");
+  expect(list).not.toContain("this computer");
+});
+
 describe("#4127: what the sign-in shows stays on its page", () => {
   it("#4127: a bot that asks first has a card that names the agent, and none for a call that will be refused", async () => {
     const calls = [
@@ -1192,7 +1283,7 @@ describe("#4127: what the sign-in shows stays on its page", () => {
     expect(refusal(shown, "kiro")).toBe(SIGN_IN_WORDS.inTerminal("Kiro"));
     expect(refusal(shown, "other")).toBe(SIGN_IN_WORDS.noAgent);
     expect(shown.requests).toMatchObject([
-      { status: "open", prompt: "Open Codex's sign-in page on this computer" },
+      { status: "open", prompt: "Open Codex's sign-in page on the bot's computer" },
     ]);
     // A device's words join while the card is up: refused from now on, after the yes and with no
     // other card.

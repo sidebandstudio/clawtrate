@@ -43,6 +43,8 @@ import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { NewerNote } from "./search/found.tsx";
+import { useMessageFiles } from "./MessageFiles.tsx";
+import { saveFilesWord } from "./message-files.ts";
 import {
   CUT_WORDS,
   CutMarkdown,
@@ -168,7 +170,7 @@ export const MessageUnit = memo(function MessageUnit({
       {children}
       <Reactions message={message} inside={inside} />
       <RepliesLink message={message} inside={inside} />
-      <MessageActions message={message} unitRef={ref} inside={inside} />
+      <MessageActions id={message.messageId} message={message} unitRef={ref} inside={inside} />
     </div>
   );
   return (
@@ -178,6 +180,35 @@ export const MessageUnit = memo(function MessageUnit({
     </>
   );
 });
+
+/**
+ * A message with only files, one or several drawn one under the other: with one "…" for all of
+ * them, which saves them. `id` is its `MessageFiles.key`.
+ */
+export function FilesMessage({ id, children }: { id: string; children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const botName = useMessageEnv()?.botName;
+  const [inside, setInside] = useState(false);
+  return (
+    <div
+      className="turn files-message"
+      data-role="assistant"
+      data-testid="files-message"
+      role="group"
+      aria-label={botName}
+      tabIndex={-1}
+      ref={ref}
+      onFocus={() => setInside(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setInside(false);
+      }}
+    >
+      {/* Ahead of the files, so Tab from the message reaches it before each file's own buttons. */}
+      <MessageActions id={id} message={null} unitRef={ref} inside={inside} />
+      {children}
+    </div>
+  );
+}
 
 /** What a touch acts on: a link, a button, a field or a disclosure. */
 const CONTROLS = "a[href], button, input, select, summary, textarea";
@@ -288,6 +319,9 @@ function takenIn(scroller: HTMLElement, shown: Area, toolbar: HTMLElement): Area
 
 type Placement = { top: number; left: number };
 
+/** A file as a message with only files draws it: its row, a document's card, a page, a picture. */
+const FILE_ROW = ".bot-file, .bot-document, .inline-delivery, .picture";
+
 // A paragraph or heading can leave space beside its last line. Lists, tables and code own
 // their whole box, including the space between their words.
 function replyAreas(bubble: HTMLElement): DOMRect[] {
@@ -346,19 +380,25 @@ function nearestFree(
 
 /**
  * React, reply and more, shown beside a message while it is hovered, while focus is in
- * them, or after a touch and hold. One tab stop: Left and Right move between them.
+ * them, or after a touch and hold. One tab stop: Left and Right move between them. A message with
+ * only files (`message` null) has more alone, and a touch and hold on a file opens its menu.
  */
 export function MessageActions({
+  id,
   message,
   unitRef,
   inside,
 }: {
-  message: MessageRef;
+  /** The message's id, or its files' (`MessageFiles.key`). */
+  id: string;
+  message: MessageRef | null;
   unitRef: RefObject<HTMLDivElement | null>;
   inside: boolean;
 }) {
   const turnRef = unitRef;
-  const role = message.role;
+  const filesOnly = message === null;
+  const role = message?.role ?? "assistant";
+  const files = useMessageFiles(id);
   const env = useMessageEnv();
   const reads = useWholeReadsContext();
   const bridge = useBridge();
@@ -374,6 +414,8 @@ export function MessageActions({
   const [current, setCurrent] = useState(0);
   /** The button whose menu is open, for focus to go back to. */
   const [trigger, setTrigger] = useState<HTMLElement | null>(null);
+  /** The file the pointer, the finger or focus was last on, which the bar of files stands by. */
+  const row = useRef<Element | null>(null);
 
   // Beside the message's bubble: to its right for the bot's, to its left for yours.
   const measure = useCallback(() => {
@@ -381,6 +423,23 @@ export function MessageActions({
     const toolbar = bar.current;
     if (!turn || !toolbar) return;
     const turnBox = turn.getBoundingClientRect();
+    if (filesOnly) {
+      const file = row.current?.isConnected ? row.current : turn.querySelector(FILE_ROW);
+      if (!file) return;
+      const box = file.getBoundingClientRect();
+      const top = box.top - turnBox.top;
+      const beside = box.right - turnBox.left + 6;
+      // Beside the file, or on its top right corner where the column has no room for that.
+      setPlace(
+        beside + toolbar.offsetWidth <= turnBox.width
+          ? { top, left: beside }
+          : {
+              top: top - toolbar.offsetHeight / 2,
+              left: box.right - turnBox.left - toolbar.offsetWidth,
+            },
+      );
+      return;
+    }
     // A message with a byline, as a brief's name and time over its title: at the right end of
     // that row, which keeps room for them (brief.css), wherever the row is scrolled.
     const byline = turn.querySelector<HTMLElement>("[data-byline]");
@@ -514,7 +573,7 @@ export function MessageActions({
           ? (places.find(shows) ?? places[0]!)
           : (nearestFree(places[0]!, leftmost, right, first, last, controls) ?? below)),
     );
-  }, [turnRef, role]);
+  }, [turnRef, role, filesOnly]);
 
   // Placing the bar measures nearby controls. Coalesce requests from the
   // observers below so they measure those controls just once per frame.
@@ -602,8 +661,18 @@ export function MessageActions({
     };
     // A tap takes the hover away; the mouse moving on over the message brings it back.
     const onHover = (event: PointerEvent) => {
-      if (!turn.dataset.hover && hovering(event)) onEnter(event);
+      if (!hovering(event)) return;
+      const file = filesOnly ? (event.target as Element).closest(FILE_ROW) : null;
+      // The bar of files goes along to the file the mouse is on.
+      const another = file !== null && file !== row.current;
+      if (another) row.current = file;
+      if (another || !turn.dataset.hover) onEnter(event);
     };
+    const onFocus = (event: FocusEvent) => {
+      const file = (event.target as Element).closest(FILE_ROW);
+      if (file) row.current = file;
+    };
+    if (filesOnly) turn.addEventListener("focusin", onFocus);
     // A finger lifting is no mouse leaving: a mouse still over the message keeps the actions.
     const onLeave = (event: PointerEvent) => {
       if (event.pointerType === "touch") return;
@@ -620,6 +689,8 @@ export function MessageActions({
     let gesture: AbortController | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let start = { x: 0, y: 0, top: 0 };
+    // The press that opened a file's menu has yet to end: its click opens no file.
+    let spent = false;
     // Ends the wait, not the gesture: the text stays unselectable until the finger lifts.
     const stop = () => {
       if (timer) clearTimeout(timer);
@@ -635,7 +706,24 @@ export function MessageActions({
       touched.current = true;
       measure();
       setHeld(true);
+      if (!filesOnly) return;
+      spent = true;
+      setTrigger(moreRef.current);
+      setMenu("more");
     };
+    const onClick = (event: MouseEvent) => {
+      if (!spent) return;
+      spent = false;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    // Any later press, or a key, is its own.
+    const onNext = () => (spent = false);
+    if (filesOnly) {
+      turn.addEventListener("click", onClick, true);
+      document.addEventListener("pointerdown", onNext, true);
+      document.addEventListener("keydown", onNext, true);
+    }
     const end = () => {
       stop();
       gesture?.abort();
@@ -666,6 +754,8 @@ export function MessageActions({
       if ((event as PointerEvent).pointerType !== "touch") return;
       if (!turn.contains(event.target as Node)) return;
       event.preventDefault();
+      // A picture has a menu of its own for this: held, a file opens its message's.
+      if (filesOnly) event.stopPropagation();
       if (timer) open();
     };
     const onDown = (event: PointerEvent) => {
@@ -674,7 +764,12 @@ export function MessageActions({
       setHovered(false);
       // A second finger is no touch and hold, nor the start of one.
       if (owner !== null || !event.isPrimary) return;
-      if ((event.target as Element).closest(".msg-actions, button, a, summary")) return;
+      const at = event.target as Element;
+      // A picture opened large, or its menu, is its own.
+      if (filesOnly && at.closest("dialog, [role='menu']")) return;
+      const file = filesOnly ? at.closest(FILE_ROW) : null;
+      if (file) row.current = file;
+      else if (at.closest(".msg-actions, button, a, summary")) return;
       owner = event.pointerId;
       start = { x: event.clientX, y: event.clientY, top: turn.getBoundingClientRect().top };
       // Until the finger lifts, so the system's own long press, which can come later than this
@@ -700,8 +795,12 @@ export function MessageActions({
       turn.removeEventListener("pointermove", onHover);
       turn.removeEventListener("pointerleave", onLeave);
       turn.removeEventListener("pointerdown", onDown);
+      turn.removeEventListener("focusin", onFocus);
+      turn.removeEventListener("click", onClick, true);
+      document.removeEventListener("pointerdown", onNext, true);
+      document.removeEventListener("keydown", onNext, true);
     };
-  }, [turnRef, measure]);
+  }, [turnRef, measure, filesOnly]);
 
   useEffect(() => {
     if (!held) {
@@ -718,9 +817,10 @@ export function MessageActions({
     return () => document.removeEventListener("pointerdown", onDown);
   }, [held, turnRef, measure]);
 
-  if (!env) return null;
-  const messageId = message.messageId;
-  const order = env.canOperate ? ["react", "reply", "more"] : ["more"];
+  if (!env || (filesOnly && !files)) return null;
+  const messageId = id;
+  const answers = env.canOperate && !filesOnly;
+  const order = answers ? ["react", "reply", "more"] : ["more"];
   // The tab stop stays on a button that is there when write access comes or goes.
   const at = Math.min(current, order.length - 1);
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -752,31 +852,29 @@ export function MessageActions({
     env.announce((await copyText(text, html)) === "copied" ? `Copied ${what}` : "Couldn't copy.");
   };
   // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
-  const copyWhole = () =>
-    wholeMessageText(message, reads).then(
+  const copyWhole = (of: MessageRef) =>
+    wholeMessageText(of, reads).then(
       (text) => copy(text, "text", htmlOfMarkdown(text)),
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
     );
-  const moreEntries: MenuEntry[] = [
-    {
-      kind: "item",
-      label: "Copy text",
-      onSelect: () => {
-        setMenu(null);
-        moreRef.current?.focus();
-        void copyWhole();
-      },
+  const more = (label: string, act: () => void): MenuEntry => ({
+    kind: "item",
+    label,
+    onSelect: () => {
+      setMenu(null);
+      moreRef.current?.focus();
+      act();
     },
-    {
-      kind: "item",
-      label: "Copy message ID",
-      onSelect: () => {
-        setMenu(null);
-        moreRef.current?.focus();
-        void copy(messageId, "message ID");
-      },
-    },
+  });
+  const moreEntries = [
+    ...(message
+      ? [
+          more("Copy text", () => void copyWhole(message)),
+          more("Copy message ID", () => void copy(messageId, "message ID")),
+        ]
+      : []),
+    ...(files ? [more(saveFilesWord(files.count), files.save)] : []),
   ];
 
   return (
@@ -785,14 +883,14 @@ export function MessageActions({
       className="msg-actions"
       role="toolbar"
       aria-label={`Actions for ${whose}`}
-      data-side={role === "user" ? "user" : "bot"}
+      data-side={filesOnly ? "files" : role === "user" ? "user" : "bot"}
       data-open={held || menu !== null ? "true" : undefined}
       data-testid="message-actions"
       style={place ? { top: place.top, left: place.left } : undefined}
       onFocus={measure}
       onKeyDown={onKey}
     >
-      {env.canOperate && (
+      {answers && (
         <button
           ref={reactRef}
           type="button"
@@ -810,7 +908,7 @@ export function MessageActions({
           <SmileIcon />
         </button>
       )}
-      {env.canOperate && (
+      {answers && (
         <button
           type="button"
           className="icon-button"
@@ -847,6 +945,7 @@ export function MessageActions({
           onClose={(refocus) => {
             if (refocus) trigger?.focus();
             setMenu(null);
+            if (filesOnly) setHeld(false);
           }}
         />
       )}

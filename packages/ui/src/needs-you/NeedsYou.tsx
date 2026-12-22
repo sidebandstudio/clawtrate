@@ -14,12 +14,15 @@ export function NeedsYou({
   bots,
   tasksByBot,
   place,
+  on,
   onOpen,
 }: {
   bots: readonly Bot[];
   tasksByBot: Readonly<Record<string, readonly Task[] | undefined>>;
   /** The engine the rows are of: another one starts the list anew. */
   place: string | null;
+  /** On a device that isn't the owner's, the computer the bots live on (`allowedOn`). */
+  on: string | undefined;
   onOpen: (botId: string, key: string) => void;
 }) {
   const open = useMemo(() => needsYouRows(bots, tasksByBot), [bots, tasksByBot]);
@@ -70,7 +73,7 @@ export function NeedsYou({
       </div>
       <ul className="rail-needs-list" aria-labelledby="rail-needs-head">
         {shown.map((row) => {
-          const words = needsYouWords(row, row.settled);
+          const words = needsYouWords(row, row.settled, on);
           return (
             <li key={row.asking.requestId}>
               <button

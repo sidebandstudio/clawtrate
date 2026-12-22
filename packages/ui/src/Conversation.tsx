@@ -45,6 +45,7 @@ import {
 import { refreshNoteWords } from "./StatusStrip.tsx";
 import { holdFiles } from "./unsent-here.ts";
 import { useMachineChange } from "./machine-change.ts";
+import { macAsk } from "./needs-you/words.ts";
 import {
   changesHere,
   recordedRunEffort,
@@ -87,6 +88,7 @@ import {
   useSavedJob,
   type SetupAsk,
 } from "./bots/setup-ask.ts";
+import { FirstRequestLine } from "./bots/FirstRequestField.tsx";
 import {
   placeOnce,
   requestNotSentWords,
@@ -161,7 +163,15 @@ import {
 import { LeavingStatusLine, StatusLine } from "./StatusLine.tsx";
 import { useNothingNew } from "./nothing-new.ts";
 import { FindBar } from "./Find.tsx";
-import { contextWords, daysAgo, fullDate, machineName, sentence, stampTime } from "./format.ts";
+import {
+  allowedOn,
+  contextWords,
+  daysAgo,
+  fullDate,
+  machineName,
+  sentence,
+  stampTime,
+} from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
@@ -169,6 +179,7 @@ import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
 import {
+  FilesMessage,
   itemText,
   MessageProvider,
   MessageUnit,
@@ -181,11 +192,15 @@ import { CutNotice, cutOf, PersonText, useWholeReads, WholeReadsProvider } from 
 import { SentFiles } from "./SentFiles.tsx";
 import { SentLinkActionsContext, SentLinksContext } from "./ThreadLink.tsx";
 import { ReplyFiles } from "./ReplyFiles.tsx";
+import { AnswerFiles } from "./AnswerFiles.tsx";
 import { CitedOpen } from "./CitedOpen.tsx";
 import { citedPlace } from "./work/cited-place.ts";
 import type { Handed } from "./work/reader-steps.ts";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
-import { ChatDocuments } from "./BotFiles.tsx";
+import { ChatDocuments, ChatDocumentsContext } from "./BotFiles.tsx";
+import { FilesSaved, MessageFilesProvider } from "./MessageFiles.tsx";
+import { messageFiles, type MessageFiles } from "./message-files.ts";
+import { WorkLinksContext } from "./work/links.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
 import { FollowingContext } from "./brief/Repeat.tsx";
 import { drawnBrief } from "./brief/words.ts";
@@ -273,7 +288,10 @@ const Turn = memo(function Turn({
         <>
           <ItemFeed itemId={item.id} />
           {(!!item.pictures?.length || !!item.files?.length) && (
-            <TurnPictures taskKey={taskKey} item={item} />
+            <>
+              <TurnPictures taskKey={taskKey} item={item} />
+              <FilesSaved itemId={item.id} />
+            </>
           )}
           <NewerNote item={item.id} />
         </>
@@ -446,8 +464,9 @@ function moveBetweenMessages(event: ReactKeyboardEvent<HTMLDivElement>) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const region = event.currentTarget;
   const at = event.target as HTMLElement;
-  const messages = [...region.querySelectorAll(".msg-unit")].flatMap(
-    (unit) => unit.querySelector<HTMLElement>(".msg") ?? [],
+  const messages = [...region.querySelectorAll<HTMLElement>(".msg-unit, .files-message")].flatMap(
+    (unit) =>
+      unit.matches(".files-message") ? unit : (unit.querySelector<HTMLElement>(".msg") ?? []),
   );
   const view = region.getBoundingClientRect();
   // The protected band at the top keeps the header and the strip clear, as Find's match does.
@@ -1160,6 +1179,24 @@ const TranscriptView = memo(function TranscriptView({
   );
   useHoldPlace(scroller, following, followTop, follow, firstDrawn, holdPlace);
 
+  // The messages with files, each to save from its menu (#4313). Read again as messages come, not
+  // as words do.
+  const documents = useContext(ChatDocumentsContext);
+  const opens = useContext(WorkLinksContext)?.openArtifact !== undefined;
+  const notesHidden = !commandsShown && !thinkingShown;
+  const echoed = [...live.echoes].join("\n");
+  const restarted = [...live.resumedBefore.keys()].join("\n");
+  const withFiles = useMemo(() => {
+    const { folded } = foldCalls({ items, calls: heldCalls, hasMore });
+    const hidden = new Set([...echoed.split("\n"), ...folded.keys()]);
+    if (notesHidden) for (const item of items) if (item.progress) hidden.add(item.id);
+    return messageFiles(items, {
+      documents: opens ? documents : null,
+      hidden,
+      restarts: new Set(restarted.split("\n")),
+    });
+  }, [items, heldCalls, hasMore, documents, opens, notesHidden, echoed, restarted]);
+
   // Drawing more history moves just the start of the window. Keep the previous rows
   // intact so a prepend does not rebuild and reconcile every message already shown.
   const { rows, starts } = useMemo(() => {
@@ -1221,15 +1258,21 @@ const TranscriptView = memo(function TranscriptView({
     };
     // Save each message's first row, including a stamp or group that introduces it.
     const starts = new Map<string, number>();
+    // The messages with only files, by their first item: their rows are one message's.
+    const filesOnly = new Map(
+      withFiles.flatMap((message) => (message.alone ? [[message.first, message] as const] : [])),
+    );
+    let gathering: { message: MessageFiles; at: number; from: number } | null = null;
     // Each call's first row: a message folded under it starts where its call's row does, so a
     // window of drawn rows, or a section, never begins inside a call and leaves its row out.
     const callStarts = new Map<string, number>();
     // An answer that names a row or a page of the file its question quoted offers to open it there
-    // (#3880), whatever is shown of the work: once its run has ended, under its last message.
-    const ended = new Set(
+    // (#3880), whatever is shown of the work: once its run has ended, under its last message. So
+    // does the line of the files the person gave the bot that its run read (#3867).
+    const ended = new Map(
       transcript.runs
         .filter((run) => run.state === "completed" && run.textComplete && !run.error)
-        .map((run) => run.id),
+        .map((run) => [run.id, run]),
     );
     const answers = new Map<string, string>();
     for (const item of items)
@@ -1318,7 +1361,12 @@ const TranscriptView = memo(function TranscriptView({
         const next = items[index + 1];
         if (next?.role === "assistant" && next.runId === item.runId) earlier.push(item);
         else {
-          if (earlier.length >= 2) {
+          // One that carried a file never folds (`ReplyUpdates`), and its row may be a message's
+          // with others.
+          if (
+            earlier.length >= 2 &&
+            !earlier.some((each) => each.files?.length || each.pictures?.length)
+          ) {
             const messages = rows.splice(-earlier.length);
             rows.push(
               <ReplyUpdates
@@ -1368,20 +1416,40 @@ const TranscriptView = memo(function TranscriptView({
           )}
         </CardSlot>,
       );
-      const cited =
+      const begins = filesOnly.get(item.id);
+      if (begins) gathering = { message: begins, at: rows.length - 1, from: index };
+      if (gathering?.message.last === item.id) {
+        const { message, at, from } = gathering;
+        const members = rows.splice(at);
+        rows.push(
+          <FilesMessage key={`files-${message.key}`} id={message.key}>
+            {members}
+          </FilesMessage>,
+        );
+        for (const member of items.slice(from, index + 1))
+          starts.set(member.id, Math.min(starts.get(member.id)!, at));
+        gathering = null;
+      }
+      const answered =
         item.runId &&
-        ended.has(item.runId) &&
         answers.get(item.runId) === item.id &&
         !live.echoes.has(item.id) &&
         !live.incomplete.has(item.id)
-          ? citedPlace(
-              itemText(item),
-              question?.text ?? null,
-              question?.before ?? [],
-              handed.map((each) => each.file.name),
-              !hasMore,
-            )
-          : null;
+          ? ended.get(item.runId)
+          : undefined;
+      if (answered?.filesRead?.length)
+        rows.push(
+          <AnswerFiles key={`read-${item.id}`} botId={bot.id} files={answered.filesRead} />,
+        );
+      const cited = answered
+        ? citedPlace(
+            itemText(item),
+            question?.text ?? null,
+            question?.before ?? [],
+            handed.map((each) => each.file.name),
+            !hasMore,
+          )
+        : null;
       if (cited)
         rows.push(
           <CitedOpen key={`cited-${item.id}`} taskKey={task.key} cited={cited} held={held} />,
@@ -1394,6 +1462,7 @@ const TranscriptView = memo(function TranscriptView({
     addExchanges(items.length);
     return { rows, starts };
   }, [
+    withFiles,
     heldCalls,
     hasMore,
     openedCalls,
@@ -1466,18 +1535,25 @@ const TranscriptView = memo(function TranscriptView({
               {note}
               <EarlierNotShown transcript={transcript} loading={loadingEarlier} />
               <FollowingContext.Provider value={followsEnd}>
-                <QuoteNavigation
-                  transcript={transcript}
-                  loadingEarlier={loadingEarlier}
-                  askEarlier={askEarlier}
-                  onOpen={drawWhole}
-                  jumps={jumps}
+                <MessageFilesProvider
+                  taskKey={task.key}
+                  items={items}
+                  messages={withFiles}
+                  announce={onAnnounce}
                 >
-                  {visible}
-                  <BudgetLine bot={bot} />
-                  <TrailingCards except={live.drawsCards} />
-                  {live.foot}
-                </QuoteNavigation>
+                  <QuoteNavigation
+                    transcript={transcript}
+                    loadingEarlier={loadingEarlier}
+                    askEarlier={askEarlier}
+                    onOpen={drawWhole}
+                    jumps={jumps}
+                  >
+                    {visible}
+                    <BudgetLine bot={bot} />
+                    <TrailingCards except={live.drawsCards} />
+                    {live.foot}
+                  </QuoteNavigation>
+                </MessageFilesProvider>
               </FollowingContext.Provider>
               {/* Where this view is in the task's transcript: never drawn, never read. */}
               <span hidden ref={mark} />
@@ -2047,12 +2123,17 @@ function needsYouOf(
   bots: Bot[],
   transcript: Transcript | undefined,
   may: { canApprove: boolean; canAnswer: boolean },
+  /** On a device that isn't the owner's, the computer the bots live on (`allowedOn`). */
+  on: string | undefined,
 ): { line: NeedsYou; title: string } | null {
   if (!transcript) return null;
   const oldest = oldestPending(transcript, may);
   if (oldest?.kind === "approval") {
     const card = transcript.approvals.find((card) => card.id === oldest.id)!;
-    if (card.action?.computer) return { line: null, title: card.plugin?.title ?? "" };
+    if (card.action?.computer) {
+      const title = card.plugin?.title ?? "";
+      return { line: null, title: card.action.computer === "consent" ? macAsk(title, on) : title };
+    }
     const text =
       card.kind === "plugin" && !card.action
         ? `${bot.name} needs your approval`
@@ -2194,6 +2275,8 @@ export function Conversation({
     job?: string;
     /** New bot's first request (#3734), as it is sent: its line says so and shows it. */
     request?: string;
+    /** The person takes it away: it is offered no more. */
+    drop: () => void;
   } | null;
   /** Words typed in New bot's request that no press sent: put in the message field once, unsent. */
   unsentDraft?: UnsentDraft | null;
@@ -2249,6 +2332,9 @@ export function Conversation({
     // Once per readiness: the ask itself moves the state on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setupReady]);
+  // The task whose first request was asked again from above its composer (#4436): only a refusal of
+  // that press says why there. An older reason would read as one that holds now.
+  const [askedAbove, setAskedAbove] = useState<string | null>(null);
   // Words New bot's press didn't send wait in the message field for a press of their own (#3734),
   // put there once: never again when the conversation is drawn again.
   const unsentReady = !!unsentDraft && transcript?.status === "ready";
@@ -2588,7 +2674,8 @@ export function Conversation({
     (s) => ({ bots: s.bots, tasksByBot: s.tasksByBot }),
     shallowEqual,
   );
-  const needs = bot && needsYouOf(bot, bots, transcript, { canApprove, canAnswer });
+  const needs =
+    bot && needsYouOf(bot, bots, transcript, { canApprove, canAnswer }, allowedOn(connection));
   const lifecycle = bot ? lifecycleWords(bot, active, ended, needs?.title) : null;
   const waiting = useMemo(
     () => bots.filter((each) => tasksByBot[each.id]?.some((task) => task.status === "waiting")),
@@ -2977,6 +3064,21 @@ export function Conversation({
     <>
       <UsageNotes bot={bot} />
       <NameLine bot={bot} onAnnounce={onAnnounce} />
+      {(itemCount > 0 || hasLive) &&
+        setupAsk?.state === "unasked" &&
+        setupAsk.request !== undefined && (
+          <FirstRequestLine
+            bot={bot.name}
+            request={setupAsk.request}
+            refused={connection.engine && askedAbove === task.key ? setupAsk.refused : undefined}
+            disabled={!interactive}
+            onAsk={() => {
+              setAskedAbove(task.key);
+              setupAsk.ask();
+            }}
+            onDrop={setupAsk.drop}
+          />
+        )}
       {/* Not in the conversation first setup has just opened: there it would come before hello. */}
       {task.isMain === true && (
         <JobLine bot={bot} connection={connection} firstConversation={firstConversation} />

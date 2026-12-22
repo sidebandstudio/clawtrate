@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
-import { REPLY_GIVEN, TASK_ONLY } from "./task-result.ts";
+import { GAVE_UP, REPLY_GIVEN, TASK_ONLY } from "./task-result.ts";
 import type {
   AgentRequest,
   FailureKind,
@@ -22,6 +22,7 @@ import { askedOfCall, keptInput } from "./call-asked.ts";
 import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import {
   recoveryOf,
+  type ReferenceRead,
   type RequestAction,
   type TargetEnd,
   type TaskChange,
@@ -167,7 +168,8 @@ const toHandoff = (row: Row): Handoff => ({
   botId: String(row.bot_id),
   turnId: orNull(row.turn_id, String),
   stop: orNull(row.stop, String) as HandoffStop | null,
-  replyBack: row.reply_back === 1,
+  replyBack: row.reply_back === 1 || row.reply_back === GAVE_UP,
+  gaveUp: row.reply_back === GAVE_UP,
   replyLate: row.reply_back === 2,
   taskOnly: row.reply_back === TASK_ONLY,
 });
@@ -222,6 +224,9 @@ export const toItem = (row: Row): WorkItem => ({
     : { engineTitle: String(row.engine_title) }),
   ...(row.engine_tool != null && row.engine_existed === 1 ? { existed: true as const } : {}),
   ...(row.engine_tool != null && row.engine_existed === REFUSED ? { refused: true as const } : {}),
+  ...(row.files_read_json == null
+    ? {}
+    : { filesRead: JSON.parse(String(row.files_read_json)) as ReferenceRead[] }),
 });
 
 export const toRequest = (row: Row): AgentRequest => ({
@@ -1013,9 +1018,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     db.prepare(
       `INSERT INTO items (turn_id, id, task_id, kind, status, title, detail_json, input_json,
          ordinal, started_task_id, started_at, ended_at, changes_json, engine_tool, engine_title,
-         engine_existed)
+         engine_existed, files_read_json)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?,
-         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?, ?, ?, ?, ?, ?, ?)
+         (SELECT COALESCE(MAX(ordinal), 0) + 1 FROM items WHERE turn_id = ?), ?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT (turn_id, id) DO UPDATE SET kind = excluded.kind, status = excluded.status,
          title = excluded.title, detail_json = excluded.detail_json,
          input_json = COALESCE(excluded.input_json, items.input_json),
@@ -1024,7 +1029,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
          changes_json = COALESCE(excluded.changes_json, items.changes_json),
          engine_tool = COALESCE(items.engine_tool, excluded.engine_tool),
          engine_title = COALESCE(items.engine_title, excluded.engine_title),
-         engine_existed = COALESCE(items.engine_existed, excluded.engine_existed)`,
+         engine_existed = COALESCE(items.engine_existed, excluded.engine_existed),
+         files_read_json = COALESCE(excluded.files_read_json, items.files_read_json)`,
     ).run(
       turnId,
       value(event, "itemId"),
@@ -1055,6 +1061,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
           : event.payload.engineRefused === true
             ? REFUSED
             : null,
+      event.payload.filesRead === undefined ? null : JSON.stringify(event.payload.filesRead),
     );
     if (event.payload.status === "completed") {
       recordChanges(db, event, Number(event.payload.changesTotal) > ITEM_CHANGES_MAX);

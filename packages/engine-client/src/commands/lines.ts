@@ -2,7 +2,8 @@
 // own rename, put back (`bot.rename.undo`), a skill it learned, archived (`bot.skill.undo`), what a
 // bot runs on, put back (`bot.runs-on.undo`), a change to its own settings, put back
 // (`bot.setting.undo`), its own change to its effort or fast mode, put back
-// (`bot.run-setting.undo`), and its own change to a routine, put back (`checkin.line.undo`).
+// (`bot.run-setting.undo`), its own change to a routine, put back (`checkin.line.undo`), and a
+// named subscription it added, removed (`subscription.add.undo`).
 // The first two resolve once their line says it is undone, or once the work failed, when the line
 // keeps its Undo; a skill's resolves once the engine has archived it. A refusal is the engine's,
 // in its words; a setting's carries `undo-unfinished` when pressing Undo again may work.
@@ -95,6 +96,12 @@ export const LINE_COMMANDS = {
     heldTo(client, command.stamp);
     const { botId, changeId } = command;
     await client.command("bot.runs-on.undo", { botId, changeId });
+  },
+  // One write in the engine, as Settings' Remove: the subscription is gone from that commit, and
+  // its line says it is undone in the same one.
+  async undoSubscriptionAdd(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("subscription.add.undo", { addId: command.addId });
   },
   async undoBotSetting(command, { client }) {
     heldTo(client, command.stamp);

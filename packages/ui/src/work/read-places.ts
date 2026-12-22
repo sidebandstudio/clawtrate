@@ -51,7 +51,9 @@ export type KeptPlace = {
  * first row under the heading); the order and filter the rows were shown in, which the table
  * takes back when it is drawn again.
  */
-export type KeptCells = { anchor: CellAt; focus: CellAt; sort: Sort; query: string };
+export type KeptCells = { anchor: CellAt; focus: CellAt } & ShownAs;
+/** The order and filter a table's rows are shown in. */
+export type ShownAs = { sort: Sort; query: string };
 
 /** The zoom a file was read at: one small field, two numbers' worth at most. */
 export type KeptZoom =

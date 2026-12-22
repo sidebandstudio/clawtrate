@@ -21,6 +21,8 @@ import {
   TrashIcon,
   UploadIcon,
 } from "../icons.tsx";
+import { noteFilesChanged } from "../files-read.ts";
+import { stillMotion } from "../rail-motion.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import {
   ADD_FILE,
@@ -217,6 +219,8 @@ export function KnowledgePage({
   announce,
   onBack,
   activity,
+  show,
+  onShow,
 }: {
   botId: string;
   name: string;
@@ -233,6 +237,9 @@ export function KnowledgePage({
    * changes it, and each change reads the list again, so what is listed follows the chat beside it.
    */
   activity: string;
+  /** A file to open now, asked for from under an answer that read it; `onShow` once it is opening. */
+  show: { name: string } | null;
+  onShow: () => void;
 }) {
   const bridge = useBridge();
   const ids = useId().replace(/[^\w-]/g, "");
@@ -257,6 +264,8 @@ export function KnowledgePage({
   // The file whose Remove card closed because the file changed.
   const [notRemoved, setNotRemoved] = useState<string | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
+  // Whether the open file was asked for from the chat: the page then has room to start at it.
+  const [fromChat, setFromChat] = useState(false);
   // Each pick, edit, clear and give counts: a file's read is used only if nothing came after it.
   const edits = useRef(0);
   const edited = () => {
@@ -423,14 +432,16 @@ export function KnowledgePage({
     } finally {
       // Refused or not, the list is what the engine has now: the page open then reads it again.
       answered();
+      noteFilesChanged();
     }
   };
 
-  const view = async (fileShown: string) => {
+  const view = async (fileShown: string, asked = false) => {
     const mine = (views.current += 1);
     const show = (what: Open) => mine === views.current && setOpen(what);
     setOptions(null);
     setNotRemoved(null);
+    setFromChat(asked);
     show({ name: fileShown, reading: true });
     // The button pressed goes as the file opens: the keyboard stays on the file's row.
     focusRow(`file:${fileShown}`);
@@ -448,6 +459,26 @@ export function KnowledgePage({
       }
     }
   };
+  // The file asked for from the chat opens as View file opens it. Once it and its row are drawn, the
+  // page scrolls to start at it, and the keyboard is on its row.
+  const bringing = useRef<string | null>(null);
+  useEffect(() => {
+    if (show === null) return;
+    bringing.current = show.name;
+    onShow();
+    void view(show.name, true);
+  });
+  useEffect(() => {
+    if (bringing.current === null || open === null || "reading" in open || read === null) return;
+    if (open.name !== bringing.current) return;
+    bringing.current = null;
+    focusRow(`file:${open.name}`, { preventScroll: true });
+    const shown = page.current?.querySelector(".kn-view");
+    (shown?.closest(".kn-item") ?? shown)?.scrollIntoView({
+      block: "start",
+      behavior: stillMotion() ? "instant" : "smooth",
+    });
+  }, [open, read]);
   const closeFile = () => {
     views.current += 1;
     setOpen(null);
@@ -518,6 +549,7 @@ export function KnowledgePage({
     } finally {
       // Refused or not, the list is what the engine has now.
       setReads((n) => n + 1);
+      noteFilesChanged();
       setRemoving(false);
     }
   };
@@ -600,7 +632,12 @@ export function KnowledgePage({
   );
 
   return (
-    <div data-testid="knowledge-page" className="kn" ref={page}>
+    <div
+      data-testid="knowledge-page"
+      className="kn"
+      data-from-chat={fromChat && open !== null ? "" : undefined}
+      ref={page}
+    >
       <div className="b-subhead">
         <button
           type="button"

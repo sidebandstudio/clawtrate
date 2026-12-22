@@ -10,6 +10,12 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import {
+  MAX_MOVE_REASON_CHARS,
+  MOVE_BOTS_MAX,
+  type EngineMove,
+  type EngineWork,
+} from "./move-bots.ts";
+import {
   MAX_KEPT_MACHINES,
   MAX_MACHINE_RESULTS_CHARS,
   type KeptMachineEntry,
@@ -406,6 +412,12 @@ export const MAX_CLOSED_CARDS_PER_RUN = 8;
 export const MAX_PREAMBLES_PER_RUN = 8;
 /** Steers the gateway took into one run that it keeps (`Run.steers`). */
 export const MAX_STEERS_PER_RUN = 8;
+/**
+ * Files the person gave the bot that a run read (`Run.filesRead`): as many as a bot can be given,
+ * and across a task's runs, where the newest runs keep theirs first.
+ */
+export const MAX_FILES_READ_PER_RUN = 50;
+export const MAX_TASK_FILES_READ = 100;
 /** Retried-attempt errors kept per run. */
 export const MAX_ATTEMPT_ERROR_COUNT = 5;
 /** Items of a task's history page (`chat.history` limit) and blocks across them. */
@@ -731,6 +743,14 @@ export const RUN: Bound = flagged<Run>()({
   handoffs: list(
     MAX_STOPPED_NAMED,
     object<NonNullable<Run["handoffs"]>[number]>()({ taskId: ID, botId: ID, stop: ENUM }),
+  ),
+  // The engine's names are at most 200 letters, digits, dots, dashes and underscores
+  // (`PLAIN_NAME_MAX_BYTES`), 202 JSON characters with their quotes, and never cut: a cut one would
+  // name another file.
+  filesRead: list(
+    MAX_FILES_READ_PER_RUN,
+    object<NonNullable<Run["filesRead"]>[number]>()({ name: id(202), addedAt: NUMBER }),
+    { pool: "filesRead" },
   ),
   stoppedForTimeouts: NUMBER,
   stoppedAsFollowUp: FLAG,
@@ -1082,6 +1102,14 @@ const engineLine = union<EngineLine, "kind">("kind")({
     to: runsOnSide,
     undone: FLAG,
   }),
+  "subscription-added": object<Extract<EngineLine, { kind: "subscription-added" }>>()({
+    kind: ENUM,
+    subscriptionId: ID,
+    addId: ID,
+    agent: ENUM,
+    name: LINE_NAME,
+    undone: FLAG,
+  }),
   "subscription-checked": object<Extract<EngineLine, { kind: "subscription-checked" }>>()({
     kind: ENUM,
     check: ENUM,
@@ -1276,7 +1304,9 @@ const caughtUp = object<CaughtUp>()({ reason: ENUM, at: NUMBER });
 /** A task's list row, as a read of its history is checked against it: its time and preview. */
 const listedRow = { updatedAt: NUMBER, preview: text(MAX_TASK_LINE_CHARS) };
 export const TRANSCRIPT: Bound = flagged<Transcript>()({
-  runs: list(MAX_RUN_LIST, RUN, { pools: { steps: MAX_STEPS_PER_TASK } }),
+  runs: list(MAX_RUN_LIST, RUN, {
+    pools: { steps: MAX_STEPS_PER_TASK, filesRead: MAX_TASK_FILES_READ },
+  }),
   outbox: list(MAX_OUTBOX, OUTGOING),
   questions: list(MAX_PENDING_QUESTIONS_PER_TASK + MAX_SETTLED_QUESTION_COUNT, QUESTION),
   approvals: list(MAX_PENDING_APPROVAL_COUNT + MAX_SETTLED_APPROVAL_COUNT, APPROVAL),
@@ -1632,6 +1662,7 @@ const task = flagged<Task>()({
       paths: list(4, text(MAX_ASKING_CALL_CHARS)),
       tool: text(MAX_ASKING_CALL_CHARS),
     }),
+    ownerOnly: FLAG,
   }),
   // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
   // digest as `asking.requestId`.
@@ -1903,6 +1934,7 @@ const account = object<GatewayAccount>()({
   out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER }),
   ownSignIn: ENUM,
   ownSignedOutBecause: ENUM,
+  neverSignedIn: FLAG,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
@@ -2424,6 +2456,17 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     bots: object<EngineImport["bots"]>()({ done: NUMBER, total: NUMBER }),
     chats: object<EngineImport["chats"]>()({ done: NUMBER, total: NUMBER }),
     messages: object<EngineImport["messages"]>()({ done: NUMBER }),
+  }),
+  engineWork: object<EngineWork>()({
+    joined: FLAG,
+    move: object<EngineMove>()({
+      id: ID,
+      bots: list(MOVE_BOTS_MAX, object<EngineMove["bots"][number]>()({ id: ID, name: NAME })),
+      moved: NUMBER,
+      state: ENUM,
+      waitsForAllow: FLAG,
+      reason: text(MAX_MOVE_REASON_CHARS),
+    }),
   }),
   engineUpdate: union<EngineUpdateState, "phase">("phase")({
     checking: object<Extract<EngineUpdateState, { phase: "checking" }>>()({ phase: ENUM }),

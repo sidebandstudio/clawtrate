@@ -285,6 +285,7 @@ export function describeAsk(
       const options = APPROVAL_OPTIONS.slice(0, 3);
       return {
         codexTurnId: p.turnId,
+        itemId: p.itemId,
         parts: [
           approval(
             lines(p.reason, ...permissionLines(p.permissions)) || "Allow more access",
@@ -307,6 +308,7 @@ export function describeAsk(
       const p = params as ToolRequestUserInputParams;
       return {
         codexTurnId: p.turnId,
+        itemId: p.itemId,
         parts: p.questions.map((question) => ({
           kind: "question",
           prompt: question.question,

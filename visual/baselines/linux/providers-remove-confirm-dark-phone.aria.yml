@@ -14,7 +14,7 @@
   - button "Remove…"
   - alertdialog "Remove Your Claude plan · Work?":
     - heading "Remove Your Claude plan · Work?" [level=2]
-    - paragraph: Marlow moves to Your Claude plan · Max. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this computer.
+    - paragraph: Marlow moves to Your Claude plan · Max. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.
     - button "Cancel"
     - button "Remove"
   - status

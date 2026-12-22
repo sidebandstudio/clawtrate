@@ -35,6 +35,7 @@ export * from "./pictures.ts";
 export * from "./chat-files.ts";
 export * from "./chat-document.ts";
 export * from "./handed-files.ts";
+export * from "./exchange.ts";
 export * from "./bot-names.ts";
 export * from "./diagnostics.ts";
 export * from "./diagnostics-bot.ts";
@@ -74,6 +75,8 @@ export * from "./phone-code.ts";
 export * from "./other-computer.ts";
 export * from "./phone-wifi.ts";
 export * from "./paired-devices.ts";
+export * from "./work-machines.ts";
+export * from "./move-bots.ts";
 export * from "./ssh-machines.ts";
 export * from "./device-approval.ts";
 export * from "./bot-copy.ts";
@@ -124,6 +127,10 @@ export {
   type MemoryItems,
   type MemoryUnread,
   type BotReferences,
+  type FileReadState,
+  fileReadState,
+  type ReferenceNow,
+  type ReferenceRead,
   type ReferenceOrigin,
 } from "./memory.ts";
 export * from "./start-tasks.ts";

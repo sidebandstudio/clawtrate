@@ -124,14 +124,32 @@ export function cleanFileName(raw: unknown): string {
   return name ? fitFileName(name) : "File";
 }
 
+/** A name's extension with its dot (".tar.gz" is one), or "" when it has none that short. */
+function extensionOf(name: string): string {
+  const packed = /(?<=.)\.tar\.[a-z0-9]{1,5}$/i.exec(name);
+  if (packed) return packed[0];
+  const dot = name.lastIndexOf(".");
+  return dot > 0 && name.length - dot <= 16 ? name.slice(dot) : "";
+}
+
+/**
+ * The name a file takes where `name` is taken: "report 2.pdf", then "report 3.pdf". Within
+ * `MAX_FILE_NAME_BYTES`, what is before the number cut to make room for it.
+ */
+export function numberedFileName(name: string, number: number): string {
+  const extension = extensionOf(name);
+  const end = ` ${number}${extension}`;
+  const stem = name.slice(0, name.length - extension.length);
+  return `${fitBytes(stem, MAX_FILE_NAME_BYTES - utf8Length(end))}${end}`;
+}
+
 /**
  * A name of at most `MAX_FILE_NAME_BYTES` UTF-8 bytes: a longer one is cut between characters,
  * ends in "…", and keeps its extension.
  */
 export function fitFileName(name: string): string {
   if (utf8Length(name) <= MAX_FILE_NAME_BYTES) return name;
-  const dot = name.lastIndexOf(".");
-  const extension = dot > 0 && name.length - dot <= 16 ? name.slice(dot) : "";
+  const extension = extensionOf(name);
   const room = MAX_FILE_NAME_BYTES - utf8Length("…") - utf8Length(extension);
   return `${fitBytes(name.slice(0, name.length - extension.length), room)}…${extension}`;
 }

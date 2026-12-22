@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, it, onTestFinished } from "vitest";
@@ -18,6 +18,7 @@ import { createToolEndpoint, MAX_TOOL_RESULT_CHARS } from "../src/index.ts";
 import { NOTE_OPEN } from "../src/situation.ts";
 import { googleTools } from "../src/tools/google.ts";
 import { ToolRefusal, type ToolContext } from "../src/tools/tool.ts";
+import { ownerOnly, SEVERAL, type From } from "../src/turns/speaker.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { GoogleGroup } from "../src/wire/frames.ts";
 import { googleServer, subjectRead } from "./google-server.ts";
@@ -135,6 +136,7 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
     history,
     everything,
     written,
+    db,
   };
 }
 
@@ -1428,4 +1430,341 @@ it("#3683: when a build no longer offers a group the account holds, renewal is r
     grants: [],
   });
   expect(await s.google.keychain.get(desk)).toBeDefined();
+});
+
+const OWNERS: From = { allowed: "owner", owner: true };
+const PHONES: From = { allowed: "manage", owner: false };
+/** Stands in for another known person, as no team exists yet: written straight into the row. */
+const SOMEONE_ELSE = "someone-else";
+const someoneElse = (what: string) => ({
+  refused: true,
+  text: `Someone other than the person who connected this account spoke in this task, so you may not ${what} on it here.`,
+});
+
+/** People's words in a task of bot-1's, and its tools called from there. */
+function words(s: Awaited<ReturnType<typeof setup>>) {
+  let at = 5000;
+  const commit = (kind: string, payload: Frame) => {
+    const result = s.record.commit({ id: randomUUID(), kind, payload, at: ++at });
+    expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+    return result;
+  };
+  const send = (taskId: string, from: From, person?: string) => {
+    const result = s.record.commit({
+      id: randomUUID(),
+      kind: "message.send",
+      payload: { taskId, text: "Hello" },
+      at: ++at,
+      from,
+    });
+    expect(result.receipt.status, `${result.receipt.error}`).toBe("accepted");
+    const messageId = result.receipt.made[0]!;
+    if (person !== undefined)
+      s.db.prepare("UPDATE messages SET person_id = ? WHERE id = ?").run(person, messageId);
+    return messageId;
+  };
+  /** A task whose turn runs and takes messages, started by one message from `from`. */
+  const turn = (from: From, person?: string) => {
+    const taskId = taskIdOf(createTask(s.record, randomUUID(), ++at));
+    const messageId = send(taskId, from, person);
+    return { taskId, messageId, turnId: begin(messageId) };
+  };
+  /** The turn a message started, running from now. */
+  const begin = (messageId: string) => {
+    const turnId = s.record.view((state) => state.turnOfMessage(messageId))!.id;
+    commit("turn.begin", { turnId, canSteer: true });
+    return turnId;
+  };
+  const end = (turnId: string) => commit("turn.end", { turnId, status: "finished" });
+  /** `turnId`: the call's own turn, when that is not the task's running one. */
+  const call = async (taskId: string, name: string, input: Frame, turnId?: string) => {
+    const context = {
+      botId: "bot-1",
+      taskId,
+      ...(turnId !== undefined && { turnId }),
+      record: s.record,
+      signal: new AbortController().signal,
+    };
+    try {
+      const text = await s.tools[name]!.run(input as never, context as unknown as ToolContext);
+      return { text: String(text), refused: false };
+    } catch (error) {
+      if (error instanceof ToolRefusal) return { text: error.message, refused: true };
+      throw error;
+    }
+  };
+  return { commit, send, turn, begin, end, call };
+}
+
+const DRAFT = { to: ["ferry@example.com"], subject: "Plans", body: "Hello" };
+
+it("#3617: the Google tools refuse a turn another known person started, and never name the account", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  expect(s.grant(desk, "bot-1", "send", "ask")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  const w = words(s);
+
+  // The owner connected the account here, and the owner's own words use it.
+  const mine = w.turn(OWNERS);
+  const owner = s.record.view((state) => state.speakerOf(mine.messageId)).person;
+  expect(owner).not.toBeNull();
+  expect(s.record.view((state) => state.connector(desk))).toBe(owner);
+  expect(await w.call(mine.taskId, "read_calendar", { account: DESK })).toMatchObject({
+    refused: false,
+  });
+  // A phone nobody marked has no person: without a team, nothing changes for it.
+  const phone = w.turn(PHONES);
+  expect(await w.call(phone.taskId, "read_calendar", { account: DESK })).toMatchObject({
+    refused: false,
+  });
+
+  const theirs = w.turn(OWNERS, SOMEONE_ELSE);
+  expect(await w.call(theirs.taskId, "read_calendar", { account: DESK })).toEqual(
+    someoneElse("read Calendar"),
+  );
+  expect(await w.call(theirs.taskId, "save_gmail_draft", { account: DESK, ...DRAFT })).toEqual(
+    someoneElse("save Gmail drafts"),
+  );
+  expect(await w.call(theirs.taskId, "send_gmail", { account: DESK, ...DRAFT })).toEqual({
+    refused: true,
+    text: "Someone other than the person who connected this account spoke in this task, so you may not send Gmail from it here.",
+  });
+  expect(s.fake.drafts).toHaveLength(0);
+  expect(s.history(desk).slice(-3)).toEqual([
+    { botId: "bot-1", capability: "calendar-read", outcome: "blocked", count: 0 },
+    { botId: "bot-1", capability: "draft", outcome: "blocked", count: 0 },
+    { botId: "bot-1", capability: "send", outcome: "blocked", count: 0 },
+  ]);
+});
+
+it("#3617: the Google tools refuse once another known person joins while a call runs", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  const w = words(s);
+  const mine = w.turn(OWNERS);
+  // Their words join the running turn while Google answers.
+  s.fake.beforeApi = async () => {
+    s.fake.beforeApi = async () => {};
+    w.send(mine.taskId, OWNERS, SOMEONE_ELSE);
+  };
+  const read = await w.call(mine.taskId, "read_calendar", { account: DESK });
+  expect(read).toEqual(someoneElse("read Calendar"));
+  expect(read.text).not.toContain("Harbour lunch");
+  expect(s.history(desk).at(-1)).toEqual({
+    botId: "bot-1",
+    capability: "calendar-read",
+    outcome: "blocked",
+    count: 0,
+  });
+});
+
+it("#3617: a draft refused after its request says one may already be saved, without the address", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "draft")).toBe("accepted");
+  const w = words(s);
+  const mine = w.turn(OWNERS);
+  // Gmail saves the draft while their words join.
+  s.fake.beforeApi = async () => {
+    s.fake.beforeApi = async () => {};
+    w.send(mine.taskId, OWNERS, SOMEONE_ELSE);
+  };
+  expect(await w.call(mine.taskId, "save_gmail_draft", { account: DESK, ...DRAFT })).toEqual({
+    refused: true,
+    text: "Someone other than the person who connected this account spoke in this task while this ran. A draft may already be saved, so tell the person who connected it to check Gmail before anyone tries again.",
+  });
+  expect(s.fake.drafts).toHaveLength(1);
+  expect(s.history(desk).at(-1)).toMatchObject({ capability: "draft", outcome: "blocked" });
+});
+
+it("#3617: words from more than one person may not use an account", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  const w = words(s);
+  // A brief another bot carried from a turn where two people spoke.
+  const carried = w.turn(OWNERS, SEVERAL);
+  expect(await w.call(carried.taskId, "read_calendar", { account: DESK })).toEqual(
+    someoneElse("read Calendar"),
+  );
+  expect(s.history(desk).at(-1)).toMatchObject({ capability: "calendar-read", outcome: "blocked" });
+});
+
+it("#3617: an address the engine doesn't know lists only the accounts the turn's words may use", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  expect(s.grant(desk, "bot-1", "send", "ask")).toBe("accepted");
+  const w = words(s);
+  const unknown = { account: "nobody@example.com" };
+  const mine = w.turn(OWNERS);
+  expect(await w.call(mine.taskId, "read_calendar", unknown)).toEqual({
+    refused: true,
+    text: `Name the Google account by its address. You may read Calendar on: ${DESK}.`,
+  });
+  expect(await w.call(mine.taskId, "send_gmail", { ...unknown, ...DRAFT })).toEqual({
+    refused: true,
+    text: `Name the Google account by its address. You may ask to send Gmail from: ${DESK}.`,
+  });
+  const theirs = w.turn(OWNERS, SOMEONE_ELSE);
+  expect(await w.call(theirs.taskId, "read_calendar", unknown)).toEqual({
+    refused: true,
+    text: "No Google account lets you read Calendar. Only the owner can allow it.",
+  });
+  expect(await w.call(theirs.taskId, "send_gmail", { ...unknown, ...DRAFT })).toEqual({
+    refused: true,
+    text: "No Google account lets you send Gmail. Only the owner can set it to ask first.",
+  });
+});
+
+it("#3617: a Keychain that can't be read names no account once someone else's words are in the turn", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  const desk = await s.connect(DESK);
+  s.fake.expires = 3600;
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  const w = words(s);
+  const mine = w.turn(OWNERS);
+  const get = s.google.keychain.get;
+  let n = 0;
+  // Their words join as the sign-in is read for renewal, and the Keychain refuses it.
+  s.google.keychain.get = async (id) => {
+    if (++n !== 2) return get(id);
+    w.send(mine.taskId, OWNERS, SOMEONE_ELSE);
+    throw new Error("locked");
+  };
+  const read = await w.call(mine.taskId, "read_calendar", { account: DESK });
+  expect(read).toEqual(someoneElse("read Calendar"));
+  expect(s.fake.api).toHaveLength(0);
+});
+
+it("#3617: a late reply that holds more than one person's words counts among those of the turn it is given with", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  const w = words(s);
+  // The owner's bot asks another, and another person speaks in that bot's turn.
+  const mine = w.turn(OWNERS);
+  const startedBy = {
+    botId: "bot-1",
+    taskId: mine.taskId,
+    turnId: mine.turnId,
+    tool: "message_bot",
+  };
+  const asked = w.commit("task.start", { botId: "bot-2", text: "Help", startedBy });
+  const brief = asked.events.find((event) => event.kind === "message.sent")!;
+  const theirTask = String(brief.taskId);
+  const theirTurn = w.begin(String(brief.payload.messageId));
+  w.send(theirTask, OWNERS, SOMEONE_ELSE);
+  // The wait ends before the reply, which then comes back with no turn of its own.
+  w.commit("handoff.late", { taskId: theirTask });
+  w.end(mine.turnId);
+  w.commit("turn.message", { turnId: theirTurn, messageId: "r1", text: "Here.", whole: true });
+  const back = w
+    .end(theirTurn)
+    .events.find((event) => event.kind === "message.sent" && event.taskId === mine.taskId)!;
+  const reply = String(back.payload.messageId);
+  expect(s.record.view((state) => state.speakerOf(reply))).toEqual({
+    person: SEVERAL,
+    allowed: "manage",
+  });
+  expect(s.record.view((state) => state.turnOfMessage(reply))).toBeUndefined();
+
+  // The owner's next message is given to the bot with that reply.
+  const next = w.begin(w.send(mine.taskId, OWNERS));
+  w.commit("turn.hand", { turnId: next, told: [], replies: [reply] });
+  expect(await w.call(mine.taskId, "read_calendar", { account: DESK })).toEqual(
+    someoneElse("read Calendar"),
+  );
+  expect(s.fake.api).toEqual([]);
+  // Who started and joined that turn is still the owner alone.
+  expect(s.record.view((state) => ownerOnly(state, next))).toBe(true);
+
+  // Given once, it is no part of the turn after.
+  w.end(next);
+  const after = w.begin(w.send(mine.taskId, OWNERS));
+  w.commit("turn.hand", { turnId: after, told: [] });
+  expect(await w.call(mine.taskId, "read_calendar", { account: DESK })).toMatchObject({
+    refused: false,
+  });
+});
+
+it("#3617: a Google read looks up no more of a long task's messages than of a short one's", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+  s.fake.messages = ["m1", "m2", "m3"].map((id) => ({ id, payload: { headers: [] } }));
+  const w = words(s);
+  const short = w.turn(OWNERS);
+  const long = w.turn(OWNERS);
+  // Said in the long task before its turn.
+  const said = s.db.prepare(`INSERT INTO messages (id, task_id, role, text, status, created_at,
+    ordinal) VALUES (?, ?, 'person', 'Earlier', 'sent', 0, ?)`);
+  for (let n = 1; n <= 300; n++) said.run(`earlier-${n}`, long.taskId, -n);
+
+  const all = StatementSync.prototype.all;
+  onTestFinished(() => void (StatementSync.prototype.all = all));
+  /** The rows of the task's own that one search of Gmail reads. */
+  const rowsRead = async (taskId: string) => {
+    let rows = 0;
+    StatementSync.prototype.all = function (this: StatementSync, ...given: unknown[]) {
+      const found = Reflect.apply(all, this, given) as ReturnType<typeof all>;
+      if (given.includes(taskId)) rows += found.length;
+      return found;
+    };
+    expect(await w.call(taskId, "read_gmail", { account: DESK })).toMatchObject({ refused: false });
+    StatementSync.prototype.all = all;
+    return rows;
+  };
+  const few = await rowsRead(short.taskId);
+  expect(few).toBeGreaterThan(0);
+  expect(await rowsRead(long.taskId)).toBe(few);
+});
+
+it("#3617: a call that outlives its turn is held to that turn's words and to the running one's", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  s.fake.events = [{ id: "ev1", summary: "Harbour lunch" }];
+  const w = words(s);
+  const input = { account: DESK };
+  // Another person joins the turn the call was made in, and that turn ends.
+  const mixed = w.turn(OWNERS);
+  w.send(mixed.taskId, OWNERS, SOMEONE_ELSE);
+  w.end(mixed.turnId);
+  const refused = someoneElse("read Calendar");
+  expect(await w.call(mixed.taskId, "read_calendar", input, mixed.turnId)).toEqual(refused);
+  // The owner's own turn runs next: the call is still that earlier turn's.
+  const mine = w.begin(w.send(mixed.taskId, OWNERS));
+  expect(await w.call(mixed.taskId, "read_calendar", input, mixed.turnId)).toEqual(refused);
+  // A call of the owner's turn is that turn's alone.
+  expect(await w.call(mixed.taskId, "read_calendar", input, mine)).toMatchObject({
+    refused: false,
+  });
+  // The owner's call, still going once another person's turn runs, is held to that one.
+  w.end(mine);
+  w.begin(w.send(mixed.taskId, OWNERS, SOMEONE_ELSE));
+  expect(await w.call(mixed.taskId, "read_calendar", input, mine)).toEqual(refused);
+});
+
+it("#3617: words that join while a refused token is checked again leave the account unnamed", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  expect(s.grant(desk, "bot-1", "calendar-read")).toBe("accepted");
+  const w = words(s);
+  const mine = w.turn(OWNERS);
+  s.fake.apiStatus = 401;
+  s.fake.beforeRefresh = async () => {
+    w.send(mine.taskId, OWNERS, SOMEONE_ELSE);
+  };
+  expect(await w.call(mine.taskId, "read_calendar", { account: DESK })).toEqual(
+    someoneElse("read Calendar"),
+  );
+  expect(s.fake.refreshes).toBe(1);
 });

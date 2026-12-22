@@ -12,15 +12,16 @@ import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
-import { CONNECTION_PROJECTORS, connectionView } from "./connections/record.ts";
+import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { chainOf } from "./tasks/chain.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
-import { queueTurn, refreshTask, TURN_PROJECTORS, turnView } from "./turns/state.ts";
+import { queueTurn, refreshTask, toRequest, TURN_PROJECTORS, turnView } from "./turns/state.ts";
 import { RETRY_PROJECTORS, retryView } from "./turns/retry.ts";
+import { speakerColumns, speakerFrom } from "./turns/speaker.ts";
 import type {
   LinkState,
   Message,
@@ -212,6 +213,15 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
              JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
+const SQL_SPEAKER = "SELECT person_id, allowed FROM messages WHERE id = ?";
+// The turn's own message, every person's message in the turns given, and the replies that came back
+// late and were given with it, by the mark they share (`SQL_LATE_REPLIES`).
+const SQL_WORDS_OF = `SELECT person_id, allowed, id <> ?2 AND turn_id IS NULL AS late FROM messages
+           WHERE task_id = ?1 AND (id = ?2
+             OR (role = 'person' AND turn_id IN (SELECT value FROM json_each(?3)))
+             OR (from_task IS NOT NULL
+               AND handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
+               AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = messages.id)))`;
 const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
              JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
              JOIN json_each(messages.links_json) AS link
@@ -291,6 +301,17 @@ export function stateView(
     sentByClient(id) {
       return stmt(db, SQL_SENT_BY_CLIENT).get(id)?.by_client === 1;
     },
+    speakerOf(id) {
+      return speakerFrom(stmt(db, SQL_SPEAKER).get(id));
+    },
+    wordsOf({ taskId, messageId }, turnIds) {
+      return stmt(db, SQL_WORDS_OF)
+        .all(taskId, messageId, JSON.stringify(turnIds))
+        .map((row) => ({ ...speakerFrom(row), late: row.late === 1 }));
+    },
+    ownerPerson() {
+      return readMeta(db, LOCAL_PERSON) ?? null;
+    },
     linkReach(botId, taskId, linkedId) {
       const links = stmt(db, SQL_LINK_REACH)
         .all(taskId, botId, linkedId)
@@ -319,6 +340,14 @@ export function stateView(
           ? [request]
           : [];
       }),
+    unansweredMail: () =>
+      db
+        .prepare(
+          `SELECT * FROM requests WHERE status = 'open'
+             AND json_extract(action_json, '$.mail.state') = 'waiting' ORDER BY rowid`,
+        )
+        .all()
+        .map(toRequest),
     ...retryView(db),
     ...botView(db, botsRoot),
     ...makeView(db),
@@ -388,8 +417,9 @@ export const PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
-         reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
+         person_id, allowed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -415,6 +445,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.quotes == null ? null : JSON.stringify(event.payload.quotes),
       callOf(event.payload.call),
       missedRun == null ? null : JSON.stringify(missedRun),
+      ...speakerColumns(db, event.payload.speaker),
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);

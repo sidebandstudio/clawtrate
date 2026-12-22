@@ -57,6 +57,7 @@ export type ScriptStep =
       readonly input?: unknown;
       readonly status?: WorkItemStatus;
       readonly changes?: readonly ChangedFile[];
+      readonly reads?: readonly string[];
     }
   /** Asks, and waits for the answer before the next step. */
   | {
@@ -339,7 +340,7 @@ class ScriptedSession implements AgentSession {
       if (step.type === "end") return this.#end(turn, step);
       if (step.type === "say") this.#say(turn, step);
       else if (step.type === "work") {
-        const { id, kind, title, detail, input, changes } = step;
+        const { id, kind, title, detail, input, changes, reads } = step;
         const status = step.status ?? "running";
         const shown = {
           type: "work_item",
@@ -351,6 +352,7 @@ class ScriptedSession implements AgentSession {
           ...(detail === undefined ? {} : { detail }),
           ...(input === undefined ? {} : { input }),
           ...(changes === undefined ? {} : { changes }),
+          ...(reads === undefined ? {} : { reads }),
         } as const;
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {

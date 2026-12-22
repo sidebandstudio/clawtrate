@@ -51,6 +51,11 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
     { bot: "Bo", subscription: "codex", model: "gpt-b" },
     'Change what "Bo" runs on: gpt-b on codex',
   ],
+  [
+    "add_subscription",
+    { agent: "codex", name: "Work" },
+    'Add a subscription of Codex named "Work"',
+  ],
   ["resume_routine", { routine_id: "routine-1" }, "Turn a routine back on"],
   [
     "change_routine_schedule",
@@ -68,7 +73,7 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
     "Change the message of a routine: Check the tide tables.",
   ],
   // The agent as the call wrote it is never shown: the engine's own card names it.
-  ["sign_in_agent", { agent: "codex" }, "Open an agent's sign-in page on this computer"],
+  ["sign_in_agent", { agent: "codex" }, "Open an agent's sign-in page on the bot's computer"],
 ];
 
 /** The tools an engine that asks itself names to the session. */
@@ -182,8 +187,9 @@ describe("a card for one of the engine's tools", () => {
     expect(engineToolPrompt("schedule_check_in", {})).toBe("Schedule a routine");
     expect(engineToolPrompt("set_bot_model", {})).toBe("Change what it runs on: a model");
     expect(engineToolPrompt("sign_in_agent", {})).toBe(
-      "Open an agent's sign-in page on this computer",
+      "Open an agent's sign-in page on the bot's computer",
     );
+    expect(engineToolPrompt("add_subscription", {})).toBe("Add a subscription");
     expect(engineToolPrompt("tidy_folder", {})).toBe("Tidy folder, with nothing given");
     for (const tool of [...ASKING.map(([name]) => name), ...OWN_TOOLS, "tidy_folder"]) {
       for (const input of [{}, { x: 1 }, { text: "" }]) {
@@ -818,7 +824,7 @@ describe("in ask, the Codex adapter", () => {
     const [shown] = await playedTurns([turn], true);
     expect(shown).toHaveLength(2);
     expect(shown![0]).toMatchObject({
-      prompt: "Open an agent's sign-in page on this computer",
+      prompt: "Open an agent's sign-in page on the bot's computer",
       ownerOnly: true,
     });
     expect(shown![1]).not.toHaveProperty("ownerOnly");

@@ -177,6 +177,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_COMMAND_ARGS` 16: arguments of each pending or settled approval
   - `MAX_CREATIONS` 8: unsettled creations
   - `MAX_FILES_PER_MESSAGE` 20: files per outbox message
+  - `MAX_FILES_READ_PER_RUN` 50: files the person gave the bot that a run read, as many as a bot can be given
   - `MAX_HISTORY_BLOCKS` 300: history blocks per page
   - `MAX_HISTORY_ITEMS` 200: history items
   - `MAX_INTER_SESSION` 64: inter-session messages
@@ -201,6 +202,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_STEERS_PER_RUN` 8: steers a run took in
   - `MAX_STEER_ALIAS_COUNT` 16: steer aliases
   - `MAX_STEPS_PER_TASK` 128: steps per task across its runs
+  - `MAX_TASK_FILES_READ` 100: files read per task across its runs, the newest runs' first kept
   - `MAX_TRACKED_TASKS` 8: followed tasks, counting creations, which is also the most a host may set (`ClientOptions.limits.trackedTasks`; a smaller device sets fewer)
   - `MAX_UNROUTED` 16: unrouted approvals
 
@@ -318,7 +320,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
 
 - **Per task**, count × cap:
 
-  - Runs: 32 runs without their steps, plus 128 steps shared by the task's runs
+  - Runs: 32 runs without their steps, plus 128 steps and 100 files read shared by the task's runs
   - Outbox: 16 outgoing messages
   - Questions: (4 pending + 4 settled) question cards
   - Approvals: (16 pending + 8 settled) approval cards
@@ -400,6 +402,7 @@ When a bot's answer ends with `MEDIA:` lines, the gateway stages each file and t
 - Nothing is read until the person presses Save. The bytes come the way a bot's picture does (`packages/core/src/chat-files.ts`): `artifacts.download` at `operator.read` issues a ticketed download on the gateway's own origin, and only that is fetched. They then go to the host's save. The address a block names is never used. The read carries the stamp of the gateway that drew the row (`GatewayStamp`), so a Save pressed after another gateway took the address is refused before anything is asked.
 - Save offers files up to `MAX_SAVE_BYTES` (5 MiB), the most the host saves for a viewer. The gateway stages documents up to 100 MiB, so a larger file keeps its row and says it is too large to save here.
 - "Saved" shows only after the host's save says the bytes are there. A browser host can only start a download, so its row says the file went to the browser's downloads.
+- A message's menu saves all the files drawn under it into one folder (`writeNew`, `apps/desktop/src/main/save.ts`). There the person confirms no names, so nothing is ever replaced: a file takes its name by a hard link, which the disk itself refuses when something has that name, or, on a disk without them, claims it with an empty file made only where none is and moves the whole file over that, if it is still empty and its own. A stick pulled out part way leaves an empty file at worst, never a cut one that looks whole. FAT and exFAT give every empty file one number, so there another program's empty file put in the claim's place in that moment can't be told from it. Looking first would leave a moment for another save, and would miss two names the disk holds to be one. After the first download mark that gets stuck the rest of that save is written unmarked, since each would wait two seconds more. Why a file failed isn't given to the page: a file system's own words name the folder.
 - Choosing the row opens the file in the Work pane (`packages/ui/src/work/ArtifactReader.tsx`, work-pane.md section 13). The pane reads it the same way, with the same stamp and the same 5 MiB limit, so the pane shows nothing that Save could not save. A file the gateway says is larger is never read: the pane names the limit. The body depends on the bytes, not only on the name. A PDF must start as one, text must be UTF-8 with no NUL, and a picture's bytes must match its type. Anything else gets its facts and Download. When the gateway says it has no content (`artifact_download_unsupported`), or names an address outside its own origin, nothing is fetched, and the pane says which. The address elsewhere opens only when the person chooses "Open in your browser".
 - A PDF is drawn by `pdfjs-dist` 6.5.438 (Apache-2.0), which is bundled. It is about 444 KB, plus a 1.27 MB worker, both loaded only when a PDF is opened. It runs in a worker made from the app's own copy. It gets no address for character maps, standard fonts, colour profiles or its WebAssembly decoders (`useWasm: false`), so it fetches nothing, and a PDF that needs one of them is drawn without it. Its scripts never run and its annotation layer is not drawn (`AnnotationMode.DISABLE`), so a link is only text on the page. Nothing in it evaluates a string as code, and the app's content policy has no `'unsafe-eval'`. Its optional native canvas (`@napi-rs/canvas`, used only for rendering under Node) is never installed (`ignoredOptionalDependencies`). Only the pages near the view are drawn, and a page far from it gives its pixels back. The open file and its drawings live only while the pane shows it, never in the shared state.
 - Text and code are coloured by `lowlight` 3.3.0 (MIT), over highlight.js 11 (BSD-3-Clause) and its 37 common grammars. That is about 163 KB, loaded with the first file shown as code. The colouring only splits each line into spans that join back to that line. Copy and Download use the text and bytes as they came. A text over 262,144 characters is shown plain.

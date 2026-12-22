@@ -419,6 +419,28 @@ test.describe("asking about a file, its rules", () => {
     await expect(chips(page)).toHaveCount(2);
   });
 
+  test("#1504: each sheet keeps its own sort and filter while the workbook is open", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-sheet&${OTTO_DISK}&panel=closed&access=write`, "dark");
+    await budget(page).click();
+    await expect(reader(page)).toHaveAttribute("data-body", "xlsx");
+    const filter = reader(page).getByRole("textbox", { name: "Filter rows" });
+    const sorted = reader(page).locator("th[aria-sort]");
+    await sheet(page, "Hours").click();
+    await reader(page).locator('[data-head="0"]').click();
+    await expect(sorted).toHaveAttribute("aria-sort", "ascending");
+    await sheet(page, "Costs").click();
+    await expect(sorted).toHaveCount(0);
+    await filter.fill("a");
+    await sheet(page, "Hours").click();
+    await expect(sorted).toHaveAttribute("aria-sort", "ascending");
+    await expect(filter).toHaveValue("");
+    await sheet(page, "Costs").click();
+    await expect(sorted).toHaveCount(0);
+    await expect(filter).toHaveValue("a");
+  });
+
   test("#3864: a sheet named constructor, __proto__ or toString is only a name", async ({
     page,
   }) => {

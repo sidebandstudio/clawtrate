@@ -25,7 +25,6 @@ import {
 import { SKILL_NAME_REFUSED } from "../src/bots/skill-edits.ts";
 import { botCallers, botReaders, createBotResolver } from "../src/bots/work.ts";
 import { CALL_SCOPES, COMMAND_SCOPES, READ_SCOPES } from "../src/wire/scopes.ts";
-import { SCHEMA_VERSION } from "../src/schema.ts";
 import { BEFORE_IMPORTED_FILES, recordPath, testConnection, testRecord } from "./helpers.ts";
 
 /** The test record's ready bot `bot-1`, its folder, and its calls and reads. */
@@ -134,9 +133,7 @@ describe("references a person gives a bot", () => {
     const before = record.referencesGiven("bot-1");
     record.close();
     const db = new DatabaseSync(path);
-    db.exec(
-      `${BEFORE_IMPORTED_FILES} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
-    );
+    db.exec(`${BEFORE_IMPORTED_FILES} UPDATE meta SET value = '83' WHERE key = 'schema_version';`);
     db.close();
     expect(testRecord(path).referencesGiven("bot-1")).toEqual(before);
     expect(before).toEqual([expect.not.objectContaining({ imported: true })]);

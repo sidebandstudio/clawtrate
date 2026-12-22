@@ -1,6 +1,7 @@
 {
   "about": "Every action of Settings and Computers, as test/settings-parity.test.ts finds them in the screens' code, and the bot tool that makes each. notYet may only shrink.",
   "tools": {
+    "addSubscription": "add_subscription",
     "changeBotAccount": "set_bot_model",
     "findAccounts": "list_subscriptions",
     "refreshAccounts": "refresh_models",
@@ -74,6 +75,7 @@
   ],
   "reads": [
     "askAgent",
+    "checkBotReferences",
     "importHomes",
     "importPreview",
     "importResult",
@@ -98,11 +100,15 @@
   ],
   "person": [
     "addBotReference",
+    "moveAllow",
     "moveBot",
+    "moveBots",
     "removeBotReference",
     "sendAgentSignInCode",
     "setGoogleAccess",
-    "undoBotName"
+    "undoBotName",
+    "workCode",
+    "workMachineRemove"
   ],
   "gateway": [
     "allowBotModel",

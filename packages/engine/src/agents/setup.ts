@@ -28,7 +28,12 @@ import {
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
-import { checkHome, homeChangedLine, signingInLine } from "../subscriptions/record.ts";
+import {
+  checkHome,
+  homeChangedLine,
+  signingInLine,
+  type Subscription,
+} from "../subscriptions/record.ts";
 import type { TurnClock } from "../turns/runner.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
@@ -450,6 +455,12 @@ export interface AgentWork {
     agent: BotAgent;
     isDefault: boolean;
   }): SubscriptionSignIn | undefined;
+  /**
+   * Whether the last finished look of a named subscription, given as the record has it, found it
+   * signed in. It reads nothing from the record, so a write can ask it while it decides, where
+   * `signInOf` can't be called.
+   */
+  foundSignedIn(subscription: Subscription): boolean;
   /** `listener` is called when what `list` shows has changed; the function returned stops it. */
   subscribe(listener: () => void): () => void;
   /** Looks at each agent's default subscription. */
@@ -1675,6 +1686,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     list,
     signInOf,
     signInUntilEnded,
+    foundSignedIn({ id, homeChanged, homeIdentity }) {
+      const seen = named.get(id);
+      return seen?.state === "ready" && !homeChanged && seen.identity === homeIdentity;
+    },
     async endSignInOf(id) {
       const going = signIns.get(id);
       if (going !== undefined) endSignIn(going.target, going, "not-finished", true, "stopped");

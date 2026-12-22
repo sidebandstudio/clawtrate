@@ -122,7 +122,10 @@ export const WorkPanel = memo(function WorkPanel({
   transcripts,
   edge = null,
   machine = null,
+  exchange = null,
 }: {
+  /** An exchange between two bots, in the place of everything else here until it is closed. */
+  exchange?: ReactNode;
   /** The pane's inner edge, to drag its width (`PanelEdge`); null where it has no width of its own. */
   edge?: ReactNode;
   /** The engine or gateway last verified, by its id (the shell's): another is another machine. */
@@ -329,7 +332,7 @@ export const WorkPanel = memo(function WorkPanel({
       type="button"
       className="icon-button work-close"
       data-variant="quiet"
-      ref={closeRef}
+      ref={exchange ? undefined : closeRef}
       onClick={onClose}
       aria-label="Close work panel"
       title="Close (Esc)"
@@ -354,7 +357,7 @@ export const WorkPanel = memo(function WorkPanel({
       {/* The reading view is the file alone: the pane's own chrome is put away while it shows. */}
       <div
         className="work-chrome"
-        hidden={wide}
+        hidden={wide || Boolean(exchange)}
         data-testid="work-chrome"
         data-page={onSettings ? "settings" : undefined}
       >
@@ -467,7 +470,8 @@ export const WorkPanel = memo(function WorkPanel({
           />
         )}
       </div>
-      <div className="work-sections">
+      {exchange}
+      <div className="work-sections" hidden={Boolean(exchange)}>
         <div
           role="tabpanel"
           id="work-tabpanel-details"

@@ -55,7 +55,14 @@ import {
   type ShownStamp,
 } from "./stamp.ts";
 import { copyText } from "./clipboard.ts";
-import { computerLabel, engineMachine, gatewayLabel, machineName, rowTime } from "./format.ts";
+import {
+  allowedOn,
+  computerLabel,
+  engineMachine,
+  gatewayLabel,
+  machineName,
+  rowTime,
+} from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { railAge, railClock, runDuration } from "./railTime.ts";
 import { forgetFailure } from "./forget.ts";
@@ -3126,6 +3133,7 @@ export const Rail = memo(function Rail({
               bots={bots}
               tasksByBot={tasksByBot}
               place={`${botHomeId ?? ""}\n${connection.gatewayId ?? ""}`}
+              on={allowedOn(connection)}
               onOpen={openTask}
             />
           )}

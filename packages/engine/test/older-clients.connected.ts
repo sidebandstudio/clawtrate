@@ -1100,6 +1100,65 @@ describe.each(ROWS)(
   },
 );
 
+describe.each(ROWS)(
+  "$tag, showing a call that read a file the person gave the bot",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3867: draws it exactly as the same call without the file, in a snapshot and live", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** The same read twice in one turn: the second with the file the engine found it read. */
+      const pair = (turnId: string, at: string) => {
+        const call = {
+          turnId,
+          kind: "tool_call",
+          status: "completed",
+          title: "Read",
+          detail: "/work/references/trip.txt",
+        };
+        e.ok("turn.item", { ...call, itemId: `${at}-plain` });
+        e.ok("turn.item", {
+          ...call,
+          itemId: `${at}-named`,
+          filesRead: [{ name: "trip.txt", addedAt: 1 }],
+        });
+      };
+      e.ok("message.send", { taskId: own, text: "When does it leave?" });
+      const first = e.turns(own)[0]!.id;
+      e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+      pair(first, "kept");
+      e.ok("turn.end", { turnId: first, status: "finished" });
+      expect(
+        e
+          .record()
+          .snapshot(own)
+          .items.map((item) => item.filesRead ?? null),
+      ).toEqual([null, [{ name: "trip.txt", addedAt: 1 }]]);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      await holding(older);
+      const kept = await details(older, (got) => got.calls.length >= 2);
+      expect(kept.thrown).toEqual([]);
+      expect(kept.calls).toHaveLength(2);
+      expect(kept.calls[1]).toEqual(kept.calls[0]);
+
+      // Live, as a turn reports them.
+      e.ok("message.send", { taskId: own, text: "Again" });
+      const second = e.turns(own).at(-1)!.id;
+      e.ok("turn.begin", { turnId: second, subscriptionId: "codex" });
+      pair(second, "live");
+      const live = await details(older, (got) => got.calls.length >= 4);
+      expect(live.thrown).toEqual([]);
+      expect(live.calls[3]).toEqual(live.calls[2]);
+      expect(live.calls[2]).toEqual(kept.calls[0]);
+      e.ok("turn.end", { turnId: second, status: "finished" });
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // The line that says a bot can't use Clawtrate's tools is a kind no released app draws: each leaves
 // it out, in a snapshot and live, and draws the rest of the conversation as before.
 describe.each(ROWS)(
@@ -2266,6 +2325,51 @@ describe.each(PINNED)(
       };
       await check(older);
       await check(await app(dir, port, taskId));
+    });
+  },
+);
+
+// A release from before `fromBot` names a found message only by its role and the bot whose task it
+// is in, and opens it under that bot. The brief of a task a bot started is sent as that bot's own
+// words, so it names that bot (#4355). A message another bot sent stays under the task it is in,
+// so it still opens there, and the release names it as the person's, as it did before.
+describe.each(PINNED)(
+  "$tag, searching the messages of tasks a bot started",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4355: names the bot as the sender of the brief of a task it started", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      addBot(e.path, "bo", "codex");
+      const own = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const startedBy = { botId: "ada", taskId: own };
+      const start = (botId: string, text: string) => {
+        const { events } = e.ok("task.start", { botId, text, startedBy });
+        const sent = events.find((event) => event.kind === "message.sent");
+        return { taskId: String(events[0]?.taskId), messageId: String(sent?.payload.messageId) };
+      };
+      const brief = start("ada", "Prune the ferns");
+      const toBo = start("bo", "Water the ferns");
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, own);
+      for (let tries = 0; ; tries++) {
+        const { tasks } = ((await older.ask("state")) as { state: Held }).state;
+        if (tasks.ada?.includes(brief.taskId) && tasks.bo?.includes(toBo.taskId)) break;
+        if (tries > 200) throw new Error(`Never listed: ${JSON.stringify(tasks)}`);
+        await new Promise((done) => setTimeout(done, 25));
+      }
+      const found = (await older.ask("search ferns")) as {
+        hits: { messageId: string; botId: string; role: string }[];
+        thrown: string[];
+      };
+      expect(found.thrown).toEqual([]);
+      expect(found.hits).toHaveLength(2);
+      expect(found.hits).toEqual(
+        expect.arrayContaining([
+          { messageId: brief.messageId, botId: "ada", role: "assistant" },
+          { messageId: toBo.messageId, botId: "bo", role: "user" },
+        ]),
+      );
     });
   },
 );

@@ -909,7 +909,7 @@ function build(
         }),
       };
     case "messaged-replied": {
-      // An earlier exchange with Marlow in the same run, for "Show full exchange".
+      // An earlier exchange with Marlow in the same run.
       const earlier = new Builder(CARD_TASK, now)
         .start(ago(3))
         .toolStart(

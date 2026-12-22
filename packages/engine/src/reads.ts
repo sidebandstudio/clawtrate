@@ -6,6 +6,7 @@ import { CHECKIN_READERS } from "./checkins/reads.ts";
 import { readAccess } from "./connections/log.ts";
 import { IMPORT_STARTED_READERS } from "./import/started.ts";
 import { TASK_READERS } from "./tasks/state.ts";
+import { EXCHANGE_READERS } from "./tools/exchange.ts";
 import { TOOL_READERS } from "./tools/record.ts";
 import { SUBSCRIPTION_READERS } from "./subscriptions/record.ts";
 import { TASK_CHANGE_READERS } from "./turns/changes.ts";
@@ -16,6 +17,7 @@ import type { Reader } from "./types.ts";
 export const READERS: Record<string, Reader> = {
   ...TASK_READERS,
   ...TOOL_READERS,
+  ...EXCHANGE_READERS,
   ...CHECKIN_READERS,
   "connection.log": readAccess,
   ...BRIEF_READERS,

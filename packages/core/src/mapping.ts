@@ -26,7 +26,6 @@ import {
   type UpdateNoticeScope,
 } from "./update-notice.ts";
 import type {
-  Bot,
   QuietTail,
   Task,
   TaskContext,
@@ -64,37 +63,6 @@ export function safeAvatarUrl(value: unknown): string | null {
   if (/^data:image\/(png|jpeg|webp|gif);base64,/i.test(url)) return url;
   if (/^https:\/\//i.test(url)) return url;
   return null;
-}
-
-/** `agents.list` result to bots, default bot first, system agents hidden. */
-export function mapAgents(result: unknown): Bot[] {
-  const record = asRecord(result);
-  if (!record) return [];
-  const defaultId = str(record.defaultId);
-  // With no owner the gateway still names a `defaultId`: only its first bot (F-562).
-  const ownerless = record.selectionRequired === true;
-  const bots: Bot[] = [];
-  for (const entry of arr(record.agents)) {
-    const agent = asRecord(entry);
-    const id = str(agent?.id);
-    if (!agent || !id || agent.kind === "system") continue;
-    const identity = asRecord(agent.identity) ?? {};
-    const model = asRecord(agent.model);
-    bots.push({
-      id,
-      name: str(identity.name) ?? str(agent.name) ?? id,
-      emoji: str(identity.emoji),
-      avatarUrl: safeAvatarUrl(identity.avatarUrl),
-      theme: str(identity.theme),
-      model: str(model?.primary) ?? (typeof agent.model === "string" ? agent.model : null),
-      isDefault: id === defaultId,
-      ...(ownerless && id === defaultId ? { ownerless: true } : {}),
-      ...(Number.isSafeInteger(agent.createdAt) && (agent.createdAt as number) >= 0
-        ? { createdAt: agent.createdAt as number }
-        : {}),
-    });
-  }
-  return bots.sort((a, b) => Number(b.isDefault) - Number(a.isDefault));
 }
 
 /**

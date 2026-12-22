@@ -754,6 +754,7 @@
 }
 
 .peer-line-body > .card-actions {
+  row-gap: 6px;
   padding-top: 8px;
   border-top: 1px solid var(--border);
 }
