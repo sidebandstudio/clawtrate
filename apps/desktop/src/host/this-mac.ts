@@ -537,6 +537,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
 
   /** The app quits: nothing more is done. */
   let closed = false;
+  const quit = new AbortController();
   /** The app opens on it, with no engine of its own. */
   let on = false;
   let told = () => {};
@@ -744,6 +745,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       code,
       name: deviceName,
       expired: () => false,
+      // This Mac's own background engine, by the id its control socket gave.
+      here: true,
+      quit: quit.signal,
     });
     if ("refused" in outcome) {
       const mismatch = outcome.error?.code === "PROTOCOL_MISMATCH";
@@ -1031,6 +1035,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     const client = createEngineClient({
       device: kept.device,
       open: (url) => open(url, kept),
+      here: true,
       reconnect: false,
     });
     // One the app's own code made is for this Mac at any port; a typed code's, for its address.
@@ -1261,6 +1266,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       // The session is given with each connect: there may be none yet.
       device: { id: "", token: "" },
       open: (url) => open(url, held!),
+      here: true,
       reconnect: false,
       fileLimits: ENGINE_SEND_LIMITS,
       showsFiles: true,
@@ -1361,6 +1367,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     /** The app quits. */
     async function stop() {
       closed = true;
+      quit.abort();
       end();
     }
     function end() {

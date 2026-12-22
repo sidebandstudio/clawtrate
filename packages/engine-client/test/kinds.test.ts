@@ -22,7 +22,7 @@ const EVERY: Record<Kind, 0> = {
   machineConnectAgain: 0, machineRemove: 0, machineForget: 0, machineUse: 0, machinePhoneRemove: 0, machineVerify: 0,
   pairedDevices: 0, pairedDeviceRename: 0, pairedDeviceRemove: 0,
   workCode: 0, workMachineRemove: 0,
-  moveBots: 0, moveAllow: 0,
+  moveBots: 0, moveAllow: 0, answerJoin: 0,
   suspend: 0, retry: 0, helpCheck: 0, helpRepair: 0, helpClose: 0, openSession: 0, closeSession: 0,
   reloadSession: 0, loadEarlier: 0, keepPlace: 0, requestAccess: 0, requestFullControl: 0, dismissFullControl: 0,
   sendMessage: 0, answerLateQuestion: 0, setReaction: 0, setTurnLimit: 0,

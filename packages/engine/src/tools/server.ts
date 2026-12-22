@@ -30,7 +30,7 @@ import type {
 } from "@modelcontextprotocol/sdk/types.js";
 import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
-import { ownerOnly as isOwnerOnly, wordsMayManage } from "../turns/speaker.ts";
+import { ownerOnly as isOwnerOnly, ownersWords, wordsMayManage } from "../turns/speaker.ts";
 import type { EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import { TASK_FILES_FOLDER } from "../turns/files.ts";
 import type { FilesRefused } from "../wire/frames.ts";
@@ -71,6 +71,8 @@ import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
 import { createTurnSignIns, signInAgent } from "./sign-in.ts";
+import { COMPUTERS_TOOLS } from "./computers.ts";
+import type { ComputerRequests } from "../computer-requests.ts";
 import { setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import {
   RuledOut,
@@ -126,6 +128,8 @@ export const TOOLS: readonly Tool[] = [
   ...RUN_SETTING_TOOLS,
   ...SETTINGS_TOOLS,
   signInAgent,
+  // Offered with or without an app open: the call says what to open or update (#3873).
+  ...COMPUTERS_TOOLS,
 ];
 
 /**
@@ -140,6 +144,7 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
       tool !== makeBot &&
       tool !== sendFile &&
       tool !== signInAgent &&
+      !(COMPUTERS_TOOLS as readonly Tool[]).includes(tool) &&
       ![rememberTool, forgetTool, replaceMemoryTool].includes(tool) &&
       !SETTINGS_TOOLS.includes(tool),
   ),
@@ -165,7 +170,7 @@ const MANAGING: ReadonlySet<Tool> = new Set([
   setOwnModel,
 ]);
 const NOT_MANAGING =
-  "Someone in this task can't change bot settings, so you can't make this change here.";
+  "Someone whose words you were given can't change bot settings, so you can't make this change here.";
 
 export interface ToolEndpointOptions {
   /** Absent while off. A standalone Mac engine without its app gets null. */
@@ -177,6 +182,8 @@ export interface ToolEndpointOptions {
   record: EngineRecord;
   /** The agents' programs, for the tools of Settings › Subscriptions; absent where none are looked at. */
   programs?: ToolPrograms;
+  /** The owner's apps that carry out a change to their computers, for the Computers tools. */
+  computers?: ComputerRequests;
   botsRoot: string;
   /** The engine's own folder: handed-over files are stored under `files` in it. */
   home: string;
@@ -470,6 +477,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     taskId: grant.taskId,
     record,
     ...(options.programs === undefined ? {} : { programs: options.programs }),
+    ...(options.computers === undefined ? {} : { computers: options.computers }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
     profile: join(options.home, PROFILE_FOLDER),
@@ -540,6 +548,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     startedThisTurn: (turnId) => startedIn(grant, turnId),
     signInsOf: signIns.of,
     ownerOnly,
+    ownersWords: (turnId) => record.view((state) => ownersWords(state, turnId)),
+    ...(options.computerName && { computerName: options.computerName }),
     stillAsks,
   });
 

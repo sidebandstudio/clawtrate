@@ -19,10 +19,18 @@ import { chainOf } from "./tasks/chain.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
-import { queueTurn, refreshTask, toRequest, TURN_PROJECTORS, turnView } from "./turns/state.ts";
-import { RETRY_PROJECTORS, retryView } from "./turns/retry.ts";
+import {
+  givenLate,
+  queueTurn,
+  refreshTask,
+  toRequest,
+  TURN_PROJECTORS,
+  turnView,
+} from "./turns/state.ts";
+import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
 import { runLimitView } from "./turns/run-limit.ts";
 import { speakerColumns, speakerFrom } from "./turns/speaker.ts";
+import { REPLY_GIVEN } from "./turns/task-result.ts";
 import type {
   LinkState,
   Message,
@@ -113,33 +121,37 @@ type KeptHandedTo = Pick<HandedTo, "botId" | "taskId">;
 /**
  * How the run of each person's message handed to another bot ended, by the task it started, from
  * its latest attempt: `stopped`, also when its turn is gone from a task that is still there,
- * cancelled before it began; `failed`, but not while a retry after a plan's limit can still come,
- * one with a reset to come whose retry was not cancelled; `no-reply` once it finished and no answer
- * came back, as for a run that said nothing or only sent files. None while it waits or runs, or
- * once its answer came back.
+ * cancelled before it began; `failed`, a failure on a plan's limit only once no retry can come
+ * (`limit`, weighed by `retryMayCome`); `no-reply` once it finished and no answer came back, as for
+ * a run that said nothing or only sent files. None while it waits or runs, or once its answer came
+ * back.
  */
-const HANDED_ENDS_SQL = `SELECT h.task_id, CASE
+const HANDED_ENDS_SQL = `SELECT h.task_id, latest.id AS latest_id, CASE
     WHEN NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.id = h.task_id) THEN NULL
     WHEN first.id IS NULL THEN 'stopped'
-    ELSE (SELECT CASE
-        WHEN latest.status = 'stopped' THEN 'stopped'
-        WHEN latest.status = 'failed' AND latest.failure_kind = 'usage-limit'
-          AND latest.resets_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM retries
-            WHERE retries.turn_id = latest.id AND retries.state = 'cancelled') THEN NULL
-        WHEN latest.status = 'failed' THEN 'failed'
-        WHEN latest.status = 'finished' AND NOT EXISTS (SELECT 1 FROM messages
-          WHERE messages.task_id = h.source_task_id AND messages.from_task = h.task_id)
-          THEN 'no-reply' END
-      FROM turns latest WHERE latest.message_id = first.message_id
-      ORDER BY latest.rowid DESC LIMIT 1) END AS ended
+    WHEN latest.status = 'stopped' THEN 'stopped'
+    WHEN latest.status = 'failed' AND latest.failure_kind = 'usage-limit' THEN 'limit'
+    WHEN latest.status = 'failed' THEN 'failed'
+    WHEN latest.status = 'finished' AND NOT EXISTS (SELECT 1 FROM messages
+      WHERE messages.task_id = h.source_task_id AND messages.from_task = h.task_id)
+      THEN 'no-reply' END AS ended
   FROM handoffs h LEFT JOIN turns first ON first.id = h.turn_id
+  LEFT JOIN turns latest ON latest.id = (SELECT attempt.id FROM turns attempt
+    WHERE attempt.message_id = first.message_id ORDER BY attempt.rowid DESC LIMIT 1)
   WHERE h.tool = 'person' AND h.task_id IN (SELECT value FROM json_each(?))`;
 
+/** `HANDED_ENDS_SQL` for the tasks `ids`, a failure on a plan's limit weighed as of now. */
 function handedEnds(db: DatabaseSync, ids: readonly string[]): Map<string, HandedTo["end"]> {
   const ends = new Map<string, HandedTo["end"]>();
   if (ids.length === 0) return ends;
+  let view: StateView | undefined;
   for (const row of stmt(db, HANDED_ENDS_SQL).all(JSON.stringify(ids))) {
-    if (row.ended === "failed" || row.ended === "stopped" || row.ended === "no-reply")
+    if (row.ended === "limit") {
+      view ??= stateView(db);
+      const latest = view.turn(String(row.latest_id));
+      if (latest === undefined || !retryMayCome(view, latest, Date.now()))
+        ends.set(String(row.task_id), "failed");
+    } else if (row.ended === "failed" || row.ended === "stopped" || row.ended === "no-reply")
       ends.set(String(row.task_id), row.ended);
   }
   return ends;
@@ -262,11 +274,18 @@ const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
 const SQL_TASK_CHAIN = "SELECT chain_json FROM tasks WHERE id = ?";
 const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
 const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
+// A `message_bot` call's reply is its first turn's words. A person's handed message's answer may be
+// a retry's: the words of its latest attempt, the one that answered, never a file's caption.
 const SQL_MESSAGE_BOT_REPLY = `SELECT messages.* FROM handoffs
-  JOIN messages ON messages.task_id = handoffs.task_id AND messages.turn_id = handoffs.turn_id
+  JOIN messages ON messages.task_id = handoffs.task_id AND messages.turn_id = CASE handoffs.tool
+    WHEN 'person' THEN (SELECT attempt.id FROM turns first JOIN turns attempt
+      ON attempt.message_id = first.message_id WHERE first.id = handoffs.turn_id
+      ORDER BY attempt.rowid DESC LIMIT 1)
+    ELSE handoffs.turn_id END
   WHERE handoffs.tool IN ('message_bot', 'person') AND handoffs.source_task_id = ?
     AND handoffs.task_id = ?
-    AND messages.role = 'bot' ORDER BY messages.ordinal`;
+    AND messages.role = 'bot' AND (handoffs.tool <> 'person' OR messages.file_json IS NULL)
+  ORDER BY messages.ordinal`;
 const SQL_MESSAGE_BY_ID = "SELECT * FROM messages WHERE id = ?";
 const SQL_RECEIPT =
   "SELECT kind, status, made_json, accepted_at FROM receipts WHERE command_id = ?";
@@ -278,13 +297,12 @@ const SQL_GIVEN = "SELECT handed_at FROM messages WHERE id = ?";
 // retry finds those the attempt before it was given by its own message's mark. An answer goes too
 // once it is in no turn at all: one an archive set aside (`setAside`), never one given in its turn.
 // So does a person's message handed from the task straight to another bot, which no turn had.
+// `givenLate` is the one condition for this and for whose words count in the turn (`SQL_WORDS_OF`).
 const SQL_LATE_REPLIES = `SELECT late.* FROM turns
              JOIN messages AS asked ON asked.id = turns.message_id
              JOIN messages AS late ON late.task_id = turns.task_id
-               AND (late.from_task IS NOT NULL OR late.handed_to_json IS NOT NULL
-                 OR (late.answers_json IS NOT NULL AND late.turn_id IS NULL))
            WHERE turns.id = ?
-             AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = late.id)
+             AND ${givenLate("late")}
              AND CASE WHEN EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)
                THEN late.handed_at IS NULL OR late.handed_at = asked.handed_at
                ELSE late.handed_at IS NULL AND late.ordinal < asked.ordinal END
@@ -294,14 +312,21 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
 const SQL_SPEAKER = "SELECT person_id, allowed FROM messages WHERE id = ?";
-// The turn's own message, every person's message in the turns given, and the replies that came back
-// late and were given with it, by the mark they share (`SQL_LATE_REPLIES`).
-const SQL_WORDS_OF = `SELECT person_id, allowed, id <> ?2 AND turn_id IS NULL AS late FROM messages
+// The turn's own message, every person's message in the turns given, and all its bot was given late:
+// with its message, by the mark they share (`SQL_LATE_REPLIES`); an answer that came back to a call
+// of these turns and was given to a retry's call (`handoff.take`); and one a call waited for. Oldest
+// first, each reply a call waited for at the end, under the id of the task that gave it.
+const SQL_WORDS_OF = `SELECT id, person_id, allowed, by_client,
+             id <> ?2 AND turn_id IS NULL AS late, ordinal FROM messages
            WHERE task_id = ?1 AND (id = ?2
              OR (role = 'person' AND turn_id IN (SELECT value FROM json_each(?3)))
-             OR (from_task IS NOT NULL
-               AND handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
-               AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = messages.id)))`;
+             OR (${givenLate("messages")} AND handed_at IS NOT NULL
+               AND (handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
+                 OR from_task IN (SELECT task_id FROM handoffs WHERE tool = 'message_bot'
+                   AND source_turn_id IN (SELECT value FROM json_each(?3))))))
+           UNION ALL SELECT task_id, person_id, allowed, 0, 1, NULL FROM handoffs
+           WHERE reply_back = ${REPLY_GIVEN} AND source_turn_id IN (SELECT value FROM json_each(?3))
+           ORDER BY ordinal NULLS LAST`;
 // A message sent into a turn stays `steered` in it once given; an answer given in one never is.
 const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM messages
            WHERE task_id = ?1 AND (id = ?2
@@ -309,6 +334,16 @@ const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM m
                AND turn_id IN (SELECT value FROM json_each(?3))))
            ORDER BY id = ?2, ordinal DESC LIMIT 1`;
 const SQL_TASKS_STARTED = "SELECT tasks FROM message_starts WHERE first_message_id = ?";
+const SQL_TEAM = "SELECT 1 FROM people LIMIT 1";
+const SQL_PEOPLE_IN = `WITH team AS (SELECT MIN(added_at) AS began FROM people)
+           SELECT messages.person_id FROM messages, team
+           WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL)
+             AND (person_id IS NOT NULL
+               OR (created_at >= began AND source IS NULL))
+           UNION SELECT handoffs.person_id FROM handoffs
+             LEFT JOIN tasks ON tasks.id = handoffs.task_id, team
+           WHERE handoffs.source_task_id = ?1 AND handoffs.reply_back = ${REPLY_GIVEN}
+             AND (handoffs.person_id IS NOT NULL OR COALESCE(tasks.created_at, began) >= began)`;
 // The copy a task keeps of a person's message handed to another bot shows its links, and reaches
 // nothing: they were that bot's to read.
 const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
@@ -400,7 +435,12 @@ export function stateView(
     wordsOf({ taskId, messageId }, turnIds) {
       return stmt(db, SQL_WORDS_OF)
         .all(taskId, messageId, JSON.stringify(turnIds))
-        .map((row) => ({ ...speakerFrom(row), late: row.late === 1 }));
+        .map((row) => ({
+          ...speakerFrom(row),
+          id: String(row.id),
+          byClient: row.by_client === 1,
+          late: row.late === 1,
+        }));
     },
     firstMessage({ taskId, messageId }, turnIds) {
       const row = stmt(db, SQL_FIRST_MESSAGE).get(taskId, messageId, JSON.stringify(turnIds));
@@ -412,6 +452,11 @@ export function stateView(
     ownerPerson() {
       return readMeta(db, LOCAL_PERSON) ?? null;
     },
+    team: () => stmt(db, SQL_TEAM).get() !== undefined,
+    peopleIn: (taskId) =>
+      stmt(db, SQL_PEOPLE_IN)
+        .all(taskId)
+        .map((row) => speakerFrom(row).person),
     linkReach(botId, taskId, linkedId) {
       const links = stmt(db, SQL_LINK_REACH)
         .all(taskId, botId, linkedId)
@@ -519,8 +564,8 @@ export const PROJECTORS: Record<string, Projector> = {
   "task.created"(db, event) {
     db.prepare(
       `INSERT INTO tasks (id, bot_id, title, title_source, status, created_at, updated_at,
-         last_sequence, main)
-       VALUES (?, ?, ?, ?, 'idle', ?, ?, ?, ?)`,
+         last_sequence, main, person_id)
+       VALUES (?, ?, ?, ?, 'idle', ?, ?, ?, ?, ?)`,
     ).run(
       event.taskId,
       text(event, "botId"),
@@ -530,6 +575,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.occurredAt,
       event.sequence,
       event.payload.main === true ? 1 : 0,
+      speakerColumns(db, event.payload.speaker)[0],
     );
   },
   "message.sent"(db, event) {

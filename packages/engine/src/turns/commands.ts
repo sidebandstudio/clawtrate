@@ -22,7 +22,13 @@ import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
 import { firstMessageOf } from "./first-message.ts";
 import { carried } from "./speaker.ts";
-import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
+import {
+  cancelRetriesForMessage,
+  deleteAttempts,
+  folderHolds,
+  retryMayCome,
+  whyNeverRetried,
+} from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
 import {
   cutAtWord,
@@ -780,7 +786,8 @@ function settledHandoff(state: StateView, turn: Turn, status: string): NewEvent[
  */
 function endedTarget(state: StateView, turn: Turn, status: string, retryable: boolean): NewEvent[] {
   // A person's message handed to the bot: each attempt of its run, a retry's too, but a failure
-  // whose retry after a plan's limit can still come (`handedFailed` tells it once it can't).
+  // whose retry after a plan's limit can still come (`withHandedEnds` and `handedRetryOver` tell
+  // it once it can't).
   const handed = handedAttempt(state, turn);
   const handoff = handed ?? state.handoffTo(turn.id);
   if (status === "finished" || (handed && retryable)) return [];
@@ -799,17 +806,72 @@ function targetEnded(state: StateView, handoff: Handoff, end: string): NewEvent[
 }
 
 /**
- * For each retry after a plan's limit that `events` cancel, of the run of a person's message handed
- * to a bot: that run failed after all, told to the task the message came from as `endedTarget`
- * tells any other end (`commands.ts` adds them to every decision).
+ * The runs of a person's message handed to a bot that failed on a plan's limit and that `events`,
+ * written at `at`, leave with no retry to come (`retryMayCome`): one whose retry they cancel, and
+ * one with none asked for whose task they give a newer turn, not its own retry, while its limit's
+ * reset is still to come. Once that reset has come, `handedRetryOver` has told it.
  */
-export function handedFailed(state: StateView, events: readonly NewEvent[]): NewEvent[] {
-  return events.flatMap((event) => {
-    if (event.kind !== "turn.retry.cancelled") return [];
-    const turn = state.turn(String(event.payload.turnId));
-    const handed = turn && handedAttempt(state, turn);
-    return handed ? targetEnded(state, handed, "failed") : [];
-  });
+function handedOver(state: StateView, events: readonly NewEvent[], at: number): Handoff[] {
+  const over = new Map<string, Handoff>();
+  for (const event of events) {
+    const newTurn =
+      (event.kind === "turn.queued" && event.payload.retryOf === undefined) ||
+      (event.kind === "message.sent" && event.payload.startsTurn !== undefined);
+    if (event.kind === "turn.retry.cancelled") {
+      const turn = state.turn(String(event.payload.turnId));
+      const handed = turn && handedAttempt(state, turn);
+      if (handed) over.set(handed.taskId, handed);
+    } else if (newTurn && event.taskId !== undefined) {
+      const last = state.lastTurn(event.taskId);
+      if (last === undefined || state.retryOf(last.id) !== undefined) continue;
+      const handed = handedAttempt(state, last);
+      if (handed && retryMayCome(state, last, at)) over.set(handed.taskId, handed);
+    }
+  }
+  return [...over.values()];
+}
+
+/**
+ * `events`, written at `at`, with the end of each run of a person's message handed to a bot that
+ * they leave with no retry to come (`handedOver`): failed after all, told to the task the message
+ * came from as `endedTarget` tells any other end (`commands.ts` does this to every decision). It
+ * goes on the `handoff.target` the same events send for that task, if any, so the last one says
+ * what the record does: an archived task stays archived, and a deleted one gone, with no end.
+ */
+export function withHandedEnds(
+  state: StateView,
+  events: readonly NewEvent[],
+  at: number,
+): readonly NewEvent[] {
+  let out = events;
+  for (const handoff of handedOver(state, events, at)) {
+    const { taskId } = handoff;
+    if (out.some((event) => event.kind === "task.deleted" && event.taskId === taskId)) continue;
+    const told = out.findLastIndex(
+      (event) => event.kind === "handoff.target" && event.payload.taskId === taskId,
+    );
+    if (told === -1) {
+      out = [...out, ...targetEnded(state, handoff, "failed")];
+      continue;
+    }
+    const event = out[told]!;
+    out = out.with(told, { ...event, payload: { ...event.payload, targetEnd: "failed" } });
+  }
+  return out;
+}
+
+/**
+ * At the reset of the plan's limit that failed the run of a person's message handed to a bot,
+ * written at `at` (`turn.retry.over`): with no retry asked for, none can come any more, told as
+ * any other end. Nothing when one was asked for, or the run could never be retried, which its end
+ * or a newer turn in its task told (`withHandedEnds`).
+ */
+export function handedRetryOver(state: StateView, turnId: string, at: number): NewEvent[] {
+  const turn = state.turn(turnId);
+  const handed = turn === undefined ? undefined : handedAttempt(state, turn);
+  if (turn === undefined || !handed || state.retryOf(turn.id) !== undefined) return [];
+  if (whyNeverRetried(state, turn) !== undefined || retryMayCome(state, turn, at)) return [];
+  return targetEnded(state, handed, "failed");
 }
 
 /** A first turn's own words, before the cut for delivery. */
@@ -947,7 +1009,8 @@ function handedAttempt(state: StateView, turn: Turn): Handoff | undefined {
  * The reply of `turn`, its handoff's first, come back late to the task that started it: a message
  * there from the bot it went to, keeping the task it came from, with no turn of its own. The next
  * turn there gives it to the agent's program. Nothing for a turn with no words, or a task that is
- * gone or archived. For a person's message handed to the bot, `turn` may be a retry of the first.
+ * gone or archived. For a person's message handed to the bot, `turn` may be a retry of the first:
+ * its words are those of the attempt that answered, never a file's caption (`messageBotReply`).
  */
 export function lateReply(
   state: StateView,
@@ -957,13 +1020,10 @@ export function lateReply(
 ): NewEvent[] {
   const source = state.task(handoff.sourceTaskId);
   if (source === undefined || source.archivedAt !== null) return [];
-  const said =
-    handoff.tool === "person"
-      ? state
-          .messages(turn.taskId)
-          .filter((message) => message.turnId === turn.id && message.role === "bot")
-      : state.messageBotReply(source.id, turn.taskId);
-  const words = cutAtWord(replyWords(said), MAX_REPLY_CHARS);
+  const words = cutAtWord(
+    replyWords(state.messageBotReply(source.id, turn.taskId)),
+    MAX_REPLY_CHARS,
+  );
   if (words === "") return [];
   const payload = {
     messageId: newId(),
@@ -1004,7 +1064,8 @@ function repliedBack(
   const handoff = state.handoffTo(turn.id);
   if (!handoff || handoff.taskId !== turn.taskId) return none;
   if (handoff.tool === "start_task") {
-    return { events: taskResult(state, handoff, turn, newId, answerIds), effects: [] };
+    const events = taskResult(state, handoff, turn, newId, answerIds, carried(state, turn.id));
+    return { events, effects: [] };
   }
   if (handoff.replyLate || (handoff.gaveUp && isStopping(state, handoff))) {
     return { events: lateReply(state, handoff, turn, newId), effects: [] };
@@ -1199,8 +1260,10 @@ const PERSON: Record<string, Decider> = {
       ...(call && { call }),
     };
     const running = state.runningTurn(taskId);
+    // Asked to wait (`queue`), it waits for a turn of its own even beside a turn that takes it.
     if (
       running === undefined ||
+      command.payload.queue === true ||
       !running.canSteer ||
       running.stopRequested ||
       !mayJoin(state, running, command, { spoken: call !== undefined })
@@ -1767,6 +1830,21 @@ const RUNNER: Record<string, Decider> = {
     const why =
       status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
     const back = repliedBack(state, turn, status, newId, command.payload.answerIds);
+    // A handed message's run that failed on a plan's limit whose retry can still come: told as
+    // ended once none can, at the latest when that limit resets (`handedRetryOver`).
+    const ended: Turn = {
+      ...turn,
+      status: "failed",
+      failureKind: failureKind as Turn["failureKind"],
+      resetsAt: typeof resetsAt === "number" ? resetsAt : null,
+    };
+    const retryable =
+      status === "failed" &&
+      handedAttempt(state, turn) !== undefined &&
+      retryMayCome(state, ended, command.at);
+    const over: NewEffect[] = retryable
+      ? [{ kind: "turn.retry.over", payload: { turnId: turn.id }, availableAt: ended.resetsAt! }]
+      : [];
     return {
       events: [
         ...(status === "failed" ? cutOffRequests(state, turn) : []),
@@ -1785,15 +1863,10 @@ const RUNNER: Record<string, Decider> = {
         },
         ...(status === "finished" ? [] : waitsLeft(state, turn)),
         ...settledHandoff(state, turn, status),
-        ...endedTarget(
-          state,
-          turn,
-          status,
-          failureKind === "usage-limit" && typeof resetsAt === "number",
-        ),
+        ...endedTarget(state, turn, status, retryable),
         ...back.events,
       ],
-      effects: back.effects,
+      effects: [...back.effects, ...over],
     };
   },
 
@@ -2293,6 +2366,9 @@ function finishedDelegation(
       ...used,
     },
   });
+  // A person's message handed to the bot, whose run handed its work on: no answer comes back.
+  const handed = handedAttempt(state, turn);
+  if (handed) events.push(...targetEnded(state, handed, "no-reply"));
   return events;
 }
 

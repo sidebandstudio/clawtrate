@@ -1,5 +1,4 @@
-// On a person's message, pictures come before their words and named files
-// after them, each in the order sent. Without words, keep the original order.
+// On a person's message, every file comes before their words, in the order sent.
 // A picture shows from this app's own copy while it holds one; otherwise the host
 // reads it back from the gateway (`readSentPicture`, #469), once the picture is
 // on screen. While it loads, a quiet placeholder keeps its place. A line shows
@@ -15,7 +14,7 @@ import {
   toBase64,
   type SentAttachment,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useBridge, useEngineMachine } from "./bridge.tsx";
 import { size } from "./Composer.tsx";
 import { FileIcon } from "./icons.tsx";
@@ -112,19 +111,17 @@ function SentPicture({
   messageKey,
   index,
   file,
-  shown,
-  update,
 }: {
   taskKey: string;
   messageKey: string | null;
   index: number;
   file: SentAttachment;
-  shown: SentPictureShown;
-  update: (index: number, shown: SentPictureShown) => void;
 }) {
   const bridge = useBridge();
   const on = useEngineMachine();
-  const setShown = useCallback((next: SentPictureShown) => update(index, next), [index, update]);
+  const [shown, setShown] = useState<SentPictureShown>(
+    messageKey ? { status: "loading" } : { status: "cannot-load" },
+  );
   const [attempt, setAttempt] = useState(0);
   // Read only once the placeholder is on screen: a message scrolled past asks for nothing.
   const [onScreen, setOnScreen] = useState(false);
@@ -193,7 +190,7 @@ function SentPicture({
     return () => {
       current = false;
     };
-  }, [bridge, taskKey, messageKey, index, onScreen, attempt, file.sizeBytes, setShown]);
+  }, [bridge, taskKey, messageKey, index, onScreen, attempt, file.sizeBytes]);
 
   return (
     <SentPictureView
@@ -221,67 +218,44 @@ function SentFile({ file }: { file: SentAttachment }) {
   );
 }
 
-type SentFilesProps = {
+/**
+ * Every file of your message, in the order sent, above your words. `messageKey` names your
+ * message: the outgoing message's id, or the key history stored the row under; null when there is
+ * none to ask for.
+ */
+export function SentFiles({
+  taskKey,
+  messageKey,
+  files,
+  children,
+}: {
   taskKey: string;
-  /** The outgoing id or the row's key in history. */
   messageKey: string | null;
   files: readonly SentAttachment[];
-  /** The person's words, when there is a caption. */
+  /** The person's words, when the message has them. */
   children?: ReactNode;
-};
-
-export function SentFiles(props: SentFilesProps) {
-  if (!props.files.length) return props.children;
-  return <Attachments key={props.messageKey} {...props} />;
-}
-
-/** Keep the original index for every read, even with files between pictures. */
-function Attachments({ taskKey, messageKey, files, children }: SentFilesProps) {
-  const [pictures, setPictures] = useState<Record<number, SentPictureShown>>({});
-  const update = useCallback((index: number, shown: SentPictureShown) => {
-    setPictures((before) => ({ ...before, [index]: shown }));
-  }, []);
-  const above: ReactNode[] = [];
-  const below: ReactNode[] = [];
-  files.forEach((file, index) => {
-    if (!isDrawnPictureSize(file.mimeType, file.sizeBytes)) {
-      below.push(<SentFile key={index} file={file} />);
-      return;
-    }
-    const shown =
-      pictures[index] ?? (messageKey ? { status: "loading" } : { status: "cannot-load" });
-    // A placeholder and its retry keep the picture's place. A named file (even one
-    // named as a picture) stays with the other files under the words.
-    const group =
-      children &&
-      (shown.status === "loading" || shown.status === "shown" || shown.status === "failed")
-        ? above
-        : below;
-    group.push(
-      <SentPicture
-        key={index}
-        taskKey={taskKey}
-        messageKey={messageKey}
-        index={index}
-        file={file}
-        shown={shown}
-        update={update}
-      />,
-    );
-  });
+}) {
   return (
     <>
-      {above.length > 0 && (
-        <div className="sent-files" data-testid="sent-files">
-          {above}
+      {files.length > 0 && (
+        // A new message's pictures start over rather than keep another message's states.
+        <div key={messageKey} className="sent-files" data-testid="sent-files">
+          {files.map((file, index) =>
+            isDrawnPictureSize(file.mimeType, file.sizeBytes) ? (
+              <SentPicture
+                key={index}
+                taskKey={taskKey}
+                messageKey={messageKey}
+                index={index}
+                file={file}
+              />
+            ) : (
+              <SentFile key={index} file={file} />
+            ),
+          )}
         </div>
       )}
       {children}
-      {below.length > 0 && (
-        <div className="sent-files" data-testid="sent-files">
-          {below}
-        </div>
-      )}
     </>
   );
 }

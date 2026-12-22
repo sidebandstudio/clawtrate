@@ -57,6 +57,34 @@ async function openEngineIn(
   }
 }
 
+/** Whether this app runs on an engine's own computer; undefined when that can't be told now. */
+export type RunsHere = (engineId: string, url?: string) => Promise<boolean | undefined>;
+
+/**
+ * Where this app runs, for an engine that let it in, by the engine in this computer's own folder
+ * (`home`). `url`: the address it was dialled at through `dialSameComputer`; left out over SSH, where
+ * the address is only the forward's. Here: at this computer's own address, or when that folder's
+ * engine is this one. On another computer: when there is no such folder, or its engine is another.
+ * A folder whose engine doesn't say which it is, as one that is stopped, may hold this one.
+ */
+export function runsBeside(options: {
+  home: string;
+  platform?: NodeJS.Platform;
+  lookMs?: number;
+}): RunsHere {
+  const { home, platform = process.platform, lookMs = LOOK_MS } = options;
+  return async (engineId, url) => {
+    if (url !== undefined && reachesThisComputer(url)) return true;
+    try {
+      if (lstatSync(home, { throwIfNoEntry: false }) === undefined) return false;
+    } catch {
+      return undefined;
+    }
+    const found = await openEngineIn(home, platform, lookMs);
+    return found === null ? undefined : found.engineId === engineId;
+  };
+}
+
 /**
  * A socket that opens only at the engine `look` finds. It looks before it dials and again once
  * connected, and closes unless both find the same start of the same engine. Until it opens it

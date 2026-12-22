@@ -41,8 +41,8 @@ export function createCheckInScheduler(options: {
   record: EngineRecord;
   clock: SchedulerClock;
   /**
-   * Looks at the bot's folder again before its routine fires, so a folder put back since it was
-   * found missing runs the routine instead of failing it, and a one-time one is not used up.
+   * Looks at the bot's folder again before its routine fires: a folder gone marks the bot missing,
+   * and one put back since it was found missing runs the routine instead of failing it.
    */
   recheckBot?: (botId: string) => void;
   /** The name of the machine the bot works on when that isn't connected now, else undefined. */
@@ -60,6 +60,13 @@ export function createCheckInScheduler(options: {
     for (const { id, botId, nextRunAt: slot } of due) {
       try {
         recheckBot?.(botId);
+        // A one-time routine waits for its bot's folder, as fired it would spend its only run on
+        // a failure; it stays due, so it runs once the bot is ready again.
+        const waits = record.view(
+          (state) =>
+            state.bot(botId)?.failure === "missing" && state.checkIn(id)?.schedule.kind === "once",
+        );
+        if (waits) continue;
         const payload = { checkInId: id, slot };
         const machine = away?.(botId);
         const fired = record.commit({

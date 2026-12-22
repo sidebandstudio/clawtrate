@@ -64,7 +64,7 @@ import {
 } from "../src/tunnel/tunnel.ts";
 import type { ServerOwner } from "../src/server.ts";
 import { FILE_NOT_REMOVED_LINE } from "../src/tools/files.ts";
-import { connect, manualClock, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, heldAfter, manualClock, SECRET, type Frame, type Peer } from "./socket.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { SERVICE_ENV } from "../src/service.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
@@ -311,33 +311,33 @@ describe("serve", () => {
   });
 
   it("listens, says where, keeps its port, and stops on its signal", async () => {
-    const { personHome, home } = homes();
-    const port = await freePort();
-    const first = await serveIn(personHome, ["--home", home, "--port", String(port)]);
-    expect(first.engine.port).toBe(port);
-    expect(first.out.text).toBe(
-      [
-        `The engine is running in ${home}.`,
-        `It listens on 127.0.0.1:${port}.`,
-        `To let a device in, run: clawtrate-engine pair --home ${home}`,
-        "",
-      ].join("\n"),
-    );
-    expect(statSync(home).mode & 0o777).toBe(0o700);
-    await first.stop();
-    expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
+    const { personHome, home, port } = await heldAfter(async () => {
+      const { personHome, home } = homes();
+      const port = await freePort();
+      const first = await serveIn(personHome, ["--home", home, "--port", String(port)]);
+      expect(first.engine.port).toBe(port);
+      expect(first.out.text).toBe(
+        [
+          `The engine is running in ${home}.`,
+          `It listens on 127.0.0.1:${port}.`,
+          `To let a device in, run: clawtrate-engine pair --home ${home}`,
+          "",
+        ].join("\n"),
+      );
+      expect(statSync(home).mode & 0o777).toBe(0o700);
+      await first.stop();
+      expect(existsSync(join(home, CONTROL_SOCKET))).toBe(false);
 
-    // The next run takes the port the engine kept in its record, with no device paired: the
-    // settings file holds no port.
-    expect(existsSync(join(home, SERVE_FILE))).toBe(false);
-    const second = await serveIn(personHome, ["--home", home]);
-    expect(second.engine.port).toBe(port);
-    await second.stop();
+      // The next run takes the port the engine kept in its record, with no device paired: the
+      // settings file holds no port.
+      expect(existsSync(join(home, SERVE_FILE))).toBe(false);
+      const second = await serveIn(personHome, ["--home", home]);
+      expect(second.engine.port).toBe(port);
+      await second.stop();
+      return { personHome, home, port };
+    });
 
     // The kept port taken by another program: the same line, and the exit code for it.
-    const blocker = createServer();
-    await new Promise<void>((resolve) => blocker.listen(port, "127.0.0.1", resolve));
-    onTestFinished(() => void blocker.close());
     const taken = serveIn(personHome, ["--home", home]);
     await expect(taken).rejects.toBeInstanceOf(PortTakenError);
     await expect(taken).rejects.toThrow(portTaken(port));
@@ -687,6 +687,8 @@ describe("the control socket", () => {
       // This start's own id, its start finished: what `update` waits for.
       start: expect.stringMatching(/^[0-9a-f-]{36}$/),
       running: true,
+      // What `update` waits on, for a while, before it restarts the engine.
+      turnsRunning: false,
     });
     const made = await askControl(home, { request: "code", host: HOST }, process.platform);
     expect(made).toMatchObject({

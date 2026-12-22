@@ -66,7 +66,7 @@ import {
 } from "../src/lan/lan.ts";
 import type { ShellLan } from "../src/wire/frames.ts";
 import { keyConnect } from "./key-session.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, heldAfter, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 /** An IPv4 address from its parts. */
 const dotted = (...parts: number[]) => parts.join(".");
@@ -181,6 +181,16 @@ const turnOn = async (peer: Peer, payload: Frame = {}): Promise<Shown> => {
   if ("refused" in on) throw new Error(`lan.on was refused: ${String(on.refused)}`);
   return on.value as Shown;
 };
+
+/** A home whose engine kept its local network's port and closed, and another program on it. */
+const keptAndHeld = () =>
+  heldAfter(async () => {
+    const home = join(tempDir("lan-"), "home");
+    const first = await engineIn(home);
+    const on = await turnOn(first.me);
+    await first.engine.close();
+    return { home, on, port: on.port };
+  });
 
 async function shellLan(peer: Peer): Promise<ShellLan> {
   peer.send({ t: "follow", stream: "shell" });
@@ -722,19 +732,18 @@ describe("Bonjour", () => {
 
 describe("the local network's port", () => {
   it("is kept across restarts; taken, it is refused and the engine still starts on loopback", async () => {
-    const home = join(tempDir("lan-"), "home");
-    const first = await engineIn(home);
-    const on = await turnOn(first.me);
-    await first.engine.close();
-
-    const second = await engineIn(home);
-    expect(await shellLan(second.me)).toMatchObject({ listening: true, port: on.port });
-    await second.engine.close();
-
     // Another program takes it.
-    const other = createServer();
-    await new Promise<void>((resolve) => other.listen(on.port, "127.0.0.1", resolve));
-    onTestFinished(() => new Promise<void>((resolve) => other.close(() => resolve())));
+    const { home, on, free } = await heldAfter(async () => {
+      const home = join(tempDir("lan-"), "home");
+      const first = await engineIn(home);
+      const on = await turnOn(first.me);
+      await first.engine.close();
+
+      const second = await engineIn(home);
+      expect(await shellLan(second.me)).toMatchObject({ listening: true, port: on.port });
+      await second.engine.close();
+      return { home, on, port: on.port };
+    });
     const third = await engineIn(home);
     expect(third.lines).toContain(lanPortTaken(on.port));
     expect(await shellLan(third.me)).toMatchObject({
@@ -750,7 +759,7 @@ describe("the local network's port", () => {
     // Loopback serves, and a code made meanwhile is for this computer.
     expect(await ask(third.me, "device.code.create")).toMatchObject({ value: { host: null } });
 
-    await new Promise((resolve) => other.close(resolve));
+    await free();
     expect(await turnOn(third.me)).toMatchObject({ port: on.port, pin: on.pin });
   });
 
@@ -764,14 +773,8 @@ describe("the local network's port", () => {
   });
 
   it("#4261: a refusal here says why, as when another server took the port between two starts", async () => {
-    const home = join(tempDir("lan-"), "home");
-    const first = await engineIn(home);
-    const on = await turnOn(first.me);
-    await first.engine.close();
+    const { home, on } = await keptAndHeld();
     rmSync(join(home, LAN_FOLDER, LAN_CERT_FILE));
-    const other = createServer();
-    await new Promise<void>((resolve) => other.listen(on.port, "127.0.0.1", resolve));
-    onTestFinished(() => new Promise<void>((resolve) => other.close(() => resolve())));
     const second = await engineIn(home);
     await expect(turnOn(second.me)).rejects.toThrow(lanPortTaken(on.port));
   });
@@ -903,29 +906,19 @@ describe("the follow-ups", () => {
   });
 
   it("tries a kept port another program held at the start again on its timer", async () => {
-    const home = join(tempDir("lan-"), "home");
-    const first = await engineIn(home);
-    const on = await turnOn(first.me);
-    await first.engine.close();
-    const other = createServer();
-    await new Promise<void>((resolve) => other.listen(on.port, "127.0.0.1", resolve));
+    const { home, on, free } = await keptAndHeld();
     const second = await engineIn(home);
     expect(await shellLan(second.me)).toMatchObject({ listening: false, reason: "port-taken" });
-    await new Promise((resolve) => other.close(resolve));
+    await free();
     second.clock.advance(LAN_ADDRESS_LOOK_MS);
     expect(await lanUntil(second.me, (lan) => lan.listening)).toMatchObject({ port: on.port });
   });
 
   it("#4530: a kept port tried again listens with the key the engine started with, and makes none", async () => {
-    const home = join(tempDir("lan-"), "home");
-    const first = await engineIn(home);
-    const on = await turnOn(first.me);
-    await first.engine.close();
-    const other = createServer();
-    await new Promise<void>((resolve) => other.listen(on.port, "127.0.0.1", resolve));
+    const { home, on, free } = await keptAndHeld();
     const { me, clock } = await engineIn(home);
     expect(await shellLan(me)).toMatchObject({ listening: false, reason: "port-taken" });
-    await new Promise((resolve) => other.close(resolve));
+    await free();
     const path = join(home, LAN_FOLDER, LAN_KEY_FILE);
     rmSync(path);
     clock.advance(LAN_ADDRESS_LOOK_MS);

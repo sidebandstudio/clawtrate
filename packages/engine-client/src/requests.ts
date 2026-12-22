@@ -83,7 +83,13 @@ type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
 type Support = Pick<
   ConnectionState,
-  "replyQuotes" | "briefs" | "briefRoutines" | "routineGuards" | "proposalReceipts" | "botEdits"
+  | "replyQuotes"
+  | "briefs"
+  | "briefRoutines"
+  | "routineGuards"
+  | "proposalReceipts"
+  | "botEdits"
+  | "queueSends"
 >;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
@@ -91,6 +97,8 @@ function canRepeat(
   { frame: { kind, payload }, sentWithBriefRoutines }: Pending,
   now: Support,
 ): boolean {
+  // A message asked to wait would steer on an engine that ignores `queue`.
+  if (kind === "message.send" && payload.queue === true && now.queueSends !== true) return false;
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
   if (kind === "bot.update" && payload.edit !== undefined) return now.botEdits === true;

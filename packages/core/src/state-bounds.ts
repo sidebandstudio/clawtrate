@@ -10,6 +10,13 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import {
+  MAX_JOIN_COMMAND_CHARS,
+  MAX_JOIN_REQUESTS,
+  type Joining,
+  type JoinRequest,
+  type JoinWait,
+} from "./joining.ts";
+import {
   MAX_MOVE_REASON_CHARS,
   MOVE_BOTS_MAX,
   type EngineMove,
@@ -1451,6 +1458,7 @@ const connection = object<ConnectionState>()({
   googleMail: FLAG,
   pageRevisions: FLAG,
   botEdits: FLAG,
+  queueSends: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canManage: FLAG,
@@ -1517,6 +1525,11 @@ const connection = object<ConnectionState>()({
   }),
   lan: object<LanState>()({ on: FLAG, listening: FLAG, reason: ENUM, port: NUMBER }),
   joined: object<PhoneJoined>()({ codeId: ID, deviceId: ID, name: NAME }),
+  join: object<JoinWait>()({
+    expiresAt: NUMBER,
+    command: text(MAX_JOIN_COMMAND_CHARS),
+    ended: ENUM,
+  }),
   wait: object<MachineWait>()({
     since: NUMBER,
     failed: NUMBER,
@@ -2397,6 +2410,8 @@ export const HELP: Bound = object<HelpState>()({
       source: text(MAX_HELP_LINE_CHARS),
       words: text(MAX_HELP_WORDS_CHARS),
       fix: ENUM,
+      account: ID,
+      instead: text(MAX_HELP_LINE_CHARS),
       causes: text(MAX_HELP_LINE_CHARS),
     }),
   ),
@@ -2515,8 +2530,22 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     chats: object<EngineImport["chats"]>()({ done: NUMBER, total: NUMBER }),
     messages: object<EngineImport["messages"]>()({ done: NUMBER }),
   }),
+  joining: object<Joining>()({
+    letIn: FLAG,
+    requests: list(
+      MAX_JOIN_REQUESTS,
+      object<JoinRequest>()({
+        id: ID,
+        codeId: ID,
+        name: NAME,
+        askedAt: NUMBER,
+        expiresAt: NUMBER,
+      }),
+    ),
+  }),
   engineWork: object<EngineWork>()({
     joined: FLAG,
+    computer: NAME,
     move: object<EngineMove>()({
       id: ID,
       bots: list(

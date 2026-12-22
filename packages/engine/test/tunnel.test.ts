@@ -9,7 +9,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { spawn } from "node:child_process";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
@@ -32,7 +31,16 @@ import {
 } from "../src/index.ts";
 import { PORT_TAKEN_EXIT } from "../src/bin.ts";
 import { createTunnel, readTunnelRecord, TUNNEL_REQUEST_MS } from "../src/tunnel/tunnel.ts";
-import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import {
+  connect,
+  heldAfter,
+  listenOn,
+  manualClock,
+  owner,
+  SECRET,
+  type Frame,
+  type Peer,
+} from "./socket.ts";
 
 /** Printed by every answer of the stand-in: none of it may be found anywhere after. */
 const MARKER = "TS_PRINTED_9c41";
@@ -586,15 +594,14 @@ describe("one port between starts", () => {
   });
 
   it("fails with one line when the kept port is taken, rather than move", async () => {
-    const first = await engineWith(stand());
-    await ask(first.me, "tunnel.on");
-    const port = first.engine.port;
-    await first.engine.close();
-    const holder = createServer();
-    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
-    onTestFinished(() => void holder.close());
+    const { home, port } = await heldAfter(async () => {
+      const first = await engineWith(stand());
+      await ask(first.me, "tunnel.on");
+      await first.engine.close();
+      return { home: first.home, port: first.engine.port };
+    });
     const started = startEngine({
-      home: first.home,
+      home,
       ownerSecret: SECRET,
       agents: new Map(),
       env: {},
@@ -822,9 +829,10 @@ describe("a code for this computer itself", () => {
 
 describe("the kept port, once nothing needs it", () => {
   async function startsElsewhere(home: string, port: number) {
-    const holder = createServer();
-    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
-    onTestFinished(() => void holder.close());
+    // A test running beside this one may have taken the port as the engine let it go: that program
+    // is in the way as well as this one would be.
+    const holder = await listenOn(port);
+    if (holder !== undefined) onTestFinished(() => void holder.close());
     const engine = await startEngine({ home, ownerSecret: SECRET, agents: new Map(), env: {} });
     onTestFinished(() => engine.close());
     expect(engine.port).not.toBe(port);
@@ -1007,15 +1015,14 @@ describe("what the shell shows while it looks or works", () => {
 
 describe("the engine's own command", () => {
   it("prints one line and exits with its own code when the kept port is taken", async () => {
-    const first = await engineWith();
-    const made = await ask(first.me, "device.code.create");
-    await pairThrough(first.engine.port, (made.value as { code: string }).code);
-    const port = first.engine.port;
-    await first.engine.close();
-    const holder = createServer();
-    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
-    onTestFinished(() => void holder.close());
-    const child = spawn(process.execPath, [BIN, "--home", first.home, "--secret-fd", "3"], {
+    const { home, port } = await heldAfter(async () => {
+      const first = await engineWith();
+      const made = await ask(first.me, "device.code.create");
+      await pairThrough(first.engine.port, (made.value as { code: string }).code);
+      await first.engine.close();
+      return { home: first.home, port: first.engine.port };
+    });
+    const child = spawn(process.execPath, [BIN, "--home", home, "--secret-fd", "3"], {
       stdio: ["pipe", "pipe", "pipe", "pipe"],
       env: { PATH: process.env.PATH ?? "" },
     });

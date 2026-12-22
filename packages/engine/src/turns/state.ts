@@ -3,6 +3,7 @@ import { STOP_ASKING } from "../bots/stop-asking.ts";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
 import { GAVE_UP, REPLY_GIVEN, TASK_ONLY } from "./task-result.ts";
+import { speakerColumns } from "./speaker.ts";
 import type {
   AgentRequest,
   AskedFile,
@@ -881,6 +882,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
          AND subscriptions.home_changed = 0
          AND NOT EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)`,
     ).run(value(event, "turnId"));
+    // Given again, in a new conversation that holds them too: what was given late with the turn's
+    // own message keeps the mark they share.
+    db.prepare(
+      `UPDATE messages SET handed_at = ?1 WHERE ${givenLate("messages")}
+         AND (task_id, handed_at) = (SELECT asked.task_id, asked.handed_at FROM turns
+           JOIN messages AS asked ON asked.id = turns.message_id WHERE turns.id = ?2)`,
+    ).run(event.occurredAt, value(event, "turnId"));
     db.prepare(
       "UPDATE messages SET handed_at = ? WHERE id = (SELECT message_id FROM turns WHERE id = ?)",
     ).run(event.occurredAt, value(event, "turnId"));
@@ -949,7 +957,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     if (event.payload.answerKept === true) return;
     // An answer the agent never had: its question is open again, as before it was answered.
     db.prepare(
-      `UPDATE requests SET status = 'open', answer_json = NULL, answered_at = NULL
+      `UPDATE requests SET status = 'open', answer_json = NULL, answered_at = NULL, answered_by = NULL
        WHERE status = 'answered' AND (turn_id, id) =
          (SELECT json_extract(answers_json, '$.turnId'), json_extract(answers_json, '$.requestId')
           FROM messages WHERE id = ?)`,
@@ -1195,11 +1203,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "request.answered"(db, event) {
     db.prepare(
-      `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?
+      `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?, answered_by = ?
        WHERE turn_id = ? AND id = ?`,
     ).run(
       JSON.stringify(event.payload.answer),
       event.occurredAt,
+      speakerColumns(db, event.payload.speaker)[0],
       value(event, "turnId"),
       value(event, "requestId"),
     );
@@ -1211,13 +1220,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     ).run(value(event, "turnId"), value(event, "requestId"));
   },
   // The target task's own event projects its state. This copy reaches the sender's followers, and
-  // keeps that a call was given the reply, which nothing else says.
+  // keeps that a call was given the reply, and whose words it holds, which nothing else says.
   "handoff.target"(db, { payload }) {
     if (payload.targetEnd !== "replied") return;
-    db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ? AND reply_back = 0").run(
-      REPLY_GIVEN,
-      String(payload.taskId),
-    );
+    db.prepare(
+      "UPDATE handoffs SET reply_back = ?, person_id = ?, allowed = ? WHERE task_id = ?",
+    ).run(REPLY_GIVEN, ...speakerColumns(db, payload.speaker), String(payload.taskId));
   },
   /** What a Stop did to a started task's first turn, on the task of the turn that started it. */
   "handoff.stop"(db, event) {
@@ -1233,6 +1241,16 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     );
   },
 };
+
+/**
+ * What a turn is given late, as a condition on the message `late`: a reply that came back, a
+ * person's message handed straight to another bot, or an answer an archive set aside, never one a
+ * turn began with. The same condition says whose words count in the turn (`turns/speaker.ts`).
+ */
+export const givenLate = (late: string) => `(${late}.from_task IS NOT NULL
+               OR ${late}.handed_to_json IS NOT NULL
+               OR (${late}.answers_json IS NOT NULL AND ${late}.turn_id IS NULL))
+             AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = ${late}.id)`;
 
 export const TURN_PROJECTORS: Record<string, Projector> = Object.fromEntries(
   Object.entries(projectors).map(([kind, project]) => [

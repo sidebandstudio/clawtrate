@@ -9,5 +9,6 @@
       - text: Details
       - paragraph: The engine did not take this app's key.
     - button "Try again"
-    - link "Get help":
+    - button "Get help"
+    - link "Troubleshooting":
       - /url: https://clawtrate.dev/docs/#troubleshooting

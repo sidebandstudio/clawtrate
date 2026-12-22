@@ -139,6 +139,8 @@ interface Session {
   ownerDevice: boolean;
   /** Where it said it runs: on the engine's own computer, or on another; undefined: not said. */
   here: boolean | undefined;
+  /** The person of the team it is, null for the owner's own and for one nobody is recorded for. */
+  personId: string | null;
   markVersion?: number;
   /** Where its notifications go while it has no socket open. */
   pushAddress: string | null;
@@ -228,6 +230,8 @@ export interface Devices {
   /** The id of the machine's session `token` was for, once that session has ended. */
   machineEnded(token: string): string | undefined;
   name(id: string): string | undefined;
+  /** The person of the team the device belongs to; null for the original owner's and nobody's. */
+  person(id: string): string | null;
   rename(id: string, name: string): boolean;
   /** Mark or unmark a live device pairing without changing its scopes or extending its life. */
   setOwnerDevice(id: string, ownerDevice: boolean): boolean;
@@ -446,6 +450,7 @@ export function createDevices(options: DevicesOptions): Devices {
       claimed: false,
       ownerDevice: false,
       here,
+      personId: null,
       pushAddress: null,
       pushChoices: null,
       pushKey: null,
@@ -563,6 +568,7 @@ export function createDevices(options: DevicesOptions): Devices {
     },
     machineEnded: (token) => rows.endedMachine(digest(token).toString("hex")),
     name: (id) => sessions.get(id)?.name,
+    person: (id) => sessions.get(id)?.personId ?? null,
     rename(id, name) {
       const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined) return false;
@@ -585,6 +591,7 @@ export function createDevices(options: DevicesOptions): Devices {
         session !== undefined &&
         sessions.get(id) === session &&
         session.ownerDevice &&
+        session.personId === null &&
         session.markVersion === version &&
         !expired(session) &&
         !isMachine(session) &&
@@ -663,6 +670,8 @@ export interface Caller {
   localOwner?: true;
   /** The control socket: a code made for it may make the device that gives it wait for a yes. */
   door?: true;
+  /** The original owner: their credential, or a device they marked as theirs. */
+  owner?: true;
   /** The name from this authenticated pairing, never from the call's payload. */
   deviceName?: string;
   /** Whether its device session has ended since the call came, for a call that was held. */

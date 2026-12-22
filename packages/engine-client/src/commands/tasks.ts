@@ -34,7 +34,10 @@ function answerOf(request: AgentRequest, given: QuestionAnswer | { text: string 
   return { optionId: option.id };
 }
 
-/** A message to a task, shown in it at once while it goes; with `replyTo`, a reply to that one. */
+/**
+ * A message to a task, shown in it at once while it goes; with `replyTo`, a reply to that one; with
+ * `queue`, it waits for the running turn even where that turn would take it.
+ */
 function send(
   client: EngineClient,
   taskId: string,
@@ -43,6 +46,7 @@ function send(
   replyTo?: string,
   quotes?: ReplyQuote[],
   sendId?: string,
+  queue = false,
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
   const shown = {
@@ -51,10 +55,18 @@ function send(
     files: [],
     ...(quotes?.length && { quotes }),
     ...(replyTo && { replyToId: replyTo }),
+    ...(queue && { queue: true as const }),
   };
   const go = async (outgoing: Outgoing) => {
     const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
-    const payload = { taskId, text, ...links, ...reply, ...(quotes?.length && { quotes }) };
+    const payload = {
+      taskId,
+      text,
+      ...links,
+      ...reply,
+      ...(quotes?.length && { quotes }),
+      ...(queue && { queue: true as const }),
+    };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
   };
@@ -145,6 +157,8 @@ export const TASK_COMMANDS = {
   async sendMessage(command, viewer) {
     const key = viewer.mine(command.key);
     const { attachmentIds: ids, linkKeys, replyToId } = command;
+    // An engine from before takes no `queue`: there the engine decides, as it always has.
+    const queue = command.mode === "queue" && viewer.client.state.connection.queueSends === true;
     if (ids.length === 0) {
       return {
         messageId: await send(
@@ -155,6 +169,7 @@ export const TASK_COMMANDS = {
           replyToId,
           command.quotes,
           command.sendId,
+          queue,
         ),
       };
     }
@@ -167,6 +182,7 @@ export const TASK_COMMANDS = {
         linkKeys,
         replyToId,
         command.quotes,
+        queue,
       ),
     };
   },

@@ -10,7 +10,7 @@ import {
 import { routinePastLimit, runsUsedLine } from "../turns/run-limit.ts";
 import { isOffered, NOT_OFFERED_LINE } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
-import { carriedRoutine, SENDER } from "../turns/speaker.ts";
+import { carriedRoutine, chatOfRoutine, SENDER } from "../turns/speaker.ts";
 import type {
   Command,
   Decider,
@@ -185,7 +185,8 @@ function run(
   const task = (): string => {
     if (taskId !== null) return taskId;
     const made = newId();
-    const payload = { botId: checkIn.botId, title: checkIn.name };
+    const from = chatOfRoutine(state, state.checkInSpeaker(checkIn.id));
+    const payload = { botId: checkIn.botId, title: checkIn.name, ...from };
     events.push({ kind: "task.created", taskId: made, payload });
     // A run of a check-in a bot made is that bot's start, one deeper than where it was scheduled.
     if (checkIn.madeBy === "bot" && checkIn.startedByTask !== null) {

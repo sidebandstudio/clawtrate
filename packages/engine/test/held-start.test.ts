@@ -250,8 +250,8 @@ describe("a start that migrates", () => {
   it("puts the record back when its start fails in a way it catches, and three in a row hold it", async () => {
     const { home, record, before } = oldHome();
     const taken = createServer();
-    const port = await freePort();
-    await new Promise<void>((resolve) => taken.listen(port, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const { port } = taken.address() as { port: number };
     for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1) {
       await expect(
         startEngine(options(home, { clock: manualClock(), ...heldTo(port) })),
@@ -331,8 +331,8 @@ describe("a start that migrates", () => {
   it("held when run by its service, says the command that makes it try again", async () => {
     const { home } = oldHome();
     const taken = createServer();
-    const port = await freePort();
-    await new Promise<void>((resolve) => taken.listen(port, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const { port } = taken.address() as { port: number };
     onTestFinished(() => new Promise<void>((resolve) => taken.close(() => resolve())));
     for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1) {
       await expect(
@@ -378,8 +378,8 @@ describe("a port only suggested", () => {
   it("gives way to a free one when it is taken, and counts no failure", async () => {
     const { home, record } = oldHome();
     const taken = createServer();
-    const port = await freePort();
-    await new Promise<void>((resolve) => taken.listen(port, "127.0.0.1", resolve));
+    await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
+    const { port } = taken.address() as { port: number };
     onTestFinished(() => new Promise<void>((resolve) => taken.close(() => resolve())));
     const clock = manualClock();
     const starting = startEngine(options(home, { clock, port }));

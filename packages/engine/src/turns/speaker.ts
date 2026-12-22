@@ -11,6 +11,9 @@
 // another person's reference; the projection writes the reference. A message's also names the
 // device it came from, by which a call tells its own person's words (`sentBy`). No client is sent
 // `speaker` (`older-view.ts`).
+//
+// With a team (`StateView.team`), the original owner's connected accounts and profile go only to
+// words known to be theirs, in a chat nobody else wrote in.
 import type { DatabaseSync } from "node:sqlite";
 import { localPerson } from "../connections/record.ts";
 import { retriedTurns } from "../tools/tool.ts";
@@ -23,7 +26,7 @@ export type Allowed = "owner" | "manage" | "operate";
 export const SEVERAL = "several";
 
 export interface Speaker {
-  /** A person's reference: for now the original owner's, or `SEVERAL`; else null. */
+  /** A person's reference: the original owner's, one of a team's (`people`), `SEVERAL` or null. */
   person: string | null;
   allowed: Allowed | null;
 }
@@ -35,6 +38,8 @@ export interface From {
   owner: boolean;
   /** The device it came from; absent for the owner's own app. */
   device?: string;
+  /** The person of the team the device belongs to, when it is not the owner's. */
+  person?: string;
 }
 
 const RANK: Readonly<Record<Allowed, number>> = { operate: 0, manage: 1, owner: 2 };
@@ -118,29 +123,38 @@ const isSender = (value: unknown): boolean =>
 
 /**
  * The events of a client's command, each message it sends, each routine it makes and each change
- * its decider gave `SENDER` stamped with who sent it, whatever the payload said. Any other
- * command's events are kept as made: the engine's own messages carry their speaker from where they
- * came.
+ * its decider gave `SENDER` stamped with who sent it, whatever the payload said. A chat it makes,
+ * a new bot's main one too, keeps the person who sent it (`chatFrom`), but for one a routine's run
+ * makes, which is from who the routine is. An answer to a request keeps who gave it.
+ * Any other command's events are kept as made: the engine's own messages carry their speaker from
+ * where they came.
  */
 export function stamped(kind: string, from: From | undefined, event: NewEvent): NewEvent {
   if (from === undefined) return event;
+  const { allowed, owner, person } = from;
+  if (event.kind === "task.created" && person !== undefined && !kind.startsWith("checkin."))
+    return { ...event, payload: { ...event.payload, speaker: { person } } };
+  const who = owner ? { owner: true } : person === undefined ? {} : { person };
+  if (event.kind === "request.answered")
+    return { ...event, payload: { ...event.payload, speaker: who } };
   const message = event.kind === "message.sent" && event.payload.byClient === true;
   const routine =
     (kind === "checkin.create" && event.kind === "checkin.created") ||
     (event.kind === "checkin.changed" && isSender(event.payload.speaker));
   if (!message && !routine) return event;
   const speaker = {
-    allowed: from.allowed,
-    ...(from.owner && { owner: true }),
+    allowed,
+    ...who,
     ...(message && from.device !== undefined && { device: from.device }),
   };
   return { ...event, payload: { ...event.payload, speaker } };
 }
 
 /**
- * A turn's words: its own message, every person's message in it, given or still waiting, and the
- * replies that came back late and were given with it. A retry's are those of the turns it retries
- * too: what joined them is in what its agent is given.
+ * A turn's words: its own message, every person's message in it, given or still waiting, and all
+ * its bot was given late there: replies, however they came back, messages handed to another bot,
+ * and answers an archive set aside. A retry's are those of the turns it retries too: what joined
+ * them is in what its agent is given.
  */
 const wordsOf = (state: StateView, turn: Turn) =>
   state.wordsOf(turn, [...retriedTurns(state, turn), turn.id]);
@@ -152,41 +166,119 @@ const wordsIn = (state: StateView, turnId: string | undefined): Speaker[] => {
 };
 
 /**
- * Whether the running turn has only the original owner's own words (`sign_in_agent`). That goes by
- * who started and joined the turn, never by what its bot reads there, a late reply included.
+ * The words that started and joined the running turn, oldest first: never what its bot only reads
+ * there, a late reply included. None when it isn't running.
+ */
+const startedBy = (state: StateView, turnId: string) => {
+  const turn = state.turn(turnId);
+  return turn?.status === "running" ? wordsOf(state, turn).filter((each) => !each.late) : [];
+};
+
+/**
+ * Whether the running turn has only the original owner's own words (`sign_in_agent`), by who
+ * started and joined it (`startedBy`).
  */
 export function ownerOnly(state: StateView, turnId: string): boolean {
-  const turn = state.turn(turnId);
-  if (turn?.status !== "running") return false;
-  const words = wordsOf(state, turn).filter((each) => !each.late);
+  const words = startedBy(state, turnId);
   return words.length > 0 && words.every((each) => each.allowed === "owner");
 }
 
-/** The person behind all of `words`: `SEVERAL` for two or more, null when one has none. */
-function personOf(words: readonly Speaker[]): string | null {
-  const people = new Set(words.map((each) => each.person));
-  people.delete(null);
-  if (people.has(SEVERAL) || people.size > 1) return SEVERAL;
-  if (words.some((each) => each.person === null)) return null;
-  return [...people][0] ?? null;
+/**
+ * The message ids of the words that started and joined the running turn (`startedBy`), newest
+ * first, when the original owner sent every one themselves from an app, by their credential or on a
+ * device they marked as theirs. Undefined otherwise: a routine's run, another bot's message or
+ * reply that starts one, and a task a bot started carry the owner as their person, but no app sent
+ * them.
+ */
+export function ownersWords(state: StateView, turnId: string): string[] | undefined {
+  const owner = state.ownerPerson();
+  const words = startedBy(state, turnId);
+  if (owner === null || words.length === 0) return undefined;
+  if (words.some((each) => each.person !== owner || !each.byClient)) return undefined;
+  return words.map((each) => each.id).reverse();
 }
+
+/** The person behind all of `said`: `SEVERAL` for two or more, null when one has none. */
+function personOf(said: readonly (string | null)[]): string | null {
+  const people = new Set(said);
+  const unknown = people.delete(null);
+  if (people.has(SEVERAL) || people.size > 1) return SEVERAL;
+  return unknown ? null : ([...people][0] ?? null);
+}
+
+/**
+ * Who `words`, a turn's, are from. With a team, everyone else who wrote in the turn's chat counts
+ * too: what they wrote stays in what its agent is given.
+ */
+function peopleBehind(state: StateView, turn: Turn, words: readonly Speaker[]): string | null {
+  const said = words.map((each) => each.person);
+  return personOf(state.team() ? [...said, ...state.peopleIn(turn.taskId)] : said);
+}
+
+/**
+ * Who made a chat as its `task.created` keeps it: only a person of the team. The original owner's,
+ * one of several people's words and one of words with no person keep nobody, and read as the
+ * original owner's. So no right goes by it: who may do what in a chat goes by its words.
+ */
+function chatFrom(state: StateView, person: string | null): { speaker?: Payload } {
+  return person === null || person === SEVERAL || person === state.ownerPerson()
+    ? {}
+    : { speaker: { person } };
+}
+
+/** Who made a chat a bot starts: the person behind the words of the turn that started it. */
+export const chatOfTurn = (state: StateView, turnId: string | undefined): { speaker?: Payload } =>
+  chatFrom(state, personOf(wordsIn(state, turnId).map((each) => each.person)));
+
+/** Who made a chat a routine's run starts: who the routine is from. */
+export const chatOfRoutine = (state: StateView, { person }: Speaker): { speaker?: Payload } =>
+  chatFrom(state, person);
 
 /**
  * Whether a turn's words may use a connected account: none is from more than one person, or from
  * a known person other than `connector`, who connected it. `connector` is null when that is nobody
  * this engine knows. Otherwise true, also for words with no person, for a null `connector` and for
  * a call with no turn running.
+ *
+ * With a team, true only when every word of the turn and of its chat is `connector`'s: never for a
+ * word with no person, a null `connector` or a call with no turn running.
  */
 export function wordsMayUse(
   state: StateView,
   turnId: string | undefined,
   connector: string | null,
 ): boolean {
-  const words = wordsIn(state, turnId);
+  const turn = turnId === undefined ? undefined : state.turn(turnId);
+  const words = turn === undefined ? [] : wordsOf(state, turn);
+  if (state.team())
+    return (
+      turn !== undefined && connector !== null && peopleBehind(state, turn, words) === connector
+    );
   const people = new Set(words.map((each) => each.person));
   people.delete(null);
   if (people.has(SEVERAL) || people.size > 1) return false;
   return connector === null || people.size === 0 || people.has(connector);
+}
+
+/**
+ * Whether a turn's words may read, change or be given the original owner's profile: any may with
+ * no team, and with one only those that may use an account the owner connected.
+ */
+export const wordsMayUseProfile = (state: StateView, turnId: string | undefined): boolean =>
+  !state.team() || wordsMayUse(state, turnId, state.ownerPerson());
+
+/**
+ * Whether the task's next session may be given the original owner's profile: every turn running or
+ * waiting there may use it, and nobody else wrote in the task. With a team, never for no task.
+ */
+export function chatMayUseProfile(state: StateView, taskId: string | undefined): boolean {
+  if (!state.team()) return true;
+  if (taskId === undefined) return false;
+  const owner = state.ownerPerson();
+  return (
+    state.activeTurns(taskId).every((turn) => wordsMayUse(state, turn.id, owner)) &&
+    state.peopleIn(taskId).every((person) => person === owner)
+  );
 }
 
 /**
@@ -199,14 +291,14 @@ export function wordsMayManage(state: StateView, turnId: string | undefined): bo
 
 /**
  * Who the words the engine carries from a turn are from, as an event keeps it: the person behind
- * every word (`personOf`), and its lowest right, at most `manage`, a word with nothing recorded
+ * every word (`peopleBehind`), and its lowest right, at most `manage`, a word with nothing recorded
  * counting as `manage`. Undefined when nothing of the turn was recorded, or there is no such turn.
  */
 export function carriedFrom(state: StateView, turnId: string | undefined): Payload | undefined {
   const turn = turnId === undefined ? undefined : state.turn(turnId);
   if (turn === undefined) return undefined;
   const words = wordsOf(state, turn);
-  const person = personOf(words);
+  const person = peopleBehind(state, turn, words);
   const owner = state.ownerPerson();
   if (words.every((each) => each.allowed === null))
     return speakerMark({ person, allowed: null }, owner);

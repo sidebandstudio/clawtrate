@@ -112,7 +112,8 @@ describe("#4124: pair by the administrator", () => {
 
   it("#4124: a proof root doesn't own is refused, and no code is made", async () => {
     const folder = tempDir("proof-");
-    const { home } = await hadOne(folder, 0);
+    // Another user than the one that runs this, root included.
+    const { home } = await hadOne(folder, me + 1);
     await expect(pair(home, folder, 0)).rejects.toThrow(
       new Refusal(
         "The engine couldn't confirm that the computer's administrator ran this. No code was made.",

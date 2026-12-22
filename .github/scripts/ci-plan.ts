@@ -267,6 +267,10 @@ export const OLDER_CLIENT_PATHS = [
   "packages/engine/test/older-clients.connected.ts",
   "packages/engine/test/older-releases.json",
   "packages/engine/test/socket.ts",
+  // This app's client against a released engine brings this checkout's client.
+  "packages/engine-client/test/older-engine.connected.ts",
+  "packages/engine-client/src/**",
+  "packages/core/src/**",
 ];
 
 /** The iPhone app: ios.yml tests it. Nothing the desktop jobs run imports it. */
@@ -410,6 +414,7 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "test/run-temp.ts",
   "test/temp-dir.ts",
   "apps/desktop/src/main/application-menu.ts",
+  "apps/desktop/src/main/call-listen.ts",
   "apps/desktop/src/main/dictate.ts",
   "apps/desktop/src/main/machine-commands.ts",
   "apps/desktop/src/main/notifications.ts",

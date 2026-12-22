@@ -3,7 +3,7 @@
 // colour then, with the line about its delivery, the gateway's words when it refused it, and
 // its buttons (Resend and Delete, and the like) under it, aligned to the right as
 // visual-language.md, section 8 has it, and why the last press on one did nothing (`note`). Its
-// pictures are above its words and its other files under them (`SentFiles`). VoiceOver reads the
+// files are above its words, in the order sent (`SentFiles`). VoiceOver reads the
 // message with its state; a message that is files alone has its state read from the line, which
 // says Sent too once the gateway takes it. Its
 // ">" lines read as block quotes, as they will once sent (`SentText`).

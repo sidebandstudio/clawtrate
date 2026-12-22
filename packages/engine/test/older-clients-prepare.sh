@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Prepares the released apps' sources for older-clients.connected.ts, from older-releases.json:
-# for each pinned commit, only the four packages its engine client needs, read from the
-# repository's remote into <dir>/<commit>, each checked to be exactly that commit. Nothing is
-# written into the checkout this runs from.
+# Prepares the released apps' sources for older-clients.connected.ts and older-engine.connected.ts,
+# from older-releases.json: for each pinned commit, only the four packages its engine client needs
+# and `import`, which its engine needs too, read from the repository's remote into <dir>/<commit>,
+# each checked to be exactly that commit. Nothing is written into the checkout this runs from.
 #   bash packages/engine/test/older-clients-prepare.sh <dir> [remote]
 # The remote defaults to the checkout's `origin`.
 set -euo pipefail
@@ -15,7 +15,7 @@ for commit in $commits; do
   rm -rf "$into"
   git init -q "$into"
   git -C "$into" remote add origin "$remote"
-  git -C "$into" sparse-checkout set packages/agents packages/core packages/engine packages/engine-client
+  git -C "$into" sparse-checkout set packages/agents packages/core packages/engine packages/engine-client packages/import
   git -C "$into" fetch -q --no-tags --depth=1 --filter=blob:none origin "$commit"
   git -C "$into" -c advice.detachedHead=false checkout -q FETCH_HEAD
   if [ "$(git -C "$into" rev-parse HEAD)" != "$commit" ]; then
