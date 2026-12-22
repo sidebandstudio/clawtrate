@@ -39,28 +39,53 @@ import {
   type LimitWindow,
   type ShellSubscription,
 } from "../wire/frames.ts";
+import { ownPart, subscriptionNameOf, type NamePlace } from "../wire/subscription-name.ts";
 
 export { SUBSCRIPTION_NAME_MAX_CHARS };
 export const DEFAULT_SUBSCRIPTION_NAME = "Default";
 
 /**
+ * The part of `subscription`'s name after its plan's (`ownPart`), as the record has it now, one
+ * line: the agent's own goes by the plan its last read look reported.
+ */
+export function ownPartOf(state: SubscriptionView, subscription: Subscription): string | null {
+  const own = ownPart(
+    asNamed(state, subscription),
+    state.subscriptions().map((each) => asNamed(state, each)),
+  );
+  return own === null ? null : cleanText(own, SUBSCRIPTION_NAME_MAX_CHARS);
+}
+
+function asNamed(state: SubscriptionView, { id, agent, name, isDefault }: Subscription) {
+  const seen = isDefault ? state.subscriptionState(id)?.modelsSeen : null;
+  const plan = seen == null ? null : (JSON.parse(seen) as { plan?: string | null }).plan;
+  return { id, agent, name: isDefault ? null : name, plan };
+}
+
+/** What Settings calls `subscription`, for the place it stands in (`subscriptionNameOf`). */
+export const subscriptionName = (
+  state: SubscriptionView,
+  subscription: Subscription,
+  place: NamePlace,
+): string => subscriptionNameOf(subscription.agent, ownPartOf(state, subscription), place);
+
+/**
  * Why nothing started on a subscription whose home is no longer the folder it was, and what to do,
- * naming it as kept, made one line as names in a line are: for a turn, that it did not run; for a
- * look or a sign-in, the refusal. Never given to an agent's program, but sign_in_agent tells its
- * bot a refused sign-in in these words.
+ * naming it as Settings does (`subscriptionName`): for a turn, that it did not run; for a look or a
+ * sign-in, the refusal. Never given to an agent's program, but sign_in_agent tells its bot a
+ * refused sign-in in these words.
  */
 export function homeChangedLine(name: string, turn = false): string {
-  const named = cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS);
   const what = turn ? ", so this didn't run" : "";
-  return `${named}'s folder has moved or changed${what}. Confirm it under Subscriptions.`;
+  return `${name}'s folder has moved or changed${what}. Confirm it under Subscriptions.`;
 }
 
 /**
- * Why a sign-in is refused while another of `agent`'s runs, naming the subscription that one is for
- * as `homeChangedLine` names one; none for the agent's own, which has no name of its own.
+ * Why a sign-in is refused while another of `agent`'s runs, with the name Settings gives the
+ * subscription that one is for, as inside a sentence; without it when only the agent is known.
  */
 export const signingInLine = (agent: BotAgent, name: string | undefined): string => {
-  const whose = name === undefined ? "" : ` for ${cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS)}`;
+  const whose = name === undefined ? "" : ` for ${name}`;
   return `${AGENT_NAMES[agent]} is already signing in${whose}. Finish that first.`;
 };
 
@@ -629,13 +654,9 @@ export const ADD_REFUSALS = {
 export const ADD_UNDO_REFUSALS = {
   nothing: "There is nothing to undo.",
   inUse: (name: string) =>
-    `${cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS)} is signed in or a bot has run on it since, ` +
+    `${name} is signed in or a bot has run on it since, ` +
     "so this can't be undone. Remove it in Settings › Subscriptions instead.",
 } as const;
-
-/** A subscription as a line's own words name it: "Codex (Work)". */
-const inLine = (agent: BotAgent, name: string): string =>
-  `${AGENT_NAMES[agent]} (${cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS)})`;
 
 /**
  * The agents whose program takes a folder of its own for its settings and sign-in, so a second
@@ -1015,7 +1036,7 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
           payload: {
             messageId: newId(),
             role: "system",
-            text: `${bot.name} added ${inLine(subscription.agent, subscription.name)}.`,
+            text: `${bot.name} added ${subscriptionNameOf(line.agent, line.name, "inside")}.`,
             status: "whole",
             ordinal: (state.messages(task.id).at(-1)?.ordinal ?? 0) + 1,
             line,
@@ -1045,7 +1066,9 @@ export function subscriptionDeciders(options: SubscriptionOptions = {}): Record<
         const wasSignedIn =
           signedIn?.(subscription) === true || !state.neverSignedIn(subscription.id);
         if (onIt || used || wasSignedIn)
-          throw new Refusal(ADD_UNDO_REFUSALS.inUse(subscription.name));
+          throw new Refusal(
+            ADD_UNDO_REFUSALS.inUse(subscriptionName(state, subscription, "start")),
+          );
         const removal = { ...command, payload: { subscriptionId: subscription.id } };
         const removed = deciders["subscription.remove"]!(state, removal, newId);
         if ("refused" in removed) return removed;

@@ -330,7 +330,7 @@ describe("the first-run page on the engine", () => {
     expect(await run.apply({ type: "signInAgent", agent: "codex" })).toEqual({
       result: "failed",
       reason: "signing-in",
-      line: "Codex is already signing in for Work. Finish that first.",
+      line: "Codex is already signing in for your ChatGPT plan\u00a0·\u00a0Work. Finish that first.",
       subscription: made[0],
     });
     await run.apply({ type: "stopAgentSignIn", agent: "codex", profileId });

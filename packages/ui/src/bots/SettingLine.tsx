@@ -5,6 +5,7 @@
 // has nothing to undo; a change to its own job, instructions or Ask before changes, with Undo; and
 // a change to how hard it thinks or its fast mode turned off, with Undo. The words are the shared ones (`engine-lines.ts`), the phone's too.
 import { gatewayStamp, refusedUndoUnfinished, type EngineLine } from "@clawtrate/core";
+import { subscriptionNameOf } from "@clawtrate/engine/subscription-name";
 import { useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { askingTurnedOffWords } from "../cards/stop-asking-words.ts";
@@ -29,7 +30,6 @@ import {
 } from "./line-words.ts";
 import { requestProvidersPage } from "./providers-page.ts";
 import { botsOn } from "./runs-on-words.ts";
-import { namedSubscription } from "./words.ts";
 
 /**
  * A bot's move to another model. Undo is offered while the line isn't undone and this connection
@@ -150,7 +150,7 @@ export function AddedLine({
               type="button"
               className="button"
               data-size="sm"
-              aria-label={`${FIRST_RUN_WORDS.signIn}: ${namedSubscription(line.agent, line.name)}`}
+              aria-label={`${FIRST_RUN_WORDS.signIn}: ${subscriptionNameOf(line.agent, line.name, "start")}`}
               onClick={() => requestProvidersPage(account!.id)}
             >
               {FIRST_RUN_WORDS.signIn}

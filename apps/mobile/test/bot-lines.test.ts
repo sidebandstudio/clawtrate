@@ -345,34 +345,36 @@ describe("the rename line on iPhone", () => {
 describe("a bot's move to another model on iPhone", () => {
   it("#4125: says who moved which bot to what, in the Mac's words, with Undo: back to what it ran on", async () => {
     const line = await draw(MOVED);
-    expect(line.words()).toBe("Otto moved Pip to Opus on Claude Code (Work).");
-    expect(line.buttons()).toEqual(["Undo: back to Codex"]);
+    expect(line.words()).toBe("Otto moved Pip to Opus on your Claude plan\u00a0·\u00a0Work.");
+    expect(line.buttons()).toEqual(["Undo: back to your ChatGPT plan"]);
     const itself = await draw({ ...MOVED, botId: "otto", bot: "Otto" });
-    expect(itself.words()).toBe("Otto moved itself to Opus on Claude Code (Work).");
+    expect(itself.words()).toBe("Otto moved itself to Opus on your Claude plan\u00a0·\u00a0Work.");
   });
 
   it("#4125: Undo sends the engine's undo for that move and says what it puts back; a refused one says why, without Undo", async () => {
     const line = await draw(MOVED);
     await line.press("runs-on-line-undo");
     expect(line.sent).toEqual([{ type: "undoRunsOn", botId: "pip", changeId: "c1", stamp: STAMP }]);
-    expect(line.words()).toBe("Putting back Codex…");
+    expect(line.words()).toBe("Putting back your ChatGPT plan…");
     expect(line.buttons()).toEqual([]);
     const refused = await draw(MOVED, stateWith(), async () => {
       throw new Error("That bot's model changed again after this, so it was left as it is.");
     });
     await refused.press("runs-on-line-undo");
     expect(refused.words()).toBe(
-      "Otto moved Pip to Opus on Claude Code (Work). Undo didn't go through: That bot's model changed again after this, so it was left as it is.",
+      "Otto moved Pip to Opus on your Claude plan\u00a0·\u00a0Work. Undo didn't go through: That bot's model changed again after this, so it was left as it is.",
     );
     expect(refused.buttons()).toEqual([]);
   });
 
   it("#4125: offers Undo only where the connection has manage, and none once undone", async () => {
     // `canManage` is the connection's `manage` scope, as the engine's client folds it.
-    expect((await draw(MOVED, stateWith(true))).buttons()).toEqual(["Undo: back to Codex"]);
+    expect((await draw(MOVED, stateWith(true))).buttons()).toEqual([
+      "Undo: back to your ChatGPT plan",
+    ]);
     expect((await draw(MOVED, stateWith(false))).buttons()).toEqual([]);
     const undone = await draw({ ...MOVED, undone: true });
-    expect(undone.words()).toBe("Otto moved Pip back to Codex.");
+    expect(undone.words()).toBe("Otto moved Pip back to your ChatGPT plan.");
     expect(undone.buttons()).toEqual([]);
   });
 });

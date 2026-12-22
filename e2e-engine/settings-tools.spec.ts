@@ -66,7 +66,7 @@ test("#4093: a bot lists the subscriptions, moves itself to one with Undo, and r
     await send("#call list_subscriptions {}");
     await expect(
       said(
-        /Claude Code, id claude: signed in\. Models: default \(Claude Code picks\), opus \(Opus\), sonnet \(Sonnet\)\./,
+        /Your Claude plan, agent Claude Code, id claude: signed in\. Models: default \(Claude Code picks\), opus \(Opus\), sonnet \(Sonnet\)\./,
       ),
     ).toBeVisible();
     await expect(line).toHaveCount(0);
@@ -75,18 +75,18 @@ test("#4093: a bot lists the subscriptions, moves itself to one with Undo, and r
     await send('#call set_bot_model {"subscription":"claude","model":"sonnet"}');
     const moved = line.first();
     await expect(moved.getByRole("status")).toHaveText(
-      "Ostrel moved itself to Sonnet on Claude Code.",
+      "Ostrel moved itself to Sonnet on your Claude plan.",
     );
     await expect(
-      said(/^Ostrel now runs on Claude Code, sonnet \(Sonnet\), effort medium\./),
+      said(/^Ostrel now runs on your Claude plan, sonnet \(Sonnet\), effort medium\./),
     ).toBeVisible();
     await expect
       .poll(() => engine.owner.bot(botId))
       .toMatchObject({ agent: "claude", subscription: "claude", model: "sonnet" });
 
     // Undo puts back what it ran on, and the line says so.
-    await moved.getByRole("button", { name: "Undo: back to Codex" }).click();
-    await expect(moved.getByRole("status")).toHaveText("Ostrel moved back to Codex.");
+    await moved.getByRole("button", { name: "Undo: back to your ChatGPT plan" }).click();
+    await expect(moved.getByRole("status")).toHaveText("Ostrel moved back to your ChatGPT plan.");
     await expect
       .poll(() => engine.owner.bot(botId))
       .toMatchObject({ agent: "codex", subscription: "codex", model: null });
@@ -95,7 +95,7 @@ test("#4093: a bot lists the subscriptions, moves itself to one with Undo, and r
     // It reads the models again: nothing new or gone, and a line that says so.
     await send('#call refresh_models {"subscription":"claude"}');
     await expect(line.last().getByRole("status")).toHaveText(
-      "Ostrel read the models for Claude Code again: 2 models listed.",
+      "Ostrel read the models for your Claude plan again: 2 models listed.",
     );
     await expect(said(/New: none\. Gone: none\.$/)).toBeVisible();
 

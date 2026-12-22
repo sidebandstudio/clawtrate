@@ -1,6 +1,7 @@
 // The words the account screens use (docs/design/bots.md, sections 4 to 11),
 // from the engine's state. Pure functions; nothing here reads the gateway.
 
+import { PLAN_SERVICES } from "@clawtrate/engine/subscription-name";
 import {
   accountWord,
   labelKey,
@@ -60,15 +61,6 @@ export function accountInSentence(
   const name = accountName(account, accounts);
   const plan = account.title !== undefined && account.title !== account.label;
   return plan ? name.charAt(0).toLowerCase() + name.slice(1) : name;
-}
-
-/**
- * The same for a named subscription known only by its agent and its name, as in a chat's line:
- * "added your ChatGPT plan · Side". An agent named by its program ("OpenCode") keeps its letters.
- */
-export function planInSentence(agent: string, name: string): string {
-  const title = namedSubscription(agent, name);
-  return Object.hasOwn(PLAN_SERVICES, agent) ? title.replace(/^Your/, "your") : title;
 }
 
 /**
@@ -204,21 +196,7 @@ export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
   copilot: "GitHub Copilot",
 };
 
-/** The service a person pays for, by the agent that runs on it: what a plan is named after. */
-export const PLAN_SERVICES: Readonly<Record<string, string>> = {
-  claude: "Claude",
-  codex: "ChatGPT",
-};
-
-/** "Your Claude plan", "Your ChatGPT plan"; another agent's by its program's name ("OpenCode"). */
-export const agentPlan = (agent: string): string =>
-  Object.hasOwn(PLAN_SERVICES, agent)
-    ? `Your ${PLAN_SERVICES[agent]} plan`
-    : (ENGINE_AGENT_NAMES[agent] ?? agent);
-
-/** A named one's one name, by its agent and its own name: also for one that is gone. */
-export const namedSubscription = (agent: string, name: string): string =>
-  `${agentPlan(agent)}\u00a0·\u00a0${name}`;
+export { PLAN_SERVICES };
 
 /**
  * On the engine, the line under Create while it is off for want of an account that can answer:

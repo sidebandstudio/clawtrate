@@ -278,8 +278,9 @@ const readable = (tool: string) => {
  * `known.botName`: the current name of the bot a message goes to, as the engine resolves it, or of
  * the bot whose effort `set_effort` changes; without it the bot is named as typed, or as "it".
  * `known.routineName`: the current name of the routine a change is for, which the input gives only
- * by id. `known.taskTitle`: the current title of the task `message_task` sends to, as the engine
- * has it.
+ * by id. `known.subscriptionName`: what Settings calls the subscription a bot moves to, which the
+ * input gives only by id. `known.taskTitle`: the current title of the task `message_task` sends
+ * to, as the engine has it.
  * `known.timeZone`: the engine's own time zone, for a card the engine itself makes (`when`).
  */
 export function engineToolPrompt(
@@ -288,6 +289,7 @@ export function engineToolPrompt(
   known: {
     readonly botName?: string;
     readonly routineName?: string;
+    readonly subscriptionName?: string;
     readonly taskTitle?: string;
     readonly timeZone?: string;
   } = {},
@@ -319,7 +321,7 @@ export function engineToolPrompt(
     case "set_bot_model": {
       const who = quoted(input.bot) ?? "it";
       const model = named(input.model) ?? "a model";
-      const on = named(input.subscription);
+      const on = known.subscriptionName ?? named(input.subscription);
       return `Change what ${who} runs on: ${model}${on === undefined ? "" : ` on ${on}`}`;
     }
     case "sign_in_agent":

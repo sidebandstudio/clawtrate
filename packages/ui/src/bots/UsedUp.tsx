@@ -142,7 +142,7 @@ export function UsedUp({
   };
   const line =
     movedTo !== undefined
-      ? W.nowRunsOn(botName, subscriptionName(movedTo, accounts.accounts))
+      ? W.nowRunsOn(botName, subscriptionName(movedTo, accounts.accounts, "inside"))
       : used.until === null
         ? W.usedUpForNow(name)
         : W.usedUp(name, untilWords(used.until, now));
@@ -180,7 +180,7 @@ export function UsedUp({
                 disabled={moving}
                 onClick={() => void move()}
               >
-                {W.moveTo(subscriptionName(other, accounts.accounts))}
+                {W.moveTo(subscriptionName(other, accounts.accounts, "inside"))}
               </button>
             )
           )}

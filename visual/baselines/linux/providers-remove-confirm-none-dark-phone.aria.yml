@@ -9,8 +9,8 @@
   - term: Bots on it
   - definition: None yet
   - button "Remove…"
-  - alertdialog "Remove Your ChatGPT plan · Side project?":
-    - heading "Remove Your ChatGPT plan · Side project?" [level=2]
+  - alertdialog "Remove your ChatGPT plan · Side project?":
+    - heading "Remove your ChatGPT plan · Side project?" [level=2]
     - paragraph: Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.
     - button "Cancel"
     - button "Remove"

@@ -16,7 +16,8 @@ import {
   type ShellAgent,
   type ShellModel,
 } from "../wire/frames.ts";
-import { botAddRefusal, type Subscription } from "../subscriptions/record.ts";
+import { botAddRefusal, subscriptionName, type Subscription } from "../subscriptions/record.ts";
+import { subscriptionNameOf, type NamePlace } from "../wire/subscription-name.ts";
 import { effortOn, shownList } from "../agents/models.ts";
 
 /** What a model id names for the agent's own choice, as the app's model menus name it. */
@@ -80,9 +81,14 @@ async function called(
 const agentRow = (programs: ToolPrograms, agent: BotAgent): ShellAgent | undefined =>
   programs.list().find((each) => each.agent === agent);
 
-/** A subscription as a person names it: "Codex" for its own, "Codex (Work)" for a named one. */
-const subscriptionName = (subscription: Pick<Subscription, "agent" | "name" | "isDefault">) =>
-  `${AGENT_NAMES[subscription.agent]}${subscription.isDefault ? "" : ` (${subscription.name})`}`;
+/**
+ * A subscription as Settings names it. On another computer a bot runs on the sign-in there, whose
+ * plan this record doesn't have: only its agent's plan is named.
+ */
+const nameOf = (context: ToolContext, subscription: Subscription, place: NamePlace) =>
+  context.elsewhere
+    ? subscriptionNameOf(subscription.agent, null, place)
+    : context.record.view((state) => subscriptionName(state, subscription, place));
 
 /** The models the agent's own subscription's last look listed; null where it listed none. */
 function agentListed(programs: ToolPrograms, agent: BotAgent): readonly ShellModel[] | null {
@@ -158,7 +164,8 @@ function listed(context: ToolContext, programs: ToolPrograms): string {
         return `${bot.name} (${which})`;
       });
     return (
-      `- ${subscriptionName(subscription)}, id ${subscription.id}: ` +
+      `- ${nameOf(context, subscription, "start")}, agent ${AGENT_NAMES[subscription.agent]}, ` +
+      `id ${subscription.id}: ` +
       `${signInWords(state, plan)}. ${modelsSentence(subscription.agent, models)} ` +
       `Bots on it: ${on.length === 0 ? "none" : on.join(", ")}.`
     );
@@ -290,16 +297,17 @@ export const setBotModel = defineTool({
             listedNow.find((each) => each.id === bot.model) ?? { id: bot.model, name: bot.model },
           );
     const effortWords = bot.effort === null ? "" : `, effort ${bot.effort}`;
-    const runsOn = `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}.`;
+    const runsOn = `${bot.name} now runs on ${nameOf(context, subscription, "inside")}, ${runs}${effortWords}.`;
     // There the machine's own sign-in runs the bot, never this engine's.
     if (context.elsewhere) return runsOn;
     const signIn = subscription.isDefault
       ? agentRow(programs, subscription.agent)?.state
       : programs.signInOf(subscription)?.state;
+    const name = nameOf(context, subscription, "start");
     const ready =
       signIn === "ready"
-        ? `${subscriptionName(subscription)} is signed in.`
-        : `${subscriptionName(subscription)} is ${signInWords(signIn, undefined)}, so ${bot.name} ` +
+        ? `${name} is signed in.`
+        : `${name} is ${signInWords(signIn, undefined)}, so ${bot.name} ` +
           "can't answer until the person signs it in from Settings › Subscriptions.";
     return `${runsOn} ${ready}`;
   },
@@ -359,7 +367,7 @@ export const refreshModels = defineTool({
       "agents" in look ? look.agents.find((each) => each.agent === subscription.agent) : look;
     if (found === undefined || found.checkFailed !== undefined)
       return refuse(SUBSCRIPTION_REFUSALS.lookFailed);
-    const name = subscriptionName(subscription);
+    const name = nameOf(context, subscription, "start");
     if (found.state !== "ready") {
       return `${name} is ${signInWords(found.state, undefined)}, so it lists no models. Nothing changed.`;
     }
@@ -445,7 +453,7 @@ export const addSubscription = defineTool({
       made === undefined ? undefined : context.record.view((state) => state.subscription(made.id));
     if (added === undefined) return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
     return (
-      `Added ${subscriptionName(added)}, id ${added.id}, in a new, empty folder Clawtrate made ` +
+      `Added ${nameOf(context, added, "inside")}, id ${added.id}, in a new, empty folder Clawtrate made ` +
       "for it. It isn't signed in yet: the person signs it in from Settings › Subscriptions. No " +
       "bot runs on it."
     );

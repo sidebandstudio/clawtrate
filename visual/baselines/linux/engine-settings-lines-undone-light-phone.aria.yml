@@ -69,11 +69,11 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - region "Subscription":
-      - status: Claude Code is signed in. 3 models available.
+      - status: Your Claude plan is signed in. 3 models available.
     - region "Otto's model":
-      - status: Otto moved back to Codex.
+      - status: Otto moved back to your ChatGPT plan.
     - region "Subscription":
-      - status: "Otto read the models for Codex (Work) again: 1 model listed."
+      - status: "Otto read the models for your ChatGPT plan · Work again: 1 model listed."
     - status
   - button "Attach files"
   - textbox "Message Otto"

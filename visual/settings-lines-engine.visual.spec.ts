@@ -1,6 +1,6 @@
 // A bot's own changes to Settings in its task on the engine, against approved records, at 1440 and
 // at phone width, dark and light: "Otto added Claude Code", "Otto moved itself to Opus 4.6 on
-// Claude Code." with Undo naming what it puts back, and Otto's read of a named subscription's
+// your Claude plan." with Undo naming what it puts back, and Otto's read of a named subscription's
 // models; then the move undone, as the record says it, and an Undo the engine refused. The items
 // are the engine client's (packages/engine-client/src/fold/transcript.ts); Undo's answer is the
 // fixture's.
@@ -110,9 +110,9 @@ async function undoAnswers(page: Page, refusal: string | null) {
 }
 
 const SAID = [
-  "Claude Code is signed in. 3 models available.",
-  "Otto moved itself to Opus 4.6 on Claude Code.",
-  "Otto read the models for Codex (Work) again: 1 model listed.",
+  "Your Claude plan is signed in. 3 models available.",
+  "Otto moved itself to Opus 4.6 on your Claude plan.",
+  "Otto read the models for your ChatGPT plan · Work again: 1 model listed.",
 ];
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -125,7 +125,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }) => {
         const shown = await withLines(page, false, theme);
         await expect(shown.getByRole("status")).toHaveText(SAID);
-        await expect(shown.getByRole("button")).toHaveText(["Undo: back to Codex"]);
+        await expect(shown.getByRole("button")).toHaveText(["Undo: back to your ChatGPT plan"]);
         await expect(shown.nth(1)).toHaveAccessibleName("Otto's model");
         await shown.last().scrollIntoViewIfNeeded();
         await page.mouse.move(0, 0);
@@ -135,7 +135,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 
       test("#4093: the move undone, as the record says", async ({ page }) => {
         const shown = await withLines(page, true, theme);
-        await expect(shown.nth(1).getByRole("status")).toHaveText("Otto moved back to Codex.");
+        await expect(shown.nth(1).getByRole("status")).toHaveText(
+          "Otto moved back to your ChatGPT plan.",
+        );
         await expect(shown.getByRole("button")).toHaveCount(0);
         await shown.last().scrollIntoViewIfNeeded();
         await page.mouse.move(0, 0);
@@ -156,8 +158,8 @@ test.describe("Undo on the move line", () => {
   }) => {
     const shown = (await withLines(page, false)).nth(1);
     await undoAnswers(page, null);
-    await shown.getByRole("button", { name: "Undo: back to Codex" }).click();
-    await expect(shown.getByRole("status")).toHaveText("Putting back Codex…");
+    await shown.getByRole("button", { name: "Undo: back to your ChatGPT plan" }).click();
+    await expect(shown.getByRole("status")).toHaveText("Putting back your ChatGPT plan…");
     await expect(shown.getByRole("button")).toHaveCount(0);
     const sent = await page.evaluate(() => (window as unknown as { undos: unknown[] }).undos);
     expect(sent).toEqual([{ type: "undoRunsOn", botId: "otto", changeId: "c1" }]);
@@ -166,7 +168,7 @@ test.describe("Undo on the move line", () => {
     await undoAnswers(page, "That bot's model changed again after this, so it was left as it is.");
     await again.getByRole("button", { name: /^Undo/ }).click();
     await expect(again.getByRole("status")).toHaveText(
-      "Otto moved itself to Opus 4.6 on Claude Code. Undo didn't go through: That bot's model changed again after this, so it was left as it is.",
+      "Otto moved itself to Opus 4.6 on your Claude plan. Undo didn't go through: That bot's model changed again after this, so it was left as it is.",
     );
     await expect(again.getByRole("button")).toHaveCount(0);
   });

@@ -322,7 +322,7 @@ for (const away of [true, false]) {
       const line = "Codex is already signing in. Finish that first.";
       await page.answer(0, { result: "failed", reason: "signing-in", line, subscription: "codex" });
       expect(page.failedLine()).toBe(
-        "Codex is already signing in for Your ChatGPT plan\u00a0·\u00a0Plus. Finish that first.",
+        "Codex is already signing in for your ChatGPT plan\u00a0·\u00a0Plus. Finish that first.",
       );
       // One the app doesn't list: the engine's own words.
       await page.press(away ? W.tryAgain : W.signIn);

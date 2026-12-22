@@ -146,7 +146,7 @@ export function RunsOnSheet({
         effort: same ? binding.effort : null,
         stamp: await screenStamp(bridge, shownOn),
       });
-      announce(`${botName} now runs on ${subscriptionName(account, accounts.accounts)}`);
+      announce(`${botName} now runs on ${subscriptionName(account, accounts.accounts, "inside")}`);
       onClose();
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : String(failure));

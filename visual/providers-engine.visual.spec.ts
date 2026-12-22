@@ -1133,9 +1133,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Your Claude plan · Max is used up until 7:20 PM.",
       );
       const move = card.getByTestId("move-to");
-      await expect(move).toHaveText("Move to Your Claude plan · Work");
+      await expect(move).toHaveText("Move to your Claude plan · Work");
       await expect(card.getByRole("button")).toHaveText([
-        "Move to Your Claude plan · Work",
+        "Move to your Claude plan · Work",
         "View in Subscriptions",
       ]);
       await picture(page, `used-up-move-dark-${size.name}.png`);
@@ -1185,7 +1185,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Your Claude plan · Work is used up until 7:20 PM.",
       );
       const move = card.getByTestId("move-to");
-      await expect(move).toHaveText("Move to Your Claude plan · Default");
+      await expect(move).toHaveText("Move to your Claude plan · Default");
       await keepCommands(page, true);
       await move.click();
       await expect(move).toBeDisabled();
@@ -1228,8 +1228,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const card = page.getByTestId("used-up");
         const [from, to, target] =
           label === "claude:claude"
-            ? ["Your Claude plan · Default", "Your Claude plan · Max", "claude:work"]
-            : ["Your Claude plan · Max", "Your Claude plan · Default", "claude:claude"];
+            ? ["Your Claude plan · Default", "your Claude plan · Max", "claude:work"]
+            : ["Your Claude plan · Max", "your Claude plan · Default", "claude:claude"];
         await expect(card.locator(".fr-name")).toHaveText(`${from} is used up until 7:20 PM.`);
         const move = card.getByTestId("move-to");
         await expect(move).toHaveText(`Move to ${to}`);
@@ -1266,7 +1266,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await usedUp(page, ["claude:claude"], { movedTo: "claude:work" });
       const card = page.getByTestId("used-up");
       await expect(card.locator(".fr-name")).toHaveText(
-        "Otto now runs on Your Claude plan · Work.",
+        "Otto now runs on your Claude plan · Work.",
       );
       const again = card.getByTestId("used-up-retry");
       await expect(again).toHaveText("Try again");
@@ -1317,7 +1317,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".fr-name")).toHaveText(
         "Your Claude plan · Max is used up for now.",
       );
-      await expect(card.getByTestId("move-to")).toHaveText("Move to Your Claude plan · Work");
+      await expect(card.getByTestId("move-to")).toHaveText("Move to your Claude plan · Work");
       await expect(card.getByRole("button", { name: "View in Subscriptions" })).toHaveAttribute(
         "data-account",
         "claude:claude",
@@ -2205,15 +2205,15 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const page8 = settings.getByTestId("subscription");
       const remove = page8.locator('[data-bs="remove-subscription"]');
       await expect(remove).toHaveText("Remove…");
-      await expect(remove).toHaveAccessibleDescription("Marlow moves to Your Claude plan · Max.");
+      await expect(remove).toHaveAccessibleDescription("Marlow moves to your Claude plan · Max.");
       await picture(page, `providers-remove-dark-${size.name}.png`);
 
       // Asked once; Cancel sends nothing.
       await keepCommands(page);
       await remove.click();
-      const ask = page.getByRole("alertdialog", { name: "Remove Your Claude plan · Work?" });
+      const ask = page.getByRole("alertdialog", { name: "Remove your Claude plan · Work?" });
       await expect(ask).toHaveAccessibleDescription(
-        "Marlow moves to Your Claude plan · Max. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
+        "Marlow moves to your Claude plan · Max. Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",
       );
       await expect(ask.getByRole("button")).toHaveText(["Cancel", "Remove"]);
       await picture(page, `providers-remove-confirm-dark-${size.name}.png`);
@@ -2566,7 +2566,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await keepCommands(page);
       await settings.locator('[data-bs="remove-subscription"]').click();
       const ask = page.getByRole("alertdialog", {
-        name: "Remove Your ChatGPT plan · Side project?",
+        name: "Remove your ChatGPT plan · Side project?",
       });
       await expect(ask).toHaveAccessibleDescription(
         "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this Mac.",

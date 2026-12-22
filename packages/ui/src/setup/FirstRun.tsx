@@ -200,7 +200,7 @@ export function failedLine(
   );
   return other === undefined
     ? start.line
-    : W.signingInFor(AGENT_FACTS[agent].name, subscriptionName(other, accounts));
+    : W.signingInFor(AGENT_FACTS[agent].name, subscriptionName(other, accounts, "inside"));
 }
 
 /** The message of a sign-in's call that failed: the engine's refusal, in its words. */

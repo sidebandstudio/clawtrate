@@ -759,7 +759,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(await command(me, "bot.update", { botId, model: "gpt-x" })).toMatchObject({ ok: true });
     expect(await call("set_bot_model", { subscription: "codex", model: "default" })).toMatchObject({
       error: false,
-      text: "Pip now runs on Codex, Codex's own choice of model.",
+      text: "Pip now runs on your ChatGPT plan, Codex's own choice of model.",
     });
     expect(
       await call("set_bot_model", { bot: "Pip", subscription: "codex", model: "default" }),
@@ -785,7 +785,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     });
     expect(
       (await call("set_bot_model", { bot: "Ada", subscription: "codex", model: "default" })).text,
-    ).toMatch(/^Ada now runs on Codex, Codex's own choice of model\./);
+    ).toMatch(/^Ada now runs on your ChatGPT plan, Codex's own choice of model\./);
   });
 
   it("#2531: at home a bot keeps the profile, other bots' jobs, linked tasks and their work in briefs", async () => {

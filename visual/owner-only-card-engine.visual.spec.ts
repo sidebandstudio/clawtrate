@@ -16,7 +16,10 @@ const OWNER = ["read", "operate", "manage", "owner"];
 const DEVICE = ["read", "operate", "manage"];
 
 /** Otto's record of one turn that asks to open Codex's sign-in page, as the engine keeps it. */
-function record(mark: Pick<AgentRequest, "ownerOnly">): TaskRecord {
+function record(
+  mark: Pick<AgentRequest, "ownerOnly">,
+  prompt = "Open Codex's sign-in page on the bot's computer",
+): TaskRecord {
   return {
     sequence: 5,
     task: { botId: "otto" } as TaskRecord["task"],
@@ -65,7 +68,7 @@ function record(mark: Pick<AgentRequest, "ownerOnly">): TaskRecord {
         taskId: TASK,
         turnId: "turn-1",
         kind: "approval",
-        prompt: "Open Codex's sign-in page on the bot's computer",
+        prompt,
         options: [
           { id: "allow_once", label: "Allow" },
           { id: "decline", label: "Decline" },
@@ -134,6 +137,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(card, `owner-only-card-owner-${theme}-${size.name}.png`);
       });
     }
+
+    if (size.name === "phone")
+      test("#4425: a named subscription's card says the program and the subscription", async ({
+        page,
+      }) => {
+        const prompt =
+          "Open Codex's sign-in page for your ChatGPT plan\u00a0·\u00a0Work on the bot's computer";
+        const card = await show(page, record({ ownerOnly: true }, prompt), OWNER, "dark");
+        await expect(card.getByText(prompt, { exact: true })).toBeVisible();
+        await picture(card, "owner-only-card-named-dark-phone.png");
+      });
 
     test("#4299: a card without the mark offers both on another device", async ({ page }) => {
       const card = await show(page, record({}), DEVICE, "dark");
