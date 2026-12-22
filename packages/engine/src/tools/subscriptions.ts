@@ -24,7 +24,7 @@ export const OWN_CHOICE = "default";
 
 /** Every refusal these tools give: fixed sentences, none made of a call's input. */
 export const SUBSCRIPTION_REFUSALS = {
-  noPrograms: "Clawtrate doesn't look at agents' programs on this computer.",
+  noPrograms: "Clawtrate doesn't look at agents' programs on the bot's computer.",
   noBot: "No bot has that name. Call list_subscriptions for the bots.",
   noSubscription: "That subscription isn't listed. Call list_subscriptions for the ids.",
   noModel:
@@ -50,9 +50,9 @@ export const ELSEWHERE_REFUSALS = {
 export const ADD_TOOL_REFUSALS = {
   elsewhere: "On another computer, a bot can't add a subscription.",
   notHere: (agent: BotAgent) =>
-    `${AGENT_NAMES[agent]} isn't on this computer, so a subscription can't be added for it.`,
+    `${AGENT_NAMES[agent]} isn't on the bot's computer, so a subscription can't be added for it.`,
   noSignIn: (agent: BotAgent) =>
-    `Clawtrate can't start ${AGENT_NAMES[agent]}'s sign-in on this computer, so a subscription ` +
+    `Clawtrate can't start ${AGENT_NAMES[agent]}'s sign-in on the bot's computer, so a subscription ` +
     "can't be added for it here.",
 } as const;
 
@@ -127,7 +127,7 @@ function modelsSentence(agent: BotAgent, models: readonly ShellModel[]): string 
 function signInWords(state: string | undefined, plan: string | undefined): string {
   if (state === "ready") return plan === undefined ? "signed in" : `signed in (${plan})`;
   if (state === "not-signed-in") return "not signed in";
-  if (state === "not-found") return "its program isn't on this computer";
+  if (state === "not-found") return "its program isn't on the bot's computer";
   return "not checked yet";
 }
 

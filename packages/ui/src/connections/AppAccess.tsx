@@ -26,6 +26,7 @@ import {
   allowedFor,
   renewFor,
   botLine,
+  changeFailed,
   outcomeWord,
   startOfDay,
   todays,
@@ -197,7 +198,7 @@ export function useAppAccessSection({
       await work();
       announce(said);
     } catch (failure) {
-      const text = failure instanceof Error ? failure.message : String(failure);
+      const text = changeFailed(failure);
       if ((leaves.current.get(of.accountId) ?? 0) === left)
         setAnswers((held) => ({ ...held, [of.accountId]: { botId: of.botId, text } }));
     } finally {

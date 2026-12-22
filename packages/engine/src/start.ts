@@ -77,7 +77,6 @@ import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
-import { createOwnerMarks, type OwnerMarks } from "./turns/owner-marks.ts";
 import {
   createTunnel,
   tunnelHolds,
@@ -462,7 +461,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let uploads: Uploads | undefined;
   let scheduler: CheckInScheduler | undefined;
   let programs: AgentWork | undefined;
-  let owners: OwnerMarks | undefined;
   let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;
   let lan: Lan | undefined;
@@ -511,7 +509,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const serverClosed = server?.close();
       // Every token ends with the engine, and every unfinished upload.
       tools?.close();
-      owners?.close();
       uploads?.close();
       taskFiles?.close();
       tunnel?.close();
@@ -677,11 +674,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
       ...(setUp === undefined ? {} : { setUp }),
     });
-    owners = createOwnerMarks(record);
     tools = createToolEndpoint({
       record,
       programs,
-      owners,
       botsRoot,
       home: folder,
       files,
@@ -804,7 +799,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       options.control?.platform === "linux" && !tools.computer && virtualScreen(env, record);
     server = await startEngineServer({
       record,
-      owners,
       ownerSecret,
       ...(options.host === undefined ? {} : { host: options.host }),
       ...(port === undefined ? {} : { port }),

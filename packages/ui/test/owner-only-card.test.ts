@@ -34,7 +34,7 @@ const request = (change: Partial<AgentRequest>): AgentRequest => ({
   turnId: "t1",
   taskId: "task-1",
   kind: "approval",
-  prompt: "Open Codex's sign-in page on this computer",
+  prompt: "Open Codex's sign-in page on the bot's computer",
   options: [
     { id: "allow_once", label: "Allow" },
     { id: "decline", label: "Decline" },

@@ -17,6 +17,7 @@ import { messageQuotes } from "./quotes.ts";
 import { askedOfCall, keptInput } from "./call-asked.ts";
 import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
+import { carried } from "./speaker.ts";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
 import {
@@ -270,6 +271,8 @@ export function sendToTask(
     call?: MessageCall;
     /** The task's bot, for a task the same write makes; kept in no event. */
     botId?: string;
+    /** Who the words the engine carries are from (`turns/speaker.ts`). */
+    speaker?: Payload;
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -888,6 +891,7 @@ export function lateReply(
     ordinal: nextOrdinal(state, source.id),
     fromBot: handoff.botId,
     fromTask: turn.taskId,
+    ...carried(state, turn.id),
   };
   return [{ kind: "message.sent", taskId: source.id, payload }];
 }
@@ -958,6 +962,7 @@ export function replyRun(
   return sendToTask(state, source.id, reply, newId, {
     fromBot: handoff.botId,
     fromTask: turn.taskId,
+    ...carried(state, turn.id),
   });
 }
 

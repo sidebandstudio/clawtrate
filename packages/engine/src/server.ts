@@ -14,7 +14,7 @@ import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
 import type { KeptWork } from "./keep-work.ts";
-import type { OwnerMarks } from "./turns/owner-marks.ts";
+import { allowedBy } from "./turns/speaker.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
 import { viewEvent, viewHeld } from "./older-view.ts";
@@ -183,8 +183,6 @@ export interface EngineServerOptions {
    * approval, or a turn's end; none sends nothing. `log` is told a fixed line when one fails.
    */
   push?: { url: string; log?: (line: string) => void };
-  /** Told what a connection that holds `owner` sent, for a tool that acts only for the owner. */
-  owners?: Pick<OwnerMarks, "sent">;
   /** Runs turns on the machines bots work on, over each one's socket; without it none runs. */
   machines?: MachineHub;
 }
@@ -678,19 +676,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           : kind === "bot.relocate"
             ? { ...payload, there: thereNow(payload.worksOn) }
             : payload;
-      const { committed, receipt, events } = record.commit({
+      // Who sends it, as this connection proves: what it may do, and whether it is the original
+      // owner's own, by their credential or a device they marked as theirs. A repeat of an earlier
+      // command keeps who sent that one.
+      const allowed = allowedBy(scopes);
+      const owner =
+        deviceId === undefined ? scopes.includes("owner") : devices.ownerApproval(deviceId)();
+      const { committed, receipt } = record.commit({
         id,
         kind,
         payload: given,
         at: clock.now(),
         ...(deviceId && { deviceId }),
+        ...(allowed && { from: { allowed, owner } }),
       });
-      // Only what this command did now: a repeat of an earlier one, whoever sent that, counts for
-      // nothing here.
-      if (committed && receipt.status === "accepted") {
-        approved?.();
-        if (scopes.includes("owner")) options.owners?.sent(events);
-      }
+      if (committed && receipt.status === "accepted") approved?.();
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
       // before these formats may hold, is never given back, nor any of its words or ids.

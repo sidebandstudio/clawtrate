@@ -94,7 +94,7 @@ export interface ToolContext {
   /** The call's work item, when the call came with its ticket and the item's id is a short name. */
   readonly itemId?: string;
   /**
-   * Whether the running turn has only the words of the engine's owner (`turns/owner-marks.ts`).
+   * Whether the running turn has only the original owner's own words (`turns/speaker.ts`).
    * Absent, or not known, it has not.
    */
   ownerOnly?(turnId: string): boolean;

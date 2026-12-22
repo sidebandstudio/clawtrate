@@ -42,6 +42,7 @@ import {
 } from "./attachments.ts";
 import { MAX_MESSAGE_CHARS } from "./send-size.ts";
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
+import type { ExchangePlace, ExchangeRead } from "./exchange.ts";
 import type { HandedFileList } from "./handed-files.ts";
 import type { ClaudeCodeSwitch } from "./found-accounts.ts";
 import {
@@ -598,6 +599,19 @@ export type BridgeCommand =
   | { type: "listTaskFiles"; key: string }
   /** The files the bot handed over in the task, as the gateway lists them (`HandedFileList`). */
   | { type: "listHandedFiles"; key: string; stamp: GatewayStamp }
+  /**
+   * The messages between the open task's bot and `botId` that this task started, a page at a time:
+   * the newest, or the ones before the place an answer named (`ExchangeRead.earlier`). With
+   * `startedKey`, only the message that started that task of `botId`'s, and its reply.
+   */
+  | {
+      type: "readExchange";
+      key: string;
+      botId: string;
+      stamp: GatewayStamp;
+      before?: ExchangePlace;
+      startedKey?: string;
+    }
   /** One of a task's files, by the path its list gave, from the reader its place allows. */
   | { type: "readTaskFile"; key: string; path: string }
   | { type: "listMemory"; botId: string }
@@ -1741,6 +1755,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   dismissCreation: void;
   listTaskFiles: TaskFileList;
   listHandedFiles: HandedFileList;
+  readExchange: ExchangeRead;
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
@@ -3216,6 +3231,13 @@ function secretText(value: unknown): string {
   if (typeof value !== "string" || value.length === 0 || value.length > 8_192)
     throw new Error("invalid entry");
   return value;
+}
+
+/** A place in an exchange, as an answer gave it. */
+function exchangePlace(value: unknown): ExchangePlace {
+  const { at, n } = (typeof value === "object" && value !== null ? value : {}) as ExchangePlace;
+  if (!Number.isSafeInteger(at) || !Number.isSafeInteger(n)) throw new Error("invalid place");
+  return { at, n };
 }
 
 /** Validate an untrusted command from a renderer before it reaches the client. */
@@ -4723,6 +4745,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "readExchange": {
+      const { before, startedKey } = command;
+      return {
+        type: "readExchange",
+        key: sessionKey(command.key),
+        botId: id(command.botId, "bot id"),
+        stamp: gatewayStampOf(command.stamp),
+        ...(before === undefined ? {} : { before: exchangePlace(before) }),
+        ...(startedKey === undefined ? {} : { startedKey: sessionKey(startedKey) }),
+      };
+    }
     case "readTaskFile":
     case "readCheckoutDiff":
       return { type: command.type, key: sessionKey(command.key), path: filePath(command.path) };

@@ -11,6 +11,7 @@ import type { SettingsView } from "./settings.ts";
 import type { SubscriptionView } from "./subscriptions/record.ts";
 import type { StoredFile } from "./tools/put.ts";
 import type { Retry } from "./turns/retry.ts";
+import type { From, Speaker } from "./turns/speaker.ts";
 import type {
   AgentRequest,
   Call,
@@ -52,6 +53,12 @@ export type {
 export interface Command {
   /** Authenticated device, supplied by the server outside the client payload. */
   deviceId?: string;
+  /**
+   * What the connection that sent it was allowed, and whether it was the original owner's own
+   * (the owner's credential, or a device the owner marked as theirs), supplied by the server.
+   * Absent for the engine's own commands.
+   */
+  from?: From;
   id: string;
   kind: string;
   payload: Payload;
@@ -162,6 +169,8 @@ export interface StateView
    * bot's, a check-in's, an import's or the first message of a task a bot started.
    */
   sentByClient(id: string): boolean;
+  /** Who a message is from and what they were allowed, as recorded; nulls where nothing was. */
+  speakerOf(id: string): Speaker;
   /**
    * What a person's message in the bot's task `taskId` that links the task `linkedId` lets its bot
    * read now, by the rule `linkStateOf` holds: unlinked only when every such message's link is;
