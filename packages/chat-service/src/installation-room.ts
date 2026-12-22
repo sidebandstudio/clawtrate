@@ -30,6 +30,8 @@ export interface Link {
   audience: "private" | "shared";
   /** Slack's id of the private conversation, known from its first message. */
   channelId?: string;
+  /** Someone of another company was seen there: nothing said there is private any more. */
+  outside?: boolean;
   face: ChatFace;
   at: number;
 }

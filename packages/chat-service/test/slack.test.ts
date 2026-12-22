@@ -128,6 +128,15 @@ describe("a message from Slack", () => {
     await world.link(engine);
     await world.post(world.event(world.direct("hello"), { is_ext_shared_channel: true }));
     expect((await engine.seen("event")).audience).toBe("shared");
+    // Stop comes without that sign, and the place is still the same one.
+    const stop = {
+      type: "agent_session_stopped",
+      channel: "D0ANA",
+      thread_ts: "1700000001.000200",
+    };
+    await world.post(world.event({ ...stop, user: ANA }));
+    await world.host.settled();
+    expect(engine.deliveries.map(({ audience }) => audience)).toEqual(["shared", "shared"]);
   });
 
   it("#4187: Stop goes to the engine from the linked person alone", async () => {
@@ -246,6 +255,44 @@ describe("a visible sign", () => {
     ]);
     engine.send({ t: "got", linkId, eventId, result: "running" });
     expect(await engine.seen("late")).toMatchObject({ linkId, eventId });
+  });
+
+  it("#4187: an engine cut off in the middle is said in time, and the message isn't handed over again", async () => {
+    const own = engineKey();
+    const engine = await world.engine({ got: () => null }, own);
+    await world.link(engine);
+    const began = performance.now();
+    const message = world.event(world.direct("are you still there?"));
+    await world.post(message);
+    await engine.seen("event");
+    engine.socket.terminate();
+    await engine.closed;
+    const again = await world.engine({}, own);
+    await world.host.settled();
+    const line = world.slack.of("chat.postMessage").at(-1)!;
+    expect(line.body.text).toBe(LINES.unreachable("Otto"));
+    expect(line.at - began).toBeLessThan(2_500);
+    await world.post(message);
+    await world.post(world.event(world.direct("and now?")));
+    expect(await again.seen("event")).toMatchObject({ text: "and now?" });
+    await world.host.settled();
+    expect(again.deliveries).toHaveLength(1);
+  });
+
+  it("#4187: messages that come out of order each keep their own thread and time", async () => {
+    const engine = await world.engine();
+    await world.link(engine);
+    const early = world.direct("first");
+    const late = world.direct("second");
+    await world.post(world.event(late));
+    await world.post(world.event(early));
+    await world.host.settled();
+    expect(
+      engine.deliveries.map((one) => [one.threadId, one.sentAt, "text" in one && one.text]),
+    ).toEqual([
+      [late.ts, Number(late.ts) * 1000, "second"],
+      [early.ts, Number(early.ts) * 1000, "first"],
+    ]);
   });
 
   it("#4187: where Slack doesn't take the working line, the service says it in a line", async () => {

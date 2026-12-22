@@ -162,7 +162,7 @@ export class SlackRoom extends InstallationRoom {
   // --- In ------------------------------------------------------------------------------------
 
   async slackEvent(envelope: unknown): Promise<void> {
-    const { event_id, event_time, event: raw, is_ext_shared_channel } = record(envelope) ?? {};
+    const { event_id, event_time, event: raw } = record(envelope) ?? {};
     const event = record(raw);
     const eventId = stableId(event_id);
     const signIn = this.host.kept.get<SignIn>("sign-in");
@@ -180,7 +180,7 @@ export class SlackRoom extends InstallationRoom {
     const channel = stableId(event.channel);
     const user = stableId(event.user);
     if (!channel || !user || user === signIn.botUserId) return;
-    const outside = is_ext_shared_channel === true || event.is_ext_shared_channel === true;
+    const outside = sharedOutside(envelope, event);
     if (event.type === "agent_session_stopped") {
       const thread = stableId(event.thread_ts);
       const link = this.#linkAt(channel, user, channel.startsWith("D"));
@@ -218,6 +218,8 @@ export class SlackRoom extends InstallationRoom {
     };
     const link = this.#linkAt(channel, user, direct);
     if (!link) return this.host.background(this.#stranger(spot, ts));
+    // A press there says nothing of it, so the link remembers.
+    if (outside && !link.outside) this.keepLink({ ...link, outside });
     this.host.background(
       this.#deliver(link, spot, outside, {
         eventId,
@@ -278,7 +280,7 @@ export class SlackRoom extends InstallationRoom {
       const link = this.#linkAt(channel, user, direct) ?? this.at(user, user);
       if (!link) return this.host.background(this.#stranger(spot, ts));
       return this.host.background(
-        this.#deliver(link, spot, false, {
+        this.#deliver(link, spot, sharedOutside(action, action.channel), {
           eventId,
           sentAt: now,
           threadId: stableId(message.thread_ts) ?? ts,
@@ -315,7 +317,7 @@ export class SlackRoom extends InstallationRoom {
       ...(thread && { thread }),
     };
     this.host.background(
-      this.#deliver(link, spot, false, {
+      this.#deliver(link, spot, sharedOutside(action, action.channel), {
         eventId: pressId,
         sentAt: now,
         threadId: thread ?? "",
@@ -347,7 +349,8 @@ export class SlackRoom extends InstallationRoom {
     if (!this.events(link.linkId)) return this.#say(spot, LINES.busy(bot), link);
     if ("text" in what && utf8Length(what.text) > CHAT_TEXT_MAX_BYTES)
       return this.#say(spot, LINES.refused(bot), link);
-    const audience = outside ? "shared" : spot.response && works ? "private" : link.audience;
+    const audience =
+      outside || link.outside ? "shared" : spot.response && works ? "private" : link.audience;
     const place = this.place(link.workspaceId, link.placeId, link.senderId, audience);
     const delivery = { ...place, t: "event", linkId: link.linkId, ...what } as ChatDelivery;
     const answer = this.hand(link.engineId, delivery);
@@ -705,6 +708,12 @@ const buttons = (linkId: string, card: string, presses: ChatPress[]) => ({
     ...(press !== "dont" && { style: "primary" }),
   })),
 });
+
+/** Someone of another company is in this conversation, also in one between two people. */
+const sharedOutside = (...given: unknown[]): boolean =>
+  given
+    .map(record)
+    .some((one) => one?.is_ext_shared_channel === true || one?.is_ext_shared === true);
 
 /** Slack's own address for an answer, or null for any other. */
 function responseUrl(value: unknown): string | null {
