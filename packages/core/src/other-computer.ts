@@ -72,10 +72,9 @@ export const BACKGROUND_ENGINE_SAYS = {
   /** Clawtrate hasn't finished starting. */
   starting: "Clawtrate is still starting. Try again in a moment.",
   /** Clawtrate is quitting, or restarting. */
-  quitting: "Clawtrate is quitting. Open it again to try.",
+  quitting: "Clawtrate is closing. Try again once it's open.",
   /** The button isn't one for what is so now. */
-  "not-offered":
-    "You can't do that from here now. Close this and open it again to see what you can do.",
+  "not-offered": "This has changed. Close it and open it again to see what you can do now.",
   /** Not Clawtrate's own window, or a version of Clawtrate that doesn't do this. */
   "not-here": "Clawtrate can't do that here. Use the Clawtrate app on this Mac.",
 } as const;

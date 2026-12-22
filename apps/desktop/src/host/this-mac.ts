@@ -552,6 +552,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     return done;
   };
   const isHeld = ({ device }: KeptComputer) => device.id === held?.device.id;
+  /** Sessions `keep` took out of the list since it was handed over: the rest may still have them. */
+  const replaced = new Set<string>();
   const write = (list: KeptComputer[]) =>
     store.save(listed(held === null ? list : [...list, { ...held, current: false }]));
   /** The live sessions at this engine that `list` has and `before` hadn't. */
@@ -573,7 +575,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       }),
     save: (kept) =>
       inTurn(async () => {
-        const next = listOf(kept);
+        const next = listOf(kept).filter(({ device }) => !replaced.has(device.id));
         const live = newly(next, others);
         // This Mac in the list now: the session this module held is let go of in the same write.
         // The app open on it runs on that one, whatever the list holds.
@@ -608,7 +610,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         );
       }
       others = list;
-      return write(list);
+      const saved = await write(list);
+      if (saved && before !== null && !isHeld(before)) replaced.add(before.device.id);
+      return saved;
     });
 
   /** The person added this engine (`live`), with a setup link or by another address. */

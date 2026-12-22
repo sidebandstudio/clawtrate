@@ -2015,8 +2015,7 @@ describe("what the person can do about this Mac's background engine", () => {
     expect(shown.app).toBe("beside");
     const refused = {
       kind: "refused",
-      message:
-        "You can't do that from here now. Close this and open it again to see what you can do.",
+      message: "This has changed. Close it and open it again to see what you can do now.",
     };
     expect(await press.without(shown)).toEqual(refused);
     expect(await press.remove(shown)).toEqual(refused);
@@ -2082,7 +2081,7 @@ describe("what the person can do about this Mac's background engine", () => {
     await quit();
     expect(await here.press.connect(shown, false)).toEqual({
       kind: "busy",
-      message: "Clawtrate is quitting. Open it again to try.",
+      message: "Clawtrate is closing. Try again once it's open.",
     });
     expect(await devices()).toEqual([]);
     expect(restarts()).toBe(0);
@@ -2123,7 +2122,7 @@ describe("what the person can do about this Mac's background engine", () => {
           () => true,
           () => true,
         ),
-      ).toEqual({ kind: "busy", message: "Clawtrate is quitting. Open it again to try." });
+      ).toEqual({ kind: "busy", message: "Clawtrate is closing. Try again once it's open." });
     }
     // A screen's look answers nothing, and doesn't look either.
     for (const [given, caller, quitting] of [
@@ -2489,6 +2488,35 @@ describe("what the person can do about this Mac's background engine", () => {
     expect(kept).toHaveLength(1);
     expect(kept[0]).toMatchObject({ called: "Kitchen", host: `127.0.0.1:${moved.port}` });
     expect((await moved.devices())[0]!.id).toBe(kept[0]!.device.id);
+  });
+
+  it("#4124: Connect again after the engine moved lasts, though the list still had the session it replaced and saved it", async () => {
+    const at = mac();
+    const first = await background(at.home);
+    await typed(at, first);
+    await first.close();
+    const moved = await background(at.home, { port: await freePort(first.port) });
+    joinNotes(at.notes).set(moved.engine.engineId, "trying");
+    const { here } = await start(at);
+    // What the rest of the app read at its start, and goes on with until Clawtrate restarts.
+    const read = (await here.store.load())!;
+    expect(read.host).toBe(`127.0.0.1:${first.port}`);
+    let saved: unknown;
+    const { press } = presses(here, {
+      own: nothing,
+      restart: () => {
+        saved = here.store.save(read);
+        return "restarting";
+      },
+    });
+    expect(await press.connect(drawn(here), false)).toEqual({ kind: "done" });
+    expect(await saved).toBe(true);
+    expect(here.status()).toMatchObject({ joined: true, offer: null });
+    expect((await keptAt(at)).map(({ host }) => host)).toEqual([`127.0.0.1:${moved.port}`]);
+    const next = await start(at);
+    await connected(next.client!);
+    expect(next.here.status()).toMatchObject({ joined: true, offer: null });
+    expect(await moved.devices()).toHaveLength(1);
   });
 
   it("#4124: Turn on sharing and connect after a typed code's engine moved lists This Mac once", async () => {
