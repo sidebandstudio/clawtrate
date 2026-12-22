@@ -2733,6 +2733,41 @@ if (process.argv[2] === "serve") {
     );
   });
 
+  it.each([
+    { how: "it uses another tool", words: false },
+    { how: "it says something", words: true },
+  ])(
+    "#4259: a run whose question is open works when $how: its time counts, and the limit stops it",
+    async ({ words }) => {
+      const e = await engine();
+      e.commit("settings.set", { turnLimitMinutes: 3 });
+      const { taskId, token } = await e.working();
+      const { call } = await e.client(token);
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      void call("ask_question", { question: "Which day?" }).catch(() => undefined);
+      const turnId = String((await asked).payload.turnId);
+      const report = (event: AgentEvent) => {
+        for (const listener of e.listening[0] ?? []) listener(event);
+      };
+      const item = (id: string, title: string) =>
+        ({ type: "work_item", turnId, id, kind: "tool_call", title, status: "running" }) as const;
+      // The call's own item is under way while it waits: the run still waits.
+      report(item("item-ask", "clawtrate: ask_question"));
+      e.clock.advance(10 * 60_000);
+      expect(e.record.snapshot(taskId).turns).toMatchObject([
+        { status: "running", stopRequested: false },
+      ]);
+      if (words) report({ type: "message", turnId, id: "m-1", text: "Meanwhile.", streaming: false });
+      else report(item("item-make", "make"));
+      e.clock.advance(3 * 60_000 + TURN_LIMIT_CHECK_MS);
+      await vi.waitFor(() =>
+        expect(e.record.snapshot(taskId).turns).toMatchObject([
+          { status: "stopped", stopReason: "limit" },
+        ]),
+      );
+    },
+  );
+
   it("F-587: requires a delivery choice and closes the starting turn even when the program loses the receipt", async () => {
     const e = await engine();
     const { taskId, token, input } = await e.working();

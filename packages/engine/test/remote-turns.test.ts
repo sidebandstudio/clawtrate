@@ -35,6 +35,7 @@ import {
   INPUT_UNCONFIRMED,
   STOP_CONFIRM_MS,
   STOP_UNCONFIRMED,
+  TURN_LIMIT_CHECK_MS,
 } from "../src/turns/runner.ts";
 import {
   APPROVAL_CHARS,
@@ -1454,6 +1455,44 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const answer = { turnId: question.turnId, requestId: question.id, answer: { text: "Friday" } };
     expect(await command(at.me, "request.answer", answer)).toMatchObject({ ok: true });
     expect((await reply).content).toEqual([{ type: "text", text: "The person answered: Friday" }]);
+  });
+
+  it("#4259: a call there that its program gives up ends at home too, and is no longer said to be under way", async () => {
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "pause", ms: 1 }]],
+      clock: { sleep: () => new Promise(() => {}) },
+      capabilities: { canSteer: true, permissionModes: [...MODES] },
+    });
+    const at = await machineAndHome(agent);
+    await command(at.me, "settings.set", { turnLimitMinutes: 1 });
+    await at.send("Ask me.");
+    await settle(() => expect(agent.started).toHaveLength(1));
+    const { client, turn } = await toolClient(agent);
+    const ticket = agent.opened.at(-1)!.toolServer!.ticket!(turn.turnId, "item-day");
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const cut = new AbortController();
+    const asked = { name: "ask_question", arguments: { question: "Which day?" } };
+    void client
+      .callTool({ ...asked, _meta: { [ENGINE_TICKET]: ticket } }, undefined, {
+        onprogress: () => {},
+        signal: cut.signal,
+      })
+      .catch(() => undefined);
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+    );
+    // Waiting on the person, its run is past its limit and goes on.
+    at.clock.advance(2 * 60_000);
+    expect(await at.turns()).toMatchObject([{ status: "running", stopRequested: false }]);
+    expect(vi.getTimerCount()).toBe(1);
+    cut.abort();
+    await settle(() => expect(vi.getTimerCount()).toBe(0));
+    // The call ended at home too: the run no longer waits, and its time counts again.
+    await settle(async () => {
+      at.clock.advance(60_000 + TURN_LIMIT_CHECK_MS);
+      expect(await at.turns()).toMatchObject([{ status: "stopped", stopReason: "limit" }]);
+    });
   });
 
   it("#2531: the proxy takes only its session's secret, by its own loopback host, while the turn it serves runs", async () => {

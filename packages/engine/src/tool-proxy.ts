@@ -53,15 +53,15 @@ export function messagesOf(body: string): Record<string, unknown>[] | undefined 
 }
 
 /**
- * The id and progress token of a request that is one call of a tool, asking for its progress, from
- * a program that takes an event stream; undefined for any other.
+ * The id of a request that is one call of a tool, and its progress token when it asks for its
+ * progress and takes an event stream; undefined for any other request.
  */
-function progressAsked(body: string, accept: string | undefined) {
+function callOf(body: string, accept: string | undefined) {
   const [call, ...more] = messagesOf(body) ?? [];
-  const meta = (call?.params as { _meta?: { progressToken?: unknown } } | undefined)?._meta;
-  const token = meta?.progressToken;
-  if (call?.method !== "tools/call" || more.length > 0 || token === undefined) return undefined;
-  return accept?.includes("text/event-stream") ? { id: call.id, token } : undefined;
+  if (call?.method !== "tools/call" || more.length > 0) return undefined;
+  const meta = (call.params as { _meta?: { progressToken?: unknown } } | undefined)?._meta;
+  const streams = accept?.includes("text/event-stream") === true;
+  return { id: call.id, token: streams ? meta?.progressToken : undefined };
 }
 
 /** One JSON-RPC message as an event of a stream. */
@@ -113,19 +113,34 @@ export async function startToolProxy(
     }
     // The link carries the home's answer in one piece. Meanwhile a program that asked is told the
     // call is under way, as the home tells its own, so it doesn't give a call that waits up.
-    const asked = progressAsked(body, request.headers.accept);
+    const asked = callOf(body, request.headers.accept);
+    const token = asked?.token;
     let progress = 0;
     const timer =
-      asked &&
-      setInterval(() => {
-        if (response.destroyed) return;
-        if (!response.headersSent) response.writeHead(200, { "content-type": "text/event-stream" });
-        progress += 1;
-        const params = { progressToken: asked.token, progress };
-        response.write(event({ jsonrpc: "2.0", method: "notifications/progress", params }));
-      }, PROGRESS_MS);
+      token === undefined
+        ? undefined
+        : setInterval(() => {
+            if (response.destroyed) return;
+            if (!response.headersSent)
+              response.writeHead(200, { "content-type": "text/event-stream" });
+            progress += 1;
+            const params = { progressToken: token, progress };
+            response.write(event({ jsonrpc: "2.0", method: "notifications/progress", params }));
+          }, PROGRESS_MS);
     timer?.unref();
-    const answer = await forward({ turnId, headers, body }).finally(() => clearInterval(timer));
+    let answered = false;
+    // A program that leaves gives the call up: the home is told, as its own program tells it.
+    response.once("close", () => {
+      clearInterval(timer);
+      if (answered || asked === undefined) return;
+      const params = { requestId: asked.id };
+      const note = JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled", params });
+      void forward({ turnId, headers, body: note });
+    });
+    const answer = await forward({ turnId, headers, body }).finally(() => {
+      answered = true;
+      clearInterval(timer);
+    });
     if (!response.headersSent) {
       response.writeHead(answer.status, {
         ...(answer.contentType !== undefined && { "content-type": answer.contentType }),

@@ -45,7 +45,12 @@ import type {
   Task,
   TaskLink,
 } from "../types.ts";
-import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
+import {
+  EngineClosingError,
+  REPORT_ID_PREFIX,
+  type EffectHandler,
+  type WorkerOptions,
+} from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { briefRunText, freezeBrief, handedBrief } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
@@ -350,6 +355,8 @@ export interface ToolGrants {
 export interface TurnRunner {
   /** For the record's worker: `turn.start` and the effects of what a person sends during a turn. */
   readonly handlers: Record<string, EffectHandler>;
+  /** For the record's worker: what a person sends that puts a turn back to work (`wakes`). */
+  readonly wakes: NonNullable<WorkerOptions["wakes"]>;
   /**
    * Closes every open agent session and opens no more; waits for those still opening up to
    * `SESSION_OPEN_WAIT_MS`.
@@ -655,8 +662,12 @@ interface Running {
   ended: boolean;
   readonly whenEnded: Promise<void>;
   readonly markEnded: () => void;
-  /** The agent's requests it is waiting on. */
-  readonly asking: Set<string>;
+  /** The agent's requests it is waiting on, each with the work item it names. */
+  readonly asking: Map<string, string | undefined>;
+  /** The agent's work items under way. */
+  readonly going: Set<string>;
+  /** It said something since it last asked: at work, not waiting. */
+  stirred: boolean;
   /** The requests its calls of the engine's tools wait on a person's answer to. */
   readonly waits: Set<string>;
   /** Since when it has waited on a person, by the runner's clock, while it does. */
@@ -728,7 +739,9 @@ function newRunning(id: string, taskId: string): Running {
     ended: false,
     whenEnded,
     markEnded,
-    asking: new Set(),
+    asking: new Map(),
+    going: new Set(),
+    stirred: false,
     waits: new Set(),
     waited: 0,
     skillLines: 0,
@@ -1146,19 +1159,26 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         );
 
   /**
-   * Starts or ends the turn's wait on a person, as its program's requests and its calls of the
-   * engine's tools that ask open and close: an approval or a question. Its time limit doesn't
-   * count the wait, and meanwhile its lane takes no place among the worker's.
+   * Starts or ends the turn's wait on a person. It waits while it asks (its program's requests, and
+   * its calls of the engine's tools that ask: an approval or a question) and does nothing else: no
+   * work under way but the items its requests name and one for each call that asks, and no words
+   * since it last asked. Its time limit doesn't count the wait, and meanwhile its lane takes no
+   * place among the worker's.
    */
   const noteWait = (turn: Running): void => {
-    const waits = turn.asking.size + turn.waits.size > 0;
+    const named = new Set(turn.asking.values());
+    const others = [...turn.going].filter((itemId) => !named.has(itemId)).length;
+    const asks = turn.asking.size + turn.waits.size > 0;
+    const waits = asks && !turn.stirred && others <= turn.waits.size;
     const since = turn.waitingSince;
-    if (waits === (since !== undefined)) return;
-    if (since === undefined) turn.waitingSince = clock.now();
-    else {
-      turn.waited += clock.now() - since;
-      turn.waitingSince = undefined;
+    if (waits !== (since !== undefined)) {
+      if (since === undefined) turn.waitingSince = clock.now();
+      else {
+        turn.waited += clock.now() - since;
+        turn.waitingSince = undefined;
+      }
     }
+    // Told each time: the worker takes its place back for an answer, which may leave it waiting.
     turn.rest?.(waits);
   };
 
@@ -1461,10 +1481,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return;
       case "message":
         markAnswered(turn);
+        turn.stirred = true;
+        noteWait(turn);
         return onMessage(turn, event);
       case "work_item": {
         markAnswered(turn);
         const { id: itemId, kind, status } = event;
+        if (status === "running") turn.going.add(itemId);
+        else turn.going.delete(itemId);
+        noteWait(turn);
         if (kind !== "thinking") markProgress(turn, turn.answer.act(itemId), true);
         // Named in the bot's folder, so no full path is written. A file-change item is titled by
         // those names only, never by what the agent called it.
@@ -1516,8 +1541,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
       case "request": {
         const { id: requestId, kind, prompt, options: choices, status, action, itemId } = event;
-        if (status === "open") turn.asking.add(requestId);
-        else turn.asking.delete(requestId);
+        if (status === "open") {
+          turn.asking.set(requestId, itemId);
+          turn.stirred = false;
+        } else turn.asking.delete(requestId);
         noteWait(turn);
         report(turn, "turn.request", {
           requestId,
@@ -1659,8 +1686,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       waiting(turnId, requestId, waits) {
         const turn = active.get(task.id);
         if (turn?.id !== turnId) return;
-        if (waits) turn.waits.add(requestId);
-        else turn.waits.delete(requestId);
+        if (waits) {
+          turn.waits.add(requestId);
+          turn.stirred = false;
+        } else turn.waits.delete(requestId);
         noteWait(turn);
       },
     });
@@ -2161,6 +2190,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // whatever follows. Under this steer's own id, as the requeue below is: a message sent
             // now after a refusal is steered again, and each attempt writes its own events.
             mustCommit(turn.taskId, `${effect.effectId}:handed`, "message.hand", { messageId });
+            // Steered, it works: the place the worker gave it back is never given away meanwhile.
+            turn.stirred = true;
+            noteWait(turn);
             await unconfirmedUntil(held, held.session.steerTurn(input));
             return undefined;
           }
@@ -2187,6 +2219,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const turn = runningFor(effect.payload);
       const held = turn?.asking.has(requestId) ? turn.session : undefined;
       if (held !== undefined) {
+        // Answered now, so the place the worker gave it back is never given away meanwhile.
+        turn!.asking.delete(requestId);
+        noteWait(turn!);
         try {
           await unconfirmedUntil(held, held.session.respond({ requestId, answer }));
           return undefined;
@@ -2247,6 +2282,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   return {
     handlers,
+    wakes: (effect) =>
+      effect.kind === "request.respond" || effect.kind === "turn.steer"
+        ? String(effect.payload.taskId)
+        : undefined,
     closeBot,
     async preview(taskId, title) {
       const { task: found, messages } = record.snapshot(taskId);

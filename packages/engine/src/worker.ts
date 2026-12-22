@@ -41,6 +41,12 @@ export interface WorkerOptions {
    * in the order they were queued, and none takes a lane from anything else.
    */
   pools?: Readonly<Record<string, number>>;
+  /**
+   * The task whose turn an effect with no task puts back to work, when it does: an answer, or
+   * steering. While that turn waits on a person and every place is taken, the effect stays queued
+   * until one frees.
+   */
+  wakes?: (effect: Effect) => string | undefined;
 }
 
 export interface Worker {
@@ -78,7 +84,8 @@ export const ERROR_RETRY_MS = 5000;
 /**
  * At most this many tasks' lanes run an effect at once. A task's lane runs its effects in order,
  * one at a time; a turn holds its lane until it ends, however long that is, but takes no place
- * while it waits on a person.
+ * while it waits on a person. At most this many more may wait so, which keeps the turns at once
+ * within the sessions a machine runs (`MAX_SESSIONS` in `work.ts`).
  */
 export const MAX_LANES = 8;
 /**
@@ -193,11 +200,18 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     }
   };
 
+  const tasksBusy = (): number => busy.size - taskless - inPools;
+
   const hasRoom = (effect: Effect): boolean => {
     const pool = poolOf(effect);
     if (pool !== undefined) return (pooled.get(pool) ?? 0) < (pools[pool] ?? 0);
-    if (effect.taskId === null) return taskless < MAX_TASKLESS_LANES;
-    return busy.size - taskless - inPools - resting.size < MAX_LANES;
+    if (effect.taskId === null) {
+      const woken = options.wakes?.(effect);
+      if (woken !== undefined && resting.has(woken) && tasksBusy() - resting.size >= MAX_LANES)
+        return false;
+      return taskless < MAX_TASKLESS_LANES;
+    }
+    return tasksBusy() - Math.min(resting.size, MAX_LANES) < MAX_LANES;
   };
 
   /** Counts the lane `effect` takes, or gives it back. */
@@ -212,6 +226,9 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   const start = (effect: Effect): void => {
     const lane = laneOf(effect);
     count(effect, 1);
+    // The turn it wakes takes its place now, before this round gives the place to another.
+    const woken = effect.taskId === null ? options.wakes?.(effect) : undefined;
+    if (woken !== undefined) resting.delete(woken);
     let over = false;
     const rest = (on: boolean): void => {
       if (over || on === resting.has(lane)) return;
