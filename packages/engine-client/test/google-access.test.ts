@@ -1196,4 +1196,163 @@ describe("the owner's Ask for sending, and Remove", () => {
       expect([...(await d.remove())].sort()).toEqual(recorded ? [] : ["draft", "send"]);
       expect(removesSent(d.viewer)).toHaveLength(2);
     });
+
+  /** What the app is handed is taken: one turn of the event loop. */
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  /** Whether a press still waits. */
+  const waits = async (press: Promise<unknown>) => {
+    let ended = false;
+    const end = () => (ended = true);
+    void press.then(end, end);
+    await turn();
+    return !ended;
+  };
+  /** Holds each frame of these kinds from the app; the first `count` of them once they are there. */
+  const holding = ({ hold }: Peer, ...kinds: string[]) => {
+    hold.when = (frame) => kinds.includes(String(frame.t));
+    return async (count: number) => {
+      await expect.poll(() => hold.frames.length).toBeGreaterThanOrEqual(count);
+      return hold.frames.slice(0, count);
+    };
+  };
+  const unknown = { name: "OutcomeUnknownError" };
+  /** The app waits for no answer. It looks once its clock moves, and a test's own never does alone. */
+  const quiet = async ({ client, clock }: Peer) => {
+    let idle = false;
+    void client.idle().then(() => (idle = true));
+    await expect.poll(() => (clock.advance(0), idle)).toBe(true);
+  };
+
+  for (const [what, press] of [
+    ["an ability's Allow", (d: Desk) => d.access("allow", "read")],
+    ["sending's Ask", (d: Desk) => d.send("ask")],
+    ["a Remove", (d: Desk) => d.remove()],
+  ] as const)
+    it(`#3950: ${what} with no answer ends unknown at thirty seconds while other changes go on, and is never sent again`, async () => {
+      const taken = Promise.withResolvers<void>();
+      let lose = false;
+      const d = await desk({
+        withhold: (frame) => {
+          if (!lose || !String(frame.kind).startsWith("grant.")) return false;
+          lose = false;
+          taken.resolve();
+          return true;
+        },
+      });
+      const { client, clock } = d.viewer;
+      lose = true;
+      const first = press(d);
+      void first.catch(() => {});
+      await taken.promise;
+      // Another bot's change goes and shows on the same connection meanwhile.
+      await d.access("allow", "read", d.harbour);
+      expect(d.accessOf(d.harbour)?.allowed).toEqual(["read"]);
+      clock.advance(29_999);
+      expect(await waits(first)).toBe(true);
+      clock.advance(1);
+      await expect(first).rejects.toMatchObject(unknown);
+      // Nothing of it is still waited for, and nothing shown changed.
+      await quiet(d.viewer);
+      expect(client.state.connection.status).toBe("connected");
+      expect(d.accessOf(d.ledger)).toBeUndefined();
+      expect(grantsSent(d.viewer)).toHaveLength(2);
+      // Pressed again, it goes once.
+      await press(d);
+      expect(grantsSent(d.viewer)).toHaveLength(3);
+    });
+
+  it("#3950: a change answered but not in the record at thirty seconds ends unknown, and only the record shows it later", async () => {
+    const d = await desk();
+    const { client, clock, hold } = d.viewer;
+    holding(d.viewer, "result", "shell");
+    const press = d.access("allow", "read");
+    void press.catch(() => {});
+    const answer = () => hold.frames.findIndex(({ frame }) => frame.t === "result");
+    await expect.poll(answer).toBeGreaterThanOrEqual(0);
+    // The answer is read; the shell that shows the change stays held.
+    hold.frames.splice(answer(), 1)[0]!.deliver();
+    expect(await waits(press)).toBe(true);
+    clock.advance(30_000);
+    await expect(press).rejects.toMatchObject(unknown);
+    await quiet(d.viewer);
+    expect(d.accessOf(d.ledger)).toBeUndefined();
+    hold.when = null;
+    for (const shell of hold.frames.splice(0)) shell.deliver();
+    await until(client, () => d.accessOf(d.ledger)?.allowed.includes("read"));
+    expect(grantsSent(d.viewer)).toHaveLength(1);
+  });
+
+  it("#3950: even a last answer at the deadline cannot announce success before a delayed timer", async () => {
+    const d = await desk();
+    const { clock, client } = d.viewer;
+    const held = holding(d.viewer, "result");
+    const press = d.access("allow", "read");
+    void press.catch(() => {});
+    const [last] = await held(1);
+    await until(client, () => d.accessOf(d.ledger)?.allowed.includes("read"));
+    const { elapsed } = clock;
+    clock.elapsed = () => elapsed!() + 30_000;
+    last!.deliver();
+    await expect(press).rejects.toMatchObject(unknown);
+    expect(grantsSent(d.viewer)).toHaveLength(1);
+    expect(d.accessOf(d.ledger)?.allowed).toContain("read");
+  });
+
+  it("#3950: a late answer to a change that ended leaves a newer one waiting for its own, with its own thirty seconds", async () => {
+    const d = await desk();
+    const { client, clock, hold } = d.viewer;
+    const held = holding(d.viewer, "result");
+    const first = d.access("allow", "read");
+    void first.catch(() => {});
+    const [late] = await held(1);
+    await until(client, () => d.accessOf(d.ledger)?.allowed.includes("read"));
+    clock.advance(30_000);
+    await expect(first).rejects.toMatchObject(unknown);
+
+    const second = d.send("ask");
+    void second.catch(() => {});
+    const [, own] = await held(2);
+    clock.advance(29_999);
+    late!.deliver();
+    expect(await waits(second)).toBe(true);
+    own!.deliver();
+    await second;
+    hold.when = null;
+    expect(grantsSent(d.viewer)).toHaveLength(2);
+  });
+
+  for (const late of ["after the deadline", "before a timer the app was too busy to run"] as const)
+    it(`#3950: the steps of one change share thirty seconds, and an answer read ${late} starts no further step`, async () => {
+      const d = await desk();
+      const { clock } = d.viewer;
+      const held = holding(d.viewer, "result");
+      const press = d.viewer.apply({
+        type: "setGoogleAccess",
+        connectionId: d.connectionId,
+        botId: d.ledger,
+        abilities: ["read", "draft", "calendar-read"],
+        mode: "off",
+        reviewed: d.reviewed(),
+        stamp: d.stamp(),
+      });
+      void press.catch(() => {});
+      const [first] = await held(1);
+      clock.advance(20_000);
+      first!.deliver();
+      const [, second] = await held(2);
+      if (late === "after the deadline") {
+        clock.advance(10_000);
+        await expect(press).rejects.toMatchObject(unknown);
+        second!.deliver();
+      } else {
+        // Ten seconds pass with no timer run, and the answer is read first.
+        const { elapsed } = clock;
+        clock.elapsed = () => elapsed!() + 10_000;
+        second!.deliver();
+        await expect(press).rejects.toMatchObject(unknown);
+      }
+      await turn();
+      await quiet(d.viewer);
+      expect(grantsSent(d.viewer).map(({ capability }) => capability)).toEqual(["read", "draft"]);
+    });
 });
