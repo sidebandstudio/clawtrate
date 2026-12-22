@@ -143,8 +143,9 @@ async function engine() {
   const lines = () =>
     record
       .snapshot(taskId)
-      .messages.filter((message) => message.line?.kind === "routine-changed")
-      .map((message) => ({ id: message.id, text: message.text, line: message.line! }));
+      .messages.flatMap(({ id, text, line }) =>
+        line?.kind === "routine-changed" ? [{ id, text, line }] : [],
+      );
   /** Undo on a line, as the app sends it. */
   const undo = (messageId: string) => {
     const result = commit("checkin.line.undo", { messageId });
