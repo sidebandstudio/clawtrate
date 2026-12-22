@@ -33,6 +33,7 @@ type Fixture = {
   sent: BridgeCommand[];
   setState(change: (state: ClawtrateState) => ClawtrateState): void;
   getState(): ClawtrateState;
+  hold(): void;
 };
 /** The background engine commands the window sent, in order. */
 const sent = (page: Page) =>
@@ -1231,9 +1232,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(strip.getByRole("button")).toHaveText("Try again");
       await expect(page.getByRole("button", { name: "Restart engine" })).toHaveCount(0);
       await picture(page, `this-mac-strip-stopped-dark-${size.name}.png`);
-      // Each press looks at once, however soon after the last one it stopped again.
+      // Each press looks at once, also while the last look is still out.
+      await page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.hold(),
+      );
       for (const times of [1, 2]) {
-        await drop(page, stopped);
         await strip.getByRole("button", { name: "Try again" }).click();
         await expect.poll(() => retries(page)).toBe(times);
       }

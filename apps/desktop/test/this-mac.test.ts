@@ -2780,6 +2780,8 @@ describe("what the person can do about this Mac's background engine", () => {
     await typed(at, engine, "localhost");
     const entries = await keptAt(at);
     expect(entries).toHaveLength(2);
+    // The app joined it before: a start knows which engine it was, though nothing answers there.
+    joinNotes(at.notes).set(engine.engine.engineId, "joined");
     await engine.close();
     const stopped = await start(at);
     expect(stopped.here.status().engine).toMatchObject({ state: "stopped" });
