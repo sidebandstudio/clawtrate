@@ -9,6 +9,7 @@ import { canAskFirst, createAgentWork, type AgentSetUp, type AgentWork } from ".
 import { isClosedTo } from "./bots/bot.ts";
 import { linkBotSkills } from "./bots/index.ts";
 import { readSkills } from "./bots/learned.ts";
+import { settingChange } from "./bots/own-settings.ts";
 import { botCreate } from "./bots/record.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
@@ -520,6 +521,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const deciders = {
       ...subscriptionDeciders({ engineHome: folder }),
       "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
+      "bot.setting.change": settingChange((agent) => canAskFirst(agents, agent)),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
     const version = options.version ?? ENGINE_VERSION;

@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import type { EngineLine } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { engineLineWords, runsOnUndoWords } from "../src/engine-lines.ts";
+import { engineLineWords, runsOnUndoWords, settingJobWords } from "../src/engine-lines.ts";
 
 const said = (line: EngineLine, working = false) => {
   const words = engineLineWords(line, "Ada", working, "ada");
@@ -151,6 +151,39 @@ describe("the words of the engine's lines", () => {
     expect(words({ ...moved, undone: true }, "Ada", "ada-2")).toBe("Ada moved Ada back to Codex.");
     // Without the task's bot's id, the line has no words rather than a guess.
     expect(words(moved, "Nova")).toBeUndefined();
+  });
+
+  it("#4094: says a bot changed its own job or instructions or turned on Ask before changes, while Undo runs, and once undone", () => {
+    const change = { kind: "bot-setting-changed", botId: "ada", changeId: "c1", undone: false };
+    const job = { ...change, setting: "job", job: "Plans hikes.", jobCut: false };
+    const instructions = { ...change, setting: "instructions" };
+    const on = { ...change, setting: "asking" };
+    const lines = [job, instructions, on] as EngineLine[];
+    expect(lines.map((line) => said(line))).toEqual([
+      "Ada changed its job.",
+      "Ada changed its instructions.",
+      "Ada turned on Ask before changes.",
+    ]);
+    expect(lines.map((line) => said(line, true))).toEqual([
+      "Putting back Ada's earlier job…",
+      "Putting back Ada's earlier instructions…",
+      "Turning Ask before changes off…",
+    ]);
+    expect(lines.map((line) => said({ ...line, undone: true } as EngineLine))).toEqual([
+      "Ada's earlier job is back.",
+      "Ada's earlier instructions are back.",
+      "Ask before changes is off again.",
+    ]);
+    const cut = { ...job, job: "Plans hikes", jobCut: true } as const;
+    expect(settingJobWords(job as Extract<EngineLine, { kind: "bot-setting-changed" }>)).toBe(
+      "“Plans hikes.”",
+    );
+    expect(settingJobWords(cut as Extract<EngineLine, { kind: "bot-setting-changed" }>)).toBe(
+      "“Plans hikes…”",
+    );
+    expect(
+      settingJobWords(instructions as Extract<EngineLine, { kind: "bot-setting-changed" }>),
+    ).toBeNull();
   });
 
   it("gives nothing for a kind it doesn't know", () => {

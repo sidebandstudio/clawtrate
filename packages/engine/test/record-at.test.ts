@@ -97,4 +97,20 @@ describe("a record taken back to an earlier schema (#3871)", () => {
       db.close();
     }
   });
+
+  it("#4094: a count still at its start is no value to lose, and one that went up is", async () => {
+    const { db } = await written();
+    try {
+      const counts = () => db.prepare("SELECT instructions_rev FROM bots ORDER BY rowid").all();
+      expect(counts().every((row) => row.instructions_rev === 0)).toBe(true);
+      db.exec("UPDATE bots SET instructions_rev = 1 WHERE rowid = (SELECT min(rowid) FROM bots)");
+      const before = counts();
+      expect(() => recordAt(db, 76)).toThrow("bots.instructions_rev holds a value");
+      expect(counts()).toEqual(before);
+      db.exec("UPDATE bots SET instructions_rev = 0");
+      expect(() => recordAt(db, 76)).not.toThrow();
+    } finally {
+      db.close();
+    }
+  });
 });
