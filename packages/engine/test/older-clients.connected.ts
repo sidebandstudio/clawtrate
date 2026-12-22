@@ -1236,6 +1236,70 @@ describe.each(ROWS)(
   },
 );
 
+// A bot's change to its own settings leaves a line of a kind no released app draws, its Undo marks
+// that line, and the shell's bot carries a count (`instructionsRev`) none reads: each app leaves
+// the line out, in a snapshot, live and once undone, keeps the bot, and throws nothing.
+describe.each(ROWS)(
+  "$tag, given a bot's change to its own settings",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4094: leaves the line out in a snapshot, live and once undone, keeps the bot, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** A turn, which changed the bot's job unless `changing` is false; that change's ids. */
+      const turn = (text: string, changing = true) => {
+        e.ok("message.send", { taskId, text });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        const change = { botId: "ada", taskId, setting: "job", before: null, after: "hash" };
+        const made = changing
+          ? e.ok("bot.setting.change", { ...change, job: "Plans hikes." })
+          : null;
+        e.ok("turn.end", { turnId: id, status: "finished" });
+        const { changeId, messageId } = made?.events[0]?.payload ?? {};
+        return { changeId, messageId };
+      };
+      /** The task's messages as the engine holds them: the lines, and every other. */
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const line = (each: (typeof messages)[number]) => each.line?.kind === "bot-setting-changed";
+        return {
+          lines: messages.filter(line).map((each) => each.id),
+          rest: messages.filter((each) => !line(each)).map((each) => each.id),
+        };
+      };
+      turn("Plan hikes");
+      expect(held().lines).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(kept.history.filter((id) => held().lines.includes(id))).toEqual([]);
+
+      // Live, as a later turn writes another, and as a person undoes it.
+      const later = turn("Again");
+      expect(held().lines).toHaveLength(2);
+      const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(live.history.filter((id) => held().lines.includes(id))).toEqual([]);
+      e.ok("bot.setting.undo", later);
+      expect(e.record().snapshot(taskId).messages.at(-1)?.line).toMatchObject({ undone: true });
+      expect(e.record().view((state) => state.bot("ada")?.instructionsRev)).toBe(3);
+      // A later turn, drawn once what came before it has been.
+      turn("Thanks", false);
+      const undone = await older.look((seen) =>
+        held().rest.every((id) => seen.history.includes(id)),
+      );
+      expect(undone.history.filter((id) => held().lines.includes(id))).toEqual([]);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.bots).toContain("ada");
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A document a bot sends in several formats is recorded on each format's file (`document`). An app
 // from before reads none of it: each format is a file of its own, in a snapshot and live.
 describe.each(ROWS)(

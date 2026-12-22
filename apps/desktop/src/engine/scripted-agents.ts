@@ -62,11 +62,28 @@ export const MY_BRIEF_TITLE = "Morning brief";
 /** What a steered bot that narrates says after each of its two commands. */
 export const NARRATED = { middle: "Those are the notes.", last: "The oldest is from March." };
 
+/** The engine's tool and its input for a message that asks the bot to change its own setting. */
+function ownSetting(text: string): { tool: string; input: Record<string, unknown> } | undefined {
+  const job = /^set your job: (.+)$/is.exec(text)?.[1];
+  if (job !== undefined) return { tool: "set_job", input: { job } };
+  const instructions = /^set your instructions: (.+)$/is.exec(text)?.[1];
+  if (instructions !== undefined)
+    return { tool: "set_instructions", input: { text: instructions } };
+  const asking = /^ask before changes (on|off)$/i.exec(text)?.[1]?.toLowerCase();
+  if (asking !== undefined) return { tool: "set_asking", input: { on: asking === "on" } };
+  return undefined;
+}
+
 /**
  * The script a turn plays, by a word in its message; with what the turn is told beside it, for a
  * brief routine's run, the list of what it may read.
  */
 export function scriptFor(text: string, context = ""): ScriptStep[] {
+  // "set your job: <words>", "set your instructions: <words>", "ask before changes on" or "… off":
+  // one call of the engine's tool for that setting of the bot's own; the bot then says what the
+  // call read back.
+  const own = ownSetting(text);
+  if (own) return [{ type: "tool", id: "setting", ...own, tell: true }];
   // "use mcp__mail__send", or "use Write plan.md": one call of that tool, which the bot's rules may
   // block, with the path as the file it writes; then a line.
   const used = /^use (\S+)(?: (\S+))?$/i.exec(text);

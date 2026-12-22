@@ -48,10 +48,11 @@ import { sendFile } from "./send-file.ts";
 import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
 import { renameBot } from "./rename-bot.ts";
+import { setAsking, setInstructions, setJob } from "./own-settings.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
-import { SETTINGS_TOOLS } from "./subscriptions.ts";
+import { setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import {
   ToolRefusal,
   type Tool,
@@ -88,7 +89,16 @@ export const TOOLS: readonly Tool[] = [
   rememberTool,
   forgetTool,
   replaceMemoryTool,
+  setJob,
+  setInstructions,
+  setAsking,
   ...SETTINGS_TOOLS,
+];
+
+/** A session on another machine: only its own model, and none of this engine's subscriptions. */
+const TOOLS_ELSEWHERE: readonly Tool[] = [
+  ...TOOLS.filter((tool) => !SETTINGS_TOOLS.includes(tool)),
+  setOwnModel,
 ];
 
 export interface ToolEndpointOptions {
@@ -473,7 +483,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const context = contextFor(grant, call.signal);
     const said = request.headers[CALL_TURN_HEADER];
     const madeIn = grant.elsewhere && typeof said === "string" ? said : undefined;
-    for (const tool of TOOLS) register(server, tool, context, grant, madeIn);
+    for (const tool of grant.elsewhere ? TOOLS_ELSEWHERE : TOOLS)
+      register(server, tool, context, grant, madeIn);
     if (computer) register(server, computer.tool, context, grant, madeIn);
     if (!grant.elsewhere) {
       for (const tool of google) register(server, tool, context, grant, madeIn);

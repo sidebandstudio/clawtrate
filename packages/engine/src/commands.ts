@@ -1,6 +1,7 @@
 import { BOT_COMMANDS_DECIDERS } from "./bots/agent-commands.ts";
 import { LEARNED_DECIDERS } from "./bots/learned.ts";
 import { MAKE_DECIDERS } from "./bots/make.ts";
+import { OWN_SETTING_DECIDERS } from "./bots/own-settings.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
 import { BRIEF_DECIDERS } from "./briefs/commands.ts";
 import { PROPOSE_DECIDERS } from "./briefs/propose.ts";
@@ -130,6 +131,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...BOT_DECIDERS,
   ...MAKE_DECIDERS,
   ...LEARNED_DECIDERS,
+  ...OWN_SETTING_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,
   ...IMPORT_DECIDERS,
   ...IMPORT_WORK_DECIDERS,
