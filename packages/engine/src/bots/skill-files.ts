@@ -12,7 +12,8 @@
 //
 // A link, a file with another name elsewhere (a hard link), a pipe, or a file with a name Windows
 // takes for a device or too long to write again is never opened. It counts as what its own entry
-// says (`isOther`), so a change to it is seen, but nothing can put it back.
+// says (`isOther`), so a change to it is seen, but nothing can put it back. What is in a folder that
+// can't be read is not seen.
 import { constants, type Stats } from "node:fs";
 import { join } from "node:path";
 import {
@@ -63,6 +64,17 @@ const RUNS = constants.S_IXUSR | constants.S_IXGRP | constants.S_IXOTH;
 export const sumOf = (bytes: Uint8Array, mode: number): string =>
   `${(mode & RUNS).toString(8)}:${hashText(bytes)}`;
 
+/** The `sum` of the skill's `SKILL.md`, by its entry when it can't be read. */
+export function mainSum(skill: readonly Folder[]): string {
+  const entry = entryAt(join(skill.at(-1)!.path, "SKILL.md"));
+  if (entry === undefined) throw new BotError("changed", "the skill changed while it was read");
+  try {
+    return sumOf(readSteadyBytes(skill, "SKILL.md", SKILL_MAX_BYTES)!, entry.mode);
+  } catch {
+    return `other:${listedAs(entry)}`;
+  }
+}
+
 /** Whether what was read is no plain file the engine opens. */
 export const isOther = (file: SkillFile): boolean => file.sum.startsWith("other:");
 
@@ -88,9 +100,13 @@ export interface Room {
  */
 export type NotWhole = "large" | "other";
 
-/** A skill as seen: a hash of its listing, and its files when they are known whole. */
+/**
+ * A skill as seen: a hash of its listing, none when there was no room to list it; whether every file
+ * and folder in it is in that listing; and its files when they are known whole.
+ */
 export interface SeenFiles {
-  listed: string;
+  listed: string | null;
+  listedAll: boolean;
   whole: SkillFiles | NotWhole;
 }
 
@@ -102,34 +118,49 @@ const listedAs = ({ ino, size, mtimeMs, mode }: Stats): string =>
  * Every file of the skill whose folder is the last of `skill`, each handed to `read` with its bytes.
  * Past `BOT_COPY_FILES_MAX` files and folders, `SKILL_MAX_BYTES` in all, `BOT_COPY_DEPTH_MAX`
  * folders deep or what is left in `room`, which it takes from, no file is read and only its listing
- * is known. Fails when it changed while it was listed, or `room` has no more to list.
+ * is known. `times` as many files and bytes are read for an Undo cut short, which leaves files of
+ * both ends of a turn. Fails when it changed while it was listed.
  */
 export function readSkillFiles(
   skill: readonly Folder[],
   room: Room = { listed: Infinity, files: Infinity, bytes: Infinity },
   read: (path: string, bytes: Uint8Array) => void = () => {},
+  times = 1,
 ): SeenFiles {
   const files = new Map<string, SkillFile>();
   const folders = new Set<string>();
   const rows: [path: string, listed: string][] = [];
   const plain: { at: readonly Folder[]; name: string; path: string; size: number }[] = [];
-  const maxFiles = Math.min(BOT_COPY_FILES_MAX, room.files);
-  const maxBytes = Math.min(SKILL_MAX_BYTES, room.bytes);
+  const maxFiles = Math.min(BOT_COPY_FILES_MAX * times, room.files);
+  const maxBytes = Math.min(SKILL_MAX_BYTES * times, room.bytes);
   let bytes = 0;
-  let [large, blind] = [false, false];
+  let [large, blind, cut] = [false, false, false];
   /** Lists one folder; false once the skill's limit is reached. */
   const list = (at: readonly Folder[], below: string): boolean => {
     const folder = at.at(-1)!.path;
     const most = SKILL_LISTED_MAX + SPARE_NAMES;
-    const names = listUpTo(folder, most);
+    let names: string[];
+    try {
+      names = listUpTo(folder, most);
+    } catch {
+      confirmFolders(at);
+      blind = true; // There, and it can't be read: the skill is known by the rest of its listing.
+      return true;
+    }
     confirmFolders(at);
     for (const name of names.sort()) {
       if (LEFTOVERS.has(name) || isUnfinishedName(name)) continue;
       if (rows.length === SKILL_LISTED_MAX) return false;
-      if (room.listed === 0) throw new BotError("too-large", "the skills are too many to list");
+      if (room.listed === 0) return false;
       room.listed -= 1;
       const path = below + name;
-      const entry = entryAt(join(folder, name));
+      let entry: Stats | undefined;
+      try {
+        entry = entryAt(join(folder, name));
+      } catch {
+        blind = true; // Its folder gives names and nothing more.
+        continue;
+      }
       if (entry === undefined) throw new BotError("changed", "the skill changed while it was read");
       const { dev, ino, size, mode } = entry;
       const writable = !isDeviceName(name) && Buffer.byteLength(name) <= PLAIN_NAME_MAX_BYTES;
@@ -158,25 +189,26 @@ export function readSkillFiles(
     next = [];
     large ||= depth > BOT_COPY_DEPTH_MAX;
     if (!now.every(([at, below]) => list(at, below))) {
-      large = true;
+      large = cut = true;
       break;
     }
   }
   large ||= rows.length > maxFiles || bytes > maxBytes;
-  const listed = skillHash(rows);
-  if (large || blind) return { listed, whole: large ? "large" : "other" };
+  if (cut && room.listed === 0) return { listed: null, listedAll: false, whole: "large" };
+  const seen = { listed: skillHash(rows), listedAll: !cut && !blind };
+  if (large || blind) return { ...seen, whole: large ? "large" : "other" };
   try {
     for (const { at, name, path, size } of plain) {
       const file = files.get(path)!;
       const data = readSteadyBytes(at, name, size);
-      if (data === undefined) return { listed, whole: "other" };
+      if (data === undefined) return { ...seen, whole: "other" };
       file.sum = sumOf(data, file.mode);
       read(path, data);
     }
   } catch {
-    return { listed, whole: "other" }; // One that can't be read, or that changed as it was.
+    return { ...seen, whole: "other" }; // One that can't be read, or that changed as it was.
   }
   room.files -= rows.length;
   room.bytes -= bytes;
-  return { listed, whole: { files, folders } };
+  return { ...seen, whole: { files, folders } };
 }

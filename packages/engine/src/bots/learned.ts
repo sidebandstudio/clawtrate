@@ -8,9 +8,10 @@
 // `archive/skills/<name>-<time>` and the engine's links to it go from where the agents' programs
 // look; a changed skill gets back every file the turn changed or removed, and each file that takes
 // the place of, or that the turn added, goes to the same path in `archive/skills/<name>-<time>/`.
-// Undo is refused once any file of the skill changed again. A change Undo could not bring back whole,
-// such as one of a skill too large to read, gets its line with `noUndo`: this app offers none there,
-// and one from before it is refused.
+// Undo is refused once any file of the skill changed again. A new skill moves in one step at any
+// size: one not known whole is held to its listing instead (`LISTED`). A change Undo could not bring
+// back whole, such as one to a skill too large to read, gets its line with `noUndo`: this app offers
+// none there, and one from before it is refused.
 import { renameSync, rmdirSync, unlinkSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
@@ -25,10 +26,12 @@ import {
 } from "./files.ts";
 import {
   isOther,
+  mainSum,
   readSkillFiles,
   skillHash,
   sumOf,
   type NotWhole,
+  type SeenFiles,
   type SkillFiles,
 } from "./skill-files.ts";
 import { isEngineSkillEntry, SKILL_PLACES } from "./skills.ts";
@@ -65,10 +68,13 @@ interface WholeSkill extends SkillFiles {
   bytes: Map<string, Uint8Array>;
 }
 
-/** A skill as seen: its `SKILL.md`, in the bot's folder, its listing's hash and its files. */
+/** A skill as seen: its `SKILL.md`, in the bot's folder, its listing's hash and its files (`SeenFiles`). */
 export interface SeenSkill {
   path: string;
-  listed: string;
+  listed: string | null;
+  listedAll: boolean;
+  /** Its `SKILL.md`'s `sum`. */
+  main: string;
   whole: WholeSkill | NotWhole;
 }
 
@@ -78,8 +84,9 @@ export interface LearnedSkill {
   path: string;
   change: "made" | "changed";
   /**
-   * `WHOLE` and the hash of the whole skill, or `NO_UNDO` and why there is none; from an engine
-   * before that, the hash of its `SKILL.md`'s text.
+   * `WHOLE` and the hash of the whole skill, `LISTED` and its listing's for a made one not known
+   * whole, or `NO_UNDO` and why there is none; from an engine before that, the hash of its
+   * `SKILL.md`'s text.
    */
   hash: string;
   /** From an engine before whole skills, the earlier text of its `SKILL.md`. */
@@ -103,12 +110,17 @@ interface Before {
 }
 
 const WHOLE = "whole:";
+/**
+ * This misses what a listing does: a file written since that kept its id, size and time. It moves to
+ * the archive with the rest.
+ */
+const LISTED = "listed:";
 const NO_UNDO = "no-undo:";
 const SKILL_FILE = /^(?:skills|\.claude\/skills|\.agents\/skills)\/([^/]+)\/SKILL\.md$/;
 
 /**
  * The bot's own skills now, by name; the first place that has one, as `listBotFiles` orders them.
- * Null for one not known at all now: it changed as it was listed, or there are too many to list.
+ * Null for one not known at all now, whose `SKILL.md` went as it was read.
  */
 export function readSkills(root: string, id: string): Map<string, SeenSkill | null> {
   const found = new Map<string, string>();
@@ -124,13 +136,23 @@ export function readSkills(root: string, id: string): Map<string, SeenSkill | nu
       const skill = walk(join(root, id), path.split("/").slice(0, -1), false);
       if (skill === undefined) continue;
       const bytes = new Map<string, Uint8Array>();
-      const { listed, whole } = readSkillFiles(skill, room, (file, data) => {
-        if (data.length <= SKILL_CHANGE_MAX_BYTES) bytes.set(file, data);
-      });
-      const known = typeof whole === "string" ? whole : { ...whole, bytes, hash: hashOf(whole) };
-      seen.set(name, { path, listed, whole: known });
+      let files: SeenFiles;
+      try {
+        files = readSkillFiles(skill, room, (file, data) => {
+          if (data.length <= SKILL_CHANGE_MAX_BYTES) bytes.set(file, data);
+        });
+      } catch {
+        files = { listed: null, listedAll: false, whole: "other" }; // It changed as it was listed.
+      }
+      const { whole, ...listing } = files;
+      if (typeof whole === "string") {
+        seen.set(name, { path, ...listing, main: mainSum(skill), whole });
+        continue;
+      }
+      const main = whole.files.get("SKILL.md")?.sum ?? "";
+      seen.set(name, { path, ...listing, main, whole: { ...whole, bytes, hash: hashOf(whole) } });
     } catch {
-      // Not known, so never this turn's.
+      // Gone or replaced as it was read: not known, so never this turn's.
     }
   }
   return seen;
@@ -164,11 +186,17 @@ function beforeOf(was: WholeSkill, now: WholeSkill): Before | NotWhole {
   return { files, added, removed };
 }
 
-/** Whether a skill changed between two looks: by its files where both know them, else by its listing. */
-const isChanged = (was: SeenSkill, now: SeenSkill): boolean =>
-  typeof was.whole === "string" || typeof now.whole === "string"
-    ? was.listed !== now.listed
-    : was.whole.hash !== now.whole.hash;
+/**
+ * Whether a skill changed between two looks: by its files where both know them, else by its
+ * `SKILL.md` and, where both have one, its listing.
+ */
+const isChanged = (was: SeenSkill, now: SeenSkill): boolean => {
+  if (typeof was.whole !== "string" && typeof now.whole !== "string") {
+    return was.whole.hash !== now.whole.hash;
+  }
+  const listed = was.listed !== null && now.listed !== null;
+  return was.main !== now.main || (listed && was.listed !== now.listed);
+};
 
 /**
  * What a turn made or changed, from the skills as it began and as it ended, each with what Undo needs
@@ -187,6 +215,9 @@ export function learnedSkills(
     const without = (why: NotWhole): LearnedSkill[] => [
       { ...learned, hash: NO_UNDO + why, before: null, noUndo: true },
     ];
+    if (was === undefined && typeof now.whole === "string" && now.listedAll) {
+      return [{ ...learned, hash: LISTED + now.listed, before: null }];
+    }
     if (was?.whole === "large" || now.whole === "large") return without("large");
     if (was?.whole === "other" || now.whole === "other") return without("other");
     const { hash } = now.whole;
@@ -225,7 +256,9 @@ export function undoLearned(root: string, id: string, change: LearnedSkill, at: 
   const unchanged = () => {
     const hash = whole
       ? readWhole(folder, parts.slice(0, -1)).hash
-      : readBotFile(root, id, change.path).hash;
+      : change.hash.startsWith(LISTED)
+        ? listedNow(folder, parts.slice(0, -1))
+        : readBotFile(root, id, change.path).hash;
     if (hash !== change.hash) throw changedSince();
   };
   if (whole && change.before !== null) {
@@ -255,14 +288,30 @@ export function undoLearned(root: string, id: string, change: LearnedSkill, at: 
 
 const justArchived = () => new BotError("invalid", "that skill was just archived");
 
-/** The skill in the bot's `folder` at `parts` as it is now, or the refusal of one that changed. */
+/**
+ * The skill in the bot's `folder` at `parts` as it is now, or the refusal of one that changed. An
+ * Undo cut short may have left files of both ends of the turn in it, so there is room for both.
+ */
 function readWhole(folder: string, parts: string[]): SkillFiles & { hash: string } {
   try {
     const skill = walk(folder, parts, false);
-    const read = skill && readSkillFiles(skill).whole;
+    const read = skill && readSkillFiles(skill, undefined, undefined, 2).whole;
     if (typeof read === "object") return { ...read, hash: hashOf(read) };
   } catch {
     // Not as the turn left it: that could be read whole.
+  }
+  throw changedSince();
+}
+
+/** The skill in the bot's `folder` at `parts` by its listing now, or the refusal of one that changed. */
+function listedNow(folder: string, parts: string[]): string {
+  try {
+    const skill = walk(folder, parts, false);
+    // No room for bytes, so none are read.
+    const seen = skill && readSkillFiles(skill, { listed: Infinity, files: 0, bytes: 0 });
+    if (seen?.listedAll === true) return LISTED + seen.listed;
+  } catch {
+    // Not as the turn left it: that could be listed.
   }
   throw changedSince();
 }
