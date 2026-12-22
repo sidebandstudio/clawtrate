@@ -11,6 +11,7 @@ import {
   PAGE_EDIT_WORDS as WORDS,
   partName,
   type PageEdit,
+  type MarkedEdit,
   type PagePart,
 } from "./page-edits.ts";
 
@@ -157,17 +158,17 @@ export function PageEditsBar({
   onApply,
 }: {
   marking: boolean;
-  edits: readonly PageEdit[];
+  edits: readonly MarkedEdit[];
   applying: boolean;
   status: string | null;
   canApply: boolean;
-  onRemove: (at: number) => void;
+  onRemove: (id: number) => void;
   onRemoveAll: () => void;
   onApply: () => void;
 }) {
   const count = edits.length;
   const full = count >= MAX_PAGE_EDITS && !applying;
-  const line = applying ? WORDS.applying(count) : marking ? (full ? null : WORDS.hint) : status;
+  const line = applying || !marking ? status : full ? null : WORDS.hint;
   return (
     <div className="page-edits">
       {(line || (count > 0 && !applying)) && (
@@ -199,7 +200,7 @@ export function PageEditsBar({
           )}
           <ol>
             {edits.map((edit, at) => (
-              <li key={at}>
+              <li key={edit.id}>
                 <span className="page-edit-n" aria-hidden="true">
                   {at + 1}
                 </span>
@@ -213,7 +214,7 @@ export function PageEditsBar({
                     className="icon-button"
                     aria-label={WORDS.remove(at + 1)}
                     title={WORDS.remove(at + 1)}
-                    onClick={() => onRemove(at)}
+                    onClick={() => onRemove(edit.id)}
                   >
                     <CloseIcon aria-hidden="true" />
                   </button>

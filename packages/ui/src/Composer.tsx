@@ -1095,12 +1095,12 @@ export function Composer({
             reason:
               "This conversation can't send a message right now. Apply them again in a moment.",
           });
-          return false;
+          return null;
         }
         submitting.current = true;
         try {
           for (const listener of [...sentListeners]) listener(taskKey);
-          await bridge.invoke({
+          const { messageId } = await bridge.invoke({
             type: "sendMessage",
             key: taskKey,
             text: words,
@@ -1108,15 +1108,15 @@ export function Composer({
             attachmentIds: [],
             ...(replyTo === undefined ? {} : { replyToId: replyTo }),
           });
-          return true;
+          return { messageId };
         } catch (error) {
           // Sent, and no answer came: it is in the conversation, on its way.
-          if (unansweredSend(error)) return true;
+          if (unansweredSend(error)) return { messageId: null };
           onNotice({
             title: "Couldn't send these edits.",
             reason: error instanceof Error ? error.message : String(error),
           });
-          return false;
+          return null;
         } finally {
           submitting.current = false;
         }

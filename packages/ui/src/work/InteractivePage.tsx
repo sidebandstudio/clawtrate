@@ -10,7 +10,7 @@ import {
   type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
-import { activeRun, type ChatFile, type TranscriptItem } from "@clawtrate/core";
+import type { ChatFile, Transcript, TranscriptItem } from "@clawtrate/core";
 import { useClawtrateState } from "../bridge.tsx";
 import { HandedNote, useHandedText } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
@@ -20,38 +20,43 @@ import { forgetPageValues, keepPageValues, pageResult, pageValues } from "./page
 import {
   addDraft,
   clearEdits,
+  draftOf,
   dropDraft,
-  dropEditRun,
   dropEmptyDraft,
   editOutcomeOf,
   editRequest,
   editRunOf,
+  editsOf,
+  endEditRun,
   failVersion,
   firstVersion,
+  followEditRun,
+  meetVersions,
   PAGE_EDIT_WORDS,
   pageFiles,
   pickPart,
   removeEdit,
-  settleEditRun,
   startEditRun,
   startVersion,
-  usePageDraft,
-  usePageEdits,
   useEditsTick,
   versionFailed,
   versionsOf,
   versionStarted,
   writeDraft,
+  type MarkedEdit,
   type PagePart,
 } from "./page-edits.ts";
 import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
 
 /**
  * Sends one message to the bot of the conversation the page is in, as its composer sends one, as a
- * reply to the message `replyTo` names; true once it has gone. Given by the conversation, whose
- * composer it is.
+ * reply to the message `replyTo` names. Null when it didn't go; its message's id once it has, null
+ * when no answer said it. Given by the conversation, whose composer it is.
  */
-export type PageRequest = (request: { text: string; replyTo?: string }) => Promise<boolean>;
+export type PageRequest = (request: {
+  text: string;
+  replyTo?: string;
+}) => Promise<{ messageId: string | null } | null>;
 export const PageRequestContext = createContext<RefObject<PageRequest | null> | null>(null);
 
 /** What the frame reports while the host marks: the part under the pointer, the one pressed, and where pinned ones are. */
@@ -328,7 +333,8 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
   const transcript = useClawtrateState().transcripts[taskKey];
   useEditsTick();
   const items = transcript?.items ?? NO_ITEMS;
-  const files = useMemo(() => pageFiles(items), [items]);
+  // Met before the page is drawn, so its notes are there on a new version from its first draw.
+  const files = useMemo(() => meetVersions(pageFiles(items)), [items]);
   const id = file.artifactId;
   const first = id === null ? null : firstVersion(files, id);
   if (id !== null && first !== id)
@@ -340,10 +346,8 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
       {...props}
       file={current}
       first={id}
-      items={items}
-      working={
-        transcript ? activeRun(transcript) !== undefined || transcript.outbox.length > 0 : false
-      }
+      latest={versions.at(-1)?.artifactId ?? null}
+      transcript={transcript}
     />
   );
 }
@@ -372,16 +376,17 @@ function PageSheet({
   taskKey,
   file,
   first,
-  items,
-  working,
+  latest,
+  transcript,
   ...tools
 }: {
   taskKey: string;
   /** The version drawn: the latest that didn't fail, of the page that begins with `first`. */
   file: ChatFile;
   first: string | null;
-  items: readonly TranscriptItem[];
-  working: boolean;
+  /** The page's latest version, also when it failed. */
+  latest: string | null;
+  transcript: Transcript | undefined;
 } & PageTools) {
   const [visible, watch] = useOnScreen<HTMLDivElement>();
   const [expanded, setExpanded] = useState(false);
@@ -421,8 +426,8 @@ function PageSheet({
   const [marking, setMarking] = useState(false);
   const [hover, setHover] = useState<Box | null>(null);
   const [pinned, setPinned] = useState<ReadonlyMap<number, Box>>(new Map());
-  const edits = usePageEdits(version ?? "");
-  const note = usePageDraft(version ?? "");
+  const edits = version === null ? [] : editsOf(version);
+  const note = version === null ? null : draftOf(version);
   // A pick puts the person in the note field, also when it changes nothing: what they type next
   // goes on in the note they were writing.
   const field = useRef<HTMLTextAreaElement>(null);
@@ -434,11 +439,12 @@ function PageSheet({
   useEffect(() => {
     if (version !== null) return () => dropEmptyDraft(version);
   }, [version]);
-  const run = first === null ? null : editRunOf(first);
-  const outcome = first === null ? null : editOutcomeOf(first);
+  const run = version === null ? null : editRunOf(version);
+  const outcome = latest === null ? null : editOutcomeOf(latest);
+  // After each draw: a request ends with what the record says and with the version drawn starting.
   useEffect(() => {
-    if (first !== null) settleEditRun(first, items, working);
-  }, [first, items, working]);
+    if (version !== null && transcript) followEditRun(version, transcript);
+  });
   // Marking ends. A note with words in it stays in its field.
   const markOff = () => {
     setMarking(false);
@@ -448,26 +454,26 @@ function PageSheet({
   const apply = async () => {
     const send = request?.current;
     const shown = drawn?.file;
-    if (!send || !shown || version === null || first === null || run || edits.length === 0) return;
+    if (!send || !shown || version === null || !transcript) return;
+    const text = editRequest(title, edits);
+    const going = startEditRun(version, text, transcript);
+    if (!going) return;
     markOff();
-    startEditRun(first, { version, count: edits.length, after: items.length, ran: false });
-    const sent = await send({
-      text: editRequest(title, edits),
-      ...(shown.messageId ? { replyTo: shown.messageId } : {}),
-    });
-    if (!sent) dropEditRun(first);
+    const sent = await send({ text, ...(shown.messageId ? { replyTo: shown.messageId } : {}) });
+    if (sent) going.messageId = sent.messageId;
+    else endEditRun(going);
   };
-  // A revision that came while the page was out of sight is drawn once it is seen: until then
-  // the edits are still on their way to the screen.
-  const status = !outcome
-    ? null
-    : outcome.kind === "applied"
-      ? version === outcome.from
-        ? PAGE_EDIT_WORDS.applying(outcome.count)
-        : PAGE_EDIT_WORDS.applied(outcome.count)
-      : outcome.kind === "no-page"
+  // The edits are on their way until a page that answers them starts, also while it waits for the
+  // page to be seen.
+  const status = run
+    ? PAGE_EDIT_WORDS.applying(run.notes.size)
+    : outcome?.kind === "applied"
+      ? PAGE_EDIT_WORDS.applied(outcome.count)
+      : outcome
         ? PAGE_EDIT_WORDS.noPage
-        : PAGE_EDIT_WORDS.notStarted;
+        : latest !== null && versionFailed(latest)
+          ? PAGE_EDIT_WORDS.notStarted
+          : null;
   // The conversation must keep its keyboard shortcuts when this is inline.
   // Move the existing frame to the top layer only on Expand, as for reply visuals.
   useLayoutEffect(() => {
@@ -485,11 +491,13 @@ function PageSheet({
     if (expanded || closing) expand.current?.focus({ preventScroll: true });
   }, [expanded, host]);
   if (expanded && drawn === null) setExpanded(false);
+  // A note from another version points at nothing here: its part's id may be another part's now.
+  const boxOf = (each: MarkedEdit) => (each.on === version ? pinned.get(each.part.id) : undefined);
   const pins = edits.flatMap((edit, at) => {
-    const box = pinned.get(edit.part.id);
+    const box = boxOf(edit);
     return box ? [{ n: at + 1, part: edit.part, box }] : [];
   });
-  const chosen = note ? (pinned.get(note.part.id) ?? null) : null;
+  const chosen = (note && boxOf(note)) ?? null;
   return (
     <div
       ref={watch}
@@ -592,7 +600,9 @@ function PageSheet({
                         {...(result === undefined ? {} : { result })}
                         {...(from === undefined ? {} : { from })}
                         marking={marking}
-                        pins={[...edits, ...(note ? [note] : [])].map((edit) => edit.part.id)}
+                        pins={[...edits, ...(note ? [note] : [])]
+                          .filter((each) => each.on === version)
+                          .map((each) => each.part.id)}
                         onClose={() => {
                           // While marking, Escape closes the note first, as it does in its field.
                           if (!marking) setExpanded(false);
@@ -616,8 +626,7 @@ function PageSheet({
                           if (version !== null) startVersion(version);
                         }}
                         onFailed={() => {
-                          if (version !== null && first !== null && version !== first)
-                            failVersion(version, first);
+                          if (version !== null && version !== first) failVersion(version);
                         }}
                       />
                       {editable && (marking || pins.length > 0 || chosen) && (
@@ -655,7 +664,7 @@ function PageSheet({
                   applying={run !== null}
                   status={status}
                   canApply={request?.current != null}
-                  onRemove={(at) => removeEdit(version, at)}
+                  onRemove={removeEdit}
                   onRemoveAll={() => clearEdits(version)}
                   onApply={() => void apply()}
                 />
