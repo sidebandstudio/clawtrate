@@ -15,9 +15,34 @@ What it never does:
 - It listens on `127.0.0.1` unless told otherwise.
 - When it imports from another product, it changes nothing that product keeps. Files are opened read-only. A database the other product has open is read the way SQLite lets a second program read it, which only marks the read in that database's shared-memory file.
 
-## Rules for Connections, Vault and Teams
+## Rules for accounts and teams
 
-These rules govern what may be built. Apart from the device's speech key, the Google sign-in and the site login described here, every sign-in, key and token stays with the agent program. Use a scripted agent, made-up accounts and local stand-ins for services and sites in every check. Never test against a real account or site.
+These rules govern what may be built. Clawtrate may keep only the credentials listed in [AGENTS.md](../AGENTS.md#the-persons-machine-is-theirs). Every other sign-in, key and token stays with the agent program. Use a scripted agent, made-up accounts and local stand-ins for every service, site and device in a check.
+
+### Clawtrate accounts and devices
+
+**What stays local.** The app and the engine work without a Clawtrate account. Local use, Wi-Fi, SSH and [pairing codes](#devices) never depend on an account lookup or an available relay. Without an account neither program contacts those services. A team invitation still needs its own code. Existing devices gain no new permissions and no claim to a person's identity.
+
+**Signing in.** An account lets a person find a machine they linked. Only the engine can say who a device belongs to and what it can do. Use a stable account identifier, never a name or an email address. A new sign-in may request access. It cannot list bots, read work, change a role, approve a send or receive an engine credential. Access to a connected Google account is separate.
+
+**The first link.** The local owner links this engine on its own machine. Bind that person's local identity and the machine's public key to the account only after they confirm. An existing device session or a matching account address cannot claim that link.
+
+**Adding your own device.** Start on the new device. Approve on a trusted device the engine has already bound to the same person. Each endpoint makes its own key and proves it holds the private part. Check the same request on both screens, including the machine and the new device. The check must bind both keys independently of the account service. A device name, a notification or a value chosen by the service is insufficient. The engine accepts one matching approval within five minutes. Reject a mismatch, replacement, replay or expired request. Grant at most the person's current access. Check it again at the time of use.
+
+**First connection on iPhone.** Show the same explanation about sharing messages, files and task results with the bot’s provider as on the setup code path. Require “Allow and connect” before enrolling the phone or sending it any task data. Signing in and approving the device cannot give this consent. Back, cancellation or refusal leaves it disconnected.
+
+**Losing a device.** Removing it revokes its sessions, pending requests and routes. Close open connections and refuse reconnects. If no trusted device remains, use local owner control on the engine's machine to revoke the lost devices and start again. Resetting a password, recovering an account or signing in as another Owner cannot do this remotely. If the machine is unavailable, access waits.
+
+**What each service sees.**
+
+- The account service keeps an internal account ID, the sign-in issuer and subject, opaque machine and device references, public keys and revocation state while linked. The sign-in service handles identity and sessions under its own retention policy. Neither service needs a private device key, an engine token, a connected account's credentials or a conversation.
+- Both the engine and the device connect out to the relay. Only the approved device and the engine may open the encrypted session inside them. Use a reviewed transport that authenticates both endpoints against the approved keys. Never fall back to readable traffic. The relay cannot open an arbitrary connection to the person's machine.
+- The relay can observe addresses, routes, times and byte counts. Keep them in memory for the connection only. Expire unused route tickets within a minute and abuse counters within ten minutes. Keep only totals without identifiers for up to seven days. Keep no payloads, request logs, durable queues or copies for recovery.
+- Sign out ends that device's hosted session and route. Removing a link deletes its directory entry. Deleting the account revokes hosted sessions and routes and removes the directory and sign-in records. Show any deletion still outstanding. Keep local bots, tasks and unrelated code pairings. Turning off sharing also revokes device sessions and unused codes.
+
+**When a service fails.** A stale grant must expire even if the connection stays open. Enforce revocation immediately when known and require fresh authorization at least every 60 seconds, even on a live connection. Use a monotonic clock on the engine. A reconnect cannot restart the clock on an old grant. If authorization cannot be renewed, close the route and reject new work. Say when sign-in is unavailable, when the remote connection failed or when the computer has not answered. Never infer that it is asleep. Keep the local and Wi-Fi paths working.
+
+**Checks before use.** With a stand-in service and clock, authorize at zero, cut off renewal, and keep the socket open. At 59 seconds the original grant still works. At 60 seconds the route closes and the engine refuses a command and a replay. Local and Wi-Fi clients keep working. Repeat with an explicit revocation before expiry. It takes effect at once. On iPhone, check refusal, going back and cancelling before consent. None may redeem the request or receive task data. Confirming once connects only the approved phone. Also check a stolen sign-in, a replaced key, a second Owner, a lost final device, removal during approval and zero service requests in an account-free session.
 
 ### Connections
 

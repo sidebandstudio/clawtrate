@@ -17,12 +17,18 @@ Each entry gives the decision, the reason, and what a later builder should know.
 
 ## What a bot may do on an account
 
-A speech key stays on the person's device. Apart from that key, a Google connection and a Vault login, every sign-in, key and token stays with the agent program. The engine never opens anything inside the program's home. Clawtrate never calls a model itself. Test these [rules](engine-v2.md#rules-for-connections-vault-and-teams) with local stand-ins, never a real account or site.
+The [credential rules](engine-v2.md#rules-for-accounts-and-teams) name the few sign-ins and keys Clawtrate may keep and where each belongs. Every other sign-in, key and token stays with the agent program. The engine never opens anything inside the program's home. Clawtrate never calls a model itself. Use local stand-ins in every check.
 
 - **Connections.** Two bots on one subscription may need different access to the same Google account. Clawtrate may hold the Google sign-in so the engine can check each request and log even the ones it refuses. The token stays in the keychain on the engine's machine so routines can run with the app closed. Only the owner changes grants, one bot and account at a time. A new bot starts with everything Off.
 - **Google account identity.** A calendar may be empty and a person can change their email address. An address can also pass to a different account. Asking Google for the account ID and verified address at sign-in lets Clawtrate show which account a bot uses without opening mail or looking through events. Only the same Google account can keep its grants.
 - **Sending mail.** Reading and drafting come first. Google lets an app that saves a draft send mail too, so the engine must keep those grants separate. Send is Off or Ask, never Allow. A send can't be undone, so each message needs its own approval with the exact recipients, subject and message in view. Only the person who connected the account may approve a send from it, on their own paired device. Even an Owner cannot approve for someone else. The `operate` scope alone never permits approval.
 - **Vault.** A site may let a bot fetch a file only after someone signs in. A separate signed helper on the bot's home machine may keep the session in its keychain so the person can leave the password unsaved. The helper may save the password there only if the person chooses. A grant covers one bot, one site, one account and one use. The bot never sees the login. A session can give as much access as a password, and the bot can run as the same user as the helper. A person must review the [threat model](engine-v2.md#vault-threat-model) before the helper ships.
+
+## Optional accounts and remote access
+
+A person with two devices should be able to find their computer after signing in. A stolen sign-in must not let someone read a task or act as its owner. For the account route, the engine requires approval on a device already bound to the same person. The engine decides the person's permissions. The [device rules](engine-v2.md#clawtrate-accounts-and-devices) keep the current setup code and leave team invitations separate.
+
+A relay lets the two devices reach each other without opening the engine to the internet. Only the endpoints hold the keys to the conversation. A relay operator can still learn when two devices connect and how much they exchange. A service outage can interrupt remote access. Local use and Wi-Fi keep working through an outage. Account recovery gives no access to an engine.
 
 ## Sharing an engine
 
