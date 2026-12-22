@@ -51,6 +51,7 @@ import {
 import { useReasonInView } from "./actions/feed.tsx";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
+import { WithLinkSites } from "./LinkSites.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { useMessageEnv, useMessageTranscript } from "./Messages.tsx";
 import { BriefReply } from "./brief/BriefReply.tsx";
@@ -211,14 +212,16 @@ export function RunReply({ run }: { run: Run }) {
   );
   return (
     <WholeReply id={id}>
-      {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
-          gateway cut short is drawn as text, as its saved row is. */}
-      {gatewayCut ? (
-        bubble(run.text)
-      ) : (
-        <WithDrafts text={run.text} messageId={null} bubble={bubble} />
-      )}
-      {gatewayCut && <LiveCutNotice />}
+      <WithLinkSites>
+        {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
+            gateway cut short is drawn as text, as its saved row is. */}
+        {gatewayCut ? (
+          bubble(run.text)
+        ) : (
+          <WithDrafts text={run.text} messageId={null} bubble={bubble} />
+        )}
+        {gatewayCut && <LiveCutNotice />}
+      </WithLinkSites>
       {cut && <IncompleteCaption />}
     </WholeReply>
   );

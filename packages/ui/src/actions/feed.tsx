@@ -73,6 +73,7 @@ import { MessageUnit, useMessageEnv } from "../Messages.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { CutMarkdown, CutNotice, cutOf, type CutRef } from "../whole-text.tsx";
 import { BotFiles } from "../BotFiles.tsx";
+import { WithLinkSites } from "../LinkSites.tsx";
 import { Pictures } from "../Pictures.tsx";
 import {
   SkillNoteBody,
@@ -1163,25 +1164,27 @@ const HistoryBubble = memo(function HistoryBubble(ref: Extract<FeedRef, { t: "te
           : null
       }
     >
-      {ref.brief ? (
-        <BriefReply brief={ref.brief} sentAt={ref.sentAt ?? null} words={ref.text} />
-      ) : drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
-        // Its drafts are cards between bubbles of the bot's own words.
-        <WithDrafts
-          text={ref.text}
-          messageId={ref.messageId ?? null}
-          bubble={(text, first) => (
-            <Bubble title={first ? title : undefined}>
-              <Markdown text={text} reply />
-            </Bubble>
-          )}
-        />
-      ) : (
-        <Bubble title={title}>
-          <CutMarkdown text={ref.text} cut={ref.cut} />
-        </Bubble>
-      )}
-      <CutNotice text={ref.text} cut={ref.cut} />
+      <WithLinkSites>
+        {ref.brief ? (
+          <BriefReply brief={ref.brief} sentAt={ref.sentAt ?? null} words={ref.text} />
+        ) : drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
+          // Its drafts are cards between bubbles of the bot's own words.
+          <WithDrafts
+            text={ref.text}
+            messageId={ref.messageId ?? null}
+            bubble={(text, first) => (
+              <Bubble title={first ? title : undefined}>
+                <Markdown text={text} reply />
+              </Bubble>
+            )}
+          />
+        ) : (
+          <Bubble title={title}>
+            <CutMarkdown text={ref.text} cut={ref.cut} />
+          </Bubble>
+        )}
+        <CutNotice text={ref.text} cut={ref.cut} />
+      </WithLinkSites>
       {ref.pictures && <BubblePictures pictures={ref.pictures} />}
       {ref.files && <BubbleFiles files={ref.files} sentAt={ref.sentAt ?? null} />}
     </MessageUnit>

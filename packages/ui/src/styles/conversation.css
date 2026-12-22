@@ -2954,6 +2954,54 @@ button.reaction {
   color: var(--text-muted);
 }
 
+/* The sites a bot's reply links (#4314), under it: small cards on the file card's own surface,
+   each one link named by its site. */
+.link-sites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 2px;
+}
+
+.link-site {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(100%, 420px);
+  min-height: 34px;
+  padding: 6px 12px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+  color: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  text-decoration: none;
+}
+
+.link-site:hover {
+  background: var(--bg-hover);
+}
+
+.link-site > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.link-site > bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+[data-input="touch"] .link-site {
+  min-height: var(--tap-min);
+}
+
+/* A reaction's 44 px area reaches 10 px up, so the cards above it keep clear of that. */
+[data-input="touch"] .link-sites {
+  margin-bottom: 8px;
+}
+
 .bot-file-text {
   display: flex;
   flex: 1;

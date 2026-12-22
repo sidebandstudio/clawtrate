@@ -210,6 +210,9 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
         ...cardText("start_task", MOORINGS),
       },
     ];
+  // "Say these words: <words>": the bot answers with those words alone, as it would write them.
+  const words = /Say these words: ([\s\S]+)$/.exec(text);
+  if (words) return [{ type: "say", pieces: [words[1]!] }];
   if (/\btidy the plan\b/i.test(text))
     return [
       ...(asks
