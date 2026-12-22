@@ -11,7 +11,8 @@
 // removed with no folder to put back, and kept as dropped until the home confirms it arrived. Then
 // the home makes it work on this computer and turns on the routines that were on here, and this
 // engine keeps that it did. A move stopped part way is moved again from the start: every part lands
-// once, and a drop a stop cut short is finished, after a restart too.
+// once, and a drop a stop cut short is finished, after a restart too. One whose bot a person at
+// home removed meanwhile ends there.
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -75,6 +76,9 @@ export const MESSAGE_TOO_LONG = "That bot's chats have a message too long to mov
 export const PICTURE_TOO_LARGE = "That bot's picture is too large to move.";
 /** The home's line for a part it can't take, whatever the cause. */
 export const MOVE_NOT_TAKEN = "The engine this computer joined didn't take that.";
+/** How a move ends for a bot dropped here that a person at home has removed since. */
+export const removedThere = (name: string): string =>
+  `${name} was removed on the engine this computer joined.`;
 
 /** A move's frame is cut into parts of about this many bytes of entries... */
 const PAGE_BYTES = 512 * 1024;
@@ -171,8 +175,8 @@ export interface OwnBots {
    * Undefined once done, or the refusal; one refused puts the folder back.
    */
   drop(botId: string, to: string, digest: string): Promise<string | undefined>;
-  /** Keeps that its home confirmed the bot arrived: nothing of its move is left to finish. */
-  arrived(botId: string): void;
+  /** Keeps that nothing of the bot's move is left: its home confirmed it arrived, or removed it. */
+  finished(botId: string): void;
   /** The bots dropped here whose home hasn't confirmed they arrived, oldest first. */
   unconfirmed(): { id: string; name: string }[];
 }
@@ -480,10 +484,10 @@ export function ownBots(options: {
       return undefined;
     },
 
-    arrived(botId) {
+    finished(botId) {
       record.commit({
-        id: `move-arrived:${randomUUID()}`,
-        kind: "move.confirmed",
+        id: `move-finished:${randomUUID()}`,
+        kind: "move.finished",
         payload: { botId },
         at: now(),
       });
@@ -521,6 +525,11 @@ export async function moveOut(
     const key = { from, born: leaving.born };
     const { bot, tasks, dropped } = leaving;
     const landed = await ask({ part: "bot", ...key, bot, tasks, ...(dropped && { dropped }) });
+    // A person at home removed it after it was dropped here: it stays in neither place.
+    if (isObject(landed) && landed.removed === true) {
+      own.finished(from);
+      throw new MoveRefused(removedThere(bot.name));
+    }
     const botId = isObject(landed) ? landed.botId : undefined;
     if (typeof botId !== "string" || !BOT_FOLDER.test(botId) || isDeviceName(botId)) {
       throw new MoveRefused(MOVE_NOT_TAKEN);
@@ -553,7 +562,7 @@ export async function moveOut(
     }
     const on = leaving.routines.filter((routine) => routine.on).map((routine) => routine.from);
     await ask({ part: "arrived", ...key, on });
-    own.arrived(from);
+    own.finished(from);
     moved.push({ from, botId });
   }
   return moved;
@@ -670,8 +679,9 @@ export function moveLander(options: {
           break;
         }
         if (record.view((state) => state.botOfSource(source)) === undefined) {
-          // Dropped there once all of it landed here: never made again, empty.
-          if (body.dropped === true) break;
+          // Dropped there once all of it landed here, so a person here removed it since: never
+          // made again, empty.
+          if (body.dropped === true) return { removed: true };
           if (!mayMake()) throw new MoveRefused(MOVE_TOO_MANY);
         }
         const [botId] = taken("move.bot", { source, name, label, picture, agent }).receipt.made;
@@ -852,11 +862,14 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
     return { events: [removed, { kind: "bot.left", payload: { botId } }], effects: [] };
   },
 
-  /** On the machine's own engine: its home confirmed the bot arrived. Again, nothing more. */
-  "move.confirmed"(state, command) {
+  /**
+   * On the machine's own engine: its home confirmed the bot arrived, or that a person there removed
+   * it. Again, nothing more.
+   */
+  "move.finished"(state, command) {
     const botId = String(command.payload.botId);
     if (state.bot(botId)?.arrivalUnconfirmed !== true) return { events: [], effects: [] };
-    return { events: [{ kind: "bot.arrival.confirmed", payload: { botId } }], effects: [] };
+    return { events: [{ kind: "bot.move.finished", payload: { botId } }], effects: [] };
   },
 };
 
@@ -871,7 +884,7 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
       String(event.payload.botId),
     );
   },
-  "bot.arrival.confirmed"(db, event) {
+  "bot.move.finished"(db, event) {
     db.prepare("UPDATE bots SET arrival_unconfirmed = 0 WHERE id = ?").run(
       String(event.payload.botId),
     );

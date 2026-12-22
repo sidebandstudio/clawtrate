@@ -26,7 +26,6 @@ import {
   MOVE_LOST,
   MOVE_NOT_ALLOWED,
   MOVE_NOT_JOINED,
-  MOVE_NOT_TAKEN,
   MOVE_TOO_MANY,
   MOVE_TOO_OLD,
   MoveRefused,
@@ -929,23 +928,41 @@ describe("moving this computer's bots to the engine it joined", () => {
     ]);
   });
 
-  it("F-713 #4464: a bot dropped here that a person at home removed before it arrived is never made there again, empty", async () => {
+  it("F-713 #4464: a bot dropped here that a person at home removed after it arrived ends its move there, and is never made there again, empty", async () => {
     const at = await thisComputerAndHome({ joined: true });
-    const landing = await cutAfterDrop(at);
-    expect(await command(at.home.me, "bot.remove", { botId: landing.id })).toMatchObject({
+    let stop = (): void => {};
+    // The home makes Wren arrive, and the link ends before this computer keeps that it did.
+    let link = at.startLink({
+      ...at.mac.running.own!,
+      finished() {
+        stop();
+        throw new Error("Cut.");
+      },
+    });
+    stop = link.stop;
+    await at.allowed();
+    await expect(link.running.move([at.wren])).rejects.toThrow("Cut.");
+    await link.running.done;
+    await at.unlinked();
+    const [arrived] = await wrenAtHome(at);
+    expect(await command(at.home.me, "bot.remove", { botId: arrived!.id })).toMatchObject({
       ok: true,
     });
     await settle(async () =>
       expect(await wrenAtHome(at)).toEqual([expect.objectContaining({ status: "removed" })]),
     );
 
-    const link = at.startLink();
+    link = at.startLink();
     await at.allowed();
-    await expect(link.running.move([at.wren])).rejects.toThrow(MOVE_NOT_TAKEN);
+    await expect(link.running.move([at.wren])).rejects.toThrow(
+      "Wren was removed on the engine this computer joined.",
+    );
     expect(await wrenAtHome(at)).toEqual([
-      expect.objectContaining({ id: landing.id, status: "removed" }),
+      expect.objectContaining({ id: arrived!.id, status: "removed" }),
     ]);
-    expect(at.mac.running.own!.unconfirmed()).toEqual([{ id: at.wren, name: "Wren" }]);
+    expect(at.mac.running.own!.unconfirmed()).toEqual([]);
+    // Ended: moving it again sends nothing there.
+    await expect(link.running.move([at.wren])).rejects.toThrow(NOT_OURS);
   });
 });
 
@@ -1260,13 +1277,45 @@ describe("moving this computer's bots from the app, on a link held only while th
     expect(await workOf(at.mac.me)).toEqual({ joined: true });
   });
 
+  it("F-713 #4464: a move cut off after the drop, whose bot a person at home then removed, ends with those words, and shows no more after a restart", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const landing = await cutAfterDrop(at);
+    expect(await command(at.home.me, "bot.remove", { botId: landing.id })).toMatchObject({
+      ok: true,
+    });
+    await settle(async () =>
+      expect(await wrenAtHome(at)).toEqual([expect.objectContaining({ status: "removed" })]),
+    );
+
+    await at.restartMac(undefined, true);
+    const bots = [{ id: at.wren, name: "Wren" }];
+    expect((await workOf(at.mac.me))?.move).toMatchObject({ bots, reason: MOVE_UNCONFIRMED });
+    const id = await moving(at.mac.me, [at.wren]);
+    await at.allowed();
+    await settle(async () =>
+      expect((await workOf(at.mac.me))?.move).toEqual({
+        id,
+        bots,
+        moved: 0,
+        state: "stopped",
+        reason: "Wren was removed on the engine this computer joined.",
+      }),
+    );
+    expect(await wrenAtHome(at)).toEqual([
+      expect.objectContaining({ id: landing.id, status: "removed" }),
+    ]);
+
+    await at.restartMac(undefined, true);
+    expect(await workOf(at.mac.me)).toEqual({ joined: true });
+  });
+
   it("F-713 #4464: a move the home confirmed that this computer never heard of is finished by moving again, and the second confirmation changes nothing there", async () => {
     const at = await thisComputerAndHome({ joined: true });
     let stop = (): void => {};
     // The home makes Wren arrive, and the link ends before this computer keeps that it did.
     const link = at.startLink({
       ...at.mac.running.own!,
-      arrived() {
+      finished() {
         stop();
         throw new Error("Cut.");
       },
@@ -1310,7 +1359,7 @@ describe("moving this computer's bots from the app, on a link held only while th
     ]);
     expect(readFileSync(join(folder, "memory", "2026-12-02.md"), "utf8")).toBe("Written there.");
     // Kept once: keeping it again changes nothing.
-    at.mac.running.own!.arrived(at.wren);
+    at.mac.running.own!.finished(at.wren);
     expect(at.mac.running.own!.unconfirmed()).toEqual([]);
   });
 });
