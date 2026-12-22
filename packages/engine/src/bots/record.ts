@@ -227,6 +227,8 @@ const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, 
 export interface BotTools {
   agent: string;
   tools: string[];
+  /** The tool servers its agent's program can't hold a rule for (`ToolsEvent.unheld`). */
+  unheld?: string[];
 }
 
 /**
@@ -238,20 +240,24 @@ export function toolsReported(
   state: { bot(id: string): BotRow | undefined },
   report: Payload,
 ): { botId: string; tools: BotTools } | undefined {
-  const { botId, agent, tools } = report;
+  const { botId, agent, tools, unheld } = report;
   const bot = typeof botId === "string" ? state.bot(botId) : undefined;
   if (bot === undefined || bot.agent !== agent || !Array.isArray(tools)) return undefined;
-  const kept = [
-    ...new Set(
-      tools.filter((name): name is string => typeof name === "string" && isRulePattern(name)),
-    ),
-  ]
-    .sort()
-    .slice(0, TOOLS_MAX);
-  const was = bot.tools;
-  if (was !== null && was.agent === bot.agent && JSON.stringify(was.tools) === JSON.stringify(kept))
-    return undefined;
-  return { botId: bot.id, tools: { agent: bot.agent, tools: kept } };
+  const named = (names: readonly unknown[]) =>
+    [
+      ...new Set(
+        names.filter((name): name is string => typeof name === "string" && isRulePattern(name)),
+      ),
+    ]
+      .sort()
+      .slice(0, TOOLS_MAX);
+  const kept: BotTools = {
+    agent: bot.agent,
+    tools: named(tools),
+    ...(Array.isArray(unheld) ? { unheld: named(unheld) } : {}),
+  };
+  if (JSON.stringify(bot.tools) === JSON.stringify(kept)) return undefined;
+  return { botId: bot.id, tools: kept };
 }
 
 /** Every bot, oldest first. */
@@ -266,6 +272,8 @@ export const toShellBot = (row: BotRow): ShellBot => {
   const { id, name, label, picture, agent, model, effort, fast, permissions, subscription } = row;
   const { createdAt, status, failure, nameBy, previousName, renameId, commandsRev, pictureRev } =
     row;
+  // Another agent's report is not this program's.
+  const reported = row.tools?.agent === agent ? row.tools : undefined;
   return {
     id,
     botSequence: row.botSequence,
@@ -282,10 +290,15 @@ export const toShellBot = (row: BotRow): ShellBot => {
     ...withClosedTo(row.closedTo),
     ...(row.rules === null
       ? {}
-      : { rules: row.rules, ruleStatus: ruleStatuses(row.rules, RULES_ENFORCED[agent] ?? []) }),
+      : {
+          rules: row.rules,
+          ruleStatus: ruleStatuses(row.rules, RULES_ENFORCED[agent] ?? [], reported?.unheld),
+        }),
     ...(row.allowed.length === 0 ? {} : { allowed: row.allowed }),
-    // Another agent's report is not this program's.
-    ...(row.tools?.agent === agent ? { tools: row.tools.tools } : {}),
+    // Codex can hold a rule for some servers only, which its report has to say.
+    ...(reported === undefined || (agent === "codex" && reported.unheld === undefined)
+      ? {}
+      : { tools: reported.tools }),
     subscription,
     createdAt,
     status,

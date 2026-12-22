@@ -15,7 +15,9 @@ import {
   CodexAdapter,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
+  notHeldLine,
   OPENCODE,
+  RulesNotHeldError,
   ScriptedAgent,
   type AgentAdapter,
   type AgentEvent,
@@ -1712,6 +1714,22 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       ]),
     );
     for (const bytes of kept(at.engineHome)) expect(bytes).not.toContain(MACHINE_ENV.HOME);
+  });
+
+  it("#4320: a rule the program there can't be held to is told home by name", async () => {
+    const line = notHeldLine("Codex", ["using docs"]);
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new RulesNotHeldError(line, ["mcp__docs"]);
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: line }]),
+    );
   });
 
   it("#2531: a session there is told only of the bots its bot can message", async () => {

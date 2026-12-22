@@ -3,7 +3,7 @@
 // each turn playing the script its message picks, with what each session was opened with, each
 // turn was given and each stop it was asked for kept. A turn that waits ("wait") waits until the check lets it end. Given
 // `commands`, every turn first reports them, as an agent's program reports its skills and commands;
-// given `tools`, the tools its session has. Given `answer`, a turn whose message, and what its
+// given `tools`, the tools its session has, and `unheld`, those no rule can take away. Given `answer`, a turn whose message, and what its
 // session was opened with, it answers plays what it returns instead of the web host's script.
 import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -13,6 +13,9 @@ import { scriptFor } from "../apps/desktop/src/engine/scripted-agents.ts";
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import {
+  deniedWords,
+  notHeldLine,
+  RulesNotHeldError,
   ScriptedAgent,
   type AgentAdapter,
   type AgentCommand,
@@ -41,6 +44,8 @@ export async function startRecordingEngine(
   more: {
     commands?: readonly AgentCommand[];
     tools?: readonly string[];
+    /** Tool servers the agent has and can't hold a rule for: no session opens with one denied. */
+    unheld?: readonly string[];
     /**
      * The script a turn plays, chosen by the check from its message and what its session was opened
      * with; undefined for the host's.
@@ -64,12 +69,17 @@ export async function startRecordingEngine(
     ...(more.commands === undefined
       ? []
       : [{ type: "commands" as const, commands: more.commands }]),
-    ...(more.tools === undefined ? [] : [{ type: "tools" as const, tools: more.tools }]),
+    ...(more.tools === undefined
+      ? []
+      : [{ type: "tools" as const, tools: more.tools, unheld: more.unheld ?? [] }]),
   ];
   const adapter: AgentAdapter = {
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
     async openSession(input) {
+      const cannot = (more.unheld ?? []).filter((each) => input.rules?.deny.includes(each));
+      if (cannot.length > 0)
+        throw new RulesNotHeldError(notHeldLine("Codex", cannot.map(deniedWords)), cannot);
       instructions.push(input.instructions);
       const script: ScriptStep[][] = [];
       const session = await new ScriptedAgent({ turns: script, clock }).openSession(input);

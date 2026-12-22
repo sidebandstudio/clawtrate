@@ -6,7 +6,10 @@ import { sep } from "node:path";
 import {
   cleanText,
   ProgramNotFoundError,
+  notHeldLine,
   RULES_ENFORCED,
+  isAboutServer,
+  RulesNotHeldError,
   SignInNeededError,
   unenforced,
   type AgentAdapter,
@@ -164,8 +167,7 @@ export const RESOLVE_TRIES = 3;
 
 /** Why a turn did not start: the program of `agent` can't hold the rules `cannot` names. */
 export const rulesNotHeldLine = (agent: string, cannot: readonly string[]): string =>
-  `This bot's rules are not enforced on ${AGENT_NAMES[agent as BotAgent] ?? agent}: ` +
-  `${cannot.join(", ")}. Change its rules or what it runs on.`;
+  notHeldLine(AGENT_NAMES[agent as BotAgent] ?? agent, cannot);
 
 /** Why a turn did not start: its bot's settings kept changing as it was about to. */
 export const SETTINGS_CHANGED_LINE =
@@ -462,6 +464,10 @@ function choiceFor(
 const isTooLong = (failure: Failure | undefined): boolean =>
   failure?.kind === "other" && failure.tooLong === true;
 
+/** Whether the turn's failure is a rule of its bot's that its agent's program can't be held to. */
+const isRulesNotHeld = (failure: Failure | undefined): boolean =>
+  failure?.kind === "other" && failure.rulesNotHeld === true;
+
 /** Name the agent that ran this turn even if the bot later changes subscriptions. */
 function failureLine(agent: string, failure: Failure | undefined): string | undefined {
   if (failure?.kind === "busy") return `${agentNames[agent] ?? "The agent"} is busy right now`;
@@ -584,7 +590,9 @@ const failureOf = (error: unknown): Failure =>
       ? { kind: "home_changed" }
       : error instanceof SignInLineError
         ? { kind: "auth_required" }
-        : { kind: "other", message: reason(error) };
+        : error instanceof RulesNotHeldError
+          ? { kind: "other", rulesNotHeld: true, message: error.message }
+          : { kind: "other", message: reason(error) };
 
 /**
  * Whether a task's saved conversation goes on in the folder its subscription is confirmed on now
@@ -1067,7 +1075,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         ? failureText(failure.message)
         : isTooLong(failure)
           ? (failureText(failure?.message) ?? line ?? null)
-          : null;
+          : isRulesNotHeld(failure)
+            ? (line ?? failureText(failure?.message))
+            : null;
     // The model choice an authentication is asked for, or the one refused, one line.
     const choice =
       failure?.kind === "auth_required"
@@ -1214,14 +1224,42 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
 
+  const reportTools = (taskId: string, report: Payload): void => {
+    if (record.view((state) => toolsReported(state, report)) === undefined) return;
+    commitAs(taskId, `tools:${randomUUID()}`, "bot.tools.report", report);
+  };
+
+  /** Keeps which rules `agent`, the turn's, would not run with, so the bot's settings say so of each. */
+  const keepUnheld = (turn: Running, agent: string, unheld: readonly string[]): void => {
+    const bot = record.view((state) => {
+      const task = state.task(turn.taskId);
+      return task && state.bot(task.botId);
+    });
+    if (bot === undefined || unheld.length === 0) return;
+    const botId = bot.id;
+    // A list counts only where it says what can't be held.
+    const known = bot.tools?.agent === agent && bot.tools.unheld ? bot.tools : undefined;
+    reportTools(turn.taskId, {
+      botId,
+      agent,
+      tools: (known?.tools ?? []).filter(
+        (each) => !unheld.some((pattern) => isAboutServer(pattern, each)),
+      ),
+      unheld: [...(known?.unheld ?? []), ...unheld],
+    });
+  };
+
   /** A turn ended by an error: the engine's own line as it is, any other error's words cleaned. */
-  const failed = (turn: Running, error: unknown): void =>
+  const failed = (turn: Running, error: unknown, agent?: string): void => {
+    if (error instanceof RulesNotHeldError && agent !== undefined)
+      keepUnheld(turn, agent, error.unheld);
     finish(
       turn,
       "failed",
       failureOf(error),
-      error instanceof LineError ? error.message : undefined,
+      error instanceof LineError || error instanceof RulesNotHeldError ? error.message : undefined,
     );
+  };
 
   /** Once a turn has an answer, a usage limit its subscription was marked with is over. */
   const markAnswered = (turn: Running): void => {
@@ -1610,10 +1648,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     if (event.type === "tools") {
       // The bot's last list under its agent: what its settings offer to deny.
-      const report = { botId: held.botId, agent: held.agent, tools: [...event.tools] };
-      if (record.view((state) => toolsReported(state, report)) === undefined) return;
-      commitAs(taskId, `tools:${randomUUID()}`, "bot.tools.report", report);
-      return;
+      return reportTools(taskId, {
+        botId: held.botId,
+        agent: held.agent,
+        tools: [...event.tools],
+        ...(event.unheld && { unheld: [...event.unheld] }),
+      });
     }
     const turn = active.get(taskId);
     // Work that outlives its turn is not the next turn's.
@@ -2093,7 +2133,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // A bot never runs without its rules: one its agent's program can't hold stops the turn.
     const cannot = bot.botRules ? unenforced(bot.botRules, RULES_ENFORCED[bot.agent] ?? []) : [];
     if (cannot.length > 0) {
-      return finish(turn, "failed", { kind: "other" }, rulesNotHeldLine(bot.agent, cannot));
+      const line = rulesNotHeldLine(bot.agent, cannot);
+      return finish(turn, "failed", { kind: "other", rulesNotHeld: true }, line);
     }
     const { canSteer } = adapter.capabilities();
     const subscription = bot.subscription ?? bot.agent;
@@ -2355,7 +2396,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
     } catch (error) {
       if (error instanceof MachineGoneError && !turn.sending) return waitsAgain(turn);
-      if (!(error instanceof EngineClosingError)) return failed(turn, error);
+      if (!(error instanceof EngineClosingError)) return failed(turn, error, bot.agent);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
       // start put back, and the next start runs it (`turns/recovery.ts`).
       if (turn.sending) finish(turn, "stopped");

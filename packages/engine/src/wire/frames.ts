@@ -1814,8 +1814,9 @@ export interface ShellBot {
    */
   rules?: BotRules;
   /**
-   * With `rules`: whether its agent's program holds each one now (`RULES_ENFORCED`). A turn of a
-   * bot with a rule `not-enforced` does not run.
+   * With `rules`: whether its agent's program holds each one now (`RULES_ENFORCED`, and what a
+   * session of it last said of its tool servers). A turn of a bot with a rule it can't hold does
+   * not run.
    */
   ruleStatus?: RuleStatuses;
   /**
@@ -1825,8 +1826,8 @@ export interface ShellBot {
   allowed?: AllowedAction[];
   /**
    * The tools a session of its agent's program last said it has, by the program's names (`Bash`,
-   * `mcp__mail__send`, `mcp__<server>` for a tool server), sorted; only names `deny` takes. There
-   * only once a session of its agent now said them.
+   * `mcp__mail__send`, `mcp__<server>` for a tool server), sorted; only names `deny` takes and a
+   * rule can hold. There only once a session of its agent now said them.
    */
   tools?: string[];
   /** The subscription it runs on; its agent's default (whose id is the agent) unless one is named. */

@@ -81,6 +81,37 @@ export function serverOf(pattern: string): { server: string; tool?: string } {
 }
 
 /**
+ * The one form a tool server's name, or a rule about a whole server, is compared in: as Codex
+ * starts the names of its tools, with each character but a letter, a digit or `_` as `_`, and in
+ * one case.
+ */
+export const serverForm = (name: string): string =>
+  `mcp__${name
+    .replace(/^mcp__/u, "")
+    .replace(/[^A-Za-z0-9_]/gu, "_")
+    .toLowerCase()}`;
+
+/**
+ * Whether the rule `pattern` is about the tool server `name` on Codex, however either is spelled:
+ * its tools' names start as the rule does, so `mcp__my` is about `my__docs` too.
+ */
+export const isAboutServer = (pattern: string, name: string): boolean =>
+  ruleKind(pattern) === "server" && `${serverForm(name)}__`.startsWith(`${serverForm(pattern)}__`);
+
+/**
+ * Whether a program that turns off a whole server by its name can be held to a rule for `name`:
+ * the rule can be written, and is about no other of `servers`.
+ */
+export function canTurnOff(name: string, servers: readonly string[]): boolean {
+  const pattern = `mcp__${name}`;
+  return (
+    isRulePattern(pattern) &&
+    ruleKind(pattern) === "server" &&
+    servers.every((each) => each === name || !isAboutServer(pattern, each))
+  );
+}
+
+/**
  * `value` as a bot's rules: null when it sets none (null, or nothing denied and no `writeOnly`),
  * or why it is refused. A `writeOnly` path is relative to the bot's folder and never leaves it.
  */
@@ -121,12 +152,17 @@ function isInFolder(path: string): boolean {
 export const FILE_TOOLS: readonly string[] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 
 /**
- * Each rule's status on an agent program that enforces the kinds `enforced`. Nothing is
+ * Each rule's status on an agent program that enforces the kinds `enforced`, less the tool servers
+ * `unheld` (`ToolsEvent.unheld`). Nothing is
  * `enforced` while the bot may write any file: neither `writeOnly` nor a denial of every file tool
  * holds its writes, so it could change what its program runs next time, its shell back on included.
  * Past that, only `shell` is `enforced` while the shell is allowed.
  */
-export function ruleStatuses(rules: BotRules, enforced: readonly RuleKind[]): RuleStatuses {
+export function ruleStatuses(
+  rules: BotRules,
+  enforced: readonly RuleKind[],
+  unheld: readonly string[] = [],
+): RuleStatuses {
   const shellHeld = enforced.includes("shell") && rules.deny.includes("shell");
   const writesHeld =
     (enforced.includes("write-only") && rules.writeOnly !== undefined) ||
@@ -138,7 +174,14 @@ export function ruleStatuses(rules: BotRules, enforced: readonly RuleKind[]): Ru
         ? "enforced"
         : "bypassable";
   return {
-    deny: Object.fromEntries(rules.deny.map((pattern) => [pattern, status(ruleKind(pattern))])),
+    deny: Object.fromEntries(
+      rules.deny.map((pattern) => [
+        pattern,
+        unheld.some((each) => isAboutServer(pattern, each))
+          ? "not-enforced"
+          : status(ruleKind(pattern)),
+      ]),
+    ),
     ...(rules.writeOnly === undefined ? {} : { writeOnly: status("write-only") }),
   };
 }
@@ -152,6 +195,31 @@ export function unenforced(rules: BotRules, enforced: readonly RuleKind[]): stri
     ),
     ...(writeOnly === "not-enforced" ? ["changing only some files"] : []),
   ];
+}
+
+/** Why a bot does not run: `program` can't hold the rules `cannot` names, in plain words. */
+export const notHeldLine = (program: string, cannot: readonly string[]): string =>
+  `This bot's rules are not enforced on ${program}: ${cannot.join(", ")}. ` +
+  "Change its rules or what it runs on.";
+
+/** The same, when `program` could not be asked whether it can hold them. */
+export const notCheckedLine = (program: string, rules: readonly string[]): string =>
+  `This bot's rules can't be checked on ${program}: ${rules.join(", ")}. ` +
+  "Try again, or change its rules or what it runs on.";
+
+/**
+ * The agent's program can't be held to the bot's rules, found as its session opened or ran. Its
+ * message is the line for the person; `unheld` has the patterns the program can't hold, none when
+ * it could not be asked.
+ */
+export class RulesNotHeldError extends Error {
+  override readonly name = "RulesNotHeldError";
+  readonly unheld: readonly string[];
+
+  constructor(line: string, unheld: readonly string[] = []) {
+    super(line);
+    this.unheld = unheld;
+  }
 }
 
 /** What the agent program calls running a command, as Claude Code names its tools. */
