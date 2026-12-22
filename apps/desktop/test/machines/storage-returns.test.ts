@@ -41,7 +41,8 @@ import { agents, boxTransport, engineBox, PKG, seedBox, until } from "./engine-b
 
 /**
  * A sealing by XOR with `key` that secure storage says is there while `state.available` says so.
- * It refuses to open the next `state.unopenable` files it is given, whatever they hold.
+ * It refuses to open the next `state.unopenable` files it is given, whatever they hold. While
+ * `state.answer` is pending it says nothing, as when the system waits for the person.
  */
 function switchable(key = 0x5a) {
   const state = {
@@ -53,11 +54,13 @@ function switchable(key = 0x5a) {
     refuseFrom: Infinity,
     unopenable: 0,
     hold: Promise.resolve() as Promise<unknown>,
+    answer: null as Promise<unknown> | null,
   };
   const waiting: { n: number; started: () => void }[] = [];
   const box: SecretBox = {
     available: async () => {
       state.asked += 1;
+      if (state.answer !== null) await state.answer;
       return state.available;
     },
     encrypt: async (text) => {
@@ -644,6 +647,64 @@ describe.each(lists)(
       expect((await launch(path, box)).read).toEqual(listed(entry(3, true), entry(2)));
     });
 
+    it("#4218: one saved again after a launch without secure storage costs its earlier entry nothing until a save lands", async () => {
+      const { path, before, state, box } = await kept();
+      state.available = false;
+      const { store } = await launch(path, box);
+      state.available = true;
+      // The same computer again: its save fails, so the host lets it go and lists it no more.
+      state.refuse = true;
+      await expect(store.save(entry(1, true))).rejects.toThrow();
+      expect(readFileSync(path)).toEqual(before);
+      state.refuse = false;
+      await store.save(entry(3, true));
+      expect(onDisk(path)).toEqual(listed(entry(3, true), entry(1), entry(2)));
+      // Saved for good, it takes that entry's place, and forgetting it brings nothing back.
+      await store.save(listed(entry(3, true), entry(1)));
+      expect(onDisk(path)).toEqual(listed(entry(3, true), entry(1), entry(2)));
+      await store.save(entry(3, true));
+      expect(onDisk(path)).toEqual(listed(entry(3, true), entry(2)));
+    });
+
+    it("#4218: a used copy that is still there brings nothing back, and an entry that can't be used is saved once", async () => {
+      const { path, state, box } = await kept();
+      const odd = { odd: "kept as it is" };
+      await writeFile(
+        path,
+        await box.encrypt(JSON.stringify(listed(entry(1, true), entry(2), odd))),
+      );
+      state.unopenable = 1;
+      await (await launch(path, box)).store.save(entry(3, true));
+      const [copy] = copiesOf(path);
+      const bytes = readFileSync(copy!);
+      const back = await launch(path, box);
+      expect(back.read).toEqual(listed(entry(3, true), entry(1), entry(2)));
+      // One of its computers removed, by the save that uses the copy.
+      const left = listed(entry(3, true), entry(2));
+      await back.store.save(left);
+      for (const launchNo of [1, 2, 3]) {
+        // There again, as when it couldn't be deleted or the app quit just before.
+        await writeFile(copy!, bytes);
+        const next = await launch(path, box);
+        expect(next.read, `launch ${launchNo}`).toEqual(left);
+        await next.store.save(left);
+        expect(copiesOf(path)).toEqual([]);
+        expect(JSON.stringify(onDisk(path)).split(odd.odd)).toHaveLength(2);
+      }
+    });
+
+    // Guards what already held: a list that says which copies it used isn't left over for them.
+    it("#4218: with every entry forgotten, neither a used copy nor the file is left", async () => {
+      const { path, state, box } = await kept();
+      state.unopenable = 1;
+      await (await launch(path, box)).store.save(entry(3, true));
+      const next = await launch(path, box);
+      expect(copiesOf(path)).toHaveLength(1);
+      await next.store.save(null);
+      expect(readdirSync(dirname(path))).toEqual([]);
+      expect((await launch(path, box)).read).toBeNull();
+    });
+
     it("#4191: the copy and the new file are both sealed, and only this user can read them", async () => {
       const { path, state, box } = await kept();
       state.unopenable = 1;
@@ -723,7 +784,9 @@ async function launch(
   transport: ReturnType<typeof boxTransport>["transport"],
   open: (url: string) => EngineSocket = (url) => new WebSocket(url) as unknown as EngineSocket,
   sealer: SecretBox | null = kept.box,
+  listWaitMs?: number,
 ) {
+  const wait = listWaitMs === undefined ? {} : { listWaitMs };
   let saving: Promise<unknown> = Promise.resolve();
   let stopped = false;
   let late = 0;
@@ -743,6 +806,7 @@ async function launch(
     open,
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
+    ...wait,
   });
   // Only pairing writes count toward encrypting() or wait on a held pairing save.
   // The other stores share availability and can still flush when the host stops.
@@ -755,6 +819,7 @@ async function launch(
     pkg: PKG,
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
+    ...wait,
   });
   const settle = async () => {
     for (let seen: Promise<unknown> | null = null; seen !== saving;) await (seen = saving);
@@ -1596,6 +1661,190 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     await host.quit();
     expect(recordsOf(kept).map((each) => each.device.id)).toEqual([replacement]);
   }, 40_000);
+
+  it("#4218: pairing a computer again never costs its earlier pairing while the new one isn't saved", async () => {
+    const [a, b] = await Promise.all([computerWith("Ada"), computerWith("Bea")]);
+    const kept = profile();
+    const ssh = boxTransport(await engineBox()).transport;
+    const first = await launch(kept, ssh);
+    expect(await first.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    await homesOnce(first.runtime, ["here", "code"]);
+    await first.quit();
+    const earlier = await a.deviceIds();
+
+    kept.state.available = false;
+    const second = await launch(kept, ssh);
+    // Secure storage is back, and the one save of the new pairing fails.
+    kept.state.available = true;
+    kept.state.refuse = true;
+    expect(await second.runtime.connect(await a.link())).toMatchObject({ kind: "failed" });
+    kept.state.refuse = false;
+    // The new pairing is let go there, never the earlier one.
+    expect(await a.deviceIds()).toEqual(earlier);
+    expect(await second.runtime.connect(await b.link())).toEqual({ kind: "connected" });
+    await second.quit();
+
+    const third = await launch(kept, ssh);
+    const homes = await homesOnce(third.runtime, ["here", "code", "code"]);
+    const engines = homes.filter((home) => home.kind === "code").map((home) => home.gatewayId);
+    expect(engines.sort()).toEqual([a.id, b.id].sort());
+    expect(await a.deviceIds()).toEqual(earlier);
+  }, 30_000);
+
+  /**
+   * One computer by setup code and the machine `box` kept, the first of them in use, and what `more`
+   * did after; then a launch secure storage keeps waiting.
+   */
+  async function waiting(more: (first: Host) => Promise<void> = async () => {}) {
+    const box = await engineBox();
+    await seedBox(box.owner, "Bo");
+    const ssh = boxTransport(box).transport;
+    const a = await computerWith("Ada");
+    const kept = profile();
+    const first = await launch(kept, ssh);
+    first.runtime.add("box");
+    await until(
+      first.runtime.client.store,
+      (state) => state.connection.machine?.run?.status === "done",
+    );
+    expect(await first.runtime.connect(await a.link())).toEqual({ kind: "connected" });
+    await homesOnce(first.runtime, ["here", "ssh", "code"]);
+    await more(first);
+    await first.quit();
+    const files = [readFileSync(kept.machine), readFileSync(kept.computer)];
+    const answer = Promise.withResolvers<void>();
+    kept.state.answer = answer.promise;
+    const second = await launch(kept, ssh, undefined, undefined, 50);
+    // Started on this Mac, connected, with neither list there yet.
+    expect(second.runtime.client.state.connection.status).toBe("connected");
+    expect(second.runtime.client.state.botHomes).toBeUndefined();
+    return { a, box, ssh, kept, files, second, answer: () => answer.resolve() };
+  }
+
+  it("#4218: the app starts while secure storage waits for the person, and its computers appear once it answers", async () => {
+    const { a, box, second, answer } = await waiting();
+    answer();
+    const homes = await homesOnce(second.runtime, ["here", "ssh", "code"]);
+    // Nobody is moved: the app stays on the computer it opened on.
+    expect(homes.find((home) => home.current)?.kind).toBe("here");
+    // Each on the session it had, and usable as at any launch.
+    expect([await a.devices(), (await box.devices()).length]).toEqual([1, 1]);
+    const other = homes.find((home) => home.kind === "code")!.id;
+    await until(second.runtime.client.store, () => second.runtime.useBotHome(other));
+    expect(currentHome(second)).toBe(other);
+  }, 30_000);
+
+  /** The home of `kind` a launch lists first. */
+  const homeOf = (host: Host, kind: string) =>
+    host.runtime.client.state.botHomes!.find((home) => home.kind === kind)!.id;
+  /** Switches to the home `id`, and waits for that to be written. */
+  const switchTo = async (host: Host, id: string) => {
+    await until(host.runtime.client.store, () => host.runtime.useBotHome(id));
+    await host.runtime.written();
+  };
+
+  it("#4218: a list that comes late still says which computer was in use, so after a change that writes it an ordinary launch opens there", async () => {
+    for (const kind of ["ssh", "code"] as const) {
+      const bea = await computerWith("Bea");
+      let used = "";
+      const { ssh, kept, second, answer } = await waiting(async (first) => {
+        used = homeOf(first, kind);
+        if (kind === "code")
+          expect(await first.runtime.connect(await bea.link())).toEqual({ kind: "connected" });
+        else {
+          first.runtime.add("mini");
+          await until(first.runtime.client.store, ({ connection: { machine } }) => {
+            return machine?.run?.name === "mini" && machine.run.status === "done";
+          });
+        }
+        await switchTo(first, used);
+      });
+      answer();
+      const homes = await homesOnce(second.runtime, ["here", "ssh", "code", kind]);
+      expect(homes.find((home) => home.current)?.kind).toBe("here");
+      // Another computer of that list is removed: the whole list is written.
+      const other = homes.find((home) => home.kind === kind && home.id !== used)!.id;
+      const { runtime } = second;
+      expect(
+        await (kind === "ssh" ? runtime.forgetHere(other) : runtime.forget(other)),
+      ).toMatchObject({ state: "removed" });
+      await second.quit();
+
+      kept.state.answer = null;
+      const third = await launch(kept, ssh);
+      await homesOnce(third.runtime, ["here", "ssh", "code"]);
+      expect(currentHome(third), kind).toBe(used);
+      await third.quit();
+    }
+  }, 60_000);
+
+  it("#4218: after a list that came late, the computer the person switches to is where the next launch opens", async () => {
+    // box was in use: a switch to the computer by setup code.
+    const box = await waiting((first) => switchTo(first, homeOf(first, "ssh")));
+    box.answer();
+    await homesOnce(box.second.runtime, ["here", "ssh", "code"]);
+    const code = homeOf(box.second, "code");
+    await switchTo(box.second, code);
+    await box.second.quit();
+    box.kept.state.answer = null;
+    const next = await launch(box.kept, box.ssh);
+    await homesOnce(next.runtime, ["here", "ssh", "code"]);
+    expect(currentHome(next)).toBe(code);
+
+    // The computer by setup code was in use: a switch to box, and back to this Mac.
+    const ada = await waiting();
+    ada.answer();
+    await homesOnce(ada.second.runtime, ["here", "ssh", "code"]);
+    await switchTo(ada.second, homeOf(ada.second, "ssh"));
+    await switchTo(ada.second, homeOf(ada.second, "here"));
+    await ada.second.quit();
+    ada.kept.state.answer = null;
+    const last = await launch(ada.kept, ada.ssh);
+    const homes = await homesOnce(last.runtime, ["here", "ssh", "code"]);
+    // By its kind: each launch here starts an engine of its own for this Mac, with an id of its own.
+    expect(homes.find((home) => home.current)?.kind).toBe("here");
+  }, 60_000);
+
+  it("#4218: a code pasted before secure storage answers waits for the list, and takes the place of that computer in it", async () => {
+    const { a, ssh, kept, second, answer } = await waiting();
+    const pasted = second.runtime.connect(await a.link());
+    await new Promise((done) => setTimeout(done, 100));
+    // The code isn't used up while the list may hold that computer already.
+    expect(await a.devices()).toBe(1);
+    answer();
+    expect(await pasted).toEqual({ kind: "connected" });
+    await homesOnce(second.runtime, ["here", "ssh", "code"]);
+    await second.quit();
+    kept.state.answer = null;
+    expect(recordsOf(kept).map((each) => each.engineId)).toEqual([a.id]);
+    await homesOnce((await launch(kept, ssh)).runtime, ["here", "ssh", "code"]);
+  }, 30_000);
+
+  it("#4218: an Add pressed before secure storage answers sets up that computer in the list, never twice", async () => {
+    const { box, second, answer } = await waiting();
+    second.runtime.add("box");
+    await new Promise((done) => setTimeout(done, 100));
+    expect(second.runtime.client.state.connection.machine?.run ?? null).toBeNull();
+    answer();
+    const run = await until(second.runtime.client.store, (state) => {
+      const ran = state.connection.machine?.run;
+      return ran?.name === "box" && ran.status !== "running" && ran;
+    });
+    expect(run).toMatchObject({ name: "box", status: "done" });
+    await homesOnce(second.runtime, ["here", "ssh", "code"]);
+    expect(await box.devices()).toHaveLength(1);
+  }, 30_000);
+
+  it("#4218: a quit before secure storage answers ends at once and leaves both lists as they were", async () => {
+    const { a, ssh, kept, files, second } = await waiting();
+    const pasted = second.runtime.connect(await a.link());
+    await second.quit();
+    expect(await pasted).toMatchObject({ kind: "failed" });
+    expect([readFileSync(kept.machine), readFileSync(kept.computer)]).toEqual(files);
+    kept.state.answer = null;
+    await homesOnce((await launch(kept, ssh)).runtime, ["here", "ssh", "code"]);
+    expect(await a.devices()).toBe(1);
+  }, 30_000);
 
   it("#3872: quitting waits for a pairing write that is held, and revokes neither device", async () => {
     const a = await computerWith("Ada");

@@ -39,6 +39,7 @@ import {
   type StartRecovery,
 } from "@clawtrate/engine-client";
 import { isDeviceName } from "@clawtrate/engine/wire";
+import { createHash } from "node:crypto";
 import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
 import { pairingId, savedBot, savedTask } from "./saved-view.ts";
@@ -56,6 +57,11 @@ export const UNOPENED_COPIES = 8;
 export const ENGINE_CODE_MS = 5 * 60_000;
 /** How long a pairing waits for the hello to go, and then for the engine's welcome. */
 export const JOIN_WAIT_MS = 20_000;
+/**
+ * How long a launch waits for a list it kept, so the app opens on the computer that was in use.
+ * Past it, as while the system asks the person before it opens the list, the app goes on without.
+ */
+export const LIST_WAIT_MS = 2_000;
 /** How many pasted codes the host remembers when it first saw. */
 export const SEEN_CODES = 8;
 /** How long Forget waits for the other engine, to be let in and to take the revoke. */
@@ -147,6 +153,15 @@ function savedOf(entries: object[], aside: readonly unknown[]): object | null {
   return { ...first, ...(rest.length === 0 ? {} : { others: rest }) };
 }
 
+/**
+ * What a sealed list says of the copies whose computers are in it: each by a hash of its bytes. It
+ * is kept as an entry no build takes for a computer, so an earlier build saves it back as it was.
+ */
+const isUsedCopies = (value: unknown): value is { usedCopies: string[] } => {
+  const used = (value as { usedCopies?: unknown } | null)?.usedCopies;
+  return Array.isArray(used) && used.every((each) => typeof each === "string");
+};
+
 /** A list as its store hands it over: the first entry, with the others under it. */
 type Listed<T> = T & { others?: T[] };
 
@@ -166,7 +181,8 @@ const listOf = <T extends object>(kept: Listed<T> | null): T[] => {
  * as it was, to a copy's name beside it, by the write that takes its place. Each copy is tried once
  * a run, when secure storage first answers: the computers of one that opens come back, none of them
  * in use, in the list the first load reads, or kept as that passed-over file's are. The copy goes
- * once a write lands after that. `marks`: what says two entries are the same computer, any one of
+ * once a write lands after that, and that write says which copies it used: one still there at a
+ * later launch adds nothing. `marks`: what says two entries are the same computer, any one of
  * them. `fields`: only what is kept of an entry this run saves.
  */
 export function sealedListStore<T extends { current: boolean }>(
@@ -192,12 +208,14 @@ export function sealedListStore<T extends { current: boolean }>(
   let skipped = false;
   // Bound: the computers that file held, none of them this run's; each one saved here drops one.
   let carried: T[] = [];
-  // Bound: the marks of each computer this run saved, written or not: none of them is carried back.
+  // Bound: the marks of each computer this run saved, on disk or, with no secure storage, for the
+  // run: none of them is carried back. A save that failed saved nothing, and adds none.
   const saves = new Set<string>();
   /** The file is there and couldn't be opened: the write that takes its place moves it aside. */
   let unopened = false;
-  // Bound: the copies that opened this run; a write that lands removes them and empties it.
-  const opened: string[] = [];
+  // Bound: the copies that opened this run, or that the list says were used, each with the hash of
+  // its bytes; a write that lands removes them, and one that can't be removed yet stays here.
+  let opened: { at: string; hash: string }[] = [];
   // Bound: the computers the first load found in copies; a write that lands empties it.
   let restored: T[] = [];
   const sealed = async () => box !== null && (await box.available().catch(() => false));
@@ -213,36 +231,53 @@ export function sealedListStore<T extends { current: boolean }>(
         .sort((a, b) => b - a) ?? null
     );
   };
-  /**
-   * The entries of the file at `at`, the usable ones and the ones set aside; none when nothing is
-   * there, and null when it is there and couldn't be opened.
-   */
-  const unseal = async (at: string) => {
-    let data: Buffer;
-    try {
-      data = await readFile(at);
-    } catch (error) {
+  /** The bytes of the file at `at`: null when none is there, undefined when it can't be read. */
+  const bytesAt = (at: string) =>
+    readFile(at).catch((error: NodeJS.ErrnoException) =>
       // Only "not found" says no file is there; any other error is a file that couldn't be opened.
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { kept: [], aside: [] };
-      return null;
-    }
+      error.code === "ENOENT" ? null : undefined,
+    );
+  const hashOf = (data: Buffer) => createHash("sha256").update(data).digest("hex");
+  /**
+   * The entries sealed in `data`, the usable ones and the ones set aside, and the copies it says
+   * were used; null when it couldn't be opened.
+   */
+  const unseal = async (data: Buffer) => {
     try {
-      return entriesOf(JSON.parse(await box!.decrypt(data)), usable);
+      const { kept, aside } = entriesOf(JSON.parse(await box!.decrypt(data)), usable);
+      return {
+        kept,
+        aside: aside.filter((each) => !isUsedCopies(each)),
+        used: aside.filter(isUsedCopies).flatMap((each) => each.usedCopies),
+      };
     } catch {
       return null;
     }
   };
+  /** What the file itself holds: nothing when it isn't there, null when it couldn't be opened. */
+  const unsealFile = async () => {
+    const data = await bytesAt(path);
+    if (data === null) return { kept: [], aside: [], used: [] };
+    return data === undefined ? null : unseal(data);
+  };
   /**
    * Tries each copy once, newest first: the computers of those that open, none of them in use, but
    * none with a mark of one in `known` or of one before it. What they can't use is set aside.
+   * A copy in `used`, or that a newer copy says was used, isn't opened: it only waits to be removed.
    */
-  const openCopies = async (known: readonly T[]) => {
+  const openCopies = async (known: readonly T[], used: readonly string[]) => {
     const found: T[] = [];
     const seen = new Set(known.flatMap(marks));
+    const spent = new Set(used);
     for (const n of (await copies()) ?? []) {
-      const read = await unseal(copyAt(n));
+      const at = copyAt(n);
+      const data = await bytesAt(at);
+      if (!data) continue;
+      const hash = hashOf(data);
+      const read = spent.has(hash) ? { kept: [], aside: [], used: [] } : await unseal(data);
       if (read === null) continue;
-      opened.push(copyAt(n));
+      opened.push({ at, hash });
+      for (const each of read.used) spent.add(each);
       for (const each of read.kept) {
         if (marks(each).some((mark) => seen.has(mark))) continue;
         for (const mark of marks(each)) seen.add(mark);
@@ -273,11 +308,11 @@ export function sealedListStore<T extends { current: boolean }>(
         if (first) skipped = true;
         return held;
       }
-      const read = await unseal(path);
+      const read = await unsealFile();
       if (first) {
         aside = read?.aside ?? [];
         unopened = read === null;
-        restored = await openCopies(read?.kept ?? []);
+        restored = await openCopies(read?.kept ?? [], read?.used ?? []);
       }
       const [one, ...others] = [...(read?.kept ?? []), ...restored];
       if (one === undefined) return null;
@@ -287,34 +322,48 @@ export function sealedListStore<T extends { current: boolean }>(
     save(kept) {
       held = kept;
       const here = listOf(kept);
-      for (const each of here) for (const mark of marks(each)) saves.add(mark);
+      const mine = here.flatMap(marks);
+      /** Kept only while the app runs: the host lists them all the same, so they are saved here. */
+      const forTheRun = () => {
+        for (const mark of mine) saves.add(mark);
+        return false;
+      };
       const write = async () => {
         // Kept only while the app runs, as always without secure storage: no file to protect.
         if (box === null) return true;
-        if (!(await sealed())) return false;
+        if (!(await sealed())) return forTheRun();
         if (skipped) {
           // Read as a launch reads it: what it can't use is set aside, and kept as it was.
-          const read = await unseal(path);
+          const read = await unsealFile();
           carried = (read?.kept ?? []).map((each) => ({ ...each, current: false }));
           aside = read?.aside ?? [];
           unopened = read === null;
           skipped = false;
-          carried.push(...(await openCopies(carried)));
+          carried.push(...(await openCopies(carried, read?.used ?? [])));
         }
         let copy: string | null = null;
         if (unopened) {
           // Not known which names are taken: moving the file could replace a copy.
           const numbers = await copies();
-          if (numbers === null) return false;
+          if (numbers === null) return forTheRun();
           // One this run opened isn't waiting: this write removes it.
-          const waiting = numbers.filter((n) => !opened.includes(copyAt(n)));
-          if (waiting.length >= UNOPENED_COPIES) return false;
+          const waiting = numbers.filter((n) => !opened.some(({ at }) => at === copyAt(n)));
+          if (waiting.length >= UNOPENED_COPIES) return forTheRun();
           copy = copyAt((numbers[0] ?? 0) + 1);
         }
         // One this run saved takes the place of a carried one that is the same computer for good,
-        // even when it was since forgotten. Any other stays.
-        carried = carried.filter((each) => !marks(each).some((mark) => saves.has(mark)));
-        const saved = savedOf([...here.map(fields), ...carried], aside);
+        // even when it was since forgotten. Any other stays, and so does one whose new pairing is
+        // only in this write until the write has landed.
+        const taken = new Set([...saves, ...mine]);
+        const others = carried.filter((each) => !marks(each).some((mark) => taken.has(mark)));
+        const list = savedOf([...here.map(fields), ...others], aside);
+        // The copies whose computers are in this list are said in it: one that can't be removed, or
+        // that a quit leaves, is known as used at the next launch.
+        const usedCopies = [...new Set(opened.map(({ hash }) => hash))];
+        const saved =
+          usedCopies.length === 0
+            ? list
+            : savedOf([...here.map(fields), ...others], [...aside, { usedCopies }]);
         const next = `${path}.next`;
         if (saved !== null)
           await writeFile(next, await box!.encrypt(JSON.stringify(saved)), { mode: 0o600 });
@@ -326,10 +375,18 @@ export function sealedListStore<T extends { current: boolean }>(
         }
         if (saved !== null) await rename(next, path);
         else if (copy === null) await rm(path, { force: true });
+        for (const mark of mine) saves.add(mark);
+        carried = others;
         // The computers of the copies that opened are in the file now, those still kept: they go.
-        // One that can't be removed is tried again at the next launch, and adds nothing kept.
+        // One that can't be removed is tried again after the next write, and adds nothing kept.
         restored = [];
-        for (const at of opened.splice(0)) await rm(at, { force: true }).catch(() => {});
+        const left: typeof opened = [];
+        for (const each of opened)
+          await rm(each.at, { force: true }).catch(() => void left.push(each));
+        opened = left;
+        // Nothing is kept, and no copy is left for the file to speak of.
+        if (list === null && saved !== null && left.length === 0)
+          await rm(path, { force: true }).catch(() => {});
         return true;
       };
       const written = writes.then(write);
@@ -371,6 +428,50 @@ export function deviceNameOf(hostname: string): string {
  */
 export type Dial = (url: string, kept?: Pick<KeptComputer, "engineId">) => EngineSocket;
 
+/**
+ * A kept list read at launch beside the app's start. `take` puts it in place, `late` once the start
+ * went on without it. A quit that comes first gives it up: nothing takes it, or writes over it.
+ */
+export function listAtLaunch<T>(
+  load: () => Promise<T[]>,
+  take: (list: T[], late: boolean) => void,
+) {
+  let here = false;
+  let late = false;
+  let quit = false;
+  const gaveUp = Promise.withResolvers<never>();
+  const read = load().then((list) => {
+    if (quit) return;
+    take(list, late);
+    here = true;
+  });
+  const ready = Promise.race([read, gaveUp.promise]);
+  // Nobody may be waiting for it when it fails; whoever asks later still hears so.
+  ready.catch(() => {});
+  return {
+    /** Whether the list is in place. */
+    get here() {
+      return here;
+    },
+    /** Once it is in place; rejects when it couldn't be read, or the app quit first. */
+    ready,
+    /** Waits `waitMs` at most for it; rejects when it couldn't be read by then. */
+    async within(waitMs: number) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const passed = new Promise<void>((resolve) => (timer = setTimeout(resolve, waitMs)));
+      await Promise.race([read, passed]).finally(() => clearTimeout(timer));
+      late = true;
+    },
+    giveUp() {
+      if (here) return;
+      quit = true;
+      gaveUp.reject(new Error("The app quit before its kept list was read."));
+    },
+  };
+}
+/** What another list, or a view of either, asks of one read at launch. */
+export type ListAtLaunch = Pick<ReturnType<typeof listAtLaunch>, "here" | "ready">;
+
 export type OtherComputerOptions = {
   /** This computer's engine, as the host started it. */
   local: EngineHostRuntime;
@@ -381,6 +482,8 @@ export type OtherComputerOptions = {
   now?: () => number;
   joinWaitMs?: number;
   revokeWaitMs?: number;
+  /** How long the start waits for the kept list; `LIST_WAIT_MS` unless a test changes it. */
+  listWaitMs?: number;
   /** How long its client keeps reconnecting while its tries fail; `GIVE_UP_MS` unless a test shortens it. */
   giveUpMs?: number;
   /** How often its client tries quietly once it gave up; `QUIET_RETRY_MS` unless a test shortens it. */
@@ -448,6 +551,8 @@ export type OtherComputerRuntime = EngineHostRuntime & {
   devicesOn(): DevicesOn | null;
   /** Once every write asked of this list so far has landed or failed: before the app quits. */
   written(): Promise<void>;
+  /** Its kept list, which may come after the app has started. */
+  readonly atLaunch: ListAtLaunch;
   /** The app's one setup at a time, which the machines over SSH share. */
   readonly setup: Setup;
   /**
@@ -501,6 +606,7 @@ export async function withOtherComputer(
   const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
   const giveUpMs = options.giveUpMs ?? GIVE_UP_MS;
   const quietRetryMs = options.quietRetryMs ?? QUIET_RETRY_MS;
+  const listWaitMs = options.listWaitMs ?? LIST_WAIT_MS;
   const localClient = local.client as EngineClient;
   const localId = pairingId({ kind: "local", device: localClient.state.connection.gatewayId! });
   type Remote = {
@@ -538,15 +644,16 @@ export async function withOtherComputer(
   /**
    * The list as the store holds it, and its one write chain: each change is made to that list in
    * its turn, never to one read before it, and the list is the new one only once its write landed.
+   * Empty until the kept one is read (`atLaunch`), and no change is made before that.
    */
   // Bound: the computers kept, one entry each; a removal or a revoke takes its entry out.
-  let listed: KeptComputer[] = await load();
+  let listed: KeptComputer[] = [];
   /**
    * Which of them the saved file holds, by their pairing, as the last write that was kept left it.
    * One added while secure storage was away isn't there until a later write is kept.
    */
   // Bound: one per computer in the list last written.
-  let inFile: ReadonlySet<string> = new Set(listed.map((each) => each.device.id));
+  let inFile: ReadonlySet<string> = new Set();
   let writing: Promise<void> = Promise.resolve();
   /**
    * Pairings a new code for the same engine replaced, still let in there: each is let go once a
@@ -564,6 +671,7 @@ export async function withOtherComputer(
   const keep = (change: (list: readonly KeptComputer[]) => KeptComputer[], gone?: string) => {
     const going = [...replaced];
     const done = writing.then(async () => {
+      if (!atLaunch.here) await atLaunch.ready;
       const next = change(listed);
       const [first, ...others] = next;
       const needed = gone === undefined || inFile.has(gone);
@@ -603,6 +711,9 @@ export async function withOtherComputer(
         .map((each) => (each.current ? { ...each, current: false } : each));
       return mine === undefined ? rest : [{ ...mine, current: true }, ...rest];
     });
+  /** Whether `next` is in use, and the list says so: one that came late may name another. */
+  const isInUse = (next: Remote | null) =>
+    next === focused && (next !== null || !listed.some((each) => each.current));
   /** Once every write asked so far has landed or failed, those asked meanwhile too. */
   const written = async () => {
     let tail: Promise<void>;
@@ -927,12 +1038,22 @@ export async function withOtherComputer(
       void client.connect({ url }).catch(() => end({ kind: "failed", name }));
     });
 
-  for (const kept of listed) {
-    const remote = startRemote(kept);
-    last ??= remote;
-    if (kept.current && !ended(remote)) focused = remote;
-  }
-  refresh();
+  /**
+   * The kept list, each computer on its own connection. One that comes once the app has started
+   * shows its computers and moves nobody: the app stays on the computer it opened on. The list
+   * still says which one was in use, for the next launch, until the person switches.
+   */
+  const atLaunch = listAtLaunch(load, (list, late) => {
+    listed = list;
+    inFile = new Set(listed.map((each) => each.device.id));
+    for (const kept of listed) {
+      const remote = startRemote(kept);
+      last ??= remote;
+      if (!late && kept.current && !ended(remote)) focused = remote;
+    }
+    refresh();
+  });
+  await atLaunch.within(listWaitMs);
 
   /** Once `client` is connected, or can't be yet: its error, or the join's wait gone by. */
   const settled = (client: EngineClient) =>
@@ -968,6 +1089,9 @@ export async function withOtherComputer(
   ): Promise<OtherComputerAnswer> => {
     const link = parseEngineLink(text);
     if (link === null) return { kind: "invalid" };
+    // The kept list first: this computer may be in it, and the code is good only once.
+    if (!atLaunch.here) await atLaunch.ready.catch(() => {});
+    if (!atLaunch.here) return { kind: "failed", name: computerOf(link.host) };
     // Read in the change's own turn: one removed before it is never made again.
     const asked = homeId === undefined ? null : (remotes.get(homeId) ?? null);
     if (homeId !== undefined && asked === null) return { kind: "gone" };
@@ -1083,6 +1207,7 @@ export async function withOtherComputer(
   let leaving: Remote | null = null;
   const stop = () => {
     closed = true;
+    atLaunch.giveUp();
     unfollow();
     for (const remote of remotes.values()) {
       remote.stop();
@@ -1155,7 +1280,7 @@ export async function withOtherComputer(
     },
     async use(computer) {
       const next = computer === "this" ? null : remembered();
-      if (next === focused || (next && ended(next))) return;
+      if (isInUse(next) || (next && ended(next))) return;
       focus(next);
       await keepFocus(next);
     },
@@ -1164,7 +1289,7 @@ export async function withOtherComputer(
       if (next === undefined) return false;
       const { status, gatewayId } = (next?.client ?? localClient).state.connection;
       if (status !== "connected" || !gatewayId) return false;
-      if (next !== focused) {
+      if (!isInUse(next)) {
         focus(next);
         void keepFocus(next).catch(() => {});
       }
@@ -1214,6 +1339,7 @@ export async function withOtherComputer(
       return (await forgetting) ?? BUSY;
     },
     written,
+    atLaunch,
     setup,
     addCode: add,
     local: localClient,
