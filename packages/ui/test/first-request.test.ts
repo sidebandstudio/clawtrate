@@ -33,6 +33,7 @@ import {
   CREATE_AND_ASK,
   createOutcome,
   draftHere,
+  draftTaken,
   FILL_EXAMPLE,
   FIRST_REQUEST_EXAMPLE,
   firstRequestAsk,
@@ -629,18 +630,37 @@ describe("A held Create's bot and a kept ask's bot: one bot on one engine", () =
 
   it("#3734: words a press didn't send go only to the bot they were typed for: one made again under its id gets an empty message field", () => {
     const held: HeldDraft = { draft: unsentDraft("ada", "", "Plan my week.")!, bot };
-    expect(draftHere(held, "ada", listing([{ id: "ada", createdAt: 5 }]))).toBe(held.draft);
+    expect(draftHere([held], "ada", listing([{ id: "ada", createdAt: 5 }]))).toBe(held.draft);
     // Made again under its id, or removed: its message field stays empty.
-    expect(draftHere(held, "ada", listing([{ id: "ada", createdAt: 9 }]))).toBeNull();
-    expect(draftHere(held, "ada", listing([]))).toBeNull();
+    expect(draftHere([held], "ada", listing([{ id: "ada", createdAt: 9 }]))).toBeNull();
+    expect(draftHere([held], "ada", listing([]))).toBeNull();
     // Another bot's conversation, another engine's list, or nothing held.
     const both = [
       { id: "ada", createdAt: 5 },
       { id: "bo", createdAt: 6 },
     ];
-    expect(draftHere(held, "bo", listing(both))).toBeNull();
-    expect(draftHere(held, "ada", listing(both, "another"))).toBeNull();
-    expect(draftHere(null, "ada", listing(both))).toBeNull();
+    expect(draftHere([held], "bo", listing(both))).toBeNull();
+    expect(draftHere([held], "ada", listing(both, "another"))).toBeNull();
+    expect(draftHere([], "ada", listing(both))).toBeNull();
+  });
+
+  it("#4096: one bot's unsent words stay through another bot's Create, and each message field gets only its own", () => {
+    const now = listing([
+      { id: "ada", createdAt: 5 },
+      { id: "bo", createdAt: 6 },
+    ]);
+    const ada = unsentDraft("ada", "", "Plan my week.")!;
+    const bo = unsentDraft("bo", "", "Sort my notes.")!;
+    let held = draftTaken([], ada, bot);
+    held = draftTaken(held, bo, { on: ON, botId: "bo", made: 6 });
+    // Ada's conversation is read only now: its field gets its own words, and Bo's gets Bo's.
+    expect(placeOnce(draftHere(held, "ada", now)!)).toBe("Plan my week.");
+    expect(placeOnce(draftHere(held, "bo", now)!)).toBe("Sort my notes.");
+    // Placed words are let go with the next bot's, and the same id on another engine is another bot.
+    const there = unsentDraft("ada", "", "Plan my month.")!;
+    held = draftTaken(held, there, { on: "another", botId: "ada", made: 5 });
+    expect(held.map((each) => each.draft)).toEqual([there]);
+    expect(draftHere(held, "ada", now)).toBeNull();
   });
 
   it("#3734: where a gateway keeps no record of when it made a bot, its id alone is matched", () => {

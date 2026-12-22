@@ -342,18 +342,32 @@ export const madeBotOf = (botId: string, on: string | null, now: Listing): MadeB
 export type HeldDraft = { draft: UnsentDraft; bot: MadeBot };
 
 /**
+ * The words held once a bot is made with some unsent (`draft`): each bot's own, on its engine,
+ * until they are put in its message field (`placeOnce`). Another bot made never clears them.
+ */
+export const draftTaken = (
+  held: readonly HeldDraft[],
+  draft: UnsentDraft,
+  bot: MadeBot,
+): HeldDraft[] => [
+  ...held.filter(
+    (each) =>
+      !placed.has(each.draft) && !(each.bot.on === bot.on && each.bot.botId === bot.botId),
+  ),
+  { draft, bot },
+];
+
+/**
  * The words for the main conversation of `botId` now: only the bot they were typed for, listed on
  * its engine as it was made (`madeBotNow`). A bot made again under its id gets none.
  */
-export function draftHere(
-  held: HeldDraft | null,
+export const draftHere = (
+  held: readonly HeldDraft[],
   botId: string | undefined,
   now: Listing,
-): UnsentDraft | null {
-  return held !== null && held.bot.botId === botId && madeBotNow(held.bot, now) === "here"
-    ? held.draft
-    : null;
-}
+): UnsentDraft | null =>
+  held.find((each) => each.bot.botId === botId && madeBotNow(each.bot, now) === "here")?.draft ??
+  null;
 
 /** An ask the shell holds for a bot's main conversation, with the bot it is for. */
 export type HeldAsk = { ask: SetupAsk; bot: MadeBot };
