@@ -41,6 +41,11 @@ export const HANDOFF_INTRO =
   "here could not be carried on, so this is how you know what was said. It is history, not a new " +
   "request: use it to answer the message that follows it.";
 
+/** Said after it when the message about to be given was tried before, and something was said then. */
+export const ATTEMPT_INTRO =
+  'What is marked "in an earlier attempt" is from a run that stopped before it was done, of a ' +
+  "message you are given again: carry on from there, don't start over.";
+
 /** Who said the person's own words, as the bot is told. */
 const PERSON = "The person";
 
@@ -54,6 +59,8 @@ export interface HandoffEntry {
   readonly at: number;
   /** The names of the files it carried. */
   readonly files: readonly string[];
+  /** Said in an earlier run of the message about to be given. */
+  readonly attempt?: true;
 }
 
 export interface HandoffParts {
@@ -131,7 +138,7 @@ function rendered(entry: HandoffEntry, zone: string): string {
   const text = cutUnits(guardMarks(entry.text.trim()), HANDOFF_MESSAGE_CHARS);
   const files = entry.files.length === 0 ? [] : [`Files: ${entry.files.map(named).join(", ")}`];
   return [
-    `[${named(entry.who)}, ${stamp(entry.at, zone)}]`,
+    `[${named(entry.who)}, ${entry.attempt ? "in an earlier attempt, " : ""}${stamp(entry.at, zone)}]`,
     ...(text ? [text] : []),
     ...files,
   ].join("\n");
@@ -238,7 +245,8 @@ interface ChangeRow {
  * of the message `before`, as its agent's programs were given it, after the last line that says a
  * conversation was brought over (which the bot starts fresh from); undefined when nothing was. What
  * was said while that message waited, such as the answer to the one ahead of it, comes after it in
- * the task and is in it; what the message's own turns said is not.
+ * the task and is in it. So is what was said in an earlier attempt at it, marked as that. Not in it
+ * is a message whose own run still waits, which gives it then, nor any of `without`.
  * `elsewhere`: the conversation is on another machine, given each message as `wordsElsewhere` says.
  */
 export function taskHandoff(
@@ -249,15 +257,19 @@ export function taskHandoff(
     timeZone: string;
     readTask: boolean;
     elsewhere?: boolean;
+    without?: ReadonlySet<string>;
   },
 ): string | undefined {
   const { taskId } = input;
   const task = record.view((state) => state.task(taskId));
   const read = record.givenMessages(taskId, HANDOFF_READ_MESSAGES);
   if (task === undefined || read === undefined) return undefined;
-  const own = new Set(
+  const attempts = new Set(
     record.view((state) => state.turnsOfMessage(input.before)).map((turn) => turn.id),
   );
+  const waiting = record.view((state) => state.waitingMessages(taskId));
+  const isSaid = (message: Message): boolean =>
+    message.id !== input.before && !waiting.has(message.id) && !input.without?.has(message.id);
   const brought = read.messages.findLastIndex((message) => message.line?.kind === "fresh-start");
   // A returned result the agent has yet to see goes in its own note, even if this program
   // can resume the conversation. A fresh one should not be given it twice.
@@ -266,8 +278,7 @@ export function taskHandoff(
       .slice(brought + 1)
       .filter(
         (message) =>
-          message.id !== input.before &&
-          (message.turnId === null || !own.has(message.turnId)) &&
+          isSaid(message) &&
           (message.fromTask === undefined || message.role !== "bot" || state.given(message.id)),
       ),
   );
@@ -282,6 +293,7 @@ export function taskHandoff(
     files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
       (file) => file.name,
     ),
+    ...(message.turnId !== null && attempts.has(message.turnId) && { attempt: true }),
   });
   const entries = messages
     .filter((message) => message.role !== "system")
@@ -290,7 +302,7 @@ export function taskHandoff(
   const earlier = brought === -1 && read.earlier;
   // Past the messages read, the opening is read on its own: a person's is kept.
   const first = earlier ? record.openingMessage(taskId) : undefined;
-  const opening = first === undefined || first.id === input.before ? undefined : entryOf(first);
+  const opening = first === undefined || !isSaid(first) ? undefined : entryOf(first);
   const changes = record.readers()["task.changes"]?.({
     taskId,
     after: null,
@@ -303,7 +315,9 @@ export function taskHandoff(
   const rows = listed.rows;
   const files = rows.map((row) => `${String(row.path)} (${String(row.change)})`);
   return buildHandoff({
-    intro: HANDOFF_INTRO,
+    intro: entries.some((entry) => entry.attempt)
+      ? `${HANDOFF_INTRO} ${ATTEMPT_INTRO}`
+      : HANDOFF_INTRO,
     entries,
     earlier,
     ...(opening?.who === PERSON ? { opening } : {}),

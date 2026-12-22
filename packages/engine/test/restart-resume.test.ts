@@ -31,6 +31,7 @@ import { askControl } from "../src/control.ts";
 import { SWITCH_FILE } from "../src/record-copy.ts";
 import { retireSwitch, writeSwitch } from "../src/record-switch.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
+import { HISTORY_OPEN } from "../src/turns/handoff.ts";
 import { MAX_RECOVERIES } from "../src/turns/recovery.ts";
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
 import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
@@ -389,6 +390,41 @@ describe("a restart after the engine was killed", () => {
       ["finished", null],
     ]);
     expect(after.people.map((each) => each.text)).toEqual(["First", "Second"]);
+  }, 30_000);
+
+  it("#4390: a message sent into the run, which had not said it took it, is given in its own run alone", async () => {
+    const { home, taskId } = await seeded();
+    queued(home, taskId, ["First", "Second"]);
+    await cutAt(home, "giving");
+    // As the kill leaves a message on its way into the run: given as far as the record can tell,
+    // its delivery taken and never answered.
+    queued(home, taskId, ["Third"]);
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    db.prepare("UPDATE messages SET handed_at = ? WHERE text = 'Third' AND status = 'steered'").run(
+      Date.now(),
+    );
+    const taken = db
+      .prepare("UPDATE effects SET status = 'running', attempt_count = 1 WHERE kind = 'turn.steer'")
+      .run();
+    db.close();
+    expect(taken.changes).toBe(1);
+
+    const again = scripted([say("Second back"), say("Third back")]);
+    const engine = await start(home, again.agents);
+    await allEnded(engine, taskId, 3);
+    await engine.close();
+    expect(kept(home).turns.map((turn) => turn.status)).toEqual([
+      "stopped",
+      "finished",
+      "finished",
+    ]);
+    // The new conversation is told of the first, and of the third only by its own run.
+    const [second, third] = again.agent.prompts;
+    expect(second).toContain(HISTORY_OPEN);
+    expect(second).toContain("First");
+    expect(second).not.toContain("Third");
+    expect(third?.endsWith("Third")).toBe(true);
+    expect(again.agent.prompts).toHaveLength(2);
   }, 30_000);
 
   it.each<[string, readonly ScriptStep[], string, string | null]>([

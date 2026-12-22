@@ -286,6 +286,11 @@ export interface StateView
    * while it ran.
    */
   didAnything(turnId: string): boolean;
+  /**
+   * The task's messages whose own run is still to come: queued, or sent into a turn that has not
+   * said it took them, which gives them a run of their own when it doesn't.
+   */
+  waitingMessages(taskId: string): Set<string>;
   /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
   turnStart(turnId: string): "pending" | "running" | undefined;
   canUseMac(botId: string, taskId: string): boolean;

@@ -57,6 +57,8 @@ function agent(
     open?: (session: number) => Promise<void>;
     pause?: () => Promise<void>;
     hides?: true;
+    /** Takes a message sent into a turn in the agent's place. */
+    steer?: (text: string) => Promise<void>;
   } = {},
 ) {
   const prompts: string[] = [];
@@ -108,7 +110,7 @@ function agent(
           await session.startTurn(turn);
           prompts.push(...scripted.prompts.splice(0));
         },
-        steerTurn: (steer) => session.steerTurn(steer),
+        steerTurn: (steer) => options.steer?.(steer.text) ?? session.steerTurn(steer),
         interruptTurn: () => session.interruptTurn(),
         respond: (answer) => session.respond(answer),
         close: () => session.close(),
@@ -140,15 +142,17 @@ const made = (result: Frame) => (result.made as string[])[0] as string;
 async function engine(agents: Record<string, AgentAdapter>, botAgent = "codex") {
   const home = join(tempDir("engine-handoff-"), "home");
   const clock = manualClock();
-  const started = await startEngine({
-    home,
-    ownerSecret: SECRET,
-    agents: new Map(Object.entries(agents)),
-    env: {},
-    clock,
-  });
+  const start = () =>
+    startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map(Object.entries(agents)),
+      env: {},
+      clock,
+    });
+  let started = await start();
   onTestFinished(() => started.close());
-  const peer = await owner(started.port);
+  let peer = await owner(started.port);
   peer.send({ t: "follow", stream: "shell" });
   const botId = made(
     await command(peer, "bot.create", { name: "Ada", job: "Makes pages.", agent: botAgent }),
@@ -204,7 +208,24 @@ async function engine(agents: Record<string, AgentAdapter>, botAgent = "codex") 
     ((await shown()).messages as Frame[])
       .filter((message) => message.role === "system")
       .map((message) => message.text);
-  return { peer, clock, botId, taskId, send, sendIn, shown, lines };
+  const restart = async () => {
+    await started.close();
+    started = await start();
+    peer = await owner(started.port);
+  };
+  return {
+    get peer() {
+      return peer;
+    },
+    clock,
+    botId,
+    taskId,
+    send,
+    sendIn,
+    shown,
+    lines,
+    restart,
+  };
 }
 
 /** What a prompt hands over, between its marks, or undefined when it hands over nothing. */
@@ -218,6 +239,52 @@ const handedIn = (prompt: string | undefined): string | undefined => {
 
 const RESUMES = { canResumeAfterRestart: true };
 const REVIEW: AgentCommand = { name: "review", kind: "command", description: "Review changes" };
+
+/**
+ * An agent that finds its stored conversation gone only once the message was sent, as Claude Code
+ * does: it says so with no id, gives the new conversation what was said and the message again, and
+ * the new id follows. Only its session number `goneIn` does.
+ */
+function goneLate(goneIn: number) {
+  const prompts: string[] = [];
+  const opened: OpenSessionInput[] = [];
+  const adapter: AgentAdapter = {
+    kind: "scripted",
+    capabilities: () => new ScriptedAgent({ turns: [], capabilities: RESUMES }).capabilities(),
+    async openSession(input) {
+      const number = opened.push(input);
+      const listeners = new Set<(event: AgentEvent) => void>();
+      const emit = (event: AgentEvent) => listeners.forEach((listener) => listener(event));
+      const id = `late-${number}`;
+      let holds = input.resumeSessionId !== undefined;
+      const ready = { type: "session", status: "ready" } as const;
+      return {
+        subscribe: (listener) => {
+          listeners.add(listener);
+          listener({ ...ready, agentSessionId: input.resumeSessionId ?? id });
+          return () => listeners.delete(listener);
+        },
+        startTurn: async ({ turnId, history, text }) => {
+          emit({ type: "turn_started", turnId });
+          setTimeout(() => {
+            const gone = holds && number === goneIn;
+            if (gone) emit({ ...ready, conversationGone: true });
+            if (gone) holds = false;
+            prompts.push([holds ? undefined : history, text].filter(Boolean).join("\n\n"));
+            if (gone) emit({ ...ready, agentSessionId: id });
+            emit({ type: "message", turnId, id: `m-${turnId}`, text: "Noted.", streaming: false });
+            emit({ type: "turn_ended", turnId, outcome: "finished" });
+          });
+        },
+        steerTurn: async () => {},
+        interruptTurn: async () => {},
+        respond: async () => {},
+        close: async () => {},
+      };
+    },
+  };
+  return { adapter, prompts, opened };
+}
 
 describe("a task's new agent conversation", () => {
   it("F-723: is handed the conversation so far when the bot moves to another agent, the person's newest message last", async () => {
@@ -299,6 +366,29 @@ describe("a task's new agent conversation", () => {
     expect(handed).toContain("Noted.");
     expect(codex.prompts[1]?.endsWith("When is the launch?")).toBe(true);
     expect(await e.lines()).toEqual([carriedOnLine("codex")]);
+  });
+
+  it("#4390: is handed the conversation so far once when the program finds the stored one gone after the message was sent", async () => {
+    const claude = goneLate(2);
+    const e = await engine({ claude: claude.adapter }, "claude");
+    await e.send("Remember the launch is on Friday");
+    e.clock.advance(SESSION_IDLE_MS);
+    await e.send("When is the launch?");
+    expect(claude.opened[1]?.resumeSessionId).toBe("late-1");
+    expect(handedIn(claude.prompts[1])).toContain("Remember the launch is on Friday");
+    expect(await e.lines()).toEqual([carriedOnLine("claude")]);
+
+    // The conversation that has it goes on, after an idle close and after a restart.
+    e.clock.advance(SESSION_IDLE_MS);
+    await e.send("Thanks");
+    await e.restart();
+    await e.send("One more");
+    expect(claude.opened.slice(2).map((input) => input.resumeSessionId)).toEqual([
+      "late-2",
+      "late-2",
+    ]);
+    expect(claude.prompts.slice(2)).toEqual(["Thanks", "One more"]);
+    expect(await e.lines()).toEqual([carriedOnLine("claude")]);
   });
 
   it("F-723: is given nothing again when the stored conversation goes on", async () => {
@@ -1018,6 +1108,159 @@ describe("a conversation too long for its agent", () => {
     expect(codex.prompts[3]?.endsWith("Thanks")).toBe(true);
     expect(said(await e.shown(), "bot")).toEqual(["Noted.", "On Friday.", "Any time."]);
   });
+
+  it.each(["its session closed", "the engine restarted"])(
+    "#4390: a turn stopped before the new conversation's first answer leaves its line to the next answer there, once, after %s",
+    async (how) => {
+      const silent = held();
+      const codex = agent("codex", [], {
+        capabilities: RESUMES,
+        sessions: [
+          [[say("Noted.")], [TOO_LONG]],
+          [[{ type: "pause", ms: 1 }]],
+          [[say("On Friday.")], [say("Any time.")]],
+        ],
+        pause: () => silent.gate,
+      });
+      const e = await engine({ codex: codex.adapter });
+      await e.send("Remember the launch is on Friday");
+      await command(e.peer, "message.send", { taskId: e.taskId, text: "When is the launch?" });
+      await settle(() => expect(codex.prompts).toHaveLength(3));
+      await command(e.peer, "turn.stop", { turnId: turnsOf(await e.shown()).at(-1)!.id });
+      await settle(async () =>
+        expect(turnsOf(await e.shown()).at(-1)).toMatchObject({ status: "stopped" }),
+      );
+      expect(await e.lines()).toEqual([]);
+
+      if (how === "the engine restarted") await e.restart();
+      else e.clock.advance(SESSION_IDLE_MS);
+      const after = await e.send("And now?");
+      // The same conversation, which was handed what was said: only its line was missing.
+      expect(codex.opened[2]).toMatchObject({ resumeSessionId: "codex-2" });
+      expect(handedIn(codex.prompts[3])).toBeUndefined();
+      const words = (after.messages as Frame[]).map((message) => message.text);
+      expect(words.slice(words.indexOf("And now?") + 1)).toEqual([
+        carriedOnLine("codex"),
+        "On Friday.",
+      ]);
+      await e.send("Thanks");
+      expect(await e.lines()).toEqual([carriedOnLine("codex")]);
+    },
+  );
+
+  it("#4390: a turn stopped while the new conversation opens, then a restart: the next message still hands it what was said, with its line once", async () => {
+    const opening = held();
+    const codex = agent("codex", [], {
+      capabilities: RESUMES,
+      sessions: [
+        [[say("Noted.")], [TOO_LONG]],
+        [[say("Never.")]],
+        [[say("On Friday.")], [say("Any time.")]],
+      ],
+      open: async (session) => void (session === 2 && (await opening.gate)),
+    });
+    const e = await engine({ codex: codex.adapter });
+    await e.send("Remember the launch is on Friday");
+    await command(e.peer, "message.send", { taskId: e.taskId, text: "When is the launch?" });
+    await settle(() => expect(codex.opened).toHaveLength(2));
+    await command(e.peer, "turn.stop", { turnId: turnsOf(await e.shown()).at(-1)!.id });
+    opening.letGo();
+    await settle(async () =>
+      expect(turnsOf(await e.shown()).at(-1)).toMatchObject({ status: "stopped" }),
+    );
+    await e.restart();
+
+    const after = await e.send("And now?");
+    // The new conversation, opened and never given anything, goes on.
+    expect(codex.opened[2]).toMatchObject({ resumeSessionId: "codex-2" });
+    expect(codex.prompts).toHaveLength(3);
+    const handed = handedIn(codex.prompts[2]);
+    expect(handed).toContain("Remember the launch is on Friday");
+    expect(handed).toContain("Noted.");
+    expect(codex.prompts[2]?.endsWith("And now?")).toBe(true);
+    expect(said(after, "bot")).toEqual(["Noted.", "On Friday."]);
+    expect(await e.lines()).toEqual([carriedOnLine("codex")]);
+    // Handed once: not again after another restart.
+    await e.restart();
+    await e.send("Thanks");
+    expect(codex.opened[3]).toMatchObject({ resumeSessionId: "codex-2" });
+    expect(handedIn(codex.prompts[3])).toBeUndefined();
+    expect(await e.lines()).toEqual([carriedOnLine("codex")]);
+  });
+
+  it("#4390: a bot moved to another agent, whose first turn there was never given, is handed what was said after a restart", async () => {
+    const codex = agent("codex", [[say("Noted.")]], { capabilities: RESUMES });
+    const claude = agent("claude", [[say("On Friday.")]], { capabilities: RESUMES, refuse: 1 });
+    const e = await engine({ codex: codex.adapter, claude: claude.adapter });
+    await e.send("Remember the launch is on Friday");
+    await command(e.peer, "bot.update", { botId: e.botId, agent: "claude" });
+    expect(turnsOf(await e.send("When is the launch?")).at(-1)).toMatchObject({ status: "failed" });
+    await e.restart();
+    await e.send("When is the launch, again?");
+    expect(claude.opened[1]).toMatchObject({ resumeSessionId: "claude-1" });
+    expect(handedIn(claude.prompts[0])).toContain("Remember the launch is on Friday");
+    expect(await e.lines()).toEqual([carriedOnLine("claude")]);
+  });
+
+  it.each(["is refused before", "is not yet refused as"])(
+    "#4390: a message sent into a run that ends just then, and %s a new conversation opens, is given in its own run alone",
+    async (when) => {
+      const answering = held();
+      const refusing = held();
+      const opening = held();
+      const codex = agent("codex", [], {
+        capabilities: { ...RESUMES, canSteer: true },
+        sessions: [
+          [[{ type: "pause", ms: 1 }, say("Noted.")], [TOO_LONG]],
+          [[say("On Friday.")], [say("In short: Friday.")]],
+        ],
+        pause: () => answering.gate,
+        // The run takes no message: each gets a run of its own.
+        steer: async (text) => {
+          if (text === "In short") await refusing.gate;
+          throw new Error("no active turn");
+        },
+        open: async (session) => void (session === 2 && (await opening.gate)),
+      });
+      const e = await engine({ codex: codex.adapter });
+      const send = (text: string) => command(e.peer, "message.send", { taskId: e.taskId, text });
+      const waiting = async (count: number) =>
+        settle(async () =>
+          expect(turnsOf(await e.shown()).filter((turn) => turn.status === "queued")).toHaveLength(
+            count,
+          ),
+        );
+      await send("Remember the launch is on Friday");
+      await settle(() => expect(codex.prompts).toHaveLength(1));
+      await send("When is the launch?");
+      await waiting(1);
+      await send("In short");
+      // Given to the program, as far as the record can tell.
+      await settle(async () =>
+        expect(((await e.shown()).messages as Frame[]).at(-1)).toMatchObject({ handed: true }),
+      );
+      if (when === "is refused before") {
+        refusing.letGo();
+        await waiting(2);
+      }
+      answering.letGo();
+      await settle(() => expect(codex.opened).toHaveLength(2));
+      refusing.letGo();
+      opening.letGo();
+      await settle(async () =>
+        expect(turnsOf(await e.shown()).map((turn) => turn.status)).toEqual([
+          "finished",
+          "finished",
+          "finished",
+        ]),
+      );
+      // The new conversation's two runs: the message waits for its own, and is there once.
+      const [second, third] = codex.prompts.slice(2);
+      expect(handedIn(second)).toContain("Noted.");
+      expect(second).not.toContain("In short");
+      expect(third?.endsWith("In short")).toBe(true);
+    },
+  );
 
   it("#4332: the turn's time limit counts from its first start, not from the new conversation", async () => {
     const MINUTE = 60_000;

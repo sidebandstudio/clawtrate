@@ -21,6 +21,7 @@ const agent = new ScriptedAgent({
     [{ type: "say", pieces: ["From the child"] }],
     [{ type: "end", outcome: "failed", failure: { kind: "other", tooLong: true } }],
   ],
+  capabilities: { canSteer: true },
 });
 const adapter: AgentAdapter = {
   kind: agent.kind,

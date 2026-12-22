@@ -1842,6 +1842,18 @@ const RUNNER: Record<string, Decider> = {
   },
 
   /**
+   * A new conversation is still to be handed the conversation so far. Nothing to write: the receipt
+   * keeps it, past its session's close and a restart.
+   */
+  "turn.history.owed": () => NOTHING,
+
+  /**
+   * A new conversation was handed the conversation so far, and the line that says so waits for its
+   * first answer. Nothing to write: the receipt keeps it, past its session's close and a restart.
+   */
+  "turn.line.owed": () => NOTHING,
+
+  /**
    * Something in the bot's folder the engine left as it was, said in one line in the task; or,
    * with `more`, how many more were left than a turn says one by one.
    */
