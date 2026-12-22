@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { engineToolPrompt } from "@clawtrate/agents";
 import { botCanReceive } from "../bots/index.ts";
-import { sameName, type BotRow } from "../bots/record.ts";
+import { sameName, whyNotReady } from "../bots/record.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { answersReply, cameBack, MAX_TASK_CHAIN } from "./record.ts";
@@ -68,15 +68,6 @@ export function engineCard(
   const bot = tool === messageBot.name ? input.bot : undefined;
   const target = typeof bot === "string" ? botNamed(bots, bot) : undefined;
   return target && engineToolPrompt(tool, input, { botName: target.name });
-}
-
-/** Why no message goes to a bot that is not ready, as the bot that asks and the person both read it. */
-function whyNotReady(target: BotRow): string {
-  if (target.status === "removed") return `${target.name} was removed.`;
-  if (target.status === "creating") return `${target.name} is still being set up.`;
-  return target.failure === "missing"
-    ? `${target.name}'s folder is missing.`
-    : `${target.name} couldn't be set up.`;
 }
 
 /**

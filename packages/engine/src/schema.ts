@@ -1694,6 +1694,38 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 96,
+    // A person's message handed from a task straight to another bot (`task.handTo`): its hand-off
+    // has no turn behind it, only the person's message (`source_message_id`), and the tool is
+    // `person`. The message keeps the bot and task it went to; null on every other message.
+    sql: `
+      CREATE TABLE handoffs_next (
+        task_id TEXT PRIMARY KEY,
+        source_task_id TEXT NOT NULL,
+        source_turn_id TEXT,
+        source_message_id TEXT,
+        tool TEXT NOT NULL CHECK (tool IN ('message_bot', 'start_task', 'person')),
+        bot_id TEXT NOT NULL,
+        turn_id TEXT,
+        stop TEXT CHECK (stop IN ('pending', 'cancelled', 'finished', 'refused', 'uncertain',
+          'stopped')),
+        reply_back INTEGER NOT NULL DEFAULT 0,
+        CHECK ((tool = 'person') = (source_turn_id IS NULL)),
+        CHECK ((tool = 'person') = (source_message_id IS NOT NULL))
+      );
+      INSERT INTO handoffs_next
+        (task_id, source_task_id, source_turn_id, tool, bot_id, turn_id, stop, reply_back)
+        SELECT task_id, source_task_id, source_turn_id, tool, bot_id, turn_id, stop, reply_back
+        FROM handoffs ORDER BY rowid;
+      DROP TABLE handoffs;
+      ALTER TABLE handoffs_next RENAME TO handoffs;
+      CREATE INDEX handoffs_by_source_turn ON handoffs (source_turn_id);
+      CREATE INDEX handoffs_by_turn ON handoffs (turn_id);
+      CREATE INDEX handoffs_by_source_message ON handoffs (source_message_id);
+      ALTER TABLE messages ADD COLUMN handed_to_json TEXT;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

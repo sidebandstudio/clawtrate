@@ -33,7 +33,12 @@ import type {
   TaskFile,
   Turn,
 } from "../types.ts";
-import { MAX_MESSAGE_FILES, MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
+import {
+  MAX_MESSAGE_FILES,
+  MAX_SENT_FILE_BYTES,
+  MAX_TASK_FILE_BYTES,
+  reachesComputer,
+} from "../wire/frames.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
@@ -607,7 +612,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     }
     // The turn keeps its computer even if the person moves the bot while it runs.
     const machine = source === undefined ? state.bot(parent.botId)?.worksOn : source.worksOn;
-    if (machine != null && machine !== target.worksOn) {
+    if (!reachesComputer(machine, target.worksOn)) {
       return { refused: fromBot === undefined ? MOVED_DURING_RUN : OTHER_COMPUTER };
     }
     // Refused as `message.send` refuses one, before anything is kept: a new task has no model.

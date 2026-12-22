@@ -102,6 +102,16 @@ export interface Message {
    * from with `message_task`.
    */
   fromTask?: string;
+  /**
+   * On a person's message handed from this task straight to another bot (`task.handTo`): that bot,
+   * the task it started there, and, as the record has it when served, what has become of that task
+   * (`gone`, `archived` or `open`, as a link's) and how its run ended when no answer came back:
+   * `failed` (once no retry after a plan's limit can still come), `stopped`, or `no-reply` for one
+   * that finished saying nothing, or only sending files. The answer comes back as a message of its
+   * own (`fromTask`). This task's bot ran for none of it. Absent on every other message, and from
+   * an engine before it.
+   */
+  handedTo?: HandedTo;
   /** A file a bot's agent handed over with it, read with `task.file`. */
   file: TaskFile | null;
   /** The files a person sent with it, read with `task.file` as a bot's is; empty for none. */
@@ -529,6 +539,14 @@ export interface TaskFile {
 export interface TaskDocument {
   id: string;
   name: string;
+}
+
+/** Where a person's message handed to another bot went (`Message.handedTo`). */
+export interface HandedTo {
+  botId: string;
+  taskId: string;
+  state: Exclude<LinkState, "unlinked">;
+  end?: "failed" | "stopped" | "no-reply";
 }
 
 /** A task a person linked in a message: its bot may read it with `read_task` from that task. */
@@ -1671,6 +1689,15 @@ export interface BotEdit {
 }
 /** A bot's `closedTo` names at most this many bots. */
 export const CLOSED_TO_MAX_BOTS = 64;
+/**
+ * Whether what works on the computer `machine` may start a task of a bot that works on `worksOn`:
+ * from home (no `machine`) on any, from another computer only there. The one rule for a bot's own
+ * message, a person's from its task (`task.handTo`), and the bots an app's "@" lists in that task.
+ */
+export const reachesComputer = (
+  machine: string | null | undefined,
+  worksOn: string | null | undefined,
+): boolean => machine == null || machine === worksOn;
 
 export const PICTURE_FILES = ["picture.png", "picture.jpg", "picture.webp"] as const;
 export type PictureFile = (typeof PICTURE_FILES)[number];
@@ -2991,6 +3018,13 @@ export type ServerFrame =
        * it a changed list whole.
        */
       botEdits?: true;
+      /**
+       * It takes `task.handTo`: a person's message sent from a task straight to another bot, with
+       * words and links. An app offers that only after this; an engine without it refuses the
+       * command. What else such a message may carry is told inside, as `files: true` will be:
+       * an app sends nothing the engine has not said it takes.
+       */
+      handTo?: { files?: true };
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** A paired manager can approve and revoke this Mac's computer use. */
