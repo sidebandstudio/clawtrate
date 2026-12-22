@@ -16,6 +16,9 @@ export interface BotRules {
   readonly writeOnly?: readonly string[];
 }
 
+/** The name each program knows the engine's own tool server by. */
+export const TOOL_SERVER_NAME = "clawtrate";
+
 /** What a rule is about, as each agent program enforces it or not. */
 export type RuleKind = "shell" | "web" | "server" | "tool" | "builtin" | "write-only";
 
@@ -24,7 +27,8 @@ export type RuleKind = "shell" | "web" | "server" | "tool" | "builtin" | "write-
  * around it: the shell is allowed, and a command can reach a site or write a file all the same; or
  * the bot may write any file, and a bot that can change any file can change what its agent program
  * runs next time (its user settings, a shell's startup file). `not-enforced`: this agent program
- * has no way for the engine to hold it, so the bot's turns do not run while it is set.
+ * has no way for the engine to hold it, and the engine doesn't hold it itself (`heldByEngine`), so
+ * the bot's turns do not run while it is set.
  */
 export type RuleStatus = "enforced" | "bypassable" | "not-enforced";
 
@@ -40,6 +44,7 @@ const ALL: readonly RuleKind[] = ["shell", "web", "server", "tool", "builtin", "
  * What each agent program's adapter enforces. Claude Code: its hook before each tool, which runs
  * in every mode, sub-agents' tools included. Codex: only settings it reads at start, which turn its
  * shell, its web search or a whole tool server off; it has no hook the engine can answer per call.
+ * A rule about the engine's own tools is held on every program, listed here or not (`heldByEngine`).
  */
 export const RULES_ENFORCED: Readonly<Record<string, readonly RuleKind[]>> = {
   claude: ALL,
@@ -78,6 +83,50 @@ export function serverOf(pattern: string): { server: string; tool?: string } {
   const rest = pattern.slice("mcp__".length);
   const at = rest.indexOf("__");
   return at === -1 ? { server: rest } : { server: rest.slice(0, at), tool: rest.slice(at + 2) };
+}
+
+/**
+ * Whether the engine itself holds the rule `pattern`, whatever program the bot runs on: it is about
+ * the engine's own tools, each call of which the engine checks before it does anything. Only by the
+ * engine's server's exact name: spelled another way, it can be about another server too, which only
+ * the program could hold it for.
+ */
+export const heldByEngine = (pattern: string): boolean =>
+  pattern.startsWith("mcp__") && serverOf(pattern).server === TOOL_SERVER_NAME;
+
+/**
+ * The one form a tool server's name, a rule about one or a tool of one is compared in: as Codex
+ * starts the names of its tools, with each character but a letter, a digit or `_` as `_`, and in
+ * one case.
+ */
+export const serverForm = (name: string): string =>
+  `mcp__${name
+    .replace(/^mcp__/u, "")
+    .replace(/[^A-Za-z0-9_]/gu, "_")
+    .toLowerCase()}`;
+
+/** Whether `name` is a tool server as `ToolsEvent.unheld` names one, whether or not `deny` takes it. */
+export const isServerForm = (name: string): boolean =>
+  name.length <= RULE_MAX_CHARS && /^mcp__[A-Za-z0-9_-]+$/u.test(name);
+
+/**
+ * Whether the rule `pattern` is about the tool server `name` on Codex, however either is spelled:
+ * its tools' names start as the rule does, so `mcp__my` is about `my__docs` too.
+ */
+export const isAboutServer = (pattern: string, name: string): boolean =>
+  ruleKind(pattern) === "server" && `${serverForm(name)}__`.startsWith(`${serverForm(pattern)}__`);
+
+/**
+ * Whether a program that turns off a whole server by its name can be held to a rule for `name`:
+ * the rule can be written, and is about no other of `servers`.
+ */
+export function canTurnOff(name: string, servers: readonly string[]): boolean {
+  const pattern = `mcp__${name}`;
+  return (
+    isRulePattern(pattern) &&
+    ruleKind(pattern) === "server" &&
+    servers.every((each) => each === name || !isAboutServer(pattern, each))
+  );
 }
 
 /**
@@ -121,24 +170,36 @@ function isInFolder(path: string): boolean {
 export const FILE_TOOLS: readonly string[] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 
 /**
- * Each rule's status on an agent program that enforces the kinds `enforced`. Nothing is
+ * Each rule's status on an agent program that enforces the kinds `enforced`, less the tool servers
+ * `unheld` (`ToolsEvent.unheld`); one the engine holds itself is held on each. Nothing is
  * `enforced` while the bot may write any file: neither `writeOnly` nor a denial of every file tool
  * holds its writes, so it could change what its program runs next time, its shell back on included.
  * Past that, only `shell` is `enforced` while the shell is allowed.
  */
-export function ruleStatuses(rules: BotRules, enforced: readonly RuleKind[]): RuleStatuses {
+export function ruleStatuses(
+  rules: BotRules,
+  enforced: readonly RuleKind[],
+  unheld: readonly string[] = [],
+): RuleStatuses {
   const shellHeld = enforced.includes("shell") && rules.deny.includes("shell");
   const writesHeld =
     (enforced.includes("write-only") && rules.writeOnly !== undefined) ||
     (enforced.includes("builtin") && FILE_TOOLS.every((tool) => rules.deny.includes(tool)));
-  const status = (kind: RuleKind): RuleStatus =>
-    !enforced.includes(kind)
+  const status = (kind: RuleKind, own = false): RuleStatus =>
+    !own && !enforced.includes(kind)
       ? "not-enforced"
       : writesHeld && (kind === "shell" || shellHeld)
         ? "enforced"
         : "bypassable";
   return {
-    deny: Object.fromEntries(rules.deny.map((pattern) => [pattern, status(ruleKind(pattern))])),
+    deny: Object.fromEntries(
+      rules.deny.map((pattern) => [
+        pattern,
+        unheld.some((each) => isAboutServer(pattern, each))
+          ? "not-enforced"
+          : status(ruleKind(pattern), heldByEngine(pattern)),
+      ]),
+    ),
     ...(rules.writeOnly === undefined ? {} : { writeOnly: status("write-only") }),
   };
 }
@@ -152,6 +213,31 @@ export function unenforced(rules: BotRules, enforced: readonly RuleKind[]): stri
     ),
     ...(writeOnly === "not-enforced" ? ["changing only some files"] : []),
   ];
+}
+
+/** Why a bot does not run: `program` can't hold the rules `cannot` names, in plain words. */
+export const notHeldLine = (program: string, cannot: readonly string[]): string =>
+  `This bot's rules are not enforced on ${program}: ${cannot.join(", ")}. ` +
+  "Change its rules or what it runs on.";
+
+/** The same, when `program` could not be asked whether it can hold them. */
+export const notCheckedLine = (program: string, rules: readonly string[]): string =>
+  `This bot's rules can't be checked on ${program}: ${rules.join(", ")}. ` +
+  "Try again, or change its rules or what it runs on.";
+
+/**
+ * The agent's program can't be held to the bot's rules, found as its session opened or ran. Its
+ * message is the line for the person; `unheld` has the patterns the program can't hold, none when
+ * it could not be asked.
+ */
+export class RulesNotHeldError extends Error {
+  override readonly name = "RulesNotHeldError";
+  readonly unheld: readonly string[];
+
+  constructor(line: string, unheld: readonly string[] = []) {
+    super(line);
+    this.unheld = unheld;
+  }
 }
 
 /** What the agent program calls running a command, as Claude Code names its tools. */
@@ -292,7 +378,8 @@ const isUnknown = (tool: string): boolean =>
 
 /**
  * The pattern of `deny` that refuses a call of `tool`, by Claude Code's name for it, with `input`;
- * or none. `web` refuses a tool of the program's own that the engine doesn't know, too.
+ * or none. `web` refuses a tool of the program's own that the engine doesn't know, too. A tool
+ * server and its tools are matched however either is spelled (`serverForm`).
  */
 export function denyingRule(
   deny: readonly string[],
@@ -306,7 +393,9 @@ export function denyingRule(
       case "web":
         return goesOnline(tool, input) || isUnknown(tool);
       case "server":
-        return tool.startsWith(`${pattern}__`);
+        return tool.startsWith("mcp__") && serverForm(tool).startsWith(`${serverForm(pattern)}__`);
+      case "tool":
+        return tool.startsWith("mcp__") && serverForm(tool) === serverForm(pattern);
       default:
         return tool === pattern;
     }
@@ -368,6 +457,19 @@ export type AllowedAction =
 
 /** Each agent's option that allows a call once: Claude Code's, Codex's and Codex's older one. */
 export const ALLOW_ONCE: ReadonlySet<string> = new Set(["allow_once", "accept", "approved"]);
+
+/** Claude Code's option that allows for good. */
+export const ALLOW_ALWAYS = "always_allow";
+
+/**
+ * Each agent's option that has it keep an allowance of its own: Claude Code's for good, and Codex's
+ * two for as long as its session.
+ */
+export const ALLOW_LASTING: ReadonlySet<string> = new Set([
+  ALLOW_ALWAYS,
+  "acceptForSession",
+  "approved_for_session",
+]);
 
 /** At most this many allowed actions are kept for a bot. */
 export const ALLOWED_MAX = 64;

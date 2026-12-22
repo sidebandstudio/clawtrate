@@ -119,6 +119,15 @@ async function snapshot(peer: Peer, taskId: string) {
   return shown as Frame & { messages: { role: string; text: string }[]; turns: Frame[] };
 }
 
+/**
+ * Whether the home's shell says a computer brings its bots there now, read on a connection of its
+ * own, so no shell sent earlier is read for it.
+ */
+const bringingTo = async (port: number): Promise<boolean> =>
+  ((await shellNow(await owner(port))).machines as { bringing?: true }[] | undefined)?.some(
+    (machine) => machine.bringing === true,
+  ) ?? false;
+
 const messagesOf = async (peer: Peer, taskId: string) =>
   (await snapshot(peer, taskId)).messages.map(({ role, text }) => ({ role, text }));
 
@@ -406,15 +415,22 @@ describe("moving this computer's bots to the engine it joined", () => {
     const at = await thisComputerAndHome({ joined: true });
     const link = at.startLink();
     await at.allowed();
+    await command(at.mac.me, "bot.update", { botId: at.wren, runsADay: 12 });
 
     const moved = await link.running.move([at.wren]);
     expect(moved).toEqual([{ from: at.wren, botId: expect.any(String) }]);
     const { botId } = moved[0]!;
 
-    // The home has Wren on the subscription it ran on here, with its chats, memory and routine.
+    // The home has Wren on the subscription it ran on here, with its chats, memory and routine, and
+    // its daily run limit (#4319).
     const shell = await shellNow(at.home.me);
     expect(await wrenAtHome(at)).toEqual([
-      expect.objectContaining({ id: botId, status: "ready", subscription: "codex" }),
+      expect.objectContaining({
+        id: botId,
+        status: "ready",
+        subscription: "codex",
+        runsADay: 12,
+      }),
     ]);
     const tasks = shell.tasks.filter((task) => task.botId === botId);
     expect(tasks).toHaveLength(2);
@@ -737,6 +753,87 @@ describe("moving this computer's bots to the engine it joined", () => {
     // The next allow takes each part once again.
     expect(hub.allowMoves("machine-1", 1)).toBe(true);
     expect(await part("bot")).toBe("taken");
+  });
+
+  it("#4529: the home says a computer brings bots once a part lands on its link, and no more once that link is gone or the home restarts", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const own = at.mac.running.own!;
+    const during: boolean[] = [];
+    // Looks at the home just before this computer drops each bot: all its parts have landed.
+    const watching: OwnBots = {
+      ...own,
+      async drop(botId, ...rest) {
+        during.push(await bringingTo(at.home.running.port));
+        return own.drop(botId, ...rest);
+      },
+    };
+    // Joined, linked and allowed, with nothing landed yet: it brings nothing.
+    let link = at.startLink(watching);
+    await at.allowed();
+    expect(await bringingTo(at.home.running.port)).toBe(false);
+    expect(await link.running.move([at.wren])).toHaveLength(1);
+    expect(during).toEqual([true]);
+    // The link this test holds keeps it, while the allowing lasts. A move from the app closes its
+    // link once it ends or stops (below), and the computer's going away ends the link too.
+    expect(await bringingTo(at.home.running.port)).toBe(true);
+    link.stop();
+    await link.running.done;
+    await at.unlinked();
+    expect(await bringingTo(at.home.running.port)).toBe(false);
+
+    // Brought again, and the home restarts: it starts knowing of none.
+    link = at.startLink(watching);
+    await at.allowed();
+    expect(await link.running.move([at.otto])).toHaveLength(1);
+    expect(during).toEqual([true, true]);
+    expect(await bringingTo(at.home.running.port)).toBe(true);
+    const { port } = at.home.running;
+    await at.home.running.close();
+    const again = await startEngine({
+      home: at.homeHome,
+      ownerSecret: SECRET,
+      agents: new Map([["codex", answering("Noted.")]]),
+      env: {},
+      remoteTurns: true,
+      port,
+    });
+    onTestFinished(() => again.close());
+    expect(await bringingTo(again.port)).toBe(false);
+  });
+
+  it("#4529: a computer's allowing that runs out ends its bringing bots, and each change is said", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const hub = createMachineHub({ names: () => [], land: async () => ({}) });
+    let said = 0;
+    hub.subscribe(() => (said += 1));
+    const sent: Payload[] = [];
+    const link = hub.link("machine-1", (body) => sent.push(body));
+    link.receive({ kind: "agents", agents: {} });
+    const part = async () => {
+      link.receive({ kind: "move", id: `${sent.length}` });
+      await new Promise((resolve) => setImmediate(resolve));
+      return sent.at(-1)!.ok;
+    };
+    expect(hub.allowMoves("machine-1", 1)).toBe(true);
+    expect(hub.bringing("machine-1")).toBe(false);
+    expect(await part()).toBe(true);
+    expect([hub.bringing("machine-1"), said]).toEqual([true, 1]);
+    // Each part that lands keeps it from then.
+    vi.advanceTimersByTime(MOVE_ALLOW_MS - 1);
+    expect(await part()).toBe(true);
+    vi.advanceTimersByTime(MOVE_ALLOW_MS - 1);
+    expect([hub.bringing("machine-1"), said]).toEqual([true, 1]);
+    vi.advanceTimersByTime(2);
+    expect([hub.bringing("machine-1"), said]).toEqual([false, 2]);
+    // Allowed again, then its link ends.
+    expect(hub.allowMoves("machine-1", 1)).toBe(true);
+    expect(await part()).toBe(true);
+    expect([hub.bringing("machine-1"), said]).toEqual([true, 3]);
+    link.close();
+    expect([hub.bringing("machine-1"), said]).toEqual([false, 4]);
   });
 
   it("F-713 #2535: a turn whose chat comes in two parts lands as one turn", async () => {
@@ -1276,6 +1373,41 @@ describe("moving this computer's bots from the app, on a link held only while th
       (await shellNow(peer)).bots.filter((bot) => bot.status === "ready").map((bot) => bot.name);
     expect(await named(home.me)).toEqual(expect.arrayContaining(["Wren", "Pip"]));
     expect(await named(mac.me)).toEqual([]);
+  });
+
+  it("#4529: the home says a computer brings bots while the app moves them, and no more once the move has ended or stopped", async () => {
+    const { home, mac, allowed } = await fromTheApp({ joined: true });
+    const wren = await readyBot(mac.me, "Wren");
+    const pip = await readyBot(mac.me, "Pip");
+    const finn = await readyBot(mac.me, "Finn");
+    // Each shell the home sends an app that follows it: whether a computer brings bots there.
+    const app = await owner(home.running.port);
+    app.send({ t: "follow", stream: "shell" });
+    const said = () =>
+      app.texts
+        .map((text) => JSON.parse(text) as Frame)
+        .filter((frame) => frame.t === "shell")
+        .map((frame) =>
+          (frame.machines as { bringing?: true }[]).some((machine) => machine.bringing === true),
+        );
+    await settle(() => expect(said()).not.toEqual([]));
+    expect(said()).not.toContain(true);
+
+    // A move that ends.
+    await moving(mac.me, [wren]);
+    await allowed(1);
+    await settle(async () => expect((await workOf(mac.me))?.move?.state).toBe("moved"));
+    await settle(() => expect(said().at(-1)).toBe(false));
+    expect(said()).toContain(true);
+
+    // A move that stops: the home allows one of its two bots.
+    const before = said().length;
+    await moving(mac.me, [pip, finn]);
+    await allowed(1);
+    await settle(async () => expect((await workOf(mac.me))?.move?.state).toBe("stopped"));
+    await settle(() => expect(said().at(-1)).toBe(false));
+    expect(said().slice(before)).toContain(true);
+    expect(await bringingTo(home.running.port)).toBe(false);
   });
 
   it("F-713 #2535: the app's engine holds no link to the engine this computer joined before a move or after it", async () => {

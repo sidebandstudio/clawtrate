@@ -12,7 +12,7 @@ const capture = promisify(execFile);
 export function virtualScreen(
   env: Readonly<Record<string, string>>,
   record: ToolContext["record"],
-  name?: string,
+  name?: () => string | undefined,
 ) {
   const { DISPLAY, XAUTHORITY } = env;
   if (

@@ -36,6 +36,13 @@ describe("F-721: an engine approval in plain words, with its call under them", (
     });
   });
 
+  it("#4315: says what a built-in tool does, not the agent program's name for it", () => {
+    const asked = (tool: string) => approvalHeadline({ kind: "tool", tool }, "x").words;
+    expect(asked("WebSearch")).toBe("Search the web");
+    expect(asked("WebFetch")).toBe("Open a web page");
+    expect(asked("Skill")).toBe("Use Skill");
+  });
+
   it("names a tool, or more access, over the request's own words", () => {
     expect(approvalHeadline({ kind: "tool", tool: "Fetch" }, "Fetch https://example.com")).toEqual({
       words: "Use Fetch",

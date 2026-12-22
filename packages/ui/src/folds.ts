@@ -36,16 +36,21 @@ export function openFoldsAround(element: Element): void {
     else continue;
     // A run's earlier updates keep how they always opened; any other fold is marked.
     if (fold.matches(".reply-updates")) continue;
-    fold.setAttribute(JUMP_OPENED, "");
-    // The jump's own scroll reaches the transcript's listeners after this; the transcript's place
-    // keeper sees it first, then the mark goes.
-    const scroller = fold.closest(".transcript");
-    const settle = () => {
-      clearTimeout(timer);
-      scroller?.removeEventListener("scroll", settle);
-      fold.removeAttribute(JUMP_OPENED);
-    };
-    const timer = setTimeout(settle, JUMP_SETTLE_MS);
-    scroller?.addEventListener("scroll", settle, { once: true, passive: true });
+    markJump(fold);
   }
+}
+
+/** Marks what a jump opened (`JUMP_OPENED`). */
+export function markJump(fold: Element): void {
+  fold.setAttribute(JUMP_OPENED, "");
+  // The jump's own scroll reaches the transcript's listeners after this; the transcript's place
+  // keeper sees it first, then the mark goes.
+  const scroller = fold.closest(".transcript");
+  const settle = () => {
+    clearTimeout(timer);
+    scroller?.removeEventListener("scroll", settle);
+    fold.removeAttribute(JUMP_OPENED);
+  };
+  const timer = setTimeout(settle, JUMP_SETTLE_MS);
+  scroller?.addEventListener("scroll", settle, { once: true, passive: true });
 }

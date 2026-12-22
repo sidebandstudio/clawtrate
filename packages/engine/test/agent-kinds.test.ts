@@ -575,6 +575,7 @@ describe("migration 35", () => {
       missed_run_json: null,
       person_id: null,
       allowed: null,
+      runs_used: null,
     }));
     const untimed = items?.map((row) => ({
       ...row,

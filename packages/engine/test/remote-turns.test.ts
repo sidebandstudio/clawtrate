@@ -4,7 +4,7 @@
 // scripted agent.
 import { channel } from "node:diagnostics_channel";
 import type * as nodeFs from "node:fs";
-import { readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer, request, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { networkInterfaces } from "node:os";
@@ -15,7 +15,9 @@ import {
   CodexAdapter,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
+  notHeldLine,
   OPENCODE,
+  RulesNotHeldError,
   ScriptedAgent,
   type AgentAdapter,
   type AgentEvent,
@@ -194,7 +196,12 @@ async function machineAndHome(
   machineAgent: AgentAdapter,
   set: string | null = "subscription_chosen = 1",
   before?: (me: Peer, taskId: string, botId: string) => Promise<void>,
-  options: { first?: AgentAdapter; computerHost?: ComputerHost; there?: string[] } = {},
+  options: {
+    first?: AgentAdapter;
+    computerHost?: ComputerHost;
+    there?: string[];
+    name?: string;
+  } = {},
 ) {
   const engineHome = join(tempDir("engine-home-"), "home");
   const atHome: OpenSessionInput[] = [];
@@ -224,7 +231,7 @@ async function machineAndHome(
     work,
     { address, engineId },
     (code.value as { code: string }).code,
-    "Spare laptop",
+    options.name ?? "Spare laptop",
   );
   const machineId = readWork(work).home!.id;
   const made = await command(first.me, "bot.create", {
@@ -475,6 +482,7 @@ async function withWork(agent: ScriptedAgent, local = false, adaThere?: AgentAda
       : {
           kind: "scripted",
           capabilities: () => agent.capabilities(),
+          look: async () => ({ found: true, signedIn: true }),
           openSession: (input) =>
             (input.cwd.endsWith(there[0]!) ? adaThere : agent).openSession(input),
         };
@@ -625,9 +633,23 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(instructions).toContain("Ada");
     expect.soft(instructions).not.toContain("Tracks shipments.");
     await command(at.me, "bot.create", { name: "Otto", job: "Plans routes.", agent: "codex" });
+    const fern = await command(at.me, "bot.create", {
+      name: "Fern",
+      job: "Checks dates.",
+      agent: "codex",
+    });
+    expect(
+      await command(at.me, "bot.relocate", {
+        botId: (fern.made as string[])[0]!,
+        worksOn: at.machineId,
+        subscription: "codex",
+      }),
+    ).toMatchObject({ ok: true });
     await at.send("Again.");
     await settle(() => expect(agent.started).toHaveLength(2));
     const note = agent.started[1]!.context;
+    expect(note).toContain("Fern");
+    expect(note).not.toContain("Checks dates.");
     expect(note).not.toContain("Otto");
     expect(note).not.toContain("Plans routes.");
   });
@@ -978,6 +1000,27 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       expect(bytes).not.toContain(at.work);
       expect(bytes).not.toContain(MACHINE_ENV.HOME);
     }
+  });
+
+  it("#4490: a skill changed here opens no new session there, which gets none of the bot's skills", async () => {
+    const agent = scripted(
+      ...Array.from({ length: 2 }, () => [{ type: "say" as const, pieces: ["Done"] }]),
+    );
+    const at = await machineAndHome(agent);
+    const finished = (count: number) =>
+      settle(async () =>
+        expect((await at.turns()).map(({ status }) => status)).toEqual(
+          Array(count).fill("finished"),
+        ),
+      );
+    await at.send("Hello");
+    await finished(1);
+    const skill = join(at.engineHome, "bots", at.botId, "skills", "tide");
+    mkdirSync(skill, { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "Read the tide table.\n");
+    await at.send("Again");
+    await finished(2);
+    expect(agent.opened).toHaveLength(1);
   });
 
   it("#2531: Stop ends a turn running there", async () => {
@@ -1714,6 +1757,22 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     for (const bytes of kept(at.engineHome)) expect(bytes).not.toContain(MACHINE_ENV.HOME);
   });
 
+  it("#4320: a rule the program there can't be held to is told home by name", async () => {
+    const line = notHeldLine("Codex", ["using docs"]);
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new RulesNotHeldError(line, ["mcp__docs"]);
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "failed", failureMessage: line }]),
+    );
+  });
+
   it("#2531: a session there is told only of the bots its bot can message", async () => {
     const agent = scripted([{ type: "say", pieces: ["Hi."] }]);
     const there: string[] = [];
@@ -1895,6 +1954,30 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect((await snapshot(at.me, at.taskId)).items).toContainEqual(
       expect.objectContaining({ id: "t1", status: "failed" }),
     );
+  });
+
+  it("#4320: a call a rule blocks there is one row in the chat, whether the home or the program there refuses it", async () => {
+    const tool = "mcp__clawtrate__rename_bot";
+    const input = { name: "Pip the Second" };
+    const agent = scripted([
+      { type: "tool", id: "home", tool: "rename_bot", input },
+      { type: "use", id: "there", tool, input },
+      { type: "say", pieces: ["Tried."] },
+    ]);
+    const at = await machineAndHome(agent);
+    expect(
+      await command(at.me, "bot.update", { botId: at.botId, rules: { deny: [tool] } }),
+    ).toMatchObject({ ok: true });
+    await at.send("Take a new name.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const shown = await snapshot(at.me, at.taskId);
+    expect(shown.items).toMatchObject([
+      { id: "home", status: "failed" },
+      { id: "there", status: "failed" },
+    ]);
+    const line = { kind: "blocked", what: "using clawtrate's rename_bot", rule: `no ${tool}` };
+    expect(shown.messages.flatMap((each) => each.line ?? [])).toEqual([line, line]);
+    expect(shown.messages.at(-1)).toMatchObject({ text: "Tried." });
   });
 
   it("#2531: a bot there is handed no file from its folder at home, by a tool or by a link in its reply", async () => {
@@ -2106,6 +2189,17 @@ const CUT_OFF = {
 };
 
 describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
+  it("#4509: a run cut off by a machine that disconnected names it without .local", async () => {
+    const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
+    const at = await machineAndHome(agent, undefined, undefined, { name: "Spare laptop.local" });
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+    );
+    await at.drop();
+    await settle(async () => expect(await at.turns()).toMatchObject([CUT_OFF]));
+  });
+
   it("#2532: a turn whose machine disconnects fails as not confirmed, never runs again, and the home says when it last heard from the machine", async () => {
     const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     const at = await machineAndHome(agent);

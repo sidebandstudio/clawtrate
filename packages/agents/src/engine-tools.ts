@@ -3,11 +3,11 @@
 // engine gives it at launch (`TOOL_SERVER_NAME`), never by a tool's name alone.
 
 import type { EngineAsks, EngineToolCard, OpenSessionInput, RequestEvent } from "./adapter.ts";
+import { TOOL_SERVER_NAME } from "./rules.ts";
 import { cronWords, everyWords, onceWords, zoneCity } from "./schedule-words.ts";
 import { cleanText } from "./text.ts";
 
-/** The name each program knows the engine's own tool server by. */
-export const TOOL_SERVER_NAME = "clawtrate";
+export { TOOL_SERVER_NAME };
 /**
  * How long a program is told to wait for an answer from the engine's tool server, where it takes a
  * limit for one server: a day. A person's answer can take that long, and a program's own limit is

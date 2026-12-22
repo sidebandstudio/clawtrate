@@ -22,6 +22,7 @@ import type { ProgramLaunch } from "../adapter.ts";
 import { THIS_HOST, type LaunchHost } from "../codex/launch.ts";
 import { ASK_DEADLINE_MS, askPrompt } from "../ask.ts";
 import { runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
+import { notHeldLine, RULES_ENFORCED, RulesNotHeldError, unenforced } from "../rules.ts";
 import { acpLaunch, findAcpProgram, type AcpAgent } from "./launch.ts";
 import { ACP_ERRORS } from "./protocol.ts";
 import { AcpRpcError } from "./rpc.ts";
@@ -89,9 +90,10 @@ export class AcpAdapter implements AgentAdapter {
     const { agent } = this.#options;
     // Taken once, before anything is awaited: a change to the caller's object later changes nothing.
     const input: OpenSessionInput = { ...given, env: { ...given.env } };
-    // No hook here answers a call before it runs, so no rule is held: never run without them.
-    if (input.rules !== undefined)
-      throw new Error(`A bot's rules are not enforced on ${agent.name}.`);
+    // No hook here answers a call before it runs: never run with a rule the engine doesn't hold.
+    const cannot =
+      input.rules === undefined ? [] : unenforced(input.rules, RULES_ENFORCED[agent.kind] ?? []);
+    if (cannot.length > 0) throw new RulesNotHeldError(notHeldLine(agent.name, cannot));
     if (
       input.permissionMode !== undefined &&
       !(agent.permissionModes ?? []).includes(input.permissionMode)

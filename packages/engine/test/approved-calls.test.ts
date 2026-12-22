@@ -368,6 +368,25 @@ describe("#4168: a bot that asks waits for the person's yes before a call", () =
     expect(e.requestOf(up.id).status).toBe("answered");
   });
 
+  it("#4320: a rule turned on while the person decides blocks the call, with a row in the chat", async () => {
+    const e = await engine();
+    const { card: up, said } = await e.asked("message_bot", MESSAGE);
+    const rules = { deny: ["mcp__clawtrate__message_bot"] };
+    e.commit("bot.update", { botId: "ada", rules });
+    expect(e.answer(up.id, "allow_once").status).toBe("accepted");
+    const what = "using clawtrate's message_bot";
+    expect(await said).toEqual(refused(`Not allowed for this bot: ${what}.`));
+    // The next call is refused before any card.
+    expect(await e.call("message_bot", MESSAGE)).toEqual(
+      refused(`Not allowed for this bot: ${what}.`),
+    );
+    const row = { kind: "blocked", what, rule: "no mcp__clawtrate__message_bot" };
+    const rows = e.record.snapshot(e.taskId).messages.flatMap((each) => each.line ?? []);
+    expect(rows).toEqual([row, row]);
+    expect(e.cards()).toHaveLength(1);
+    expect(e.started()).toEqual([]);
+  });
+
   it("#4168: a declined or skipped call does nothing and says so", async () => {
     const e = await engine();
     const declined = await e.asked("message_bot", MESSAGE);

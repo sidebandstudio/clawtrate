@@ -1175,6 +1175,23 @@ describe("the shell and the connection", () => {
   });
   const read = { gatewayId: "engine", target: 1, connectedAt: 7 };
 
+  it("#4315: carries when each action was allowed beside the actions, and nothing from an engine that keeps no times", () => {
+    const frame = shell("Garden");
+    const allowed = [{ kind: "command" as const, command: "git status" }];
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    expect(folded({ allowed, allowedAt: [5] })).toMatchObject({ allowed, allowedAt: [5] });
+    expect(folded({ allowed })).not.toHaveProperty("allowedAt");
+  });
+
+  it("#4315: carries which programs may keep an always of their own, and nothing where none does", () => {
+    const frame = shell("Garden");
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    expect(folded({ keptAlways: ["claude"] }).keptAlways).toEqual(["claude"]);
+    expect(folded({})).not.toHaveProperty("keptAlways");
+  });
+
   it("keeps every part the shell did not change", () => {
     const first = foldShell(initialState, shell("Garden"), read);
     expect(first.tasksByBot.ada?.map((each) => [each.key, each.status])).toEqual([

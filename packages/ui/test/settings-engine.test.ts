@@ -144,6 +144,7 @@ describe("Settings on the engine", () => {
     expect(nav(draw("general", true))).toEqual([
       "Your plan",
       "Subscriptions",
+      "Allowed without asking",
       "Computers",
       "Your iPhone",
       "General",
@@ -152,6 +153,17 @@ describe("Settings on the engine", () => {
       "Advanced",
     ]);
     expect(draw("gateway", true)).toContain('<h3 id="b-section-title" tabindex="-1">Computers');
+  });
+
+  it("#4315: Allowed without asking is there with nothing in it yet, and search finds it by the button's words", () => {
+    const words = draw("allowed", true).replace(/<[^>]*>/g, " ");
+    // The line on removing one waits until there is one.
+    expect(words).not.toContain("Remove one and that bot asks again.");
+    expect(words).toContain("Nothing yet. When you answer Always allow, it shows here.");
+    expect(nav(draw("general", false))).not.toContain("Allowed without asking");
+    const found = settingEntries(true).find(([section]) => section === "allowed")!;
+    expect(found[1]).toBe("Allowed without asking");
+    expect(found[3]).toContain("always allow");
   });
 
   it("General: no other chats, bot voice, check-ins, skills or bot guides; the turn limit is set as on a gateway", () => {
@@ -354,7 +366,7 @@ describe("#3737: Settings in plain words", () => {
   });
 
   it("#3737: Computers, with Your iPhone after it, and no Machines anywhere in Settings", () => {
-    expect(nav(draw("general", true)).slice(2, 4)).toEqual(["Computers", "Your iPhone"]);
+    expect(nav(draw("general", true)).slice(3, 5)).toEqual(["Computers", "Your iPhone"]);
     expect(draw("general", true)).toContain('data-testid="settings-your-phone"');
     // A gateway has no computers, so no row to its phone. Ids keep their names; the words don't.
     expect(nav(draw("general", false))).not.toContain("Your iPhone");

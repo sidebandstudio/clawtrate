@@ -3,6 +3,7 @@
 // `.update` or `.remove`), so it makes that same write; the line goes in the bot's task in the
 // same commit. Undo is decided by the command that reverses it (`checkin.enable`, `.disable`,
 // `.update` or `.restore`), guarded by the change it undoes, and marks the line in the same commit.
+import { personBegan } from "../turns/run-limit.ts";
 import type { Decider, Decision, NewEvent, Payload, StateView } from "../types.ts";
 import {
   ROUTINE_CHANGES,
@@ -21,6 +22,7 @@ import {
 } from "./schedule.ts";
 import { MAX_BOT_CHECKINS, REMOVED_KEEP_MS, type CheckIn, type KeptUndo } from "./state.ts";
 import { carriedFrom, keptSpeaker } from "../turns/speaker.ts";
+import { MOVED_DURING_RUN } from "../tools/tool.ts";
 import { ownWritten, writtenFrom } from "../tools/written.ts";
 
 type Line = Extract<TaskLine, { kind: "routine-changed" }>;
@@ -269,6 +271,9 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
       return { refused: "That task is not yours." };
     }
     if (task.archivedAt !== null) return { refused: "This task is archived." };
+    const turn = state.runningTurn(task.id);
+    if (turn?.worksOn !== undefined && turn.worksOn !== bot.worksOn)
+      return { refused: MOVED_DURING_RUN };
     if (!isChange(change)) return { refused: "Bad change." };
     const checkIn = typeof checkInId === "string" ? state.checkIn(checkInId) : undefined;
     if (checkIn === undefined || checkIn.botId !== bot.id) return { refused: NOT_YOUR_ROUTINE };
@@ -290,13 +295,24 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
     if (changeId === undefined) return { refused: "Nothing changed." };
     // New words are the bot's turn's, as one it schedules is; nobody's when none of it was recorded.
     // A change of only the schedule, a pause or a removal keeps who wrote them.
-    const speaker = carriedFrom(state, state.runningTurn(task.id)?.id) ?? {};
+    const speaker = carriedFrom(state, turn?.id) ?? {};
     const reworded = made.events.some(
       (event) => event.kind === "checkin.changed" && event.payload.speaker !== undefined,
     );
+    // A new time is a person's only when their message began this run.
+    const askedFor = personBegan(state, state.runningTurn(task.id));
     const events: NewEvent[] = made.events.map((event) =>
-      event.kind === "checkin.changed" && event.payload.speaker !== undefined
-        ? { ...event, payload: { ...event.payload, speaker } }
+      event.kind === "checkin.changed"
+        ? {
+            ...event,
+            payload: {
+              ...event.payload,
+              ...(event.payload.speaker !== undefined && { speaker }),
+              ...(change === "schedule" && {
+                fields: { ...(event.payload.fields as Payload), askedFor },
+              }),
+            },
+          }
         : event,
     );
     if (asked.before !== undefined) {

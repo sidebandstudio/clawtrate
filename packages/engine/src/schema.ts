@@ -1494,6 +1494,100 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // works since (`move.ts`). No earlier row says: no released build moved a bot.
     sql: `ALTER TABLE bots ADD COLUMN arrived INTEGER NOT NULL DEFAULT 0 CHECK (arrived IN (0, 1));`,
   },
+  {
+    version: 89,
+    // When each of a bot's allowed actions is allowed from here on, in the same order. None for one
+    // from before: with its task gone, no answer left tells which one counted. Connector tools an
+    // older engine kept go: `allowedOf` takes none, so they allow nothing. And whether Claude Code itself was told "always" for the
+    // bot, before the engine only ever told it "once": it may still keep that.
+    sql: `
+      ALTER TABLE bots ADD COLUMN allowed_at_json TEXT;
+      ALTER TABLE bots ADD COLUMN kept_always_json TEXT;
+      UPDATE bots SET kept_always_json = '["claude"]' WHERE EXISTS (
+        SELECT 1 FROM tasks t JOIN requests r ON r.task_id = t.id
+        WHERE t.bot_id = bots.id AND r.kind = 'approval' AND r.status = 'answered'
+          AND json_extract(r.answer_json, '$.optionId') = 'always_allow'
+          AND json_extract(r.action_json, '$.computer') IS NULL
+      );
+      UPDATE bots SET allowed_json = (
+        SELECT CASE WHEN COUNT(*) = 0 THEN NULL ELSE json_group_array(json(value)) END FROM (
+          SELECT value FROM json_each(bots.allowed_json)
+          WHERE COALESCE(substr(json_extract(value, '$.tool'), 1, 5), '') <> 'mcp__'
+          ORDER BY key
+        )
+      ) WHERE allowed_json IS NOT NULL;
+    `,
+  },
+  {
+    version: 90,
+    // How many runs a bot may have in a day (`turns/run-limit.ts`): its number, null for none; the
+    // times of a deleted task's runs; the index the count reads; the runs a chat's line says are
+    // used; and whether a person asked for a routine's time, read as they did for every one from
+    // before. A run skipped for the limit is `skipped-run-limit`: the check-ins' two tables are made
+    // again with that allowed, as in 79.
+    sql: `
+      ALTER TABLE bots ADD COLUMN runs_a_day INTEGER
+        CHECK (runs_a_day IS NULL OR runs_a_day BETWEEN 1 AND 1000);
+      ALTER TABLE messages ADD COLUMN runs_used INTEGER;
+      CREATE INDEX messages_runs_used ON messages (created_at) WHERE runs_used IS NOT NULL;
+      CREATE INDEX turns_by_start ON turns (started_at);
+      CREATE TABLE deleted_runs (bot_id TEXT NOT NULL, started_at INTEGER NOT NULL);
+      CREATE INDEX deleted_runs_by_bot ON deleted_runs (bot_id, started_at);
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE check_ins_new (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL,
+        schedule_json TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ('new-task', 'one-task')),
+        task_id TEXT,
+        enabled INTEGER NOT NULL,
+        paused_reason TEXT CHECK (paused_reason IN ('person', 'imported', 'bot-removed')),
+        next_run_at INTEGER,
+        last_run_at INTEGER,
+        last_status TEXT CHECK (last_status IN ('sent', 'skipped-missed', 'skipped-busy',
+          'skipped-too-soon', 'skipped-no-subscription', 'skipped-away', 'skipped-run-limit',
+          'failed')),
+        last_error TEXT,
+        made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),
+        source_id TEXT UNIQUE,
+        created_at INTEGER NOT NULL,
+        started_by_task TEXT,
+        chain_depth INTEGER NOT NULL DEFAULT 0,
+        removed_at INTEGER,
+        change_id TEXT,
+        purpose TEXT,
+        reads_json TEXT,
+        deliver_json TEXT,
+        chain_json TEXT,
+        undo_json TEXT,
+        person_id TEXT,
+        allowed TEXT CHECK (allowed IN ('owner', 'manage', 'operate')),
+        asked_for INTEGER NOT NULL DEFAULT 1 CHECK (asked_for IN (0, 1))
+      );
+      INSERT INTO check_ins_new SELECT *, 1 FROM check_ins;
+      CREATE TABLE check_in_runs_new (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL REFERENCES check_ins_new (id),
+        slot INTEGER NOT NULL,
+        fired_at INTEGER NOT NULL,
+        task_id TEXT,
+        turn_id TEXT,
+        status TEXT NOT NULL CHECK (status IN ('sent', 'skipped-missed', 'skipped-busy',
+          'skipped-too-soon', 'skipped-no-subscription', 'skipped-away', 'skipped-run-limit',
+          'failed')),
+        reason TEXT
+      );
+      INSERT INTO check_in_runs_new SELECT * FROM check_in_runs;
+      DROP TABLE check_in_runs;
+      DROP TABLE check_ins;
+      ALTER TABLE check_ins_new RENAME TO check_ins;
+      ALTER TABLE check_in_runs_new RENAME TO check_in_runs;
+      CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
+      CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

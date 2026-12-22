@@ -11,6 +11,7 @@ import { TOOL_READERS } from "./tools/record.ts";
 import { SUBSCRIPTION_READERS } from "./subscriptions/record.ts";
 import { TASK_CHANGE_READERS } from "./turns/changes.ts";
 import { WORK_COUNT_READERS } from "./turns/counts.ts";
+import { RUN_LIMIT_READERS } from "./turns/run-limit.ts";
 import type { Reader } from "./types.ts";
 
 /** Built-in readers, one a read kind. */
@@ -28,4 +29,5 @@ export const READERS: Record<string, Reader> = {
   ...LEARNED_READERS,
   ...OWN_SETTING_READERS,
   ...WORK_COUNT_READERS,
+  ...RUN_LIMIT_READERS,
 };

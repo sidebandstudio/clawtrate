@@ -3,7 +3,7 @@ import { guardMarks } from "@clawtrate/agents";
 import { withQuotes } from "../turns/quotes.ts";
 import { linkRefusal, replyWords } from "../turns/commands.ts";
 import { LINK_GONE } from "../wire/frames.ts";
-import type { Message } from "../types.ts";
+import type { Message, StateView } from "../types.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { defineTool, refuse } from "./tool.ts";
 import { askedFrom } from "./asked.ts";
@@ -20,6 +20,16 @@ const NOT_YOURS =
 const NOT_A_MARK = "That earlier mark is not one this task gave.";
 const NOT_A_PIECE = "That message or offset is not available in this task.";
 export { LINK_GONE };
+
+// A bot that moved keeps its delivered words, without further access to the sender's task.
+export function replyFrom(
+  state: StateView,
+  taskId: string | undefined,
+  machine: string | undefined,
+): boolean {
+  const first = taskId === undefined ? undefined : state.handoffOf(taskId)?.turnId;
+  return first != null && machine !== undefined && state.turn(first)?.worksOn === machine;
+}
 
 /** Offsets are in the guarded text. Splitting a mark must never expose its original spelling. */
 function piece(message: Message, offset: number, room: number) {
@@ -133,11 +143,11 @@ export const readTask = defineTool({
       )
         return { ...message, text: wordsElsewhere(message, botId) };
       const reply = context.record.view((state) => {
-        // A bot moved from home keeps the words it received, without further access to the sender.
-        const first = state.handoffOf(fromTask)?.turnId;
-        if (first == null || context.turnId === undefined) return [];
-        const machine = state.turn(context.turnId)?.worksOn;
-        if (machine === undefined || state.turn(first)?.worksOn !== machine) return [];
+        if (
+          context.turnId === undefined ||
+          !replyFrom(state, fromTask, state.turn(context.turnId)?.worksOn)
+        )
+          return [];
         return state.messageBotReply(id, fromTask);
       });
       return reply.length === 0 ? message : { ...message, text: replyWords(reply) };

@@ -395,7 +395,7 @@ export function scriptedAgents({ canSteer = false } = {}): Map<string, AgentAdap
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
           turns.push([
-            { type: "tools", tools: SCRIPTED_TOOLS },
+            { type: "tools", tools: SCRIPTED_TOOLS, unheld: [] },
             ...scriptFor(turn.text, turn.context),
           ]);
           return session.startTurn(turn);

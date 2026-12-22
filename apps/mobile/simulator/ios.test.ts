@@ -7505,7 +7505,6 @@ describe("the iOS app", () => {
           tap({ id: "new-bot-open" }),
           typeInto("new-bot-name", name),
           typeInto("new-bot-job", job),
-          "hideKeyboard",
           // Its look is on this page too: the starter creature is kept.
           tap({ id: "new-bot-next" }),
           waitFor({ id: "new-bot-create", text: "Create and set up" }, 60_000),
@@ -10297,7 +10296,7 @@ describe("the iOS app", () => {
         // The engine keeps the turn's sentence alone: no Details and no Raw.
         notSee({ id: "turn-error-raw-toggle" }),
         notSee({ id: "turn-error-details" }),
-        see({ id: "run-line", text: "Failed.* · 1 action.*" }),
+        see({ id: "run-line", text: "Couldn't finish.* · 1 action.*" }),
         notSee({ id: "action-line" }),
       ]);
       await shootPostures("engine-turn-error");

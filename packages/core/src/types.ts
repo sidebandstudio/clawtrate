@@ -448,6 +448,16 @@ export type Bot = {
   /** On the engine, what the bot does without asking, as the person answered "Always allow". */
   allowed?: AllowedAction[];
   /**
+   * When each of `allowed` was allowed, in its order; null where the engine's record can't say.
+   * Absent from an engine that keeps no times.
+   */
+  allowedAt?: (number | null)[];
+  /**
+   * The agent programs (`claude`) that may keep things a person always allowed this bot
+   * in an older app, which `allowed` doesn't list. Absent for none, and from an older engine.
+   */
+  keptAlways?: string[];
+  /**
    * On the engine, the tools its agent's program last said a session has, by the program's names
    * (`Bash`, `mcp__mail__send`, `mcp__<server>`): what its rules can name. Absent before any did.
    */
@@ -1701,6 +1711,8 @@ export type WorkMachine = {
   connected: boolean;
   lastSeenAt: number;
   agents?: { agent: string; state: EngineAgent["state"] }[];
+  /** It brings its own engine's bots to this one now; an older engine never says so. */
+  bringing?: true;
 };
 
 /** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */
@@ -1708,8 +1720,10 @@ export type BotHome = {
   id: string;
   /** What it is called here: `called`, else its own name, with a short code when two share one. */
   name: string;
-  /** Another computer's own name: the one `ssh` reaches it by, or the one its engine says. */
+  /** Another computer's own name in full: the one `ssh` reaches it by, or its engine says. */
   ownName?: string;
+  /** `ownName` as a screen says it: without `.local`, unless another computer reads the same. */
+  ownShown?: string;
   /** The name the person gave it here, while they have one for it. */
   called?: string;
   kind?: "here" | "code" | "ssh";

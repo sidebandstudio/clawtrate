@@ -68,6 +68,7 @@ async function setup(
     use?: (use: GoogleUse) => GoogleUse;
     started?: boolean;
     away?: "connection.connect" | "connection.finish";
+    host?: string;
   } = {},
 ) {
   const remote = await googleServer();
@@ -118,7 +119,7 @@ async function setup(
     clock,
     readers: endpoint.readers(),
     callers: accounts.callers,
-    computer: { host: STUDIO, os: "macOS 26.1", arch: "arm64" },
+    computer: { host: options.host ?? STUDIO, os: "macOS 26.1", arch: "arm64" },
   });
   let n = 0;
   const commit = (kind: string, payload: Frame) =>
@@ -736,6 +737,25 @@ it("#4124: the app joined to its Mac's background engine by that engine's socket
   ).toMatchObject({ ok: false, reason: mailNotYours(DESK, STUDIO) });
   expect(s.fake.sent).toEqual([]);
   expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("waiting");
+  await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } });
+  await reply;
+});
+
+it("#4509: a refused Send names the computer without .local", async () => {
+  const s = await setup({ host: `${STUDIO}.local` });
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({ to: ["ferry@example.com"], subject: "Hi", body: "Hello." });
+  const request = await opened;
+  const { mail } = request.payload.action as { mail: MailSend };
+  const phone = await s.pair("Phone");
+  expect(
+    await s.answer(phone, "request.answer", request, {
+      answer: { optionId: "send" },
+      digest: mail.digest,
+    }),
+  ).toMatchObject({ ok: false, reason: mailNotYours(DESK, STUDIO) });
   await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } });
   await reply;
 });
@@ -1526,8 +1546,10 @@ it("#4108: a refusal from Gmail reads Not sent and an answer without its receipt
   const s = await setup();
   expect(s.grant("ask").status).toBe("accepted");
   const { taskId, call } = await s.working();
-  const email = { to: ["ferry@example.com"], subject: "Hi", body: "Hello." };
+  let attempts = 0;
   const attempt = async () => {
+    // Another email each time: one Gmail never confirmed is not asked about again.
+    const email = { to: ["ferry@example.com"], subject: `Hi ${++attempts}`, body: "Hello." };
     const opened = s.asked(taskId);
     const reply = call(email);
     const request = await opened;

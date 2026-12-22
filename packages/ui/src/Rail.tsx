@@ -137,6 +137,7 @@ import {
   type SelectionModel,
 } from "./selection.ts";
 import type { SettingsSection } from "./Settings.tsx";
+import { backgroundFoot } from "./background-engine.ts";
 import { ordinaryUpdate, updatingPresence, type UpdatingHere } from "./bots/update-words.ts";
 import { InPlaceField, NEEDS_A_NAME } from "./bots/InPlace.tsx";
 import {
@@ -1052,7 +1053,10 @@ export const Rail = memo(function Rail({
   const { saved } = connection;
   // Once nothing tries, the kept view isn't syncing: not connected, as without it.
   const stopped = wait.stage === "unreached" || wait.stage === "stopped";
+  // This Mac's background engine, once nothing starts or connects there: the foot says so.
+  const away = backgroundFoot(connection);
   const loading =
+    away ??
     footWords(connection, wait.stage, engineRestarting) ??
     (saved && (connection.status === "connected" || !stopped)
       ? OTHER_WORDS.syncing
@@ -1083,7 +1087,7 @@ export const Rail = memo(function Rail({
     : null;
   // The name given on this device, or else the address (titlebar.md, section 4).
   const gateway = engineAt?.computer ?? connection.gatewayName ?? address;
-  const dot = saved ? "busy" : presenceDot(connection, catchingUp, updating);
+  const dot = away ? "error" : saved ? "busy" : presenceDot(connection, catchingUp, updating);
   const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;

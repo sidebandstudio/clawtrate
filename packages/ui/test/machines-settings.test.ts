@@ -937,3 +937,14 @@ describe("#4227: why Connect again failed, on that computer's page", () => {
     }
   });
 });
+
+it("#4509: a computer's own name under the person's is the one the host shows, and ssh keeps the full one", () => {
+  const own = { ownName: "box.local", ownShown: "box" };
+  const rowOf = (called: string) =>
+    machinesOf(base, [], "darwin", [hereHome, { ...sshHome("box", called), ...own, called }])[1];
+  expect(rowOf("Desk")).toMatchObject({ called: "Desk", ownName: "box", target: "box.local" });
+  // Named by the person as it reads now: one name, said once.
+  const row = rowOf("box");
+  expect(row).toMatchObject({ name: "box", ownName: "box" });
+  expect(row).not.toHaveProperty("called");
+});

@@ -587,7 +587,8 @@ async function callTool(server: ToolServer, name: string, args: Record<string, u
   const { result } = (await answer.json()) as {
     result?: { isError?: boolean; content?: Content[] };
   };
-  if (!result || result.isError === true) throw new Error(`${name} refused`);
+  if (!result || result.isError === true)
+    throw new Error(`${name} refused: ${result?.content?.[0]?.text ?? "no reason given"}`);
   return result.content ?? [];
 }
 
@@ -1194,15 +1195,40 @@ export async function serveBehindEngine() {
 }
 
 /** Runs `work` as the engine's owner, once let in, and lets go after. */
-async function asOwner<T>(
+function asOwner<T>(
   url: string,
   credential: string,
   work: (client: EngineClient, session: BridgeSession) => Promise<T>,
 ): Promise<T> {
-  const client = createEngineClient({
-    credential,
-    open: (address) => new WebSocket(address) as unknown as EngineSocket,
+  return connectedAs(url, { credential, open }, work);
+}
+
+/** As `asOwner`, on a phone of the person's own let in with a code, and removed again at the end. */
+function asPhone<T>(
+  url: string,
+  credential: string,
+  work: (client: EngineClient, session: BridgeSession) => Promise<T>,
+): Promise<T> {
+  return asOwner(url, credential, async (owner) => {
+    const { code } = (await owner.call("device.code.create", {})) as { code: string };
+    let deviceId: string | undefined;
+    const onPaired = (device: { id: string }) => void (deviceId = device.id);
+    try {
+      return await connectedAs(url, { pair: { code, name: "Phone" }, onPaired, open }, work);
+    } finally {
+      if (deviceId !== undefined) await owner.call("device.revoke", { deviceId });
+    }
   });
+}
+
+const open = (address: string) => new WebSocket(address) as unknown as EngineSocket;
+
+async function connectedAs<T>(
+  url: string,
+  who: Parameters<typeof createEngineClient>[0],
+  work: (client: EngineClient, session: BridgeSession) => Promise<T>,
+): Promise<T> {
+  const client = createEngineClient(who);
   const session = createEngineSession(client);
   try {
     await client.connect({ url });
@@ -1285,6 +1311,17 @@ async function freeName(client: EngineClient, session: BridgeSession, name: stri
     await client.command("bot.remove", { botId: id });
     await settled(client, `${name}'s removal`, (state) => state.bots.every((bot) => bot.id !== id));
   }
+}
+
+/**
+ * Turns Ask before changes off, as its switch does: a new bot asks first, and a tool its script
+ * calls would wait on a card that no check answers.
+ */
+async function letAct(client: EngineClient, session: BridgeSession, botId: string) {
+  await settled(client, "the bot", (state) => state.bots.some((bot) => bot.id === botId));
+  const { gatewayId, target } = client.state.connection;
+  const stamp = { gatewayId, target };
+  await session.apply({ type: "setBotPermissions", botId, permissions: "full", stamp });
 }
 
 /**
@@ -1669,6 +1706,7 @@ export function engineGoOn(url: string, credential: string, botId: string) {
  */
 export function engineQueuedRounds(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client, session) => {
+    await letAct(client, session, botId);
     const { key } = await session.apply({
       type: "createTask",
       botId,
@@ -1920,6 +1958,7 @@ export function engineHandedFiles(url: string, credential: string, botId: string
  */
 export function engineMadeLines(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client, session) => {
+    await letAct(client, session, botId);
     for (const name of [ENGINE_MADE.name, ENGINE_RENAMED]) await freeName(client, session, name);
     const { key } = await settled(client, "the bot's main conversation", (state) =>
       state.tasksByBot[botId]?.find((task) => task.isMain),
@@ -1954,11 +1993,13 @@ export function engineMadeLines(url: string, credential: string, botId: string) 
 }
 
 /**
- * A task of the bot's whose second message moved it to Garden Small and read Codex's models again
- * (`ENGINE_MOVE`): resolves with its key once both lines are in it and the turn has ended.
+ * A task of the bot's whose second message, sent from a phone, moved it to Garden Small and read
+ * Codex's models again (`ENGINE_MOVE`): resolves with its key once both lines are in it and the turn
+ * has ended.
  */
 export function engineMovedLines(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client, session) => {
+    await letAct(client, session, botId);
     const { key } = await session.apply({
       type: "createTask",
       botId,
@@ -1968,12 +2009,16 @@ export function engineMovedLines(url: string, credential: string, botId: string)
     await session.apply({ type: "openSession", key });
     const runs = (state: ClawtrateState) => state.transcripts[key]?.runs ?? [];
     await settled(client, "the first reply", (state) => runs(state)[0]?.state === "completed");
-    await session.apply({
-      type: "sendMessage",
-      key,
-      text: ENGINE_MOVE,
-      mode: "auto",
-      attachmentIds: [],
+    // Said on the person's phone, whose words may have a bot moved as the computer's may.
+    await asPhone(url, credential, async (_phone, said) => {
+      await said.apply({ type: "openSession", key });
+      await said.apply({
+        type: "sendMessage",
+        key,
+        text: ENGINE_MOVE,
+        mode: "auto",
+        attachmentIds: [],
+      });
     });
     await settled(client, "the move and models lines", (state) => {
       const kinds = (state.transcripts[key]?.items ?? []).map((item) => item.engineLine?.kind);
@@ -1994,15 +2039,8 @@ export function engineMovedLines(url: string, credential: string, botId: string)
  */
 export function engineOwnSettingLines(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client, session) => {
-    // A new bot asks before changes already: turned off, as its switch does, so the bot can turn it on.
-    await settled(client, "the bot", (state) => state.bots.some((bot) => bot.id === botId));
-    const { gatewayId, target } = client.state.connection;
-    await session.apply({
-      type: "setBotPermissions",
-      botId,
-      permissions: "full",
-      stamp: { gatewayId, target },
-    });
+    // Off, so the bot can also turn it on.
+    await letAct(client, session, botId);
     const { key } = await session.apply({
       type: "createTask",
       botId,
@@ -2036,7 +2074,7 @@ export function engineOwnSettingLines(url: string, credential: string, botId: st
  */
 export function engineRunSettingLines(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client, session) => {
-    await settled(client, "the bot", (state) => state.bots.some((bot) => bot.id === botId));
+    await letAct(client, session, botId);
     const { gatewayId, target } = client.state.connection;
     await session.apply({ type: "setBotFastMode", botId, on: true, stamp: { gatewayId, target } });
     const { key } = await session.apply({
@@ -2075,6 +2113,7 @@ export function engineRunSettingLines(url: string, credential: string, botId: st
  */
 export function engineMessagedBot(url: string, credential: string, fromId: string, to: string) {
   return asOwner(url, credential, async (client, session) => {
+    await letAct(client, session, fromId);
     const { key } = await session.apply({
       type: "createTask",
       botId: fromId,

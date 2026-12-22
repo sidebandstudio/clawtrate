@@ -64,6 +64,9 @@ describe("#3783: a row of what needs you", () => {
     expect(change({ kind: "tool", tool: "mcp__mail__send_draft" })).toBe(
       "Allowing lets Fern use mail's send draft.",
     );
+    // #4315: a built-in tool by what it does.
+    expect(change({ kind: "tool", tool: "WebSearch" })).toBe("Allowing lets Fern search the web.");
+    expect(change({ kind: "tool", tool: "WebFetch" })).toBe("Allowing lets Fern open a web page.");
     expect(change({ kind: "access" })).toBe("Allowing gives Fern more access.");
     expect(change({ kind: "access", computer: "consent" })).toBe(
       "Allowing lets Fern use this computer.",

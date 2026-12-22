@@ -1808,11 +1808,14 @@ describe("migration 11", () => {
       rules_json: null,
       tools_json: null,
       allowed_json: null,
+      allowed_at_json: null,
+      kept_always_json: null,
       bot_sequence: 0,
       grant_since: 0,
       instructions_rev: 0,
       arrival_unconfirmed: 0,
       arrived: 0,
+      runs_a_day: null,
     };
     expect(rows).toEqual(
       before.map((row) => ({

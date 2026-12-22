@@ -15,6 +15,7 @@ import type {
 } from "@clawtrate/core";
 import { QuoteNavigation, SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { OTHER_WORDS, SavedWait, syncHold, useWait, WayInRow } from "./OtherComputer.tsx";
+import { BackgroundEngineCard } from "./BackgroundEngine.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { confirmedNow, reconnectHold, type Confirmations } from "./reconnect-hold.ts";
 import {
@@ -2853,6 +2854,7 @@ export function Conversation({
         <button type="button" className="button" data-variant="primary" onClick={onFirstBot}>
           Get started
         </button>
+        <BackgroundEngineCard wrap="empty-way-in" />
         {connection.engine && !connection.otherComputer?.current && (
           <div className="empty-way-in">
             <WayInRow connection={connection} />

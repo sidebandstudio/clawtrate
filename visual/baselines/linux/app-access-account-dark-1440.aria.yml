@@ -9,6 +9,7 @@
     - button "Your plan"
     - button "Subscriptions"
     - button "App access"
+    - button "Allowed without asking"
     - button "Computers"
     - button "Your iPhone"
     - button "General"

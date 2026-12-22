@@ -5,6 +5,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
+import { isBackgroundEngineCommand } from "../apps/desktop/src/main/background-engine-commands.ts";
+import type { BridgeCommand } from "../packages/core/src/bridge.ts";
 import { ANSWERED } from "../packages/engine-client/src/session.ts";
 import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools/own-settings.ts";
 import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts";
@@ -257,8 +259,11 @@ describe("#4093: Settings and Computers actions and the bot's tools", () => {
 
   it("#4093: only actions the engine doesn't answer are listed as the gateway's", () => {
     for (const action of parity.gateway) expect(action in ANSWERED, action).toBe(false);
-    for (const action of [...Object.keys(parity.tools), ...parity.person]) {
-      expect(action in ANSWERED, action).toBe(true);
+    for (const action of Object.keys(parity.tools)) expect(action in ANSWERED, action).toBe(true);
+    // Which engine this app opens on is the desktop app's own to change, so no engine answers it.
+    const app = (type: string) => isBackgroundEngineCommand({ type } as BridgeCommand);
+    for (const action of parity.person) {
+      expect(action in ANSWERED || app(action), action).toBe(true);
     }
   });
 

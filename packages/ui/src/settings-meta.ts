@@ -1,4 +1,5 @@
 import { createContext } from "react";
+import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { PLAN_SECTION } from "./usage/words.ts";
@@ -18,6 +19,8 @@ export type SettingsSection =
   | "accounts"
   /** On the engine, to its owner once a Google account is connected: what each bot may do there. */
   | "access"
+  /** On the engine: what each bot does without asking. */
+  | "allowed"
   | "general"
   | "appearance"
   | "usage"
@@ -52,8 +55,15 @@ export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string
           ? PLAN_SECTION
           : name;
 
-/** The sections in the order Settings lists them: on the engine, the plans first. */
+/**
+ * The sections in the order Settings lists them: on the engine, the plans first, and what the bots
+ * do without asking after the subscriptions.
+ */
 export const sectionsOn = (engine: boolean): Array<[SettingsSection, string, string]> =>
   engine
-    ? [...SETTINGS_SECTIONS].sort((a, b) => Number(b[0] === "usage") - Number(a[0] === "usage"))
+    ? [...SETTINGS_SECTIONS]
+        .sort((a, b) => Number(b[0] === "usage") - Number(a[0] === "usage"))
+        .flatMap<[SettingsSection, string, string]>((each) =>
+          each[0] === "accounts" ? [each, ["allowed", ALLOWED_LABEL, ""]] : [each],
+        )
     : SETTINGS_SECTIONS;

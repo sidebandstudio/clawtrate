@@ -159,6 +159,7 @@ import { ExchangePage } from "./work/ExchangePage.tsx";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
 import {
+  closeOpened,
   foundElement,
   foundWords,
   itemOf,
@@ -166,6 +167,7 @@ import {
   newerMention,
   NEWER_WORDS,
   onScreen,
+  openForWords,
   ringTarget,
   unfound,
   type Newer,
@@ -1767,6 +1769,7 @@ export function Shell({
         endFound.current?.();
         endFound.current = null;
         openFoldsAround(unit);
+        openForWords(unit, reveal.term);
         // Kept clear of the header as it is brought into view (search.css), ringed only where the
         // ring sits on it whole.
         const ring = ringTarget(unit);
@@ -1915,6 +1918,7 @@ export function Shell({
       ? {
           label: left.at === left.task.key ? WAY_BACK_WORDS.here : WAY_BACK_WORDS.chat(leftName),
           go: () => {
+            closeOpened(mainRef.current);
             // Where it is drawn, the chat goes back to the place at once; else it opens there.
             returnTo(left.task.key, left.place);
             flushSync(() => {

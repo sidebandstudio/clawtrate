@@ -10,6 +10,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import {
   deniedWords,
   denyingRule,
+  denyRule,
   ENGINE_RECEIPT,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
@@ -165,8 +166,8 @@ const NOT_MANAGING =
 export interface ToolEndpointOptions {
   /** Absent while off. A standalone Mac engine without its app gets null. */
   computerHost?: ComputerHost | null;
-  /** The engine's own name for its computer, as its welcome gives it. */
-  computerName?: string;
+  /** What a sentence calls the engine's computer now (`computerNames`). */
+  computerName?: () => string | undefined;
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
   google?: GoogleUse;
   record: EngineRecord;
@@ -232,10 +233,7 @@ interface Grant {
   heard: boolean;
   /** How many calls of the engine's tools it ran for this session. */
   ran: number;
-  /**
-   * The session runs on a machine bots work on: that machine's program holds the bot's rules, and
-   * so does this endpoint, as a machine can call it on its own.
-   */
+  /** The session runs on a machine bots work on, which can call this endpoint on its own. */
   readonly elsewhere: boolean;
   readonly waiting: GrantCalls["waiting"];
   /** The engine asks the person about this session's calls itself (`asking.ts`). */
@@ -546,11 +544,17 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const runningTurnOf = (taskId: string): string | undefined =>
     record.snapshot(taskId, 1).turns.find((each) => each.status === "running")?.id;
 
-  /** Refuses a call of `tool` that the bot's own rules deny, as they are now. */
-  const heldToRules = (botId: string, tool: string): void => {
+  /**
+   * Refuses a call of `tool` that the bot's own rules deny, as they are now, with a row in the
+   * task's chat that says what was blocked and by which rule, as for a call its program refuses.
+   */
+  const heldToRules = ({ botId, taskId }: Grant, tool: string): void => {
     const deny = record.view((state) => state.bot(botId)?.rules?.deny) ?? [];
     const rule = denyingRule(deny, `mcp__${TOOL_SERVER_NAME}__${tool}`);
-    if (rule !== undefined) throw new ToolRefusal(refusalText(deniedWords(rule)));
+    if (rule === undefined) return;
+    const what = deniedWords(rule);
+    commit("turn.notice", { taskId, blocked: what, rule: denyRule(rule) });
+    throw new ToolRefusal(refusalText(what));
   };
 
   /** Refuses a call of a tool in `MANAGING` to a turn whose words may not change settings. */
@@ -625,8 +629,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             if (madeIn === undefined || madeIn !== running || !ours) {
               throw new ToolRefusal(NOT_ITS_TURN);
             }
-            heldToRules(grant.botId, tool.name);
           }
+          // Whatever program made the call, and whether or not it asks first.
+          heldToRules(grant, tool.name);
           // This call's own turn, so a tool can hold what it does to the turn that asked for it.
           const turnId = claim?.turnId ?? madeIn ?? runningTurnOf(grant.taskId);
           const call = {
@@ -654,7 +659,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             if (!done && asking && asksFirst(tool, count)) {
               const held = () => {
                 notHandedOff();
-                heldToRules(grant.botId, tool.name);
+                heldToRules(grant, tool.name);
                 heldToWords(tool, turnId);
               };
               await askPerson(tool, input, call, held);

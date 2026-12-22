@@ -120,6 +120,11 @@ export interface Message {
     /** Scheduled local calendar and clock fields encoded with Date.UTC, for readers missing this zone. */
     wallAt: number;
   };
+  /**
+   * On the line that says its bot has used its runs for the day: how many those were. Separate from
+   * `line`, as `missedRun` is.
+   */
+  runsUsed?: number;
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */
@@ -1570,6 +1575,8 @@ export type BotPermissions = (typeof PERMISSIONS)[number];
  * it. A person sets it with `bot.update`; `closedTo: []` opens the bot to everyone again.
  */
 export type BotClosedTo = "all" | readonly string[];
+/** The most runs a day a bot's limit can be set to. */
+export const RUNS_A_DAY_MAX = 1000;
 /** A bot's `closedTo` names at most this many bots. */
 export const CLOSED_TO_MAX_BOTS = 64;
 
@@ -1809,13 +1816,20 @@ export interface ShellBot {
   /** The other bots it takes no new task from; there only when set (see `BotClosedTo`). */
   closedTo?: BotClosedTo;
   /**
+   * How many runs it may have in a day, 1 to `RUNS_A_DAY_MAX`, as a person set it with
+   * `bot.update`; null for no limit. Absent from an engine that has none to set. `bot.runs` says how
+   * many it has had.
+   */
+  runsADay?: number | null;
+  /**
    * What the engine stops it from doing, as a person set it with `bot.update` (`rules: null`
    * clears them); there only when set. Its own agent can't change them.
    */
   rules?: BotRules;
   /**
-   * With `rules`: whether its agent's program holds each one now (`RULES_ENFORCED`). A turn of a
-   * bot with a rule `not-enforced` does not run.
+   * With `rules`: whether its agent's program holds each one now (`RULES_ENFORCED`, and what a
+   * session of it last said of its tool servers). A turn of a bot with a rule it can't hold does
+   * not run.
    */
   ruleStatus?: RuleStatuses;
   /**
@@ -1824,9 +1838,20 @@ export interface ShellBot {
    */
   allowed?: AllowedAction[];
   /**
+   * With `allowed`: when each was allowed, in the same order; null where the record can't say. Beside
+   * them, not in them, as an app sends an action back whole to take it away.
+   */
+  allowedAt?: (number | null)[];
+  /**
+   * The agent programs (`claude`) told "always" themselves for this bot, by an app from
+   * before the engine kept the list. They may still go by it; `allowed` doesn't say what. Absent
+   * for none, and from an older engine.
+   */
+  keptAlways?: string[];
+  /**
    * The tools a session of its agent's program last said it has, by the program's names (`Bash`,
-   * `mcp__mail__send`, `mcp__<server>` for a tool server), sorted; only names `deny` takes. There
-   * only once a session of its agent now said them.
+   * `mcp__mail__send`, `mcp__<server>` for a tool server), sorted; only names `deny` takes and a
+   * rule can hold. There only once a session of its agent now said them.
    */
   tools?: string[];
   /** The subscription it runs on; its agent's default (whose id is the agent) unless one is named. */
@@ -2370,6 +2395,16 @@ export interface WorkCounts<Row extends WorkCountRow = WorkCountRow> {
   countedFrom?: number;
 }
 
+/** What `bot.runs` answers. */
+export interface BotRuns {
+  /** The bot's limit, null for none. */
+  runsADay: number | null;
+  /** Its runs today, those that wait to start among them: counted whether or not it has a limit. */
+  used: number;
+  /** When the next day starts, by the engine's computer: an engine time in milliseconds. */
+  resetsAt: number;
+}
+
 /** An agent program as `help.check` tells it: as last looked at, never looked at again for it. */
 export interface HelpProgram {
   agent: BotAgent;
@@ -2474,6 +2509,8 @@ export interface ConnectionAccess {
  */
 export interface ShellMachine extends DeviceSummary {
   agents?: { agent: BotAgent; state: Exclude<AgentState, "looking"> }[];
+  /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
+  bringing?: true;
 }
 
 /**

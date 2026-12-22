@@ -190,3 +190,15 @@ it.each<[string, Partial<StartEngineOptions>]>([
     refused: "This task isn't on studio.",
   });
 });
+
+it("#4509: an engine's welcome gives its computer's full name, and its sentences leave .local out", async () => {
+  const { me, welcomes } = await working({
+    computer: { host: "studio.local", os: "macOS", arch: "arm64" },
+    control: { platform: "darwin" },
+    computerHost: { perform: vi.fn(), close: vi.fn(), preview: vi.fn() },
+  });
+  expect(welcomes[1]).toMatchObject({ computer: { host: "studio.local" } });
+  expect(await call(me, "computer.view", { taskId: "none", full: true })).toEqual({
+    refused: "This task isn't on studio.",
+  });
+});

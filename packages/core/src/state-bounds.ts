@@ -1495,6 +1495,8 @@ const connection = object<ConnectionState>()({
     version: NAME,
     why: ENUM,
     sharing: FLAG,
+    service: FLAG,
+    launcher: FLAG,
     offer: ENUM,
     app: ENUM,
   }),
@@ -1527,6 +1529,9 @@ const bot = flagged<Bot>()({
   instructionsRev: NUMBER,
   rules: json(MAX_BOT_RULES_CHARS),
   allowed: json(MAX_BOT_ALLOWED_CHARS),
+  // A time or null for each of the 64 actions the engine keeps at most (`ALLOWED_MAX`).
+  allowedAt: json(1_024),
+  keptAlways: list(8, ENUM),
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   archivedTasks: NUMBER,
   worksOn: ID,
@@ -2433,6 +2438,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         8,
         object<NonNullable<WorkMachine["agents"]>[number]>()({ agent: ENUM, state: ENUM }),
       ),
+      bringing: FLAG,
     }),
   ),
   connections: object<ConnectionsState>()({

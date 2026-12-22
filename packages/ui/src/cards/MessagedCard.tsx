@@ -749,11 +749,12 @@ export function ReceivedCardView({
 
   // Another bot's message: the same short line as the sender's, with the sender's Clawling, opening
   // to the exchange. The sweep runs while this run is in flight; the sender's Clawling only rests,
-  // since nothing says what the sender is doing.
+  // since nothing says what the sender is doing. A search hit on the message lands on it.
   return (
     <details
       className="peer-line"
       data-run-id={run?.id}
+      data-received={message.itemId}
       data-target="from"
       data-state={state}
       data-connection={lost ? "lost" : undefined}
@@ -781,7 +782,7 @@ export function ReceivedCardView({
 /**
  * A message no card accounts for: a line that opens to the text and its Raw; on the engine, also
  * to the task it came from when the record names one (a reply that came back after its sender's
- * wait ended).
+ * wait ended). A search hit on the message lands on it.
  */
 export function IncomingLine({ message }: { message: InterSessionMessage }) {
   const env = useCardEnv();
@@ -790,7 +791,7 @@ export function IncomingLine({ message }: { message: InterSessionMessage }) {
   // On the engine, the reply's own record of the task it was written in.
   const from = env.connection.engine === true ? message.sourceSessionKey : null;
   return (
-    <details className="event-details" data-testid="incoming-line">
+    <details className="event-details" data-received={message.itemId} data-testid="incoming-line">
       <summary className="event-line">
         Message from <Avatar bot={botFor(env.bots, senderId, senderName)} />
         <b>{senderName}</b>
