@@ -117,8 +117,7 @@ interface Grant {
   readonly taskId: string;
   /** Each request in flight, by its abort. */
   readonly calls: Set<AbortController>;
-  /** `start_task`'s count, for the turn that last used it. */
-  started: { turnId: string; count: number; handedOff?: boolean } | undefined;
+  started: ({ turnId: string } & ReturnType<ToolContext["startedThisTurn"]>) | undefined;
   /** The tickets made for this session's calls and not yet taken, each with its work item. */
   readonly tickets: Map<string, { turnId: string; itemId: string }>;
   /** With receipts on: each answered call's receipt not yet taken, with what the call was. */
@@ -465,7 +464,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const madeIn = grant.elsewhere && typeof said === "string" ? said : undefined;
     for (const tool of TOOLS) register(server, tool, context, grant, madeIn);
     if (computer) register(server, computer.tool, context, grant, madeIn);
-    for (const tool of google) register(server, tool, context, grant, madeIn);
+    if (!grant.elsewhere) {
+      for (const tool of google) register(server, tool, context, grant, madeIn);
+    }
     // Plain JSON: no tool sends anything before its result, so no call needs a stream.
     const transport = new StreamableHTTPServerTransport({
       maxRequestBodySize: MAX_TOOL_REQUEST_BYTES,

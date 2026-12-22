@@ -1072,6 +1072,12 @@ One machine holds every bot, and each bot works on a machine the person chooses 
 - **A bot on the home runs as the person's user.** It can open the control socket, pair a device and so make a work code. The check that holds is the joining computer's own: its person enters the code there and turns on its switch. Every machine that joins is listed on the home.
 - **The joining computer's switch and limit are kept in its engine's home** (`work.json`). A bot working there at "No limit" can change anything its user can, these included. At a lower limit, the agent program's own permission mode is what keeps the bot out of them.
 
+## What a bot on another machine can read
+
+Under [the person's machine is theirs](../AGENTS.md#the-persons-machine-is-theirs), a turn gets the least authority it needs. Choosing another computer for a bot gives that computer access only to the bot's own folder, memory and tasks. The shared personal profile and connected accounts stay on the engine's computer. A remote turn cannot read or change them.
+
+A brief, scheduled or requested, draws only on that bot's work. Linking another bot's task does not grant access to it. The bot can still message other bots, so it gets their names and the replies they send it. Their jobs and conversations stay private. A turn on the engine's computer keeps its usual access.
+
 ## A machine bots work on: while it is away
 
 - **The home says only what it can know.** It sees a link as gone within about a minute, from the socket's ping. A disconnect can't tell sleep from a lost network, so the screens say "isn't connected" and when the home last heard from the machine, never "asleep".

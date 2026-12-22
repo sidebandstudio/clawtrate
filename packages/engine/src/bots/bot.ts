@@ -146,6 +146,9 @@ export const withClosedTo = (
   closedTo: BotClosedTo | null | undefined,
 ): { closedTo?: BotClosedTo } => (closedTo == null ? {} : { closedTo });
 
+/** The home is null on a bot or database row and absent on a turn. */
+export const worksElsewhere = (worksOn: string | null | undefined): boolean => worksOn != null;
+
 /** Whether a bot closed to `closedTo` takes no new task from the bot `botId`. */
 export const isClosedTo = (closedTo: BotClosedTo | null | undefined, botId: string): boolean =>
   closedTo === "all" || (closedTo?.includes(botId) ?? false);

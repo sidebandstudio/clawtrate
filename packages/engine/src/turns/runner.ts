@@ -48,6 +48,7 @@ import type {
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { briefRunText, freezeBrief, handedBrief } from "../briefs/state.ts";
+import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import { learnedSkills, type SeenSkill } from "../bots/learned.ts";
@@ -485,8 +486,16 @@ function inputOf(
  * The linked tasks as the agent is given them: each one's id and name, not what the app shows of
  * it; one the person unlinked is left out.
  */
-const turnLinks = (links: readonly TaskLink[]): TurnLink[] =>
-  links.filter((link) => link.state !== "unlinked").map(({ taskId, name }) => ({ taskId, name }));
+const turnLinks = (record: EngineRecord, held: Held, links: readonly TaskLink[]): TurnLink[] =>
+  record.view((state) =>
+    links
+      .filter(
+        (link) =>
+          link.state !== "unlinked" &&
+          (!worksElsewhere(held.machine) || state.task(link.taskId)?.botId === held.botId),
+      )
+      .map(({ taskId, name }) => ({ taskId, name })),
+  );
 
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
@@ -1543,7 +1552,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const { saved, subscription, moved, resume } = carriedOn(task, bot, adapter, openedIn, machine);
     if (machine === undefined) linkFor(turn, task.botId);
     const ownPermissions = adapter.capabilities().ownPermissions === true;
-    const start = startOf(task, messages, bot, adapter, machine !== undefined);
+    const elsewhere = worksElsewhere(machine);
+    const start = startOf(task, messages, bot, adapter, elsewhere);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session. Its calls of the engine's
     // tools are told to this session's turns alone.
@@ -1554,7 +1564,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // that says so of its program never lets a call go without one.
       ...((machine === undefined ? adapter : agents.get(bot.agent))?.capabilities()
         .engineReceipts === true && { receipts: true }),
-      ...(machine !== undefined && { elsewhere: true }),
+      elsewhere,
     });
     const secrets = [...(bot.secrets ?? []), ...(granted ? [granted.toolServer.bearerToken] : [])];
     // What was said before this turn's message, for a conversation that turns out new. A resumed
@@ -1862,7 +1872,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         record.view(
           (state) => state.sentByClient(message.id) && runsCommand(state, task.botId, message.text),
         );
-      const note = command ? undefined : situation?.note(task, held.told);
+      const elsewhere = worksElsewhere(held.machine);
+      const note = command ? undefined : situation?.note(task, held.told, elsewhere);
       if (note !== undefined) turn.told = note.told;
       // A message another bot's agent sent says whose it is, even once that bot is gone; a run of
       // a check-in the bot scheduled is its own words from before.
@@ -1891,7 +1902,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         ...(replies.length === 0 ? {} : { replies }),
       });
       turn.sending = true;
-      const links = turnLinks(message.links);
+      const links = turnLinks(record, held, message.links);
       // A command's turn gives the program its words first, so the next ordinary turn hands it
       // over. A conversation that goes on is given it only as a note: its agent gives it no history.
       const history = command ? undefined : held.history;
@@ -1903,9 +1914,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         message,
         timeZone,
         readTask: held.revoke !== undefined,
+        elsewhere,
       });
       const lateHandoff =
-        late.length === 0 ? undefined : lateRepliesHandoff(record, { replies: late, timeZone });
+        late.length === 0
+          ? undefined
+          : lateRepliesHandoff(record, {
+              replies: late,
+              timeZone,
+              readReplies: elsewhere && held.revoke !== undefined,
+            });
       // And told, as its input goes, what the record holds now of what was frozen: never more.
       const briefRoutine = message.checkInId === null ? undefined : handedBrief(record, briefIds);
       const started =
@@ -2024,7 +2042,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // mid-turn.
             const message = record.view((state) => state.message(messageId));
             const steered = message === undefined ? [] : given(turn, message);
-            const links = turnLinks(message?.links ?? []);
+            const links = turnLinks(record, held, message?.links ?? []);
             const words = guardMark(withQuotes(text, message?.quotes));
             const input = {
               // A steer said on a call carries the same note its turn would.
@@ -2130,7 +2148,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const bot = await (resolveBot.preview ?? resolveBot)(task.botId, task.id);
       const adapter = bot && agents.get(bot.agent);
       const machine = record.view((state) => state.bot(task.botId)?.worksOn) ?? undefined;
-      const start = bot && startOf(task, messages, bot, adapter, machine !== undefined);
+      const elsewhere = worksElsewhere(machine);
+      const start = bot && startOf(task, messages, bot, adapter, elsewhere);
       if (bot === undefined || adapter === undefined || start === undefined) return undefined;
       // As `sessionFor` decides, opening nothing: a session kept goes on from what it was told; a
       // resumed one was told nothing, so its note tells everything; a new one, since its start.
@@ -2142,7 +2161,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : carriedOn(task, bot, adapter, confirmedHome(bot), machine).resume === null
             ? start.told
             : undefined;
-      const note = situation!.note(task, told, title);
+      const note = situation!.note(task, told, elsewhere, title);
       return { bot, parts: start.parts, note: note.context };
     },
     async close() {

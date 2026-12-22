@@ -2,6 +2,7 @@ import { z } from "zod";
 import { engineToolPrompt } from "@clawtrate/agents";
 import { sameName } from "../bots/record.ts";
 import { cutAtWord } from "../tasks/commands.ts";
+import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { MAX_TASK_CHAIN } from "./record.ts";
 import { defineTool, MAX_TASKS_PER_TURN, refuse, startCounted } from "./tool.ts";
 import { MAX_ASKED_BOT_CHARS, MAX_ASKED_CHARS } from "../wire/frames.ts";
@@ -47,7 +48,7 @@ export const messageBot = defineTool({
     "Sends a message to another bot: it starts a new task of that bot, marked as coming from you, " +
     "which that bot works on by itself. Your message is all it is given of this task, so say " +
     "what it needs. With wait, holds until that bot's first turn ends and returns its reply; " +
-    "without, returns the new task's id at once (read_task reads it), and the reply comes back " +
+    "without, returns the new task's id at once, and the reply comes back " +
     "to this task as a message from that bot. When too many calls already wait, it returns the " +
     "id at once, says it did not wait, and the reply comes back the same way. A reply that comes " +
     "after a wait ended comes back to this task too, and you see it on your next turn. A reply does not " +
@@ -87,6 +88,10 @@ export const messageBot = defineTool({
         `${started} It did not wait for the reply: too many calls are waiting already.`,
       );
     }
+    const caller =
+      context.elsewhere && context.turnId !== undefined
+        ? context.startedThisTurn(context.turnId)
+        : undefined;
     const turnId = events.find((event) => event.kind === "message.sent")?.payload.startsTurn;
     let ended;
     try {
@@ -109,15 +114,21 @@ export const messageBot = defineTool({
     if (ended.kind === "turn.cancelled") {
       return naming(`${started} Its turn was cancelled before it started, so there is no reply.`);
     }
-    const reply = context.record
-      .snapshot(taskId, 20)
-      .messages.filter((each) => each.role === "bot" && each.turnId === turnId)
-      .map((each) => each.text)
-      .join("\n\n");
     if (ended.payload.status !== "finished") {
       // The task was started, so the call still names it: said, not refused.
       return naming(`${started} Its turn ended ${String(ended.payload.status)} without a reply.`);
     }
-    return naming(cutAtWord(reply, MAX_REPLY_CHARS));
+    const messages = context.record.view((state) => state.messageBotReply(context.taskId, taskId));
+    const reply = messages.map((each) => each.text).join("\n\n");
+    const preview = cutAtWord(reply, MAX_REPLY_CHARS);
+    const first = messages[0];
+    if (caller && first && (preview !== reply || reply.length > MAX_TOOL_RESULT_CHARS)) {
+      // A waited reply never lands in the sender's history. Keep just that reply for this turn.
+      (caller.replies ??= new Map()).set(first.id, { ...first, text: reply, fromBot: target.id });
+      return naming(
+        `For the full reply, call read_task with message_id "${first.id}" and no task_id this turn.\n${preview}`,
+      );
+    }
+    return naming(preview);
   },
 });

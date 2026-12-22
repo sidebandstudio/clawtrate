@@ -330,6 +330,7 @@ export interface Situation {
   note(
     task: Task,
     told: Told | undefined,
+    elsewhere: boolean,
     title?: string,
   ): { context: string; told: Told; unlinked?: readonly UntoldUnlink[] };
 }
@@ -351,7 +352,7 @@ export function createSituation(options: {
       return "";
     }
   };
-  const told = (task: Task): Told => {
+  const told = (task: Task, elsewhere: boolean): Told => {
     const bots = record.view((state) => state.bots()).filter((bot) => bot.status !== "removed");
     // A bot closed to this one is not told of, so it is not asked to message it.
     const others = bots.filter(
@@ -364,7 +365,7 @@ export function createSituation(options: {
       // Only those that are told have their job read.
       others: others.map((bot, index) => ({
         name: bot.name,
-        job: index < OTHERS_SHOWN ? jobOf(bot.id) : "",
+        job: !elsewhere && index < OTHERS_SHOWN ? jobOf(bot.id) : "",
       })),
     };
   };
@@ -383,7 +384,7 @@ export function createSituation(options: {
   };
   return {
     start(task, messages, bot, elsewhere = false) {
-      const facts = told(task);
+      const facts = told(task, elsewhere);
       const text = buildSituation({
         ...facts,
         ...(!elsewhere && { folder: bot.folder }),
@@ -415,11 +416,15 @@ export function createSituation(options: {
       ];
       return { text: joinParts(parts), parts, told: facts };
     },
-    note(task, last, title) {
+    note(task, last, elsewhere, title) {
       // The task as it is now: its title may have changed while the session opened.
       const now = record.snapshot(task.id, 1).task ?? task;
-      const current = told(title === undefined ? now : { ...now, title });
-      const unlinked = record.view((state) => state.untoldUnlinks(task.id));
+      const current = told(title === undefined ? now : { ...now, title }, elsewhere);
+      const unlinked = record.view((state) =>
+        state
+          .untoldUnlinks(task.id)
+          .filter((link) => !elsewhere || state.task(link.taskId)?.botId === task.botId),
+      );
       const context = buildTurnNote({
         now: clock.now(),
         timeZone: zone,

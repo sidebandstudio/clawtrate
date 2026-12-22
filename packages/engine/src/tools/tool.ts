@@ -2,7 +2,7 @@ import type { RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
 import { readBotBytes } from "../bots/index.ts";
 import type { EngineRecord } from "../record.ts";
-import type { CommitResult, Payload, StoredEvent } from "../types.ts";
+import type { CommitResult, Message, Payload, StoredEvent } from "../types.ts";
 import type { FileStore } from "./files.ts";
 
 /** What a tool may use. The bot and task are the token's; a tool never takes them from its input. */
@@ -49,7 +49,11 @@ export interface ToolContext {
    */
   holdWait(): (() => void) | undefined;
   /** The tasks this token's turn has started so far, with `start_task` and `message_bot`. */
-  startedThisTurn(turnId: string): { count: number; handedOff?: boolean };
+  startedThisTurn(turnId: string): {
+    count: number;
+    handedOff?: boolean;
+    replies?: Map<string, Message>;
+  };
 }
 
 /** One turn starts at most this many tasks, with `start_task` and `message_bot` together. */

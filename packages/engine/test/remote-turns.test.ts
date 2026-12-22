@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   AcpAdapter,
   CodexAdapter,
+  ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
   OPENCODE,
   ScriptedAgent,
@@ -22,6 +23,8 @@ import {
   type ScriptStep,
   type StartProgram,
 } from "@clawtrate/agents";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -69,6 +72,7 @@ import {
   SWITCH_OFF,
   TOO_MANY_SESSIONS,
 } from "../src/work.ts";
+import { memoryKeychain } from "../src/connections/keychain.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 // The switch is read again as each of the home's frames comes, as well as when the machine's home
@@ -131,7 +135,7 @@ const kept = (engineHome: string): string[] =>
  * The home's own agent, which never runs a turn bound to a machine: every session is kept. It
  * carries a conversation on whenever it is asked to.
  */
-function homeAgent(opened: OpenSessionInput[]): AgentAdapter {
+function homeAgent(opened: OpenSessionInput[], reply: { text: string }): AgentAdapter {
   return {
     kind: "scripted",
     capabilities: () =>
@@ -142,7 +146,7 @@ function homeAgent(opened: OpenSessionInput[]): AgentAdapter {
     look: async () => ({ found: true, signedIn: true }),
     openSession: (input) => {
       opened.push(input);
-      return new ScriptedAgent({ turns: [[{ type: "say", pieces: ["At home"] }]] }).openSession(
+      return new ScriptedAgent({ turns: [[{ type: "say", pieces: [reply.text] }]] }).openSession(
         input,
       );
     },
@@ -152,22 +156,24 @@ function homeAgent(opened: OpenSessionInput[]): AgentAdapter {
 /**
  * A home with Pip, which works on a machine that joined it, and that machine's `work` running with
  * `machineAgent` as its own Codex. `set` is written to Pip's row while the home is stopped; `before`
- * runs while Pip still works at home.
+ * runs while Pip still works at home. With a null set, Pip keeps working at home.
  */
 async function machineAndHome(
   machineAgent: AgentAdapter,
-  set = "subscription_chosen = 1",
-  before?: (me: Peer, taskId: string) => Promise<void>,
+  set: string | null = "subscription_chosen = 1",
+  before?: (me: Peer, taskId: string, botId: string) => Promise<void>,
 ) {
   const engineHome = join(tempDir("engine-home-"), "home");
   const atHome: OpenSessionInput[] = [];
   const clock = manualClock();
-  const start = async () => {
+  const reply = { text: "At home" };
+  const start = async (agent = homeAgent(atHome, reply)) => {
     const running = await startEngine({
       home: engineHome,
       remoteTurns: true,
+      google: { clientId: "test", groups: ["mail", "calendar"], keychain: memoryKeychain() },
       ownerSecret: SECRET,
-      agents: new Map([["codex", homeAgent(atHome)]]),
+      agents: new Map([["codex", agent]]),
       env: { ONLY_AT_HOME: "home-value" },
       clock,
     });
@@ -201,13 +207,15 @@ async function machineAndHome(
   });
   const task = await command(first.me, "task.create", { botId, title: "Plan" });
   const taskId = (task.made as string[])[0]!;
-  await before?.(first.me, taskId);
+  await before?.(first.me, taskId, botId);
   await first.running.close();
-  const db = new DatabaseSync(join(engineHome, "record.sqlite"));
-  db.prepare(`UPDATE bots SET works_on = ?, ${set} WHERE id = ?`).run(machineId, botId);
-  db.close();
+  if (set !== null) {
+    const db = new DatabaseSync(join(engineHome, "record.sqlite"));
+    db.prepare(`UPDATE bots SET works_on = ?, ${set} WHERE id = ?`).run(machineId, botId);
+    db.close();
+  }
 
-  const home = await start();
+  const home = await start(set === null ? machineAgent : undefined);
   const stop = new AbortController();
   const running = startWork({
     home: work,
@@ -226,7 +234,7 @@ async function machineAndHome(
   );
   const send = (text: string) => command(home.me, "message.send", { taskId, text });
   const turns = async () => (await snapshot(home.me, taskId)).turns;
-  return { ...home, engineHome, work, botId, taskId, machineId, atHome, send, turns, clock };
+  return { ...home, engineHome, work, botId, taskId, machineId, atHome, send, turns, clock, reply };
 }
 
 const MODES = ["read-only", "ask", "auto-edit", "full-access"] as const;
@@ -396,8 +404,225 @@ function proxyCall(
   });
 }
 
+async function withWork(agent: ScriptedAgent, local = false) {
+  let other = "";
+  let own = "";
+  const at = await machineAndHome(agent, local ? null : undefined, async (me, _, botId) => {
+    const made = await command(me, "bot.create", {
+      name: "Ada",
+      job: "Tracks shipments.",
+      agent: "codex",
+    });
+    const ada = (made.made as string[])[0]!;
+    const finish = async (id: string, title: string) => {
+      const task = await command(me, "task.create", { botId: id, title });
+      const taskId = (task.made as string[])[0]!;
+      expect(await command(me, "message.send", { taskId, text: "Report." })).toMatchObject({
+        ok: true,
+      });
+      await settle(async () =>
+        expect((await snapshot(me, taskId)).turns).toMatchObject([{ status: "finished" }]),
+      );
+      return taskId;
+    };
+    own = await finish(botId, "Own report");
+    other = await finish(ada, "Shipment report");
+    for (const [scope, text] of [
+      ["personal", "Prefers jasmine tea."],
+      ["bot", "Keep notes short."],
+    ]) {
+      expect(
+        (await ask(me, "call", "bot.memory.add", { botId, scope, text })).refused,
+      ).toBeUndefined();
+    }
+  });
+  return { ...at, own, other };
+}
+
+async function reading(local = false) {
+  const agent = scripted(
+    [{ type: "ask", id: "q1", kind: "question", prompt: "Ready?" }],
+    [{ type: "ask", id: "q2", kind: "question", prompt: "Done?" }],
+  );
+  const at = await withWork(agent, local);
+  await command(at.me, "message.send", {
+    taskId: at.taskId,
+    text: "Report.",
+    links: [at.own, at.other],
+  });
+  await settle(() => expect(agent.started).toHaveLength(1));
+  return { ...at, agent, ...(await toolClient(agent)) };
+}
+
+async function toolClient(agent: ScriptedAgent) {
+  const session = agent.opened.at(-1)!;
+  const server = session.toolServer!;
+  const client = new Client({ name: "test", version: "1" });
+  const headers = { Authorization: `Bearer ${server.bearerToken}` };
+  await client.connect(
+    new StreamableHTTPClientTransport(new URL(server.url), { requestInit: { headers } }),
+  );
+  onTestFinished(() => client.close());
+  const turn = agent.started.at(-1)!;
+  const call = async (name: string, args: Frame = {}) => {
+    const ticket = server.ticket!(turn.turnId, `item-${++ids}`);
+    const result = await client.callTool({
+      name,
+      arguments: args,
+      _meta: { [ENGINE_TICKET]: ticket },
+    });
+    return {
+      error: result.isError === true,
+      started: (result.content as { uri?: string }[])[1]?.uri?.split("/").at(-1),
+      text: (result.content as { text: string }[])[0]!.text,
+    };
+  };
+  return { instructions: session.instructions, turn, call, client };
+}
+
 // Each starts two engines, one twice, and links them.
 describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
+  it("#2531: a session on another machine gets its bot's memory without the personal profile", async () => {
+    const { instructions } = await reading();
+    expect(instructions).toContain("Keep notes short.");
+    expect(instructions).not.toContain("Prefers jasmine tea.");
+  });
+
+  it("#2531: a turn on another machine can change bot and task memory but cannot touch personal memory", async () => {
+    const { call, engineHome } = await reading();
+    const profile = join(engineHome, "profile", "USER.md");
+    const before = readFileSync(profile, "utf8");
+    for (const scope of ["bot", "task"]) {
+      expect(await call("remember", { scope, text: "Use a table." })).toMatchObject({
+        error: false,
+      });
+    }
+    const scope = "personal";
+    const item = "Prefers jasmine tea.";
+    const text = "Prefers coffee.";
+    for (const result of [
+      await call("remember", { scope, text }),
+      await call("replace_memory", { scope, item, text }),
+      await call("forget", { scope, item }),
+    ]) {
+      expect
+        .soft(result)
+        .toEqual({ error: true, text: "On another computer, a bot keeps only its own memory." });
+    }
+    expect(readFileSync(profile, "utf8")).toBe(before);
+  });
+
+  it("#2531: start_brief on another machine lists and counts only the bot's own work", async () => {
+    const { call } = await reading();
+    const brief = await call("start_brief");
+    expect(brief.text).toContain("Own report");
+    expect(brief.text).not.toContain("Shipment report");
+    expect(brief.text).toContain('"overnight_total": 1');
+  });
+
+  it("#2531: a scheduled brief on another machine gets only the bot's own work", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Done."] }]);
+    const { me, botId, clock } = await withWork(agent);
+    const made = await command(me, "checkin.create", {
+      botId,
+      name: "Morning brief",
+      text: "Write my brief.",
+      target: "new-task",
+      schedule: { kind: "once", at: clock.now() + 5_000 },
+      purpose: "brief",
+      reads: [{ kind: "overnight" }],
+      deliver: { chat: true, phone: false },
+    });
+    expect(made).toMatchObject({ ok: true });
+    clock.advance(5_000);
+    await settle(() => expect(agent.started).toHaveLength(1));
+    const brief = agent.started[0]!.context;
+    expect(brief).toContain("Own report");
+    expect(brief).not.toContain("Shipment report");
+    expect(brief).toContain('"overnight_total": 1');
+  });
+
+  it("#2531: instructions and later notes on another machine name reachable bots without their jobs", async () => {
+    const agent = scripted(
+      [{ type: "say", pieces: ["One."] }],
+      [{ type: "say", pieces: ["Two."] }],
+    );
+    const at = await withWork(agent);
+    await at.send("Hello.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const instructions = agent.opened[0]!.instructions;
+    expect(instructions).toContain("Ada");
+    expect.soft(instructions).not.toContain("Tracks shipments.");
+    await command(at.me, "bot.create", { name: "Otto", job: "Plans routes.", agent: "codex" });
+    await at.send("Again.");
+    await settle(() => expect(agent.started).toHaveLength(2));
+    const note = agent.started[1]!.context;
+    expect(note).toContain("Otto");
+    expect(note).not.toContain("Plans routes.");
+  });
+
+  it("#2531: a linked task of another bot gives a remote turn neither its name nor its messages", async () => {
+    const { call, turn, own, other } = await reading();
+    expect((await call("read_task", { task_id: own })).text).toContain("Own report");
+    expect.soft(await call("read_task", { task_id: other })).toMatchObject({ error: true });
+    expect(turn.links).toEqual([{ taskId: own, name: "Own report" }]);
+  });
+
+  it("#2531: a remote bot can finish reading a long message_bot reply without reading the other task", async () => {
+    const { call, client, taskId, own, reply, me, agent, turn } = await reading();
+    reply.text = "A".repeat(9000) + "End.";
+    const tools = (await client.listTools()).tools;
+    expect
+      .soft(tools.find((tool) => tool.name === "message_bot")?.description)
+      .not.toContain("read_task reads it");
+    const sent = await call("message_bot", { bot: "Ada", message: "Details?", wait: true });
+    expect(sent.error).toBe(false);
+    expect(sent.text).not.toContain("End.");
+    const message_id = /message_id "([^"]+)"/.exec(sent.text)?.[1];
+    expect(message_id).toBeTruthy();
+    const read = await call("read_task", { message_id });
+    expect(JSON.parse(read.text)).toMatchObject({ id: taskId, messages: [{ text: reply.text }] });
+    expect(sent.started).toBeTruthy();
+    expect((await call("read_task", { task_id: sent.started })).error).toBe(true);
+    expect((await call("read_task", { task_id: own, message_id })).error).toBe(true);
+
+    const later = await call("message_bot", { bot: "Ada", message: "More?" });
+    expect(later.error).toBe(false);
+    await command(me, "request.answer", {
+      turnId: turn.turnId,
+      requestId: "q1",
+      answer: { text: "Yes." },
+    });
+    await settle(() => expect(agent.started).toHaveLength(2));
+    const returned = /message_id "([^"]+)"/.exec(agent.started[1]!.context ?? "")?.[1];
+    expect(returned).toBeTruthy();
+    const next = await toolClient(agent);
+    const full = await next.call("read_task", { message_id: returned });
+    expect(JSON.parse(full.text)).toMatchObject({ id: taskId, messages: [{ text: reply.text }] });
+    expect((await next.call("read_task", { message_id })).error).toBe(true);
+  });
+
+  it("#2531: a remote session has no tools for accounts connected at home", async () => {
+    const { client } = await reading();
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).toContain("message_bot");
+    expect(names).not.toContain("read_calendar");
+    expect(names).not.toContain("read_gmail");
+    expect(names).not.toContain("save_gmail_draft");
+  });
+
+  it("#2531: at home a bot keeps the profile, other bots' jobs, linked tasks and their work in briefs", async () => {
+    const { instructions, call, other, client } = await reading(true);
+    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("read_calendar");
+    expect(instructions).toContain("Prefers jasmine tea.");
+    expect(instructions).toContain("Tracks shipments.");
+    expect(await call("remember", { scope: "personal", text: "Prefers coffee." })).toMatchObject({
+      error: false,
+    });
+    expect((await call("read_task", { task_id: other })).text).toContain("Shipment report");
+    expect((await call("start_brief")).text).toContain("Shipment report");
+  });
+
   it("#2531: runs there, on that machine's own program and sign-in, and its events land at home", async () => {
     // It names the file it made by its whole path on the machine, as a program does.
     const opened: OpenSessionInput[] = [];
