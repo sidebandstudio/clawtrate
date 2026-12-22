@@ -161,7 +161,7 @@ export class SlackRoom extends InstallationRoom {
 
   // --- In ------------------------------------------------------------------------------------
 
-  async slackEvent(envelope: unknown): Promise<void> {
+  override async slackEvent(envelope: unknown): Promise<void> {
     const { event_id, event_time, event: raw } = record(envelope) ?? {};
     const event = record(raw);
     const eventId = stableId(event_id);
@@ -259,7 +259,7 @@ export class SlackRoom extends InstallationRoom {
     await this.#say(spot, LINES.notLinked());
   }
 
-  async slackAction(payload: unknown): Promise<void> {
+  override async slackAction(payload: unknown): Promise<void> {
     const action = record(payload);
     const user = stableId(record(action?.user)?.id);
     const channel = stableId(record(action?.channel)?.id);

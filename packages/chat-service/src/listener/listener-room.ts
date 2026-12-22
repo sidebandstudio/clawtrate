@@ -136,7 +136,10 @@ export class ListenerRoom implements ListenerPort {
     return this.#ask(call, CALL_MS).answer;
   }
 
-  #ask(call: ListenerCall, ms: number): { answer: Promise<CallAnswer>; id: string; at?: RoomSocket } {
+  #ask(
+    call: ListenerCall,
+    ms: number,
+  ): { answer: Promise<CallAnswer>; id: string; at?: RoomSocket } {
     const id = randomToken(12);
     const busy = { ok: false, why: "slow-down" } as const;
     const at = this.#host.sockets().find((one) => one.state?.signed);

@@ -164,7 +164,9 @@ describe("A mention in a server", () => {
     expect(await server.press("see card-1", thread)).toMatchObject({ type: 4 });
     server.gateway.happen("MESSAGE_CREATE", server.message({ channel_id: thread }));
     server.gateway.happen("MESSAGE_CREATE", server.message());
-    await soon(() => expect(server.gateway.asked.at(-1)!.body.content).toContain("No bot of yours"));
+    await soon(() =>
+      expect(server.gateway.asked.at(-1)!.body.content).toContain("No bot of yours"),
+    );
     expect(engine.deliveries).toHaveLength(before);
   });
 
@@ -229,10 +231,7 @@ describe("A mention in a server", () => {
     const next = await at.engine.seen("event", (one) => one.eventId === more.id);
     expect(next).toMatchObject({ threadId: at.thread, placeId: CHANNEL, text: "canary-more" });
     await soon(() =>
-      expect(server.gateway.texts(at.thread)).toEqual([
-        LINES.ready(PERSON),
-        LINES.serverWorking(),
-      ]),
+      expect(server.gateway.texts(at.thread)).toEqual([LINES.ready(PERSON), LINES.serverWorking()]),
     );
     expect(server.gateway.asked.filter(({ call }) => call.endsWith("/threads"))).toHaveLength(1);
     // Without a mention it is only talk between people.
@@ -262,7 +261,10 @@ describe("A mention in a server", () => {
       server.gateway.happen("MESSAGE_CREATE", message);
       await soon(() => expect(server.gateway.texts(message.id)).toEqual([expected]));
     };
-    for (result of ["refused", "full"]) await line(LINES.serverNot(PERSON));
+    for (const no of ["refused", "full"] as const) {
+      result = no;
+      await line(LINES.serverNot(PERSON));
+    }
     result = "waiting";
     await line(LINES.serverWaiting(PERSON));
     engine.socket.terminate();
@@ -305,7 +307,10 @@ describe("A mention in a server", () => {
     await see(at);
     await server.press("post card-1", at.thread);
     await server.send(at.engine, at.delivery, { as: "card-gone", card: "card-1", posted: true });
-    await server.send(at.engine, at.delivery, { as: "post", text: "https://example.com @everyone" });
+    await server.send(at.engine, at.delivery, {
+      as: "post",
+      text: "https://example.com @everyone",
+    });
     const posts = [...server.gateway.asked, ...server.theirs()].filter(
       ({ call }) => /^(POST|PATCH) /.test(call) && !call.endsWith("/threads"),
     );

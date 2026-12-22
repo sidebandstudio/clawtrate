@@ -216,9 +216,7 @@ export class Mentions {
    * What a press is about when it is on one of these lines or copies. `not-yours` is for everyone
    * but the person who asked, and `over` for a card or thread whose link has ended.
    */
-  pressed(
-    action: Record<string, unknown>,
-  ): Pressed | "not-yours" | "over" | undefined {
+  pressed(action: Record<string, unknown>): Pressed | "not-yours" | "over" | undefined {
     const custom = record(action.data)?.custom_id;
     if (action.type !== 3 || typeof custom !== "string") return undefined;
     const [name, id = ""] = custom.split(" ");

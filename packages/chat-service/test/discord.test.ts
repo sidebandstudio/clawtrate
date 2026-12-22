@@ -55,7 +55,12 @@ const signedBy = ({ init }: { init: RequestInit }) => {
 };
 const said = async (request: { path: string; init: RequestInit }) => {
   const answer = await world.post(request);
-  return { status: answer.status, value: answer.ok ? await answer.json() : null };
+  // Null when it was refused.
+  const value = (answer.ok ? await answer.json() : null) as {
+    type: number;
+    data: { content: string; flags: number };
+  };
+  return { status: answer.status, value };
 };
 
 const signIn = async (engine: StandInEngine) => {

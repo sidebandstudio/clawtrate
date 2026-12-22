@@ -47,7 +47,7 @@ function incoming(size: number, more: () => void): Incoming {
   let over = false;
   let wake = () => {};
   async function* read() {
-    for (let left = size; left > 0; ) {
+    for (let left = size; left > 0;) {
       while (pieces.length === 0) {
         if (cut) throw new Error("The file was cut.");
         const { promise, resolve } = Promise.withResolvers<void>();
@@ -204,7 +204,11 @@ export class ServiceLink {
       if (frame.t === "hello") {
         const { nonce } = frame;
         // Signed for this service alone, so another one can't use it there.
-        if (frame.protocol !== CHAT_PROTOCOL || frame.origin !== origin || typeof nonce !== "string")
+        if (
+          frame.protocol !== CHAT_PROTOCOL ||
+          frame.origin !== origin ||
+          typeof nonce !== "string"
+        )
           return finish(null);
         const signature = sign(listenerSignInText({ origin, nonce }));
         return send({ t: "listener", protocol: CHAT_PROTOCOL, signature });
@@ -226,7 +230,8 @@ export class ServiceLink {
         return send({ t: "answer", id, answer: { ok: false, why: "slow-down" } });
       this.#calls += 1;
       this.asked += 1;
-      const own = asked.call === "file" ? incoming(asked.size, () => send({ t: "more", id })) : null;
+      const own =
+        asked.call === "file" ? incoming(asked.size, () => send({ t: "more", id })) : null;
       file = own ?? file;
       void call(asked, own?.body)
         .catch((): CallAnswer => ({ ok: null }))

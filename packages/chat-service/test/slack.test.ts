@@ -418,7 +418,7 @@ describe("a removal", () => {
     const answers: object[] = [];
     const socket: RoomSocket = {
       state: { id: "s", nonce: "", signed: true, at: 0 },
-      send: (text) => answers.push(JSON.parse(text)),
+      send: (data) => answers.push(JSON.parse(String(data))),
       close: () => {},
     };
     const working: Promise<unknown>[] = [];

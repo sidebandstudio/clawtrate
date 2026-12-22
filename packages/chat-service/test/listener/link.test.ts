@@ -50,9 +50,7 @@ describe("The listener and the service", () => {
     await server.world.restart();
     await soon(() => expect(listener.health()).toMatch(/service=1 .*waiting=0/));
     // The engine wasn't back yet, so its person was told. Nothing goes to the engine again.
-    await soon(() =>
-      expect(server.gateway.texts(DIRECT)).toContain(LINES.unreachable("Otto")),
-    );
+    await soon(() => expect(server.gateway.texts(DIRECT)).toContain(LINES.unreachable("Otto")));
     expect(engine.deliveries).toHaveLength(1);
   });
 
@@ -153,7 +151,9 @@ describe("The listener and the service", () => {
       await soon(() => expect(said).toHaveLength(1 + calls.length));
       // The first connection named another place, so nothing was signed there.
       expect(said.filter(({ t }) => t === "listener")).toHaveLength(1);
-      expect(server.world.lines.filter((line) => line.includes("connection ended"))).toHaveLength(1);
+      expect(server.world.lines.filter((line) => line.includes("connection ended"))).toHaveLength(
+        1,
+      );
       for (const id of ["c0", "c1", "c2"])
         expect(said).toContainEqual({ t: "answer", id, answer: { ok: false, why: "refused" } });
       expect(server.gateway.asked).toEqual([
@@ -226,11 +226,16 @@ describe("The listener and the service", () => {
       return { status: answer.status, value: answer.ok ? await answer.json() : null };
     };
     expect(await post("send-1")).toEqual({ status: 200, value: { outcome: "posted" } });
-    expect(server.gateway.files).toEqual([{ channel: DIRECT, name: "plan.pdf", size, sum: 7 * size }]);
+    expect(server.gateway.files).toEqual([
+      { channel: DIRECT, name: "plan.pdf", size, sum: 7 * size },
+    ]);
     expect(await post("send-1")).toEqual({ status: 200, value: { outcome: "posted" } });
     // Nowhere but where its person was heard.
     expect((await post("send-2", size, CHANNEL)).status).toBe(400);
-    expect(await post("send-3", size - 9)).toEqual({ status: 200, value: { outcome: "uncertain" } });
+    expect(await post("send-3", size - 9)).toEqual({
+      status: 200,
+      value: { outcome: "uncertain" },
+    });
     expect(server.gateway.files).toHaveLength(1);
     // Another one goes through after the one that was cut.
     expect(await post("send-4")).toEqual({ status: 200, value: { outcome: "posted" } });
@@ -255,8 +260,12 @@ describe("The listener's settings", () => {
       const settings = readSettings(env);
       expect(settings).toMatchObject({ origin: "https://chat.example.com", login: LOGIN });
       expect(settings.publicKey).toBe(publicKey.export({ format: "jwk" }).x);
-      expect(() => readSettings({ ...env, CHAT_ORIGIN: "http://chat.example.com" })).toThrow("https");
-      expect(() => readSettings({ ...env, CHAT_LISTENER_KEY_FILE: login })).toThrow(/^(?!.*canary)/);
+      expect(() => readSettings({ ...env, CHAT_ORIGIN: "http://chat.example.com" })).toThrow(
+        "https",
+      );
+      expect(() => readSettings({ ...env, CHAT_LISTENER_KEY_FILE: login })).toThrow(
+        /^(?!.*canary)/,
+      );
       chmodSync(login, 0o640);
       expect(() => readSettings(env)).toThrow("others may read");
       expect(() => readSettings({})).toThrow("CHAT_ORIGIN is not set");

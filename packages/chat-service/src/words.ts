@@ -30,8 +30,7 @@ export const LINES = {
   serverNotLinked: (person: string) =>
     `No bot of yours is linked here, ${person}. You can link one in Clawtrate, in Settings.`,
   serverNewChat: () => "New chat. Ask again here.",
-  noThread: () =>
-    "Clawtrate can't open a thread here. Someone who runs this server can allow it.",
+  noThread: () => "Clawtrate can't open a thread here. Someone who runs this server can allow it.",
 } as const;
 
 export const PAGES = {

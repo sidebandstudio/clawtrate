@@ -32,7 +32,8 @@ export function heardIn(raw: Record<string, unknown>, me: string): Heard | null 
   if (raw.channel_type !== undefined && raw.channel_type !== DIRECT) return null;
   const direct = { id, user, channel, server: null };
   const [snapshot] = Array.isArray(raw.message_snapshots) ? raw.message_snapshots : [];
-  const other = record(raw.message_reference)?.type === FORWARD && record(record(snapshot)?.message);
+  const other =
+    record(raw.message_reference)?.type === FORWARD && record(record(snapshot)?.message);
   if (!other) return { ...direct, text, files };
   const words = typeof other.content === "string" ? other.content : "";
   return { ...direct, text: words, files: filesOf(other.attachments), forwarded: true };

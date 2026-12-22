@@ -55,7 +55,11 @@ interface First {
 
 export class DiscordRoom extends InstallationRoom {
   protected readonly service = "discord";
-  protected override readonly keeps = { "seen:": KEEP_MS, "first:": TOKEN_MS, "told:": 60 * MINUTE };
+  protected override readonly keeps = {
+    "seen:": KEEP_MS,
+    "first:": TOKEN_MS,
+    "told:": 60 * MINUTE,
+  };
   readonly #discord: Discord;
   /** Discord's addresses of the files a delivery named. They hold names, so only in memory. */
   readonly #files = new Map<string, { url: string; until: number }>();
