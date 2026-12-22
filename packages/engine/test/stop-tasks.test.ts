@@ -11,7 +11,7 @@ import {
   type Clock,
   type StartProgram,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createTurnRunner, Live, type EngineRecord } from "../src/index.ts";
 import { recordPath, taskIdOf, testRecord } from "./helpers.ts";
@@ -70,11 +70,9 @@ async function flush(): Promise<void> {
   for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
 }
 
-/** Turns of the event loop, never time. */
-async function until(check: () => boolean): Promise<void> {
-  for (let i = 0; i < 500 && !check(); i++) await new Promise((r) => setImmediate(r));
-  expect(check()).toBe(true);
-}
+/** Waits for what the engine does after reading files; the limit only ends a check that failed. */
+const until = (check: () => boolean) =>
+  vi.waitFor(() => expect(check()).toBe(true), { timeout: 30_000, interval: 5 });
 
 function engine() {
   const queries: Opened[] = [];
@@ -202,5 +200,5 @@ describe("a Stop that waits for Claude Code's helpers (#4312)", () => {
     expect(e.record.snapshot(e.taskId).messages.map((message) => message.text)).toContain(
       "Try again",
     );
-  });
+  }, 60_000);
 });
