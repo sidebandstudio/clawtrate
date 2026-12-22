@@ -1480,11 +1480,30 @@ describe("a signed package", () => {
     expect(JSON.parse(config)).toEqual({ clientId, groups: ["calendar"] });
   });
 
+  it("#4249: without an early client id a package's settings text is as it was, whatever its early groups", () => {
+    const own = {
+      CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+      CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
+    };
+    for (const early of [
+      {},
+      { CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: " " },
+      { CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "mail" },
+    ]) {
+      expect(releaseConnections(early)).toBe('{"clientId":"","groups":[]}');
+      expect(releaseConnections({ ...own, ...early })).toBe(
+        '{"clientId":"test-desktop-client","groups":["mail","calendar"]}',
+      );
+    }
+  });
+
   it("#3679: the release's app build compiles the same sign-in settings as this engine", async () => {
     // Made-up public settings, given to the release as the maintainer would.
     const settings = {
       CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
       CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: "early-client",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "calendar",
     };
     const w = world();
     let engineEnv: NodeJS.ProcessEnv | undefined;
@@ -1498,6 +1517,7 @@ describe("a signed package", () => {
     expect(JSON.parse(engine)).toEqual({
       clientId: "test-desktop-client",
       groups: ["mail", "calendar"],
+      early: { clientId: "early-client", groups: ["calendar"] },
     });
     const app = buildEnvironment(
       { PATH: "/usr/bin", ...settings },

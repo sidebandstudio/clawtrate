@@ -127,7 +127,8 @@ export function readSecret(
 }
 
 export interface RunEngineOptions {
-  google?: GoogleOptions;
+  /** The Google sign-in of the engine in the home it is given. */
+  google?: (home: string) => GoogleOptions | undefined;
   argv: readonly string[];
   agents: ReadonlyMap<string, AgentAdapter>;
   env: Readonly<Record<string, string>>;
@@ -157,9 +158,10 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
   const { agents, env, importFrom, stdin, computer, pushUrl, lan, trash, update } = options;
+  const google = options.google?.(home);
   const engine = await startEngine({
     home,
-    ...(options.google && { google: options.google }),
+    ...(google && { google }),
     ownerSecret,
     agents,
     env,
@@ -208,6 +210,10 @@ const realLan = (platform: NodeJS.Platform): LanSetUp => ({
   platform,
 });
 
+/** The Google sign-in this program's own signed module gives the engine in `home`. */
+const ownGoogle = (home: string): GoogleOptions | undefined =>
+  macGoogle(join(dirname(import.meta.filename), "connections.node"), home).google;
+
 /** The version folders of a packaged engine this program runs from, as `current` names it. */
 const ownProgramRoot = (): string | undefined =>
   stableProgram(process.execPath, import.meta.filename).current
@@ -236,7 +242,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     const { closed } = await runServe({
       argv,
       ...real,
-      ...macGoogle(join(dirname(import.meta.filename), "connections.node")),
+      google: ownGoogle,
       ...packagedMac(platform, process.execPath, import.meta.filename),
       // The person's own tunnel program, looked at and changed only when they ask.
       tunnel: tailscaleStarter(real.env),
@@ -436,7 +442,7 @@ async function main(): Promise<void> {
   const running = (started.running = runEngine({
     argv: process.argv.slice(2),
     ...realEngineOptions(process.env),
-    ...macGoogle(join(dirname(import.meta.filename), "connections.node")),
+    google: ownGoogle,
     // As `serve` has it: the owner's app turns it on from its own socket.
     lan: realLan(process.platform),
     update: ownUpdate(),

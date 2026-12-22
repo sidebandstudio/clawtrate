@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync } from "node:fs";
+import { join } from "node:path";
 import { isGoogleGroup } from "../wire/frames.ts";
 import type { GoogleOptions } from "./accounts.ts";
 import type { GoogleToken } from "./google.ts";
@@ -8,23 +9,49 @@ interface NativeStore {
   item(action: 0 | 1 | 2, id: string, data?: Buffer): Buffer | undefined;
 }
 
-export function googleConfiguration(config: string) {
-  const { clientId, groups } = JSON.parse(config) as { clientId?: unknown; groups?: unknown };
-  return {
-    clientId: typeof clientId === "string" ? clientId.trim() : "",
-    groups: Array.isArray(groups) ? groups.filter(isGoogleGroup) : [],
-  };
+interface Settings {
+  clientId?: unknown;
+  groups?: unknown;
 }
 
-/** The signed module carries the public build settings. Reading them never opens the keychain. */
-export function macGoogle(file: string): { google?: GoogleOptions } {
+/**
+ * The settings the module's text `config` gives this engine. Its own client always wins. A build
+ * without one may carry an `early` client, used only while `early` says this engine's home asks.
+ */
+export function googleConfiguration(config: string, early = false) {
+  const own = JSON.parse(config) as Settings & { early?: Settings | null };
+  const read = ({ clientId, groups }: Settings) => ({
+    clientId: typeof clientId === "string" ? clientId.trim() : "",
+    groups: Array.isArray(groups) ? groups.filter(isGoogleGroup) : [],
+  });
+  const settings = read(own);
+  return early && !settings.clientId && own.early ? read(own.early) : settings;
+}
+
+/** The file in an engine's home that asks for the build's early client. Looked for only at start. */
+export const EARLY_GOOGLE_FILE = "early-google";
+
+/** Whether `home` holds that file: a regular one, whatever is in it, never a link or a folder. */
+export function earlyGoogle(home: string): boolean {
+  try {
+    return lstatSync(join(home, EARLY_GOOGLE_FILE)).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The signed module carries the public build settings, read for the engine in `home`. Reading them
+ * never opens the keychain.
+ */
+export function macGoogle(file: string, home: string): { google?: GoogleOptions } {
   if (process.platform !== "darwin" || !existsSync(file)) return {};
   try {
     const module = { exports: {} as NativeStore & { config: string } };
     process.dlopen(module, file);
     return {
       google: {
-        ...googleConfiguration(module.exports.config),
+        ...googleConfiguration(module.exports.config, earlyGoogle(home)),
         keychain: macKeychain(() => module.exports),
       },
     };

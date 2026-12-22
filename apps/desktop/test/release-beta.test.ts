@@ -517,10 +517,25 @@ describe("the build's environment", () => {
     expect(JSON.parse(releaseConnections(env))).toEqual({ clientId: "", groups: [] });
   });
 
-  it("#3679: passes the two public sign-in settings to the app build, and nothing else", () => {
+  it("#4249: passes the early client's two settings to the app build, and its text says them after the build's own", () => {
+    const early = {
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: "early-client",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "calendar, drive ,mail,",
+    };
+    const env = buildEnvironment({ ...early, OTHER: "ignored" }, signing, 1_790_000_000);
+    expect(env).toMatchObject(early);
+    expect(env).not.toHaveProperty("OTHER");
+    expect(releaseConnections(env)).toBe(
+      '{"clientId":"","groups":[],"early":{"clientId":"early-client","groups":["calendar","mail"]}}',
+    );
+  });
+
+  it("#3679: passes the public sign-in settings to the app build, and nothing else", () => {
     expect(RELEASE_CONNECTION_VARIABLES).toEqual([
       "CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID",
       "CLAWTRATE_RELEASE_GOOGLE_GROUPS",
+      "CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID",
+      "CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS",
     ]);
     const env = buildEnvironment(
       {
@@ -604,6 +619,41 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
     expect(() => requireEngineConnections(offEngine, VERSION, off)).not.toThrow();
   });
 
+  it("#4249: passes only modules whose early client is this release's too", async () => {
+    const release = (more: NodeJS.ProcessEnv) =>
+      releaseConnections({
+        CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
+        CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
+        ...more,
+      });
+    const both = release({
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: "early-client",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "mail",
+    });
+    const module = connectionsModule(both);
+    expect(carriedConnections(module)).toEqual([both]);
+    expect(connectionsProblem(universalConnections(module), both)).toBeNull();
+    const engine = await engineWith(universalConnections(module));
+    expect(() => requireEngineConnections(engine, VERSION, both)).not.toThrow();
+    const other = release({
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: "other-client",
+      CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "mail",
+    });
+    for (const [carried, expected] of [
+      [settings, both],
+      [both, settings],
+      [other, both],
+    ] as const)
+      expect(
+        await appRefusal(universalConnections(module, connectionsModule(carried)), expected),
+      ).toMatch(
+        /has other Google sign-in settings than this release's in the (arm64|x86_64) slice/,
+      );
+    expect(connectionsProblem(Buffer.concat([module, module]), both)).toBe(
+      "has more than one set of Google sign-in settings in the only slice",
+    );
+  });
+
   it("stops on a universal module with one slice good and the other without settings", async () => {
     const good = connectionsModule(settings);
     expect(await appRefusal(universalConnections(good, none), settings)).toBe(
@@ -668,6 +718,11 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
     "finds the settings in both slices of a real build",
     () => {
       const file = join(tempDir("clawtrate-connections-"), "connections.node");
+      const earlyFile = join(tempDir("clawtrate-connections-"), "connections.node");
+      const early = {
+        CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID: "early-client",
+        CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS: "calendar",
+      };
       // clang leaves an empty folder in TMPDIR for each architecture: here, the test's own.
       vi.stubEnv("TMPDIR", tempDir("clawtrate-connections-tmp-"));
       try {
@@ -675,9 +730,13 @@ describe("#3814: every slice of both Mac modules carries this release's sign-in 
           CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID: "test-desktop-client",
           CLAWTRATE_RELEASE_GOOGLE_GROUPS: "mail,calendar",
         });
+        buildConnections(earlyFile, early);
       } finally {
         vi.unstubAllEnvs();
       }
+      const withEarly = realFs.readFileSync(earlyFile);
+      expect(connectionsProblem(withEarly, releaseConnections(early))).toBeNull();
+      expect(connectionsProblem(withEarly, off)).not.toBeNull();
       const built = realFs.readFileSync(file);
       const slices = fatSlices(built)!;
       expect(slices.map((slice) => slice.arch).sort()).toEqual(["arm64", "x86_64"]);

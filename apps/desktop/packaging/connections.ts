@@ -3,23 +3,32 @@ import { join } from "node:path";
 import { nodeHeaders } from "./haptics.ts";
 
 /**
- * The release's public Google sign-in settings: a desktop client id and the permitted groups. Both
- * Mac builds that compile connections.node, the app's and the standalone engine's, get these two.
+ * The release's public Google sign-in settings: a desktop client id and the permitted groups, then
+ * the same two for an early client, which an engine uses only when its home asks. Both Mac builds
+ * that compile connections.node, the app's and the standalone engine's, get these.
  */
 export const RELEASE_CONNECTION_VARIABLES = [
   "CLAWTRATE_RELEASE_GOOGLE_CLIENT_ID",
   "CLAWTRATE_RELEASE_GOOGLE_GROUPS",
+  "CLAWTRATE_RELEASE_GOOGLE_EARLY_CLIENT_ID",
+  "CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS",
 ] as const;
 
-/** Only the release inputs go into the signed binary. Runtime environment variables have no effect. */
+/**
+ * Only the release inputs go into the signed binary. Runtime environment variables have no effect.
+ * Without an early client id, the text has no `early`.
+ */
 export function releaseConnections(env: NodeJS.ProcessEnv): string {
-  const [clientIdVariable, groupsVariable] = RELEASE_CONNECTION_VARIABLES;
-  const clientId = env[clientIdVariable]?.trim() ?? "";
-  const groups = (env[groupsVariable] ?? "")
-    .split(",")
-    .map((value) => value.trim())
-    .filter((value) => value === "mail" || value === "calendar");
-  return JSON.stringify({ clientId, groups });
+  const [clientId, groups, earlyClientId, earlyGroups] = RELEASE_CONNECTION_VARIABLES;
+  const read = (id: string, list: string) => ({
+    clientId: env[id]?.trim() ?? "",
+    groups: (env[list] ?? "")
+      .split(",")
+      .map((value) => value.trim())
+      .filter((value) => value === "mail" || value === "calendar"),
+  });
+  const early = read(earlyClientId, earlyGroups);
+  return JSON.stringify({ ...read(clientId, groups), ...(early.clientId && { early }) });
 }
 
 /** Every settings text in `bytes`, as the C string `releaseConnections` gives the compiler. */

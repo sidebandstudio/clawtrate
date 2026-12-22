@@ -251,6 +251,23 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     return account(previous.id);
   }
 
+  /**
+   * A sign-in belongs to the client id it was made with. One made with another than this build's is
+   * never used or renewed: its account needs signing in again, and says so from the start. Google
+   * isn't asked. One the keychain can't read now is told apart at its first use.
+   */
+  async function endOtherClients() {
+    for (const { id } of record.shell().connections ?? []) {
+      await inAccount(id, async () => {
+        if (account(id).state !== "connected") return;
+        const value = await store!.get(id);
+        const now = account(id);
+        if (!value || value.clientId === clientId || now.state !== "connected") return;
+        report(now, { ...now, state: "needs-reconnect" });
+      }).catch(() => {});
+    }
+  }
+
   function stop(attempt: Attempt) {
     if (pending === attempt) pending = undefined;
     attempt.cancel.abort();
@@ -735,17 +752,18 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         throw new KeychainUnavailable();
       });
       signal.throwIfAborted();
-      if (!value || !validToken(value) || value.address !== address || value.clientId !== clientId)
-        throw new Error();
+      if (!value || !validToken(value) || value.address !== address) throw new Error();
       return value;
     };
     const held = await read();
-    if (held.expires > Date.now() + 60_000) return held.access;
+    // Another client's sign-in goes on to `renew`, which never sends it: the account needs
+    // signing in again.
+    if (held.clientId === clientId && held.expires > Date.now() + 60_000) return held.access;
     const renewed = await waitFor(renew(id), signal);
     if (renewed === "keychain") throw new KeychainUnavailable();
     if (renewed !== true) throw new Error();
     const value = await read();
-    if (value.expires <= Date.now()) throw new Error();
+    if (value.clientId !== clientId || value.expires <= Date.now()) throw new Error();
     return value.access;
   }
   const use: GoogleUse | undefined =
@@ -764,6 +782,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         }
       : undefined;
   if (store) void clearUnfinished().catch(() => {});
+  if (use) void endOtherClients().catch(() => {});
   return {
     callers,
     ...(use && { use }),

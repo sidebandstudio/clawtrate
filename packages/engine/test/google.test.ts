@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -7,13 +9,20 @@ import {
   disconnectGoogle,
   forgetGoogle,
 } from "../../../apps/desktop/src/host/google.ts";
-import { googleConfiguration, macKeychain } from "../src/connections/mac.ts";
-import { googleAccounts, offeredGroups } from "../src/connections/accounts.ts";
+import {
+  EARLY_GOOGLE_FILE,
+  earlyGoogle,
+  googleConfiguration,
+  macKeychain,
+} from "../src/connections/mac.ts";
+import { googleAccounts, offeredGroups, type GoogleOptions } from "../src/connections/accounts.ts";
 import { ConnectionPerson, grantSet } from "../src/connections/record.ts";
 import { ENGINE_PROTOCOL, googleScopes, scopeUrl, type GoogleGroup } from "../src/wire/frames.ts";
 import { openTestRecord, recordPath, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 import { googleServer } from "./google-server.ts";
+import { EARLY_BUILD, googleFrom } from "./google-module.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { OutcomeUnknownError } from "../../engine-client/src/errors.ts";
 
 const connectAll = { kind: "connection.connect", groups: ["mail", "calendar"] } as const;
@@ -2356,4 +2365,178 @@ it("#4249: Connect finds a pending removal without reviving access, and the retr
     { kind: "disconnected" },
   );
   expect(s.fake.revoked.at(-1)).toBe(newest?.refresh);
+});
+
+it("#4249: a build's early client counts only while the home asks, and the build's own client always wins", () => {
+  const early = { clientId: " early-client ", groups: ["mail", "drive", 7, "calendar"] };
+  const off = { clientId: "", groups: [] };
+  const second = JSON.stringify({ ...off, early });
+  expect(googleConfiguration(second)).toEqual(off);
+  expect(googleConfiguration(second, true)).toEqual({
+    clientId: "early-client",
+    groups: ["mail", "calendar"],
+  });
+  const own = { clientId: "own-client", groups: ["calendar"] };
+  for (const asked of [false, true]) {
+    expect(googleConfiguration(JSON.stringify({ ...own, early }), asked)).toEqual(own);
+    // Its own client wins even with no group to offer.
+    expect(googleConfiguration(JSON.stringify({ ...own, groups: [], early }), asked)).toEqual({
+      ...own,
+      groups: [],
+    });
+    // A build that carries no early client gives what it always gave.
+    expect(googleConfiguration(JSON.stringify(off), asked)).toEqual(off);
+    expect(googleConfiguration(JSON.stringify(own), asked)).toEqual(own);
+  }
+  for (const junk of [null, 1, "early-client", [], {}, { clientId: 1, groups: "mail" }])
+    expect(googleConfiguration(JSON.stringify({ ...off, early: junk }), true)).toEqual(off);
+});
+
+it("#4249: only a regular file in the engine's own home asks for the early client", () => {
+  const home = tempDir("early-google-");
+  const file = join(home, EARLY_GOOGLE_FILE);
+  const groups = () => offeredGroups(googleFrom(EARLY_BUILD, home).google);
+  expect(earlyGoogle(join(home, "missing"))).toBe(false);
+  expect(earlyGoogle(home)).toBe(false);
+  expect(groups()).toEqual([]);
+  mkdirSync(file);
+  expect(earlyGoogle(home)).toBe(false);
+  rmSync(file, { recursive: true });
+  const elsewhere = join(home, "elsewhere");
+  writeFileSync(elsewhere, "");
+  symlinkSync(elsewhere, file);
+  expect(earlyGoogle(home)).toBe(false);
+  expect(groups()).toEqual([]);
+  rmSync(file);
+  for (const content of ["", "off"]) {
+    writeFileSync(file, content);
+    expect(earlyGoogle(home)).toBe(true);
+    expect(groups()).toEqual(["calendar"]);
+  }
+});
+
+it("#4249: no environment variable asks for the early client", () => {
+  const names = ["GOOGLE_EARLY", "EARLY_GOOGLE", "RELEASE_GOOGLE_EARLY_CLIENT_ID"];
+  for (const name of names) vi.stubEnv("CLAWTRATE_" + name, "early-client");
+  vi.stubEnv("CLAWTRATE_RELEASE_GOOGLE_EARLY_GROUPS", "mail,calendar");
+  try {
+    expect(googleFrom(EARLY_BUILD, tempDir("early-google-")).google).toMatchObject({
+      clientId: "",
+      groups: [],
+    });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+/** The engine started again on `s`'s record and keychain with other sign-in settings. */
+async function startedWith(
+  s: Awaited<ReturnType<typeof setup>>,
+  settings: Pick<GoogleOptions, "clientId" | "groups">,
+) {
+  await s.accounts.close();
+  await s.server.close();
+  const accounts = googleAccounts(s.record, { ...s.google, ...settings });
+  onTestFinished(accounts.close);
+  const server = await serve(s.record, { callers: accounts.callers, google: accounts.offered });
+  return { accounts, engine: s.calls(await owner(server.port)) };
+}
+
+it("#4249: with the early client taken away a saved account signs in no more, and Off, Remove access and Disconnect still work", async () => {
+  const s = await setup();
+  await s.sign();
+  expect(s.grant("read")).toBe("accepted");
+  expect(s.grant("calendar-read")).toBe("accepted");
+  const { id } = s.current();
+  const asked = s.fake.paths.length;
+  const get = vi.spyOn(s.keychain, "get");
+  const { accounts, engine } = await startedWith(s, { clientId: "", groups: [] });
+  expect(accounts.offered).toEqual({ groups: [], disconnect: true });
+  expect(accounts.use).toBeUndefined();
+  const reconnect = { kind: "connection.reconnect", connectionId: id, groups: ["mail"] } as const;
+  for (const request of [connectAll, reconnect])
+    expect(
+      await signInGoogle(engine, request, local, new AbortController().signal, s.browser),
+    ).toEqual({ kind: "group-unavailable" });
+  await expect(engine.call("connection.refresh", { connectionId: id })).rejects.toThrow();
+  expect(s.fake.paths).toHaveLength(asked);
+  expect(get).not.toHaveBeenCalled();
+  expect(s.current()).toMatchObject({ id, state: "connected" });
+
+  const change = (kind: string, more: Frame) =>
+    s.record.commit({
+      id: randomUUID(),
+      kind,
+      at: 1000,
+      payload: { botId: "bot-1", connectionId: id, reviewed: s.record.shell().sequence, ...more },
+    }).receipt.status;
+  expect(change("grant.set", { capability: "read", mode: "off" })).toBe("accepted");
+  expect(s.current().grants).toHaveLength(1);
+  expect(change("grant.remove", {})).toBe("accepted");
+  expect(s.current().grants).toEqual([]);
+  const reviewed = s.record.shell().sequence;
+  expect(await disconnectGoogle(engine, id, reviewed, async () => true)).toEqual({
+    kind: "disconnected",
+  });
+  expect(s.current().state).toBe("disconnected");
+  expect(await s.keychain.get(id)).toBeUndefined();
+});
+
+it("#4249: a sign-in made with another client id needs signing in again from the start, and is never renewed or used", async () => {
+  const s = await setup();
+  await s.sign();
+  expect(s.grant("read")).toBe("accepted");
+  const { id, scopes } = s.current();
+  const early = { ...(await s.keychain.get(id))!, clientId: "early-client" };
+  await s.keychain.set(id, early);
+  const asked = s.fake.paths.length;
+  const { accounts, engine } = await startedWith(s, s.google);
+  await vi.waitFor(() => expect(s.current().state).toBe("needs-reconnect"));
+  expect(s.current()).toMatchObject({ id, scopes, grants: [] });
+  await expect(accounts.use!.access(id, new AbortController().signal)).rejects.toThrow();
+  await expect(engine.call("connection.refresh", { connectionId: id })).rejects.toThrow();
+  expect(s.fake.paths).toHaveLength(asked);
+  expect(await s.keychain.get(id)).toEqual(early);
+
+  // Signing in again keeps the account and holds this build's own sign-in.
+  const again = {
+    kind: "connection.reconnect",
+    connectionId: id,
+    groups: ["mail", "calendar"],
+  } as const;
+  expect(
+    await signInGoogle(engine, again, local, new AbortController().signal, s.browser),
+  ).toMatchObject({ kind: "connected" });
+  expect(s.current()).toMatchObject({ id, state: "connected", grants: [] });
+  expect((await s.keychain.get(id))?.clientId).toBe(s.google.clientId);
+});
+
+it("#4249: a sign-in from another client id that the keychain couldn't read at the start is refused at its first use, and the account needs signing in again", async () => {
+  const s = await setup();
+  await s.sign();
+  const { id } = s.current();
+  await s.keychain.set(id, { ...(await s.keychain.get(id))!, clientId: "early-client" });
+  const asked = s.fake.paths.length;
+  const get = vi.spyOn(s.keychain, "get").mockRejectedValueOnce(new Error("locked"));
+  const { accounts } = await startedWith(s, s.google);
+  await vi.waitFor(() => expect(get).toHaveBeenCalledOnce());
+  expect(s.current().state).toBe("connected");
+  await expect(accounts.use!.access(id, new AbortController().signal)).rejects.toThrow();
+  expect(s.current().state).toBe("needs-reconnect");
+  expect(s.fake.paths).toHaveLength(asked);
+});
+
+it("#4249: a start leaves an account signed in with this build's own client id as it was", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  await s.sign();
+  expect(s.grant("read")).toBe("accepted");
+  const before = s.current();
+  const asked = s.fake.paths.length;
+  const get = vi.spyOn(s.keychain, "get");
+  await startedWith(s, s.google);
+  await vi.waitFor(() => expect(get).toHaveBeenCalledOnce());
+  await get.mock.results[0]!.value;
+  expect(s.current()).toEqual(before);
+  expect(s.fake.paths).toHaveLength(asked);
 });
