@@ -1736,6 +1736,83 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     expect(agent.started).toHaveLength(1);
   });
 
+  it("#2532: a run whose machine goes before it is given its message waits for the machine, and runs there once it is back", async () => {
+    const program = scripted(
+      [{ type: "say", pieces: ["One done."] }],
+      [{ type: "say", pieces: ["Two done."] }],
+    );
+    const opening = Promise.withResolvers<void>();
+    let opens = 0;
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => program.capabilities(),
+      // The first session there never opens: its machine goes first.
+      openSession: (input) => {
+        if (opens++ > 0) return program.openSession(input);
+        opening.resolve();
+        return new Promise(() => {});
+      },
+    };
+    const at = await machineAndHome(agent);
+    await at.send("One.");
+    await opening.promise;
+    expect(await at.turns()).toMatchObject([{ status: "running" }]);
+    // Sent to steer it, it gets a turn of its own behind it.
+    await at.send("Two.");
+    await at.drop();
+    const queued = { status: "queued", worksOn: at.machineId };
+    await settle(async () => expect(await at.turns()).toMatchObject([queued, queued]));
+    expect(program.started).toEqual([]);
+    await at.back();
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "finished" }, { status: "finished" }]),
+    );
+    const texts = program.started.map((turn) => turn.text);
+    expect(texts).toHaveLength(2);
+    expect(texts[0]).toContain("One.");
+    expect(texts[1]).toContain("Two.");
+  });
+
+  it("#2532: a machine that links with nothing waiting for it writes nothing to the record", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Done."] }]);
+    const at = await machineAndHome(agent);
+    await at.drop();
+    await at.back();
+    await at.drop();
+    await at.send("Wait.");
+    await at.back();
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    // Three links, one with something waiting. The record is read once the home has let it go.
+    await at.running.close();
+    const db = new DatabaseSync(join(at.engineHome, "record.sqlite"), { readOnly: true });
+    onTestFinished(() => db.close());
+    const backs = db.prepare("SELECT COUNT(*) AS n FROM receipts WHERE kind = 'machine.back'");
+    expect(backs.get()).toEqual({ n: 1 });
+  });
+
+  it("#2532: a routine due as the home starts, before its machine had time to link again, waits for it rather than being skipped", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Planned."] }]);
+    const at = await machineAndHome(agent);
+    await at.drop();
+    const created = await command(at.me, "checkin.create", {
+      botId: at.botId,
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "once", at: at.clock.now() + 30_000 },
+    });
+    const checkInId = (created.made as string[])[0]!;
+    const runs = async () =>
+      ((await ask(at.me, "read", "checkin.runs", { checkInId })).value as { runs: Frame[] }).runs;
+    at.clock.advance(30_000);
+    await settle(async () => expect(await runs()).toMatchObject([{ status: "sent" }]));
+    expect(agent.started).toEqual([]);
+    await at.back();
+    await settle(async () =>
+      expect(await runs()).toMatchObject([{ status: "sent", turn: { state: "done" } }]),
+    );
+    expect(agent.started).toHaveLength(1);
+  });
+
   it("#2532: a question left open outlives a machine's cut-off until it is answered, and an approval can't be granted after it", async () => {
     const agent = sessionsOf(
       [
@@ -1978,6 +2055,18 @@ describe("the home's remote adapter", () => {
     link.close();
     expect(hub.linked("machine-1")).toBe(true);
     expect(hub.dropped(session)).toBe(true);
+  });
+  it("#2532: a link says its machine is back once, however often the machine lists its agents", () => {
+    const back: string[] = [];
+    const hub = createMachineHub({ names: () => [], back: (machineId) => back.push(machineId) });
+    const link = hub.link("machine-1", () => {});
+    for (let each = 0; each < 500; each++) {
+      link.receive({ kind: "agents", agents: { codex: CODEX_THERE } });
+    }
+    expect(back).toEqual(["machine-1"]);
+    link.close();
+    hub.link("machine-1", () => {}).receive({ kind: "agents", agents: {} });
+    expect(back).toEqual(["machine-1", "machine-1"]);
   });
   it("#2531: runs no turn on a machine until it says what its agents can do, and a call it never answers fails plainly", async () => {
     const hub = createMachineHub({ names: () => [] });

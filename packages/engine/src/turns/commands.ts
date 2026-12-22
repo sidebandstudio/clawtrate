@@ -1792,7 +1792,10 @@ const RUNNER: Record<string, Decider> = {
    */
   "turns.recover"(state, command, newId) {
     // A turn waiting for its machine goes again: the runner runs it there once it is linked.
-    const { events, effects } = woken(state, (turn) => turn.worksOn !== undefined);
+    const { events, effects } = woken(
+      state,
+      (turn) => turn.status === "queued" && turn.worksOn !== undefined,
+    );
     for (const turn of state.unfinishedTurns()) {
       const { id: turnId, taskId } = turn;
       if (turn.status === "queued" && turn.worksOn !== undefined) continue;
@@ -1825,23 +1828,45 @@ const RUNNER: Record<string, Decider> = {
   /** The runner's: a machine linked and said what its agents can do. What waits for it runs. */
   "machine.back"(state, command) {
     const machineId = text(command, "machineId");
-    return woken(state, (turn) => turn.worksOn === machineId);
+    return woken(state, (turn) => turn.status === "queued" && turn.worksOn === machineId);
+  },
+
+  /**
+   * A turn begun on a machine whose link went before its input was given: queued again, to wait
+   * for the machine. It starts again ahead of what was sent after it, at once should the machine be
+   * linked already, so none of those runs first.
+   */
+  "turn.requeue"(state, command) {
+    const turn = state.turn(text(command, "turnId") ?? "");
+    if (turn?.status !== "running" || turn.worksOn === undefined || turn.stopRequested) {
+      return NOTHING;
+    }
+    if (state.attempt(turn.id)?.phase !== "claimed") return NOTHING;
+    const { events, effects } = woken(
+      state,
+      (each) =>
+        each.id === turn.id ||
+        (each.taskId === turn.taskId && each.status === "queued" && each.worksOn === turn.worksOn),
+    );
+    const payload = { turnId: turn.id };
+    return {
+      events: [{ kind: "turn.requeued", taskId: turn.taskId, payload }, ...events],
+      effects,
+    };
   },
 };
 
 /**
- * The turns waiting for a machine that `waits` names, each task's in the order they were sent. A
- * task with one waiting has every turn queued for that machine started anew, its older starts
- * cancelled (`turns.woken`), so none runs ahead of one sent before it.
+ * The turns `waits` names, each task's in the order they were sent. In a task where one of them has
+ * no start waiting, each is started anew, its older start cancelled (`turns.woken`), so none runs
+ * ahead of one sent before it.
  */
 function woken(state: StateView, waits: (turn: Turn) => boolean): Decided {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
-  const waiting = state.unfinishedTurns().filter((turn) => turn.status === "queued" && waits(turn));
+  const waiting = state.unfinishedTurns().filter(waits);
   for (const taskId of new Set(waiting.map((turn) => turn.taskId))) {
-    const queued = state
-      .activeTurns(taskId)
-      .filter((turn) => turn.status === "queued" && waits(turn));
+    const queued = state.activeTurns(taskId).filter(waits);
     events.push({ kind: "turns.woken", taskId, payload: { turnIds: queued.map(({ id }) => id) } });
     effects.push(...queued.map((turn) => startOf(taskId, turn.id, turn.messageId)));
   }

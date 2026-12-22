@@ -88,6 +88,7 @@ import {
 import type { Command, CommitResult } from "./types.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
+import { DIAL_MS, RECONNECT_MAX_MS } from "./work.ts";
 
 export interface StartEngineOptions {
   google?: GoogleOptions;
@@ -682,6 +683,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         back: (machineId) => {
           if (runner === undefined) return;
           try {
+            // Nothing is written for a link nothing waits for.
+            const waits = held.view((state) =>
+              state
+                .unfinishedTurns()
+                .some((turn) => turn.status === "queued" && turn.worksOn === machineId),
+            );
+            if (!waits) return;
             held.commit({
               id: `${REPORT_ID_PREFIX}machine.back:${randomUUID()}`,
               kind: "machine.back",
@@ -886,12 +894,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         pools: namer.pools,
       });
       // The check-ins that come due from now on.
+      const scheduledFrom = clock.now();
       scheduler = createCheckInScheduler({
         record,
         clock,
         recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
         ...(machines && {
           away: (botId) => {
+            // Until a machine has had time to dial again after the home starts (its longest wait
+            // between dials, and the dial), a routine's run waits for it as a message does.
+            if (clock.now() - scheduledFrom < RECONNECT_MAX_MS + DIAL_MS) return undefined;
             const machine = record.view((state) => state.bot(botId)?.worksOn ?? null);
             if (machine === null || machines.linked(machine)) return undefined;
             return machineName(machine) ?? ITS_MACHINE;

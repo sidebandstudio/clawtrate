@@ -59,6 +59,12 @@ export interface MachineHub {
 export const NO_FILES_THERE = "Files can't go with a message to a bot on another machine yet.";
 /** Why a call there ended without its answer. */
 export const MACHINE_GONE = "The machine this bot works on disconnected.";
+/** A call there that ended as its machine's link closed, before it was answered. */
+export class MachineGoneError extends Error {
+  constructor() {
+    super(MACHINE_GONE);
+  }
+}
 /** A machine bots work on whose name isn't known any more. */
 export const ITS_MACHINE = "The machine this bot works on";
 /** Why a turn there ended whose machine's socket closed before its end was known (#2532). */
@@ -348,7 +354,7 @@ export interface MachineHubOptions {
    * sent them for its cards, and no others.
    */
   names(botId: string): readonly { id: string; name: string }[];
-  /** A machine has linked and said what its agents can do: what waits for it can run there now. */
+  /** A link is ready, its machine having said what its agents can do: once a link. */
   back?(machineId: string): void;
 }
 
@@ -378,7 +384,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     answered?: () => void,
   ): Promise<unknown> =>
     new Promise((resolve, reject) => {
-      if (link.closed) return reject(new Error(MACHINE_GONE));
+      if (link.closed) return reject(new MachineGoneError());
       if (ended?.aborted) return reject(new Error(SESSION_CLOSED));
       const id = randomUUID();
       const closed = (): void => {
@@ -696,6 +702,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                   return capabilities === undefined ? [] : [[agent, capabilities]];
                 }),
               );
+              // What waits for it is started once a link is ready: another list only says it again.
+              if (link.ready) return;
               link.ready = true;
               options.back?.(machineId);
               return;
@@ -745,7 +753,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         close() {
           link.closed = true;
           if (links.get(machineId) === link) links.delete(machineId);
-          for (const waiting of link.calls.values()) waiting.reject(new Error(MACHINE_GONE));
+          for (const waiting of link.calls.values()) waiting.reject(new MachineGoneError());
           link.calls.clear();
           for (const remote of [...link.sessions.values()]) {
             remote.emit({ type: "session", status: "closed" });
