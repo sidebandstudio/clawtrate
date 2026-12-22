@@ -67,6 +67,7 @@ import {
   AGENT_NAMES,
   NOT_OFFERED_LINE,
   type BotFailure,
+  type BotPurged,
   type BotStatus,
   type RunsOnLine,
   type ShellBot,
@@ -686,6 +687,12 @@ function instructionsOf(state: StateView, payload: Payload): Payload {
   return { instructionsFrom: source.id };
 }
 
+/** The bot `payload` names goes from the record, with everything of its tasks. */
+function purged(state: StateView, payload: BotPurged): Decision {
+  const gone = goneHandoffs(state, state.pendingHandoffsTo(payload.botId));
+  return { events: [...gone, { kind: "bot.purged", payload: { ...payload } }], effects: [] };
+}
+
 /** What a bot's file work settles in its row. */
 function settle(state: StateView, command: Command, newId: () => string): Decision {
   const { botId, work, ok, bot, set, entry, failure, rename, requestId, makeId, pictureSet, own } =
@@ -708,6 +715,8 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     };
   /** A copy's files the person gave its source, which it has, with when it was given them. */
   const { references } = command.payload as { references?: GivenReference[] };
+  /** Why a copy of a bot failed. */
+  const { copy } = command.payload as { copy?: BotPurged["copy"] };
   const row = state.bot(botId);
   if (row === undefined) return NOTHING;
   // Work that never ran on the bot's folder: its row keeps what it had, its failure included.
@@ -715,6 +724,8 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   const failed = ok ? null : (failure ?? "unavailable");
   if (work === "create") {
     if (row.status !== "creating") return NOTHING;
+    // A copy that failed made no folder, and leaves no bot either: its row and its task go.
+    if (!ok && copy !== undefined) return purged(state, { botId, copy });
     const payload = ok
       ? {
           botId,
@@ -733,8 +744,7 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     // Where its folder went: the person's Trash, or deleted. None for a bot that had no folder.
     const { folder } = command.payload as { folder?: FolderGone };
     const went = folder === "trash" || folder === "deleted" ? { folder } : {};
-    const gone = goneHandoffs(state, state.pendingHandoffsTo(botId));
-    return { events: [...gone, { kind: "bot.purged", payload: { botId, ...went } }], effects: [] };
+    return purged(state, { botId, ...went });
   }
   const patch: Payload = { botId, done: 1, failure: failed };
   // A change finds the folder as it is, and `bot.folder` leaves a row with queued work to it. Gone,
@@ -1158,8 +1168,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * Puts back what a bot's own change `changeId` of what the bot `botId` runs on replaced, in the
-   * one `bot.update` that change was, while the bot still runs on all of what it set; its line
-   * says so. A bot made under that id after the change is another bot: nothing of it is undone.
+   * one `bot.update` that change was, while the bot still runs on all of what it set and nothing
+   * chose any of it since; its line says so. A bot made under that id after the change is another
+   * bot: nothing of it is undone.
    */
   "bot.runs-on.undo": (state, command, newId) =>
     decide(() => {
@@ -1176,6 +1187,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (row.botSequence > found!.sequence) return { refused: RUNS_ON_NOTHING_TO_UNDO };
       const { from, to } = shown;
       if (
+        shown.replacedBy !== undefined ||
         row.agent !== to.agent ||
         row.subscription !== to.subscriptionId ||
         row.model !== to.modelId ||
@@ -1417,6 +1429,67 @@ function setColumns(db: DatabaseSync, id: string, set: Payload, sequence: number
 /** The bot's tasks, for the statements that clear them. */
 const TASKS = "SELECT id FROM tasks WHERE bot_id = ?";
 
+/** What a bot's move sets: a write of any of them chose what the bot runs on again. */
+const MOVED = ["agent", "subscription", "model", "effort"];
+
+/**
+ * Marks the lines of the bot's own changes to its effort and fast mode (`bots/run-settings.ts`)
+ * that the write `commandId` of `set` comes after, so their Undo never replaces it, even once the
+ * setting is again as a change left it. A new model that keeps the effort or fast mode as it was
+ * chose none. Read before `set` is written; a change's own line comes after its write.
+ */
+function markReplaced(db: DatabaseSync, id: string, set: Payload, commandId: string): void {
+  const was = db.prepare("SELECT effort, fast FROM bots WHERE id = ?").get(id);
+  for (const setting of ["effort", "fast"]) {
+    if (!(setting in set)) continue;
+    if ("model" in set && SETTING_COLUMNS[setting]!(set[setting]) === was?.[setting]) continue;
+    db.prepare(
+      `UPDATE messages SET line_json = json_set(line_json, '$.replacedBy', ?)
+       WHERE task_id IN (${TASKS}) AND line_json IS NOT NULL
+         AND json_extract(line_json, '$.kind') = 'run-setting-changed'
+         AND json_extract(line_json, '$.setting') = ?
+         AND json_extract(line_json, '$.undone') = 0
+         AND json_extract(line_json, '$.replacedBy') IS NULL`,
+    ).run(commandId, id, setting);
+  }
+  if (MOVED.some((setting) => setting in set)) markMovesReplaced(db, id, commandId);
+}
+
+/**
+ * Marks the lines that moved the bot `id`, in whichever bot's task, as `markReplaced` marks its
+ * effort's. One marked by a change of the bot's own effort that isn't undone is marked by this
+ * write instead: taking that effort back would not take this write back.
+ */
+function markMovesReplaced(db: DatabaseSync, id: string, commandId: string): void {
+  db.prepare(
+    `UPDATE messages SET line_json = json_set(line_json, '$.replacedBy', ?)
+     WHERE line_json IS NOT NULL
+       AND json_extract(line_json, '$.kind') = 'runs-on-changed'
+       AND json_extract(line_json, '$.botId') = ?
+       AND json_extract(line_json, '$.undone') = 0
+       AND (json_extract(line_json, '$.replacedBy') IS NULL
+         OR json_extract(line_json, '$.replacedBy') IN (
+           SELECT json_extract(line_json, '$.changeId') FROM messages
+           WHERE line_json IS NOT NULL
+             AND json_extract(line_json, '$.kind') = 'run-setting-changed'
+             AND json_extract(line_json, '$.botId') = ?
+             AND json_extract(line_json, '$.undone') = 0))`,
+  ).run(commandId, id, id);
+}
+
+/**
+ * The change `changeId` was undone by the command `undoId`: a line it alone came after can be
+ * undone again. A line kept before these marks has none until the Undo's own write marks it, which
+ * is no newer choice.
+ */
+export const changeTakenBack = (db: DatabaseSync, changeId: string, undoId: string): void =>
+  void db
+    .prepare(
+      `UPDATE messages SET line_json = json_remove(line_json, '$.replacedBy')
+       WHERE line_json IS NOT NULL AND json_extract(line_json, '$.replacedBy') IN (?, ?)`,
+    )
+    .run(changeId, undoId);
+
 /**
  * A model chosen now is kept with the subscription the bot runs on now (its agent's default when
  * the row names none, as `toBot` reads it); no model, none.
@@ -1460,6 +1533,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare(
       "UPDATE messages SET line_json = json_set(line_json, '$.undone', json('true')) WHERE id = ?",
     ).run(String(event.payload.messageId));
+    changeTakenBack(db, String(event.payload.changeId), event.commandId);
     db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
       event.occurredAt,
       event.sequence,
@@ -1477,6 +1551,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     );
   },
   "bot.subscribed"(db, event) {
+    markMovesReplaced(db, String(event.payload.botId), event.commandId);
     db.prepare("UPDATE bots SET subscription = ?, subscription_chosen = 1 WHERE id = ?").run(
       String(event.payload.subscription),
       String(event.payload.botId),
@@ -1496,6 +1571,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.set"(db, event) {
     const id = String(event.payload.botId);
     const set = event.payload.set as Payload;
+    markReplaced(db, id, set, event.commandId);
     setColumns(db, id, set, event.sequence);
     const { chosen } = event.payload;
     if (typeof chosen === "boolean") {

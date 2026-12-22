@@ -1568,6 +1568,25 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(card("message_bot", { bot: "Pip", message: "Hi" })).toBeUndefined();
   });
 
+  it("#4240: the card for a bot there names it, as it is called when its turn starts", async () => {
+    const hi: ScriptStep[] = [{ type: "say", pieces: ["Hi."] }];
+    const agent = scripted(hi, hi);
+    const at = await machineAndHome(agent);
+    await at.send("Hello.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const card = () => agent.opened.at(-1)!.engineToolCard!("set_effort", { effort: "high" });
+    expect(card()).toBe("Change how hard Pip thinks: High");
+    expect(await command(at.me, "bot.rename", { botId: at.botId, name: "Wren" })).toMatchObject({
+      ok: true,
+    });
+    await settle(async () => expect((await botNow(at.me, "Wren"))?.id).toBe(at.botId));
+    await at.send("Hello again.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "finished" }, { status: "finished" }]),
+    );
+    expect(card()).toBe("Change how hard Wren thinks: High");
+  });
+
   it("#2531: a conversation made there doesn't go on once the bot works at home", async () => {
     const agent = new ScriptedAgent({
       turns: [[{ type: "say", pieces: ["There."] }]],
@@ -2182,6 +2201,30 @@ describe("the home's remote adapter", () => {
       { type: "session", status: "starting" },
       { type: "turn_started", turnId: "t2" },
     ]);
+  });
+
+  it("#4211: passes on the item a machine's approval names, and drops one named by no short name", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const session = await opening;
+    const seen: AgentEvent[] = [];
+    session.subscribe((event) => seen.push(event));
+    const asked = (id: string, itemId: unknown) => ({
+      type: "request",
+      turnId: "t1",
+      id,
+      kind: "approval",
+      prompt: "ls",
+      options: [],
+      status: "open",
+      itemId,
+    });
+    link.receive({ kind: "event", sid: open.sid, event: asked("r1", "exec-1") });
+    link.receive({ kind: "event", sid: open.sid, event: asked("r2", "n".repeat(NAME_CHARS + 1)) });
+    link.receive({ kind: "event", sid: open.sid, event: asked("r3", 7) });
+    expect(seen.filter((event) => event.type === "request")).toEqual([asked("r1", "exec-1")]);
   });
 
   it("#2531: keeps what a machine says outside a turn small: one conversation a session, short names, few reports a minute", async () => {
@@ -3196,6 +3239,15 @@ describe("a machine's own checks, whatever its home asks", () => {
     await settle(() =>
       expect(at.heard).toContainEqual({ kind: "event", sid: "s1", event: notice }),
     );
+  });
+
+  it("#4240: a card from a home that sends no name says it, in the program's own words", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Hi."] }]);
+    const at = await machineAndFakeHome(agent);
+    expect(await at.open("s1", { names: [] })()).toMatchObject({ ok: true });
+    const turn = { turnId: "t1", text: "Hi", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    expect(agent.opened[0]!.engineToolCard!("set_effort", { effort: "high" })).toBeUndefined();
   });
 
   it("#2531: offers and runs only the agents this build offers", async () => {

@@ -35,12 +35,7 @@ import {
   type WebContents,
   webContents as allWebContents,
 } from "electron";
-import {
-  fileTooLarge,
-  NotAvailable,
-  type EngineSocket,
-  type HostClient,
-} from "@clawtrate/engine-client";
+import { fileTooLarge, NotAvailable, type HostClient } from "@clawtrate/engine-client";
 import { botComputer } from "@clawtrate/engine/computer";
 import { acceptComputer, appComputer, installedComputer } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
@@ -59,7 +54,6 @@ import {
 } from "node:fs/promises";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
-import { WebSocket } from "ws";
 import { pathToFileURL } from "node:url";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { watchLowPower } from "./low-power.ts";
@@ -131,10 +125,16 @@ import {
   usesSecureStorage,
 } from "./secret-box.ts";
 import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/other-computer.ts";
+import { dialSameComputer } from "../host/same-computer.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
 import { savedViews } from "../host/saved-view.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
-import { engineAgents, engineHome, engineReachesHome } from "../engine/mode.ts";
+import {
+  backgroundEngineHome,
+  engineAgents,
+  engineHome,
+  engineReachesHome,
+} from "../engine/mode.ts";
 import { markGatewayWelcomeSeen, readGatewayBefore } from "../host/gateway-before.ts";
 import {
   startDesktopEngine,
@@ -787,7 +787,9 @@ async function startOnEngine(): Promise<boolean> {
     computers: await withOtherComputer({
       local: started,
       store: sealedComputerStore(join(app.getPath("userData"), "other-computer"), box),
-      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+      open: dialSameComputer({
+        home: backgroundEngineHome(SETUP.kind, STARTUP.userData, () => app.getPath("home")),
+      }),
       deviceName: deviceNameOf(hostname()),
     }),
     // The person's own `ssh`, settings and agent; the home and account as the system has them.

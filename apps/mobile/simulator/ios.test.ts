@@ -209,6 +209,9 @@ import {
   engineMadeLines,
   engineMessages,
   engineMovedLines,
+  ENGINE_NEW_JOB,
+  engineOwnSettingLines,
+  engineRunSettingLines,
   engineQueuedRounds,
   ENGINE_ROUNDS,
   engineMessagedBot,
@@ -7924,6 +7927,137 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: #4142: a bot's change to its own job, instructions and Ask before changes is its own line with Undo, in the Mac's words, the new job in grey; Undo puts each back and says so",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const name = "Linden";
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, [name]));
+      const [bot] = await engineBots(engine.url, engine.credential, [name]);
+      const key = await engineOwnSettingLines(engine.url, engine.credential, bot!);
+      const task = { id: `task-${lit(key)}` };
+      const said = (words: string) => ({ id: "bot-line-words", text: lit(words) });
+      const undo = (words: string) => ({ id: "setting-line-undo", text: lit(`Undo: ${words}`) });
+      const job = `${name} changed its job.`;
+      const instructions = `${name} changed its instructions.`;
+      const asking = `${name} turned on Ask before changes.`;
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-own-setting-lines", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${bot}` }),
+          ...openBotTasks(bot!),
+          waitFor(task, 60_000),
+          tap(task),
+          waitFor({ id: "composer-field" }, 60_000),
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitFor(said(asking), 60_000),
+          see(undo(asking)),
+          see(said(instructions)),
+          see(undo(instructions)),
+          see(said(job)),
+          see({ id: "made-line-job", text: lit(`“${ENGINE_NEW_JOB}”`) }),
+          see(undo(job)),
+          still,
+        ]);
+        await shoot("engine-own-setting-lines", "dark");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await pause(1500);
+        await picturedSteps("engine-own-setting-undone", [
+          see(said(asking)),
+          still,
+          capture("engine-own-setting-lines", "light"),
+          tap(undo(asking)),
+          waitFor(said("Ask before changes is off again."), 60_000),
+          notSee(undo(asking)),
+          tap(undo(job)),
+          waitFor(said(`${name}'s earlier job is back.`), 60_000),
+          notSee({ id: "made-line-job" }),
+          notSee(undo(job)),
+          see(undo(instructions)),
+          still,
+        ]);
+        await shoot("engine-own-setting-undone", "light");
+      } finally {
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
+      }
+    },
+  );
+
+  it(
+    "on the engine: #4277: a bot's change to how hard it thinks, its fast mode and one of its routines is each its own line with Undo, in the Mac's words, the routine's naming its new kind of schedule; Undo puts each back and says so",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const name = "Willow";
+      onTestFinished(() => engineRemoveBots(url, credential, [name]));
+      const [bot] = await engineBots(url, credential, [name]);
+      const { made } = await engineCommand(url, credential, "checkin.create", {
+        botId: bot,
+        name: "Morning rounds",
+        text: "Water the beds.",
+        schedule: { kind: "every", ms: 3_600_000, anchor: Date.now() },
+        target: "new-task",
+      });
+      const checkInId = made[0]!;
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "checkin.remove", { checkInId });
+      });
+      const key = await engineRunSettingLines(url, credential, bot!);
+      const task = { id: `task-${lit(key)}` };
+      const said = (words: string) => ({ id: "bot-line-words", text: lit(words) });
+      const undo = (words: string) => ({ id: "setting-line-undo", text: lit(`Undo: ${words}`) });
+      const effort = `${name} changed how hard it thinks from Medium to High.`;
+      const fast = `${name} turned off fast mode.`;
+      const routine = `${name} changed when the routine “Morning rounds” runs: now on set days each week, instead of at a set interval.`;
+      const routineUndo = { id: "routine-line-undo", text: lit(`Undo: ${routine}`) };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-run-setting-lines", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${bot}` }),
+          ...openBotTasks(bot!),
+          waitFor(task, 60_000),
+          tap(task),
+          waitFor({ id: "composer-field" }, 60_000),
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitFor(said(routine), 60_000),
+          see(routineUndo),
+          see(said(fast)),
+          see(undo(fast)),
+          see(said(effort)),
+          see(undo(effort)),
+          still,
+        ]);
+        await shoot("engine-run-setting-lines", "dark");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await pause(1500);
+        await picturedSteps("engine-run-setting-undone", [
+          see(said(routine)),
+          still,
+          capture("engine-run-setting-lines", "light"),
+          tap(routineUndo),
+          waitFor(said("“Morning rounds” runs as it did before."), 60_000),
+          notSee(routineUndo),
+          tap(undo(fast)),
+          waitFor(said("Fast mode is on again."), 60_000),
+          notSee(undo(fast)),
+          see(undo(effort)),
+          still,
+        ]);
+        await shoot("engine-run-setting-undone", "light");
+      } finally {
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
+      }
+    },
+  );
+
+  it(
     "on the engine: skill lines and marks: a chat shows what the bot's skills left as it was, a line for each and one for the rest; the \"/\" menu marks the bot's own skill with its name and \"'s own\" at both text sizes, and the agent's skill and command not at all, and a chosen skill's chip reads Skill",
     { tags: ["engine"] },
     async () => {
@@ -10155,6 +10289,97 @@ describe("the iOS app", () => {
         notSee({ id: "turn-error" }),
         tap({ id: "turn-error-line" }),
         waitFor({ id: "turn-error" }, 10_000),
+      ]);
+    },
+  );
+
+  it(
+    "#1649: on the engine: on iPhone, a failed run's Get help opens a sheet of the engine's checks with Check again, and a routine's failed run opens the same about its bot",
+    { tags: ["engine"] },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Sorrel"]));
+      // Its agent reads, then won't run on the bot's model: the task's turn and the routine's fail.
+      const [sorrel] = await engineBots(url, credential, ["Sorrel"], ENGINE_REFUSER);
+      const key = await engineTask(url, credential, sorrel!, "Plan the beds", "Help check");
+      const name = "Bed check";
+      const { made } = await engineCommand(url, credential, "checkin.create", {
+        botId: sorrel,
+        name,
+        text: "Look at the beds.",
+        schedule: { kind: "every", ms: 3_600_000, anchor: Date.now() },
+        target: "new-task",
+      });
+      const id = made[0]!;
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "checkin.remove", { checkInId: id });
+      });
+      await engineCommand(url, credential, "checkin.run", { checkInId: id });
+      await until(
+        "the routine's run to fail",
+        async () => (await engineRoutine(url, credential, id)).runs[0]?.turn?.state === "failed",
+        120_000,
+      );
+      // A row is one element that reads its outcome, line, reason and source. Its id lands on the
+      // line inside, as @expo/ui sets an id before the modifier that makes the row one element.
+      const row = (check: string, outcome: string, line: string): Step[] => [
+        see({ id: `help-${check}`, text: lit(line) }),
+        see({ text: `${outcome}: ${lit(line)} .+` }),
+      ];
+      const bot = [
+        ...row("engine", "Fine", "Clawtrate is connected to your bots' engine."),
+        ...row("program", "Fine", "Codex is installed and signed in."),
+        ...row("subscription", "Fine", "Default isn't at a usage limit."),
+        ...row("folder", "Fine", "This bot's folder is in place."),
+      ];
+      const failed = "Codex wouldn't run this bot's model.";
+      const attempt = { id: "help-attempt", text: lit(failed) };
+      const sheet = { id: "help-sheet" };
+      launch({ fresh: true, engine: true });
+      await picturedSteps("engine-help-card", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${sorrel}` }),
+        ...openBotTasks(sorrel!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        scrollTo({ id: "turn-error-help", text: "Get help" }, "DOWN", 120_000),
+        still,
+        capture("engine-help-card"),
+        tap({ id: "turn-error-help" }),
+        waitFor(attempt, 60_000),
+        see({ id: "help-title", text: "Get help" }),
+        see({ id: "help-close", text: "Close" }),
+        ...bot,
+        ...row("attempt", "Problem", failed),
+        capture("engine-help-sheet"),
+        // Check again waits for the engine's answer, then shows the same run's rows.
+        tap({ id: "help-check", text: "Check again" }),
+        waitFor({ id: "help-check", enabled: true }, 60_000),
+        waitFor(attempt, 60_000),
+        tap({ id: "help-close" }),
+        waitGone(sheet, 10_000),
+        see({ id: "turn-error-help" }),
+      ]);
+      // The routine's run has no turn of a chat to ask about: the sheet checks its bot alone.
+      const routine = { id: `routine-${lit(id)}`, text: `${lit(name)}, .+` };
+      const help = { id: "routine-run-help-.*", text: "Get help, .+" };
+      await picturedSteps("engine-help-routine", [
+        navBack(),
+        waitFor({ id: `bot-tasks-${sorrel}` }, 20_000),
+        tap({ text: "Routines" }),
+        waitFor(routine, 60_000),
+        tap(routine),
+        waitFor({ text: lit(name) }),
+        scrollTo(help, "DOWN", 60_000),
+        still,
+        capture("engine-help-routine-run"),
+        tap(help),
+        waitFor({ id: "help-folder" }, 60_000),
+        ...bot,
+        notSee({ id: "help-attempt" }),
+        capture("engine-help-routine-sheet"),
+        tap({ id: "help-close" }),
+        waitGone(sheet, 10_000),
       ]);
     },
   );

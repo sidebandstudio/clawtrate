@@ -1159,7 +1159,8 @@ export type BridgeCommand =
   | { type: "undoLearnedSkill"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
    * On the engine: put back what a bot ran on before another bot's Clawtrate tool moved it, its
-   * `runs-on-changed` line's `changeId`. Refused once the bot runs on something else again.
+   * `runs-on-changed` line's `changeId`. Refused once the bot runs on something else
+   * again, or any of it was chosen again.
    */
   | { type: "undoRunsOn"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
@@ -1171,7 +1172,8 @@ export type BridgeCommand =
   /**
    * On the engine: undo a change the bot made to how hard it thinks or its fast mode, its
    * `run-setting-changed` line's `changeId`: what was there before is put back. Refused once the
-   * setting changed again, or for an effort its model no longer offers.
+   * setting changed again, even back to what this change set, or for an effort its model no
+   * longer offers.
    */
   | { type: "undoRunSetting"; botId: string; changeId: string; stamp: GatewayStamp }
   /**

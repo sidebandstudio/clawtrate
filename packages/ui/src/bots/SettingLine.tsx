@@ -15,7 +15,14 @@ import {
   settingLineWords,
   subscriptionLineWords,
 } from "../engine-lines.ts";
-import { canChangeBots, skillLineShows, UNDO, UNDO_REFUSED, type LineUndo } from "./line-words.ts";
+import {
+  canChangeBots,
+  levelGone,
+  skillLineShows,
+  UNDO,
+  UNDO_REFUSED,
+  type LineUndo,
+} from "./line-words.ts";
 
 /**
  * A bot's move to another model. Undo is offered while the line isn't undone and this connection
@@ -106,7 +113,8 @@ export function SubscriptionLine({
  * the line, its instructions, or Ask before changes; or how hard it thinks, or its fast mode turned
  * off (#3873). Undo, while this connection may change bots, puts back what was there; once the
  * record says so, the line says what it did, on every device. A refusal is said after the line, and
- * Undo goes; it stays after a failure that may pass.
+ * Undo goes; it stays after a failure that may pass. While the bot's model doesn't offer the level
+ * Undo would set, Undo isn't there.
  */
 export function SettingLine({
   line,
@@ -121,7 +129,8 @@ export function SettingLine({
   const shows = skillLineShows(
     line,
     pressed?.changeId === line.changeId ? pressed : null,
-    canChangeBots(state.connection),
+    canChangeBots(state.connection) &&
+      !(line.kind === "run-setting-changed" && levelGone(line, state.accounts.bindings)),
   );
   const undo = () => {
     const { changeId } = line;

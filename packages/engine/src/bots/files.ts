@@ -51,11 +51,14 @@ export const asMessage = (sentence: string): string =>
 
 export class BotError extends Error {
   readonly code: BotErrorCode;
+  /** The name of the bot's file it is about, for a copy that fails to say which. */
+  readonly file: string | undefined;
 
-  constructor(code: BotErrorCode, message: string) {
+  constructor(code: BotErrorCode, message: string, file?: string) {
     super(message);
     this.name = "BotError";
     this.code = code;
+    this.file = file;
   }
 }
 
@@ -258,8 +261,8 @@ function readAt(fd: number, offset: number, length: number): Uint8Array {
 
 /**
  * As `readBytes`, all of the file, and checked once more after the read: when its size or the time
- * it last changed moved while it was read, the read fails as changed rather than give a file half
- * old and half new.
+ * it last changed moved while it was read, or its name no longer leads to it, the read fails as
+ * changed rather than give a file half old and half new, or one that was replaced or deleted.
  */
 export function readSteadyBytes(
   folders: readonly Folder[],
@@ -270,8 +273,9 @@ export function readSteadyBytes(
     if (opened.size > max) throw new BotError("too-large", "the file is too large");
     const bytes = readAt(fd, 0, opened.size);
     const after = fstatSync(fd);
-    if (after.size !== opened.size || after.mtimeMs !== opened.mtimeMs) {
-      throw new BotError("changed", "the file changed while it was read");
+    const there = same(opened, entryAt(join(lastOf(folders).path, name)));
+    if (!there || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs) {
+      throw new BotError("changed", "the file changed while it was read", name);
     }
     return bytes;
   });
@@ -414,6 +418,15 @@ export function writeNewFile(folder: string, name: string, data: string | Uint8A
     fsyncSync(fd);
   } finally {
     closeSync(fd);
+  }
+}
+
+/** Does `steps` one in each turn of the event loop, so other work goes on between them. */
+export async function inTurns<T>(steps: Generator<void, T>): Promise<T> {
+  for (;;) {
+    const step = steps.next();
+    if (step.done === true) return step.value;
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
 }
 

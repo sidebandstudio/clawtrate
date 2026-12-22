@@ -190,7 +190,9 @@ export {
   ASKING_CALL_MAX_CHARS,
   ASKING_MAX_PATHS,
   ASKING_PROMPT_MAX_CHARS,
+  OPEN_REQUESTS_MAX,
   type ShellAsking,
+  type ShellOpenRequest,
   type WorkCountRow,
   type WorkCounts,
 } from "./wire/frames.ts";

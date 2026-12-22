@@ -151,7 +151,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     sessionKey: request.taskId,
     agentId: botId,
     runId: request.turnId,
-    toolCallId: null,
+    toolCallId: request.itemId ?? null,
     stepId: null,
     runEnded: false,
     createdAt: request.createdAt,

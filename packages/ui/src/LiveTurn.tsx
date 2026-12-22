@@ -4,6 +4,7 @@
 // actions are the action cards' (./actions); its approvals, questions and
 // messages between bots are the cards' own (./cards).
 
+import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { scrollToMessage } from "./reading-line.ts";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { requestProvidersPage } from "./bots/providers-page.ts";
@@ -331,11 +332,8 @@ function reviewWork(run: Run, from: HTMLElement): void {
     loose.filter(before).at(-1) ??
     loose.find((element) => !before(element));
   if (found === undefined) return;
-  const panel = found.closest<HTMLElement>(".status-panel[hidden]");
-  if (panel) {
-    document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(panel.id)}"]`)?.click();
-    panel.hidden = false;
-  }
+  const panel = found.closest<HTMLElement>(LIVE_FOLD);
+  if (panel) openLiveFold(panel);
   // Every fold it is in, the run's line and a group of its actions alike.
   for (let holder = found.parentElement; holder !== null; holder = holder.parentElement) {
     if (holder instanceof HTMLDetailsElement && !holder.open) holder.open = true;

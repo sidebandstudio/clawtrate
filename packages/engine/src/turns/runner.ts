@@ -1485,7 +1485,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return;
       }
       case "request": {
-        const { id: requestId, kind, prompt, options: choices, status, action } = event;
+        const { id: requestId, kind, prompt, options: choices, status, action, itemId } = event;
         if (status === "open") turn.asking.add(requestId);
         else turn.asking.delete(requestId);
         report(turn, "turn.request", {
@@ -1495,6 +1495,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           options: [...choices],
           status,
           ...(action === undefined ? {} : { action }),
+          ...(itemId === undefined ? {} : { itemId }),
         });
         return;
       }

@@ -208,7 +208,8 @@ function fitsEvent(event: Members): boolean {
         isText(event.prompt) &&
         listOf(event.options, (option) => isName(option.id) && isLine(option.label)) &&
         (event.options as unknown[]).length <= MOST_OPTIONS &&
-        ["open", "answered", "dismissed"].includes(event.status as string)
+        ["open", "answered", "dismissed"].includes(event.status as string) &&
+        maybe(event.itemId, isName)
       );
     case "turn_ended": {
       if (!isText(turnId)) return false;
@@ -409,6 +410,8 @@ export interface MachineHubOptions {
   names(botId: string): readonly { id: string; name: string }[];
   /** A link is ready, its machine having said what its agents can do: once a link. */
   back?(machineId: string): void;
+  /** The bot's own name now, for a card of its own settings: sent with each turn that has tools. */
+  name?(botId: string): string | undefined;
 }
 
 const unanswered = (error: unknown): boolean =>
@@ -697,7 +700,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           if (remote.turn?.id === turn.turnId) remote.turn.taken = true;
         };
         const ended = AbortSignal.any([remote.calls.signal, calls.signal]);
-        await ask("start", turn, ended, taken).catch((error: unknown) => {
+        // A machine from before the name takes the turn without it.
+        const botName = remote.toolServer && options.name?.(asked.botId);
+        const given = botName === undefined ? turn : { ...turn, botName };
+        await ask("start", given, ended, taken).catch((error: unknown) => {
           if (remote.ran === turn.turnId) return;
           endTurn();
           throw error;

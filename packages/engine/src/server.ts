@@ -181,7 +181,9 @@ export interface EngineServerOptions {
   machines?: MachineHub;
 }
 
-type Answered = { value: unknown } | { refused: string; kind?: AskEndKind | RefusalKind };
+type Answered =
+  | { value: unknown }
+  | { refused: string; kind?: AskEndKind | RefusalKind; connectionId?: string };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
   payload: Payload,
@@ -729,6 +731,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ok: false,
             reason: answered.refused,
             ...(answered.kind !== undefined && { kind: answered.kind }),
+            ...(answered.connectionId !== undefined && { connectionId: answered.connectionId }),
           }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
@@ -947,14 +950,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     toManagers({ t: "device.paired", ...notice }, notice.deviceId);
 
   /**
-   * A bot's purge settled: told to the same connections, with where its folder went. Sent as its
-   * event is announced, so before the shell that drops the bot, which `queueShell` sends a
-   * microtask later.
+   * A bot's purge settled, or a copy that failed went: told to the same connections, with where its
+   * folder went or why it failed. Sent as its event is announced, so before the shell that drops
+   * the bot, which `queueShell` sends a microtask later.
    */
   const purged = (payload: Payload): void => {
-    const { botId, folder } = payload;
-    const went: Pick<BotPurged, "folder"> =
-      folder === "trash" || folder === "deleted" ? { folder } : {};
+    const { botId, folder, copy } = payload as unknown as BotPurged;
+    const went: Pick<BotPurged, "folder" | "copy"> = {
+      ...((folder === "trash" || folder === "deleted") && { folder }),
+      ...(copy !== undefined && { copy }),
+    };
     toManagers({ t: "bot.purged", botId: String(botId), ...went });
   };
 

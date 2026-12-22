@@ -12,7 +12,7 @@ import {
 import { createPortal } from "react-dom";
 import type { ChatFile, Transcript, TranscriptItem } from "@clawtrate/core";
 import { useClawtrateState } from "../bridge.tsx";
-import { HandedNote, useHandedText } from "../HandedPreview.tsx";
+import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
@@ -53,6 +53,7 @@ import {
   writeDraft,
   type MarkedEdit,
   type PagePart,
+  type PartPlace,
 } from "./page-edits.ts";
 import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
 
@@ -69,15 +70,30 @@ export type PageRequest = (request: {
 }) => Promise<{ messageId: string | null } | null>;
 export const PageRequestContext = createContext<RefObject<PageRequest | null> | null>(null);
 
-/** What the frame reports while the host marks: the part under the pointer, the one pressed, and where pinned ones are. */
+/**
+ * What the frame reports while the host marks: the part under the pointer, the one pressed, where
+ * pinned ones are, and which of them the page doesn't show, each by its pin's key.
+ */
 type MarkReport =
   | { hover: Box | null }
   | { pointed: PagePart & { box: Box } }
-  | { pinned: Map<number, Box> };
+  | { pinned: Map<number, Box>; lost: Set<number> };
+/** A part to pin: the frame says where it is under `key`. */
+type Pin = { key: number; id: number } & PartPlace;
 
 const isBox = (value: unknown): value is Box =>
   Array.isArray(value) && value.length === 4 && value.every(Number.isFinite);
 const KINDS = new Set(["heading", "figure", "row", "part"]);
+const MAX_PLACE_CHARS = 4000;
+const placeIn = (at: unknown): PartPlace | null => {
+  const { start, place, name, words, same } = (at ?? {}) as Record<string, unknown>;
+  const text = [start, place, name, words].every(
+    (each) => typeof each === "string" && each.length <= MAX_PLACE_CHARS,
+  );
+  return text && Number.isSafeInteger(same)
+    ? ({ start, place, name, words, same } as PartPlace)
+    : null;
+};
 
 type PageRuntime = { frame: string; worker: string };
 let cachedRuntime: PageRuntime | null = null;
@@ -123,14 +139,14 @@ export function PageSurface({
   result?: string;
   start?: PageValues;
   marking?: boolean;
-  pins?: readonly number[];
+  pins?: readonly Pin[];
   onClose: () => void;
   onHeight: (height: number) => void;
   onMark?: (report: MarkReport) => void;
   /** The page started. */
   onStarted?: () => void;
-  /** The page stopped before it started. */
-  onFailed?: () => void;
+  /** The page stopped before it started. The height of the version drawn in its place, if any. */
+  onFailed?: () => number | undefined;
 }) {
   const element = useRef<HTMLIFrameElement>(null);
   const [error, setError] = useState("");
@@ -158,7 +174,7 @@ export function PageSurface({
   const failed = useEffectEvent(() => onFailed?.());
   const marks = useRef({ marking, pins: pins ?? [] });
   marks.current = { marking, pins: pins ?? [] };
-  const pinKey = (pins ?? []).join(",");
+  const pinKey = (pins ?? []).map((pin) => pin.key).join(",");
   // Marking and the pinned parts go to the frame as they change, and again whenever it opens.
   useEffect(() => {
     element.current?.contentWindow?.postMessage(
@@ -225,9 +241,10 @@ export function PageSurface({
     let up = false;
     const fail = (words: string) => {
       clearTimeout(timeout);
-      onHeight(96);
+      // With another version drawn in its place, what is under the page stays where it is: a press
+      // on Apply lands on it.
+      onHeight((up ? undefined : failed()) ?? 96);
       setError(words);
-      if (!up) failed();
     };
     const timeout = setTimeout(() => fail("The page didn’t start."), 10000);
     function receive(event: MessageEvent) {
@@ -236,6 +253,8 @@ export function PageSurface({
         return;
       if (data.listening) {
         started = false;
+        // A new start of the page: where the last one drew its parts says nothing of this one.
+        mark({ pinned: new Map(), lost: new Set() });
         open();
         return;
       }
@@ -257,8 +276,15 @@ export function PageSurface({
       }
       if (data.pointed) {
         const { id, kind, label, box } = data.pointed;
-        if (Number.isSafeInteger(id) && KINDS.has(kind) && typeof label === "string" && isBox(box))
-          mark({ pointed: { id, kind, label, box } });
+        const at = placeIn(data.pointed.at);
+        if (
+          at &&
+          Number.isSafeInteger(id) &&
+          KINDS.has(kind) &&
+          typeof label === "string" &&
+          isBox(box)
+        )
+          mark({ pointed: { id, kind, label, at, box } });
         return;
       }
       if (Array.isArray(data.pinned)) {
@@ -266,7 +292,8 @@ export function PageSurface({
         for (const entry of data.pinned.slice(0, 50))
           if (Array.isArray(entry) && Number.isSafeInteger(entry[0]) && isBox(entry.slice(1)))
             pinned.set(entry[0], entry.slice(1) as Box);
-        mark({ pinned });
+        const lost = Array.isArray(data.lost) ? data.lost.slice(0, 50) : [];
+        mark({ pinned, lost: new Set(lost.filter(Number.isSafeInteger)) });
         return;
       }
       if (data.error) fail("This page stopped working.");
@@ -347,11 +374,12 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
   if (id !== null && first !== id)
     return versionStarted(id) ? <RevisedHere first={first!} title={titleOf(file)} /> : null;
   const versions = id === null ? [] : versionsOf(files, id);
-  const current = versions.filter((each) => !versionFailed(each.artifactId!)).at(-1) ?? file;
+  const offered = versions.filter((each) => !versionFailed(each.artifactId!));
   return (
     <PageSheet
       {...props}
-      file={current}
+      file={offered.at(-1) ?? file}
+      earlier={offered.slice(0, -1)}
       first={id}
       latest={versions.at(-1)?.artifactId ?? null}
       transcript={transcript}
@@ -380,9 +408,41 @@ function RevisedHere({ first, title }: { first: string; title: string }) {
   );
 }
 
+/** A version's text, as `useHandedText` reads it, keeping whether its contents are gone. */
+function useVersionText(
+  taskKey: string,
+  file: ChatFile,
+  wanted: boolean,
+): [HandedRead, () => void] {
+  const [read, retry] = useHandedText(taskKey, file, wanted);
+  const id = file.artifactId;
+  const found = read.status === "shown" || (read.status === "failed" && read.gone === true);
+  const isGone = read.status === "failed";
+  useEffect(() => {
+    if (id !== null && found) goneVersion(id, isGone);
+  }, [id, found, isGone]);
+  return [read, retry];
+}
+/** Whether a read ended without the page's text. */
+const notRead = (file: ChatFile, read: HandedRead) => handedNote(file.name, read, "page") !== null;
+const NONE: readonly string[] = [];
+
+type Drawable = { file: ChatFile; text: string };
+const didNotStart = ({ file }: Drawable) => versionFailed(file.artifactId ?? "");
+/** A version drawn, and the one it took the place of, with the height that one had. */
+type Drawn = Drawable & {
+  begun?: PageValues;
+  start?: PageValues;
+  before?: Drawable & { height: number };
+};
+/** The version to draw again once `drawn` didn't start. One that didn't start either is none. */
+const wayBack = (drawn: Drawn) =>
+  drawn.before && didNotStart(drawn) && !didNotStart(drawn.before) ? drawn.before : undefined;
+
 function PageSheet({
   taskKey,
   file,
+  earlier,
   first,
   latest,
   transcript,
@@ -390,8 +450,10 @@ function PageSheet({
   ...tools
 }: {
   taskKey: string;
-  /** The version drawn: the latest that didn't fail, of the page that begins with `first`. */
+  /** The version asked for: the latest that didn't fail, of the page that begins with `first`. */
   file: ChatFile;
+  /** Those before it that didn't fail, oldest first: the last that can be read stands in for it. */
+  earlier: readonly ChatFile[];
   first: string | null;
   /** The page's latest version, also when it failed. */
   latest: string | null;
@@ -401,7 +463,7 @@ function PageSheet({
 } & PageTools) {
   const [visible, watch] = useOnScreen<HTMLDivElement>();
   const [expanded, setExpanded] = useState(false);
-  const [read, retry] = useHandedText(taskKey, file, visible || expanded);
+  const [read, retry] = useVersionText(taskKey, file, visible || expanded);
   // Use the same initial viewport as preview_page for full-height layouts.
   // Pages with natural height shrink or grow to fit after the first paint.
   const [height, setHeight] = useState(720);
@@ -412,24 +474,48 @@ function PageSheet({
   // stays, so a revision replaces the page only once it can be drawn, and begins with the values
   // of the frame it replaces (`begun`), read here while that frame still holds them. One that
   // didn't start may have written over its own: whatever takes its place begins as it did.
-  // `start` is those values until this version starts or is restarted.
-  const [drawn, setDrawn] = useState<{
-    file: ChatFile;
-    text: string;
-    begun?: PageValues;
-    start?: PageValues;
-  } | null>(() => (read.status === "shown" ? { file, text: read.text } : null));
-  if (
-    read.status === "shown" &&
-    (drawn?.file.artifactId !== file.artifactId || drawn.text !== read.text)
-  ) {
+  // `start` is those values until this version starts or is restarted. `before` is the version it
+  // took the place of, kept with its text: if this one doesn't start, that one is drawn again
+  // without being read again.
+  const [drawn, setDrawn] = useState<Drawn | null>(() =>
+    read.status === "shown" ? { file, text: read.text } : null,
+  );
+  // While the version asked for can't be read, the last one before it that can is drawn, so the
+  // page is the same whether the chat stayed open or was opened again. `unread` are those tried.
+  const [unread, setUnread] = useState(NONE);
+  const missing = notRead(file, read) && drawn?.file.artifactId !== file.artifactId;
+  if (!missing && unread.length > 0) setUnread(NONE);
+  const nearest = missing ? earlier.findLast((each) => !unread.includes(each.artifactId!)) : null;
+  const instead = nearest && nearest.artifactId !== drawn?.file.artifactId ? nearest : null;
+  const [insteadRead, retryInstead] = useVersionText(
+    taskKey,
+    instead ?? file,
+    instead !== null && (visible || expanded),
+  );
+  if (instead && notRead(instead, insteadRead)) setUnread([...unread, instead.artifactId!]);
+  // Without one, the last that can be read is sought.
+  const back = drawn ? wayBack(drawn) : undefined;
+  const ready: Drawable | undefined =
+    read.status === "shown"
+      ? { file, text: read.text }
+      : (back ??
+        (instead && insteadRead.status === "shown"
+          ? { file: instead, text: insteadRead.text }
+          : undefined));
+  if (ready && (drawn?.file.artifactId !== ready.file.artifactId || drawn.text !== ready.text)) {
     const old = drawn?.file.artifactId;
-    if (!old || old === file.artifactId) setDrawn({ ...drawn, file, text: read.text });
+    if (!old || old === ready.file.artifactId) setDrawn({ ...drawn, ...ready });
     else {
-      const begun = versionFailed(old) ? drawn.begun : pageValues(pageResult(taskKey, old));
-      setDrawn({ file, text: read.text, ...(begun && { begun, start: begun }) });
+      const failed = didNotStart(drawn);
+      const begun = failed ? drawn.begun : pageValues(pageResult(taskKey, old));
+      const before = failed ? drawn.before : { file: drawn.file, text: drawn.text, height };
+      setDrawn({ ...ready, ...(begun && { begun, start: begun }), ...(before && { before }) });
     }
   }
+  const again = () => {
+    retry();
+    retryInstead();
+  };
   const seedUsed = () =>
     setDrawn((now) => {
       if (!now?.start) return now;
@@ -452,6 +538,7 @@ function PageSheet({
   const marking = markingOn && revises;
   const [hover, setHover] = useState<Box | null>(null);
   const [pinned, setPinned] = useState<ReadonlyMap<number, Box>>(new Map());
+  const [lost, setLost] = useState<ReadonlySet<number>>(new Set());
   const edits = version === null ? [] : editsOf(version);
   const note = version === null ? null : draftOf(version);
   // A pick puts the person in the note field, also when it changes nothing: what they type next
@@ -465,11 +552,6 @@ function PageSheet({
   useEffect(() => {
     if (version !== null) return () => dropEmptyDraft(version);
   }, [version]);
-  // A version the engine no longer keeps will never be drawn: a request it answers waits no more.
-  const goneId = read.status === "failed" && read.gone ? file.artifactId : null;
-  useEffect(() => {
-    if (goneId !== null) goneVersion(goneId);
-  }, [goneId]);
   const run = version === null ? null : editRunOf(version);
   const outcome = latest === null ? null : editOutcomeOf(latest);
   // After each draw: a request ends with what the record says and with the version drawn starting.
@@ -504,7 +586,7 @@ function PageSheet({
       ? PAGE_EDIT_WORDS.applied(outcome.count)
       : outcome
         ? PAGE_EDIT_WORDS.noPage
-        : latest !== null && versionFailed(latest)
+        : latest !== null && versionFailed(latest) && version !== null && !versionFailed(version)
           ? PAGE_EDIT_WORDS.notStarted
           : null;
   // The conversation must keep its keyboard shortcuts when this is inline.
@@ -524,8 +606,8 @@ function PageSheet({
     if (expanded || closing) expand.current?.focus({ preventScroll: true });
   }, [expanded, host]);
   if (expanded && drawn === null) setExpanded(false);
-  // A note from another version points at nothing here: its part's id may be another part's now.
-  const boxOf = (each: MarkedEdit) => (each.on === version ? pinned.get(each.part.id) : undefined);
+  // A note from another version points at nothing here: the frame is never asked about it.
+  const boxOf = (each: MarkedEdit) => (each.on === version ? pinned.get(each.id) : undefined);
   const pins = edits.flatMap((edit, at) => {
     const box = boxOf(edit);
     return box ? [{ n: at + 1, part: edit.part, box }] : [];
@@ -636,7 +718,9 @@ function PageSheet({
                         marking={marking}
                         pins={[...edits, ...(note ? [note] : [])]
                           .filter((each) => each.on === version)
-                          .map((each) => each.part.id)}
+                          .flatMap(({ id, part }) =>
+                            part.at ? [{ key: id, id: part.id, ...part.at }] : [],
+                          )}
                         onClose={() => {
                           // While marking, Escape closes the note first, as it does in its field.
                           if (!marking) setExpanded(false);
@@ -646,13 +730,17 @@ function PageSheet({
                         onHeight={setHeight}
                         onMark={(report) => {
                           if ("hover" in report) setHover(report.hover);
-                          else if ("pinned" in report) setPinned(report.pinned);
-                          else if (version !== null) {
+                          else if ("pinned" in report) {
+                            setPinned(report.pinned);
+                            setLost(report.lost);
+                          } else if (version !== null) {
                             const { box, ...part } = report.pointed;
                             setHover(null);
-                            // Where it is until the frame says so itself, as it does for each pin.
-                            setPinned((known) => new Map(known).set(part.id, box));
                             pickPart(version, part);
+                            // Where it is until the frame says so itself, as it does for each pin.
+                            const open = draftOf(version);
+                            if (open?.part.id === part.id && open.part.at?.start === part.at?.start)
+                              setPinned((known) => new Map(known).set(open.id, box));
                             setPicks((n) => n + 1);
                           }
                         }}
@@ -662,6 +750,7 @@ function PageSheet({
                         }}
                         onFailed={() => {
                           if (version !== null && version !== first) failVersion(version);
+                          return wayBack(drawn)?.height;
                         }}
                       />
                       {editable && (marking || pins.length > 0 || chosen) && (
@@ -675,11 +764,11 @@ function PageSheet({
                   )}
                 </div>
               ) : (
-                <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
+                <HandedNote name={file.name} read={read} kind="page" onRetry={again} />
               )}
               {/* A version that couldn't be read leaves the one before it drawn, and says so. */}
               {drawn !== null && drawn.file.artifactId !== file.artifactId && (
-                <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
+                <HandedNote name={file.name} read={read} kind="page" onRetry={again} />
               )}
               {note && version !== null && (
                 <PageNote
@@ -700,6 +789,7 @@ function PageSheet({
                 <PageEditsBar
                   marking={marking}
                   edits={edits}
+                  lost={lost}
                   applying={run !== null}
                   status={status}
                   offered={revises}

@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { botEffectHandlers } from "../src/index.ts";
+import { RUNS_ON_CHANGED_SINCE } from "../src/bots/record.ts";
 import { effortGoneRefusal } from "../src/bots/run-settings.ts";
 import { SETTING_CHANGED_SINCE, SETTING_NOTHING_TO_UNDO } from "../src/bots/own-settings.ts";
 import { setEffort, setFastMode } from "../src/tools/run-settings.ts";
@@ -55,6 +56,22 @@ function own(
     "INSERT INTO subscription_state (subscription_id, models_json, models_at) VALUES (?, ?, 1)",
   ).run("claude", JSON.stringify(MODELS));
   db.close();
+  /** The program's list, read again. */
+  const relist = (models: object[]) => {
+    const again = new DatabaseSync(path);
+    again
+      .prepare("UPDATE subscription_state SET models_json = ? WHERE subscription_id = 'claude'")
+      .run(JSON.stringify(models));
+    again.close();
+  };
+  /** The lines as an engine before the marks of a newer change (`replacedBy`) left them. */
+  const unmark = () => {
+    const again = new DatabaseSync(path);
+    again.exec(
+      "UPDATE messages SET line_json = json_remove(line_json, '$.replacedBy') WHERE line_json IS NOT NULL",
+    );
+    again.close();
+  };
   let n = 0;
   const commit = (kind: string, payload: Record<string, unknown>) =>
     record.commit({ id: `test-${++n}`, kind, payload, at: 5000 });
@@ -93,7 +110,20 @@ function own(
     if (line?.kind !== "run-setting-changed") throw new Error("no line");
     return line.changeId;
   };
-  return { record, commit, taskId, committed, run, said, lines, pip, undo, changeOf };
+  return {
+    record,
+    commit,
+    taskId,
+    committed,
+    run,
+    said,
+    lines,
+    pip,
+    undo,
+    changeOf,
+    relist,
+    unmark,
+  };
 }
 
 const NEXT_RUN = "It holds from your next run; this one keeps what it started with.";
@@ -128,6 +158,8 @@ describe("a bot's own effort", () => {
           fromShown: "medium",
           to: "high",
           undone: false,
+          // The second change came after it.
+          replacedBy: s.changeOf(1),
         },
       ],
       [
@@ -201,23 +233,56 @@ describe("a bot's own effort", () => {
     }
   });
 
-  it("#3873: with an effort set that the model no longer offers, asking for the level the effort menu shows changes nothing, and another level is said from that one", async () => {
+  it("#4240: with a level its model dropped still set, the bot is told its runs were sent that one, and asking for the level its settings show saves it", async () => {
     const s = own({ effort: "max" });
-    expect(await s.run(setEffort, { effort: "medium" })).toBe(
-      "None of your model's levels is set for you, so it uses its own, which your settings show as medium. Nothing was changed.",
-    );
+    const still =
+      "Your effort is still max, which your model doesn't offer: your runs are sent it, though your settings show medium.";
+    expect(await s.run(setEffort, { effort: "xhigh" })).toEqual({
+      refused: `Your model doesn't offer that effort. It offers: low, medium, high. Nothing was changed. ${still}`,
+    });
     expect(s.committed).toEqual([]);
-    expect(s.lines()).toEqual([]);
-    expect(await s.run(setEffort, { effort: "high" })).toBe(`Your effort is now high. ${NEXT_RUN}`);
+    expect(await s.run(setEffort, { effort: "medium" })).toBe(
+      "Your effort is now medium. Until now your runs were sent max, which your model doesn't " +
+        `offer, though your settings showed medium. ${NEXT_RUN}`,
+    );
+    expect(s.pip().effort).toBe("medium");
+    // The line names what its runs were sent until then.
     expect(s.said().map((message) => message.text)).toEqual([
-      "Pip changed how hard it thinks from Medium to High.",
+      "Pip changed how hard it thinks from Max to Medium.",
     ]);
+    expect(s.lines()[0]).toMatchObject({ from: "max", fromShown: "max", to: "medium" });
     // Undo never puts back a level the model doesn't offer.
     expect(s.undo(s.changeOf(0)).receipt).toMatchObject({
       status: "refused",
       error: effortGoneRefusal("max"),
     });
-    expect(s.pip().effort).toBe("high");
+    expect(s.pip().effort).toBe("medium");
+    // On a model with no levels at all, nothing can be saved, and the bot is told what is sent.
+    const none = own({ model: "haiku", effort: "high" });
+    expect(await none.run(setEffort, { effort: "low" })).toEqual({
+      refused:
+        "Your model doesn't offer a choice of effort. Nothing was changed. Your effort is still " +
+        "high, which your model doesn't offer: your runs are sent it.",
+    });
+    expect(none.pip().effort).toBe("high");
+  });
+
+  it("#4240: in a task with its own effort, a refusal that names the dropped level says the task keeps its own", async () => {
+    const s = own({ effort: "max" });
+    s.commit("task.model.set", { taskId: s.taskId, effort: "low" });
+    expect(await s.run(setEffort, { effort: "xhigh" })).toEqual({
+      refused:
+        "Your model doesn't offer that effort. It offers: low, medium, high. Nothing was changed. " +
+        "Your effort is still max, which your model doesn't offer: your runs are sent it, though " +
+        "your settings show medium. This task has its own effort, low, which it keeps.",
+    });
+    // With no level dropped, there is nothing sent to tell of.
+    const plain = own();
+    plain.commit("task.model.set", { taskId: plain.taskId, effort: "low" });
+    expect(await plain.run(setEffort, { effort: "max" })).toEqual({
+      refused:
+        "Your model doesn't offer that effort. It offers: low, medium, high. Nothing was changed.",
+    });
   });
 
   it("#3873: a task with its own effort keeps it, and the answer says the change holds in the bot's other tasks", async () => {
@@ -377,6 +442,188 @@ describe("Undo of a bot's own effort and fast mode", () => {
       expect.objectContaining({ undone: false }),
       expect.objectContaining({ undone: false }),
     ]);
+  });
+
+  it("#4240: Undo of a first level names the one that applies now, not the one shown at the change", async () => {
+    const s = own({ effort: null });
+    await s.run(setEffort, { effort: "high" });
+    expect(s.lines()[0]).toMatchObject({ from: null, fromShown: "medium" });
+    // The model's own level is Low since.
+    s.relist([model("opus", { isDefault: true, defaultEffort: "low" })]);
+    const undone = s.undo(s.changeOf(0));
+    expect(undone.receipt.status).toBe("accepted");
+    expect(s.pip().effort).toBeNull();
+    expect(s.lines()[0]).toMatchObject({ from: null, fromShown: "low", undone: true });
+    // An open app hears the same level.
+    expect(undone.events.find((event) => event.kind === "bot.run-setting.undone")?.payload).toEqual(
+      expect.objectContaining({ fromShown: "low" }),
+    );
+    // A model that offers no level now leaves none to name.
+    const none = own({ effort: null });
+    await none.run(setEffort, { effort: "high" });
+    none.relist([model("opus", { isDefault: true, efforts: [], defaultEffort: null })]);
+    expect(none.undo(none.changeOf(0)).receipt.status).toBe("accepted");
+    expect(none.pip().effort).toBeNull();
+    expect(none.lines()[0]).toMatchObject({ fromShown: null, undone: true });
+    // A level it had is named as it was.
+    const had = own({ effort: "low" });
+    await had.run(setEffort, { effort: "high" });
+    had.undo(had.changeOf(0));
+    expect(had.lines()[0]).toMatchObject({ from: "low", fromShown: "low", undone: true });
+  });
+
+  it("#4240: an older Undo is refused once the person chose since, even the very effort or fast mode the bot had set", async () => {
+    const s = own({ fast: true });
+    await s.run(setEffort, { effort: "high" });
+    await s.run(setFastMode, { on: false });
+    // The person changes both, then back to what the bot had set.
+    for (const effort of ["low", "high"]) s.commit("bot.update", { botId: "pip", effort });
+    for (const fast of [true, false]) s.commit("bot.update", { botId: "pip", fast });
+    expect(s.pip()).toMatchObject({ effort: "high", fast: false });
+    for (const index of [0, 1]) {
+      expect(s.undo(s.changeOf(index)).receipt).toMatchObject({
+        status: "refused",
+        error: SETTING_CHANGED_SINCE,
+      });
+    }
+    expect(s.pip()).toMatchObject({ effort: "high", fast: false });
+    // Choosing the bot's own level again, alone, is the person's choice too.
+    const same = own();
+    await same.run(setEffort, { effort: "high" });
+    same.commit("bot.update", { botId: "pip", effort: "high" });
+    expect(same.undo(same.changeOf(0)).receipt).toMatchObject({ error: SETTING_CHANGED_SINCE });
+    // A new model that keeps the level chose none, and nor did the other setting's change.
+    const moved = own();
+    await moved.run(setEffort, { effort: "high" });
+    moved.commit("bot.update", { botId: "pip", model: "sonnet", effort: "high" });
+    moved.commit("bot.update", { botId: "pip", fast: true });
+    expect(moved.undo(moved.changeOf(0)).receipt.status).toBe("accepted");
+    expect(moved.pip()).toMatchObject({ model: "sonnet", effort: "medium" });
+  });
+
+  it("#4240: a bot's changes are still undone newest first, each older one once the newer is taken back, but never past the person's", async () => {
+    const s = own();
+    await s.run(setEffort, { effort: "high" });
+    await s.run(setEffort, { effort: "low" });
+    const [first, second] = [s.changeOf(0), s.changeOf(1)];
+    expect(s.undo(first).receipt).toMatchObject({ error: SETTING_CHANGED_SINCE });
+    expect(s.undo(second).receipt.status).toBe("accepted");
+    expect(s.pip().effort).toBe("high");
+    expect(s.undo(first).receipt.status).toBe("accepted");
+    expect(s.pip().effort).toBe("medium");
+    // The bot's move that changed the effort too: once undone, the change before it can be.
+    const t = own();
+    await t.run(setEffort, { effort: "high" });
+    const move = { botId: "pip", model: "sonnet", effort: "low", by: "bot", taskId: t.taskId };
+    t.record.commit({ id: "effect:move", kind: "bot.update", payload: move, at: 5500 });
+    expect(t.undo(t.changeOf(0)).receipt).toMatchObject({ error: SETTING_CHANGED_SINCE });
+    const back = t.commit("bot.runs-on.undo", { botId: "pip", changeId: "effect:move" });
+    expect(back.receipt.status).toBe("accepted");
+    expect(t.undo(t.changeOf(0)).receipt.status).toBe("accepted");
+    expect(t.pip()).toMatchObject({ model: "opus", effort: "medium" });
+    // The person's High, the bot's Low after it: undoing Low puts back the person's, no further.
+    const u = own();
+    await u.run(setEffort, { effort: "high" });
+    for (const effort of ["low", "high"]) u.commit("bot.update", { botId: "pip", effort });
+    await u.run(setEffort, { effort: "low" });
+    expect(u.undo(u.changeOf(1)).receipt.status).toBe("accepted");
+    expect(u.undo(u.changeOf(0)).receipt).toMatchObject({ error: SETTING_CHANGED_SINCE });
+    expect(u.pip().effort).toBe("high");
+  });
+
+  it("#4240: a bot's changes kept before newer ones were marked are undone newest first too, a move's among them", async () => {
+    const s = own();
+    await s.run(setEffort, { effort: "high" });
+    await s.run(setEffort, { effort: "low" });
+    s.unmark();
+    expect(s.undo(s.changeOf(1)).receipt.status).toBe("accepted");
+    expect(s.pip().effort).toBe("high");
+    expect(s.undo(s.changeOf(0)).receipt.status).toBe("accepted");
+    expect(s.pip().effort).toBe("medium");
+    const t = own();
+    await t.run(setEffort, { effort: "high" });
+    const move = { botId: "pip", model: "sonnet", effort: "low", by: "bot", taskId: t.taskId };
+    t.record.commit({ id: "effect:move", kind: "bot.update", payload: move, at: 5500 });
+    t.unmark();
+    expect(
+      t.commit("bot.runs-on.undo", { botId: "pip", changeId: "effect:move" }).receipt.status,
+    ).toBe("accepted");
+    expect(t.undo(t.changeOf(0)).receipt.status).toBe("accepted");
+    expect(t.pip()).toMatchObject({ model: "opus", effort: "medium" });
+    // The person's choice after the Undo still stands.
+    const u = own();
+    await u.run(setEffort, { effort: "high" });
+    await u.run(setEffort, { effort: "low" });
+    u.unmark();
+    expect(u.undo(u.changeOf(1)).receipt.status).toBe("accepted");
+    u.commit("bot.update", { botId: "pip", effort: "high" });
+    expect(u.undo(u.changeOf(0)).receipt).toMatchObject({ error: SETTING_CHANGED_SINCE });
+  });
+
+  /** Pip, moved by its own tool from opus at Medium to sonnet at Low, and Undo of that move. */
+  const movedPip = () => {
+    const s = own();
+    const move = { botId: "pip", model: "sonnet", effort: "low", by: "bot", taskId: s.taskId };
+    s.record.commit({ id: "effect:move", kind: "bot.update", payload: move, at: 5500 });
+    expect(s.pip()).toMatchObject({ model: "sonnet", effort: "low" });
+    const undoMove = () =>
+      s.commit("bot.runs-on.undo", { botId: "pip", changeId: "effect:move" }).receipt;
+    return { ...s, undoMove };
+  };
+  const MOVED_SINCE = { status: "refused", error: RUNS_ON_CHANGED_SINCE };
+
+  it("#4279: Undo of a bot's move is refused once the person chose since, even the very level or model it had set", () => {
+    const newer: Record<string, Record<string, unknown>[]> = {
+      "another level and back": [{ effort: "medium" }, { effort: "low" }],
+      "the same level, chosen": [{ effort: "low" }],
+      "another model and back": [
+        { model: "opus", effort: "low" },
+        { model: "sonnet", effort: "low" },
+      ],
+      "the same subscription, chosen": [{ subscription: "claude" }],
+    };
+    for (const [what, changes] of Object.entries(newer)) {
+      const s = movedPip();
+      for (const change of changes)
+        expect(s.commit("bot.update", { botId: "pip", ...change }).receipt.error, what).toBeNull();
+      expect(s.undoMove(), what).toMatchObject(MOVED_SINCE);
+      expect(s.pip(), what).toMatchObject({ model: "sonnet", effort: "low" });
+      expect(s.lines()[0], what).toMatchObject({ undone: false });
+    }
+    // Fast mode is no part of a move.
+    const fast = movedPip();
+    fast.commit("bot.update", { botId: "pip", fast: true });
+    expect(fast.undoMove().status).toBe("accepted");
+    expect(fast.pip()).toMatchObject({ model: "opus", effort: "medium", fast: true });
+  });
+
+  it("#4279: a bot's move is undone once its own newer change of effort is taken back, but never past the person's", async () => {
+    // With the marks, and as an engine from before them left the lines.
+    for (const marked of [true, false]) {
+      const s = movedPip();
+      await s.run(setEffort, { effort: "high" });
+      if (!marked) s.unmark();
+      expect(s.undoMove()).toMatchObject(MOVED_SINCE);
+      expect(s.undo(s.changeOf(1)).receipt.status).toBe("accepted");
+      expect(s.undoMove().status).toBe("accepted");
+      expect(s.pip()).toMatchObject({ model: "opus", effort: "medium" });
+    }
+    // The person picks another model, then this one again, at the bot's level: its change of effort
+    // can still be undone, and the move before it can't.
+    const t = movedPip();
+    await t.run(setEffort, { effort: "high" });
+    for (const model of ["opus", "sonnet"])
+      t.commit("bot.update", { botId: "pip", model, effort: "high" });
+    expect(t.undo(t.changeOf(1)).receipt.status).toBe("accepted");
+    expect(t.pip()).toMatchObject({ model: "sonnet", effort: "low" });
+    expect(t.undoMove()).toMatchObject(MOVED_SINCE);
+    // The same after two changes of effort, both taken back.
+    const u = movedPip();
+    for (const effort of ["high", "medium"]) await u.run(setEffort, { effort });
+    u.commit("bot.update", { botId: "pip", model: "sonnet", effort: "medium" });
+    for (const index of [2, 1]) expect(u.undo(u.changeOf(index)).receipt.status).toBe("accepted");
+    expect(u.pip()).toMatchObject({ model: "sonnet", effort: "low" });
+    expect(u.undoMove()).toMatchObject(MOVED_SINCE);
   });
 
   it("#3873: Undo never sets an effort the bot's model no longer offers", async () => {

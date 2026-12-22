@@ -282,6 +282,7 @@ it("#3873: a line about a bot's own effort or fast mode keeps its 100-character 
       setting: "effort",
       from: level,
       to: level,
+      back: level,
       undone: false,
     };
     const fast = {

@@ -181,7 +181,7 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return said;
     }
     case "run-setting-changed": {
-      // The words name the levels the effort menu showed; what Undo puts back stays the engine's.
+      // The words name the level as the engine says it; what Undo puts back stays the engine's.
       const { botId, changeId, setting, undone } = line;
       if (line.setting === "fast") return { kind: line.kind, botId, changeId, setting, undone };
       return {
@@ -189,8 +189,10 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         botId,
         changeId,
         setting,
-        from: line.fromShown,
+        // None applies once undone where the model offers no level now.
+        ...(line.fromShown === null ? {} : { from: line.fromShown }),
         to: line.to,
+        ...(line.from === null ? {} : { back: line.from }),
         undone,
       };
     }

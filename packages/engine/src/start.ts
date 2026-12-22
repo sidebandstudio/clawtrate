@@ -8,7 +8,7 @@ import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
 import { canAskFirst, createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
 import { isClosedTo } from "./bots/bot.ts";
-import { linkBotSkills } from "./bots/index.ts";
+import { linkBotSkills, removeHalfMade } from "./bots/index.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { botCreate } from "./bots/record.ts";
@@ -675,6 +675,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const machines =
       options.remoteTurns === true &&
       createMachineHub({
+        name: (botId) => held.view((state) => state.bot(botId)?.name),
         // The bots it is told of (situation.ts), so its cards name no bot it can't message.
         names: (botId) =>
           held
@@ -837,6 +838,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const made = { record, namer, tools };
     const runWork = (): void => {
       const { record, namer, tools } = made;
+      removeHalfMade(botsRoot);
       if (!checked) checkBots({ record, botsRoot, at: clock.now() });
       retireGatewayGuides(record, botsRoot, clock.now());
       // A copy of the record an update kept, and a record it set aside, go at the date in its name:

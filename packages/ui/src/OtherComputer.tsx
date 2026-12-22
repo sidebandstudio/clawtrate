@@ -5,6 +5,7 @@
 import {
   firstChoice,
   GIVE_UP_MS,
+  loopbackHost,
   type AvatarChoice,
   type AvatarVariation,
   type ChatLinkDelivery,
@@ -77,6 +78,9 @@ export const OTHER_WORDS = {
     tailscale
       ? `Check that ${name} is connected to Tailscale.`
       : "Check that the computer is online.",
+  /** The same, for an engine at this computer's own address. */
+  checkHere: (here: string) =>
+    `Check that its engine is running on ${here}. If you set it up again, connect with a new setup code.`,
   tryNow: "Try now",
   tryAgain: "Try again",
   /** This computer's own engine, away past the host's limit, and its one fix. */
@@ -101,6 +105,9 @@ export const OTHER_WORDS = {
     phone: "Clawtrate couldn't make a code.",
   },
   unreachable: (name: string, here: string) => `Could not reach ${name} from ${here}.`,
+  /** The same, for a setup code that leads to this computer's own address. */
+  unconfirmed: (address: string, here: string) =>
+    `Clawtrate couldn't confirm an engine at ${address} on ${here}. Check that it's running. If it's on another computer, use that computer's address or SSH.`,
   /** What Switch says when it can't open a computer, as the sidebar says it. */
   cantOpen: (name: string) => `Couldn't open ${name}.`,
   failed: (name: string) => `Couldn't connect to ${name}.`,
@@ -140,6 +147,15 @@ export function syncHold(
 /** What the sheet says went wrong: its line, and the reason under it when one was given. */
 export type SheetProblem = { line: string; reason?: string };
 
+/** Whether an address, with or without a port, is this computer's own. */
+function isOwnAddress(host: string): boolean {
+  try {
+    return loopbackHost(new URL(`wss://${host}`).hostname);
+  } catch {
+    return false;
+  }
+}
+
 /** What a refused Connect says. */
 export function connectProblem(
   answer: Exclude<OtherComputerAnswer, { kind: "connected" }>,
@@ -147,7 +163,11 @@ export function connectProblem(
 ): SheetProblem {
   switch (answer.kind) {
     case "unreachable":
-      return { line: OTHER_WORDS.unreachable(answer.name, here) };
+      return {
+        line: isOwnAddress(answer.name)
+          ? OTHER_WORDS.unconfirmed(answer.name, here)
+          : OTHER_WORDS.unreachable(answer.name, here),
+      };
     case "added":
       return { line: OTHER_WORDS.cantOpen(answer.name) };
     case "failed":
@@ -214,13 +234,15 @@ export type UnreachedWords = {
 export function unreachedWords(connection: ConnectionState): UnreachedWords | null {
   const other = connection.otherComputer;
   if (!other?.current || connection.status === "connected" || connection.wait?.stopped) return null;
-  const { name, host } = other;
+  const { name, host, here } = other;
+  // A machine over SSH is named as `ssh` knows it, whatever that name is.
+  const own = connection.machine?.kept?.current !== true && isOwnAddress(host);
   const gaveUp = connection.wait?.gaveUp;
   switch (gaveUp?.why) {
     case "unreachable":
       return {
         title: MACHINE_WORDS.unreachable(name),
-        line: [OTHER_WORDS.check(name, isTailscaleHost(host))],
+        line: [own ? OTHER_WORDS.checkHere(here) : OTHER_WORDS.check(name, isTailscaleHost(host))],
       };
     case "host-unknown":
       return {

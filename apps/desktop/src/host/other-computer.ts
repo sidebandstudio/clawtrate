@@ -344,12 +344,17 @@ export function deviceNameOf(hostname: string): string {
   return isDeviceName(name) ? name : "Clawtrate Desktop";
 }
 
+/**
+ * A socket with the browser's shape. `kept`: the computer whose session goes over it, and none when
+ * only a code does.
+ */
+export type Dial = (url: string, kept?: Pick<KeptComputer, "engineId">) => EngineSocket;
+
 export type OtherComputerOptions = {
   /** This computer's engine, as the host started it. */
   local: EngineHostRuntime;
   store: ComputerStore;
-  /** A socket with the browser's shape. */
-  open(url: string): EngineSocket;
+  open: Dial;
   /** The name this device gives the other engine. */
   deviceName: string;
   now?: () => number;
@@ -689,7 +694,7 @@ export async function withOtherComputer(
     const id = pairingId({ kind: "computer", device: kept.device.id });
     const client = createEngineClient({
       device: kept.device,
-      open,
+      open: (url) => open(url, remote.kept),
       fileLimits: ENGINE_SEND_LIMITS,
       liveness: true,
     });
@@ -834,9 +839,14 @@ export async function withOtherComputer(
         clearTimeout(timer);
         timer = setTimeout(() => end(refusedOrDropped()), joinWaitMs);
       };
-      const client = createEngineClient({
+      const client: EngineClient = createEngineClient({
         open: (address) => {
-          const socket = open(address);
+          // Dialled again once paired, it says hello with the new session.
+          const { gatewayId } = client.state.connection;
+          const socket =
+            paired === null
+              ? open(address)
+              : open(address, gatewayId === null ? {} : { engineId: gatewayId });
           const send = socket.send.bind(socket);
           // The hello carries the code: once it went, the code may be used up.
           socket.send = (data) => {

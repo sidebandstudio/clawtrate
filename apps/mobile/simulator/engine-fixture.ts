@@ -195,6 +195,18 @@ export const ENGINE_MADE = {
 export const ENGINE_RENAMED = "Sorrel";
 /** A turn asked this moves its bot to Garden Small (`ENGINE_MODELS`) and reads Codex's models again. */
 export const ENGINE_MOVE = "Move to the small model, then read the models again";
+/**
+ * A turn asked this sets its bot's job to `ENGINE_NEW_JOB`, replaces its instructions and turns on
+ * Ask before changes, with the engine's own-settings tools.
+ */
+export const ENGINE_OWN_SETTINGS = "Take the new job, rewrite your instructions and ask first";
+/** The job a bot sets itself in that turn. */
+export const ENGINE_NEW_JOB = "Waters the beds at dawn.";
+/**
+ * A turn asked this has its bot think harder, turn its fast mode off and move its one routine to
+ * Monday, Wednesday and Friday mornings, with the engine's own tools.
+ */
+export const ENGINE_RUN_SETTINGS = "Think harder, save the plan and water on set days";
 /** A turn asked this and a bot's name sends that bot `ENGINE_PASSED` with the engine's `message_bot`. */
 export const ENGINE_PASS_ON = "Pass the watering on to";
 /** What a bot sends another bot, on two lines: the folded row shows the first. */
@@ -587,6 +599,27 @@ async function moveAndRead(server: ToolServer) {
   await callTool(server, "refresh_models", { subscription: "codex" });
 }
 
+async function setRunSettingsAndRoutine(server: ToolServer) {
+  // A look at the programs first, so the engine knows the model's levels.
+  await callTool(server, "list_subscriptions", {});
+  await callTool(server, "set_effort", { effort: "high" });
+  await callTool(server, "set_fast_mode", { on: false });
+  const [listed] = await callTool(server, "list_routines", {});
+  const { routines } = JSON.parse(listed?.text ?? "{}") as { routines: { id: string }[] };
+  await callTool(server, "change_routine_schedule", {
+    routine_id: routines[0]!.id,
+    days: ["monday", "wednesday", "friday"],
+    time: "07:00",
+    time_zone: "UTC",
+  });
+}
+
+async function setOwnSettings(server: ToolServer) {
+  await callTool(server, "set_job", { job: ENGINE_NEW_JOB });
+  await callTool(server, "set_instructions", { text: "Water before the sun is up.\n" });
+  await callTool(server, "set_asking", { on: true });
+}
+
 /** Tells whoever listens to `session` an event of the fixture's, as its program would. */
 function heard(session: AgentSession): (event: AgentEvent) => void {
   const listeners = new Set<(event: AgentEvent) => void>();
@@ -873,6 +906,18 @@ class LookedAgent extends ScriptedAgent {
       else if (turn.text.includes(ENGINE_MOVE))
         void moveAndRead(server)
           .catch((error: unknown) => console.error(`Moving the bot failed: ${String(error)}`))
+          .finally(wake);
+      else if (turn.text.includes(ENGINE_OWN_SETTINGS))
+        void setOwnSettings(server)
+          .catch((error: unknown) =>
+            console.error(`Changing its settings failed: ${String(error)}`),
+          )
+          .finally(wake);
+      else if (turn.text.includes(ENGINE_RUN_SETTINGS))
+        void setRunSettingsAndRoutine(server)
+          .catch((error: unknown) =>
+            console.error(`Changing its effort or routine failed: ${String(error)}`),
+          )
           .finally(wake);
       else if (turn.text.includes(ENGINE_PASS_ON)) {
         const bot = turn.text.split(ENGINE_PASS_ON)[1]?.trim().split(/\s/)[0] ?? "";
@@ -1915,6 +1960,85 @@ export function engineMovedLines(url: string, credential: string, botId: string)
         kinds.includes("subscription-checked") &&
         runs(state)[1]?.state === "completed"
       );
+    });
+    return key;
+  });
+}
+
+/**
+ * A task of the bot's whose second message had it change its own job, instructions and Ask before
+ * changes (`ENGINE_OWN_SETTINGS`): resolves with its key once the three lines are in it and the
+ * turn has ended.
+ */
+export function engineOwnSettingLines(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    // A new bot asks before changes already: turned off, as its switch does, so the bot can turn it on.
+    await settled(client, "the bot", (state) => state.bots.some((bot) => bot.id === botId));
+    const { gatewayId, target } = client.state.connection;
+    await session.apply({
+      type: "setBotPermissions",
+      botId,
+      permissions: "full",
+      stamp: { gatewayId, target },
+    });
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "Plan the beds",
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    const runs = (state: ClawtrateState) => state.transcripts[key]?.runs ?? [];
+    await settled(client, "the first reply", (state) => runs(state)[0]?.state === "completed");
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: ENGINE_OWN_SETTINGS,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settled(client, "the own-settings lines", (state) => {
+      const lines = (state.transcripts[key]?.items ?? []).filter(
+        (item) => item.engineLine?.kind === "bot-setting-changed",
+      );
+      return lines.length === 3 && runs(state)[1]?.state === "completed";
+    });
+    return key;
+  });
+}
+
+/**
+ * A task of the bot's whose second message had it think harder, turn off fast mode, which its owner
+ * turned on first, and change when its one routine runs (`ENGINE_RUN_SETTINGS`): resolves with its
+ * key once the three lines are in it and the turn has ended.
+ */
+export function engineRunSettingLines(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await settled(client, "the bot", (state) => state.bots.some((bot) => bot.id === botId));
+    const { gatewayId, target } = client.state.connection;
+    await session.apply({ type: "setBotFastMode", botId, on: true, stamp: { gatewayId, target } });
+    const { key } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "Plan the beds",
+      label: null,
+    });
+    await session.apply({ type: "openSession", key });
+    const runs = (state: ClawtrateState) => state.transcripts[key]?.runs ?? [];
+    await settled(client, "the first reply", (state) => runs(state)[0]?.state === "completed");
+    await session.apply({
+      type: "sendMessage",
+      key,
+      text: ENGINE_RUN_SETTINGS,
+      mode: "auto",
+      attachmentIds: [],
+    });
+    await settled(client, "the effort, fast mode and routine lines", (state) => {
+      const kinds = (state.transcripts[key]?.items ?? []).map((item) => item.engineLine?.kind);
+      const lines = kinds.filter(
+        (kind) => kind === "run-setting-changed" || kind === "routine-changed",
+      );
+      return lines.length === 3 && runs(state)[1]?.state === "completed";
     });
     return key;
   });

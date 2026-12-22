@@ -31,6 +31,8 @@ export interface AskPart {
 export interface CodexAsk {
   /** Codex's turn, when the request names it. */
   readonly codexTurnId: string | null;
+  /** The item the request is about, when it names one. */
+  readonly itemId?: string;
   readonly parts: readonly AskPart[];
   /** Codex's reply, from one answer a part; null declines that part. */
   reply(answers: readonly (RequestAnswer | null)[]): unknown;
@@ -271,6 +273,7 @@ export function describeAsk(
       );
       return {
         codexTurnId: p.turnId,
+        itemId: p.itemId,
         parts: [approval(lines(p.reason, what) || "Run a command", options, action)],
         reply: ([answer]) => ({ decision: chosen(answer, DECLINE) }),
       };
