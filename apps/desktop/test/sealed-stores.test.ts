@@ -4,8 +4,8 @@
 // secure storage is touched.
 
 import type { SecretBox } from "@clawtrate/core/node";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { sealedMachineStore, type KeptMachine } from "../src/host/machines.ts";
 import { sealedComputerStore, type KeptComputer } from "../src/host/other-computer.ts";
@@ -174,5 +174,36 @@ describe.each(stores)("%s", (_, make, kept) => {
       expect(existsSync(`${path}.next`), "no file beside it").toBe(false);
       expect(await only.load()).toEqual(kept);
     }
+  });
+
+  it("#4191: keeps a file it cannot unseal as a sealed, private copy when it saves, and reads it back once it can", async () => {
+    const path = join(tempDir("kept-"), "store");
+    await store(path, box().box).save(kept);
+    const before = readFileSync(path);
+    const failing = store(path, box(async () => true, false).box);
+    expect(await failing.load()).toBeNull();
+    const added = { ...kept, current: true, device: { id: "device-9", token: "token-9" } };
+    expect(await failing.save(added)).toBe(true);
+    const copies = readdirSync(dirname(path)).filter((name) => name !== "store");
+    expect(copies).toHaveLength(1);
+    const copy = join(dirname(path), copies[0]!);
+    expect(readFileSync(copy)).toEqual(before);
+    for (const at of [path, copy]) {
+      expect(readFileSync(at).toString("utf8"), at).not.toContain("token");
+      if (process.platform !== "win32") expect(statSync(at).mode & 0o777, at).toBe(0o600);
+    }
+    // Opened again: the one added in use, the earlier one after it, not in use.
+    expect(await store(path, box().box).load()).toEqual({
+      ...added,
+      others: [{ ...kept, current: false }],
+    });
+  });
+
+  it("#4191: reads nothing kept when no file is saved, and keeps no copy at its first save", async () => {
+    const path = join(tempDir("kept-"), "store");
+    const only = store(path, box().box);
+    expect(await only.load()).toBeNull();
+    await only.save(kept);
+    expect(readdirSync(dirname(path))).toEqual(["store"]);
   });
 });
