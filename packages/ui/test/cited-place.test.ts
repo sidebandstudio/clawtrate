@@ -211,11 +211,16 @@ describe("an answer that names a file", () => {
     ["Row 4 of _other.csv_.", [], null],
     ["Row 4 of **report.csv.**", [], "report.csv"],
     ['Row 4 of "my report.csv."', [], null],
-    // Any other file with rows or pages, and any other file the conversation holds.
+    // Any other file an answer may name a place of, and any other file the conversation holds.
     ["Row 4 of budget.xlsx.", ["budget.xlsx"], null],
     ["Row 4 of budget.xlsx.", [], null],
     ["Row 4 of the table in Notes.md.", ["notes.md"], null],
-    ["Row 4, as notes.md.txt says.", ["notes.md"], "report.csv"],
+    ["Row 4, as notes.md.txt says.", ["notes.md"], null],
+    ["See row 4 of `notes.txt`.", [], null],
+    ["See row 4 of notes.txt.", [], null],
+    ["Row 4 is the build that broke, says run.log.", [], null],
+    ["Row 4 of layout.sketch.", ["layout.sketch"], null],
+    ["Row 4, e.g. the 3.5 km leg, is on example.com.", [], "report.csv"],
     ["Row 4 of report.csv.bak.", [], null],
     // A link's address names a file too.
     ["See [row 4](other.csv).", [], null],

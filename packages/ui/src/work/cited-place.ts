@@ -37,8 +37,9 @@ const PLACE = /\b(row|page)\s+(\d{1,6})\b/gi;
  */
 const SEVERAL =
   /\b(?:rows|pages)\s+\d|\b(?:row|page)\s+\d+(?:[.,]\d|\s*\(?(?:[–—-]|to|through|thru|until|till|and|or|&|,|\/|\+)\s*(?:(?:row|page)\s+)?\d)/i;
-/** Files that have rows or pages: tables, sheets, documents and slides, by their endings. */
-const KINDS = "csv|tsv|pdf|xls[xmb]?|ods|numbers|docx?|odt|pages|pptx?|odp|key";
+/** Files an answer may name a row or a page of, by their endings: tables, documents, slides, text. */
+const KINDS =
+  "csv|tsv|pdf|xls[xmb]?|ods|numbers|docx?|odt|rtf|pages|pptx?|odp|key|txt|md|log|json|xml|ya?ml|html?";
 /** Where such a file's name ends in an answer, with whatever goes on after it ("report.csv.bak"). */
 const NAME_END = new RegExp(
   String.raw`\.(?:${KINDS})(?![\p{L}\p{N}])(?:[-_.][\p{L}\p{N}]+)*`,
@@ -128,9 +129,9 @@ function addressed(address: string): string {
 }
 
 /**
- * Every file that `reply` names, in the form a quote gives a name: one with rows or pages, known
- * or not, in its words or as a link's address, and any other file of `known`, the names the
- * conversation holds. A longer known name wins over a shorter one it ends with.
+ * Every file that `reply` names, in the form a quote gives a name: one of `KINDS`, known or not, in
+ * its words or as a link's address, and any other file of `known`, the names the conversation
+ * holds. A longer known name wins over a shorter one it ends with.
  */
 export function fileMentions(reply: string, known: readonly string[]): string[] {
   const text = reply.replace(ADDRESS, "]");
