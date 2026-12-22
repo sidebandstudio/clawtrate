@@ -402,14 +402,13 @@ export function briefHandoff(
   return { handoff, text: reply ? replyTurnText : briefTurnText };
 }
 
-/** The intro of the replies that came back to a task after its call's wait for them ended. */
+/** The intro of the replies that came back to a task with no turn of their own. */
 export const LATE_REPLIES_INTRO =
-  "These replies came back to this task from other bots after your wait for them ended, from " +
-  "Clawtrate's record. They are not new requests: use them as you need with the message that " +
-  "follows.";
+  "These replies came back to this task from other bots you messaged, from Clawtrate's record. " +
+  "They are not new requests: use them as you need with the message that follows.";
 
 /**
- * The replies `replies` that came back late to a task, as its next turn gives them: through
+ * The replies `replies` that came back to a task with no turn, as its next turn gives them: through
  * `buildHandoff`, each as the bot that wrote it, with the task it was written in. Undefined for
  * none. From the record.
  */

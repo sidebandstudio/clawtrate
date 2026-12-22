@@ -247,6 +247,7 @@ type TurnView = Pick<
   | "pendingHandoffsTo"
   | "handoffOf"
   | "itemInput"
+  | "startingCalls"
   | "itemStartedTask"
   | "request"
   | "openRequests"
@@ -343,6 +344,21 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId, itemId);
       return keptInput(row?.input_json);
     },
+    startingCalls: (turnId) =>
+      db
+        .prepare(
+          `SELECT id, title, detail_json, started_task_id FROM items WHERE turn_id = ?
+             AND (started_task_id IS NOT NULL
+               OR (engine_tool = 'message_bot' AND status <> 'completed'))
+           ORDER BY status = 'failed', ordinal`,
+        )
+        .all(turnId)
+        .map((row) => ({
+          id: String(row.id),
+          title: String(row.title),
+          detail: JSON.parse(String(row.detail_json)) as unknown,
+          startedTaskId: orNull(row.started_task_id, String),
+        })),
     itemStartedTask(turnId, itemId) {
       const row = db
         .prepare("SELECT started_task_id FROM items WHERE turn_id = ? AND id = ?")
