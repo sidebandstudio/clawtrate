@@ -860,8 +860,15 @@ describe("steps", () => {
       locations: [{ path: "/work/src/a.ts" }],
     });
     const running = callFromStep(stepOf(recorded(read)), working);
-    expect([kindPhrase(running), lineOf(running).running]).toEqual(["Reading files", "Reading a.ts"]);
-    const done = updates.apply({ sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed" });
+    expect([kindPhrase(running), lineOf(running).running]).toEqual([
+      "Reading files",
+      "Reading a.ts",
+    ]);
+    const done = updates.apply({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "c1",
+      status: "completed",
+    });
     const line = lineOf(callFromStep(stepOf(recorded(done)), ended));
     expect([line.verb, line.object]).toEqual(["Read", "a.ts"]);
   });
