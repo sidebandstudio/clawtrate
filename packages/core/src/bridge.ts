@@ -110,6 +110,7 @@ import {
   type PairedDeviceChange,
   type PairedDevicesRead,
 } from "./paired-devices.ts";
+import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
@@ -350,6 +351,12 @@ export type BridgeCommand =
   | { type: "pairedDevices" }
   | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
   | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
+  /**
+   * The computers that run the engine in use's bots (`work-machines.ts`): make a code for another
+   * to join, or remove one.
+   */
+  | { type: "workCode" }
+  | { type: "workMachineRemove"; machineId: string }
   /**
    * Moving this computer's bots to the engine it joined (`move-bots.ts`): on this computer's
    * engine, move these; on the engine they go to, let a computer that joined it, one of
@@ -1693,6 +1700,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
+  workCode: WorkCode;
+  workMachineRemove: WorkMachineRemoval;
   moveBots: MoveStart;
   moveAllow: MoveAllow;
   suspend: void;
@@ -4372,7 +4381,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (command.homeId === undefined) return { type: command.type };
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "machinesFound":
+    case "workCode":
       return { type: command.type };
+    case "workMachineRemove":
+      return { type: command.type, machineId: id(command.machineId, "machine id") };
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];
       if (

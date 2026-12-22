@@ -29,6 +29,7 @@ import { EXTRA_COMMANDS } from "./commands/extras.ts";
 import { EXCHANGE_COMMANDS } from "./commands/exchange.ts";
 import { HANDED_COMMANDS } from "./commands/handed.ts";
 import { HELP_COMMANDS } from "./commands/help.ts";
+import { WORK_MACHINE_COMMANDS } from "./commands/work-machines.ts";
 import { IMPORT_COMMANDS } from "./commands/imports.ts";
 import { RETRY_COMMANDS } from "./commands/retry.ts";
 import { LINK_COMMANDS } from "./commands/links.ts";
@@ -127,6 +128,7 @@ export const ANSWERED: Handlers = {
   ...CALL_COMMANDS,
   ...HELP_COMMANDS,
   ...CONNECTION_COMMANDS,
+  ...WORK_MACHINE_COMMANDS,
   ...MOVE_COMMANDS,
 };
 
