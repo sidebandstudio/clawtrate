@@ -534,6 +534,41 @@
   overflow-wrap: anywhere;
 }
 
+/* The files of a message between bots, by name and size, until they can be opened. */
+:is(.card, .exchange-page) .message-files {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-md);
+}
+
+:is(.card, .exchange-page) .message-files li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.5;
+}
+
+:is(.card, .exchange-page) .message-files svg {
+  flex: none;
+  width: 14px;
+  height: 1.5em;
+  color: var(--text-muted);
+}
+
+:is(.card, .exchange-page) .message-file-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+:is(.card, .exchange-page) .message-file-size {
+  flex: none;
+  color: var(--text-muted);
+}
+
 .card .exchange-note {
   margin: 4px 0 0;
   font-size: var(--text-sm);

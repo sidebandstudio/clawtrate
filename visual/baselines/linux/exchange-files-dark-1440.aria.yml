@@ -130,11 +130,12 @@
           - text: Marlow
           - time: Today 5:24 PM
         - paragraph: Three folders are over 10 GB and untouched since January. The list has each with its size and owner, and the survey has every folder.
-        - list "Files":
-          - listitem:
-            - button "large-files.md 2 KB"
-          - listitem:
-            - button "disk-survey-build-server-december.csv 47 KB"
+        - button "large-files.md, Markdown, 2.1 KB. Open in the Work pane.": large-files.md Markdown · 2.1 KB
+        - button "Save large-files.md": Save
+        - status
+        - button "disk-survey-build-server-december.csv, CSV, 47 KB. Open in the Work pane.": disk-survey-build-server-december.csv CSV · 47 KB
+        - button "Save disk-survey-build-server-december.csv": Save
+        - status
     - button "Open in Marlow"
     - status
   - status

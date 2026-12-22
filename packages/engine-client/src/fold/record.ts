@@ -286,13 +286,17 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const engineTitle = item.engineTitle === undefined ? undefined : hide(item.engineTitle);
   const asked = item.asked === undefined ? undefined : hide(item.asked);
   const askedBot = item.askedBot === undefined ? undefined : hide(item.askedBot);
+  const askedFiles = hiddenIn(item.askedFiles, hide);
+  const refusedFiles = hiddenIn(item.refusedFiles, hide);
   const result =
     title === item.title &&
     detail === item.detail &&
     input === item.input &&
     engineTitle === item.engineTitle &&
     asked === item.asked &&
-    askedBot === item.askedBot
+    askedBot === item.askedBot &&
+    askedFiles === item.askedFiles &&
+    refusedFiles === item.refusedFiles
       ? item
       : {
           ...item,
@@ -302,6 +306,8 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
           ...(engineTitle === undefined ? {} : { engineTitle }),
           ...(asked === undefined ? {} : { asked }),
           ...(askedBot === undefined ? {} : { askedBot }),
+          ...(askedFiles === undefined ? {} : { askedFiles }),
+          ...(refusedFiles === undefined ? {} : { refusedFiles }),
         };
   cache.set(item, result);
   return result;
