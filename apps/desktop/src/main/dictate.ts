@@ -15,7 +15,14 @@ export type Helper = {
 export type StartHelper = (mode: "--probe" | "--listen") => Helper;
 /** Every mode of the Mac's speech helper: Dictate's two, and a call's listening and voice. */
 export type StartSpeech = (
-  mode: "--probe" | "--listen" | "--call-probe" | "--call-listen" | "--voice" | "--speak",
+  mode:
+    | "--probe"
+    | "--listen"
+    | "--call-probe"
+    | "--call-listen"
+    | "--voice"
+    | "--voices"
+    | "--speak",
 ) => Helper;
 
 /**

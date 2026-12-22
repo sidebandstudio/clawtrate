@@ -1,0 +1,37 @@
+- status
+- region "General":
+  - button "Back to settings"
+  - heading "General" [level=3]
+  - heading "Conversation" [level=4]
+  - text: Stop a reply that runs longer than
+  - button "About stopping a long reply"
+  - text: For every bot, whichever device started the reply.
+  - spinbutton "Stop a reply that runs longer than minutes": "50"
+  - group "Dictation":
+    - heading "Dictation" [level=4]
+    - text: Show microphone In testing
+    - button "About Show microphone"
+    - text: Dictated text appears as a draft for review.
+    - switch "Show microphone"
+  - group "Spoken replies":
+    - heading "Spoken replies" [level=4]
+    - text: Voice
+    - combobox "Voice":
+      - option "System voice" [selected]
+      - option "Ava"
+      - option "Samantha"
+      - option "Tom"
+      - option "Zoe"
+    - button "Play sample"
+    - paragraph: I found three nearby sales and added them to your report.
+    - text: Speed
+    - combobox "Speed":
+      - option "0.85×"
+      - option "1×" [selected]
+      - option "1.15×"
+      - option "1.3×"
+  - group "Privacy":
+    - heading "Privacy" [level=4]
+    - button "Where speech goes": Where speech goes Speech stays on this device.
+  - status
+- status

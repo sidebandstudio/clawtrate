@@ -919,16 +919,15 @@ test("#3636: where Dictate is a choice, it is offered only while its switch in S
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
-  const choice = settings.getByRole("switch", { name: "Dictate", exact: true });
+  const choice = settings.getByRole("switch", { name: "Show microphone", exact: true });
   await expect(choice).toHaveAttribute("aria-checked", "false");
   await expect(choice).toHaveAccessibleDescription(
     "Adds Dictate beside Send. Speech becomes text on this Mac, never on a server, and the words stay in your message until you send it. The first time you press Dictate, macOS asks to use the microphone and speech recognition. Its question may say that speech is sent to Apple. Clawtrate only uses recognition that runs on this Mac.",
   );
   await expect(
-    settings.getByText("In testing: say a message instead of typing it, on this Mac.", {
-      exact: true,
-    }),
+    settings.getByText("Dictated text appears as a draft for review.", { exact: true }),
   ).toBeVisible();
+  await expect(settings.getByText("In testing", { exact: true })).toBeVisible();
   await choice.click();
   await expect(choice).toHaveAttribute("aria-checked", "true");
   await escapeSettings(page);
@@ -947,9 +946,9 @@ for (const [name, choiceIs, said] of [
   [
     "Settings says On and then Off as the Dictate switch turns",
     "off",
-    ["Dictate on", "Dictate off"],
+    ["Microphone shown", "Microphone hidden"],
   ],
-  ["Settings says Off when Dictate couldn’t be turned on", "stuck", ["Dictate off"]],
+  ["Settings says Off when Dictate couldn’t be turned on", "stuck", ["Microphone hidden"]],
 ] as const)
   test(`#3636: ${name}`, async ({ page }) => {
     await open(page, "dark", "words", `&speechchoice=${choiceIs}`);
@@ -957,11 +956,11 @@ for (const [name, choiceIs, said] of [
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
-    const choice = settings.getByRole("switch", { name: "Dictate", exact: true });
+    const choice = settings.getByRole("switch", { name: "Show microphone", exact: true });
     for (const text of said) {
       await choice.click();
       await expect(settings.getByTestId("b-announcer")).toHaveText(text);
-      await expect(choice).toHaveAttribute("aria-checked", String(text === "Dictate on"));
+      await expect(choice).toHaveAttribute("aria-checked", String(text === "Microphone shown"));
     }
   });
 
@@ -973,5 +972,5 @@ test("#3636: Settings has no Dictate switch where Dictate is no choice", async (
   const settings = settingsPage(page);
   await settings.getByRole("button", { name: "General", exact: true }).click();
   await expect(settings.getByRole("heading", { name: "General", level: 3 })).toBeVisible();
-  await expect(settings.getByRole("switch", { name: "Dictate" })).toHaveCount(0);
+  await expect(settings.getByRole("switch", { name: "Show microphone" })).toHaveCount(0);
 });

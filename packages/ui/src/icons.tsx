@@ -470,6 +470,27 @@ export const WaveIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** How fast: a stopwatch. */
+export const SpeedIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="9" r="5.25" />
+    <path d="M6.5 1.75h3M8 9l2-2.25" />
+  </Icon>
+);
+
+/** Play a sound, and stop it. */
+export const PlayIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M5.25 3.25v9.5L12.5 8z" fill="currentColor" />
+  </Icon>
+);
+
+export const StopIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <rect x="4.5" y="4.5" width="7" height="7" rx="1" fill="currentColor" />
+  </Icon>
+);
+
 /** Call: a handset, held to talk. */
 export const CallIcon = (props: IconProps) => (
   <Icon {...props}>

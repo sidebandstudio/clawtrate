@@ -11,6 +11,7 @@
 //                             closing ends it at once with nothing more said, even while the system
 //                             is still asking.
 //   ClawtrateSpeech --voice   whether this Mac has a local system voice. No audio starts.
+//   ClawtrateSpeech --voices  the names of the voices to choose from, as one line. No audio starts.
 //   ClawtrateSpeech --speak   one line with text, voice and pace on standard input. Reports
 //                             spoken positions, then done or failed. Closing the pipe stops it.
 //
@@ -275,8 +276,12 @@ int main(int argc, char *argv[]) {
             say(@{@"available": @(hasLocalVoice())});
             return 0;
         }
+        if (argc == 2 && !strcmp(argv[1], "--voices")) {
+            say(@{@"voices": localVoices()});
+            return 0;
+        }
         if (argc == 2 && !strcmp(argv[1], "--speak")) return readReply(localVoice());
-        fputs("usage: ClawtrateSpeech --probe | --listen | --call-probe | --call-listen | --voice | --speak\n", stderr);
+        fputs("usage: ClawtrateSpeech --probe | --listen | --call-probe | --call-listen | --voice | --voices | --speak\n", stderr);
         return 2;
     }
 }

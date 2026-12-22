@@ -72,6 +72,13 @@ export type VoiceSettings = { voice: string | null; pace: number };
 export type VoiceSource = {
   /** Read `text` aloud. Everything comes to `report`, which may be called before this returns. */
   speak(text: string, settings: VoiceSettings, report: (event: VoiceEvent) => void): VoicePlayback;
+  /**
+   * The names of the device's voices a person can choose from, read anew each time. Absent where
+   * there is no choice. Rejects when they can't be read.
+   */
+  voices?(): Promise<readonly string[]>;
+  /** Read a sample aloud for Settings, outside any call. It fails while a call is on. */
+  sample?: VoiceSource["speak"];
 };
 
 /** A scripted voice, with what a check reads back from it. */

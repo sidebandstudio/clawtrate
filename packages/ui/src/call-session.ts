@@ -109,6 +109,7 @@ type Reply = { messageId: string; text: string };
 type Reading = { reply: Reply; playback: VoicePlayback | null };
 type SpokenSend = { messageId?: string; observed?: string };
 type Active = {
+  settings: VoiceSettings;
   asked: boolean;
   disconnected?: boolean;
   endedWhileStarting?: TaskCall;
@@ -156,7 +157,7 @@ export function createCallSession({
   voice,
   invoke,
   onChange,
-  settings = { voice: null, pace: 1 },
+  settings = () => ({ voice: null, pace: 1 }),
   now = Date.now,
 }: {
   key: string;
@@ -164,7 +165,8 @@ export function createCallSession({
   voice: VoiceSource;
   invoke: ClawtrateBridge["invoke"];
   onChange: (view: CallView) => void;
-  settings?: VoiceSettings;
+  /** How its replies are read, asked once as each call starts. */
+  settings?: () => VoiceSettings;
   now?: () => number;
 }): CallSession {
   let view: CallView = CALL_OFF;
@@ -350,7 +352,7 @@ export function createCallSession({
 
   const ask = (mine: Active) => {
     mine.asked = true;
-    void invoke({ type: "startCall", key, voice: settings.voice, pace: settings.pace }).then(
+    void invoke({ type: "startCall", key, ...mine.settings }).then(
       ({ callId }) => {
         if (mine.disconnected) return;
         if (mine.endedWhileStarting?.id === callId)
@@ -402,7 +404,7 @@ export function createCallSession({
 
   const read = (mine: Active, open: Reading) => {
     const events = reports<VoiceEvent>();
-    open.playback = voice.speak(open.reply.text, settings, events.report);
+    open.playback = voice.speak(open.reply.text, mine.settings, events.report);
     let starting = true;
     events.deliver((event) => {
       if (current !== mine || reading !== open || view.phase === "off") return;
@@ -432,6 +434,7 @@ export function createCallSession({
         return;
       }
       const mine: Active = {
+        settings: settings(),
         asked: false,
         early: [],
         taken: new Set(),

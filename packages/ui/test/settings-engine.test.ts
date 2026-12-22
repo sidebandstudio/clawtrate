@@ -166,6 +166,19 @@ describe("Settings on the engine", () => {
     expect(found[3]).toContain("always allow");
   });
 
+  it("#4658: search still finds the microphone's switch by Dictate and by microphone, on an engine and on a gateway", () => {
+    for (const engine of [true, false]) {
+      const [, name, line, also = []] = settingEntries(engine).find(
+        ([section]) => section === "general",
+      )!;
+      for (const query of ["dictate", "Microphone"])
+        expect(
+          [name, line ?? "", ...also].some((text) => findIn(text, query)),
+          `${query} on ${engine ? "an engine" : "a gateway"}`,
+        ).toBe(true);
+    }
+  });
+
   it("General: no other chats, bot voice, check-ins, skills or bot guides; the turn limit is set as on a gateway", () => {
     const gateway = draw("general", false);
     expect(gateway).toContain("Stop a reply that runs longer than");

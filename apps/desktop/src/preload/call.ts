@@ -22,6 +22,8 @@ export function desktopCall(
   let reading:
     | { id: number; upTo: number; length: number; report: (event: VoiceEvent) => void }
     | undefined;
+  /** The lists of voices asked for and not yet answered. */
+  const lists = new Map<number, (names: readonly string[] | null) => void>();
   let stopped: ((why: string | null) => void) | undefined;
   let offered = false;
   let asked = false;
@@ -56,10 +58,35 @@ export function desktopCall(
     if (update.kind === "done" || update.kind === "failed") reading = undefined;
     mine.report(update);
   });
+  ipc.on("clawtrate:call-voices", (_event, id: number, names: readonly string[] | null) => {
+    lists.get(id)?.(names);
+    lists.delete(id);
+  });
   ipc.on("clawtrate:call-stopped", (_event, why: string | null) => {
     over();
     stopped?.(why);
   });
+  const read =
+    (command: "speak" | "sample"): VoiceSource["speak"] =>
+    (text, settings, report) => {
+      const mine: NonNullable<typeof reading> = {
+        id: ++sequence,
+        upTo: 0,
+        length: text.length,
+        report,
+      };
+      reading = mine;
+      send(command, mine.id, text, settings.voice, settings.pace);
+      return {
+        stop() {
+          if (reading === mine) {
+            reading = undefined;
+            send("quiet", mine.id);
+          }
+          return mine.upTo;
+        },
+      };
+    };
   return {
     speech: {
       listen(report) {
@@ -124,25 +151,16 @@ export function desktopCall(
       },
     },
     voice: {
-      speak(text, settings, report) {
-        const mine: NonNullable<typeof reading> = {
-          id: ++sequence,
-          upTo: 0,
-          length: text.length,
-          report,
-        };
-        reading = mine;
-        send("speak", mine.id, text, settings.voice, settings.pace);
-        return {
-          stop() {
-            if (reading === mine) {
-              reading = undefined;
-              send("quiet", mine.id);
-            }
-            return mine.upTo;
-          },
-        };
-      },
+      speak: read("speak"),
+      sample: read("sample"),
+      voices: () =>
+        new Promise((resolve, reject) => {
+          const id = ++sequence;
+          lists.set(id, (names) =>
+            names ? resolve(names) : reject(new Error("The voices couldn’t be read.")),
+          );
+          send("voices", id);
+        }),
     },
   };
 }

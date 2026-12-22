@@ -153,6 +153,13 @@ describe.runIf(process.platform === "darwin")(
       const voice = spawnSync(file, ["--voice"], { encoding: "utf8", timeout: 30_000 });
       expect(voice.status, voice.stderr).toBe(0);
       expect(JSON.parse(voice.stdout)).toEqual({ available: expect.any(Boolean) });
+      // The names to choose from: no two the same, or a reading would refuse both.
+      const voices = spawnSync(file, ["--voices"], { encoding: "utf8", timeout: 30_000 });
+      expect(voices.status, voices.stderr).toBe(0);
+      const { voices: names, ...more } = JSON.parse(voices.stdout) as { voices: string[] };
+      expect(more).toEqual({});
+      expect(names.every((name) => typeof name === "string" && name.trim() !== "")).toBe(true);
+      expect(new Set(names).size).toBe(names.length);
       for (const args of [[], ["--listen", "--probe"], ["listen"], ["--help"]]) {
         const run = spawnSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
         expect(run.status, args.join(" ")).toBe(2);
@@ -617,6 +624,7 @@ describe.runIf(process.platform === "darwin")("a reply read on this Mac", () => 
       controller.signal,
     );
     expect(voice).not.toBeNull();
+    expect(await voice!.voices()).toEqual(["Amélie", "Tom"]);
     const updates: unknown[] = [];
     const ended = Promise.withResolvers<void>();
     const playback = voice!.speak(request.text, request, (event) => {

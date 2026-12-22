@@ -10,6 +10,7 @@
 //                               `clawtrateCallSpeech.offer()`
 // The bot answers each thing said on the call as the engine would: its turn runs for WORK_MS, then
 // its reply is the task's message, tagged with the call.
+// The device's voices are VOICES; `&voices=unread`: they can't be read.
 //   &callbot=silent             its turn runs and ends with no reply
 //   &callbot=two                it answers with two replies, a moment apart
 //   &callbot=refuse             the engine refuses to start the call
@@ -22,6 +23,7 @@ import {
   type ClawtrateState,
   type ScriptedCallSpeech,
   type ScriptedVoice,
+  type VoiceSource,
 } from "@clawtrate/core";
 
 /** How long the bot's turn runs after the person says something, before its reply is kept. */
@@ -38,6 +40,9 @@ export const REPLIES: Record<string, string> = {
   [SAID.move]: "Done. I moved the March and April imports to the archive disk, which freed 180 GB.",
 };
 const ANYTHING_ELSE = "Okay.";
+
+/** The scripted device's voices. */
+export const VOICES = ["Ava", "Samantha", "Tom", "Zoe"];
 
 export function fixtureCallSpeech(
   params: URLSearchParams,
@@ -57,6 +62,14 @@ export function fixtureCallSpeech(
   const voice = scriptedVoice(
     scene === "voice-failed" ? { fail: "The voice stopped working." } : {},
   );
+  // The voices Settings offers, and a sample of one: read by the same scripted voice.
+  Object.assign(voice, {
+    voices: () =>
+      params.get("voices") === "unread"
+        ? Promise.reject(new Error("The voices couldn’t be read."))
+        : Promise.resolve(VOICES),
+    sample: voice.speak,
+  } satisfies Partial<VoiceSource>);
   if (scene === "later") {
     let on = false;
     const changed = new Set<() => void>();
@@ -75,7 +88,9 @@ export function fixtureCallSpeech(
     });
   }
   const bot = params.get("callbot");
-  bridge.speech = bridge.callSpeech = speech;
+  bridge.callSpeech = speech;
+  // Dictate keeps a source of its own where the address gives it one.
+  bridge.speech ??= speech;
   bridge.voice = voice;
   let made = 0;
   const invoke = bridge.invoke.bind(bridge);

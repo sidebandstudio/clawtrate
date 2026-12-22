@@ -1,13 +1,13 @@
 // The call this window is in, held here from the press of Call until it is over: the microphone
 // and the voice belong to it, and to the document that started it. A covered or minimized window
 // keeps its call. Text is all that crosses to the page, and all that comes from it.
-import type { SpeechAccess, VoicePlayback, VoiceSource } from "@clawtrate/core";
+import type { SpeechAccess, VoicePlayback } from "@clawtrate/core";
 import type { BrowserWindow, IpcMainEvent } from "electron";
 import { listenCall, type CallHearing, type StartCallHelper } from "./call-listen.ts";
-import { macVoice } from "./call-voice.ts";
+import { macVoice, type MacVoice } from "./call-voice.ts";
 import { check, NO_MICROPHONE, type StartSpeech } from "./dictate.ts";
 
-export type Calls = { listen: StartCallHelper; voice: VoiceSource };
+export type Calls = { listen: StartCallHelper; voice: MacVoice };
 
 /**
  * Whether this Mac can hold a call: it recognizes the person's language on the device and has a
@@ -59,6 +59,13 @@ export function bindCall(
   };
   let call: Call | undefined;
   let refused: SpeechAccess | undefined;
+  /** The sample of a voice playing for Settings, outside any call. */
+  let sample: { id: number; playback?: VoicePlayback } | undefined;
+  const endSample = () => {
+    const mine = sample;
+    sample = undefined;
+    mine?.playback?.stop();
+  };
   const hush = (mine: Call) => {
     const { reading } = mine;
     mine.reading = undefined;
@@ -70,6 +77,7 @@ export function bindCall(
     hearing?.handle?.cancel();
   };
   const close = () => {
+    endSample();
     const mine = call;
     if (!mine) return;
     call = undefined;
@@ -79,6 +87,10 @@ export function bindCall(
   };
   /** End the call from here, and say why on the page: null when there is nothing to say. */
   const stop = (why: string | null) => {
+    // The page's Stop goes back to Play.
+    if (sample && !contents.isDestroyed())
+      contents.send("clawtrate:call-read", sample.id, { kind: "done" });
+    endSample();
     if (!call) return;
     close();
     if (!contents.isDestroyed()) contents.send("clawtrate:call-stopped", why);
@@ -130,6 +142,14 @@ export function bindCall(
       }
     };
     const found = calls.found();
+    if (command === "voices") {
+      const tell = (names: readonly string[] | null) => {
+        if (still() && !contents.isDestroyed()) contents.send("clawtrate:call-voices", id, names);
+      };
+      if (!found) return tell(null);
+      void found.voice.voices().then(tell, () => tell(null));
+      return;
+    }
     switch (command) {
       case "start":
       case "listen": {
@@ -193,7 +213,37 @@ export function bindCall(
         else playback.stop();
         return;
       }
+      case "sample": {
+        const [text, name, pace] = rest;
+        if (
+          !found ||
+          typeof text !== "string" ||
+          (name !== null && typeof name !== "string") ||
+          typeof pace !== "number"
+        )
+          return;
+        endSample();
+        // A call's voice is the bot's reply: a sample never talks over it, nor into its microphone.
+        if (call || quitting() || !win.isVisible()) {
+          event.reply("clawtrate:call-read", id, {
+            kind: "failed",
+            message: "The sample can’t play now.",
+          });
+          return;
+        }
+        const mine: NonNullable<typeof sample> = { id };
+        sample = mine;
+        const playback = found.voice.speak(text, { voice: name, pace }, (update) => {
+          if (sample !== mine) return;
+          if (update.kind === "done" || update.kind === "failed") sample = undefined;
+          if (still() && !contents.isDestroyed()) event.reply("clawtrate:call-read", id, update);
+        });
+        if (sample === mine) mine.playback = playback;
+        else playback.stop();
+        return;
+      }
       case "quiet":
+        if (sample?.id === id) return endSample();
         if (call?.reading?.id === id) hush(call);
     }
   });

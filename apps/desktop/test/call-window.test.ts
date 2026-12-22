@@ -681,3 +681,73 @@ describe("the call's window", () => {
     ]);
   });
 });
+
+describe("Settings' voices and their sample", () => {
+  const listing = (helper: ReturnType<typeof launchHelper>, line: unknown): StartSpeech => {
+    return (mode) => {
+      if (mode !== "--voices") return helper.start(mode);
+      const child = new Fake();
+      queueMicrotask(() => {
+        child.say(line);
+        child.emit("close", 0);
+      });
+      return child;
+    };
+  };
+  const shown = async (line: unknown = { voices: ["Ava", "Tom"] }) => {
+    const helper = launchHelper();
+    const page = bound(callCheck(listing(helper, line), new AbortController().signal));
+    page.speech.offered!.subscribe(() => {});
+    await vi.waitFor(() => expect(page.speech.offered!.on()).toBe(true));
+    return { ...page, ...helper };
+  };
+
+  it("#4658: the page gets this Mac's voices, or hears that they couldn't be read", async () => {
+    expect(await (await shown()).voice.voices!()).toEqual(["Ava", "Tom"]);
+    await expect((await shown("?")).voice.voices!()).rejects.toThrow(
+      "The voices couldn’t be read.",
+    );
+  });
+
+  it("#4658: a sample is read with no call and no microphone, in the chosen voice and speed, and stops at once", async () => {
+    const page = await shown();
+    const report = read();
+    const playing = page.voice.sample!("A sample.", { voice: "Ava", pace: 1.15 }, report);
+    const mouth = page.mouths[0]!;
+    expect(mouth.written).toEqual([
+      JSON.stringify({ text: "A sample.", voice: "Ava", pace: 1.15 }),
+    ]);
+    playing.stop();
+    expect(mouth.stdin.destroyed).toBe(true);
+    page.voice.sample!("A sample.", settings, report);
+    page.mouths[1]!.say({ done: true });
+    expect(report.mock.calls).toEqual([[{ kind: "done" }]]);
+    expect(page.ears).toHaveLength(0);
+    expect(page.awake).not.toHaveBeenCalled();
+  });
+
+  it("#4658: a call ends a sample before its microphone opens, and none plays while the call is on", async () => {
+    const page = await shown();
+    page.voice.sample!("A sample.", settings, read());
+    page.speech.listen(heard());
+    expect(page.mouths[0]!.stdin.destroyed).toBe(true);
+    const report = read();
+    page.voice.sample!("A sample.", settings, report);
+    expect(page.mouths).toHaveLength(1);
+    expect(report.mock.calls).toEqual([
+      [{ kind: "failed", message: "The sample can’t play now." }],
+    ]);
+  });
+
+  it("#4658: locking the Mac or reloading the page ends a sample, and the page is told of the first", async () => {
+    const page = await shown();
+    const report = read();
+    page.voice.sample!("A sample.", settings, report);
+    page.host.stop(AWAY);
+    expect(page.mouths[0]!.stdin.destroyed).toBe(true);
+    expect(report.mock.calls).toEqual([[{ kind: "done" }]]);
+    page.voice.sample!("A sample.", settings, read());
+    page.contents.emit("did-navigate");
+    expect(page.mouths[1]!.stdin.destroyed).toBe(true);
+  });
+});

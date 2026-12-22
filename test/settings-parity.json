@@ -228,7 +228,10 @@
       "notifications.get",
       "notifications.onOpen",
       "notifications.showing",
-      "notifications.subscribe"
+      "notifications.subscribe",
+      "spokenReplies.get",
+      "spokenReplies.inUse",
+      "spokenReplies.names"
     ],
     "person": [
       "appearance.adjustTheme",
@@ -248,7 +251,9 @@
       "appearance.undoKeep",
       "appearance.undoPick",
       "appearance.uninstallTheme",
-      "dictate.set"
+      "dictate.set",
+      "spokenReplies.chooseSpeed",
+      "spokenReplies.chooseVoice"
     ]
   }
 }

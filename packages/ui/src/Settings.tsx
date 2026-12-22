@@ -22,9 +22,7 @@ import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
 import { versionLabel } from "./version-label.ts";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
-import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
-import { DICTATION_WORDS } from "./dictation.ts";
-import { useSpeechOn } from "./Dictation.tsx";
+import { useClawtrateState, useCommand } from "./bridge.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
@@ -36,6 +34,7 @@ import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
+import { VoicePage } from "./settings/VoicePage.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
@@ -313,30 +312,6 @@ function ShownSwitches({ announce }: { announce: (text: string) => void }) {
         }}
       />
     </>
-  );
-}
-
-/** Dictate, on a host where it is the person's choice: off until they turn it on. */
-function DictateSwitch({ announce }: { announce: (text: string) => void }) {
-  const speech = useBridge().speech;
-  const on = useSpeechOn(speech);
-  const choice = speech?.choice;
-  const words = DICTATION_WORDS.choice;
-  // Said once the host has answered: what the switch then shows, not what was asked for.
-  useEffect(
-    () => choice?.subscribe(() => announce(choice.on() ? words.on : words.off)),
-    [choice, announce, words],
-  );
-  if (!choice) return null;
-  return (
-    <SwitchRow
-      id="dictate-switch"
-      label={words.name}
-      line={words.line}
-      note={words.note}
-      on={on}
-      onToggle={() => choice.set(!on)}
-    />
   );
 }
 
@@ -812,8 +787,8 @@ export function Settings({
               <h4 className="b-group">Conversation</h4>
               <div className="facts settings-card">
                 <TurnLimitRow announce={announce} />
-                <DictateSwitch announce={announce} />
               </div>
+              <VoicePage announce={announce} />
               <QuietHoursRow announce={announce} />
             </div>
           ),
