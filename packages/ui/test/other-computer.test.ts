@@ -206,6 +206,49 @@ describe("Connect to another computer", () => {
   });
 });
 
+describe("an engine at this computer's own address", () => {
+  const away = (host: string, change: Partial<ConnectionState> = {}, here = "this Mac") =>
+    unreachedWords(
+      studio({
+        status: "reconnecting",
+        wait: { since: 1, failed: 3, gaveUp: { why: "unreachable" } },
+        otherComputer: { name: "studio", host, current: true, here },
+        ...change,
+      }),
+    );
+
+  it("says to check that its engine is running on this Mac, or to connect with a new setup code; a computer elsewhere is still to be online", () => {
+    for (const host of ["127.0.0.1:4790", "localhost:4790", "[::1]:4790", "LOCALHOST:4790"])
+      expect(away(host)).toEqual({
+        title: "Can't reach studio.",
+        line: [
+          "Check that its engine is running on this Mac. If you set it up again, connect with a new setup code.",
+        ],
+      });
+    expect(lineText(away("localhost:4790", {}, "this PC")!.line)).toContain("running on this PC.");
+    for (const host of ["studio.example.net", "studio.example.net:4790", "localhost.example.net"])
+      expect(away(host)?.line).toEqual(["Check that the computer is online."]);
+    // Over SSH the address is `ssh`'s own name for a machine, and its words stay.
+    const machine = { kept: { name: "localhost", current: true } } as NonNullable<
+      ConnectionState["machine"]
+    >;
+    expect(away("localhost", { machine })?.line).toEqual(["Check that the computer is online."]);
+  });
+
+  it("says it couldn't confirm an engine at this Mac's address for a setup code that leads there; one elsewhere still says it couldn't be reached", () => {
+    const line = (name: string, here = "this Mac") =>
+      connectProblem({ kind: "unreachable", name }, here);
+    for (const address of ["127.0.0.1", "localhost", "[::1]"])
+      expect(line(address)).toEqual({
+        line: `Clawtrate couldn't confirm an engine at ${address} on this Mac. Check that it's running. If it's on another computer, use that computer's address or SSH.`,
+      });
+    expect(line("localhost", "this PC").line).toContain("at localhost on this PC.");
+    expect(line("studio.example.net")).toEqual({
+      line: "Could not reach studio.example.net from this Mac.",
+    });
+  });
+});
+
 describe("Settings › Machines", () => {
   it("lists a computer added with a setup code with Switch, and where the bots live with its state", () => {
     const remembered = computerSection({
