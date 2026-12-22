@@ -799,6 +799,8 @@ function RunEndingCard({
   }
   const computerUse = cause?.kind === "computer-use-timeout";
   const canManage = connection?.status === "connected" && connection.canManage;
+  // A rule its agent can't be held to stopped it: its Rules page, for whom the page lets change them.
+  const openRules = connection?.engine === true && connection.canManage && run.error?.rules;
   const canAsk = connection?.status === "connected" && !connection.fullPairing;
   const undo = undoExpiresAt !== null && undoExpiresAt > undoClock;
   const readback =
@@ -1065,6 +1067,7 @@ function RunEndingCard({
         </p>
       )}
       {(resend ||
+        openRules ||
         showDetails ||
         helpable ||
         connectAccount ||
@@ -1127,6 +1130,16 @@ function RunEndingCard({
               onClick={tryAgain}
             >
               Try again
+            </button>
+          )}
+          {openRules && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => requestBotSettings(bot.id, "rules")}
+            >
+              Open Rules
             </button>
           )}
           {(tryFirst ? ways : repeated ? ways.slice(1) : []).map(wayButton)}

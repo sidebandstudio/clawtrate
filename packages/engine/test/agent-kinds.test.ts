@@ -559,7 +559,9 @@ describe("migration 35", () => {
     // 51 no passages quoted from replies; 52 no item from before a call of the engine's own;
     // 55 no request a restart closed; 56 no message from before said in a call; 58 nothing heard of
     // one; 59 no message from before a brief; 67 no message from before a progress note; 85 no
-    // message from before who it is from; and 86 no item from before a given file it read.
+    // message from before who it is from; 86 no item from before a given file it read; 87 no first
+    // message of one from before; 93 no message from before another bot it was handed to; and 97 no
+    // request from before who answered it.
     const [messages, items, requests] = others;
     const unreplied = messages?.map((row) => ({
       ...row,
@@ -576,6 +578,8 @@ describe("migration 35", () => {
       person_id: null,
       allowed: null,
       runs_used: null,
+      first_message_id: null,
+      handed_to_json: null,
     }));
     const untimed = items?.map((row) => ({
       ...row,
@@ -593,6 +597,7 @@ describe("migration 35", () => {
       answered_at: null,
       closed_by_restart: null,
       item_id: null,
+      answered_by: null,
     }));
     expect(kept(after)).toEqual([unreplied, untimed, unasked]);
     expect(after.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });

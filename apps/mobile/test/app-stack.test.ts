@@ -12,6 +12,7 @@ import { act, create, type ReactTestRenderer, type ReactTestInstance } from "rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EngineSocket } from "@clawtrate/engine-client";
 import { welcomed } from "../../../packages/engine-client/src/fold/connection.ts";
+import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
@@ -369,6 +370,7 @@ vi.mock("../src/screens/Search.tsx", () => ({
           botId: first.botId,
           messageId: "message-1",
           said: "Found",
+          query: "garden",
         }),
     });
   },
@@ -898,7 +900,7 @@ describe("F-207: a tapped notification", () => {
       });
     });
 
-  it("#4509: two computers joined over Tailscale are called by their names, not Machine 1 and Machine 2", () => {
+  it("#4571 #4509: names from the engine count even when they match the first part of the address", () => {
     const machines = createStore<readonly Runtime[]>([]);
     const paired = (name: string, host: string) => {
       const connection = welcomed(
@@ -910,22 +912,25 @@ describe("F-207: a tapped notification", () => {
           startId: "s",
           version: "0.0.0",
           scopes: ["read", "operate", "manage"],
-          computer: { host: name, os: "macOS 26.1", arch: "arm64" },
+          ...(name && { computer: { host: name, os: "macOS 26.1", arch: "arm64" } }),
         },
         1,
+        null,
+        shownComputer,
       );
       return {
         machines,
         client: { state: { ...initialState, connection } },
-        engineSession: { host, computer: connection.computer },
+        engineSession: { host, computer: connection.computer, named: !!name },
         redact: (text: string) => text,
       } as unknown as Runtime;
     };
     machines.set([
-      paired("studio.local", "studio.example.ts.net"),
+      paired("studio", "studio.example.ts.net"),
       paired("mini.local", "mini.example.ts.net"),
+      paired("", "unnamed.example.ts.net"),
     ]);
-    expect(machines.get().map(machineLabel)).toEqual(["studio.local", "mini.local"]);
+    expect(machines.get().map(machineLabel)).toEqual(["studio", "mini", "Machine"]);
   });
 
   it("#3721: Home, Settings and taps distinguish identical bot and task IDs on same-named machines", async () => {
@@ -955,6 +960,7 @@ describe("F-207: a tapped notification", () => {
           engineId: gatewayId,
           host: `machine-${generation}.example`,
           computer: "Forge",
+          named: true,
         },
         engine: true,
         drafts: createDrafts(memoryStorage()),
@@ -1504,7 +1510,10 @@ it("F-553: unfolded message search keeps its anchor and Search state across fold
   await act(async () => renderer.update(createElement(App, {})));
   expect(host(root, "Search")[0]!.props.results).toBe(results);
   await press(host(root, "Search")[0]!, "onMessage");
-  expect(host(root, "Chat").at(-1)!.props.at).toMatchObject({ messageId: "message-1" });
+  expect(host(root, "Chat").at(-1)!.props.at).toMatchObject({
+    messageId: "message-1",
+    query: "garden",
+  });
 });
 
 it("F-555: All tasks remains under its chat after unfolding and folding", async () => {

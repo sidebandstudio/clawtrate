@@ -335,10 +335,10 @@ export function sendGmail(use: GoogleUse) {
         const { mail, raw } = compose(email);
         // Every word in the turn when the bot asks; words that join while the card waits are not
         // judged again, as the person who connected the account decides on the card. Never names
-        // the account, as the words came from someone else.
+        // the account, as the words may be someone else's.
         if (!wordsMay(context, connectionId))
           return refuse(
-            "Someone other than the person who connected this account spoke in this task, so you may not send Gmail from it here.",
+            "Not everything said in this task is known to be from the person who connected this account, so you may not send Gmail from it here.",
           );
         const why = grantNow();
         if (why !== "ask") return refuse(refusal(why, from));

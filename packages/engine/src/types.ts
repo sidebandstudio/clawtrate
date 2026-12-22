@@ -30,6 +30,7 @@ import type {
 
 export type {
   AgentRequest,
+  AskedFile,
   FailureKind,
   HandoffOutcome,
   HandoffStop,
@@ -161,7 +162,10 @@ export interface StateView
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;
   messages(taskId: string): Message[];
-  /** Only the first turn's own words in answer to a message from sourceTaskId. */
+  /**
+   * Only the first turn's own words in answer to a message from sourceTaskId; for a person's
+   * message handed from it, those of the attempt that answered, with no file's caption.
+   */
   messageBotReply(sourceTaskId: string, taskId: string): Message[];
   message(id: string): Message | undefined;
   /** The receipt kept for the command `commandId`, if one came. */
@@ -176,19 +180,36 @@ export interface StateView
    * bot's, a check-in's, an import's or the first message of a task a bot started.
    */
   sentByClient(id: string): boolean;
+  /**
+   * The first message (`turns/first-message.ts`) of the newest message the person sent into the
+   * turns `turnIds` that was given, else of the turn's own message.
+   */
+  firstMessage(turn: Pick<Turn, "taskId" | "messageId">, turnIds: readonly string[]): string;
+  /** How many tasks the first message `id` has led to, those deleted since included. */
+  tasksStarted(id: string): number;
   /** Who a message is from and what they were allowed, as recorded; nulls where nothing was. */
   speakerOf(id: string): Speaker;
   /**
    * Who a turn's words are from, one for each: its own message, every person's message in the turns
-   * `turnIds`, given or still waiting, and the late replies given with it (`lateReplies`), each of
-   * those `late`. Reads only who each is from, never the task's messages themselves.
+   * `turnIds`, given or still waiting, and all its bot was given late there: with its message
+   * (`lateReplies`), to a call that waited, or to a retry's call. Those are `late`. Oldest first,
+   * each with its message's id (the giving task's for one a call waited for) and whether an app
+   * sent it. Reads only who each is from, never the task's messages themselves.
    */
   wordsOf(
     turn: Pick<Turn, "taskId" | "messageId">,
     turnIds: readonly string[],
-  ): (Speaker & { late: boolean })[];
+  ): (Speaker & { id: string; byClient: boolean; late: boolean })[];
   /** The original owner's reference (`local_person`), or null before anything made it. */
   ownerPerson(): string | null;
+  /** Whether this engine has a team: it does from the first person added, also once they are gone. */
+  team(): boolean;
+  /**
+   * With a team, each person whose words the task holds, once: of its messages, of the replies and
+   * results that came back to it, and of the replies its waiting calls were given. Null among them
+   * when words came since the team began from no person the engine knows, a routine's among them.
+   */
+  peopleIn(taskId: string): (string | null)[];
   /**
    * What a person's message in the bot's task `taskId` that links the task `linkedId` lets its bot
    * read now, by the rule `linkStateOf` holds: unlinked only when every such message's link is;
@@ -357,6 +378,8 @@ export interface StateView
   handedAtPath(taskId: string, pathHash: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
+  /** The SHA-256 of that file's bytes, by which the engine keeps them. */
+  fileHash(id: string): string | undefined;
   /**
    * A file of the task `taskId` that a message of that task carries, where the message is a
    * person's own that a client sent; undefined for any other id.
@@ -376,8 +399,10 @@ export interface StateView
 export interface Handoff {
   taskId: string;
   sourceTaskId: string;
-  sourceTurnId: string;
-  tool: "message_bot" | "start_task";
+  /** The turn whose call started it; null for a person's message handed to another bot. */
+  sourceTurnId: string | null;
+  /** `person`: a person's message handed from the source task (`task.handTo`), with no turn. */
+  tool: "message_bot" | "start_task" | "person";
   botId: string;
   turnId: string | null;
   stop: HandoffStop | null;

@@ -848,6 +848,7 @@ describe("#1649: Get help on a failed run, on iPhone", () => {
       "program",
       "subscription",
       "folder",
+      "space",
       "attempt",
     ]);
     for (const check of checks) {

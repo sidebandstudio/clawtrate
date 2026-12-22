@@ -1,0 +1,39 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:21 PM
+    - group "You":
+      - paragraph: Have Marlow check the quarterly report before it goes to the board.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group:
+      - text: Couldn't message Marlow · Check these figures against last quarter's before I send them on.
+      - list:
+        - listitem:
+          - text: Otto asked to send Check these figures against last quarter's before I send them on.
+          - list "Files":
+            - listitem: Q3 revenue report.pdf
+            - listitem: Revenue by region.xlsx
+            - listitem: Notes for the board.docx
+        - listitem:
+          - text: Marlow
+          - paragraph: Revenue by region.xlsx changed after you were asked, so nothing was sent.
+    - group "Otto":
+      - paragraph: Revenue by region.xlsx changed while I waited for you, so nothing went. Shall I ask again?
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: "Otto: Revenue by region.xlsx changed while I waited for you, so nothing went. Shall I ask again?"
+- status

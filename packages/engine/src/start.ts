@@ -25,7 +25,7 @@ import { PROFILE_FOLDER, watchMemory } from "./memory/index.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import type { WaitForYes } from "./devices/devices.ts";
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
-import { startControlSocket, type ControlSocket } from "./control.ts";
+import { startControlSocket, type ControlOptions, type ControlSocket } from "./control.ts";
 import { prepareHome } from "./home.ts";
 import { createServer as createNetServer, type Server as NetServer } from "node:net";
 
@@ -43,6 +43,7 @@ import {
 import { ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
 import { ENGINE_VERSION } from "./version.ts";
 import { EXPIRED_LOOK_MS, removeExpired } from "./record-copy.ts";
+import { lowOnSpace } from "./help.ts";
 import { ACTIVATION_LOOK_MS, mayRunWork } from "./activation.ts";
 import {
   checkImports,
@@ -57,6 +58,7 @@ import { EngineRecord } from "./record.ts";
 import type { Payload } from "./wire/frames.ts";
 import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { computerNames } from "./computer-names.ts";
+import { createComputerRequests } from "./computer-requests.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { botsToAsk, createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
@@ -72,7 +74,7 @@ import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/fil
 import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
-import { keepWork, type KeptWork } from "./keep-work.ts";
+import { keepWork, moveWords, type KeptWork } from "./keep-work.ts";
 import { MOVE_NOT_JOINED, moveLander, ownBots, type OwnBots } from "./move.ts";
 import { createMachineHub, ITS_MACHINE, MOVE_BOTS_MAX, REMOTE_TURNS_OFF } from "./remote.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
@@ -113,6 +115,8 @@ export interface StartEngineOptions {
    * already connected (`WaitForYes`); "never" without it.
    */
   waitForYes?: WaitForYes;
+  /** What the administrator types to let a device in with no yes (`servedCommand`). */
+  administratorCommand?: string;
   /** This engine's version; `ENGINE_VERSION`, but for tests. */
   version?: string;
   /**
@@ -166,7 +170,7 @@ export interface StartEngineOptions {
    * Listens on `<home>/control.sock` as well, where the person at this computer may make a code,
    * read the status and turn sharing off, as the owner. Only `serve` asks for it.
    */
-  control?: { platform: NodeJS.Platform };
+  control?: Pick<ControlOptions, "platform" | "proof">;
   /**
    * Lets the engine look at Tailscale on this computer and add or remove its own entry there
    * (`tunnel.on`, `tunnel.off`, `tunnel.look`), for an engine started for the person at this
@@ -468,6 +472,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let library: Library | undefined;
   let scheduler: CheckInScheduler | undefined;
   let programs: AgentWork | undefined;
+  // The owner's apps that carry out a change to their computers, as the server and the tools share it.
+  const computers = createComputerRequests();
   let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;
   let lan: Lan | undefined;
@@ -686,6 +692,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     tools = createToolEndpoint({
       record,
       programs,
+      computers,
       botsRoot,
       home: folder,
       files,
@@ -757,6 +764,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         env,
         own,
         name: (botId) => held.view((state) => state.bot(botId)?.name),
+        computerName: names.own,
         clock,
         ...(log && { log }),
       });
@@ -814,6 +822,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       ...(screen && { virtualScreen: true as const }),
+      lowOnSpace: () => lowOnSpace(folder),
       google: accounts.offered,
       ...(options.control?.platform === "darwin" &&
         tools.computer &&
@@ -836,7 +845,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       callers: {
         ...accounts.callers,
-        ...botCallers({ record, botsRoot, profile }),
+        ...botCallers({ record, botsRoot, profile, shared: library.copies }),
         ...library.callers,
         // A host may come without a view, so one that has it, or a virtual screen, takes this over.
         ...VIEW_UNAVAILABLE_CALLERS,
@@ -860,7 +869,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             ? { value: null }
             : { refused: "That machine isn't connected." };
         },
-        "bots.move": async () => ({ refused: MOVE_NOT_JOINED }),
+        "bots.move": async () => ({ refused: moveWords(names.own())(MOVE_NOT_JOINED) }),
         // A move drops bots from the record: only on the engine an update ends on.
         ...(ownWork && heldUntilWorking(ownWork.callers)),
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
@@ -882,8 +891,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(ownWork && { ownWork }),
       sessionsChanged: settlePort,
       ...(machines && { machines }),
+      computers,
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
       ...(options.waitForYes && { waitForYes: options.waitForYes }),
+      ...(options.administratorCommand && {
+        administratorCommand: options.administratorCommand,
+      }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
       const fixed = kept ?? (fixedPort === undefined ? undefined : port);
@@ -897,18 +910,26 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // Only once the home's lock is held: a socket file left in the home is then this engine's.
     if (options.control !== undefined) {
       const { port, owner } = server;
-      const { platform } = options.control;
+      const { platform, proof } = options.control;
       control = await startControlSocket(
         folder,
-        { port, engineId: record.engineId, owner, start, running: () => running, version },
-        { clock, platform },
+        {
+          port,
+          engineId: record.engineId,
+          owner,
+          start,
+          running: () => running,
+          turnsRunning: () => record!.turnsRunning(),
+          version,
+        },
+        { clock, platform, ...(proof && { proof }) },
       );
     }
     // Last, once nothing else can fail, and only on the engine an update ends on: what changes the
     // record and starts agents, a restart's turns put back first (`activation.ts`).
-    const made = { record, namer, tools };
+    const made = { record, namer, tools, shared: library.copies };
     const runWork = (): void => {
-      const { record, namer, tools } = made;
+      const { record, namer, tools, shared } = made;
       removeHalfMade(botsRoot);
       if (!checked) checkBots({ record, botsRoot, at: clock.now() });
       retireGatewayGuides(record, botsRoot, clock.now());
@@ -936,7 +957,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         env: { ...env },
         situation,
         tools,
-        files: (taskFiles = createTaskFiles(folder, record, files)),
+        files: (taskFiles = createTaskFiles(folder, record, files, botsRoot)),
         replyFiles: createReplyFiles({
           record,
           botsRoot,
@@ -946,6 +967,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         skills: {
           link: (botId) => linkBotSkills(botsRoot, botId),
           read: (botId) => readSkills(botsRoot, botId),
+          place: shared.place,
         },
         ...(machines && { machines, machineName: names.machine }),
       });

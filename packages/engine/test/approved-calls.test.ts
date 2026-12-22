@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   type AgentAdapter,
   ClaudeAdapter,
@@ -31,6 +32,7 @@ import { usableTimeZone } from "../src/situation.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED, TOO_LONG } from "../src/tools/asking.ts";
 import { MAX_BOT_CHECKINS } from "../src/tools/record.ts";
 import { MAX_TASKS_PER_TURN, type ToolPrograms } from "../src/tools/tool.ts";
+import { MAX_TASKS_PER_MESSAGE } from "../src/turns/first-message.ts";
 import { NAME_CHARS } from "../src/tools/server.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, serve, type Frame } from "./socket.ts";
@@ -164,7 +166,8 @@ async function engine(
   script: ScriptStep[] = [],
   { inMain = false, claude }: { inMain?: boolean; claude?: AgentAdapter } = {},
 ) {
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
   const root = tempDir("bots-");
   const clock = manualClock();
   clock.jump(NOON);
@@ -269,6 +272,8 @@ async function engine(
     commit("request.answer", { turnId, requestId, answer: { optionId } }).receipt;
   return {
     record,
+    path,
+    root,
     agent,
     endpoint,
     worker,
@@ -528,6 +533,21 @@ describe("#4168: a bot that asks waits for the person's yes before a call", () =
     e.answer(next.card.id, "decline");
     expect(await next.said).toEqual(refused(DECLINED));
   });
+});
+
+it("#4325: files go with no message to a bot that works on another computer, and nobody is asked", async () => {
+  for (const permissions of ["ask", "full"] as const) {
+    const e = await engine(permissions);
+    writeFileSync(join(e.root, "ada", "tides.csv"), "6:12,low");
+    const db = new DatabaseSync(e.path);
+    db.exec("UPDATE bots SET works_on = 'machine-1' WHERE id = 'bo'");
+    db.close();
+    expect(await e.call("message_bot", { ...MESSAGE, files: ["tides.csv"] })).toEqual(
+      refused("Bo works on another computer. Files can't go with a message there yet."),
+    );
+    expect(e.cards()).toEqual([]);
+    expect(e.started()).toEqual([]);
+  }
 });
 
 describe("#4168: a call the person has not answered does nothing", () => {
@@ -853,6 +873,29 @@ describe("#4168: a tool's own limits, before any card", () => {
     expect(await e.call("start_task", TASK)).toEqual(refused(MOST_TASKS));
     expect(await e.call("message_bot", { bot: "Bo", message: "Hi" })).toEqual(refused(MOST_TASKS));
     expect(e.cards()).toEqual([]);
+  });
+});
+
+describe("#4407: a message that has started its 30 tasks", () => {
+  it("#4407: refuses each tool that starts one, however it starts it, with no card, and still sends to a task it started", async () => {
+    const e = await engine("full");
+    const { taskId, turnId } = e;
+    const startedBy = { botId: "ada", taskId, turnId, tool: "start_task" };
+    for (let n = 1; n < MAX_TASKS_PER_MESSAGE; n++) {
+      e.commit("task.start", { botId: "ada", text: `Bed ${n}`, title: `Bed ${n}`, startedBy });
+    }
+    expect(await e.call("start_task", GARDEN)).toMatchObject({ error: false });
+    e.commit("bot.update", { botId: "ada", permissions: "ask" });
+    const full = refused("This message has already started 30 tasks. Ask again to start more.");
+    expect(await e.call("message_bot", MESSAGE)).toEqual(full);
+    for (const handoff of ["background", "task", "here"]) {
+      expect(await e.call("start_task", { ...TASK, handoff })).toEqual(full);
+    }
+    expect(e.cards()).toEqual([]);
+    e.commit("bot.update", { botId: "ada", permissions: "full" });
+    const garden = e.started("ada").find((task) => task.title === "Garden plan")!;
+    const send = { task_id: garden.id, message: "Order the seeds." };
+    expect(await e.call("message_task", send)).toMatchObject({ error: false });
   });
 });
 

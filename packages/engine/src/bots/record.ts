@@ -90,6 +90,7 @@ import type { FolderGone } from "./trash.ts";
 import { goneHandoffs, needsSubscription, stopTurn } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
 import { isRunsADay } from "../turns/run-limit.ts";
+import { forgetRunsBot } from "../turns/use.ts";
 import { forgetLibraryBot } from "../library/forget.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
@@ -187,6 +188,18 @@ export interface BotView {
 }
 
 type Row = Record<string, unknown>;
+
+/**
+ * Why no message goes to a bot that is not ready, as the bot that asks and the person both read it:
+ * a bot's `message_bot`, and a person's message handed to it (`task.handTo`).
+ */
+export function whyNotReady(target: BotRow): string {
+  if (target.status === "removed") return `${target.name} was removed.`;
+  if (target.status === "creating") return `${target.name} is still being set up.`;
+  return target.failure === "missing"
+    ? `${target.name}'s folder is missing.`
+    : `${target.name} couldn't be set up.`;
+}
 
 export function missingFolderLine(bot: BotRow | undefined): string | undefined {
   if (bot?.missingFolder === undefined) return undefined;
@@ -1907,6 +1920,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare(`DELETE FROM retries WHERE task_id IN (${TASKS})`).run(id);
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM deleted_runs WHERE bot_id = ?").run(id);
+    // What its runs used stays, with nothing left of it.
+    forgetRunsBot(db, id);
     // The higher of its two counts, kept so a bot made later under its id counts on from it.
     db.prepare(
       `INSERT INTO purged_picture_revs (bot_id, rev) SELECT id, MAX(picture_rev, instructions_rev)

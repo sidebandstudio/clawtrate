@@ -2,19 +2,26 @@
 // sits at. `serve` runs it in the foreground; the others reach it through its control socket.
 // `status` and `pair` take `--json`: one JSON object on standard output in place of the sentences.
 import { randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
-import { join } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import type { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import type { AgentAdapter } from "@clawtrate/agents";
 import type { AgentSetUp } from "./agents/setup.ts";
 import type { GoogleOptions } from "./connections/accounts.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
-import { defaultServeHome } from "./control-client.ts";
+import { defaultServeHome, launcherFile } from "./control-client.ts";
+import { writeProof } from "./administrator.ts";
 import { hostName } from "./devices/devices.ts";
 import { Refusal } from "./refusal.ts";
-import { rootRefused, rotateServiceLog, SERVICE_ENV, type ServiceState } from "./service.ts";
+import {
+  CURRENT_LINK,
+  rootRefused,
+  rotateServiceLog,
+  SERVICE_ENV,
+  type ServiceState,
+} from "./service.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
@@ -188,6 +195,37 @@ export interface Serving {
   closed: Promise<void>;
 }
 
+/**
+ * The command a packaged engine tells a waiting device the computer's administrator types: the
+ * person's launcher when it leads to this program, else the program. Paths are written from `~`,
+ * which the person's shell fills in before `sudo` runs, so the text names no user; `--home` is
+ * always given, as `sudo` gives root's home on Linux. None outside the person's home.
+ */
+export function servedCommand(
+  programRoot: string | undefined,
+  home: string,
+  personHome: string,
+): string | undefined {
+  if (programRoot === undefined) return undefined;
+  const typed = (path: string) => {
+    const rest = relative(personHome, path);
+    if (rest === "" || isAbsolute(rest) || rest.split(sep)[0] === "..") return undefined;
+    return /^[\w@%+=:,./-]+$/.test(rest) ? `~/${rest}` : `~/'${rest.replaceAll("'", `'\\''`)}'`;
+  };
+  const program = join(programRoot, CURRENT_LINK, "bin", "clawtrate-engine");
+  const launcher = launcherFile(personHome);
+  const leads = () => {
+    try {
+      const [a, b] = [statSync(launcher), statSync(program)];
+      return a.dev === b.dev && a.ino === b.ino;
+    } catch {
+      return false;
+    }
+  };
+  const [typedProgram, typedHome] = [typed(leads() ? launcher : program), typed(home)];
+  return typedProgram && typedHome && `sudo ${typedProgram} pair --home ${typedHome}`;
+}
+
 /** Starts the engine in its home and keeps it running until `stop` aborts. */
 export async function runServe(options: RunServeOptions): Promise<Serving> {
   if (options.euid === 0) throw rootRefused();
@@ -205,11 +243,13 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   const { agents, env, setUp, importFrom, computer, pushUrl, makeSecret = runSecret } = options;
   // The port is the engine's to keep, in its record: the one given, else the last one, else the
   // default. A taken one fails the start with the engine's own line, never moving to another.
+  const command = servedCommand(options.programRoot, home, options.personHome);
   const engine = await startEngine({
     home,
     ...(options.google && { google: options.google }),
     ownerSecret: makeSecret(),
     waitForYes: "never",
+    ...(command !== undefined && { administratorCommand: command }),
     // Its own unit's variable: the one thing that says no app holds this engine up.
     runsOnItsOwn: options.env[SERVICE_ENV] === "1",
     ...(port === undefined ? {} : { port }),
@@ -268,6 +308,10 @@ export interface ControlCommandOptions {
   /** This computer's system: the control socket's path is measured for it. */
   platform: NodeJS.Platform;
   stdout: Writable;
+  /** Root, for `pair`: the computer's administrator, whose code never waits for a yes. */
+  euid?: number;
+  /** Where `pair` run as root writes its proof; root's /tmp, but for tests. */
+  proofFolder?: string;
 }
 
 /** The arguments of a command that reaches the engine; `json` only where the command takes it. */
@@ -346,6 +390,56 @@ async function ask(
   return answer;
 }
 
+/** What ends `pair` before it is done, as Ctrl-C does. */
+const ENDS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
+/**
+ * Asks for a code. Run as root, it first shows the engine that the administrator asks
+ * (`administrator.ts`), and the code never waits for a yes. An engine from before that makes no
+ * device wait: it is asked as ever.
+ */
+async function askCode(
+  where: { home: string; given: string | undefined; platform: NodeJS.Platform },
+  request: ControlRequest & { request: "code" },
+  options: ControlCommandOptions,
+  refused: (reason: string) => Error | undefined = () => undefined,
+): Promise<ControlAnswer & { ok: true }> {
+  if (options.euid !== 0) return ask(where, request, refused);
+  const before = new Error("This engine makes no challenge.");
+  let challenge: string;
+  try {
+    const answer = await ask(where, { request: "challenge" }, (reason) =>
+      reason === "unknown request" ? before : undefined,
+    );
+    challenge = answer.challenge as string;
+  } catch (error) {
+    if (error === before) return ask(where, request, refused);
+    throw error;
+  }
+  const unconfirmed = () =>
+    new Refusal(
+      "The engine couldn't confirm that the computer's administrator ran this. No code was made.",
+      "not-administrator",
+    );
+  // The person can't remove a file root left in /tmp, so none stays when `pair` is ended.
+  let remove: (() => void) | undefined;
+  const ended = (signal: NodeJS.Signals) => {
+    remove?.();
+    process.kill(process.pid, signal);
+  };
+  for (const signal of ENDS) process.once(signal, ended);
+  try {
+    remove = writeProof(challenge, options.proofFolder);
+    if (remove === undefined) throw unconfirmed();
+    return await ask(where, { ...request, admin: challenge }, (reason) =>
+      reason === "not-administrator" ? unconfirmed() : refused(reason),
+    );
+  } finally {
+    remove?.();
+    for (const signal of ENDS) process.off(signal, ended);
+  }
+}
+
 /**
  * Makes a code and prints it with the address and the link a phone opens; with `--json`, one
  * object: `{ code, codeId, host, expiresAt }`, `host` null for a code for this computer itself, and
@@ -399,7 +493,8 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
     }
     host = on.host as string;
   }
-  if (given !== undefined) keep(home, { host: given });
+  // Root writes nothing in the person's home.
+  if (given !== undefined && options.euid !== 0) keep(home, { host: given });
   // With no host, the engine gives the one its tunnel serves it at, and makes no code without one.
   const noAddress = (reason: string) =>
     reason === "no-address"
@@ -410,9 +505,10 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
       : reason === "slow"
         ? new Refusal(`${tunnelReason(reason)} No code was made.`, "slow")
         : undefined;
-  const answer = await ask(
+  const answer = await askCode(
     { home, given: values.home, platform },
     host === undefined ? { request: "code" } : { request: "code", host },
+    options,
     noAddress,
   );
   printCode(answer, values.json === true, options.stdout);
@@ -452,9 +548,10 @@ async function pairLan(
   options: ControlCommandOptions,
 ): Promise<void> {
   const where = { home, given: values.home, platform: options.platform };
-  const answer = await ask(
+  const answer = await askCode(
     where,
     { request: "code", lan: true },
+    options,
     (reason) => new Refusal(reason, "lan"),
   );
   printCode(answer, values.json === true, options.stdout);
@@ -470,7 +567,7 @@ async function pairHere(
   options: ControlCommandOptions,
 ): Promise<void> {
   const where = { home, given: values.home, platform: options.platform };
-  const answer = await ask(where, { request: "code", host: null });
+  const answer = await askCode(where, { request: "code", host: null }, options);
   const code = answer.code as string;
   const expiresAt = new Date(answer.expiresAt as number);
   if (values.json === true) {

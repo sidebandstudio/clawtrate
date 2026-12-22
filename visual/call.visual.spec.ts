@@ -41,7 +41,7 @@ type Scripted = { listens: number; cancels: number; microphoneOn: boolean };
 type Voice = { spoken: string[]; stops: number; speaking: boolean };
 type Host = {
   clawtrateFixture: Fixture & { badge?: number };
-  clawtrateCallSpeech: Scripted & { say(text: string): boolean };
+  clawtrateCallSpeech: Scripted & { say(text: string): boolean; offer(): void };
   clawtrateVoice: Voice;
   clawtrateNotifications: { callingTask: string | null } | null;
 };
@@ -176,6 +176,29 @@ test.describe("Call in the composer", () => {
     await expect(callButton(page)).toHaveCount(0);
     await page.locator('[data-call="call-subject"] .call-row-toggle').click();
     await expect(page.getByRole("button", { name: "Call again" })).toHaveCount(0);
+  });
+
+  test("#3665: Call comes into its place once the device says it can hold a call, and the draft, focus and buttons beside it stay", async ({
+    page,
+  }) => {
+    await open(page, "&calls=history&callspeech=later");
+    await expect(callButton(page)).toHaveCount(0);
+    await page.locator('[data-call="call-subject"] .call-row-toggle').click();
+    await expect(page.getByRole("button", { name: "Call again" })).toHaveCount(0);
+    await field(page).fill("A draft");
+    await field(page).evaluate((el) => void Object.assign(el, { kept: true }));
+    const attach = composer(page).getByRole("button", { name: "Attach files" });
+    const send = composer(page).getByTestId("send");
+    const before = [await attach.boundingBox(), await send.boundingBox()];
+    await page.evaluate(() => (window as unknown as Host).clawtrateCallSpeech.offer());
+    await run(page, 100);
+    await expect(callButton(page)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Call again" })).toBeVisible();
+    // The same field, never made again: its words and focus stay, and nothing beside Call moved.
+    await expect(field(page)).toHaveValue("A draft");
+    await expect(field(page)).toBeFocused();
+    expect(await field(page).evaluate((el) => "kept" in el)).toBe(true);
+    expect([await attach.boundingBox(), await send.boundingBox()]).toEqual(before);
   });
 
   test("#3535: on an engine from before calls, Call is disabled with the update it needs, and starts nothing", async ({

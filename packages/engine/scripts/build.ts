@@ -65,7 +65,7 @@ export async function buildEngine(
     logLevel: "warn",
     define: {
       ...(await pageDefines()),
-      ...computerDefines(proof),
+      ...computerDefines(team),
       __CLAWTRATE_ENGINE_VERSION__: JSON.stringify(version ?? "unversioned"),
       __CLAWTRATE_ENGINE_TEAM_ID__: JSON.stringify(team ?? ""),
       __CLAWTRATE_ENGINE_FEED__: JSON.stringify(feed ?? ""),

@@ -618,6 +618,7 @@ function pairedSettings(connected: boolean) {
   const open = vi.fn();
   const session = {
     computer: "Garden Mac",
+    named: true,
     host: "garden.example",
     name: "iPhone",
     forget: vi.fn(),
@@ -767,7 +768,12 @@ it("#113: search narrows to a working setting, reports no matches, and resets wh
 });
 
 it("F-664: iPhone Settings on the engine keeps its first-level rows, and Machines leads to the machine's connection state, details, actual access and Forget (Simulator: the engine's F-002 join and F-003 F-009 Machines checks)", async () => {
-  const session = { computer: "Garden Mac", host: "garden.example:4410", name: "Pip's iPhone" };
+  const session = {
+    computer: "Garden Mac",
+    named: true,
+    host: "garden.example:4410",
+    name: "Pip's iPhone",
+  };
   const { renderer } = settings(
     vi.fn(),
     {
@@ -1810,7 +1816,7 @@ describe("iPhone Settings on the engine", () => {
   });
 
   it("Machines: the row names the machine and its state, its page how it's reached with no Add, and the machine's page Forget it", () => {
-    const session = { computer: tailnet, host: "", name: "", forget: vi.fn() };
+    const session = { computer: tailnet, named: false, host: "", name: "", forget: vi.fn() };
     const open = (connection: Partial<ConnectionState>) =>
       settings(vi.fn(), { ...connected, ...connection }, null, () => {}, undefined, true, {
         engineSession: session,
@@ -2716,7 +2722,12 @@ describe("F-206: Notifications in iPhone Settings", () => {
 });
 
 describe("F-791: Update engine in iPhone Settings", () => {
-  const session = { computer: "Garden Mac", host: "garden.example:4410", name: "Pip's iPhone" };
+  const session = {
+    computer: "Garden Mac",
+    named: true,
+    host: "garden.example:4410",
+    name: "Pip's iPhone",
+  };
   const managing: ConnectionState = {
     ...initialState.connection,
     status: "connected",
@@ -3336,7 +3347,13 @@ describe("#3453: Settings as a system grouped list", () => {
 
   it("#3453: each row opens its page under a system title with Close, and the system's Back comes back to Settings", () => {
     const pages = (engine: boolean) => {
-      const session = { computer: "Garden Mac", host: "garden.example", name: "", forget: vi.fn() };
+      const session = {
+        computer: "Garden Mac",
+        named: true,
+        host: "garden.example",
+        name: "",
+        forget: vi.fn(),
+      };
       const { renderer } = settings(
         vi.fn(() => Promise.resolve()),
         { ...connected, computer: "Garden Mac" },

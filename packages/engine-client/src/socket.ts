@@ -73,6 +73,9 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
     (f.task === null || isObject(f.task)) &&
     arrays(f, ["messages", "turns", "items", "requests"]),
   "task.live": (f) => strings(f, ["taskId", "turnId", "messageId", "text"]),
+  "join.waiting": (f) =>
+    numbers(f, ["expiresAt"]) && (f.command === undefined || strings(f, ["command"])),
+  "join.ended": (f) => f.end === "declined" || f.end === "expired",
   "device.paired": (f) => strings(f, ["codeId", "deviceId", "name"]) && numbers(f, ["pairedAt"]),
   "bot.purged": (f) =>
     strings(f, ["botId"]) &&
@@ -81,6 +84,9 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
       (isObject(f.copy) &&
         strings(f.copy, ["failure"]) &&
         (f.copy.file === undefined || strings(f.copy, ["file"])))),
+  "computers.request": (f) =>
+    strings(f, ["requestId", "action"]) &&
+    (f.computer === undefined || typeof f.computer === "string"),
   pong: () => true,
 };
 

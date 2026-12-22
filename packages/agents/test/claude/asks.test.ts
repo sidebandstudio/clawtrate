@@ -11,6 +11,7 @@ import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentEvent, RequestEvent } from "../../src/index.ts";
 import { APPROVAL_PATH_MAX_CHARS, Asks } from "../../src/claude/asks.ts";
 import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
+import { codexFolder } from "../codex-folder.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
 
@@ -428,6 +429,8 @@ describe("the hook before each tool is used, when asking", () => {
     const at = folder();
     const home = join(at, "..");
     const file = join(home, "work.json");
+    // A pattern matches only a file that exists.
+    writeFileSync(join(home, "example.cfg"), "");
     const settings = new OwnSettings(at, undefined, [home, file, join(home, "example.cfg")], home);
     const asks = new Asks(() => {}, false, undefined, at, undefined, undefined, settings);
     for (const [tool, input] of [
@@ -629,5 +632,111 @@ describe("the hook before each tool is used, when asking", () => {
       (event) => event.type === "request" && event.status === "open",
     );
     expect(opened).toHaveLength(3);
+  });
+});
+
+describe("a bot that asks first can't change its own settings files, whichever agent it runs on", () => {
+  /** The hook's input for a call of `tool_name` run in `cwd`. */
+  const hook = (cwd: string, tool_name: string, tool_input: Record<string, unknown>) =>
+    ({
+      hook_event_name: "PreToolUse",
+      session_id: "s",
+      transcript_path: "/nowhere",
+      cwd,
+      tool_name,
+      tool_input,
+      tool_use_id: "tool-1",
+    }) as HookInput;
+  const DENIED = {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      permissionDecision: "deny",
+      permissionDecisionReason: OWN_SETTINGS_REFUSAL,
+    },
+  };
+  const WRITING = [
+    ["Write", "file_path"],
+    ["Edit", "file_path"],
+    ["MultiEdit", "file_path"],
+    ["NotebookEdit", "notebook_path"],
+  ] as const;
+
+  it("on Claude Code, a write in .codex or to the folder itself is refused without a request; the rest is asked", async () => {
+    const at = codexFolder();
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), true, undefined, at.folder);
+    let n = 0;
+    for (const path of at.refusedPaths) {
+      for (const [tool, field] of WRITING) {
+        n += 1;
+        const input = { [field]: path };
+        expect(await asks.beforeTool("turn-1", hook(at.folder, tool, input)), path).toEqual(DENIED);
+        expect(await asks.decide("turn-1", tool, input, options(n)), path).toEqual({
+          behavior: "deny",
+          message: OWN_SETTINGS_REFUSAL,
+          toolUseID: `tool-${n}`,
+        });
+      }
+    }
+    expect(events).toEqual([]);
+    expect(readFileSync(join(at.folder, ".codex", "config.toml"), "utf8")).toBe("");
+    for (const path of at.allowedPaths) {
+      n += 1;
+      const input = { file_path: path, content: "x" };
+      expect(await asks.beforeTool("turn-1", hook(at.folder, "Write", input)), path).toEqual({});
+      expect(await decided(asks, events, n, "Write", input), path).toMatchObject({
+        kind: "approval",
+      });
+    }
+    // Reading it is asked as any read is.
+    const read = { file_path: join(at.folder, ".codex", "config.toml") };
+    expect(await asks.beforeTool("turn-1", hook(at.folder, "Read", read))).toEqual({});
+    expect(await decided(asks, events, n + 1, "Read", read)).toMatchObject({ kind: "approval" });
+  });
+
+  it("on Claude Code, a command naming .codex or anything in it is refused without a request; the rest is not", async () => {
+    const at = codexFolder();
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), true, undefined, at.folder);
+    let n = 0;
+    for (const [command, cwd] of at.refusedCommands) {
+      const said = `${command} (in ${cwd})`;
+      expect(await asks.beforeTool("turn-1", hook(cwd, "Bash", { command })), said).toEqual(DENIED);
+      if (cwd !== at.folder) continue;
+      n += 1;
+      expect(await asks.decide("turn-1", "Bash", { command }, options(n)), said).toEqual({
+        behavior: "deny",
+        message: OWN_SETTINGS_REFUSAL,
+        toolUseID: `tool-${n}`,
+      });
+    }
+    expect(events).toEqual([]);
+    for (const [command, cwd] of at.allowedCommands) {
+      const said = `${command} (in ${cwd})`;
+      expect(await asks.beforeTool("turn-1", hook(cwd, "Bash", { command })), said).toEqual({});
+    }
+  });
+
+  it("on Claude Code, a bot that doesn't ask keeps what it had: nothing refused, and with rules only the listed files", async () => {
+    const at = codexFolder();
+    const path = join(at.folder, ".codex", "config.toml");
+    const command = "rm -rf .codex";
+    const events: AgentEvent[] = [];
+    const open = new Asks((event) => events.push(event), false, undefined, at.folder);
+    expect(await open.beforeTool("turn-1", hook(at.folder, "Write", { file_path: path }))).toEqual(
+      {},
+    );
+    expect(await open.beforeTool("turn-1", hook(at.folder, "Bash", { command }))).toEqual({});
+    expect(await decided(open, events, 1, "Write", { file_path: path })).toBe("allowed");
+    expect(await decided(open, events, 2, "Bash", { command })).toBe("allowed");
+    const ruled = new Asks(() => {}, false, undefined, at.folder, undefined, { deny: ["web"] });
+    expect(await ruled.beforeTool("turn-1", hook(at.folder, "Write", { file_path: path }))).toEqual(
+      {},
+    );
+    expect(await ruled.beforeTool("turn-1", hook(at.folder, "Bash", { command }))).toEqual({});
+    const mcp = hook(at.folder, "Write", { file_path: join(at.folder, ".mcp.json") });
+    expect(await ruled.beforeTool("turn-1", mcp)).toMatchObject({
+      hookSpecificOutput: { permissionDecision: "deny" },
+    });
   });
 });

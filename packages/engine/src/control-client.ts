@@ -51,7 +51,10 @@ export function checkControlPath(path: string, platform: NodeJS.Platform): void 
 export type ControlRequest =
   /** With `host` null, a code for this computer itself, which `pair --here` asks for. */
   /** With `lan` true, a code for the local network, refused when the engine does not listen there. */
-  | { request: "code"; host?: string | null; lan?: true }
+  /** With `admin`, a challenge whose proof `pair` wrote as root: a code that never waits for a yes. */
+  | { request: "code"; host?: string | null; lan?: true; admin?: string }
+  /** A challenge for that proof, good once for `CHALLENGE_MS`. */
+  | { request: "challenge" }
   | { request: "status" }
   | { request: "sharing-off" }
   | { request: "tunnel-on" }

@@ -31,6 +31,7 @@ import {
   safeStorage,
   systemPreferences,
   powerMonitor,
+  powerSaveBlocker,
   session,
   shell,
   utilityProcess,
@@ -44,7 +45,13 @@ import {
   type HostClient,
 } from "@clawtrate/engine-client";
 import { botComputer } from "@clawtrate/engine/computer";
-import { acceptComputer, appComputer, installedComputer } from "@clawtrate/engine/mac";
+import {
+  acceptComputer,
+  appComputer,
+  installedComputer,
+  macPermissions,
+  permissionPane,
+} from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import {
@@ -67,6 +74,8 @@ import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
 import { bindDictate, hideWhenAway } from "./dictate-window.ts";
+import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
+import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
@@ -110,9 +119,17 @@ import {
   loginItemKeeper,
   opensWindow,
 } from "./login-item.ts";
-import { menuBarOf, quitQuestion, staysOnLastClose } from "./menu-bar.ts";
+import {
+  backgroundBots,
+  caughtUp,
+  menuBarOf,
+  quitAsker,
+  quitQuestion,
+  staysOnLastClose,
+} from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
+import { heldKeyboard } from "./computer-keyboard.ts";
 import { computerMode } from "./computer-mode.ts";
 import {
   answerOtherComputerCommand,
@@ -151,8 +168,9 @@ import {
   usesSecureStorage,
 } from "./secret-box.ts";
 import { deviceNameOf, sealedComputerStore, withOtherComputer } from "../host/other-computer.ts";
-import { dialSameComputer } from "../host/same-computer.ts";
+import { dialSameComputer, runsBeside } from "../host/same-computer.ts";
 import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/machines.ts";
+import { carryComputers } from "../host/computer-requests.ts";
 import { savedViews } from "../host/saved-view.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
 import {
@@ -261,6 +279,10 @@ app.on("ready", (_event, launch) => {
 /** Dictate's helper, and the person's switch for it: read once at launch, off until they turn it on. */
 let speech: { start: StartHelper; choice: ReturnType<typeof dictateSwitch> } | undefined;
 let dictation: ReturnType<typeof bindDictate> | undefined;
+/** Calls, where this launch has the Mac's speech helper: offered once its one check has passed. */
+let calls: CallCheck | undefined;
+let calling: ReturnType<typeof bindCall> | undefined;
+const callChecks = new AbortController();
 let endingSession = false;
 let refreshMenuBar: (() => void) | undefined;
 
@@ -424,7 +446,10 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     ...(process.platform === "darwin" ? {} : { icon: join(RESOURCES, "icon.png") }),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
-      ...(speech && { additionalArguments: ["--clawtrate-dictate-ready"] }),
+      additionalArguments: [
+        ...(speech ? ["--clawtrate-dictate-ready"] : []),
+        ...(calls ? ["--clawtrate-call-ready"] : []),
+      ],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -446,6 +471,21 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
       speech.choice,
     );
   }
+  if (calls) {
+    let awake: number | undefined;
+    calling = bindCall(
+      win,
+      calls,
+      stillAppPage,
+      () => quitting,
+      SETUP.kind === "sandbox" ? async () => {} : (url) => shell.openExternal(url),
+      (on) => {
+        // The Mac stays up; its screen still turns off and locks as usual, and a lock ends the call.
+        if (on) awake = powerSaveBlocker.start("prevent-app-suspension");
+        else if (awake !== undefined) powerSaveBlocker.stop(awake);
+      },
+    );
+  }
   rememberWindowBounds(win, boundsPath);
   if (process.platform === "darwin") {
     win.on("show", menuItem.windowChanged);
@@ -463,6 +503,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     if (window !== win) return;
     window = null;
     dictation = undefined;
+    calling = undefined;
     menuItem.windowChanged();
   });
   // The Dock icon comes back with a window (`menu-bar.ts`).
@@ -821,13 +862,25 @@ async function saveHandedFiles(
   }
 }
 
+/** A bot starting on this Mac doesn't take the keyboard from a person writing here. */
+const keyboard = heldKeyboard(
+  () => BrowserWindow.getFocusedWindow(),
+  () => app.focus({ steal: true }),
+);
+
+/** The signed helpers beside the app, on a Mac. */
+const helpers = () => join(process.resourcesPath, "..", "Helpers");
+/** `false`: a look, never macOS's own question. */
+const accessible = () => systemPreferences.isTrustedAccessibilityClient(false);
+
 function localComputer(stopped?: () => void) {
   return appComputer(
     APP_ID,
-    join(process.resourcesPath, "..", "Helpers"),
-    () => systemPreferences.isTrustedAccessibilityClient(false),
+    helpers(),
+    accessible,
     (url) => shell.openExternal(url),
     stopped,
+    keyboard,
   );
 }
 
@@ -870,6 +923,8 @@ async function startOnEngine(): Promise<boolean> {
   // This computer's background engine, which `open` asks before it dials this computer's own address.
   const background = backgroundEngineHome(SETUP.kind, STARTUP.userData, () => app.getPath("home"));
   const open = dialSameComputer({ home: background });
+  // Where this app runs, for every engine it reaches: whether or not the app looks for its own.
+  const runsHere = runsBeside({ home: background });
   // Looked for and joined only by a person's own launch, and by none while `JOINS_THIS_MAC` is off.
   const here = joinsThisMac(JOINS_THIS_MAC, SETUP.kind, process.platform)
     ? await (
@@ -936,9 +991,11 @@ async function startOnEngine(): Promise<boolean> {
       local: started,
       store: here?.store ?? computers,
       open,
+      runsHere,
       deviceName: deviceNameOf(hostname()),
       ...(here && { left: here.left, background: here }),
     }),
+    runsHere,
     // The person's own `ssh`, settings and agent; the home and account as the system has them.
     transport: machineTransport({
       env: process.env,
@@ -951,6 +1008,8 @@ async function startOnEngine(): Promise<boolean> {
     pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),
   });
+  // A change to the person's computers a bot asked an engine for, carried out by this app itself.
+  carryComputers(engine);
   if (here) {
     here.attach({
       restart: restartForThisMac,
@@ -1067,9 +1126,9 @@ async function startInterface(): Promise<void> {
     },
   );
   // Nothing starts the helper until a press of Dictate with the person's switch on.
+  const macHelper = macSpeech(realMac, process.resourcesPath);
   const helper =
-    sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate")) ??
-    macSpeech(realMac, process.resourcesPath);
+    sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate")) ?? macHelper;
   if (helper) {
     speech = { start: helper, choice: dictateSwitch(join(app.getPath("userData"), "dictate")) };
     hideWhenAway(powerMonitor, () => dictation?.hide());
@@ -1079,6 +1138,13 @@ async function startInterface(): Promise<void> {
       () => dictation?.hide(),
     );
     app.on("will-quit", () => systemPreferences.unsubscribeLocalNotification(id));
+  }
+  // Nothing checks for calls before a window is up: its page asks once it shows a task.
+  const callHelper =
+    sandboxCalls(process.platform, SETUP.kind, hasSwitch("clawtrate-test-call")) ?? macHelper;
+  if (callHelper) {
+    calls = callCheck(callHelper, callChecks.signal);
+    hideWhenAway(powerMonitor, () => calling?.stop("This Mac was locked or went to sleep."));
   }
   if (quitting) return;
   // The update handlers are in place before the page loads, as hello is: an ask that comes before
@@ -1090,7 +1156,7 @@ async function startInterface(): Promise<void> {
       use(await updater.promise, ...args);
   ipcMain.handle(
     "clawtrate:update:restart",
-    withUpdates((updates, id: unknown) => updates.restart(id, confirmQuit)),
+    withUpdates((updates, id: unknown) => updates.restart(id, () => confirmQuit(true))),
   );
   ipcMain.handle(
     "clawtrate:update:get",
@@ -1475,6 +1541,15 @@ async function startInterface(): Promise<void> {
     { notifications: systemPreferences },
   );
   ipcMain.handle("clawtrate:low-power:get", (event) => fromAppPage(event) && lowPower);
+  // The two Mac permissions, for Settings (#4657). Reading them never asks macOS for one, and only
+  // the person gives one, in System Settings. Nothing to tell where no bot can use this Mac.
+  ipcMain.handle("clawtrate:mac-permissions:get", (event) =>
+    macMode && fromAppPage(event) ? macPermissions(helpers(), accessible) : {},
+  );
+  ipcMain.on("clawtrate:mac-permissions:open", (event, raw: unknown) => {
+    if (macMode && fromAppPage(event) && (raw === "recording" || raw === "accessibility"))
+      void shell.openExternal(permissionPane(raw));
+  });
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;
@@ -1605,18 +1680,23 @@ async function startInterface(): Promise<void> {
     if (next === "window") window = createWindow();
   }
   // Local routines keep running even when the window is reading a remote chat.
-  if (thisMac) {
+  if (thisMac || backgroundEngine?.engine) {
+    // Once it is kept, the app quits: it can't change here.
+    const asked = backgroundEngine !== null && quitAsked().added();
     const refresh = () =>
-      menuItem.show(menuBarOf(process.platform, menuState()), {
+      menuItem.show(menuBarOf(process.platform, thisMac?.state ?? null, inBackground(), asked), {
         open: openWindow,
         quit: () => app.quit(),
         choose: notifications.choose,
       });
     refreshMenuBar = refresh;
-    batchSnapshots(thisMac.store.subscribe, refresh);
+    if (thisMac) batchSnapshots(thisMac.store.subscribe, refresh);
+    if (backgroundEngine) batchSnapshots(client.store.subscribe, refresh);
     app.on("window-all-closed", refresh);
     app.on("browser-window-created", refresh);
     refresh();
+  }
+  if (thisMac) {
     // Once bots live here, Clawtrate opens at login so they can keep using this Mac (#4123).
     const keepAtLogin = loginItemKeeper(
       realMac,
@@ -1640,8 +1720,14 @@ async function startInterface(): Promise<void> {
   });
 }
 
+/** This Mac's background bots, once the app has started with them. */
+function inBackground() {
+  return backgroundEngine && engine ? backgroundBots(backgroundEngine, engine) : null;
+}
+
+/** The bots the app stays for: its own engine's, or the background ones it opened on. */
 function menuState(): ClawtrateState | null {
-  return thisMac?.state ?? null;
+  return thisMac?.state ?? inBackground()?.client.state ?? null;
 }
 
 const menuItem = createMenuBarItem(
@@ -1661,10 +1747,7 @@ const computer =
         (socket, ended) =>
           acceptComputer(
             socket,
-            (stop) =>
-              botComputer(
-                installedComputer(APP_ID, join(process.resourcesPath, "..", "Helpers"), stop),
-              ),
+            (stop) => botComputer(installedComputer(APP_ID, helpers(), stop, keyboard)),
             menuItem.activity,
             ended,
           ),
@@ -1705,20 +1788,47 @@ function openWindow(): void {
   else bringForward();
 }
 
-function confirmQuit(): "keep" | "stop" | "cancel" | undefined {
-  if (process.platform !== "darwin" || endingSession || !thisMac) return;
-  const message = quitQuestion(thisMac.state);
-  if (!message) return;
-  const answer = dialog.showMessageBoxSync({
-    message,
-    buttons: ["Keep working", "Quit and stop", "Cancel"],
-    defaultId: 0,
-    cancelId: 2,
-  });
-  if (answer === 1) return "stop";
-  if (answer !== 0) return "cancel";
-  window?.close();
-  return "keep";
+/** Whether the first quit with background bots has asked, kept for this Mac in the data folder. */
+const quitAsked = () => addedOnceFile(join(app.getPath("userData"), "quit-asked"));
+
+const askQuit = quitAsker({
+  now: () => ({ own: thisMac?.state ?? null, background: inBackground() }),
+  // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
+  show: (question) =>
+    quitting || endingSession
+      ? 1
+      : dialog.showMessageBoxSync({ ...question, defaultId: 0, cancelId: 2 }),
+  caughtUp: () => {
+    const background = inBackground();
+    return caughtUp([
+      ...(engine ? [engine.local] : []),
+      ...(background ? [background.client] : []),
+    ]);
+  },
+  asked: { added: () => quitAsked().added(), mark: () => quitAsked().mark() },
+  quit: () => app.quit(),
+  stayed(choice) {
+    if (quitting) return;
+    if (choice === "keep") window?.close();
+    stayOpen(choice);
+  },
+});
+
+/** `update`: Restart to Update asks, which comes back by itself. */
+function confirmQuit(update = false): "keep" | "stop" | "cancel" | undefined {
+  if (process.platform !== "darwin" || endingSession) return;
+  const choice = askQuit(update);
+  if (choice === "keep") window?.close();
+  return choice;
+}
+
+/** A quit that was asked about, and isn't one. */
+function stayOpen(choice: "keep" | "cancel"): void {
+  // Stop can request a quit after the last window has already closed. No close
+  // event remains to show local work, and the temporary item has gone.
+  if (window) return;
+  if (choice === "keep") refreshMenuBar?.();
+  if (!menuItem.present) void app.dock?.show();
 }
 
 /** Set once the engine has closed and its process has ended: quitting then goes ahead. */
@@ -1730,12 +1840,7 @@ app.on("before-quit", (event) => {
     const choice = confirmQuit();
     if (choice === "keep" || choice === "cancel") {
       event.preventDefault();
-      // Stop can request a quit after the last window has already closed. No close
-      // event remains to show local work, and the temporary item has gone.
-      if (!window) {
-        if (choice === "keep") refreshMenuBar?.();
-        if (!menuItem.present) void app.dock?.show();
-      }
+      stayOpen(choice);
       return;
     }
     quitting = true;
@@ -1743,6 +1848,8 @@ app.on("before-quit", (event) => {
     menuItem.quit();
   }
   dictation?.hide();
+  callChecks.abort();
+  calling?.stop(null);
   // The engine stops with the app: asked first, its process ended only past the deadline. A
   // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
   // the transport's own grace before it kills one).

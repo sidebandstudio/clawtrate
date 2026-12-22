@@ -7,8 +7,53 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** Before migration 98, what a run used was kept only beside its task. */
+export const BEFORE_RUN_USE = "DROP TABLE run_use;";
+/** Before migration 97, no record kept a team's people, nor whose a device, a reply, a chat, an answer or a file was. */
+export const BEFORE_PEOPLE = `${BEFORE_RUN_USE} DROP TABLE people; ALTER TABLE devices DROP COLUMN person_id;
+  ALTER TABLE handoffs DROP COLUMN person_id; ALTER TABLE handoffs DROP COLUMN allowed;
+  DROP INDEX tasks_by_person; ALTER TABLE tasks DROP COLUMN person_id;
+  ALTER TABLE requests DROP COLUMN answered_by; ALTER TABLE files DROP COLUMN person_id;`;
+/** A person of the team, a stand-in written into the row: with one, the engine has a team. */
+export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt = 0): void {
+  db.prepare("INSERT INTO people (id, name, role, added_at) VALUES (?, ?, ?, ?)").run(
+    id,
+    id,
+    role,
+    addedAt,
+  );
+}
+/**
+ * Before migration 96, every hand-off had the turn whose call made it, and no message was handed
+ * straight to another bot. The hand-offs of such messages have no place in the older table.
+ */
+export const BEFORE_HAND_TO = `${BEFORE_PEOPLE}
+  CREATE TABLE handoffs_before (
+    task_id TEXT PRIMARY KEY,
+    source_task_id TEXT NOT NULL,
+    source_turn_id TEXT NOT NULL,
+    tool TEXT NOT NULL CHECK (tool IN ('message_bot', 'start_task')),
+    bot_id TEXT NOT NULL,
+    turn_id TEXT,
+    stop TEXT CHECK (stop IN ('pending', 'cancelled', 'finished', 'refused', 'uncertain',
+      'stopped')),
+    reply_back INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT INTO handoffs_before SELECT task_id, source_task_id, source_turn_id, tool, bot_id, turn_id,
+    stop, reply_back FROM handoffs WHERE tool <> 'person' ORDER BY rowid;
+  DROP TABLE handoffs;
+  ALTER TABLE handoffs_before RENAME TO handoffs;
+  CREATE INDEX handoffs_by_source_turn ON handoffs (source_turn_id);
+  CREATE INDEX handoffs_by_turn ON handoffs (turn_id);
+  ALTER TABLE messages DROP COLUMN handed_to_json;`;
+/** Before migration 95, no message kept the first one its work came from. */
+export const BEFORE_FIRST_MESSAGES = `${BEFORE_HAND_TO} ALTER TABLE messages DROP COLUMN first_message_id; DROP TABLE message_starts;`;
+/** Clears what no record before migration 95 kept, for one taken back to an earlier schema. */
+export const WITHOUT_FIRST_MESSAGES = `UPDATE messages SET first_message_id = NULL; DELETE FROM message_starts;
+  UPDATE events SET payload_json = json_remove(payload_json, '$.firstMessageId')
+    WHERE json_extract(payload_json, '$.firstMessageId') IS NOT NULL;`;
 /** Before migration 94, a reply that came back was found by reading through its whole task. */
-export const BEFORE_REPLY_INDEX = "DROP INDEX messages_by_from_task;";
+export const BEFORE_REPLY_INDEX = `${BEFORE_FIRST_MESSAGES} DROP INDEX messages_by_from_task;`;
 /** No skill was shared between bots before its migration (`LIBRARY_MIGRATION`). */
 export const BEFORE_LIBRARY = `${BEFORE_REPLY_INDEX} DROP TABLE library_copies; DROP TABLE library_switches; DROP TABLE library_files; DROP TABLE library_versions; DROP TABLE library_skills;`;
 /** No device kept where it runs, nor the record that one ever connected, before migration 92. */
@@ -79,7 +124,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_REPLY_INDEX;
+export const BEFORE_LAST_MIGRATION = BEFORE_RUN_USE;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
@@ -322,6 +367,9 @@ function migratedSchema(): Buffer {
   return emptySchema;
 }
 
+/** Tables their own migration fills from rows an older record has too: none of it is lost. */
+const MADE_AGAIN: ReadonlySet<string> = new Set(["run_use"]);
+
 /**
  * The record `raw` holds, made again as an engine whose last migration is `version` keeps it: its
  * schema built by the real migrations up to `version` on an empty record, then every row it holds
@@ -353,7 +401,10 @@ export function recordAt(raw: DatabaseSync, version: number): void {
       .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
       .all() as { name: string }[]) {
       if (!kept.has(table)) {
-        if (raw.prepare(`SELECT 1 FROM "${table}" LIMIT 1`).get() !== undefined)
+        if (
+          !MADE_AGAIN.has(table) &&
+          raw.prepare(`SELECT 1 FROM "${table}" LIMIT 1`).get() !== undefined
+        )
           throw new Error(`${table} has rows a record at schema ${version} can't keep.`);
         continue;
       }

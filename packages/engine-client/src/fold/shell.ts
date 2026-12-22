@@ -360,6 +360,18 @@ export function foldShell(
   // Whether this computer joined another engine, and its last move there.
   const work = shell.work;
   const sameWork = JSON.stringify(work) === JSON.stringify(state.engineWork);
+  // The devices waiting for a yes, to a connection that may change settings, while any waits.
+  const joining = shell.joining && {
+    letIn: shell.joining.letIn === true,
+    requests: shell.joining.requests.map(({ id, codeId, name, askedAt, expiresAt }) => ({
+      id,
+      codeId,
+      name,
+      askedAt,
+      expiresAt,
+    })),
+  };
+  const sameJoining = JSON.stringify(joining) === JSON.stringify(state.joining);
   // The local network: whether it is on and listens, and, to the engine's owner alone, why it
   // doesn't and the port it keeps there. Its addresses stay with the engine, and the pin is never
   // in a shell.
@@ -381,12 +393,13 @@ export function foldShell(
     sameImport &&
     sameLan &&
     sameMachines &&
-    sameWork
+    sameWork &&
+    sameJoining
   )
     return state;
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, workMachines: _machines, ...base } = state;
-  const { engineImport: _ended, engineWork: _work, ...rest } = base;
+  const { engineImport: _ended, engineWork: _work, joining: _joins, ...rest } = base;
   const { lan: _gone, ...connection } = state.connection;
   return {
     ...rest,
@@ -399,6 +412,7 @@ export function foldShell(
     ...(sameAgents ? {} : { engineAgents: agents }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
+    ...(joining && { joining: sameJoining ? state.joining! : joining }),
     ...(sameLan ? {} : { connection: lan ? { ...connection, lan } : connection }),
   };
 }

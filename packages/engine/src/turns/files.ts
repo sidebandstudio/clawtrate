@@ -3,19 +3,24 @@
 // kept while the task is, so a later turn can still read what an earlier one named. The copy's
 // name is the engine's own making, so every disk takes it; the person's name goes beside the path
 // in what the agent is told. What the agent writes there never reaches the store. A task's folder
-// goes when the task is deleted or its bot purged, and at start when it belongs to no task. No
-// error of this module says a path or the system's own words.
+// goes when the task is deleted or its bot purged, and at start when it belongs to no task. Files
+// another bot sent are the bot's own instead: its copies are in `received/` in its folder, put
+// there as the turn starts, and only each copy's name is kept here, so a turn started again finds
+// it. No error of this module says a path or the system's own words.
 import {
   constants,
   copyFileSync,
   existsSync,
   mkdirSync,
   readdirSync,
+  readFileSync,
   renameSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import type { TurnFile } from "@clawtrate/agents";
+import { receiveBotFiles } from "../bots/index.ts";
 import type { EngineRecord } from "../record.ts";
 import type { FileStore } from "../tools/files.ts";
 
@@ -28,6 +33,8 @@ const STEM_CHARS = 40;
 /** Names some systems keep for devices, with or without an ending. */
 const RESERVED = /^(?:con|prn|aux|nul|com\d|lpt\d)$/i;
 const ID = /^[\w-]+$/;
+/** The folder of the engine's home the copies are in, each task's in a folder of its own. */
+export const TASK_FILES_FOLDER = "task-files";
 
 /**
  * A name every disk takes for a copy of the file the person named `name`: the plain letters,
@@ -51,14 +58,28 @@ export interface TaskFiles {
    * and types, in order. Throws `FILES_NOT_READY` when one cannot be copied.
    */
   give(taskId: string, fileIds: readonly string[]): TurnFile[];
+  /**
+   * Files another bot sent the task's bot, as its agent is handed them: its own copies in its
+   * folder, every one of them or none. Throws `FILES_NOT_READY` when one cannot be put there.
+   * `given`: the agent was given the message before, so the copies already there are the bot's.
+   */
+  receive(taskId: string, botId: string, fileIds: readonly string[], given: boolean): TurnFile[];
   /** The task's own folder the copies go in, whether any is there yet or not. */
   folder(taskId: string): string;
   /** Stops removing folders as tasks go. */
   close(): void;
 }
 
-export function createTaskFiles(home: string, record: EngineRecord, store: FileStore): TaskFiles {
-  const folder = join(home, "task-files");
+/** In a file's folder here, for one another bot sent: the name its copy has in `received/`. */
+const PLACED = "placed";
+
+export function createTaskFiles(
+  home: string,
+  record: EngineRecord,
+  store: FileStore,
+  botsRoot: string,
+): TaskFiles {
+  const folder = join(home, TASK_FILES_FOLDER);
   const taskFolder = (taskId: string): string => {
     if (!ID.test(taskId)) throw new Error(FILES_NOT_READY);
     return join(folder, taskId);
@@ -84,12 +105,59 @@ export function createTaskFiles(home: string, record: EngineRecord, store: FileS
   const unsubscribe = record.subscribe((event) => {
     if (event.kind === "task.deleted" || event.kind === "bot.purged") sweep();
   });
+  const storedRow = (taskId: string, fileId: string): Record<string, unknown> | null => {
+    const found = record.readers()["file.stored"]?.({ taskId, fileId });
+    return found && "value" in found ? (found.value as Record<string, unknown> | null) : null;
+  };
+  /** The name kept for the file's copy, when one was put in the bot's folder. */
+  const placedAs = (own: string): string | undefined => {
+    try {
+      return readFileSync(join(own, PLACED), "utf8");
+    } catch {
+      return undefined;
+    }
+  };
   return {
+    receive(taskId, botId, fileIds, given) {
+      try {
+        const own = (fileId: string): string => {
+          if (!ID.test(fileId)) throw new Error("Not a file's id.");
+          return join(taskFolder(taskId), fileId);
+        };
+        const files = fileIds.flatMap((id) => {
+          const row = storedRow(taskId, id);
+          if (row === null) return [];
+          const hash = String(row.hash);
+          return [
+            {
+              id,
+              name: String(row.name),
+              type: String(row.type),
+              hash,
+              size: Number(row.size),
+              from: store.path(hash),
+              placed: placedAs(own(id)),
+            },
+          ];
+        });
+        const paths = receiveBotFiles(botsRoot, botId, files, given, (file, name) => {
+          mkdirSync(own(file.id), { recursive: true, mode: 0o700 });
+          writeFileSync(join(own(file.id), PLACED), name);
+        });
+        return files.map(({ name, type }, at) => ({
+          path: paths[at]!,
+          name,
+          mimeType: type,
+          fromBot: true as const,
+        }));
+      } catch {
+        throw new Error(FILES_NOT_READY);
+      }
+    },
     give(taskId, fileIds) {
       const files: TurnFile[] = [];
       for (const fileId of fileIds) {
-        const found = record.readers()["file.stored"]?.({ taskId, fileId });
-        const row = found && "value" in found ? (found.value as Record<string, unknown>) : null;
+        const row = storedRow(taskId, fileId);
         // A file gone since the message was sent (its task deleted) is not handed over.
         if (row === null) continue;
         const name = String(row.name);

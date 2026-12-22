@@ -89,6 +89,8 @@ const listEdit = (was: readonly string[], now: readonly string[]) => ({
   add: now.filter((each) => !was.includes(each)),
   remove: was.filter((each) => !now.includes(each)),
 });
+const unchanged = ({ add, remove }: ReturnType<typeof listEdit>) =>
+  add.length + remove.length === 0;
 
 /** An account that is no longer listed, or is another agent's. */
 export const ACCOUNT_GONE = "That account isn't listed any more.";
@@ -242,9 +244,9 @@ export const BOT_COMMANDS = {
   },
   async setBotModel(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, effort } = command;
-    // The effort goes only when it changes: another device may have just set one.
-    const changed = client.bot(botId)?.effort === effort ? {} : { effort };
+    // A new effort can arrive after the menu was drawn. Older menus didn't send what they showed.
+    const { botId, effort, shownEffort = client.bot(botId)?.effort } = command;
+    const changed = shownEffort === effort ? {} : { effort };
     await client.command("bot.update", { botId, model: modelOf(command.model), ...changed });
   },
   async setBotEffort(command, { client }) {
@@ -261,17 +263,17 @@ export const BOT_COMMANDS = {
   },
   async setBotRules(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, rules } = command;
+    const { botId, rules, seen } = command;
+    // From what the person saw: another device's change may have come since.
+    const was = seen === undefined ? client.bot(botId)?.rules : seen;
+    const { writeOnly } = rules ?? {};
+    const deny = listEdit(was?.deny ?? [], rules?.deny ?? []);
+    const filesChanged = JSON.stringify(writeOnly) !== JSON.stringify(was?.writeOnly);
+    if (seen !== undefined && unchanged(deny) && !filesChanged) return;
     if (client.state.connection.botEdits !== true)
       return void (await client.command("bot.update", { botId, rules }));
-    const was = client.bot(botId)?.rules;
-    const { writeOnly } = rules ?? {};
-    const filesChanged = JSON.stringify(writeOnly) !== JSON.stringify(was?.writeOnly);
     const edit: BotEdit = {
-      rules: {
-        ...listEdit(was?.deny ?? [], rules?.deny ?? []),
-        ...(filesChanged && { writeOnly: writeOnly ?? null }),
-      },
+      rules: { ...deny, ...(filesChanged && { writeOnly: writeOnly ?? null }) },
     };
     await client.command("bot.update", { botId, edit });
   },
@@ -308,13 +310,17 @@ export const BOT_COMMANDS = {
   },
   async setBotClosedTo(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, closedTo } = command;
-    const was = client.bot(botId)?.closedTo ?? [];
+    const { botId, closedTo, seen } = command;
+    // From what the person saw: another device's change may have come since.
+    const was = (seen === undefined ? client.bot(botId)?.closedTo : seen) ?? [];
     // "Every bot", "No bot" and a list made from "No bot" are the whole choice, never an edit of one.
-    const whole = closedTo === null || closedTo === "all" || was === "all";
-    if (whole || client.state.connection.botEdits !== true)
+    if (closedTo === null || closedTo === "all" || was === "all")
       return void (await client.command("bot.update", { botId, closedTo }));
-    const edit: BotEdit = { closedTo: listEdit(was, closedTo) };
+    const change = listEdit(was, closedTo);
+    if (seen !== undefined && unchanged(change)) return;
+    if (client.state.connection.botEdits !== true)
+      return void (await client.command("bot.update", { botId, closedTo }));
+    const edit: BotEdit = { closedTo: change };
     await client.command("bot.update", { botId, edit });
   },
   async changeBotAccount(command, { client }) {

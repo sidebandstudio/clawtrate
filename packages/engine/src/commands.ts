@@ -19,6 +19,7 @@ import { IMPORT_SETTLE_DECIDERS } from "./import/started.ts";
 import { MOVE_DECIDERS } from "./move.ts";
 import { PUT_DECIDERS } from "./tools/put.ts";
 import { TOOL_DECIDERS } from "./tools/record.ts";
+import { HAND_TO_DECIDERS } from "./turns/hand-to.ts";
 import { RETRY_DECIDERS } from "./turns/retry.ts";
 import { RUN_LIMIT_DECIDERS } from "./turns/run-limit.ts";
 import {
@@ -27,6 +28,7 @@ import {
   TURN_DECIDERS,
   whyCommandRefused,
   whyNotRunnable,
+  withHandedEnds,
 } from "./turns/commands.ts";
 import type { Command, Decider, NewEvent, StateView } from "./types.ts";
 
@@ -75,14 +77,19 @@ function withEndedCuts(state: StateView, events: readonly NewEvent[]): NewEvent[
   return out;
 }
 
-/** `decide`, with what its turns' ends make of replies spoken on a call (`withEndedCuts`). */
+/**
+ * `decide`, with what its turns' ends make of replies spoken on a call (`withEndedCuts`), and the
+ * end of a handed message's run it leaves with no retry to come (`withHandedEnds`).
+ */
 const cuttingEnds =
   (decide: Decider): Decider =>
   (state, command, newId) => {
     const decision = decide(state, command, newId);
-    if ("refused" in decision || !decision.events.some((event) => event.kind === "turn.ended"))
-      return decision;
-    return { ...decision, events: withEndedCuts(state, decision.events) };
+    if ("refused" in decision) return decision;
+    const events = withHandedEnds(state, decision.events, command.at);
+    if (!events.some((event) => event.kind === "turn.ended"))
+      return events === decision.events ? decision : { ...decision, events: [...events] };
+    return { ...decision, events: withEndedCuts(state, events) };
   };
 
 /** Built-in deciders, one a command kind. */
@@ -119,6 +126,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...TURN_DECIDERS,
   ...RETRY_DECIDERS,
   ...RUN_LIMIT_DECIDERS,
+  ...HAND_TO_DECIDERS,
 
   /** A message reaches only a ready bot's task. */
   "message.send"(state, command, newId) {

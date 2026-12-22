@@ -3,6 +3,8 @@ import { DatabaseSync } from "node:sqlite";
 
 /** The migration that made the shared skills' tables (`library/rows.ts`). */
 export const LIBRARY_MIGRATION = 93;
+/** What each run used, kept apart from its task (`turns/use.ts`). */
+export const RUN_USE_MIGRATION = 98;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -1679,6 +1681,141 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     sql: `
       CREATE INDEX messages_by_from_task ON messages (task_id, from_task, ordinal)
         WHERE from_task IS NOT NULL;
+    `,
+  },
+  {
+    version: 95,
+    // The first message a message's work came from, and how many tasks each first message has
+    // started (`turns/first-message.ts`). Null for a message that is its own, as for every row
+    // from before. A row of the count names a message that may be gone.
+    sql: `
+      ALTER TABLE messages ADD COLUMN first_message_id TEXT;
+      CREATE TABLE message_starts (
+        first_message_id TEXT PRIMARY KEY,
+        tasks INTEGER NOT NULL
+      );
+    `,
+  },
+  {
+    version: 96,
+    // A person's message handed from a task straight to another bot (`task.handTo`): its hand-off
+    // has no turn behind it, only the person's message (`source_message_id`), and the tool is
+    // `person`. The message keeps the bot and task it went to; null on every other message.
+    sql: `
+      CREATE TABLE handoffs_next (
+        task_id TEXT PRIMARY KEY,
+        source_task_id TEXT NOT NULL,
+        source_turn_id TEXT,
+        source_message_id TEXT,
+        tool TEXT NOT NULL CHECK (tool IN ('message_bot', 'start_task', 'person')),
+        bot_id TEXT NOT NULL,
+        turn_id TEXT,
+        stop TEXT CHECK (stop IN ('pending', 'cancelled', 'finished', 'refused', 'uncertain',
+          'stopped')),
+        reply_back INTEGER NOT NULL DEFAULT 0,
+        CHECK ((tool = 'person') = (source_turn_id IS NULL)),
+        CHECK ((tool = 'person') = (source_message_id IS NOT NULL))
+      );
+      INSERT INTO handoffs_next
+        (task_id, source_task_id, source_turn_id, tool, bot_id, turn_id, stop, reply_back)
+        SELECT task_id, source_task_id, source_turn_id, tool, bot_id, turn_id, stop, reply_back
+        FROM handoffs ORDER BY rowid;
+      DROP TABLE handoffs;
+      ALTER TABLE handoffs_next RENAME TO handoffs;
+      CREATE INDEX handoffs_by_source_turn ON handoffs (source_turn_id);
+      CREATE INDEX handoffs_by_turn ON handoffs (turn_id);
+      CREATE INDEX handoffs_by_source_message ON handoffs (source_message_id);
+      ALTER TABLE messages ADD COLUMN handed_to_json TEXT;
+    `,
+  },
+  {
+    version: 97,
+    // The people of a team besides the original owner (`local_person`): with no row there is no
+    // team, and one removed keeps their row. Whose each device is; whose words the reply a waiting
+    // call was given holds; who made each chat, null for the original owner's; who answered a
+    // request, null for no person the engine knows and for an answer of its own; and who put each
+    // file, or was given it back.
+    sql: `
+      CREATE TABLE people (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('owner', 'manager', 'member')),
+        added_at INTEGER NOT NULL,
+        removed_at INTEGER
+      );
+      ALTER TABLE devices ADD COLUMN person_id TEXT;
+      ALTER TABLE handoffs ADD COLUMN person_id TEXT;
+      ALTER TABLE handoffs ADD COLUMN allowed TEXT CHECK (allowed IN ('owner', 'manage', 'operate'));
+      -- What an answer given before this holds isn't known here in full. It counts as the least
+      -- where anyone allowed no more spoke in its task or in one whose answer that task was given,
+      -- and where any of these tasks is gone.
+      WITH RECURSIVE low (task_id) AS (
+        SELECT task_id FROM messages WHERE allowed = 'operate'
+        UNION SELECT task_id FROM handoffs
+          WHERE reply_back = 4 AND task_id NOT IN (SELECT id FROM tasks)
+        UNION SELECT handoffs.source_task_id FROM handoffs JOIN low USING (task_id)
+          WHERE handoffs.reply_back = 4
+      )
+      UPDATE handoffs SET allowed = 'operate' WHERE reply_back = 4
+        AND task_id IN (SELECT task_id FROM low);
+      ALTER TABLE tasks ADD COLUMN person_id TEXT;
+      CREATE INDEX tasks_by_person ON tasks (person_id) WHERE person_id IS NOT NULL;
+      ALTER TABLE requests ADD COLUMN answered_by TEXT;
+      ALTER TABLE files ADD COLUMN person_id TEXT;
+    `,
+  },
+  {
+    version: RUN_USE_MIGRATION,
+    // What each run used, kept apart from its task (`turns/use.ts`): one row for each run given to
+    // its program or that reported something, with the bot whose task ran it, its agent, its
+    // subscription and the model it asked for (null: the agent's default). `reported` is 0 for a
+    // run that said nothing, and the cost its program gave as `turn_usage` has it, the run's own
+    // share. A run a restart cut that said nothing has none, as the next report on
+    // its conversation holds what it used. It stays when its task is deleted; a bot deleted for
+    // good leaves its numbers with no bot (`bot_id` null), and a removed subscription its last name.
+    // Filled in one statement from the runs since counting began, a removed subscription's name
+    // from its removal. An imported run is none of this engine's. A message's `handed_at` is set
+    // for each of its attempts once one runs, so of those that said nothing only its newest counts.
+    sql: `
+      CREATE TABLE run_use (
+        turn_id TEXT PRIMARY KEY,
+        ended_at INTEGER NOT NULL,
+        bot_id TEXT,
+        agent TEXT NOT NULL,
+        subscription_id TEXT,
+        subscription_name TEXT,
+        model TEXT,
+        reported INTEGER NOT NULL CHECK (reported IN (0, 1)),
+        part INTEGER NOT NULL CHECK (part IN (0, 1)),
+        tokens_read INTEGER,
+        tokens_reread INTEGER,
+        tokens_written INTEGER,
+        cost REAL,
+        cost_unit TEXT
+      );
+      CREATE INDEX run_use_by_end ON run_use (ended_at);
+      INSERT INTO run_use
+        SELECT runs.id, runs.ended_at, tasks.bot_id, bots.agent, runs.subscription_id,
+          CASE WHEN NOT EXISTS (SELECT 1 FROM subscriptions WHERE id = runs.subscription_id)
+            THEN (SELECT name FROM subscription_removals
+              WHERE subscription_removals.subscription_id = runs.subscription_id) END,
+          (SELECT model FROM turn_attempts WHERE turn_attempts.turn_id = runs.id
+            ORDER BY generation DESC LIMIT 1),
+          turn_usage.turn_id IS NOT NULL, COALESCE(turn_usage.part, 0),
+          turn_usage.tokens_read, turn_usage.tokens_reread, turn_usage.tokens_written,
+          turn_usage.cost, turn_usage.cost_unit
+        FROM (SELECT turns.*, ROW_NUMBER() OVER (PARTITION BY message_id
+            ORDER BY created_at DESC, rowid DESC) AS place FROM turns) AS runs
+          JOIN tasks ON tasks.id = runs.task_id
+          JOIN bots ON bots.id = tasks.bot_id
+          LEFT JOIN messages ON messages.id = runs.message_id
+          LEFT JOIN turn_usage ON turn_usage.turn_id = runs.id
+        WHERE runs.ended_at IS NOT NULL
+          AND runs.ended_at >= CAST((SELECT value FROM meta WHERE key = 'usage_counted_from')
+            AS INTEGER)
+          AND (messages.id IS NULL OR messages.source IS NULL)
+          AND (turn_usage.turn_id IS NOT NULL OR (messages.handed_at IS NOT NULL
+            AND runs.place = 1 AND runs.failure_kind IS NOT 'engine-restarted'));
     `,
   },
 ];

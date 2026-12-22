@@ -82,11 +82,13 @@ import {
   LINE_TOOL_SERVER_CHARS,
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
+  RULES_CHOICE,
   signInNeededLine,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
   type BotAgent,
   type ContextPart,
+  type FilesRefused,
 } from "../wire/frames.ts";
 import { signedInBy } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
@@ -105,6 +107,7 @@ import {
   MACHINE_GONE,
   MachineGoneError,
   REMOTE_TURNS_OFF,
+  RulesNotHeldThereError,
   SENT_TOO_MUCH,
   type MachineHub,
 } from "../remote.ts";
@@ -327,6 +330,11 @@ export interface BotSkills {
   link(botId: string): readonly LeftSkill[];
   /** The bot's own skills now, as a turn begins and ends: one made or changed between is its. */
   read?(botId: string): ReadonlyMap<string, SeenSkill | null>;
+  /**
+   * Before a run's session opens: puts the skills shared with the bot in its folder, unless another
+   * run of the bot is going (`beside`). Undefined when none is; it never fails a run.
+   */
+  place?(botId: string, turnId: string, beside: boolean): Promise<void> | undefined;
 }
 
 /**
@@ -342,6 +350,8 @@ export interface EngineCall {
   readonly existed?: true;
   /** The call was refused before it did anything (`message_bot`). */
   readonly refused?: true;
+  /** With `refused`, when it was for the message's files: why. */
+  readonly refusedFiles?: FilesRefused;
   /** The task the call has started, told while it still waits (`message_bot`). */
   readonly startedTaskId?: string;
 }
@@ -605,7 +615,7 @@ const failureOf = (error: unknown): Failure =>
       ? { kind: "home_changed" }
       : error instanceof SignInLineError
         ? { kind: "auth_required" }
-        : error instanceof RulesNotHeldError
+        : error instanceof RulesNotHeldError || error instanceof RulesNotHeldThereError
           ? { kind: "other", rulesNotHeld: true, message: error.message }
           : { kind: "other", message: reason(error) };
 
@@ -623,6 +633,8 @@ export function conversationGoesOn(named: boolean, made: string | null, now: str
 /** A task's open agent session, kept for its later turns. */
 interface Held {
   readonly session: AgentSession;
+  /** The model the program said this session runs on, once it said one. */
+  ranModel?: string;
   /** For a named subscription, the folder it was confirmed on when this session was opened. */
   readonly home: string | null;
   /** The bot's setup it was opened with; a change opens a new one. */
@@ -859,6 +871,7 @@ const engineFields = (call: Omit<EngineCall, "turnId" | "itemId"> | undefined): 
         ...(call.title === undefined ? {} : { engineTitle: call.title }),
         ...(call.existed === true ? { engineExisted: true } : {}),
         ...(call.refused === true ? { engineRefused: true } : {}),
+        ...(call.refusedFiles === undefined ? {} : { refusedFiles: call.refusedFiles }),
         ...(call.startedTaskId === undefined ? {} : { startedTaskId: call.startedTaskId }),
       };
 
@@ -970,12 +983,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const title = known?.title ?? call.title;
     const existed = known?.existed ?? call.existed;
     const refused = known?.refused ?? call.refused;
+    const refusedFiles = known?.refusedFiles ?? call.refusedFiles;
     const startedTaskId = known?.startedTaskId ?? call.startedTaskId;
     if (
       known !== undefined &&
       known.title === title &&
       known.existed === existed &&
       known.refused === refused &&
+      known.refusedFiles === refusedFiles &&
       known.startedTaskId === startedTaskId
     )
       return;
@@ -984,6 +999,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(title === undefined ? {} : { title }),
       ...(existed === true ? { existed } : {}),
       ...(refused === true ? { refused } : {}),
+      ...(refusedFiles === undefined ? {} : { refusedFiles }),
       ...(startedTaskId === undefined ? {} : { startedTaskId }),
     };
     turn.engine.set(call.itemId, kept);
@@ -1153,13 +1169,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : isRulesNotHeld(failure)
             ? (line ?? failureText(failure?.message))
             : null;
-    // The model choice an authentication is asked for, or the one refused, one line.
+    // The model choice an authentication is asked for, or the one refused, one line; for a rule
+    // its agent can't be held to, the bot's rules.
     const choice =
       failure?.kind === "auth_required"
         ? failureText(failure.choice, MODEL_TEXT_MAX_CHARS)
         : failure?.kind === "model_refused"
           ? failureText(turn.model, MODEL_TEXT_MAX_CHARS)
-          : null;
+          : isRulesNotHeld(failure)
+            ? RULES_CHOICE
+            : null;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
@@ -1184,6 +1203,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(turn.delegated && { delegated: true }),
       ...(turn.replyBack && { answerIds: turn.answer.ids }),
       ...(turn.usage.size > 0 && { usage: [...turn.usage.values()] }),
+      ...(turn.session?.ranModel !== undefined && { ranModel: turn.session.ranModel }),
     });
     // A skill the agent wrote in one program's place gets its link in the other's.
     const { session } = turn;
@@ -1327,7 +1347,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   /** A turn ended by an error: the engine's own line as it is, any other error's words cleaned. */
   const failed = (turn: Running, error: unknown, agent?: string): void => {
-    if (error instanceof RulesNotHeldError && agent !== undefined)
+    if (
+      (error instanceof RulesNotHeldError || error instanceof RulesNotHeldThereError) &&
+      agent !== undefined
+    )
       keepUnheld(turn, agent, error.unheld);
     finish(
       turn,
@@ -1387,14 +1410,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
 
-  /** The files the message carries, as the turn's agent is handed them. */
-  const given = (turn: Running, message: Message) =>
-    files === undefined || message.files.length === 0
-      ? []
-      : files.give(
+  /**
+   * The files the message carries, as the turn's agent is handed them. `givenBefore`: the message
+   * was given before a send now cleared its mark.
+   */
+  const given = (turn: Running, message: Message, givenBefore = false) => {
+    if (files === undefined || message.files.length === 0) return [];
+    const ids = message.files.map((file) => file.id);
+    const botId = record.view((state) => state.task(turn.taskId)?.botId);
+    return message.fromBot !== null && botId !== undefined && message.fromBot !== botId
+      ? files.receive(
           turn.taskId,
-          message.files.map((file) => file.id),
-        );
+          botId,
+          ids,
+          givenBefore || record.view((state) => state.given(message.id)),
+        )
+      : files.give(turn.taskId, ids);
+  };
 
   /**
    * Starts or ends the turn's wait on a person. It waits while it asks (its program's requests, and
@@ -1606,6 +1638,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       commitAs(taskId, owedHistoryId(taskId, id), "turn.history.owed", { taskId });
     }
     const { model, effort, tier } = event;
+    // What a run on its agent's default model ran on, for its use; said once a session.
+    if (model !== undefined) held.ranModel = model;
     const key =
       model === undefined
         ? `session:${taskId}:${held.subscription}:${id}`
@@ -2290,9 +2324,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         event.payload.turnId === turn.id,
     );
     if (began !== true) return;
+    const beside = [...active.values()].some(
+      (each) => record.view((state) => state.task(each.taskId)?.botId) === task.botId,
+    );
     active.set(turn.taskId, turn);
-    const seen = readSkills(task.botId);
-    if (seen !== undefined) turn.skillsBefore = { botId: task.botId, skills: seen };
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
     watchLimits();
@@ -2304,6 +2339,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         mustCommit(turn.taskId, `${turn.prefix}:brief`, "brief.hand", payload),
       );
     }
+    // Before its skills are looked at: what is put there now is nothing the turn learned.
+    const placing = machine === undefined && skills?.place?.(task.botId, turn.id, beside);
+    if (placing) {
+      await placing;
+      if (closing) throw new EngineClosingError();
+      if (turn.ended) return;
+    }
+    const seen = readSkills(task.botId);
+    if (seen !== undefined) turn.skillsBefore = { botId: task.botId, skills: seen };
     return give(turn, {
       task,
       messages,
@@ -2406,6 +2450,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const late = command ? [] : record.view((state) => state.lateReplies(turn.id));
       const replies = late.map((each) => each.id);
       const givenBefore = late.some((each) => record.view((state) => state.given(each.id)));
+      // Its files are there before that commit: a restart half-way through them runs it again, and
+      // one that can't be put there leaves the message not given.
+      const attached = given(turn, message);
       // The attempt is `sending` in this commit, flushed before the input goes: a restart from
       // here on never gives it again.
       mustCommit(turn.taskId, `${turn.prefix}:handed`, "turn.hand", {
@@ -2493,7 +2540,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               : message.fromBot
                 ? fromBotText(from?.name, body)
                 : body,
-        files: given(turn, message),
+        files: attached,
         ...(links.length > 0 && { links }),
         ...(context.length === 0 ? {} : { context: context.join("\n\n") }),
         ...(history !== undefined && !owing && { history }),
@@ -2587,7 +2634,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // A steer carries its message's files and links into the turn: both agents take them
             // mid-turn.
             const message = record.view((state) => state.message(messageId));
-            const steered = message === undefined ? [] : given(turn, message);
+            const steered = message === undefined ? [] : given(turn, message, givenBefore);
             const links = turnLinks(record, held, message?.links ?? []);
             const quoted = withQuotes(text, message?.quotes);
             const botId = record.view((state) => state.task(turn.taskId)?.botId);

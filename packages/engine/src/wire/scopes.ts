@@ -10,6 +10,7 @@ import type { Scope } from "./protocol.ts";
 export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "task.create": "operate",
   "message.send": "operate",
+  "task.handTo": "operate",
   "turn.stop": "operate",
   // Scheduling a retry and moving to try again are the engine's own until clients can show a
   // retry apart from a waiting message: no client may send either yet.
@@ -116,6 +117,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.runs": "read",
   // How many runs started since a time, by bot, routine and source: counts, never a share.
   "work.counts": "read",
+  // What runs used by hour or day, by bot, subscription and model: as their programs reported it.
+  "usage.buckets": "read",
   // A bot's runs today, against its limit.
   "bot.runs": "read",
   // Why a bot may not answer, from the record and the last look at each program: Get help.

@@ -66,6 +66,7 @@ import {
   NO_FILES_THERE,
   OPEN_ASKS,
   OUTSIDE_A_TURN_A_MINUTE,
+  RulesNotHeldThereError,
   SENT_TOO_MUCH,
   SESSION_CLOSED,
   SHOWN_A_TURN,
@@ -201,7 +202,8 @@ function homeAgent(opened: OpenSessionInput[], reply: { text: string }): AgentAd
  * A home with Pip, which works on a machine that joined it, and that machine's `work` running with
  * `machineAgent` as its own Codex. `set` is written to Pip's row while the home is stopped; `before`
  * runs while Pip still works at home, on `options.first` as its Codex when given. With a null set,
- * Pip keeps working at home. The bots `options.there` lists work on the machine too.
+ * Pip keeps working at home. The bots `options.there` lists work on the machine too. `options.record`
+ * is given the home's record while it is stopped.
  */
 async function machineAndHome(
   machineAgent: AgentAdapter,
@@ -212,6 +214,7 @@ async function machineAndHome(
     computerHost?: ComputerHost;
     there?: string[];
     name?: string;
+    record?: (db: DatabaseSync) => void;
   } = {},
 ) {
   const engineHome = join(tempDir("engine-home-"), "home");
@@ -265,6 +268,7 @@ async function machineAndHome(
     const db = new DatabaseSync(join(engineHome, "record.sqlite"));
     for (const id of [botId, ...(options.there ?? [])])
       db.prepare(`UPDATE bots SET works_on = ?, ${set} WHERE id = ?`).run(machineId, id);
+    options.record?.(db);
     db.close();
   }
 
@@ -483,7 +487,12 @@ function proxyCall(
 }
 
 /** Pip and Ada, each with a finished task; with `adaThere`, Ada works on Pip's machine too, run by it. */
-async function withWork(agent: ScriptedAgent, local = false, adaThere?: AgentAdapter) {
+async function withWork(
+  agent: ScriptedAgent,
+  local = false,
+  adaThere?: AgentAdapter,
+  record?: (db: DatabaseSync) => void,
+) {
   let other = "";
   let own = "";
   const there: string[] = [];
@@ -527,16 +536,23 @@ async function withWork(agent: ScriptedAgent, local = false, adaThere?: AgentAda
       ).toBeUndefined();
     }
   };
-  const at = await machineAndHome(machine, local ? null : undefined, setUp, { there });
+  const at = await machineAndHome(machine, local ? null : undefined, setUp, {
+    there,
+    ...(record && { record }),
+  });
   return { ...at, own, other };
 }
 
-async function reading(local = false, adaThere?: AgentAdapter) {
+async function reading(
+  local = false,
+  adaThere?: AgentAdapter,
+  record?: (db: DatabaseSync) => void,
+) {
   const agent = scripted(
     [{ type: "ask", id: "q1", kind: "question", prompt: "Ready?" }],
     [{ type: "ask", id: "q2", kind: "question", prompt: "Done?" }],
   );
-  const at = await withWork(agent, local, adaThere);
+  const at = await withWork(agent, local, adaThere, record);
   await command(at.me, "message.send", {
     taskId: at.taskId,
     text: "Report.",
@@ -721,6 +737,25 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     const full = await next.call("read_task", { message_id: returned });
     expect(JSON.parse(full.text)).toMatchObject({ id: taskId, messages: [{ text: long }] });
     expect((await next.call("read_task", { message_id })).error).toBe(true);
+  });
+
+  it("#4324: the full text of another bot's long answer counts by the words of the run that gave it", async () => {
+    const long = "A".repeat(9000) + "End.";
+    const ada = new ScriptedAgent({ turns: [[{ type: "say", pieces: [long] }]] });
+    // As if someone who may only send messages had spoken there: the record is the engine's alone
+    // while it runs.
+    const { call } = await reading(false, ada, (db) =>
+      db.exec(`CREATE TRIGGER visitor AFTER INSERT ON messages WHEN NEW.text = 'Details?'
+        BEGIN UPDATE messages SET allowed = 'operate' WHERE id = NEW.id; END`),
+    );
+    expect((await call("rename_bot", { name: "Rex" })).error).toBe(false);
+    const sent = await call("message_bot", { bot: "Ada", message: "Details?", wait: true });
+    const message_id = /message_id "([^"]+)"/.exec(sent.text)?.[1];
+    expect((await call("read_task", { message_id })).text).toContain("End.");
+    expect(await call("rename_bot", { name: "Otto" })).toMatchObject({
+      error: true,
+      text: expect.stringContaining("Someone whose words you were given"),
+    });
   });
 
   it("#2531: a remote session has no tools for accounts connected at home", async () => {
@@ -1784,6 +1819,54 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
   });
 
+  it("#4320: a turn a rule stopped on another machine says what one stopped here says", async () => {
+    const line = notHeldLine("Codex", ["using docs"]);
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new RulesNotHeldError(line, ["mcp__docs"]);
+      },
+    };
+    const at = await machineAndHome(agent);
+    await command(at.me, "bot.update", { botId: at.botId, rules: { deny: ["mcp__docs"] } });
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "failed", failureMessage: line, failureDetail: line, failureChoice: "rules" },
+      ]),
+    );
+    // The bot's Rules page says the same as the card.
+    at.me.send({ t: "follow", stream: "shell" });
+    const shell = await until(at.me, (frame) => frame.t === "shell");
+    expect(shell.bots).toContainEqual(
+      expect.objectContaining({
+        id: at.botId,
+        ruleStatus: { deny: { mcp__docs: "not-enforced" } },
+      }),
+    );
+  });
+
+  it("#4320: a machine says a rule stopped it beside the same reason, which a home from before reads as it did", async () => {
+    const line = notHeldLine("Codex", ["using docs"]);
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: async () => {
+        throw new RulesNotHeldError(line, ["mcp__docs"]);
+      },
+    };
+    const at = await machineAndFakeHome(agent);
+    const answer = await at.open("s1")();
+    expect(answer).toMatchObject({
+      kind: "answer",
+      ok: false,
+      reason: line,
+      rulesNotHeld: true,
+      unheld: ["mcp__docs"],
+    });
+  });
+
   it("#2531: a session there is told only of the bots its bot can message", async () => {
     const agent = scripted([{ type: "say", pieces: ["Hi."] }]);
     const there: string[] = [];
@@ -2247,7 +2330,10 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
       (await ask(at.me, "read", "help.check", { botId: at.botId, ...payload })).value as Frame;
     const elsewhere = {
       agents: [{ agent: "codex", state: "unknown", signInCommand: null }],
-      bot: expect.objectContaining({ computer: { name: "Spare laptop", connected: true } }),
+      bot: expect.objectContaining({
+        elsewhere: true,
+        computer: { name: "Spare laptop", connected: true },
+      }),
     };
     expect(await help()).toMatchObject(elsewhere);
     // Check again looks at nothing here for it.
@@ -2562,6 +2648,22 @@ describe("the home's remote adapter", () => {
     engineToolCard: () => "card",
     model: "gpt",
   };
+
+  it("#4320: takes a rule's refusal there as one only when the machine says so, as one from before doesn't", async () => {
+    const line = notHeldLine("Codex", ["using docs"]);
+    for (const [mark, Kind] of [
+      [{ rulesNotHeld: true }, RulesNotHeldThereError],
+      [{}, Error],
+    ] as const) {
+      const { sent, link, adapter } = linked();
+      const opening = adapter.openSession(input);
+      link.receive({ kind: "answer", id: sent[0]!.id, ok: false, reason: line, ...mark });
+      const error = await opening.catch((thrown: unknown) => thrown);
+      expect(error).toBeInstanceOf(Kind);
+      expect(error instanceof RulesNotHeldThereError).toBe(Kind === RulesNotHeldThereError);
+      expect((error as Error).message).toBe(line);
+    }
+  });
 
   it("#2531: sends the machine no folder, environment, program home or token of the home's", async () => {
     const { sent, link, adapter } = linked();
@@ -3660,6 +3762,7 @@ describe("a machine's own checks, whatever its home asks", () => {
     { kind: "file_change" },
     { kind: "command", command: "cat > ../../../work.json" },
     { kind: "access" },
+    { kind: "access", paths: ["../../.."] },
   ] as const)(
     "#4484: the home cannot approve a change to this computer's work settings, %j",
     async (action) => {
@@ -3699,6 +3802,36 @@ describe("a machine's own checks, whatever its home asks", () => {
         expect.objectContaining({ event: expect.objectContaining({ type: "request" }) }),
       );
       expect(readWork(at.work).limit).toBe("ask");
+    },
+  );
+
+  it.each([
+    { kind: "command", command: "cd sub && ls *.ts" },
+    { kind: "access", paths: [] },
+  ] as const)(
+    "#4484: the home can approve what can't change this computer's work settings, %j",
+    async (action) => {
+      const agent = scripted([
+        { type: "ask", id: "a1", kind: "approval", prompt: "Go ahead?", action },
+      ]);
+      const at = await machineAndFakeHome(agent);
+      setWork(at.work, { limit: "ask" });
+      expect(await at.open("s1", { permissionMode: "full-access" })()).toMatchObject({ ok: true });
+      expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+        ok: true,
+      });
+      await settle(() =>
+        expect(at.heard).toContainEqual(
+          expect.objectContaining({
+            event: expect.objectContaining({ type: "request", id: "a1", status: "open", action }),
+          }),
+        ),
+      );
+      const allowed = await at.call("s1", "respond", {
+        requestId: "a1",
+        answer: { optionId: "allow" },
+      });
+      expect(allowed).toMatchObject({ ok: true });
     },
   );
 

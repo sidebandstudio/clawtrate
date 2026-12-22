@@ -1,6 +1,6 @@
 import type { MessageEvent } from "@clawtrate/agents";
 import type { Handoff, NewEvent, StateView, Turn } from "../types.ts";
-import { MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
+import { MAX_TASK_FILE_BYTES, type Payload } from "../wire/frames.ts";
 
 /**
  * handoffs.reply_back: 0 independent, 1 return the reply, 2 late reply, 3 hand off and keep it there,
@@ -66,7 +66,8 @@ export class TaskAnswer {
 
 /**
  * The answer to a request handed to a task of the same bot. The first turn's successful
- * end and delivery are one write. The result is a reply, never a new prompt for the bot.
+ * end and delivery are one write. The result is a reply, never a new prompt for the bot. `from`:
+ * who its words are from (`carried` in `speaker.ts`).
  */
 export function taskResult(
   state: StateView,
@@ -74,10 +75,12 @@ export function taskResult(
   turn: Turn,
   newId: () => string,
   answerIds: unknown,
+  /** Whoever spoke in the turn that made it (`carried`), as a reply that comes back is from. */
+  from: { speaker?: Payload } = {},
 ): NewEvent[] {
   if (!handoff.replyBack || turn.stopRequested) return [];
   const source = state.task(handoff.sourceTaskId);
-  const started = state.turn(handoff.sourceTurnId);
+  const started = handoff.sourceTurnId === null ? undefined : state.turn(handoff.sourceTurnId);
   if (
     !source ||
     source.archivedAt !== null ||
@@ -141,6 +144,7 @@ export function taskResult(
         fromTask: turn.taskId,
         copiedFromTask: turn.taskId,
         copies: [{ id, from: file.id }],
+        ...from,
       },
     });
   }
@@ -171,6 +175,7 @@ export function taskResult(
         ordinal: ordinal++,
         text,
         fromTask: turn.taskId,
+        ...from,
       },
     });
   }

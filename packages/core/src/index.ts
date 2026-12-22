@@ -64,6 +64,7 @@ export {
 export * from "./sidebar.ts";
 export * from "./main-conversation.ts";
 export * from "./usage.ts";
+export * from "./usage-history.ts";
 export * from "./gateway-settings.ts";
 export * from "./gateway-schema.ts";
 export { SESSIONS_LIMIT, type UsageBusy, type UsageReport } from "./usage-engine.ts";
@@ -77,6 +78,7 @@ export * from "./phone-wifi.ts";
 export * from "./paired-devices.ts";
 export * from "./work-machines.ts";
 export * from "./move-bots.ts";
+export * from "./joining.ts";
 export * from "./ssh-machines.ts";
 export * from "./device-approval.ts";
 export * from "./bot-copy.ts";

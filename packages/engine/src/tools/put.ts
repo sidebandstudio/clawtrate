@@ -50,8 +50,12 @@ export const toStored = (row: Record<string, unknown>): StoredFile => ({
 
 export function putView(
   db: DatabaseSync,
-): Pick<StateView, "storedFile" | "unsentFiles" | "unsentFileBytes"> {
+): Pick<StateView, "storedFile" | "fileHash" | "unsentFiles" | "unsentFileBytes"> {
   return {
+    fileHash(id) {
+      const row = db.prepare("SELECT hash FROM files WHERE id = ?").get(id);
+      return row === undefined ? undefined : String(row.hash);
+    },
     unsentFileBytes() {
       const row = db
         .prepare("SELECT COALESCE(SUM(size), 0) AS bytes FROM files WHERE message_id IS NULL")

@@ -14,6 +14,7 @@ import {
   grantSet,
   mailNotYours,
 } from "../src/connections/record.ts";
+import type { BriefMaterial } from "../src/briefs/state.ts";
 import { answerControl } from "../src/control.ts";
 import { briefOf } from "../src/devices/brief.ts";
 import {
@@ -33,7 +34,7 @@ import { RULED_OUT, sendGmail } from "../src/tools/google-send.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
 import type { AgentRequest, MailSend } from "../src/wire/frames.ts";
 import { googleServer, subjectRead } from "./google-server.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { addPerson, recordPath, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const DESK = "desk@example.com";
@@ -1656,7 +1657,7 @@ it("#4108: an app that doesn't read emails is sent the request without the email
     occurredAt: 1,
     payload,
   };
-  const view = { retries: true, recovery: true, quotes: true, mail: false };
+  const view = { retries: true, recovery: true, quotes: true, mail: false, files: true };
   const older = viewEvent(event, view).payload;
   expect(older).toEqual({
     ...payload,
@@ -2893,4 +2894,34 @@ it("#4320: after a restart, an email that waited when a rule came takes no Send,
   expect(s.record.snapshot(taskId).requests.map((each) => each.id)).toEqual([requestId]);
   expect(s.history().at(-1)).toEqual({ capability: "send", outcome: "blocked", count: 0 });
   expect(s.fake.sent).toEqual([]);
+});
+
+it("#3617: with a team, a brief's list asks “Send this email?” of an email that waits, without the address", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const asked = s.asked(taskId);
+  const reply = call(note);
+  const request = await asked;
+  /** What the email's chat is waiting for, as another chat's brief is handed it. */
+  const listed = async () => {
+    const brief = await s.working();
+    const { turns } = s.record.snapshot(brief.taskId);
+    const ids = { botId: "ada", taskId: brief.taskId, turnId: turns.at(-1)!.id };
+    const read = s.record.readers()["brief.material"]!({ ...ids, askedIn: "UTC" });
+    const { tasks } = (read as { value: BriefMaterial }).value;
+    return tasks?.find((task) => task.taskId === taskId);
+  };
+  expect(await listed()).toMatchObject({
+    why: "approval",
+    prompt: `Send this email from ${DESK}?`,
+  });
+  const db = new DatabaseSync(s.path);
+  addPerson(db);
+  db.close();
+  expect(await listed()).toMatchObject({ why: "approval", prompt: "Send this email?" });
+  // Its own card still names the account it would be sent from.
+  expect(request.payload.prompt).toBe(`Send this email from ${DESK}?`);
+  expect(await s.answer(s.me, "request.skip", request)).toMatchObject({ ok: true });
+  await reply;
 });

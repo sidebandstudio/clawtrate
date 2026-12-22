@@ -170,7 +170,8 @@ async function app(
     revokeWaitMs: 2_000,
     quietRetryMs: QUIET_MS,
   });
-  onTestFinished(() => runtime.client.stop());
+  // The app's own quit, which waits for its last save: a folder removed under one can stay (#4624).
+  onTestFinished(() => runtime.stop());
   return { runtime, dialled };
 }
 
@@ -310,6 +311,31 @@ describe("bots on another computer", () => {
     await until(runtime.client.store, (state) => state.bots.length === 2);
     expect(await other.devices()).toHaveLength(1);
     session.dispose();
+  });
+
+  it("#4325: tells the other computer's engine it lists the files a bot asks to send, as it pairs and once it is kept", async () => {
+    const other = await otherComputer();
+    /** What each socket dialled there said of listing files, in the order dialled. */
+    const said: unknown[] = [];
+    const { runtime, dialled } = await app(
+      await thisMac(),
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+      undefined,
+      (url, index) => {
+        const socket = new WebSocket(url);
+        const send = socket.send.bind(socket);
+        socket.send = (data: string) => {
+          const { kind, payload } = JSON.parse(data);
+          if (kind === "connection.understands") said[index - 1] = payload.files;
+          send(data);
+        };
+        return socket as unknown as EngineSocket;
+      },
+    );
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    expect(dialled).toHaveLength(2);
+    expect(said).toEqual([true, true]);
   });
 
   it("F-782: keeps a window's starts whose answer never came on its outer record, through each switch: read only on their own engine", async () => {
@@ -891,6 +917,22 @@ describe("bots on another computer", () => {
       here: false,
     });
     expect(dialled).toEqual([]);
+  });
+
+  it("#4124: a code an engine from before the wait refused to read isn't used when the second hello never got there", async () => {
+    const sockets = [() => refusingSocket("malformed"), unreachableSocket];
+    const { runtime, dialled } = await app(
+      await thisMac(),
+      sealedComputerStore(join(tempDir("kept-"), "other"), null),
+      undefined,
+      () => sockets.shift()!(),
+    );
+    const link = engineLink("studio.example.net", "ABCDEFGHIJKLMNOPQRST");
+    expect(await runtime.connect(link)).toEqual({
+      kind: "unreachable",
+      name: "studio.example.net",
+    });
+    expect(dialled).toHaveLength(2);
   });
 
   it("tells a used code from an expired one, and an address that doesn't answer", async () => {

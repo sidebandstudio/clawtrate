@@ -36,7 +36,7 @@ import {
   type AvatarChoice,
   type Task,
 } from "@clawtrate/core";
-import { afterAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, afterEach, describe, expect, it, onTestFinished } from "vitest";
 import {
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
@@ -98,6 +98,7 @@ import {
   frame,
   holdUntilShown,
   homeRow,
+  keepFailedScreen,
   launch,
   layout,
   lookWords,
@@ -597,6 +598,11 @@ afterAll(async () => {
   textSize("large");
   browser.closeAllConnections();
   await new Promise<void>((resolve) => browser.close(() => resolve()));
+});
+
+// Before the check's own `onTestFinished`, which removes its bots.
+afterEach(async ({ task }) => {
+  if (task.result?.state === "fail") await keepFailedScreen(task.name);
 });
 
 describe("the iOS app", () => {
@@ -1285,6 +1291,7 @@ describe("the iOS app", () => {
       const key = await engineTask(engine.url, engine.credential, sedge!, "Picture check");
       await engineSendFiles(engine.url, engine.credential, key, words, [
         { name: "shot.png", type: "image/png", bytes: shot },
+        { name: "plan.pdf", type: "application/pdf", bytes: Buffer.from("%PDF-1.4\n%%EOF\n") },
       ]);
       const checkLog = watchForLogTokens();
       launchThrough();
@@ -1326,14 +1333,17 @@ describe("the iOS app", () => {
         20_000,
       );
       await shoot("sent-picture-engine");
-      // #3822: one message on its side: the picture first, the words directly beneath it.
+      // #4640: one message on its side: every file above the words in the order sent, the
+      // picture and then the PDF, with the words directly beneath them.
       const drawn = await layout();
       const picture = drawn.get("sent-picture")?.find((each) => each.text === alt);
+      const pdf = drawn.get("sent-file")?.find((each) => each.text.startsWith("plan.pdf"));
       const bubble = drawn.get("turn-user")?.find((each) => each.text.includes(words));
-      expect(picture && bubble, "the sent picture and its words on screen").toBeTruthy();
-      expect(picture!.y2, "the picture's bottom against the words' top").toBeLessThanOrEqual(
-        bubble!.y1,
+      expect(picture && pdf && bubble, "the picture, the PDF and the words on screen").toBeTruthy();
+      expect(picture!.y2, "the picture's bottom against the PDF's top").toBeLessThanOrEqual(
+        pdf!.y1,
       );
+      expect(pdf!.y2, "the PDF's bottom against the words' top").toBeLessThanOrEqual(bubble!.y1);
       expect(Math.abs(picture!.x2 - bubble!.x2), "their right edges apart").toBeLessThanOrEqual(2);
 
       // Each connection the app made was its engine socket: one request, upgraded at once, that
@@ -3621,7 +3631,7 @@ describe("the iOS app", () => {
       onTestFinished(() => engineRemoveBots(engine.url, engine.credential, ["Vetch"]));
       const [vetch] = await engineBots(engine.url, engine.credential, ["Vetch"], ENGINE_NOTER);
       const key = await engineTask(engine.url, engine.credential, vetch!, "Sent file");
-      // A file sent from the owner's other client, under the message that carried it.
+      // A file sent from the owner's other client, above the words of the message that carried it.
       await engineSendFiles(engine.url, engine.credential, key, "Here are the field notes.", [
         {
           name: "field-notes.md",
@@ -7883,6 +7893,30 @@ describe("the iOS app", () => {
       expect(width).toBe(height);
       expect(Math.abs(width - 128)).toBeLessThanOrEqual(3);
 
+      // Maestro counts a control under the keyboard as visible, so the field and its Save are
+      // measured against the keyboard's top: its suggestions, or its keys without them.
+      const keyboardParts = ["SystemInputAssistantView", "inputView"];
+      const aboveKeyboard = (when: string) =>
+        waitForLayout(
+          `${when}: the job field and Save above the keyboard`,
+          (at) => {
+            const keyboard = keyboardParts.flatMap((id) => at.get(id) ?? []);
+            const field = at.get("bot-job-field")?.[0];
+            const save = at.get("bot-job-save")?.[0];
+            return field &&
+              save &&
+              keyboard.length > 0 &&
+              Math.max(field.y2, save.y2) <= Math.min(...keyboard.map((part) => part.y1))
+              ? true
+              : null;
+          },
+          {
+            describe: (at) =>
+              ["bot-job-field", "bot-job-save", ...keyboardParts]
+                .map((id) => `${id} ${JSON.stringify(at.get(id)?.[0] ?? null)}`)
+                .join("; "),
+          },
+        );
       const changed = "Keeps my reading list and notes.";
       const draft = "Keeps my reading list";
       await steps("engine-new-bot-job-settings", [
@@ -7892,14 +7926,19 @@ describe("the iOS app", () => {
         tap({ id: "bot-name", text: lit(name) }),
         // The job is below the profile header. Scrolling while it loads can carry it offscreen.
         waitFor({ id: "bot-job-value", text: lit(job) }, 30_000),
+        // Only until Change shows, near the foot of the screen, as a person scrolls.
         scrollTo({ id: "bot-job-change" }, "DOWN", SETTINGS_SCROLL_MS),
         tap({ id: "bot-job-change" }),
+      ]);
+      await aboveKeyboard("Change");
+      await steps("engine-new-bot-job-draft", [
         typeInto("bot-job-field", draft),
         { pressKey: "Enter" },
+        still,
       ]);
       // The connection drops while the draft is open, and the bot gets a label the phone can't
-      // hear of then: once the profile shows it, the phone has read the engine again, and the
-      // draft is still there, unsaved.
+      // hear of then. The field comes back with the draft and the keyboard; once the profile shows
+      // the label, the phone has read the engine again, and the draft is still there, unsaved.
       const label = "Bookshelf";
       await link.cut();
       try {
@@ -7908,18 +7947,24 @@ describe("the iOS app", () => {
         await reset(() => link.restore());
       }
       await steps("engine-new-bot-job-restored", [
+        waitFor({ id: "bot-job-field", text: lit(draft) }, 120_000),
+      ]);
+      await aboveKeyboard("the reconnect");
+      await shoot("engine-new-bot-job-restored");
+      await steps("engine-new-bot-job-label", [
+        { pressKey: "Enter" },
+        still,
         scrollTo({ text: lit(label) }, "UP", SETTINGS_SCROLL_MS),
         waitFor({ text: lit(label) }, 120_000),
         scrollTo({ id: "bot-job-field" }, "DOWN", SETTINGS_SCROLL_MS),
-        waitFor({ id: "bot-job-field", text: lit(draft) }, 60_000),
+        see({ id: "bot-job-field", text: lit(draft) }),
       ]);
       expect((await engineBotNamed(url, credential, name)).job).toBe(job);
-      await shoot("engine-new-bot-job-restored");
+      await steps("engine-new-bot-job-typed", [typeInto("bot-job-field", changed), still]);
+      await aboveKeyboard("typing");
+      // One press, with the keyboard up.
       await steps("engine-new-bot-job-save", [
-        typeInto("bot-job-field", changed),
-        { pressKey: "Enter" },
-        scrollTo({ id: "bot-job-save" }, "DOWN", SETTINGS_SCROLL_MS),
-        tap({ id: "bot-job-save" }),
+        tap({ id: "bot-job-save", enabled: true }),
         waitFor({ id: "bot-job-value", text: lit(changed) }, 30_000),
       ]);
       expect((await engineBotNamed(url, credential, name)).job).toBe(changed);
@@ -10822,10 +10867,29 @@ describe("the iOS app", () => {
       if (shots) {
         textSize("accessibility-extra-extra-extra-large");
         try {
+          const waiting = { id: `need-${question}`, text: ".*Question.*" };
           await steps("home-large", [
-            scrollTo({ id: `need-${question}` }, "UP", LARGEST_TEXT_SCROLL_MS),
+            // The approval can fill the first screen, and one swipe can skip a whole question.
+            scrollTo({ id: "home-needs" }, "UP", LARGEST_TEXT_SCROLL_MS),
+            {
+              scrollUntilVisible: {
+                element: waiting,
+                direction: "DOWN",
+                timeout: LARGEST_TEXT_SCROLL_MS,
+                visibilityPercentage: 50,
+              },
+            },
             still,
           ]);
+          // Maestro's centring swipe can carry the start of the question above the header.
+          const row = await waitForLayout("Home question", (at) => at.get(waiting.id)?.[0]);
+          if (row.y2 > bottom) {
+            await steps("home-question-in-view", [
+              { swipe: { start: "50%,65%", end: "50%,46%", duration: 600 } },
+              still,
+              see(waiting),
+            ]);
+          }
           await shoot("home-large", "dark");
         } finally {
           await reset(() => textSize("large"));
