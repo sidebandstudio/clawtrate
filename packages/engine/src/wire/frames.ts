@@ -151,6 +151,13 @@ export interface Message {
     undone: boolean;
     replacedBy?: string;
   };
+  /**
+   * On a message the engine wrote in a bot team's chat, or a task under it: the run it asked
+   * `fromBot` for, in `fromTask`, ended without finishing. Its text says so in plain words; it is
+   * none of that bot's. Separate from `line`, as `missedRun` is. The bot's answer can still come,
+   * as a message of its own, from a retry after its plan's limit.
+   */
+  unfinished?: { kind: "run-unfinished" };
   /** The emoji a person put on it, in the order they were added; empty for none. Never the bot's. */
   reactions: string[];
   /** The message of its task a person's message replies to, as it was when sent; absent for none. */

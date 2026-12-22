@@ -52,12 +52,18 @@ import { ownWritten, turnDepth } from "./written.ts";
 
 /**
  * The reply of a handoff's first turn as it came back to the task that asked, once it has: never a
- * message the bot sent from that task with `message_task`.
+ * message the bot sent from that task with `message_task`, nor the engine's word that the run ended
+ * without finishing.
  */
 export const cameBack = (state: StateView, handoff: Handoff): Message | undefined =>
   state
     .messages(handoff.sourceTaskId)
-    .find((message) => message.fromTask === handoff.taskId && !ownWritten(state, message));
+    .find(
+      (message) =>
+        message.fromTask === handoff.taskId &&
+        message.unfinished === undefined &&
+        !ownWritten(state, message),
+    );
 
 /**
  * Whether the bot's own tool `start_task` started the task, from any task of the bot: the tasks a
@@ -334,6 +340,18 @@ export function fromOwnTaskText(title: string | undefined, taskId: string, body:
       ? "A message you sent yourself from another task of yours, since removed; not a message from the person:"
       : `A message you sent yourself from your task "${guardMark(title)}" (task_id ${taskId}); not a message from the person:`;
   return `${label}\n${marked(body)}`;
+}
+
+/**
+ * The engine's word that the bot `name` ended the run it was asked for without finishing, as the
+ * agent that asked is given it: no words of that bot's, nor the person's.
+ */
+export function unfinishedText(name: string | undefined, body: string): string {
+  const whose = name === undefined ? "a bot since removed" : `the bot ${guardMark(name)}`;
+  return (
+    `A line from Clawtrate about what you asked ${whose}, not from that bot or the person. ` +
+    `Finish with what you have, and say what is missing:\n${marked(body)}`
+  );
 }
 
 /** `body` in the marked block; no mark inside it, the ending one included, reads as a mark. */

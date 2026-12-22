@@ -1,0 +1,165 @@
+// A bot team's chat (#4322): an ordinary task of the team's lead, begun with the team's bots. The
+// lead asks the others with `message_bot`, so every task its work starts is under the chat, as the
+// hand-offs kept it. This is where a chat is made, which one a task belongs to, and its one Stop.
+import type { DatabaseSync } from "node:sqlite";
+import { ownWritten } from "../tools/written.ts";
+import { handoffStop, setAside, stopTurn, targetEnded } from "../turns/commands.ts";
+import { cancelled } from "../turns/retry.ts";
+import type { Decider, Handoff, NewEffect, NewEvent, Projector, StateView } from "../types.ts";
+import type { BotTeamMember } from "../wire/frames.ts";
+import { whyNotReady } from "./record.ts";
+import { BOT_TEAM_GONE, BOT_TEAM_LEAD_GONE } from "./teams.ts";
+
+export const BOT_TEAM_CHAT_GONE = "That isn't a bot team's chat.";
+
+/** The team's chat a task belongs to: the chat itself, or one its work started the task under. */
+export interface BotTeamChat {
+  /** The chat's own task. */
+  taskId: string;
+  /** Whose task the chat is: who leads in it, whoever leads the team now. */
+  leadBotId: string;
+  /** The team's name and goal as they are now. */
+  name: string;
+  goal: string | null;
+  /** The bots it began with, each with its role now, or as it left the team. */
+  members: Pick<BotTeamMember, "botId" | "role">[];
+}
+
+export interface BotTeamChatView {
+  /** Undefined for a task of no team's chat, and once the team is removed. */
+  botTeamChat(taskId: string): BotTeamChat | undefined;
+  /** Every task started from the task, however deep, that is still there. */
+  tasksUnder(taskId: string): string[];
+}
+
+export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
+  botTeamChat(taskId) {
+    const row = db
+      .prepare(
+        `WITH RECURSIVE above(id, up) AS (SELECT ?, 0
+           UNION SELECT handoffs.source_task_id, up + 1 FROM above
+             JOIN handoffs ON handoffs.task_id = above.id)
+         SELECT chat.task_id, chat.team_id, chat.members_json, tasks.bot_id, team.name, team.goal
+         FROM above JOIN bot_team_chats AS chat ON chat.task_id = above.id
+           JOIN tasks ON tasks.id = chat.task_id
+           JOIN bot_teams AS team ON team.id = chat.team_id AND team.removed_at IS NULL
+         ORDER BY up LIMIT 1`,
+      )
+      .get(taskId);
+    if (row === undefined) return undefined;
+    const now = new Map(
+      db
+        .prepare("SELECT bot_id, role FROM bot_team_members WHERE team_id = ?")
+        .all(String(row.team_id))
+        .map((member) => [String(member.bot_id), String(member.role)]),
+    );
+    const began = JSON.parse(String(row.members_json)) as BotTeamChat["members"];
+    return {
+      taskId: String(row.task_id),
+      leadBotId: String(row.bot_id),
+      name: String(row.name),
+      goal: row.goal === null ? null : String(row.goal),
+      members: began.map(({ botId, role }) => ({ botId, role: now.get(botId) ?? role })),
+    };
+  },
+  tasksUnder: (taskId) =>
+    db
+      .prepare(
+        `WITH RECURSIVE under(id) AS (SELECT task_id FROM handoffs WHERE source_task_id = ?
+           UNION SELECT handoffs.task_id FROM under
+             JOIN handoffs ON handoffs.source_task_id = under.id)
+         SELECT tasks.id FROM under JOIN tasks ON tasks.id = under.id`,
+      )
+      .all(taskId)
+      .map((row) => String(row.id)),
+});
+
+/**
+ * Whether the message is work of its own, that a Stop of the chat leaves alone: a routine's run, or
+ * what the person sent to the task by themselves, not as an answer to its question or as the message
+ * `handoff` began the task with.
+ */
+function ownWork(state: StateView, messageId: string, handoff: Handoff | undefined): boolean {
+  const message = state.message(messageId);
+  if (message === undefined) return false;
+  if (message.checkInId !== null) return true;
+  if (!state.sentByClient(messageId) || message.answers !== undefined) return false;
+  const first = handoff?.turnId == null ? undefined : state.turn(handoff.turnId);
+  return first?.messageId !== messageId;
+}
+
+export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
+  /** A new, empty chat of the team, with its lead. It keeps the bots the team has now. */
+  "botTeam.chat"(state, { payload }, newId) {
+    const team = state.botTeams().find((each) => each.id === payload.teamId);
+    if (team === undefined) return { refused: BOT_TEAM_GONE };
+    const lead = team.leadBotId === null ? undefined : state.bot(team.leadBotId);
+    if (lead === undefined || lead.status === "removed") return { refused: BOT_TEAM_LEAD_GONE };
+    if (lead.status !== "ready") return { refused: whyNotReady(lead) };
+    const taskId = newId();
+    const { id: teamId, name: title, route, members } = team;
+    return {
+      events: [
+        { kind: "task.created", taskId, payload: { botId: lead.id, title } },
+        { kind: "botTeam.chat.opened", taskId, payload: { teamId, route, members } },
+      ],
+      effects: [],
+    };
+  },
+
+  /**
+   * Stops everyone at work in the chat `taskId`: the lead's run, and each run in the tasks started
+   * from it, however deep and from whichever run, one that waits for an approval too. What waits to
+   * run is taken back, and so is a retry; an answer or a reply that waits is kept, and given to the
+   * next run there. A message the person has waiting still runs, as after `turn.stop`, and so does
+   * what they started by themselves in a helper's task.
+   */
+  "botTeam.stop"(state, { payload }) {
+    const chatId = typeof payload.taskId === "string" ? payload.taskId : "";
+    if (state.botTeamChat(chatId)?.taskId !== chatId) return { refused: BOT_TEAM_CHAT_GONE };
+    const events: NewEvent[] = [];
+    const effects: NewEffect[] = [];
+    for (const taskId of [chatId, ...state.tasksUnder(chatId)]) {
+      const inChat = taskId === chatId;
+      const handoff = inChat ? undefined : state.handoffOf(taskId);
+      // Not a person's doing in a helper's task, which stays read or unread.
+      const from = (event: NewEvent): NewEvent =>
+        inChat ? event : { ...event, payload: { ...event.payload, stoppedFrom: chatId } };
+      for (const retry of state.pendingRetries({ taskId })) {
+        if (inChat || !ownWork(state, retry.messageId, handoff)) {
+          events.push(from(cancelled(retry, "stop")));
+        }
+      }
+      for (const turn of state.activeTurns(taskId)) {
+        const queued = turn.status === "queued";
+        // A retry's was cancelled with it, just now.
+        if (queued && turn.retryOf !== undefined) continue;
+        if ((queued || !inChat) && ownWork(state, turn.messageId, handoff)) continue;
+        const message = state.message(turn.messageId);
+        const kept =
+          message !== undefined &&
+          (message.answers !== undefined ||
+            (message.fromTask !== undefined && !ownWritten(state, message)));
+        const stopped = queued && kept ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
+        events.push(...stopped.events.map(from));
+        effects.push(...stopped.effects);
+        // What it did is told where the run was asked for.
+        if (stopped.events.length === 0 || handoff?.turnId !== turn.id) continue;
+        if (handoff.tool === "message_bot" && handoff.stop === null) {
+          events.push(handoffStop(handoff, queued ? "cancelled" : "pending"));
+        } else if (handoff.tool === "person" && queued) {
+          events.push(...targetEnded(state, handoff, "stopped"));
+        }
+      }
+    }
+    return { events, effects };
+  },
+};
+
+export const BOT_TEAM_CHAT_PROJECTORS: Record<string, Projector> = {
+  "botTeam.chat.opened"(db, { taskId, payload }) {
+    db.prepare(
+      "INSERT INTO bot_team_chats (task_id, team_id, route, members_json) VALUES (?, ?, ?, ?)",
+    ).run(taskId, String(payload.teamId), String(payload.route), JSON.stringify(payload.members));
+  },
+};

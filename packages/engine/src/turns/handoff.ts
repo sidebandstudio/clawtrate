@@ -235,7 +235,8 @@ function whoOf(record: EngineRecord, botId: string, message: Message): string {
   if (record.view((state) => ownWritten(state, message))) return "You, from another task of yours";
   const fromBot = message.fromBot;
   const bot = record.view((state) => state.bot(fromBot));
-  return bot === undefined ? "A bot since removed" : `The bot ${bot.name}`;
+  const who = bot === undefined ? "A bot since removed" : `The bot ${bot.name}`;
+  return message.unfinished === undefined ? who : aboutBot(who);
 }
 
 /** A changed file's row, as `task.changes` reads it. */
@@ -338,6 +339,10 @@ const quoted = (text: string): string => `"${named(text)}"`;
 /** Who sent a brief: "The bot <name>", or a bot since removed. */
 const botWho = (name: string | undefined): string =>
   name === undefined ? "A bot since removed" : `The bot ${named(name)}`;
+
+/** Who says that a bot's run ended without finishing: the engine, never that bot. */
+const aboutBot = (who: string): string =>
+  `Clawtrate, about ${who[0]!.toLowerCase()}${who.slice(1)}`;
 
 /**
  * The intro of a brief another bot sent with `message_bot`, which a task it started opens with. It
@@ -513,14 +518,16 @@ export function lateRepliesHandoff(
             ? PERSON
             : message.role === "bot"
               ? `Your task, from task_id ${message.fromTask ?? ""}`
-              : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
-                (input.readRepliesFrom === undefined
-                  ? `, from task_id ${message.fromTask ?? ""}`
-                  : record.view((state) =>
-                        replyFrom(state, message.fromTask, input.readRepliesFrom),
-                      )
-                    ? `, read_task with message_id "${message.id}" for the full reply`
-                    : ""),
+              : message.unfinished !== undefined
+                ? aboutBot(botWho(bots.find((each) => each.id === message.fromBot)?.name))
+                : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
+                  (input.readRepliesFrom === undefined
+                    ? `, from task_id ${message.fromTask ?? ""}`
+                    : record.view((state) =>
+                          replyFrom(state, message.fromTask, input.readRepliesFrom),
+                        )
+                      ? `, read_task with message_id "${message.id}" for the full reply`
+                      : ""),
       text: message.text,
       at: message.createdAt,
       files: message.file === null ? [] : [message.file.name],
