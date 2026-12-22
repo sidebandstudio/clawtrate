@@ -106,7 +106,7 @@ import { FIND_NAME, useReaderTools, type ReaderTools } from "./ReaderFind.tsx";
 import { COMPARE_WORDS, ReaderCompare } from "./ReaderCompare.tsx";
 import type { Handed } from "./reader-steps.ts";
 import { tableOf, type Table } from "./table.ts";
-import { TableView } from "./TableView.tsx";
+import { namedOpening, TableView } from "./TableView.tsx";
 import { artifactWhere, useReadPlace } from "./useReadPlace.ts";
 import { keepCells, keepPlayed, keepZoom, keptCells, keptPlayed, keptZoom } from "./read-places.ts";
 
@@ -420,11 +420,11 @@ export function ArtifactReader({
   }, [request]);
   const pending = useRef(openAt);
   const [noPage, setNoPage] = useState(false);
-  // Where it was read last in this session, and in which view (F-634); a row is in the table.
+  // Where it was read last in this session, and in which view (F-634).
   const [view, setView] = useReadPlace<"preview" | "source">(
     artifactWhere(request),
     "preview",
-    openAt && "row" in openAt ? "preview" : null,
+    null,
     version,
     bodyRef,
   );
@@ -654,6 +654,15 @@ export function ArtifactReader({
     table !== null &&
     content?.preview?.cut == null &&
     openAt.row > table.totalRows;
+  // A row the table shows is in the table's view; one it doesn't leaves the view as it was.
+  const rowShown =
+    openAt !== null &&
+    "row" in openAt &&
+    table !== null &&
+    namedOpening(openAt.row, table.rows.length - 1, table.columns) !== null;
+  useLayoutEffect(() => {
+    if (rowShown) setView("preview");
+  }, [rowShown, setView]);
   const placeNote =
     openAt !== null && (noRow || (noPage && "page" in openAt))
       ? CITED_WORDS.noPlace(file.name, openAt)

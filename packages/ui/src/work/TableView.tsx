@@ -338,7 +338,7 @@ export function TableView({
   useLayoutEffect(() => {
     const at = opened.current;
     opened.current = null;
-    if (named && !at) {
+    if (named?.range === null) {
       if (scrollRef.current) scrollRef.current.scrollTop = 0;
       elementAt({ row: -1, column: 0 })?.scrollIntoView({ block: "nearest", inline: "nearest" });
     }
