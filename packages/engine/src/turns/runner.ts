@@ -17,7 +17,6 @@ import {
   type MessageEvent,
   type NoticeEvent,
   type PermissionMode,
-  type EngineToolCard,
   type RequestAnswer,
   type SessionEvent,
   type ToolServer,
@@ -331,6 +330,8 @@ export interface GrantCalls {
   receipts?: boolean;
   /** The session runs on a machine bots work on (`ToolContext.elsewhere`). */
   elsewhere?: boolean;
+  /** The engine asks the person about its calls itself: its adapter is told which (`engineAsks`). */
+  asks?: boolean;
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -347,8 +348,9 @@ export interface ToolGrants {
   ):
     | {
         toolServer: ToolServer;
+        /** With `GrantCalls.asks`: the names of the tools the engine asks about itself. */
+        asks?: readonly string[];
         revoke(): void;
-        card?: EngineToolCard;
         redeem?(
           turnId: string,
           receipt: string,
@@ -1770,7 +1772,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...((machine === undefined ? adapter : agents.get(bot.agent))?.capabilities()
         .engineReceipts === true && { receipts: true }),
       elsewhere,
+      // Not on a machine bots work on, whose adapter asks there, nor for a program that never asks
+      // first. The session is told the tools from the grant, so one of the two always asks.
+      asks: !elsewhere && !ownPermissions,
     });
+    // Held the moment it opens, so a close or a delete from then on closes it with the others.
+    let held: Held | undefined;
     const secrets = [...(bot.secrets ?? []), ...(granted ? [granted.toolServer.bearerToken] : [])];
     // What was said before this turn's message, for a conversation that turns out new. A resumed
     // one holds it already, and its agent gives the program none of it.
@@ -1794,12 +1801,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(bot.botRules === undefined ? {} : { rules: bot.botRules }),
       ...(files === undefined ? {} : { filesFolder: files.folder(task.id) }),
       ...(granted === undefined ? {} : { toolServer: granted.toolServer }),
-      ...(granted?.card === undefined ? {} : { engineToolCard: granted.card }),
+      // Its program reaches the engine's tools before it can call one: until a request has come with
+      // the session's token, or once another server has the name, its program's calls are asked about.
+      ...(granted?.asks && {
+        engineAsks: {
+          tools: granted.asks,
+          own: () => granted.heard?.() === true && held?.shadowed !== true,
+        },
+      }),
       ...(secrets.length === 0 ? {} : { secrets }),
     });
     const gone = () => closing || deleted(task.id);
-    // Held the moment it opens, so a close or a delete from then on closes it with the others.
-    let held: Held | undefined;
     // Another folder confirmed while it opened: it is given nothing, and opened once more.
     let replaced = false;
     const settled = opened.then(

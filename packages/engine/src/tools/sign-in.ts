@@ -2,7 +2,6 @@
 // button of Settings › Subscriptions starts, and nothing else: the person signs in on that page,
 // and the tool waits until that has really ended. The bot is told how it ended and never anything
 // the page or the program showed. Only the owner's own message lets it start.
-import type { EngineToolRefusal } from "@clawtrate/agents";
 import { z } from "zod";
 import { signedInBy } from "../agents/installers.ts";
 import type { SignInOutcome } from "../agents/setup.ts";
@@ -84,30 +83,27 @@ export function createTurnSignIns(record: EngineRecord) {
   };
 }
 
-/** A refusal that holds until the turn ends, whatever joins it: the call may run to be told it. */
-const lasting = (refused: string): EngineToolRefusal => ({ refused, lasting: true });
-
 /**
  * Why a call can't open `agent`'s sign-in now, or undefined when it may. The tool asks it before
- * its card and again as it runs. A refusal said to last is one this gives again for the rest of
- * the turn: it follows from the agent or the engine alone, or the turn keeps it (`TurnSignIn`).
+ * its card and again as it runs. While the turn runs it gives the same refusal again: it follows
+ * from the agent or the engine alone, or the turn keeps it (`TurnSignIn`).
  */
-function signInRefusal(agent: string, context: ToolContext): EngineToolRefusal | undefined {
+function signInRefusal(agent: string, context: ToolContext): string | undefined {
   const { programs, turnId } = context;
-  if (programs === undefined) return lasting(SUBSCRIPTION_REFUSALS.noPrograms);
-  if (!isOffered(agent)) return lasting(SIGN_IN_WORDS.noAgent);
+  if (programs === undefined) return SUBSCRIPTION_REFUSALS.noPrograms;
+  if (!isOffered(agent)) return SIGN_IN_WORDS.noAgent;
   const turn = turnId === undefined ? undefined : context.record.view((s) => s.turn(turnId));
-  if (turn?.status !== "running") return { refused: SIGN_IN_WORDS.notTheOwner };
+  if (turn?.status !== "running") return SIGN_IN_WORDS.notTheOwner;
   const { subscription, name } = signInFor(agent);
-  if (turn.stopRequested) return { refused: SIGN_IN_WORDS.stopped(name) };
+  if (turn.stopRequested) return SIGN_IN_WORDS.stopped(name);
   const signIns = context.signInsOf(turn.id);
   const kept = signIns.get(subscription);
-  if (kept === "ended") return lasting(SIGN_IN_WORDS.endedThisTurn(name));
+  if (kept === "ended") return SIGN_IN_WORDS.endedThisTurn(name);
   if (kept === "refused" || context.ownerOnly?.(turn.id) !== true) {
     signIns.set(subscription, "refused");
-    return lasting(SIGN_IN_WORDS.notTheOwner);
+    return SIGN_IN_WORDS.notTheOwner;
   }
-  if (signedInBy(agent) === "person") return lasting(SIGN_IN_WORDS.inTerminal(name));
+  if (signedInBy(agent) === "person") return SIGN_IN_WORDS.inTerminal(name);
   return undefined;
 }
 
@@ -145,7 +141,7 @@ export const signInAgent = defineTool({
   refusal: ({ agent }, context) => signInRefusal(agent, context),
   async run({ agent }, context) {
     const refused = signInRefusal(agent, context);
-    if (refused !== undefined) return refuse(refused.refused);
+    if (refused !== undefined) return refuse(refused);
     const { programs, turnId } = context;
     // Refused above without any of these.
     if (programs === undefined || turnId === undefined || !isOffered(agent))

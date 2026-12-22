@@ -86,6 +86,7 @@ import {
   NOT_ITS_TURN,
   PROGRESS_MS,
 } from "../src/tools/server.ts";
+import { asksFirst, DECLINED } from "../src/tools/asking.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
@@ -133,6 +134,8 @@ async function engine(
     canSteer?: boolean;
     /** What each turn says once let go; "Done" when not given. */
     says?: string;
+    /** Ada and Bo ask before changes; else they run without asking. */
+    asks?: boolean;
   } = {},
 ) {
   const path = recordPath();
@@ -232,7 +235,10 @@ async function engine(
   let n = 0;
   const commit = (kind: string, payload: Frame) =>
     record.commit({ id: `test-${++n}`, kind, payload, at: 5000 });
-  for (const name of ["Ada", "Bo"]) commit("bot.create", { name, job: "", agent: "codex" });
+  const permissions = options.asks === true ? "ask" : "full";
+  for (const name of ["Ada", "Bo"]) {
+    commit("bot.create", { name, job: "", agent: "codex", permissions });
+  }
   await worker.drain();
 
   /** A task of the bot with a turn running, held, and its session's token. */
@@ -259,7 +265,16 @@ async function engine(
       const text = (result.content as { text: string }[])[0]?.text ?? "";
       return { text, error: result.isError === true };
     };
-    return { mcp, call };
+    /** The words of the card a call puts up, which the person then declines. */
+    const card = async (name: string, args: Frame) => {
+      const up = until(record, (event) => event.kind === "request.changed");
+      const said = call(name, args);
+      const { prompt, turnId, requestId } = (await up).payload;
+      commit("request.answer", { turnId, requestId, answer: { optionId: "decline" } });
+      expect(await said).toEqual({ text: DECLINED, error: true });
+      return prompt;
+    };
+    return { mcp, call, card };
   };
 
   const release = () => {
@@ -2192,7 +2207,7 @@ if (process.argv[2] === "serve") {
     ]);
     // Each says before its card why its call would be refused (#4168).
     for (const tool of TOOLS) {
-      const asks = !OWN_TOOLS.has(tool.name) || tool.name === "start_task";
+      const asks = asksFirst(tool, 2);
       expect(tool.refusal !== undefined, tool.name).toBe(asks);
     }
     for (const tool of TOOLS) {
@@ -2205,7 +2220,7 @@ if (process.argv[2] === "serve") {
   });
 
   it("names on a message's card the bot it will go to, as that bot is called now", async () => {
-    const e = await engine();
+    const e = await engine({ asks: true });
     const settled = () => until(e.record, (event) => event.kind === "bot.settled");
     e.commit("bot.create", { name: "Scout", job: "", agent: "codex" });
     await e.worker.drain();
@@ -2216,52 +2231,43 @@ if (process.argv[2] === "serve") {
     await e.worker.drain();
     const ids = e.record.shell().bots.map((bot) => `${bot.id}=${bot.name}`);
     expect(ids).toEqual(expect.arrayContaining(["scout=Helper", "scout-2=Scout"]));
-    const { input } = await e.working();
-    const card = (bot: string) =>
-      input.engineToolCard?.("message_bot", { bot, message: "Check the build" });
+    const ada = await e.client((await e.working()).token);
+    const card = (bot: string) => ada.card("message_bot", { bot, message: "Check the build" });
     // The id comes first, as message_bot sends: the bot first made as Scout, now Helper.
-    expect(card("scout")).toBe("Message Helper: Check the build");
-    expect(card("SCOUT")).toBe("Message Scout: Check the build");
-    expect(card("bo")).toBe("Message Bo: Check the build");
-    // No bot: refused before any card, in message_bot's own words (#4168).
-    expect(card("Nobody")).toEqual({ refused: "No bot is named Nobody." });
-    // A call it would take, with no other bot to name: the card keeps the tool's own words.
-    const checkIn = { text: "Check the build", every_minutes: 60 };
-    expect(input.engineToolCard?.("schedule_check_in", checkIn)).toBeUndefined();
+    expect(await card("scout")).toBe("Message Helper: Check the build");
+    expect(await card("SCOUT")).toBe("Message Scout: Check the build");
+    expect(await card("bo")).toBe("Message Bo: Check the build");
     done = settled();
     e.commit("bot.rename", { botId: "scout", name: "Keeper" });
     await done;
-    expect(card("scout")).toBe("Message Keeper: Check the build");
+    expect(await card("scout")).toBe("Message Keeper: Check the build");
   });
 
   it("#3873: names on an effort card the bot itself, as it is called now, and the level as the effort menu does", async () => {
-    const e = await engine();
+    const e = await engine({ asks: true });
     listLevels(e.path);
-    const { input } = await e.working();
-    const card = (effort: string) => input.engineToolCard?.("set_effort", { effort });
-    expect(card("high")).toBe("Change how hard Ada thinks: High");
+    const ada = await e.client((await e.working()).token);
+    const card = (effort: string) => ada.card("set_effort", { effort });
+    expect(await card("high")).toBe("Change how hard Ada thinks: High");
     const done = until(e.record, (event) => event.kind === "bot.settled");
     e.commit("bot.rename", { botId: "ada", name: "Pip" });
     await done;
-    expect(card("low")).toBe("Change how hard Pip thinks: Low");
+    expect(await card("low")).toBe("Change how hard Pip thinks: Low");
   });
 
-  it("#4168: an effort the bot's model doesn't offer is refused before a card, in the words its call gets", async () => {
-    const e = await engine();
-    const { input, token } = await e.working();
-    const { call } = await e.client(token);
-    const card = (effort: string) => input.engineToolCard?.("set_effort", { effort });
+  it("#4168: an effort the bot's model doesn't offer is refused before a card, and one it offers asks", async () => {
+    const e = await engine({ asks: true });
+    const { taskId, token } = await e.working();
+    const { call, card } = await e.client(token);
     // No model with levels is listed yet: there is no choice of effort.
     const none = await call("set_effort", { effort: "high" });
     expect(none.error).toBe(true);
-    expect(card("high")).toEqual({ refused: none.text });
     listLevels(e.path);
     const past = await call("set_effort", { effort: "max" });
     expect(past.error).toBe(true);
     expect(past.text).not.toBe(none.text);
-    expect(card("max")).toEqual({ refused: past.text });
-    // One it offers asks.
-    expect(card("high")).toBeTypeOf("string");
+    expect(e.record.snapshot(taskId).requests).toEqual([]);
+    expect(await card("set_effort", { effort: "high" })).toBe("Change how hard Ada thinks: High");
   });
 
   it("refuses its own bot a name another bot has, with the sentence a person's rename gets", async () => {
@@ -3470,7 +3476,9 @@ if (process.argv[2] === "serve") {
 
   it("refuses a new task of a bot closed to the sender in one sentence, and lets others through", async () => {
     const e = await engine();
-    for (const name of ["Cy", "Dee"]) e.commit("bot.create", { name, job: "", agent: "codex" });
+    for (const name of ["Cy", "Dee"]) {
+      e.commit("bot.create", { name, job: "", agent: "codex", permissions: "full" });
+    }
     e.commit("bot.update", { botId: "bo", closedTo: ["ada"] });
     await e.worker.drain();
     const shown = (id: string) => e.record.shell().bots.find((bot) => bot.id === id);
@@ -3550,7 +3558,7 @@ if (process.argv[2] === "serve") {
   });
 
   it("#3844: a removed bot never hides the bot that has its name now", async () => {
-    const e = await engine();
+    const e = await engine({ asks: true });
     const db = new DatabaseSync(e.path);
     try {
       db.exec("UPDATE bots SET status = 'removed' WHERE id = 'bo'");
@@ -3561,13 +3569,13 @@ if (process.argv[2] === "serve") {
     await e.worker.drain();
     const now = e.record.shell().bots.find((bot) => bot.name === "Bo" && bot.status === "ready")!;
     expect(now.id).not.toBe("bo");
-    const mine = await e.working("ada");
-    const { call } = await e.client(mine.token);
+    const { call, card } = await e.client((await e.working("ada")).token);
     // By its name, and by the name in lower case, which is the removed one's id.
     for (const bot of ["Bo", "bo"]) {
-      expect(mine.input.engineToolCard?.("message_bot", { bot, message: "Hi" })).toBe(
-        "Message Bo: Hi",
-      );
+      expect(await card("message_bot", { bot, message: "Hi" })).toBe("Message Bo: Hi");
+    }
+    e.commit("bot.update", { botId: "ada", permissions: "full" });
+    for (const bot of ["Bo", "bo"]) {
       expect((await call("message_bot", { bot, message: "Hi" })).error).toBe(false);
     }
     const started = e.record.shell().tasks.filter((task) => task.startedBy?.botId === "ada");
@@ -5035,21 +5043,30 @@ describe("proof that a call is the engine's own", () => {
     return { turnId, report, marks };
   };
 
-  it("#3844: a message refused before its card is marked as one no bot was given; one that may be asked, or input the tool won't take, isn't", async () => {
-    const e = await engine();
-    const { taskId, input } = await e.working();
+  it("#3844: a message refused with no card is marked as one no bot was given; one the person declined, or input the tool won't take, isn't", async () => {
+    const e = await engine({ asks: true });
+    const { taskId, input, token } = await e.working();
     const { turnId, report } = reporter(e, taskId);
     // The session takes reports once its turn was given to it.
     await vi.waitFor(() => expect(e.given).toHaveLength(1));
-    const ask = (id: string, given: Frame) => {
+    const { mcp } = await e.client(token);
+    const ask = async (id: string, given: Frame) => {
       report({ id, status: "running", title: "clawtrate: message_bot", input: given });
-      const card = input.engineToolCard!("message_bot", given, { turnId, itemId: id });
-      const detail = typeof card === "object" ? card.refused : "The person declined.";
+      const ticket = input.toolServer!.ticket!(turnId, id);
+      const result = await mcp.callTool({
+        name: "message_bot",
+        arguments: { ...given, [ENGINE_TICKET_ARGUMENT]: ticket },
+      });
+      const detail = (result.content as { text: string }[])[0]!.text;
       report({ id, status: "failed", title: "clawtrate: message_bot", detail });
     };
-    ask("nobody", { bot: "June", message: "Hi" });
-    ask("declined", { bot: "Bo", message: "Hi" });
-    ask("empty", { bot: "Bo", message: "" });
+    await ask("nobody", { bot: "June", message: "Hi" });
+    const up = until(e.record, (event) => event.kind === "request.changed");
+    const declining = ask("declined", { bot: "Bo", message: "Hi" });
+    const { requestId } = (await up).payload;
+    e.commit("request.answer", { turnId, requestId, answer: { optionId: "decline" } });
+    await declining;
+    await ask("empty", { bot: "Bo", message: "" });
     await vi.waitFor(() =>
       expect(e.record.snapshot(taskId).items.map((item) => item.status)).toEqual([
         "failed",
@@ -5065,6 +5082,7 @@ describe("proof that a call is the engine's own", () => {
       asked: "Hi",
       askedBot: "June",
     });
+    expect(declined).toMatchObject({ engineTool: "message_bot", detail: DECLINED });
     for (const item of [declined, empty]) expect(item).not.toHaveProperty("refused");
   });
 

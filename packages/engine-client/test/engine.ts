@@ -301,11 +301,15 @@ export const stamp = (client: EngineClient) => ({
   target: client.state.connection.target,
 });
 
-/** A ready bot on `codex`, made through the session. */
+/**
+ * A ready bot on `codex`, made through the session: it asks before changes, or with `full` works
+ * without asking.
+ */
 export async function bot(
   peer: Peer,
   name = "Ada",
   job = "Helps with the garden.",
+  permissions?: "full",
 ): Promise<string> {
   await connected(peer.client);
   const { botId } = await peer.apply({
@@ -317,6 +321,7 @@ export async function bot(
     model: "",
     effort: null,
     job,
+    ...(permissions && { permissions }),
     stamp: stamp(peer.client),
   });
   return botId;

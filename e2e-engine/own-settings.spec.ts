@@ -164,8 +164,9 @@ test("#4094: a bot turns Ask before changes on from its chat, and is refused whe
   await send(
     page,
     "ask before changes on",
-    "Ask before changes is on, from your next run. For the rest of this one, ask the person " +
-      "with ask_question before you change anything.",
+    "Ask before changes is on. Clawtrate's own changes ask from your next call. Your program's " +
+      "own changes and commands ask from your next run; until then, ask the person with " +
+      "ask_question before you make one.",
   );
   await expect(line(page, "Wren turned on Ask before changes.")).toHaveCount(1);
   // Read on another socket than the page's: polled, as it hears the change on its own.

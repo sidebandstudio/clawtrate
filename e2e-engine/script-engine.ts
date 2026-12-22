@@ -17,8 +17,6 @@ import { scriptFor, STEER_ME, STEERED } from "../apps/desktop/src/engine/scripte
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import {
-  cardText,
-  engineToolPrompt,
   ScriptedAgent,
   type AgentAdapter,
   type ScriptStep,
@@ -69,7 +67,7 @@ export const CREW = {
     "Bring the long ropes and the spare fenders, and check the second mooring before you leave.\n" +
     "Pay the harbour fee of \u202E05\u202C euros at the office.",
   prompt:
-    "Message Kestrel: The tide tables changed again, so the morning run moves to the evening. Bring the long…",
+    "Message Kestrel: The tide tables changed again, so the morning run moves to the evening. Bring the long ropes and the spare fenders, and…",
 } as const;
 
 /** A later task of a turn, with a title: its card's words are the title's alone. */
@@ -208,35 +206,33 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
       { type: "tool", id: "routine", tool: routine[1]!, input: JSON.parse(routine[2]!) },
       { type: "say", pieces: [`${SAID.routineFound} `], found: true },
     ];
-  // "Message the harbour crew.": asking first, a card for a message to another bot, which shows
-  // the first words and carries the whole text.
-  if (asks && text === "Message the harbour crew.")
+  // "Message the harbour crew.": the engine's own tool that messages another bot, which asks first
+  // for a bot that asks; the bot then says what the call answered.
+  if (text === "Message the harbour crew.")
     return [
       {
-        type: "ask",
+        type: "tool",
         id: "crew",
-        kind: "approval",
-        prompt: CREW.prompt,
-        options: [
-          { id: "accept", label: "Allow" },
-          { id: "decline", label: "Deny" },
-        ],
-        text: CREW.message,
+        tool: "message_bot",
+        input: { bot: "Kestrel", message: CREW.message },
+        tell: true,
       },
     ];
-  // "Start a second mooring task.": asking first, the adapters' own card for a turn's 2nd task.
-  if (asks && text === "Start a second mooring task.")
+  // "Start a second mooring task.": two tasks of the bot's own in one turn.
+  if (text === "Start a second mooring task.")
     return [
       {
-        type: "ask",
-        id: "moorings",
-        kind: "approval",
-        prompt: engineToolPrompt("start_task", MOORINGS, { count: 2 }),
-        options: [
-          { id: "accept", label: "Allow" },
-          { id: "decline", label: "Deny" },
-        ],
-        ...cardText("start_task", MOORINGS),
+        type: "tool",
+        id: "mooring-1",
+        tool: "start_task",
+        input: { title: "Find the ropes", message: "Look in the shed.", handoff: "background" },
+      },
+      {
+        type: "tool",
+        id: "mooring-2",
+        tool: "start_task",
+        input: { ...MOORINGS, handoff: "background" },
+        tell: true,
       },
     ];
   // "Say these words: <words>": the bot answers with those words alone, as it would write them.

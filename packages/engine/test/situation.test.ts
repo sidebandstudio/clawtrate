@@ -86,11 +86,10 @@ describe("the text a bot's session starts with", () => {
     }
   });
 
-  it("#4168: tells a Codex bot in ask, and no other, what a declined call may mean", () => {
+  it("#4168: tells a Codex bot in ask, and no other, what a call declined without a word may mean", () => {
     expect(CODEX_DECLINED_TEXT).toBe(
-      "A declined call to a clawtrate tool may have been refused by Clawtrate without asking " +
-        "anyone, so don't say the person declined it and don't repeat it: check first, with " +
-        "list_routines or the bot's name.",
+      "A call to a clawtrate tool that is declined without a word from Clawtrate may have been " +
+        "refused before anyone was asked, so don't say the person declined it.",
     );
     const codex = buildSituation({ ...FACTS, permissions: "ask", agent: "codex" });
     expect(count(codex, CODEX_DECLINED_TEXT)).toBe(1);

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { EngineToolRefusal, RequestAnswer } from "@clawtrate/agents";
+import type { RequestAnswer } from "@clawtrate/agents";
 import type { z } from "zod";
 import type { AgentWork } from "../agents/setup.ts";
 import { readBotBytes } from "../bots/index.ts";
@@ -88,6 +88,8 @@ export interface ToolContext {
    * names it. Only a call that came with its ticket is known by its item before it is done.
    */
   tellStarted?(taskId: string): void;
+  /** The call's work item, when the call came with its ticket and the item's id is a short name. */
+  readonly itemId?: string;
   /**
    * Whether the running turn has only the words of the engine's owner (`turns/owner-marks.ts`).
    * Absent, or not known, it has not.
@@ -356,13 +358,11 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
    * For a tool that asks first: why a call would be refused now, so it is refused before anyone is
    * asked; undefined when it may be asked. It only reads: it commits, counts and holds nothing.
    * `run` makes the same check, by the same function or by its command's own decider, as things
-   * can change while a card is up. One that is `lasting` may be answered by running the call, so
-   * `run` must refuse it for the rest of the turn whatever changes: the tool keeps that it said so.
+   * can change while a card is up.
    */
-  refusal?(
-    input: z.infer<z.ZodObject<Shape>>,
-    context: ToolContext,
-  ): string | EngineToolRefusal | undefined;
+  refusal?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): string | undefined;
+  /** It puts up a card of its own for what it does, so no other card is shown for its calls. */
+  readonly ownCard?: true;
 }
 
 /** Keeps the input's type for `run` and erases it for the list. */

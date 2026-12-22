@@ -232,6 +232,10 @@ test("#4314: another bot's message and the brief a bot starts a task with show n
   await seedBot(own.url, "Knot");
   await newBot(page, "Dotterel");
   await call("message_bot", { bot: "Knot", message: `The ${link} changed.` });
+  // The bot asks before changes, as New bot makes one: its message goes once the person allows it.
+  const approval = transcript(page).getByTestId("approval-card");
+  await approval.getByRole("button", { name: "Allow", exact: true }).click();
+  await expect(approval).toHaveAttribute("data-state", "allowed");
   const messaged = transcript(page).getByTestId("messaged-card");
   const summary = messaged.locator(":scope > summary");
   await expect(summary).toHaveAccessibleName(`Messaged Knot: The ${link} changed. Replied.`);

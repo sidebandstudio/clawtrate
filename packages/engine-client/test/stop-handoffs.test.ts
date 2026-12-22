@@ -28,7 +28,7 @@ describe("Stop and the runs a run's messages started, on the engine", () => {
       { agent: { clock: { sleep: () => new Promise<void>(() => {}) } } },
     );
     const me = await peer(server.address);
-    const ada = await bot(me, "Ada");
+    const ada = await bot(me, "Ada", undefined, "full");
     const bo = await bot(me, "Bo");
     const { key } = await me.apply({ type: "createTask", botId: ada, text: "Go", label: null });
     await me.apply({ type: "openSession", key });
@@ -68,7 +68,7 @@ describe("Stop and the runs a run's messages started, on the engine", () => {
       { agent: { clock: { sleep: () => new Promise<void>(() => {}) } } },
     );
     const me = await peer(server.address);
-    const ada = await bot(me, "Ada");
+    const ada = await bot(me, "Ada", undefined, "full");
     const bo = await bot(me, "Bo");
     const { key } = await me.apply({ type: "createTask", botId: ada, text: "Go", label: null });
     await me.apply({ type: "openSession", key });

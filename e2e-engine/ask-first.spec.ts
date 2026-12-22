@@ -3,6 +3,7 @@
 // opens asks before its first change, on an approval card.
 
 import { expect, test, type Page } from "@playwright/test";
+import { briefWords } from "./brief-words.ts";
 import { seedBot } from "./seed.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 import { CREW, MOORINGS, SAID, startScriptEngine } from "./script-engine.ts";
@@ -86,11 +87,12 @@ test("#3747: a bot made in New bot as it opens asks before its first change, on 
   }
 });
 
-test("#4168: a card that shows a message's first words opens on the whole message, exactly as it will be sent", async ({
+test("#4168: a bot's message to another waits for the person's yes on one card, which opens on the whole message as it will be sent, and a declined task isn't started", async ({
   page,
 }) => {
   const own = await startScriptEngine();
   try {
+    await seedBot(own.url, "Kestrel");
     await seedBot(own.url, "Heron");
     await page.goto(own.url);
     await page
@@ -105,13 +107,23 @@ test("#4168: a card that shows a message's first words opens on the whole messag
     await expect(approval.locator(".request-inset code")).toHaveText(
       CREW.message.replace("\u202E", "[U+202E]").replace("\u202C", "[U+202C]"),
     );
-    await expect(approval).toContainText(
-      "This has characters that don't show, or that change the order of the text. Each is written here as its code, such as [U+202E]. They're sent as they are.",
-    );
+    const hidden =
+      "This has characters that don't show, or that change the order of the text. Each is written here as its code, such as [U+202E]. They're sent as they are.";
+    await expect(approval).toContainText(hidden);
+
+    // Nothing is sent before the yes; after it, once, exactly as the card showed it.
+    const sent = () => own.turns.filter((turn) => briefWords(turn) === CREW.message).length;
+    expect(sent()).toBe(0);
+    await approval.getByRole("button", { name: "Allow", exact: true }).click();
+    await expect(approval).toHaveAttribute("data-state", "allowed");
+    await expect.poll(sent).toBe(1);
+    await expect(page.getByTestId("messaged-card")).toHaveCount(1);
+    await expect(approval).toHaveCount(1);
+    // The closed card still says what it said of the message, under it.
+    await approval.locator("summary").first().click();
+    await expect(approval.locator(".request-resolved-body").getByText(hidden)).toBeVisible();
 
     // A later task's card names its title, and opens on the title and the whole message.
-    await approval.getByRole("button", { name: "Deny", exact: true }).click();
-    await expect(approval).toHaveAttribute("data-state", "denied");
     await page.getByTestId("composer-input").fill("Start a second mooring task.");
     await page.getByTestId("composer-input").press("Enter");
     const second = page.locator('[data-testid="approval-card"][data-state="pending"]');
@@ -120,6 +132,16 @@ test("#4168: a card that shows a message's first words opens on the whole messag
     expect(await second.locator(".request-inset code").textContent()).toBe(
       `${MOORINGS.title}\n\n${MOORINGS.message}`,
     );
+    await second.getByRole("button", { name: "Deny", exact: true }).click();
+    const started = page.getByTestId("started-task-card");
+    await expect(
+      page
+        .getByTestId("transcript")
+        .locator('.msg[data-role="assistant"]')
+        .getByText("The person declined this. Nothing was done."),
+    ).toBeVisible();
+    await expect(started).toHaveCount(1);
+    await expect(started).toContainText("Find the ropes");
   } finally {
     await own.stop();
   }

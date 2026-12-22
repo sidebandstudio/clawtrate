@@ -711,7 +711,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
   });
 
   it("#2531: at home a bot keeps list_subscriptions, refresh_models and set_bot_model for another bot", async () => {
-    const { call, me, client, instructions } = await reading(true);
+    const { call, me, client, instructions, botId } = await reading(true);
     expect(instructions).toContain(TOOLS_RULES);
     const tools = (await client.listTools()).tools;
     expect(tools.map((tool) => tool.name)).toEqual(
@@ -722,6 +722,9 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
     const ada = await botNow(me, "Ada");
     expect(await command(me, "bot.update", { botId: ada.id, model: "gpt-x" })).toMatchObject({
+      ok: true,
+    });
+    expect(await command(me, "bot.update", { botId, permissions: "full" })).toMatchObject({
       ok: true,
     });
     expect(
@@ -1571,6 +1574,8 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(closed).toMatchObject({ ok: true });
     await at.send("Hello.");
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    // The program there asks itself, as before (#4168): the engine asks only for a bot of its own.
+    expect(agent.opened[0]).not.toHaveProperty("engineAsks");
     const card = agent.opened[0]!.engineToolCard!;
     expect(card("message_bot", { bot: "Otto", message: "Hi" })).toContain("Otto");
     expect(card("message_bot", { bot: "Ada", message: "Hi" })).toBeUndefined();

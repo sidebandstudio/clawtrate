@@ -2,13 +2,11 @@
 // leaves the bot's line in its task with Undo, and reads the routine back. On the scripted agent,
 // against a test record, with a manual clock.
 import { randomUUID } from "node:crypto";
-import { ScriptedAgent, type RequestEvent, type ScriptStep } from "@clawtrate/agents";
+import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { Asks } from "../../agents/src/claude/asks.ts";
-import { TOOL_SERVER_NAME } from "../../agents/src/engine-tools.ts";
 import {
   botEffectHandlers,
   COMMAND_SCOPES,
@@ -21,6 +19,7 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { parseSchedule, scheduleKind, type Schedule } from "../src/checkins/schedule.ts";
+import { DECLINED } from "../src/tools/asking.ts";
 import { MAX_TOOL_RESULT_CHARS } from "../src/tools/limits.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
@@ -60,9 +59,14 @@ const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
 
 /**
  * A record with the ready bots Ada and Bo, a held scripted turn of Ada's, and its tools. With
- * `canSteer`, a message to a running turn goes to it; with `asks`, a session's first turn asks first.
+ * `canSteer`, a message to a running turn goes to it; with `asks`, a session's first turn asks
+ * first; with `permissions` `ask`, the engine asks before a call that changes something.
  */
-async function engine({ canSteer = false, asks = [] as ScriptStep[] } = {}) {
+async function engine({
+  canSteer = false,
+  asks = [] as ScriptStep[],
+  permissions = "full" as "ask" | "full",
+} = {}) {
   const record = testRecord(recordPath(), { newId: randomUUID });
   const root = tempDir("bots-");
   const clock = manualClock();
@@ -93,9 +97,9 @@ async function engine({ canSteer = false, asks = [] as ScriptStep[] } = {}) {
   const tools = {
     ...endpoint,
     handle: endpoint.handle.bind(endpoint),
-    grant(botId: string, taskId: string) {
-      given = endpoint.grant(botId, taskId);
-      granted.set(taskId, given);
+    grant(...args: Parameters<typeof endpoint.grant>) {
+      given = endpoint.grant(...args);
+      granted.set(args[1], given);
       return given;
     },
   };
@@ -118,7 +122,9 @@ async function engine({ canSteer = false, asks = [] as ScriptStep[] } = {}) {
   /** A person's command, as the Routines page sends it, at the clock's time. */
   const commit = (kind: string, payload: Frame) =>
     record.commit({ id: `test-${++n}`, kind, payload, at: clock.now() });
-  for (const name of ["Ada", "Bo"]) commit("bot.create", { name, job: "", agent: "codex" });
+  for (const name of ["Ada", "Bo"]) {
+    commit("bot.create", { name, job: "", agent: "codex", permissions });
+  }
   await worker.drain();
   const taskId = String(commit("task.create", { botId: "ada" }).events[0]?.taskId);
   const began = until(record, (event) => event.kind === "turn.began" && event.taskId === taskId);
@@ -189,7 +195,6 @@ async function engine({ canSteer = false, asks = [] as ScriptStep[] } = {}) {
     lines,
     undo,
     committing,
-    card: given!.card!,
     taskId,
     port: server.port,
   };
@@ -438,30 +443,11 @@ describe("a bot's tools for its own routines", () => {
   });
 
   it("#4118: when the bot asks first, resuming, rescheduling and rewording wait for the person's answer, and write nothing until then", async () => {
-    const e = await engine();
+    const e = await engine({ permissions: "ask" });
     const id = e.routine();
     e.commit("checkin.disable", { checkInId: id });
     e.commit("checkin.update", { checkInId: id, name: "Harbour tide" });
-    const requests: RequestEvent[] = [];
-    const asks = new Asks(
-      (event) => event.type === "request" && event.status === "open" && requests.push(event),
-      true,
-      undefined,
-      undefined,
-      { name: TOOL_SERVER_NAME, card: e.card },
-    );
-    let n = 0;
-    /** A call as Claude Code makes one in ask: it reaches the engine only once it is allowed. */
-    const use = async (tool: string, input: Frame) => {
-      const options = {
-        signal: new AbortController().signal,
-        toolUseID: `t${++n}`,
-        requestId: "r",
-      };
-      const name = `mcp__${TOOL_SERVER_NAME}__${tool}`;
-      const said = await asks.decide("turn-1", name, input, options);
-      return said.behavior === "allow" ? e.call(tool, input) : "declined";
-    };
+    const open = () => e.record.view((state) => state.openRequests(e.taskId));
     const cases = [
       ["resume_routine", {}, 'Turn the routine "Harbour tide" back on'],
       [
@@ -479,16 +465,19 @@ describe("a bot's tools for its own routines", () => {
       for (const answer of ["decline", "allow_once"]) {
         const before = [e.checkIn(id), e.lines()] as const;
         let done = false;
-        const called = use(tool, { routine_id: id, ...input }).finally(() => (done = true));
-        const request = requests.pop();
+        const up = until(e.record, (event) => event.kind === "request.changed");
+        const called = e.call(tool, { routine_id: id, ...input }).finally(() => (done = true));
+        await up;
+        const [request] = open();
         expect(request, tool).toMatchObject({ kind: "approval", prompt });
         await new Promise((resolve) => setImmediate(resolve));
         expect(done, tool).toBe(false);
         expect([e.checkIn(id), e.lines()], tool).toEqual(before);
-        asks.answer(request!.id, { optionId: answer });
+        const { turnId, id: requestId } = request!;
+        e.commit("request.answer", { turnId, requestId, answer: { optionId: answer } });
         const result = await called;
         if (answer === "decline") {
-          expect(result, tool).toBe("declined");
+          expect(result, tool).toEqual({ text: DECLINED, error: true });
           expect([e.checkIn(id), e.lines()], tool).toEqual(before);
         } else {
           expect(result, tool).toMatchObject({ error: false });
@@ -499,23 +488,28 @@ describe("a bot's tools for its own routines", () => {
     // Listing, pausing and removing put up no card.
     for (const tool of ["list_routines", "pause_routine", "remove_routine"]) {
       const input = tool === "list_routines" ? {} : { routine_id: id };
-      expect(await use(tool, input), tool).toMatchObject({ error: false });
+      expect(await e.call(tool, input), tool).toMatchObject({ error: false });
     }
-    expect(requests).toEqual([]);
+    expect(open()).toEqual([]);
     expect(e.checkIn(id)).toBeUndefined();
   });
 
   it("#4118: a card names only the bot's own routine", async () => {
-    const e = await engine();
+    const e = await engine({ permissions: "ask" });
     const theirs = e.routine({ name: "Bo's own" }, "bo");
-    // Another's is refused before any card, as the change would be (#4168), and so is an id that
-    // is no text.
+    // Another's is refused with no card, as the change would be (#4168), and so is an id that is no
+    // text.
     for (const routine_id of [theirs, "nowhere"]) {
-      expect(e.card("resume_routine", { routine_id })).toEqual({ refused: NOT_YOUR_ROUTINE });
+      expect(await e.call("resume_routine", { routine_id })).toEqual({
+        text: NOT_YOUR_ROUTINE,
+        error: true,
+      });
     }
-    expect(e.card("resume_routine", { routine_id: 4 })).toEqual({
-      refused: expect.stringContaining("Invalid arguments for tool resume_routine"),
+    expect(await e.call("resume_routine", { routine_id: 4 })).toEqual({
+      text: expect.stringContaining("Invalid arguments for tool resume_routine"),
+      error: true,
     });
+    expect(e.record.snapshot(e.taskId).requests).toEqual([]);
   });
 
   it("#4118: Undo of a change is refused once the person changed the routine since", async () => {

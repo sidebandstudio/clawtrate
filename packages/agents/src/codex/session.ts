@@ -40,7 +40,7 @@ import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import { APPROVE_TOOL_CALL, describeAsk, engineToolCall, ownSettingsRefusal } from "./requests.ts";
 import { handshake, NoAnswerError, Rpc, SYSTEM_CLOCK, type RpcId } from "./rpc.ts";
 import { Secrets } from "./scrub.ts";
-import { engineRefusal, engineServer, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
+import { engineServer, ownServer, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
 import { OwnSettings } from "../settings-files.ts";
 import { notificationEffect, type ConversationUsed } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
@@ -475,7 +475,8 @@ export class CodexSession implements AgentSession {
   #onRequest(rpcId: RpcId, method: string, params: unknown) {
     const own = this.#own;
     const changed = (itemId: string) => this.#turn?.changes.get(itemId);
-    const ask = describeAsk(method, params, own, this.#engine, undefined, changed);
+    const engine = ownServer(this.#engine);
+    const ask = describeAsk(method, params, own, engine, undefined, changed);
     if (!ask) return this.#rpc.respondError(rpcId, -32601, `${method} is not supported`);
     const turn = this.#turn;
     const elsewhere = ask.codexTurnId && turn?.codexId && ask.codexTurnId !== turn.codexId;
@@ -491,23 +492,20 @@ export class CodexSession implements AgentSession {
         ? undefined
         : ownSettingsRefusal(method, params, own, this.#input.cwd, (id) => turn.changes.get(id));
     if (refused !== undefined) return this.#rpc.respond(rpcId, refused);
-    // In ask, the engine's own tools that reach only the person or the bot run with no card; a
-    // turn's tasks of its own past the first ask, saying which one each is.
-    const call = own === undefined ? undefined : engineToolCall(method, params, this.#engine?.name);
+    // In ask, the engine's own tools that reach only the person or the bot run with no card, and so
+    // does each one the engine asks about itself, as the call comes to it; else a turn's tasks of
+    // its own past the first ask, saying which one each is.
+    const call = own === undefined ? undefined : engineToolCall(method, params, engine?.name);
     const count = call?.tool === "start_task" ? ++turn.startedTasks : undefined;
-    // A call the engine would refuse anyway goes no further than this: the person isn't asked.
-    // Codex's reply carries no words, so the bot is told only that it was declined. One refused for
-    // the rest of the turn runs instead, and the tool itself refuses it and says why.
-    const free = call !== undefined && runsWithNoCard(call.tool, count);
-    const refusal =
-      call === undefined || free ? undefined : engineRefusal(this.#engine!, call.tool, call.input);
-    if (free || refusal?.lasting === true) {
+    if (
+      call !== undefined &&
+      (engine?.asks?.tools.includes(call.tool) || runsWithNoCard(call.tool, count))
+    ) {
       const result = refusalNow(this.#input) === undefined ? APPROVE_TOOL_CALL : ask.reply([null]);
       return this.#rpc.respond(rpcId, result);
     }
-    if (refusal !== undefined) return this.#rpc.respond(rpcId, ask.reply([null]));
     const shown =
-      count === undefined ? ask : describeAsk(method, params, own, this.#engine, count, changed);
+      count === undefined ? ask : describeAsk(method, params, own, engine, count, changed);
     for (const event of this.#asks.add(rpcId, shown ?? ask, turn)) this.#emit(event);
   }
 

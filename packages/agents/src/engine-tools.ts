@@ -2,12 +2,7 @@
 // no card, and what a card says for the rest. The engine's tool server is known by the name the
 // engine gives it at launch (`TOOL_SERVER_NAME`), never by a tool's name alone.
 
-import type {
-  EngineToolCard,
-  EngineToolRefusal,
-  OpenSessionInput,
-  RequestEvent,
-} from "./adapter.ts";
+import type { EngineAsks, EngineToolCard, OpenSessionInput, RequestEvent } from "./adapter.ts";
 import { cleanText } from "./text.ts";
 
 /** The name each program knows the engine's own tool server by. */
@@ -70,17 +65,28 @@ export function startedTaskOf(links: unknown): string | undefined {
   return ids.length === 1 ? ids[0] : undefined;
 }
 
-/** The engine's own tool server as an adapter knows it: its name, and the engine's card words. */
+/**
+ * The engine's own tool server as an adapter knows it: its name, the engine's card words, and
+ * the calls it asks about itself (`OpenSessionInput.engineAsks`).
+ */
 export interface EngineServer {
   readonly name: string;
   readonly card?: EngineToolCard | undefined;
+  readonly asks?: EngineAsks | undefined;
 }
+
+/**
+ * The engine's server for a call made now: none while the server under its name isn't known to be
+ * the engine's own, so a call to it is asked about, and named on its card, as any other server's.
+ */
+export const ownServer = (server: EngineServer | undefined): EngineServer | undefined =>
+  server?.asks?.own() === false ? undefined : server;
 
 /** The session's engine server: only when the engine gave it a tool server. */
 export const engineServer = (input: OpenSessionInput): EngineServer | undefined =>
   input.toolServer === undefined
     ? undefined
-    : { name: TOOL_SERVER_NAME, card: input.engineToolCard };
+    : { name: TOOL_SERVER_NAME, card: input.engineToolCard, asks: input.engineAsks };
 
 /**
  * The engine's tools that need no card when asking: each reaches only the person or the bot
@@ -120,7 +126,7 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // Change the bot's own job and instructions, with a line in the task the person can undo.
   "set_job",
   "set_instructions",
-  // Turns the bot's own asking on, from its next run; it never turns it off.
+  // Turns the bot's own asking on; it never turns it off.
   "set_asking",
   // Lists the bot's own routines; it changes nothing.
   "list_routines",
@@ -166,12 +172,19 @@ export function ordinal(n: number): string {
 export const CARD_NAME_MAX_CHARS = 80;
 /** An effort level in full: as long as a model's list may name one. */
 export const CARD_LEVEL_MAX_CHARS = 100;
+/**
+ * When a routine runs in full: a cron expression that lists every minute, hour, day and month one
+ * by one is shorter.
+ */
+export const CARD_TIME_MAX_CHARS = 400;
 /** And the first words of a message, a job or a routine's text up to this many. */
 export const CARD_WORDS_MAX_CHARS = 120;
 
+/** `value` as one line, ending in "…" when it is longer than a card shows. */
 const named = (value: unknown, most = CARD_NAME_MAX_CHARS): string | undefined => {
-  const text = typeof value === "string" ? cleanText(value, most) : "";
-  return text === "" ? undefined : text;
+  const whole = typeof value === "string" ? cleanText(value, Infinity) : "";
+  if (whole === "") return undefined;
+  return whole.length <= most ? whole : `${cleanText(whole, most - 1)}…`;
 };
 
 /** The first words of `value`, one line, cut at a word with "…" when it is longer. */
@@ -203,7 +216,7 @@ function when(input: Record<string, unknown>): string | undefined {
   if (typeof every === "number" && Number.isFinite(every)) {
     return every === 1 ? "every minute" : `every ${every} minutes`;
   }
-  const cron = named(input.cron);
+  const cron = named(input.cron, CARD_TIME_MAX_CHARS);
   if (cron === undefined) return undefined;
   const zone = named(input.time_zone);
   return zone === undefined ? `on ${cron}` : `on ${cron} (${zone})`;
@@ -337,24 +350,7 @@ export function engineCard(
   input: Record<string, unknown>,
   count?: number,
 ): string {
-  const said = server.card?.(tool, input);
-  return typeof said === "string" ? said : engineToolPrompt(tool, input, { count });
-}
-
-/**
- * Why the engine refuses a call of its tool before any card, when it would refuse the call
- * anyway: the call is refused with these words, or run for the tool to refuse it when the refusal
- * lasts (`EngineToolRefusal`), and the person is asked nothing. Undefined: ask.
- * `call` is its work item, when the adapter knows it.
- */
-export function engineRefusal(
-  server: EngineServer,
-  tool: string,
-  input: Record<string, unknown>,
-  call?: Parameters<EngineToolCard>[2],
-): EngineToolRefusal | undefined {
-  const said = server.card?.(tool, input, call);
-  return typeof said === "object" ? said : undefined;
+  return server.card?.(tool, input) ?? engineToolPrompt(tool, input, { count });
 }
 
 /**
@@ -364,18 +360,23 @@ export function engineRefusal(
  */
 export const CARD_TEXT_MAX_CHARS = 20_000;
 
+const trimmed = (value: unknown) => (typeof value === "string" ? value.trim() : value);
+
 /**
  * What a card for `tool` shows the first words of (`engineToolPrompt`), with all the task is told
- * for one that starts it: its title, a blank line, then its message. None for a name only.
+ * for one that starts it: its title, a blank line, then its message. None for a name only. A
+ * message is sent without the blanks at its ends.
  */
 function wholeOf(tool: string, input: Record<string, unknown>): unknown {
   switch (tool) {
     case "start_task": {
-      const { title, message } = input;
+      const { title } = input;
+      const message = trimmed(input.message);
       if (firstWords(title) === undefined) return message;
       return typeof message === "string" ? `${String(title)}\n\n${message}` : title;
     }
     case "message_bot":
+      return trimmed(input.message);
     case "change_routine_message":
       return input.message;
     case "make_bot":

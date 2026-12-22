@@ -254,7 +254,7 @@ test.describe("on a read-only device", () => {
     page,
     browser,
   }) => {
-    await seedBot(own.url, "Fulmar");
+    await seedBot(own.url, "Fulmar", "full");
     await seedBot(own.url, "Gannet");
     const { reader, writes } = await readerOn(browser, "Fulmar");
     try {

@@ -50,6 +50,7 @@ for (const width of [1440, 390]) {
         model: "opus",
         effort: "medium",
         job: "Keeps the notes.",
+        permissions: "full",
         stamp: { gatewayId: connection.gatewayId, target: connection.target },
       }));
       // The person turned fast mode on, with its switch.
