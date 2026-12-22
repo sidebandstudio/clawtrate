@@ -364,11 +364,10 @@ export function followEditRuns(shown: string, conversation: Conversation, reopen
  * One request, known by its ids and never by its words. It is applied once a page that answers it,
  * or a revision of that page, has started: a page from a turn its own message began or joined,
  * never a version made for anything else, and a revision by what it revises, never by where it
- * came. Its turn ending with no page that starts gives its notes back, and so does a page drawn
- * that neither is its answer, nor revises it, nor is revised by it: which request its notes went
- * with can't be said. So does its message being neither waiting nor in the record: taken back
- * before the bot had it, or, in a long conversation opened much later, further back than what is
- * loaded.
+ * came. Its turn ending with no page that starts gives its notes back, and so does its turn ending
+ * when the version drawn next is neither its answer nor a revision of it: that answer will never
+ * be drawn. So does its message being neither waiting nor in the record: taken back before the bot
+ * had it, or, in a long conversation opened much later, further back than what is loaded.
  */
 function follow(run: EditRun, shown: string, conversation: Conversation, reopened: boolean) {
   const { items, outbox } = conversation;
@@ -413,8 +412,12 @@ function follow(run: EditRun, shown: string, conversation: Conversation, reopene
     : activeRun(conversation as Transcript) === undefined;
   if (over && drawable.length === 0)
     return endEditRun(run, answers.length > 0 ? undefined : { kind: "no-page", latest });
-  // Its answers wait to be drawn only while one of them revises the page drawn.
-  if (over && begun && !drawable.some((answer) => follows(answer, shown))) return endEditRun(run);
+  // Its answers wait to be drawn only while the version drawn next is one of them, or revises one:
+  // the last that hasn't failed, as `InteractivePage` draws it.
+  const next = versions.filter((version) => !failed.has(version)).at(-1);
+  const coming =
+    next !== undefined && !gone.has(next) && drawable.some((answer) => follows(next, answer));
+  if (over && begun && !coming) return endEditRun(run);
   hold(run, true);
 }
 
