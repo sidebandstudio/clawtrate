@@ -137,7 +137,8 @@
     - text: Telling it now…
     - paragraph: Spare laptop disconnected. We couldn't confirm how this run ended.
     - status
-  - text: That computer was removed. Choose where this bot works. Then send me a summary.
+  - status: That computer is no longer in your list. Edit this message to send it where the bot works now, or cancel it.
+  - text: Then send me a summary.
   - button "Edit"
   - button "Cancel"
   - button "Attach files"

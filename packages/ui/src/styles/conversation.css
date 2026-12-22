@@ -1264,6 +1264,10 @@ button.status-line[data-tool]:hover > .status-meter {
   overflow-wrap: anywhere;
 }
 
+.shelf-text b[data-wrap] {
+  display: block;
+}
+
 .shelf-text span {
   color: var(--text-muted);
 }

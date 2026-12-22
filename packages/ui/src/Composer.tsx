@@ -2889,6 +2889,17 @@ export function ShelfRow({
   onNotice: (notice: Omit<Notice, "id">) => void;
 }) {
   const bridge = useBridge();
+  const reasonId = useId();
+  const steering = useRef(false);
+  const recovery = useRef<HTMLButtonElement>(null);
+  const canEdit = engine ? !message.replyToId : message.status === "held";
+  const wait = waitingComputer(machines, message.waitsFor, canEdit);
+  useLayoutEffect(() => {
+    if (wait?.removed && steering.current) {
+      steering.current = false;
+      recovery.current?.focus();
+    }
+  }, [wait?.removed]);
   const writes = (type: string) => type !== "deleteMessage";
   const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") => {
     if (offline && writes(type)) return;
@@ -2968,7 +2979,6 @@ export function ShelfRow({
   const held = message.status === "held";
   // Until the engine's row arrives, Edit and Cancel would name a local id it has never seen.
   const going = message.onItsWay === true;
-  const wait = waitingComputer(machines, message.waitsFor);
   const label = going
     ? message.unanswered
       ? "Send unconfirmed"
@@ -2978,6 +2988,8 @@ export function ShelfRow({
       : (wait?.label ?? "Sends when it's done");
   const edit = (
     <button
+      ref={canEdit ? recovery : undefined}
+      aria-describedby={wait?.removed ? reasonId : undefined}
       type="button"
       className="button"
       data-size="sm"
@@ -3009,18 +3021,30 @@ export function ShelfRow({
     <div className="shelf-row" data-kind={message.status} data-testid="shelf-row">
       <span className="glyph" data-state="queued" aria-hidden="true" />
       <span className="shelf-text">
-        <b data-wrap={wait?.removed ? "" : undefined}>{label}</b>{" "}
+        {wait?.removed ? (
+          <b role="status" id={reasonId} data-wrap="">
+            {label}
+          </b>
+        ) : (
+          <b>{label}</b>
+        )}{" "}
         <span>
           {message.quotes?.map((q) => q.comment || q.text).join(" ")} {message.text}
         </span>
       </span>
-      {!going && (engine ? !message.replyToId : held) && edit}
+      {!going && canEdit && edit}
       {!held && !stopping && !asking && steers && !wait?.removed && (
         <button
           type="button"
           className="button"
           data-size="sm"
           {...writing}
+          onFocus={() => {
+            steering.current = true;
+          }}
+          onBlur={() => {
+            steering.current = false;
+          }}
           onClick={() => send("sendQueuedNow")}
         >
           Tell it now
@@ -3032,6 +3056,8 @@ export function ShelfRow({
           className="button"
           data-size="sm"
           {...writing}
+          ref={canEdit ? undefined : recovery}
+          aria-describedby={wait?.removed ? reasonId : undefined}
           onClick={() => send("cancelQueued")}
         >
           Cancel

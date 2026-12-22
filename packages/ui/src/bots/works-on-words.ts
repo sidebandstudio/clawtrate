@@ -37,7 +37,10 @@ export const WORKS_ON_WORDS = {
     `${bot} needs a subscription on ${machine} before it can work there`,
   choose: "Choose…",
   waitingFor: (machine: string) => `Waiting for ${machine}`,
-  removed: "That computer was removed. Choose where this bot works.",
+  removed:
+    "That computer is no longer in your list. Edit this message to send it where the bot works now, or cancel it.",
+  cannotEdit:
+    "That computer is no longer in your list, so this can't be sent. Cancel it and write it again.",
   waiting: "Waiting",
 } as const;
 
@@ -61,6 +64,7 @@ export function awayMachine(
 export function waitingComputer(
   machines: readonly WorkMachine[] | undefined,
   id: string | undefined,
+  canEdit: boolean,
 ) {
   if (!machines || id === undefined) return undefined;
   const machine = machines.find((each) => each.id === id);
@@ -68,7 +72,7 @@ export function waitingComputer(
     return { label: WORKS_ON_WORDS.waitingFor(machine.name), removed: false };
   // A full list may have been cut short by the client.
   if (!machine && machines.length < MAX_WORK_MACHINES)
-    return { label: WORKS_ON_WORDS.removed, removed: true };
+    return { label: canEdit ? WORKS_ON_WORDS.removed : WORKS_ON_WORDS.cannotEdit, removed: true };
   return undefined;
 }
 
