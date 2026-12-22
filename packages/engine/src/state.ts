@@ -27,7 +27,7 @@ import {
   TURN_PROJECTORS,
   turnView,
 } from "./turns/state.ts";
-import { RETRY_PROJECTORS, retryView } from "./turns/retry.ts";
+import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
 import { runLimitView } from "./turns/run-limit.ts";
 import { speakerColumns, speakerFrom } from "./turns/speaker.ts";
 import { REPLY_GIVEN } from "./turns/task-result.ts";
@@ -121,33 +121,37 @@ type KeptHandedTo = Pick<HandedTo, "botId" | "taskId">;
 /**
  * How the run of each person's message handed to another bot ended, by the task it started, from
  * its latest attempt: `stopped`, also when its turn is gone from a task that is still there,
- * cancelled before it began; `failed`, but not while a retry after a plan's limit can still come,
- * one with a reset to come whose retry was not cancelled; `no-reply` once it finished and no answer
- * came back, as for a run that said nothing or only sent files. None while it waits or runs, or
- * once its answer came back.
+ * cancelled before it began; `failed`, a failure on a plan's limit only once no retry can come
+ * (`limit`, weighed by `retryMayCome`); `no-reply` once it finished and no answer came back, as for
+ * a run that said nothing or only sent files. None while it waits or runs, or once its answer came
+ * back.
  */
-const HANDED_ENDS_SQL = `SELECT h.task_id, CASE
+const HANDED_ENDS_SQL = `SELECT h.task_id, latest.id AS latest_id, CASE
     WHEN NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.id = h.task_id) THEN NULL
     WHEN first.id IS NULL THEN 'stopped'
-    ELSE (SELECT CASE
-        WHEN latest.status = 'stopped' THEN 'stopped'
-        WHEN latest.status = 'failed' AND latest.failure_kind = 'usage-limit'
-          AND latest.resets_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM retries
-            WHERE retries.turn_id = latest.id AND retries.state = 'cancelled') THEN NULL
-        WHEN latest.status = 'failed' THEN 'failed'
-        WHEN latest.status = 'finished' AND NOT EXISTS (SELECT 1 FROM messages
-          WHERE messages.task_id = h.source_task_id AND messages.from_task = h.task_id)
-          THEN 'no-reply' END
-      FROM turns latest WHERE latest.message_id = first.message_id
-      ORDER BY latest.rowid DESC LIMIT 1) END AS ended
+    WHEN latest.status = 'stopped' THEN 'stopped'
+    WHEN latest.status = 'failed' AND latest.failure_kind = 'usage-limit' THEN 'limit'
+    WHEN latest.status = 'failed' THEN 'failed'
+    WHEN latest.status = 'finished' AND NOT EXISTS (SELECT 1 FROM messages
+      WHERE messages.task_id = h.source_task_id AND messages.from_task = h.task_id)
+      THEN 'no-reply' END AS ended
   FROM handoffs h LEFT JOIN turns first ON first.id = h.turn_id
+  LEFT JOIN turns latest ON latest.id = (SELECT attempt.id FROM turns attempt
+    WHERE attempt.message_id = first.message_id ORDER BY attempt.rowid DESC LIMIT 1)
   WHERE h.tool = 'person' AND h.task_id IN (SELECT value FROM json_each(?))`;
 
+/** `HANDED_ENDS_SQL` for the tasks `ids`, a failure on a plan's limit weighed as of now. */
 function handedEnds(db: DatabaseSync, ids: readonly string[]): Map<string, HandedTo["end"]> {
   const ends = new Map<string, HandedTo["end"]>();
   if (ids.length === 0) return ends;
+  let view: StateView | undefined;
   for (const row of stmt(db, HANDED_ENDS_SQL).all(JSON.stringify(ids))) {
-    if (row.ended === "failed" || row.ended === "stopped" || row.ended === "no-reply")
+    if (row.ended === "limit") {
+      view ??= stateView(db);
+      const latest = view.turn(String(row.latest_id));
+      if (latest === undefined || !retryMayCome(view, latest, Date.now()))
+        ends.set(String(row.task_id), "failed");
+    } else if (row.ended === "failed" || row.ended === "stopped" || row.ended === "no-reply")
       ends.set(String(row.task_id), row.ended);
   }
   return ends;
@@ -270,11 +274,18 @@ const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
 const SQL_TASK_CHAIN = "SELECT chain_json FROM tasks WHERE id = ?";
 const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
 const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
+// A `message_bot` call's reply is its first turn's words. A person's handed message's answer may be
+// a retry's: the words of its latest attempt, the one that answered, never a file's caption.
 const SQL_MESSAGE_BOT_REPLY = `SELECT messages.* FROM handoffs
-  JOIN messages ON messages.task_id = handoffs.task_id AND messages.turn_id = handoffs.turn_id
+  JOIN messages ON messages.task_id = handoffs.task_id AND messages.turn_id = CASE handoffs.tool
+    WHEN 'person' THEN (SELECT attempt.id FROM turns first JOIN turns attempt
+      ON attempt.message_id = first.message_id WHERE first.id = handoffs.turn_id
+      ORDER BY attempt.rowid DESC LIMIT 1)
+    ELSE handoffs.turn_id END
   WHERE handoffs.tool IN ('message_bot', 'person') AND handoffs.source_task_id = ?
     AND handoffs.task_id = ?
-    AND messages.role = 'bot' ORDER BY messages.ordinal`;
+    AND messages.role = 'bot' AND (handoffs.tool <> 'person' OR messages.file_json IS NULL)
+  ORDER BY messages.ordinal`;
 const SQL_MESSAGE_BY_ID = "SELECT * FROM messages WHERE id = ?";
 const SQL_RECEIPT =
   "SELECT kind, status, made_json, accepted_at FROM receipts WHERE command_id = ?";

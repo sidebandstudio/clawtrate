@@ -162,7 +162,10 @@ export interface StateView
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;
   messages(taskId: string): Message[];
-  /** Only the first turn's own words in answer to a message from sourceTaskId. */
+  /**
+   * Only the first turn's own words in answer to a message from sourceTaskId; for a person's
+   * message handed from it, those of the attempt that answered, with no file's caption.
+   */
   messageBotReply(sourceTaskId: string, taskId: string): Message[];
   message(id: string): Message | undefined;
   /** The receipt kept for the command `commandId`, if one came. */
