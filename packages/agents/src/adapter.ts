@@ -597,11 +597,14 @@ export interface CommandsEvent {
 /**
  * The tools a session of the program has, by the program's own names (`Bash`, `mcp__mail__send`,
  * and `mcp__<server>` for each tool server it names), whole, when the session learns them; each
- * report replaces the one before. The engine's own tool server is left out.
+ * report replaces the one before. The engine's own tool server is left out, and so is each tool
+ * server of `unheld`: those the session has that a rule could not take away, as `mcp__<server>`.
  */
 export interface ToolsEvent {
   readonly type: "tools";
   readonly tools: readonly string[];
+  /** There, even if empty, from an agent whose program can hold a rule for some servers only. */
+  readonly unheld?: readonly string[];
 }
 
 export type TurnFailure =

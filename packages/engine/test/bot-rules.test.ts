@@ -3,7 +3,13 @@
 // them, a call they deny is blocked and recorded as a card, and a bot whose program can't hold them
 // does not run.
 
-import { ScriptedAgent, type AgentAdapter, type OpenSessionInput } from "@clawtrate/agents";
+import {
+  notHeldLine,
+  RulesNotHeldError,
+  ScriptedAgent,
+  type AgentAdapter,
+  type OpenSessionInput,
+} from "@clawtrate/agents";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -25,14 +31,15 @@ async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame>
   return until(peer, (frame) => frame.t === "result" && frame.id === id);
 }
 
-/** The task as the engine holds it once its one turn has ended, however it ended. */
-async function ended(peer: Peer, taskId: string): Promise<Frame> {
+/** The task as the engine holds it once its first `count` turns have ended, however they ended. */
+async function ended(peer: Peer, taskId: string, count = 1): Promise<Frame> {
   for (;;) {
     peer.send({ t: "follow", stream: "task", taskId });
     const shown = await until(peer, (each) => each.t === "task.snapshot" && each.taskId === taskId);
     peer.send({ t: "unfollow", stream: "task", taskId });
     const turns = shown.turns as Frame[];
-    if (turns.some((turn) => turn.status === "finished" || turn.status === "failed")) return shown;
+    const over = turns.filter((turn) => turn.status === "finished" || turn.status === "failed");
+    if (over.length >= count) return shown;
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
 }
@@ -55,13 +62,21 @@ async function shownBot(peer: Peer, botId: string, ready: (bot: Frame) => boolea
 const made = (result: Frame) => (result.made as string[])[0] as string;
 
 /** An engine whose `agent` plays `agent`'s scripts, keeping what each session was opened with. */
-async function engineWith(kind: string, agent: ScriptedAgent) {
+async function engineWith(
+  kind: string,
+  agent: ScriptedAgent,
+  before: (input: OpenSessionInput) => void = () => {},
+) {
   const home = join(tempDir("engine-bot-rules-"), "home");
   const opened: OpenSessionInput[] = [];
   const adapter: AgentAdapter = {
     kind: agent.kind,
     capabilities: () => agent.capabilities(),
-    openSession: (input) => (opened.push(input), agent.openSession(input)),
+    openSession: async (input) => {
+      before(input);
+      opened.push(input);
+      return agent.openSession(input);
+    },
   };
   const engine = await startEngine({
     home,
@@ -232,5 +247,71 @@ describe("#3548: a bot's rules on the engine", () => {
       ((each.tools as string[] | undefined) ?? []).includes("mcp__course"),
     );
     expect(next.tools).toEqual(["Bash", "mcp__course"]);
+  });
+
+  it("#4320: a bot on Codex doesn't run with a rule its program can't be held to, and its settings say so", async () => {
+    const report = (tools: string[], unheld?: string[]) => [
+      { type: "tools" as const, tools, ...(unheld && { unheld }) },
+      { type: "say" as const, pieces: ["Hi."] },
+    ];
+    // Each session plays them from the first.
+    const turns = [report(["mcp__docs", "mcp__mail"]), report(["mcp__mail"], ["mcp__docs"])];
+    const agent = new ScriptedAgent({ turns });
+    let docs = true;
+    const { peer, botId, opened } = await engineWith("codex", agent, ({ rules }) => {
+      if (docs && rules?.deny.includes("mcp__docs"))
+        throw new RulesNotHeldError(notHeldLine("Codex", ["using docs"]), ["mcp__docs"]);
+    });
+    const taskId = made(await command(peer, "task.create", { botId, title: "Notes" }));
+    let sent = 0;
+    const say = async () => {
+      await command(peer, "message.send", { taskId, text: "Hello" });
+      sent += 1;
+      return ended(peer, taskId, sent);
+    };
+    // Only a report that says which servers a rule can hold offers any.
+    await say();
+    expect((await shownBot(peer, botId, () => true)).tools).toBeUndefined();
+    await say();
+    expect((await shownBot(peer, botId, () => true)).tools).toEqual(["mcp__mail"]);
+
+    // A rule already set says it isn't held, and the bot doesn't run with it.
+    const deny = ["mcp__docs", "mcp__mail"];
+    await command(peer, "bot.update", { botId, rules: { deny } });
+    const status = { deny: { mcp__docs: "not-enforced", mcp__mail: "bypassable" } };
+    const ruled = await shownBot(peer, botId, (each) => each.rules !== undefined);
+    expect(ruled.ruleStatus).toEqual(status);
+    const stopped = await say();
+    expect((stopped.turns as Frame[]).at(-1)).toMatchObject({
+      status: "failed",
+      failureMessage:
+        "This bot's rules are not enforced on Codex: using docs. Change its rules or what it runs on.",
+    });
+    expect(opened).toHaveLength(1);
+    expect((await shownBot(peer, botId, () => true)).tools).toEqual(["mcp__mail"]);
+
+    // With that server gone, the bot runs, and the rule is no longer one it isn't held to.
+    docs = false;
+    turns[0] = report(["mcp__mail"], []);
+    await say();
+    expect(opened).toHaveLength(2);
+    expect(await shownBot(peer, botId, () => true)).toMatchObject({
+      tools: ["mcp__mail"],
+      ruleStatus: { deny: { mcp__docs: "bypassable", mcp__mail: "bypassable" } },
+    });
+  });
+
+  it("#4320: a bot stopped before Codex ever reported its servers says which rule isn't held", async () => {
+    const agent = new ScriptedAgent({ turns: [] });
+    const { peer, botId } = await engineWith("codex", agent, () => {
+      throw new RulesNotHeldError(notHeldLine("Codex", ["using docs"]), ["mcp__docs"]);
+    });
+    await command(peer, "bot.update", { botId, rules: { deny: ["mcp__docs"] } });
+    const taskId = made(await command(peer, "task.create", { botId, title: "Notes" }));
+    await command(peer, "message.send", { taskId, text: "Hello" });
+    await ended(peer, taskId);
+    expect((await shownBot(peer, botId, () => true)).ruleStatus).toEqual({
+      deny: { mcp__docs: "not-enforced" },
+    });
   });
 });

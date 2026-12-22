@@ -6,7 +6,9 @@ import { sep } from "node:path";
 import {
   cleanText,
   ProgramNotFoundError,
+  notHeldLine,
   RULES_ENFORCED,
+  RulesNotHeldError,
   SignInNeededError,
   unenforced,
   type AgentAdapter,
@@ -164,8 +166,7 @@ export const RESOLVE_TRIES = 3;
 
 /** Why a turn did not start: the program of `agent` can't hold the rules `cannot` names. */
 export const rulesNotHeldLine = (agent: string, cannot: readonly string[]): string =>
-  `This bot's rules are not enforced on ${AGENT_NAMES[agent as BotAgent] ?? agent}: ` +
-  `${cannot.join(", ")}. Change its rules or what it runs on.`;
+  notHeldLine(AGENT_NAMES[agent as BotAgent] ?? agent, cannot);
 
 /** Why a turn did not start: its bot's settings kept changing as it was about to. */
 export const SETTINGS_CHANGED_LINE =
@@ -1214,14 +1215,39 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
 
+  const reportTools = (taskId: string, report: Payload): void => {
+    if (record.view((state) => toolsReported(state, report)) === undefined) return;
+    commitAs(taskId, `tools:${randomUUID()}`, "bot.tools.report", report);
+  };
+
+  /** Keeps which rules a bot's program would not run with, so its settings say so of each. */
+  const keepUnheld = (turn: Running, unheld: readonly string[]): void => {
+    const bot = record.view((state) => {
+      const task = state.task(turn.taskId);
+      return task && state.bot(task.botId);
+    });
+    if (bot === undefined || unheld.length === 0) return;
+    const { id: botId, agent } = bot;
+    // A list counts only where it says what can't be held.
+    const known = bot.tools?.agent === agent && bot.tools.unheld ? bot.tools : undefined;
+    reportTools(turn.taskId, {
+      botId,
+      agent,
+      tools: (known?.tools ?? []).filter((each) => !unheld.includes(each)),
+      unheld: [...(known?.unheld ?? []), ...unheld],
+    });
+  };
+
   /** A turn ended by an error: the engine's own line as it is, any other error's words cleaned. */
-  const failed = (turn: Running, error: unknown): void =>
+  const failed = (turn: Running, error: unknown): void => {
+    if (error instanceof RulesNotHeldError) keepUnheld(turn, error.unheld);
     finish(
       turn,
       "failed",
       failureOf(error),
-      error instanceof LineError ? error.message : undefined,
+      error instanceof LineError || error instanceof RulesNotHeldError ? error.message : undefined,
     );
+  };
 
   /** Once a turn has an answer, a usage limit its subscription was marked with is over. */
   const markAnswered = (turn: Running): void => {
@@ -1610,10 +1636,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     if (event.type === "tools") {
       // The bot's last list under its agent: what its settings offer to deny.
-      const report = { botId: held.botId, agent: held.agent, tools: [...event.tools] };
-      if (record.view((state) => toolsReported(state, report)) === undefined) return;
-      commitAs(taskId, `tools:${randomUUID()}`, "bot.tools.report", report);
-      return;
+      return reportTools(taskId, {
+        botId: held.botId,
+        agent: held.agent,
+        tools: [...event.tools],
+        ...(event.unheld && { unheld: [...event.unheld] }),
+      });
     }
     const turn = active.get(taskId);
     // Work that outlives its turn is not the next turn's.

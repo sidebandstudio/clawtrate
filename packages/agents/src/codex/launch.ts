@@ -105,7 +105,7 @@ export function codexProgramLaunch(
  * calls already pass them (`CODEX_NO_TOOLS`, `noExtensions`): `shell` turns off both kinds of its
  * shell and its code runner; `web`, its web search; `mcp__<server>` turns that server off by name,
  * when it is one of `listed` (the person's enabled servers, as `codex mcp list` gave them) or the
- * engine's own. A server not there has nothing to turn off. Nothing else is held on Codex
+ * engine's own. Codex takes that setting for no other server, and nothing else is held on Codex
  * (`RULES_ENFORCED`): the adapter refuses a session given more.
  */
 export function codexRuleArgs(
@@ -246,13 +246,35 @@ function codexCall(
   };
 }
 
-/** `codex mcp list --json`: the tool servers the person has set up, read before a name call. */
+/**
+ * `codex mcp list --json`: the tool servers the person has set up, read before a name call; with
+ * `every`, each one Codex has, whatever brought it.
+ */
 export function codexToolServerList(
   input: CallPlace,
   codexPath?: string,
   host: LaunchHost = THIS_HOST,
+  every = false,
 ): ProgramCall {
-  return codexCall([...NO_PLUGINS, "mcp", "list", "--json"], input, "", codexPath, host);
+  const args = [...(every ? [] : NO_PLUGINS), "mcp", "list", "--json"];
+  return codexCall(args, input, "", codexPath, host);
+}
+
+/** Whether `stdout` is that list, each server with its name and whether it is enabled. */
+export function isToolServerList(stdout: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return false;
+  }
+  return (
+    Array.isArray(parsed) &&
+    parsed.every((server: unknown) => {
+      const { name, enabled } = (server ?? {}) as Record<string, unknown>;
+      return typeof name === "string" && typeof enabled === "boolean";
+    })
+  );
 }
 
 /** The names of the enabled servers in that list; none when it cannot be read. */

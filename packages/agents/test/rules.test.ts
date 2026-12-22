@@ -9,6 +9,7 @@ import { queryOptions } from "../src/claude/launch.ts";
 import { Secrets } from "../src/codex/scrub.ts";
 import { codexRuleArgs } from "../src/codex/launch.ts";
 import { CodexAdapter } from "../src/codex/adapter.ts";
+import type { StartProgram } from "../src/name.ts";
 import { ruleRefusal, WRITE_TOOLS } from "../src/rule-check.ts";
 import {
   type AllowedAction,
@@ -21,10 +22,12 @@ import {
   denyingRule,
   FILE_TOOLS,
   RULES_ENFORCED,
+  RulesNotHeldError,
   ruleStatuses,
   unenforced,
 } from "../src/rules.ts";
 import type { AgentEvent, WorkItemEvent } from "../src/index.ts";
+import { closed, ended, playCodex, recordedText } from "./codex/replay.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   query: () => {
@@ -373,6 +376,154 @@ describe("#3548: Codex holds what its settings can", () => {
       );
     }
     expect(start).not.toHaveBeenCalled();
+  });
+});
+
+describe("#4320: a rule about a tool server on Codex", () => {
+  type Listed = { name?: string; enabled?: unknown };
+  /** `codex mcp list`, stood in for: the person's own servers, and every one Codex has. */
+  const lists = (own: Listed[] | string | null, all: Listed[] | string | null = own) => {
+    const asked: string[] = [];
+    const start: StartProgram = (call) => {
+      const every = !call.args.includes("features.plugins=false");
+      asked.push(every ? "every" : "own");
+      const list = every ? all : own;
+      const stdout = typeof list === "string" ? list : JSON.stringify(list ?? []);
+      return { ended: Promise.resolve({ code: list === null ? 1 : 0, stdout }), stop: () => {} };
+    };
+    return { start, asked };
+  };
+  const on = (name: string) => ({ name, enabled: true });
+  const off = (name: string) => ({ name, enabled: false });
+  const opening = (startProgram: StartProgram, deny: string[]) => {
+    const start = vi.fn(() => {
+      throw new Error("no such program");
+    });
+    const adapter = new CodexAdapter({ version: "0.0.0", start, startProgram });
+    const input = { cwd: "/tmp/bot", instructions: "", env: {}, rules: { deny } };
+    return { start, opened: adapter.openSession(input).catch((error: unknown) => error) };
+  };
+
+  it("#4320: a bot on Codex doesn't run with a rule its program can't be held to", async () => {
+    const { start: list } = lists([on("mail")], [on("docs"), on("mail")]);
+    const { start, opened } = opening(list, ["mcp__mail", "mcp__docs", "web"]);
+    const error = await opened;
+    expect(error).toBeInstanceOf(RulesNotHeldError);
+    expect(error).toMatchObject({
+      message:
+        "This bot's rules are not enforced on Codex: using docs. Change its rules or what it runs on.",
+      unheld: ["mcp__docs"],
+    });
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("#4320: a bot on Codex runs with a rule for a server that is off or not there", async () => {
+    const { start: list } = lists(
+      [on("mail"), off("course")],
+      [on("mail"), off("course"), off("docs")],
+    );
+    const { start, opened } = opening(list, ["mcp__mail", "mcp__course", "mcp__docs", "mcp__gone"]);
+    await opened;
+    expect(start).toHaveBeenCalledOnce();
+    const [launch] = start.mock.calls[0] as unknown as [{ args: string[] }];
+    expect(launch.args).toEqual(["app-server", "-c", "mcp_servers.mail.enabled=false"]);
+  });
+
+  it("#4320: Codex is asked once when each denied server is the person's own", async () => {
+    const { start: list, asked } = lists([on("mail")]);
+    await opening(list, ["mcp__mail"]).opened;
+    expect(asked).toEqual(["own"]);
+  });
+
+  it("#4320: a bot on Codex doesn't run while its tool servers can't be read", async () => {
+    const unread = [null, "not json", "{}", [{ name: "docs" }], [{ enabled: true }]];
+    for (const [own, all] of unread.flatMap((bad) => [[bad, []] as const, [[], bad] as const])) {
+      const { start, opened } = opening(lists(own as Listed[], all as Listed[]).start, [
+        "mcp__docs",
+      ]);
+      const error = await opened;
+      expect(error).toBeInstanceOf(RulesNotHeldError);
+      expect(error).toMatchObject({
+        message:
+          "This bot's rules can't be checked on Codex: using docs. Try again, or change its rules or what it runs on.",
+        unheld: [],
+      });
+      expect(start).not.toHaveBeenCalled();
+    }
+  });
+
+  it("#4320: a run ends when Codex starts a server its rules deny", async () => {
+    const play = playCodex("simple", {}, undefined, { startProgram: lists([on("mail")]).start });
+    const session = await play.open({ rules: { deny: ["mcp__mail", "mcp__codex_apps"] } });
+    await session.startTurn({
+      turnId: "t1",
+      text: recordedText(play.recording, "turn/start"),
+      files: [],
+    });
+    const message =
+      "This bot's rules are not enforced on Codex: using codex_apps. Change its rules or what it runs on.";
+    expect(await play.events.until(ended)).toMatchObject({
+      outcome: "failed",
+      failure: { kind: "other", message },
+    });
+    await play.events.until(closed);
+    expect(play.stops()).toBe(1);
+    // The server a rule holds stays one to choose; the other never is.
+    expect(play.events.of("tools").at(-1)).toMatchObject({
+      tools: ["mcp__mail"],
+      unheld: expect.arrayContaining(["mcp__codex_apps"]),
+    });
+  });
+
+  it("#4320: a bot is given nothing when Codex started a denied server as its session opened", async () => {
+    const play = playCodex("program_notices", {}, undefined, { startProgram: lists([]).start });
+    const opened = play
+      .open({ rules: { deny: ["mcp__docs"] } })
+      .then((session) => session.startTurn({ turnId: "t1", text: "Say hi.", files: [] }));
+    await expect(opened).rejects.toBeInstanceOf(RulesNotHeldError);
+    expect(play.sent.map((frame) => frame.method)).not.toContain("turn/start");
+    expect(play.stops()).toBe(1);
+  });
+
+  it("#4320: a bot is given nothing when Codex started a denied server before its first message", async () => {
+    const label = "mcpServer/startupStatus/updated";
+    const play = playCodex("program_notices", { holdAt: [label] }, undefined, {
+      startProgram: lists([]).start,
+    });
+    const session = await play.open({ rules: { deny: ["mcp__docs"] } });
+    play.player.release(label);
+    await play.events.until(closed);
+    await expect(
+      session.startTurn({ turnId: "t1", text: "Say hi.", files: [] }),
+    ).rejects.toBeInstanceOf(RulesNotHeldError);
+    expect(play.sent.map((frame) => frame.method)).not.toContain("turn/start");
+  });
+
+  it("#4320: Codex's servers are reported only once it says which a rule can turn off", async () => {
+    const play = playCodex("program_notices", {}, undefined, { own: null });
+    const session = await play.open();
+    await session.startTurn({ turnId: "t1", text: "Say hi.", files: [] });
+    await play.events.until(ended);
+    expect(play.events.of("tools")).toEqual([]);
+  });
+
+  it("#4320: a run that has no server left says so, so what was kept of it goes", async () => {
+    const play = playCodex("late_item", {}, undefined, { startProgram: lists([]).start });
+    const session = await play.open({ rules: { deny: ["mcp__docs"] } });
+    await session.startTurn({
+      turnId: "t1",
+      text: recordedText(play.recording, "turn/start"),
+      files: [],
+    });
+    await play.events.until(ended);
+    expect(play.events.of("tools")).toEqual([{ type: "tools", tools: [], unheld: [] }]);
+  });
+
+  it("#4320: a server its program can't hold a rule for reads as not enforced", () => {
+    const rules: BotRules = { deny: ["mcp__docs", "mcp__mail"] };
+    expect(ruleStatuses(rules, RULES_ENFORCED.codex!, ["mcp__docs"])).toEqual({
+      deny: { mcp__docs: "not-enforced", mcp__mail: "bypassable" },
+    });
   });
 });
 

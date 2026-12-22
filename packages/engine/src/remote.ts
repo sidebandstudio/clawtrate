@@ -290,8 +290,8 @@ function fitsEvent(event: Members): boolean {
         ) && (event.commands as unknown[]).length <= MOST_COMMANDS
       );
     case "tools":
-      return (
-        Array.isArray(event.tools) && event.tools.length <= TOOLS_MAX && event.tools.every(isName)
+      return [event.tools, event.unheld ?? []].every(
+        (names) => Array.isArray(names) && names.length <= TOOLS_MAX && names.every(isName),
       );
     case "notice": {
       const { notice } = event;
