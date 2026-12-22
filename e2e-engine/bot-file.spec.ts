@@ -3,11 +3,13 @@
 // this check's own, after its review, each setting read back from that engine's `bot.json` and
 // the bot's own files there.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { BotReferences } from "@clawtrate/core";
 import { expect, test } from "@playwright/test";
-import { botFile, botNamed, keptBot, pictureBytes } from "./bot-folder.ts";
+import { botFile, botNamed, botsRoot, keptBot, pictureBytes } from "./bot-folder.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
-import { PNG, seedBot, seedFullBot } from "./seed.ts";
+import { PNG, seedBot, seedCommand, seedFullBot } from "./seed.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
@@ -94,6 +96,77 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
     expect(pictureBytes(madeId!, record.run)).toEqual(picture);
     expect(botFile(madeId!, "AGENTS.md", record.run)).toBe(AGENTS);
     expect(botFile(madeId!, "SOUL.md", record.run)).toBe(`${JOB}\n`);
+  } finally {
+    cleanUpEngine(record);
+  }
+});
+
+test("#3870: a bot exported and imported on another engine keeps the files its owner gave it, and only those", async ({
+  page,
+}) => {
+  const TRIP = { name: "trip.txt", text: "Train at 9:15 AM.\r\nPlatform 4\n" };
+  const NOTES = { name: "notes.md", text: "# Notes\n\nBring the keys.\n" };
+  const botId = await seedBot(URL, "Sorrel");
+  for (const file of [TRIP, NOTES])
+    await seedCommand(URL, (stamp) => ({ type: "addBotReference", botId, ...file, stamp }));
+  // One the bot wrote beside them itself.
+  writeFileSync(join(botsRoot(), botId, "references", "own.txt"), "The bot's own.\n");
+
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Sorrel(,|$)/ })
+    .click();
+  const pane = page.getByTestId("work-panel");
+  if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
+  await openBotSettings(page);
+  await pane.getByRole("button", { name: "Export…", exact: true }).click();
+  const dialog = page.getByTestId("export-bot");
+  const given = dialog.getByTestId("export-given");
+  await expect(given.getByRole("checkbox")).toHaveCount(2);
+  await expect(given).not.toContainText("own.txt");
+  for (const { name } of [TRIP, NOTES]) await given.getByRole("checkbox", { name }).check();
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    dialog.getByTestId("export-save").click(),
+  ]);
+  const file = readFileSync(await download.path());
+  expect(JSON.parse(file.toString("utf8"))).toMatchObject({
+    formatVersion: 2,
+    bot: { name: "Sorrel", references: [NOTES, TRIP] },
+  });
+
+  const record = engineRecord();
+  try {
+    const host = await startEngineHost(record, process.env.CLAWTRATE_E2E_STATIC!);
+    await page.goto(host.url);
+    await expect(page.getByTestId("plus")).toBeVisible();
+    await page.locator(".rail-footer .gateway-pill").click();
+    await page.getByRole("menuitem", { name: "Import a bot file…" }).click();
+    const review = page.getByTestId("import-bot");
+    await review.getByTestId("import-input").setInputFiles({
+      name: "sorrel.clawtrate-bot.json",
+      mimeType: "application/json",
+      buffer: file,
+    });
+    await expect(review.getByTestId("import-given")).toContainText("trip.txt");
+    expect(botNamed("Sorrel", record.run)).toBeNull();
+    await review.getByTestId("import-add").click();
+    await expect(review).toHaveCount(0);
+
+    const madeId = botNamed("Sorrel", record.run)!;
+    for (const { name, text } of [TRIP, NOTES])
+      expect(botFile(madeId, join("references", name), record.run)).toBe(text);
+    expect(existsSync(join(botsRoot(record.run), madeId, "references", "own.txt"))).toBe(false);
+    // They are the bot's given files there too, as its Knowledge page lists them.
+    const { files } = await seedCommand<BotReferences>(host.url, () => ({
+      type: "listBotReferences",
+      botId: madeId,
+    }));
+    expect(files.map(({ name, missing }) => [name, missing]).sort()).toEqual([
+      ["notes.md", false],
+      ["trip.txt", false],
+    ]);
   } finally {
     cleanUpEngine(record);
   }

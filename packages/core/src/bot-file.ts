@@ -1,19 +1,26 @@
 // A Clawtrate file (docs/parity.md F-049, F-265; docs/design/bots.md section 26): a bot moved
 // between gateways as Clawtrate's own JSON, read and written by this module alone. It carries
 // the bot's name, label and picture, its model by name and its effort, and AGENTS.md and SOUL.md
-// when the person chose them; never an account, a sign-in, tool settings or anything that grants
-// access. A file is untrusted: it is read in one order (its size, then the JSON, then the format
-// and its version, then every field's name at every level, then each field's type and limit,
-// then the picture), and the first check it fails refuses all of it, with only that reason.
+// when the person chose them, and the files the owner gave it that they chose (#3870); never an
+// account, a sign-in, tool settings or anything that grants access. A file is untrusted: it is
+// read in one order (its size, then the JSON, then the format and its version, then every field's
+// name at every level, then each field's type and limit, then the picture), and the first check
+// it fails refuses all of it, with only that reason.
 // Export checks its own file the same way before it is written.
 
 // The two bounds below are the desktop host's save limit (`MAX_SAVE_BYTES`, files.ts) and what
 // Clawtrate keeps of a picture (`MAX_PICTURE_CHARS`, avatar.ts), held here as numbers so this
 // module loads before those (a test holds them equal).
 import { fromBase64, utf8Bytes } from "./bytes.ts";
+import { GIVEN_FILE_REFUSED } from "./given-file-words.ts";
 
 export const BOT_FILE_FORMAT = "clawtrate.bot";
 export const BOT_FILE_VERSION = 1;
+/**
+ * The version of a file that holds files the owner gave the bot, and only of one: a file without
+ * any keeps version 1, which every Clawtrate opens.
+ */
+export const BOT_FILE_GIVEN_VERSION = 2;
 /** The whole file: what the desktop host saves at most. */
 export const MAX_BOT_FILE_BYTES = 5_242_880;
 /** `writtenBy`, `name`, `label`, `effort` and `model`: the engine's cap on a name. */
@@ -26,10 +33,19 @@ export const MAX_BOT_FILE_PICTURE_CHARS = 32_768;
 export const MAX_BOT_FILE_PICTURE_SIDE = 128;
 /** What the bot is for, in characters (code points): a bot's job (`MAX_BOT_JOB_CHARS`). */
 export const MAX_BOT_FILE_JOB_CHARS = 400;
+/** Files the owner gave the bot, at most (the engine's `REFERENCE_FILES_MAX`). */
+export const MAX_BOT_FILE_GIVEN = 50;
+/** One such file, in UTF-8 bytes (the engine's `BOT_FILE_MAX_BYTES`). */
+export const MAX_BOT_FILE_GIVEN_BYTES = 1_048_576;
+/** The longest name of one (the engine's `PLAIN_NAME_MAX_BYTES`; a plain name is ASCII). */
+export const MAX_BOT_FILE_GIVEN_NAME = 200;
 /** The file's name ending, offered by the save dialog and named in the import's drop area. */
 export const BOT_FILE_SUFFIX = ".clawtrate-bot.json";
 
 export type BotFileInstructions = { "AGENTS.md"?: string; "SOUL.md"?: string };
+
+/** A file the owner gave the bot: a plain name in its `references/`, and its text. */
+export type BotFileGiven = { name: string; text: string };
 
 /** What a Clawtrate file holds, once read. */
 export type BotFile = {
@@ -44,6 +60,8 @@ export type BotFile = {
   /** What the bot is for, as the person said it; null in a file without one (an older file). */
   job: string | null;
   instructions: BotFileInstructions;
+  /** The files the owner gave it; absent when it holds none. */
+  references?: BotFileGiven[];
 };
 
 export type BotFileRead = { ok: true; file: BotFile } | { ok: false; reason: string };
@@ -58,6 +76,7 @@ const PICTURE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"] as 
 const TOP_FIELDS = ["format", "formatVersion", "writtenBy", "bot"];
 const BOT_FIELDS = ["name", "label", "picture", "model", "effort", "job", "instructions"];
 const FILE_FIELDS = ["AGENTS.md", "SOUL.md"];
+const GIVEN_FIELDS = ["name", "text"];
 
 /** How the person reads a field's name. */
 const FIELD_WORDS: Record<string, string> = {
@@ -101,6 +120,52 @@ const record = (value: unknown): Record<string, unknown> | null =>
     : null;
 
 const quoted = (text: string) => `“${text.length > 64 ? `${text.slice(0, 63)}…` : text}”`;
+
+// The engine's rules for a file it is given (`addReferenceFile`; test/given-files-parity.test.ts
+// holds them alike): a plain name, which no path, link or hidden file is, never one Windows takes
+// for a device or the engine for its own half-written file; and text with no control character but
+// a tab or a line break.
+const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const DEVICE_NAME = /^(con|prn|aux|nul|com[0-9]|lpt[0-9])(\..*)?$/i;
+const isGivenName = (name: string) =>
+  name.length <= MAX_BOT_FILE_GIVEN_NAME &&
+  PLAIN_NAME.test(name) &&
+  !DEVICE_NAME.test(name) &&
+  !name.endsWith(".tmp");
+// eslint-disable-next-line no-control-regex
+const NOT_IN_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+
+/** A file's `references`, each held to the rules above; the reason of the first that isn't. */
+function givenFiles(value: unknown): BotFileGiven[] | string {
+  if (!Array.isArray(value)) return GIVEN_FILE_REFUSED.list(kind(value));
+  if (value.length > MAX_BOT_FILE_GIVEN)
+    return GIVEN_FILE_REFUSED.tooMany(value.length, MAX_BOT_FILE_GIVEN);
+  const files: BotFileGiven[] = [];
+  const named = new Map<string, string>();
+  for (const each of value as unknown[]) {
+    const entry = record(each);
+    if (!entry) return GIVEN_FILE_REFUSED.entry(kind(each));
+    const { name, text } = entry;
+    if (typeof name !== "string" || name === "") return GIVEN_FILE_REFUSED.noName;
+    const shown = quoted(name.replace(new RegExp(JOB_UNSAFE, "g"), " "));
+    if (!isGivenName(name)) return GIVEN_FILE_REFUSED.name(shown);
+    // A folder may take two names that differ only in capitals as one.
+    const other = named.get(name.toLowerCase());
+    if (other !== undefined)
+      return other === name
+        ? GIVEN_FILE_REFUSED.twice(shown)
+        : GIVEN_FILE_REFUSED.capitals(quoted(other), shown);
+    named.set(name.toLowerCase(), name);
+    if (text === undefined || text === null) return GIVEN_FILE_REFUSED.noText(shown);
+    if (typeof text !== "string") return GIVEN_FILE_REFUSED.text(shown, kind(text));
+    // Half of a pair is text JSON can carry and no file can hold.
+    if (NOT_IN_TEXT.test(text) || !text.isWellFormed()) return GIVEN_FILE_REFUSED.character(shown);
+    if (utf8Bytes(text).length > MAX_BOT_FILE_GIVEN_BYTES)
+      return GIVEN_FILE_REFUSED.tooLarge(shown, megabytes(MAX_BOT_FILE_GIVEN_BYTES));
+    files.push({ name, text });
+  }
+  return files;
+}
 
 /**
  * UTF-8 text, or null for bytes that aren't: an overlong form, a surrogate, a code point past
@@ -207,12 +272,15 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
   // 3. The format and its version.
   const top = record(root);
   if (!top || top.format !== BOT_FILE_FORMAT) return refuse("It isn't a Clawtrate bot file.");
-  if (top.formatVersion !== BOT_FILE_VERSION)
+  const withGiven = top.formatVersion === BOT_FILE_GIVEN_VERSION;
+  if (top.formatVersion !== BOT_FILE_VERSION && !withGiven) {
+    const read = `version of Clawtrate reads versions ${BOT_FILE_VERSION} and ${BOT_FILE_GIVEN_VERSION}.`;
     return refuse(
       typeof top.formatVersion === "number" && Number.isFinite(top.formatVersion)
-        ? `Its format version is ${top.formatVersion}, and this version of Clawtrate reads version ${BOT_FILE_VERSION}.`
-        : `Its format version isn't one Clawtrate reads. This version of Clawtrate reads version ${BOT_FILE_VERSION}.`,
+        ? `Its format version is ${top.formatVersion}, and this ${read}`
+        : `Its format version isn't one Clawtrate reads. This ${read}`,
     );
+  }
   // 4. Every field's name, at every level.
   const unknown = (fields: Record<string, unknown>, known: string[]) =>
     Object.keys(fields).find((key) => !known.includes(key));
@@ -220,8 +288,11 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
   const instructions = bot ? record(bot.instructions) : null;
   const extra =
     unknown(top, TOP_FIELDS) ??
-    (bot ? unknown(bot, BOT_FIELDS) : undefined) ??
-    (instructions ? unknown(instructions, FILE_FIELDS) : undefined);
+    (bot ? unknown(bot, withGiven ? [...BOT_FIELDS, "references"] : BOT_FIELDS) : undefined) ??
+    (instructions ? unknown(instructions, FILE_FIELDS) : undefined) ??
+    (Array.isArray(bot?.references) ? bot.references : [])
+      .map((each) => unknown(record(each) ?? {}, GIVEN_FIELDS))
+      .find((field) => field !== undefined);
   if (extra !== undefined)
     return refuse(`It has a field Clawtrate doesn't read: ${quoted(extra)}.`);
   // 5. Each field's type and limit.
@@ -293,6 +364,8 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
       return refuse(`Its ${name} is larger than ${megabytes(MAX_BOT_FILE_INSTRUCTION_BYTES)}.`);
     files[name] = value;
   }
+  const references = bot.references === undefined ? [] : givenFiles(bot.references);
+  if (typeof references === "string") return refuse(references);
   if (bot.picture !== undefined && bot.picture !== null && typeof bot.picture !== "string")
     return refuse(`Its picture is ${kind(bot.picture)}, not text.`);
   // 6. The picture.
@@ -312,18 +385,17 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
       effort: fields.effort ?? null,
       job,
       instructions: files,
+      ...(references.length > 0 ? { references } : {}),
     },
   };
 }
 
-/**
- * The bytes of a Clawtrate file for these values, checked as an import would check them; throws
- * the reason when they wouldn't pass. Only the instruction files given are written.
- */
-export function writeBotFile(file: BotFile): Uint8Array {
+/** The bytes of a Clawtrate file for these values, unchecked: their count is the file's size. */
+export function botFileBytes(file: BotFile): Uint8Array {
+  const given = file.references !== undefined && file.references.length > 0;
   const body = {
     format: BOT_FILE_FORMAT,
-    formatVersion: BOT_FILE_VERSION,
+    formatVersion: given ? BOT_FILE_GIVEN_VERSION : BOT_FILE_VERSION,
     writtenBy: file.writtenBy,
     bot: {
       name: file.name,
@@ -334,9 +406,19 @@ export function writeBotFile(file: BotFile): Uint8Array {
       // Left out when there is none, so the file still opens where a job isn't read.
       ...(file.job !== null ? { job: file.job } : {}),
       ...(Object.keys(file.instructions).length > 0 ? { instructions: file.instructions } : {}),
+      ...(given ? { references: file.references } : {}),
     },
   };
-  const bytes = utf8Bytes(`${JSON.stringify(body, null, 2)}\n`);
+  return utf8Bytes(`${JSON.stringify(body, null, 2)}\n`);
+}
+
+/**
+ * The bytes of a Clawtrate file for these values, checked as an import would check them; throws
+ * the reason when they wouldn't pass. Only the instruction files and the owner's files given are
+ * written.
+ */
+export function writeBotFile(file: BotFile): Uint8Array {
+  const bytes = botFileBytes(file);
   const read = readBotFile(bytes);
   if (!read.ok) throw new Error(read.reason);
   return bytes;

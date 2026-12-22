@@ -3,15 +3,27 @@
 // the values shown and the files ticked, and hands them to the host's save dialog (a browser
 // downloads). It only reads, so every tier has it. Nothing is uploaded or sent anywhere: the
 // file goes only where the person saves it. "Try again" after a failed save sends the same bytes.
+// The files the owner gave the bot (#3870) are each read once chosen, and Export waits for them and
+// for a file of at most 5 MB.
 
 import {
+  botFileBytes,
   botFileName,
+  GIVEN_FILE_READING,
+  GIVEN_FILES_NEED,
+  GIVEN_FILES_TOO_LARGE,
+  givenFileLine,
+  givenFilesHeading,
+  givenFileUnread,
+  MAX_BOT_FILE_BYTES,
+  NO_GIVEN_FILES,
   writeBotFile,
   type BotExportRead,
+  type BotFile,
   type GatewayAccount,
   type SaveResult,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
 import { CloseIcon, ChevronIcon } from "../icons.tsx";
 import { newestOnly } from "./delete-words.ts";
@@ -34,6 +46,7 @@ import {
   saveView,
   shownBytesKey,
   SHOW,
+  sizeWords,
   WAITING_SAVE,
   type SaveView,
 } from "./file-words.ts";
@@ -54,6 +67,13 @@ type Phase =
       bytes: Uint8Array;
       view: SaveView;
     };
+
+/** A file the owner gave the bot, once chosen: its text, null while it is read. */
+type Given = ReadonlyMap<string, string | null>;
+const textsOf = (given: Given) =>
+  [...given]
+    .flatMap(([name, text]) => (text === null ? [] : [{ name, text }]))
+    .sort((a, b) => (a.name < b.name ? -1 : 1));
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -93,6 +113,9 @@ export function ExportBot({
   const bridge = useBridge();
   const [phase, setPhase] = useState<Phase>({ at: "reading" });
   const [chosen, setChosen] = useState<Set<"AGENTS.md" | "SOUL.md">>(() => new Set());
+  const [given, setGiven] = useState<Given>(() => new Map());
+  // Those that couldn't be read when they were chosen.
+  const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set());
   const [said, setSaid] = useState("");
   // What the bot is for, as the file will hold it: its text behind Show.
   const [jobShown, setJobShown] = useState(false);
@@ -111,19 +134,37 @@ export function ExportBot({
       bridge.invoke({ type: "readBotExport", botId: bot.id }).then(
         async (read) => {
           const picture = await decodePicture(read);
+          // The chosen files the bot still has, read again; one that can't be read isn't chosen.
+          const again = await Promise.all(
+            (read.references ?? [])
+              .filter((file) => given.has(file.name))
+              .map(({ name }) =>
+                bridge.invoke({ type: "readBotReference", botId: bot.id, name }).then(
+                  ({ text }) => ({ name, text }),
+                  () => null,
+                ),
+              ),
+          );
           if (!live.current || !newest()) return;
+          const stillGiven = new Map(
+            again.flatMap((file) => (file === null ? [] : [[file.name, file.text] as const])),
+          );
+          setGiven(stillGiven);
+          setUnread(new Set());
           setPhase({
             at: "review",
             read,
             picture,
-            changed: before !== null && before.key !== shownBytesKey(read, [...chosen]),
+            changed:
+              before !== null &&
+              before.key !== shownBytesKey(read, [...chosen], textsOf(stillGiven)),
           });
         },
         (error: unknown) =>
           live.current && newest() && setPhase({ at: "read-failed", message: message(error) }),
       );
     },
-    [bridge, bot.id, beginRead, chosen],
+    [bridge, bot.id, beginRead, chosen, given],
   );
   // Read once when the dialog opens; Reload reads again.
   const opened = useRef(false);
@@ -134,22 +175,63 @@ export function ExportBot({
   }, [load]);
 
   // The file from the values shown and the files ticked; the source isn't read again.
-  const bytesOf = (read: BotExportRead, picture: Picture): Uint8Array =>
-    writeBotFile({
-      writtenBy: `Clawtrate ${version}`,
-      name: read.name,
-      label: read.label,
-      picture: read.picture?.kind === "inline" && picture ? read.picture.url : null,
-      model: read.model,
-      effort: read.effort,
-      job: read.job,
-      instructions: Object.fromEntries(
-        [...chosen].flatMap((name) => {
-          const file = read.files[name];
-          return file.state === "present" ? [[name, file.text]] : [];
-        }),
-      ),
-    });
+  const fileOf = (read: BotExportRead, picture: Picture): BotFile => ({
+    writtenBy: `Clawtrate ${version}`,
+    name: read.name,
+    label: read.label,
+    picture: read.picture?.kind === "inline" && picture ? read.picture.url : null,
+    model: read.model,
+    effort: read.effort,
+    job: read.job,
+    instructions: Object.fromEntries(
+      [...chosen].flatMap((name) => {
+        const file = read.files[name];
+        return file.state === "present" ? [[name, file.text]] : [];
+      }),
+    ),
+    references: textsOf(given),
+  });
+  const shown = phase.at === "review" ? phase : null;
+  const size = useMemo(
+    () =>
+      shown === null || given.size === 0
+        ? 0
+        : botFileBytes(fileOf(shown.read, shown.picture)).length,
+    // The file is made of these, as shown.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shown?.read, shown?.picture, given, chosen],
+  );
+  const tooLarge = size > MAX_BOT_FILE_BYTES;
+
+  const choose = (name: string, on: boolean) => {
+    const put = (text: string | null | undefined) =>
+      setGiven((was) => {
+        const next = new Map(was);
+        if (text === undefined) next.delete(name);
+        else next.set(name, text);
+        return next;
+      });
+    const failed = (is: boolean) =>
+      setUnread((was) => {
+        const next = new Set(was);
+        if (is) next.add(name);
+        else next.delete(name);
+        return next;
+      });
+    failed(false);
+    if (!on) return put(undefined);
+    put(null);
+    bridge.invoke({ type: "readBotReference", botId: bot.id, name }).then(
+      // Not one the person has left out again meanwhile.
+      ({ text }) =>
+        live.current && setGiven((was) => (was.has(name) ? new Map(was).set(name, text) : was)),
+      () => {
+        if (!live.current) return;
+        put(undefined);
+        failed(true);
+      },
+    );
+  };
 
   const save = (read: BotExportRead, picture: Picture, bytes: Uint8Array) => {
     setPhase({ at: "saving", read, picture, bytes });
@@ -353,6 +435,38 @@ export function ExportBot({
             );
           })}
         </ul>
+        {read.references !== undefined && read.references.length > 0 && (
+          <>
+            <h3 className="b-group">{givenFilesHeading(read.name)}</h3>
+            <p className="b-hint">{GIVEN_FILES_NEED}</p>
+            <ul className="b-copy-checks" data-testid="export-given">
+              {read.references.map((file) => {
+                const text = given.get(file.name);
+                return (
+                  <li key={file.name}>
+                    <label className="b-delete-check b-copy-check">
+                      <input
+                        type="checkbox"
+                        checked={text !== undefined}
+                        disabled={busy}
+                        onChange={(event) => choose(file.name, event.target.checked)}
+                      />
+                      <span>{givenFileLine(file.name, sizeWords(file.size))}</span>
+                    </label>
+                    {text === null && <Wait>{GIVEN_FILE_READING}</Wait>}
+                    {typeof text === "string" && <pre className="b-export-text">{text}</pre>}
+                    {unread.has(file.name) && (
+                      <p className="b-field-error" role="alert">
+                        {givenFileUnread(file.name)}
+                      </p>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+            {given.size === 0 && <p className="b-hint">{NO_GIVEN_FILES}</p>}
+          </>
+        )}
         <Note tone="warn">
           <p>{EXPORT_WARNING}</p>
         </Note>
@@ -362,6 +476,11 @@ export function ExportBot({
             <li key={line}>{line}</li>
           ))}
         </ul>
+        {tooLarge && (
+          <Note tone="danger" testId="export-too-large">
+            <p>{GIVEN_FILES_TOO_LARGE}</p>
+          </Note>
+        )}
         {busy && <Wait>{WAITING_SAVE}</Wait>}
       </>
     );
@@ -371,7 +490,7 @@ export function ExportBot({
           type="button"
           className="button"
           disabled={busy}
-          onClick={() => load({ key: shownBytesKey(read, [...chosen]) })}
+          onClick={() => load({ key: shownBytesKey(read, [...chosen], textsOf(given)) })}
         >
           Reload from {on ?? "gateway"}
         </button>
@@ -379,11 +498,11 @@ export function ExportBot({
           type="button"
           className="button"
           data-variant="primary"
-          disabled={busy}
+          disabled={busy || tooLarge || [...given.values()].includes(null)}
           data-testid="export-save"
           onClick={() => {
             try {
-              save(read, picture, bytesOf(read, picture));
+              save(read, picture, writeBotFile(fileOf(read, picture)));
             } catch (error) {
               setPhase({ at: "read-failed", message: message(error) });
             }
