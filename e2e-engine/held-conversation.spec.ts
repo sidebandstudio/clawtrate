@@ -144,7 +144,9 @@ test.describe("on a read-only device", () => {
 
       const card = reader.getByTestId("approval-card");
       await expect(card).toContainText("Empty the rain barrel?");
-      await expect(reader.getByTestId("read-only-wait")).toContainText("on a read-only connection");
+      await expect(reader.getByTestId("read-only-wait")).toContainText(
+        "This device can read it but not answer it.",
+      );
       await expect(card).toContainText(
         "You can read this request but not answer it from this device.",
       );
