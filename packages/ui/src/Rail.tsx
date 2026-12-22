@@ -528,10 +528,7 @@ function TaskRows({
   const local = actions && "renaming" in actions ? actions : null;
   const away = home && !home.current;
   const offline = home && !home.connected;
-  // Its machine isn't connected: a task with a message waiting for it says so where its time was.
-  const machineAway = useClawtrateSelector(
-    (state) => awayMachine(state.workMachines, bot.worksOn) !== undefined,
-  );
+  const workMachines = useClawtrateSelector((state) => state.workMachines);
   const currentKey = !away && selection.bot?.id === bot.id ? (selection.task?.key ?? null) : null;
   const all = selection.showAll.has(rowKey(bot, home));
   const rows = sortTasksPinnedFirst([
@@ -681,7 +678,8 @@ function TaskRows({
                 <RunTime start={task.runStartedAt} />
               )}
               <span className="task-mark" aria-hidden="true">
-                {state === "queued" && machineAway ? (
+                {/* A run waiting for a machine that isn't connected says so where its time was. */}
+                {state === "queued" && awayMachine(workMachines, task.waitsFor) ? (
                   <span className="task-time">{WORKS_ON_WORDS.waiting}</span>
                 ) : state ? (
                   <StateMark state={state} />

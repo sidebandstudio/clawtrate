@@ -109,7 +109,7 @@
       - dialog "Move Otto to Mac mini?":
         - heading "Move Otto to Mac mini?" [level=2]
         - button "Close"
-        - paragraph: From its next task, Otto works on Mac mini, and its working files stay on this Mac. Choose what it runs on there.
+        - paragraph: From its next task, Otto works on Mac mini on the subscription you choose, and its working files stay on this Mac.
         - radiogroup "Runs on":
           - listitem:
             - radio "Claude Code Signed in on Mac mini"

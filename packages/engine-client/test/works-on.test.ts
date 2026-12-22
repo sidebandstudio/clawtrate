@@ -1,6 +1,6 @@
 // Where a bot works, as the engine's client folds it: the machines bots work on and their own
 // sign-ins from the shell, a bot's machine, a bot back with no subscription chosen, a task whose
-// machine cut its run off, and a run its machine took back to waiting.
+// machine cut its run off, a run its machine took back to waiting, and the machine a run is bound to.
 import { initialState } from "@clawtrate/core";
 import type { ServerFrame, StoredEvent, Task } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
@@ -69,6 +69,29 @@ const shell = (more: Partial<Extract<ServerFrame, { t: "shell" }>> = {}) =>
   }) as Extract<ServerFrame, { t: "shell" }>;
 const read = { gatewayId: "engine", target: 1, connectedAt: 7 };
 
+let sequence = 0;
+const event = (kind: string, payload: Record<string, unknown>): StoredEvent => ({
+  sequence: ++sequence,
+  eventId: `e${sequence}`,
+  commandId: `c${sequence}`,
+  taskId: "t1",
+  kind,
+  occurredAt: AT + sequence,
+  payload,
+});
+const empty = () =>
+  fromSnapshot({
+    t: "task.snapshot",
+    taskId: "t1",
+    sequence: 0,
+    task: { ...task, status: "idle" },
+    messages: [],
+    turns: [],
+    items: [],
+    requests: [],
+    earlier: false,
+  } as never);
+
 describe("where a bot works", () => {
   it("F-046: the machines bots work on, with the sign-ins said there, each bot's machine and a run cut off reach the state", () => {
     const machines = [
@@ -110,28 +133,7 @@ describe("where a bot works", () => {
   });
 
   it("F-046: a run its machine took back to waiting no longer shows as running, and its message waits for that machine", () => {
-    let sequence = 0;
-    const event = (kind: string, payload: Record<string, unknown>): StoredEvent => ({
-      sequence: ++sequence,
-      eventId: `e${sequence}`,
-      commandId: `c${sequence}`,
-      taskId: "t1",
-      kind,
-      occurredAt: AT + sequence,
-      payload,
-    });
-    const empty = fromSnapshot({
-      t: "task.snapshot",
-      taskId: "t1",
-      sequence: 0,
-      task: { ...task, status: "idle" },
-      messages: [],
-      turns: [],
-      items: [],
-      requests: [],
-      earlier: false,
-    } as never);
-    const begun = applyEvents(empty, [
+    const begun = applyEvents(empty(), [
       event("message.sent", {
         messageId: "m1",
         role: "person",
@@ -158,5 +160,45 @@ describe("where a bot works", () => {
     expect(waiting.outbox).toMatchObject([
       { id: "m1", status: "queued", runId: "u1", waitsFor: MACHINE },
     ]);
+  });
+
+  it("F-046: a message sent live waits for the machine its turn was bound to as it was queued, and one bound to none waits for nothing", () => {
+    const live = applyEvents(empty(), [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Plan the launch.",
+        ordinal: 1,
+        startsTurn: "u1",
+        worksOn: MACHINE,
+      }),
+      event("message.sent", {
+        messageId: "m2",
+        role: "person",
+        text: "Then the notes.",
+        ordinal: 2,
+        startsTurn: "u2",
+      }),
+      event("turn.queued", { turnId: "u3", messageId: "m2", handed: false, worksOn: MACHINE }),
+    ]);
+    expect(live.turns).toMatchObject([
+      { id: "u1", worksOn: MACHINE },
+      { id: "u2" },
+      { id: "u3", worksOn: MACHINE },
+    ]);
+    expect(live.turns[1]).not.toHaveProperty("worksOn");
+    const shown = transcriptOf("t1", live, AT, undefined, [{ id: "pip", name: "Pip" }], {});
+    expect(shown.outbox.find((message) => message.id === "m1")).toMatchObject({
+      waitsFor: MACHINE,
+    });
+  });
+
+  it("F-046: a task whose next run waits for a machine says which, from the shell", () => {
+    const waits = shell();
+    waits.tasks = [
+      { ...waits.tasks[0]!, status: "queued", cutOff: undefined, waitsFor: MACHINE },
+    ] as never;
+    const state = foldShell(initialState, waits, read);
+    expect(state.tasksByBot.pip?.[0]).toMatchObject({ status: "queued", waitsFor: MACHINE });
   });
 });

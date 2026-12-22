@@ -257,7 +257,11 @@ function run(
   } else {
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
-    const sent = sendToTask(state, task(), checkIn.text, newId, { checkInId: checkIn.id, ...from });
+    const sent = sendToTask(state, task(), checkIn.text, newId, {
+      checkInId: checkIn.id,
+      ...from,
+      botId: checkIn.botId,
+    });
     events.push(...sent.events);
     effects = sent.effects;
     // The turn its message starts, from that message: a retry cancelled ahead of it comes first.

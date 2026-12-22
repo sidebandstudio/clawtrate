@@ -128,6 +128,8 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
     resetsAt: null,
     stopReason: null,
     handed: event.payload.handed === true,
+    // Bound as it was queued: what it waits for, whatever its bot moves to since.
+    ...(typeof event.payload.worksOn === "string" && { worksOn: event.payload.worksOn }),
   };
 }
 

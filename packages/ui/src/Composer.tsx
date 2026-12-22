@@ -2136,7 +2136,7 @@ export function Composer({
       <ShelfRow
         key={message.id}
         message={message}
-        waitsFor={awayMachine(workMachines, message.waitsFor ?? bot.worksOn)?.name}
+        waitsFor={awayMachine(workMachines, message.waitsFor)?.name}
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}

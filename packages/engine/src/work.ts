@@ -761,11 +761,6 @@ export interface Work {
 }
 
 /**
- * Keeps this computer linked to the home it joined while its switch is on, dialling again by
- * itself whenever the link is lost, and tells the home of a Leave not yet confirmed. Its rules are
- * read again whenever its home folder changes, and on each of the home's pings.
- */
-/**
  * Each offered agent's own sign-in on this computer, as a look of its program finds it, by kind:
  * an agent whose adapter can't look is left out. A look never rejects.
  */
@@ -793,6 +788,11 @@ async function signInsHere(
   return Object.fromEntries(await Promise.all(looks));
 }
 
+/**
+ * Keeps this computer linked to the home it joined while its switch is on, dialling again by
+ * itself whenever the link is lost, and tells the home of a Leave not yet confirmed. Its rules are
+ * read again whenever its home folder changes, and on each of the home's pings.
+ */
 export function startWork(options: WorkOptions): Work {
   const { home, agents, env, signal, clock = SYSTEM_CLOCK, log } = options;
   const { botsRoot } = prepareHome(home);
@@ -1154,6 +1154,7 @@ export function startWork(options: WorkOptions): Work {
       }
       let refused: "ended" | "lost" | undefined;
       let serving: Served | undefined;
+      let look = (): void => {};
       const unlink = (): void => {
         if (link?.socket === socket) link = undefined;
         serving?.close();
@@ -1191,8 +1192,9 @@ export function startWork(options: WorkOptions): Work {
         if (link?.socket === socket) {
           if (typeof frame?.t !== "string") socket.terminate();
           else if (frame.t === "work" && isObject(frame.body)) {
-            if (refusal(joined) === undefined) serving?.receive(frame.body);
-            else check();
+            if (refusal(joined) !== undefined) check();
+            else if (frame.body.kind === "look") look();
+            else serving?.receive(frame.body);
           }
           return;
         }
@@ -1210,12 +1212,19 @@ export function startWork(options: WorkOptions): Work {
           .filter(([kind]) => isOffered(kind))
           .map(([kind, adapter]) => [kind, adapter.capabilities()]);
         out({ kind: "agents", agents: Object.fromEntries(offered) });
-        // Then what each one's own sign-in here is, once looked at: the home moves a bot here only
-        // onto one signed in (#2534). Said again as a list of the same agents.
-        void signInsHere(agents, env, home, signal).then((signIns) => {
-          if (link?.socket === socket && Object.keys(signIns).length > 0)
-            out({ kind: "agents", agents: Object.fromEntries(offered), signIns });
-        });
+        // Then what each one's own sign-in here is, once looked at, and again whenever the home
+        // asks: it moves a bot here only onto one signed in (#2534). One look at a time.
+        let looking = false;
+        look = () => {
+          if (looking) return;
+          looking = true;
+          void signInsHere(agents, env, home, signal).then((signIns) => {
+            looking = false;
+            if (link?.socket === socket && Object.keys(signIns).length > 0)
+              out({ kind: "agents", agents: Object.fromEntries(offered), signIns });
+          });
+        };
+        look();
         welcomed();
         check();
       });

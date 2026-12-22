@@ -708,7 +708,7 @@ function outgoing(
       ...(message.commandId && { idempotencyKey: message.commandId }),
     }),
     ...(message.call && { callId: message.call.id }),
-    // Known from a snapshot: a turn queued since is bound where its bot worked then.
+    // Where its turn was bound as it was queued, whatever its bot moved to since.
     ...(turn.worksOn !== undefined && { waitsFor: turn.worksOn }),
   };
 }

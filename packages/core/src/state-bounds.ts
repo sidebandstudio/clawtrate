@@ -1621,6 +1621,7 @@ const task = flagged<Task>()({
   stillSettingUp: ID,
   filesRev: NUMBER,
   cutOff: FLAG,
+  waitsFor: ID,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);

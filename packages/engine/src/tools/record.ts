@@ -490,7 +490,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       ? `${checked.body}\n\nThese files were attached but stayed in the chat this task came ` +
         `from: ${left.join(", ")}. If you need them, say so.`
       : checked.body;
-    const sent = sendToTask(state, taskId, brief, newId, files.length ? { files } : {});
+    const sent = sendToTask(state, taskId, brief, newId, { ...(files.length && { files }), botId });
     const [message, ...rest] = sent.events;
     if (message === undefined) throw new Error("A sent message has its event.");
     if (files.length) message.payload.copiedFromTask = parent.id;

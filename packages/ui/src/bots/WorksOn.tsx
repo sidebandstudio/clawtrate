@@ -116,17 +116,19 @@ function MachineRunsOn({
   const logo = engineAgentLogo(agent);
   const state = machine.agents?.find((each) => each.agent === agent)?.state;
   const line = !machine.connected
-    ? { text: awayLine(machine), warn: true }
-    : state === "ready"
-      ? { text: W.signedInOn(machine.name), warn: false }
-      : { text: W.notSignedIn(agentWord(agent), machine.name), warn: true };
+    ? awayLine(machine)
+    : machine.agents === undefined
+      ? W.notReported(machine.name)
+      : state === "ready"
+        ? W.signedInOn(machine.name)
+        : W.notSignedIn(agentWord(agent), machine.name);
   return (
     <div>
       <button
         type="button"
         className="b-open"
         data-bs="subscription"
-        aria-label={openLabel([RUNS_ON_WORDS.row, agentWord(agent), line.text])}
+        aria-label={openLabel([RUNS_ON_WORDS.row, agentWord(agent), line])}
         onClick={onOpen}
       >
         <span className="b-open-body b-runs-on">
@@ -137,9 +139,7 @@ function MachineRunsOn({
             {logo && <AgentLogo logo={logo} className="b-value-logo" />}
             <span>{agentWord(agent)}</span>
           </span>
-          <small className="b-runs-on-line" data-tone={line.warn ? "warn" : undefined}>
-            {line.text}
-          </small>
+          <small className="b-runs-on-line">{line}</small>
         </span>
         <ChevronIcon />
       </button>
@@ -149,9 +149,9 @@ function MachineRunsOn({
 
 /**
  * What is signed in at `to` (null: this engine's computer), as it was said: one there is chosen
- * already; with several, none is, until the person picks. A machine not connected can't say, so
- * nothing moves to it. Move is the engine's to refuse, in its own words, when what was chosen went
- * away before it came.
+ * already; with several, none is, until the person picks. A machine not connected, or that hasn't
+ * said, can't be moved to. Move is the engine's to refuse, in its own words, when what was chosen
+ * went away before it came. Each state is plain words; only a refusal is an alert.
  */
 function MoveSheet({
   bot,
@@ -209,12 +209,17 @@ function MoveSheet({
       : null;
   const chosen =
     kept?.account ?? (picked === null && choices.length === 1 ? choices[0]!.account : null);
-  const none =
-    away === null && choices.length === 0
-      ? target?.agents?.length
-        ? target.agents.map(({ agent }) => W.notSignedIn(agentWord(agent), name))
-        : [W.nothingSignedIn(name)]
-      : [];
+  const notReported = target?.connected === true && target.agents === undefined;
+  const states =
+    away !== null
+      ? [away]
+      : notReported
+        ? [W.notReported(name)]
+        : choices.length > 0
+          ? [gone]
+          : target?.agents?.length
+            ? target.agents.map(({ agent }) => W.notSignedIn(agentWord(agent), name))
+            : [W.nothingSignedIn(name)];
   const canMove = chosen !== null && chosen !== current && !busy && connection.canAdmin;
   const move = async () => {
     if (!canMove) return;
@@ -285,13 +290,18 @@ function MoveSheet({
               })}
             </ul>
           )}
-          {[away, gone, ...none, error].map(
+          {states.map(
             (line) =>
               line !== null && (
-                <p key={line} className="b-field-error" role="alert">
+                <p key={line} className="b-hint">
                   {line}
                 </p>
               ),
+          )}
+          {away === null && error !== null && (
+            <p className="b-field-error" role="alert">
+              {error}
+            </p>
           )}
         </div>
         <footer className="b-foot">

@@ -22,6 +22,7 @@ import type {
   SessionEvent,
   ToolServer,
 } from "@clawtrate/agents";
+import { LOOK_DEADLINE_MS } from "./agents/setup.ts";
 import { messagesOf, onlyDiscovery } from "./tool-proxy.ts";
 import { CALL_TURN_HEADER, MAX_TOOL_REQUEST_BYTES } from "./tools/server.ts";
 import type { Payload } from "./types.ts";
@@ -51,9 +52,16 @@ export interface MachineHub {
   linked(machineId: string): boolean;
   /**
    * The state of each agent's own sign-in there, by kind, as the machine last said it on a link
-   * that is ready; undefined while none is. An agent it said nothing of is left out.
+   * that is ready; undefined while none is, or while it has said none, as an older build. An
+   * agent it said nothing of is left out.
    */
   signIns(machineId: string): Readonly<Record<string, SignInState>> | undefined;
+  /**
+   * Asks a linked machine that says its sign-ins to look at them again, and settles once it has
+   * said them, or after `LOOK_DEADLINE_MS`, or once its link is gone: what it said is then
+   * `signIns`. At once for a machine not linked or that says none.
+   */
+  look(machineId: string): Promise<void>;
   /**
    * The runner's: the socket `session` was opened on closed while it was open, so how its turn
    * ended there can't be known, even when its machine has linked again since.
@@ -410,8 +418,10 @@ interface Link {
   readonly send: (body: Payload) => void;
   /** What its agents can do, as the machine said once linked. */
   agents: Record<string, AgentCapabilities>;
-  /** Each of those agents' own sign-in there, once the machine has looked. */
-  signIns: Record<string, SignInState>;
+  /** Each of those agents' own sign-in there, once the machine has looked; an older one never says. */
+  signIns: Record<string, SignInState> | undefined;
+  /** Each look asked of it, waiting for the next sign-ins it says. */
+  readonly looks: Set<() => void>;
   /** The machine has said what its agents can do: only then do turns run on it. */
   ready: boolean;
   readonly sessions: Map<string, Remote>;
@@ -757,7 +767,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       const link: Link = {
         send,
         agents: {},
-        signIns: {},
+        signIns: undefined,
+        looks: new Set(),
         ready: false,
         sessions: new Map(),
         calls: new Map(),
@@ -778,6 +789,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           if (link.closed) return;
           switch (body.kind) {
             case "agents": {
+              // Counted as a list is: what it says goes to every app that follows the shell.
+              if (link.ready && !heardNow()) return;
               const said = isObject(body.agents) ? body.agents : {};
               link.agents = Object.fromEntries(
                 Object.entries(said).flatMap(([agent, value]) => {
@@ -785,13 +798,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                   return capabilities === undefined ? [] : [[agent, capabilities]];
                 }),
               );
-              const looked = isObject(body.signIns) ? body.signIns : {};
-              link.signIns = Object.fromEntries(
-                Object.entries(looked).filter(
-                  ([agent, state]) =>
-                    Object.hasOwn(link.agents, agent) && SIGN_IN_STATES.includes(state as string),
-                ),
-              ) as Record<string, SignInState>;
+              if (isObject(body.signIns)) {
+                link.signIns = Object.fromEntries(
+                  Object.entries(body.signIns).filter(
+                    ([agent, state]) =>
+                      Object.hasOwn(link.agents, agent) && SIGN_IN_STATES.includes(state as string),
+                  ),
+                ) as Record<string, SignInState>;
+                for (const settle of link.looks) settle();
+              }
               // What waits for it is started once a link is ready: another list only says it again.
               if (link.ready) return;
               link.ready = true;
@@ -845,6 +860,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         },
         close() {
           link.closed = true;
+          for (const settle of link.looks) settle();
           if (links.get(machineId) === link) links.delete(machineId);
           for (const waiting of link.calls.values()) waiting.reject(new MachineGoneError());
           link.calls.clear();
@@ -858,6 +874,20 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     signIns(machineId) {
       const link = links.get(machineId);
       return link?.ready === true ? link.signIns : undefined;
+    },
+    look(machineId) {
+      const link = links.get(machineId);
+      if (link?.ready !== true || link.signIns === undefined) return Promise.resolve();
+      return new Promise((resolve) => {
+        const timer = setTimeout(settle, LOOK_DEADLINE_MS);
+        function settle(): void {
+          clearTimeout(timer);
+          link!.looks.delete(settle);
+          resolve();
+        }
+        link.looks.add(settle);
+        link.send({ kind: "look" });
+      });
     },
     dropped: (session) => linkOf.get(session)?.closed === true,
     adapter(machineId, asked) {

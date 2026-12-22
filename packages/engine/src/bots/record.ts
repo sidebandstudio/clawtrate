@@ -604,6 +604,12 @@ export const notConnectedLine = (machine = "That machine", bot: string): string 
 /** Why a move is refused on a subscription not signed in there as the move was made. */
 export const signedOutThereLine = (agent: string, machine: string | undefined, bot: string) =>
   `${agent} isn't signed in ${machine === undefined ? "here" : `on ${machine}`} now, so ${bot} stayed where it was.`;
+/** Why a move is refused to a machine that has said nothing of its sign-ins, as an older one. */
+export const notReportedLine = (machine = "That machine", bot: string): string =>
+  `${machine} hasn't said what is signed in there, so ${bot} stayed where it was.`;
+/** Why a bot on another machine isn't moved onto another sign-in but by a move, which checks it. */
+export const onAMachineLine = (bot: string): string =>
+  `${bot} works on another machine, so what it runs on there changes only in its settings, under Where it works.`;
 
 /**
  * Why Undo of a bot's own change of what a bot runs on is refused once it is gone or undone, or
@@ -1106,12 +1112,19 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (!isOffered(row.agent)) return { refused: NOT_OFFERED_LINE };
       const agent = (change.agent ?? row.agent) as BotAgent;
       // A new agent without a subscription named runs on that agent's default.
-      const subscription =
+      const named =
         "subscription" in payload
           ? subscriptionFor(state, payload.subscription, agent)
           : agent === row.agent
             ? undefined
             : agent;
+      // On another machine only a move, which checks the sign-in there, changes what it runs on;
+      // the one it runs on, named again, changes nothing and is no choice made here.
+      const there = row.worksOn !== null && command.kind !== "bot.move";
+      if (there && (agent !== row.agent || (named !== undefined && named !== row.subscription))) {
+        return { refused: onAMachineLine(row.name) };
+      }
+      const subscription = there ? undefined : named;
       // Moved to a subscription of an agent that needs a model chosen, with none named: it starts
       // on that one's own, as a new bot does, since a choice made elsewhere is no choice there.
       if (CHOICE_REQUIRED[agent] && subscription !== undefined && !("model" in payload)) {
@@ -1154,14 +1167,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
         if (subscription !== undefined)
           events.push(...cancelRetriesForMove(state, row.id, subscription));
-        // Only a subscription the person named is chosen. A new agent's default, on a bot working
-        // on another machine, is what it would come back to with nothing chosen.
-        const chosen =
-          "subscription" in payload
-            ? true
-            : subscription !== undefined && row.worksOn !== null
-              ? false
-              : undefined;
+        // Only a subscription the person named is chosen, and never one on another machine.
+        const chosen = "subscription" in payload && !there ? true : undefined;
         events.push({
           kind: "bot.set",
           payload: { botId: row.id, set, ...(chosen !== undefined && { chosen }) },
@@ -1194,6 +1201,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         name?: string;
         runs?: boolean;
         connected?: boolean;
+        reported?: boolean;
         ready?: string[];
       };
       const row = state.bot(botIdOf(command));
@@ -1203,14 +1211,16 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       }
       const found = typeof subscription === "string" ? state.subscription(subscription) : undefined;
       if (found === undefined) throw new BotError("invalid", "that subscription does not exist");
-      // On the same machine, it is another of that machine's sign-ins: its Runs on.
-      if (worksOn === row.worksOn && found.id === row.subscription) {
+      // On the same machine, it is another of that machine's sign-ins: its Runs on. Back from a
+      // machine with none chosen here, the one it was left on is chosen by naming it.
+      if (worksOn === row.worksOn && found.id === row.subscription && !needsSubscription(row)) {
         return { refused: "Nothing to change." };
       }
       if (worksOn !== null) {
         if (there.known !== true) return { refused: MACHINE_GONE_LINE };
         if (there.runs !== true) return { refused: REMOTE_TURNS_OFF };
         if (there.connected !== true) return { refused: notConnectedLine(there.name, row.name) };
+        if (there.reported !== true) return { refused: notReportedLine(there.name, row.name) };
         if (found.id !== found.agent)
           throw new BotError("invalid", "a machine runs its own sign-in");
       }
@@ -1592,10 +1602,14 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     forgetCommandsOf(db, String(event.payload.botId));
   },
   "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready", event.sequence),
+  // Chosen only at home: a machine's sign-in shares its agent's kind with this engine's own, and
+  // a bot back from a machine never comes back on it as though it were chosen here.
   "bot.moved"(db, event) {
     const { botId, worksOn } = event.payload;
-    db.prepare("UPDATE bots SET works_on = ? WHERE id = ?").run(
-      typeof worksOn === "string" ? worksOn : null,
+    const there = typeof worksOn === "string";
+    db.prepare("UPDATE bots SET works_on = ?, subscription_chosen = ? WHERE id = ?").run(
+      there ? worksOn : null,
+      Number(!there),
       String(botId),
     );
   },

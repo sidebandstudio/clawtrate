@@ -109,7 +109,7 @@ const BUILT_IN: Record<string, Decider> = {
       whyNotRunnable(state, { botId, model: null }) ??
       whyCommandRefused(state, botId, payload.text);
     if (unsendable !== undefined) return { refused: unsendable };
-    const sent = firstMessage(state, taskId, title, payload, newId);
+    const sent = firstMessage(state, botId, taskId, title, payload, newId);
     if ("refused" in sent) return sent;
     return { events: [created, ...sent.events], effects: sent.effects };
   },

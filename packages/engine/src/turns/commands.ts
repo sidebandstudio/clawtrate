@@ -221,16 +221,22 @@ const startOf = (taskId: string, turnId: string, messageId: string): NewEffect =
 /**
  * A turn for the message, waiting in its task's lane. `handed`: whether the message was given to
  * the agent's program already, which a new turn with no item or request has from its message.
+ * `botId`: the task's bot, for a task the same write makes.
  */
 export function queueTurn(
+  state: StateView,
   taskId: string,
   messageId: string,
   newId: () => string,
   handed = false,
+  botId = state.task(taskId)?.botId,
 ): Decided {
   const turnId = newId();
+  // The machine it is bound to as its projector binds it, so a client shows what it waits for.
+  const worksOn = state.bot(botId ?? "")?.worksOn ?? null;
+  const payload = { turnId, messageId, handed, ...(worksOn !== null && { worksOn }) };
   return {
-    events: [{ kind: "turn.queued", taskId, payload: { turnId, messageId, handed } }],
+    events: [{ kind: "turn.queued", taskId, payload }],
     effects: [startOf(taskId, turnId, messageId)],
   };
 }
@@ -258,20 +264,24 @@ export function sendToTask(
     quotes?: MessageQuote[];
     /** The call it was said in. */
     call?: MessageCall;
+    /** The task's bot, for a task the same write makes; kept in no event. */
+    botId?: string;
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
   const messageId = newId();
   const ordinal = nextOrdinal(state, taskId);
-  const { effects, events } = queueTurn(taskId, messageId, newId);
-  const startsTurn = events[0]?.payload.turnId;
+  const { botId, ...carried } = from;
+  const { effects, events } = queueTurn(state, taskId, messageId, newId, false, botId);
+  const { turnId: startsTurn, worksOn } = events[0]!.payload;
   const sent = {
     messageId,
     role: "person",
     text: body,
     ordinal,
     startsTurn,
-    ...from,
+    ...(worksOn !== undefined && { worksOn }),
+    ...carried,
     ...ownFiles(from.files, newId),
   };
   const said = body !== "" ? body : (from.files ?? []).map((file) => file.name).join(", ");
@@ -323,7 +333,7 @@ function answerAsMessage(
     );
   if (inTurn) {
     // A thread or reaction can already name the answer. Queue that same message.
-    const queued = queueTurn(request.taskId, inTurn.id, newId);
+    const queued = queueTurn(state, request.taskId, inTurn.id, newId);
     const ordinal = nextOrdinal(state, request.taskId);
     const events = queued.events.map((event) => ({
       ...event,
@@ -610,6 +620,7 @@ export const FIRST_MESSAGE_FILES =
  */
 export function firstMessage(
   state: StateView,
+  botId: string,
   taskId: string,
   title: string,
   payload: Payload,
@@ -618,7 +629,7 @@ export function firstMessage(
   const checked = checkedMessage(state, taskId, payload);
   if ("refused" in checked) return checked;
   const made = { id: taskId, titleSource: title === "" ? null : "person" };
-  const from = { byClient: true as const, ...checked.carries };
+  const from = { byClient: true as const, ...checked.carries, botId };
   return sendToTask(state, taskId, checked.body, newId, from, made);
 }
 
@@ -1943,7 +1954,7 @@ function requeued(state: StateView, message: Message, newId: () => string, given
     whyTaskNotRunnable(state, message) ??
     (leftItsMachine(state, message.turnId) ? LEFT_ITS_MACHINE : undefined);
   const given = state.given(message.id) || givenBefore;
-  const queued = queueTurn(message.taskId, message.id, newId, given);
+  const queued = queueTurn(state, message.taskId, message.id, newId, given);
   if (unrunnable === undefined) return queued;
   const turnId = queued.events[0]?.payload.turnId;
   const ended = {

@@ -563,6 +563,8 @@ export type Task = {
    * (`machine-away`): present and true only while it is `failed` so.
    */
   cutOff?: true;
+  /** On the engine, the machine its next queued run is bound to (`WorkMachine.id`): it waits there. */
+  waitsFor?: string;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };

@@ -187,7 +187,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const sheet = await chooseMachine(page, "MacBook Air");
       await expect(sheet.getByRole("heading")).toHaveText("Move Otto to MacBook Air?");
       await expect(sheet).toContainText(
-        "From its next task, Otto works on MacBook Air, and its working files stay on this Mac. Choose what it runs on there.",
+        "From its next task, Otto works on MacBook Air on the subscription you choose, and its working files stay on this Mac.",
       );
       // Codex isn't signed in there: only Claude Code is listed, and it is chosen.
       const choices = sheet.getByRole("radio");
@@ -214,13 +214,23 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `works-on-moved-dark-${size.name}.png`);
     });
 
-    test("F-046: with several subscriptions there none is chosen, and Move stays off until one is picked", async ({
+    test("F-046: with several subscriptions there none is chosen, and Move stays off until one is picked; one that hasn't said takes no move", async ({
       page,
     }) => {
       await openFixture(page, PANE);
       await onEngine(page);
+      // Connected, but it hasn't said what is signed in there yet: that isn't said to be nothing.
+      const [mini, ...rest] = MACHINES;
+      const { agents: _unsaid, ...unsaid } = mini!;
+      await machinesNow(page, [unsaid, ...rest]);
       const sheet = await chooseMachine(page, "Mac mini");
       const choices = sheet.getByRole("radio");
+      await expect(sheet.locator(".b-hint")).toHaveText(
+        "Mac mini hasn't said what is signed in there",
+      );
+      await expect(choices).toHaveCount(0);
+      await expect(sheet.getByTestId("move-bot-confirm")).toBeDisabled();
+      await machinesNow(page, MACHINES);
       await expect(choices).toHaveCount(2);
       // Codex is signed in there as it is here, and still nothing is chosen for it by its name.
       for (const each of await choices.all())
@@ -259,7 +269,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ...rest,
       ]);
       await expect(sheet.getByRole("radio")).toHaveCount(1);
-      await expect(sheet.getByRole("alert")).toHaveText(
+      // A state, said plainly: nothing went wrong.
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      await expect(sheet.locator(".b-hint")).toHaveText(
         "Claude Code isn't signed in on Mac mini, so it can't run this bot",
       );
       // Nothing is chosen in its place, though one is left.
@@ -280,9 +292,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const { agents: _gone, ...away } = mini!;
       await machinesNow(page, [{ ...away, connected: false }, ...rest]);
       await expect(sheet.getByRole("radio")).toHaveCount(0);
-      await expect(sheet.getByRole("alert").first()).toHaveText(
+      // One line says it, and it is no alert.
+      await expect(sheet.locator(".b-hint, [role=alert]")).toHaveText([
         "Mac mini isn't connected · last seen 5:40 PM",
-      );
+      ]);
+      await expect(sheet.locator(".b-hint")).toHaveCount(1);
       await expect(move).toBeDisabled();
       await picture(page, `works-on-move-away-dark-${size.name}.png`);
       await sheet.getByRole("button", { name: "Close" }).click();
@@ -330,7 +344,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
               tasksByBot: {
                 ...state.tasksByBot,
                 otto: state.tasksByBot.otto!.map((task) =>
-                  task.key === key ? { ...task, status: "queued" as const } : task,
+                  task.key === key
+                    ? { ...task, status: "queued" as const, waitsFor: "m-pro" }
+                    : task,
                 ),
               },
               transcripts: {

@@ -13,15 +13,17 @@ export const WORKS_ON_WORDS = {
   lastSeen: (when: string) => `Last seen ${when}`,
   moveTitle: (bot: string, machine: string) => `Move ${bot} to ${machine}?`,
   moveLead: (bot: string, machine: string, from: string) =>
-    `From its next task, ${bot} works on ${machine}, and its working files stay on ${from}. Choose what it runs on there.`,
+    `From its next task, ${bot} works on ${machine} on the subscription you choose, and its working files stay on ${from}.`,
   /** The sheet for another sign-in on the machine it works on: its Runs on. */
   runsOnLead: (bot: string) =>
-    `${bot} moves from its next task. A task that's running finishes where it started.`,
+    `${bot} moves from its next task, and a task that's running finishes where it started.`,
   moveTo: (machine: string) => `Move to ${machine}`,
   signedInOn: (machine: string) => `Signed in on ${machine}`,
   notSignedIn: (agent: string, machine: string) =>
     `${agent} isn't signed in on ${machine}, so it can't run this bot`,
   nothingSignedIn: (machine: string) => `Nothing is signed in on ${machine} yet.`,
+  /** A machine linked that has said nothing of its sign-ins, as one on an older build. */
+  notReported: (machine: string) => `${machine} hasn't said what is signed in there`,
   notConnected: (machine: string) => `${machine} isn't connected`,
   seen: (when: string) => `last seen ${when}`,
   movedNote: (bot: string, machine: string) => `${bot} works on ${machine} from its next task`,
