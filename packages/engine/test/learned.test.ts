@@ -775,3 +775,197 @@ describe("every file of a skill a bot changes", () => {
     expect(treeOf(archived)).toEqual({ "SKILL.md": "0 New.\n" });
   });
 });
+
+/** Commits each of `learned` as the runner does, and answers each line's text and Undo. */
+function said(botsRoot: string, learned: LearnedSkill[], record = testRecord()) {
+  const taskId = taskIdOf(createTask(record));
+  for (const [index, each] of learned.entries()) {
+    record.commit({
+      id: `turn-${index}:learned:${each.name}`,
+      kind: "turn.skill.learned",
+      payload: { taskId, turnId: `turn-${index}`, botId: "bot-1", ...each },
+      at: 3000 + index,
+    });
+  }
+  const undo = botCallers({ record, botsRoot })["bot.skill.undo"]!;
+  return record
+    .snapshot(taskId)
+    .messages.filter((each) => each.line?.kind === "skill-learned")
+    .map(({ text, line }) => ({
+      text,
+      undo: () =>
+        undo({ botId: "bot-1", changeId: line?.kind === "skill-learned" ? line.changeId : "" }),
+    }));
+}
+
+describe("a skill that loses its SKILL.md", () => {
+  it("#4505: a run that takes SKILL.md away and changes a script is said, the run that puts it back updated the skill, and Undo of either never archives the skill", () => {
+    const { botsRoot, folder, put, skill, run, undo } = aRun();
+    const was = treeOf(skill);
+    const taken = run(() => {
+      rmSync(join(skill, "SKILL.md"));
+      put("skills/tide/scripts/read.sh", "echo new\n");
+    });
+    expect(taken).toMatchObject([
+      { name: "tide", path: "skills/tide/SKILL.md", change: "changed" },
+    ]);
+    const back = run(() => put("skills/tide/SKILL.md", "Run scripts/read.sh twice.\n"));
+    expect(back).toMatchObject([{ name: "tide", path: "skills/tide/SKILL.md", change: "changed" }]);
+    expect(said(botsRoot, [...taken, ...back]).map(({ text }) => text)).toEqual([
+      "Updated the skill tide",
+      "Updated the skill tide",
+    ]);
+
+    // The first is refused while the second stands; the second takes back only the file it put back.
+    expect(() => undo(taken[0], 6)).toThrow(/changed after this/);
+    undo(back[0]);
+    expect(existsSync(join(skill, "SKILL.md"))).toBe(false);
+    expect(readFileSync(join(skill, "scripts/read.sh"), "utf8")).toBe("echo new\n");
+    expect(treeOf(join(folder, "archive/skills/tide-7"))).toEqual({
+      "SKILL.md": "0 Run scripts/read.sh twice.\n",
+    });
+    undo(taken[0], 8);
+    expect(treeOf(skill)).toEqual(was);
+    expect(existsSync(join(folder, "archive/skills/tide-8/scripts/read.sh"))).toBe(true);
+  });
+
+  it("#4505: Undo of a run that put SKILL.md back through the engine keeps the skill's folder", () => {
+    const { botsRoot, put, skill, run } = aRun();
+    rmSync(join(skill, "SKILL.md"));
+    const back = run(() => put("skills/tide/SKILL.md", "Back.\n"));
+    const [line] = said(botsRoot, back);
+    expect(line?.text).toBe("Updated the skill tide");
+    expect(line?.undo()).toEqual({ value: {} });
+    expect(existsSync(join(skill, "scripts/read.sh"))).toBe(true);
+    expect(existsSync(join(skill, "SKILL.md"))).toBe(false);
+  });
+
+  it("#4491: a skill removed whole, or left with no file, is not said, nor a folder that never had SKILL.md", () => {
+    const { folder, put, skill, run } = aRun();
+    put("skills/notes/draft.md", "Draft.\n");
+    expect(run(() => put("skills/notes/draft.md", "Draft 2.\n"))).toEqual([]);
+    expect(run(() => rmSync(skill, { recursive: true }))).toEqual([]);
+    put("skills/moon/SKILL.md", "Moon.\n");
+    expect(
+      run(() => {
+        rmSync(join(folder, "skills/moon/SKILL.md"));
+      }),
+    ).toEqual([]);
+  });
+});
+
+describe("a skill with a real folder in both places", () => {
+  /** A bot's folder, with what a run (`during`) made of its skills. */
+  function bot() {
+    const made = setUp();
+    const run = (during: () => void): LearnedSkill[] => {
+      const before = readSkills(made.botsRoot, "bot-1");
+      during();
+      return learnedSkills(before, readSkills(made.botsRoot, "bot-1"));
+    };
+    return { ...made, run };
+  }
+
+  /** A skill `twin` written by hand in both places the agents' programs look. */
+  function twins() {
+    const made = bot();
+    for (const place of [".claude", ".agents"]) {
+      made.put(`${place}/skills/twin/SKILL.md`, `Twin in ${place}.\n`);
+      made.put(`${place}/skills/twin/run.sh`, "echo old\n");
+    }
+    const tree = (place: string) => treeOf(join(made.folder, place, "skills/twin"));
+    return { ...made, tree };
+  }
+
+  it("#4541: a change to the second copy is said once, and Undo puts back that copy alone", () => {
+    const { botsRoot, put, run, tree } = twins();
+    const [claude, agents] = [tree(".claude"), tree(".agents")];
+    const learned = run(() => put(".agents/skills/twin/run.sh", "echo new\n"));
+    expect(learned).toMatchObject([
+      { name: "twin", path: ".agents/skills/twin/SKILL.md", change: "changed" },
+    ]);
+    const [line] = said(botsRoot, learned);
+    expect(line?.text).toBe("Updated the skill twin");
+    expect(line?.undo()).toEqual({ value: {} });
+    expect(tree(".agents")).toEqual(agents);
+    expect(tree(".claude")).toEqual(claude);
+  });
+
+  it("#4541: both copies changed in one run are one line, whose Undo puts back both or, once either changed again, neither", () => {
+    for (const later of [false, true]) {
+      const { botsRoot, folder, put, run, tree } = twins();
+      const [claude, agents] = [tree(".claude"), tree(".agents")];
+      const learned = run(() => {
+        put(".claude/skills/twin/run.sh", "echo new\n");
+        put(".agents/skills/twin/run.sh", "echo new\n");
+      });
+      expect(learned).toHaveLength(1);
+      const [line, ...more] = said(botsRoot, learned);
+      expect(more).toEqual([]);
+      expect(line?.text).toBe("Updated the skill twin");
+      if (later) {
+        put(".agents/skills/twin/run.sh", "echo newer\n");
+        expect(line?.undo()).toEqual({ refused: SKILL_CHANGED_SINCE });
+        expect(readFileSync(join(folder, ".claude/skills/twin/run.sh"), "utf8")).toBe("echo new\n");
+        continue;
+      }
+      expect(line?.undo()).toEqual({ value: {} });
+      expect([tree(".claude"), tree(".agents")]).toEqual([claude, agents]);
+      expect(line?.undo()).toEqual({ refused: SKILL_NOTHING_TO_UNDO });
+    }
+  });
+
+  it("#4541: a copy a run adds to a skill updates it, and Undo archives only that copy; a copy removed is not said", () => {
+    const { botsRoot, folder, put, run } = bot();
+    put(".claude/skills/twin/SKILL.md", "Twin.\n");
+    linkBotSkills(botsRoot, "bot-1");
+    expect(lstatSync(join(folder, ".agents/skills/twin")).isSymbolicLink()).toBe(true);
+    const learned = run(() => {
+      rmSync(join(folder, ".agents/skills/twin"));
+      put(".agents/skills/twin/SKILL.md", "Another twin.\n");
+    });
+    const [line] = said(botsRoot, learned);
+    expect(line?.text).toBe("Updated the skill twin");
+    expect(line?.undo()).toEqual({ value: {} });
+    expect(existsSync(join(folder, ".agents/skills/twin"))).toBe(false);
+    expect(readFileSync(join(folder, ".claude/skills/twin/SKILL.md"), "utf8")).toBe("Twin.\n");
+
+    put(".agents/skills/twin/SKILL.md", "Another twin.\n");
+    expect(run(() => rmSync(join(folder, ".agents/skills/twin"), { recursive: true }))).toEqual([]);
+  });
+
+  it("#4541: an Undo cut short with one copy added and one changed finishes when it is pressed again", () => {
+    const { botsRoot, folder, put, run } = bot();
+    const [added, changed] = [".claude", ".agents"].map((at) => join(folder, at, "skills/twin"));
+    put(".agents/skills/twin/SKILL.md", "Twin.\n");
+    put(".agents/skills/twin/lib/run.sh", "echo old\n");
+    const was = treeOf(changed!);
+    const [learned] = run(() => {
+      put(".claude/skills/twin/SKILL.md", "Another twin.\n");
+      put(".agents/skills/twin/lib/run.sh", "echo new\n");
+    });
+    // The changed copy's folder takes no new file, so the Undo stops there.
+    chmodSync(join(changed!, "lib"), 0o555);
+    expect(() => undoLearned(botsRoot, "bot-1", learned!, 6)).toThrow();
+    chmodSync(join(changed!, "lib"), 0o755);
+    expect(existsSync(added!)).toBe(true);
+    undoLearned(botsRoot, "bot-1", learned!, 8);
+    expect(treeOf(changed!)).toEqual(was);
+    expect(existsSync(added!)).toBe(false);
+    expect(treeOf(join(folder, "archive/skills/twin-9"))).toEqual({
+      "SKILL.md": "0 Another twin.\n",
+    });
+  });
+
+  it("#4491: a skill with one copy and a link is said as one change, with no copies", () => {
+    const { botsRoot, folder, put, run } = bot();
+    put(".claude/skills/twin/SKILL.md", "Twin.\n");
+    linkBotSkills(botsRoot, "bot-1");
+    const learned = run(() => put(".claude/skills/twin/SKILL.md", "Twin 2.\n"));
+    expect(learned).toEqual([
+      expect.objectContaining({ path: ".claude/skills/twin/SKILL.md", change: "changed" }),
+    ]);
+    expect(learned[0]).not.toHaveProperty("copies");
+    expect(readlinkSync(join(folder, ".agents/skills/twin"))).toBe("../../.claude/skills/twin");
+  });
+});
