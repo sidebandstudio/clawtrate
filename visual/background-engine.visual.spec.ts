@@ -261,7 +261,11 @@ const SHARING =
 
 /** Each offer the card shows: its grey line and its one button. */
 const OFFERS: { name: string; line: string | null; button: string }[] = [
-  { name: "device-removed", line: "This app was removed from it.", button: "Connect again" },
+  {
+    name: "device-removed",
+    line: "This app was removed from it, so you can't see its bots here.",
+    button: "Connect again",
+  },
   { name: "computer-removed", line: "You removed it from this app.", button: "Connect again" },
   { name: "opened-without", line: "You opened Clawtrate without it.", button: "Connect again" },
   { name: "unfinished", line: "The last connection didn't work.", button: "Connect again" },
@@ -449,7 +453,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await field.fill("Half a question");
       await drop(page, { ...OPEN, offer: "device-removed" }, ENDED);
       const card = page.getByTestId("background-screen").getByTestId("background-engine");
-      await expect(card.locator("small")).toHaveText("This app was removed from it.");
+      await expect(card.locator("small")).toHaveText(
+        "This app was removed from it, so you can't see its bots here.",
+      );
       // None of its bots shows any more.
       await expect(field).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Otto" })).toHaveCount(0);
@@ -724,7 +730,7 @@ test.describe("What this Mac's background engine's buttons do", () => {
     // Joined: the host takes the offer away, and the restart follows.
     await tell(page, { state: "open", version: "1.5.0", sharing: true, app: "beside" });
     await expect(shown.getByTestId("background-engine").locator("small")).toHaveText(
-      "This app was removed from it.",
+      "This app was removed from it, so you can't see its bots here.",
     );
     await expect(button).toHaveAttribute("aria-disabled", "true");
     // Pressed anyway: an aria-disabled button still takes a click.
@@ -814,7 +820,9 @@ test.describe("What this Mac's background engine's buttons do", () => {
     // The host notes the choice before it restarts.
     await tell(page, { ...OPEN, offer: "opened-without" });
     await expect(foot(page)).toContainText("Not connected");
-    await expect(screen.locator("small")).toHaveText("This app was removed from it.");
+    await expect(screen.locator("small")).toHaveText(
+      "This app was removed from it, so you can't see its bots here.",
+    );
     await expect(screen.getByRole("button", { name: "Open without them" })).toHaveAttribute(
       "aria-disabled",
       "true",

@@ -34,7 +34,7 @@ export const BACKGROUND_WORDS = {
   checkUpdates: "Check for updates",
   without: "Open without them",
   offer: "Clawtrate also runs in the background on this Mac",
-  removedThere: "This app was removed from it.",
+  removedThere: "This app was removed from it, so you can't see its bots here.",
   removedHere: "You removed it from this app.",
   openedWithout: "You opened Clawtrate without it.",
   lastFailed: "The last connection didn't work.",

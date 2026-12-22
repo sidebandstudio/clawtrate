@@ -117,7 +117,7 @@ describe("what shows of this Mac's background engine", () => {
     const again = { send: "connect", sharing: false, label: "Connect again" };
     expect(offer("device-removed")).toEqual({
       title,
-      line: "This app was removed from it.",
+      line: "This app was removed from it, so you can't see its bots here.",
       main: again,
     });
     expect(offer("computer-removed").line).toBe("You removed it from this app.");
@@ -177,7 +177,7 @@ describe("what shows of this Mac's background engine", () => {
     expect(at(open, true)).toBeNull();
     // An offer is the cover's, whatever was read.
     expect(at({ ...open, offer: "device-removed" }, true)?.line).toBe(
-      "This app was removed from it.",
+      "This app was removed from it, so you can't see its bots here.",
     );
     // On its cover the offer has Open without them too; beside the app's own engine it is already so.
     expect(at({ ...open, offer: "device-removed" }, true)?.without).toBe(true);
