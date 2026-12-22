@@ -2745,6 +2745,7 @@ describe("what the person can do about this Mac's background engine", () => {
     const engine = await background(at.home);
     const first = await start(at);
     await connected(first.client!);
+    const [own] = await keptAt(at);
     const local = (await first.here.engine!.started) as Parameters<
       typeof withOtherComputer
     >[0]["local"];
@@ -2767,8 +2768,23 @@ describe("what the person can do about this Mac's background engine", () => {
     await connected(next.client!);
     // The app is open on it, and lists it nowhere else.
     expect(await next.here.store.load()).toBeNull();
-    expect(await keptAt(at)).toHaveLength(1);
+    // The session the app's own code made is the one that stays: it is good at any port.
+    expect((await keptAt(at)).map(({ device }) => device.id)).toEqual([own!.device.id]);
     await vi.waitFor(async () => expect(await engine.devices()).toHaveLength(1));
+  });
+
+  it("#4124: This Mac listed twice stays so while its engine is stopped, when no session there can be ended", async () => {
+    const at = mac();
+    const engine = await background(at.home);
+    await typed(at, engine);
+    await typed(at, engine, "localhost");
+    const entries = await keptAt(at);
+    expect(entries).toHaveLength(2);
+    await engine.close();
+    const stopped = await start(at);
+    expect(stopped.here.status().engine).toMatchObject({ state: "stopped" });
+    expect(await keptAt(at)).toEqual(entries);
+    await stopped.quit();
   });
 
   it.each(["first", "last"])(

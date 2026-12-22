@@ -14,7 +14,7 @@ import {
 } from "./OtherComputer.tsx";
 import { detailText } from "./strip-detail.ts";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
-import { BACKGROUND_WORDS } from "./background-engine.ts";
+import { BACKGROUND_WORDS, backgroundStopped, onBackground } from "./background-engine.ts";
 
 export { DETAIL_SHOWN_CHARS, detailText } from "./strip-detail.ts";
 export { liveFlags, taskInSync, type SyncPhase } from "./live-flags.ts";
@@ -123,15 +123,8 @@ export function stripFor(
       action: "tryAgain",
       countdown: false,
     };
-  // This Mac's background bots, the app on them: their engine stopped, and only a look helps. The
-  // app can't restart that engine.
-  const background =
-    connection.backgroundEngine?.app === "on" && !connection.otherComputer?.current;
-  if (
-    background &&
-    connection.status !== "connected" &&
-    connection.backgroundEngine?.state === "stopped"
-  )
+  // This Mac's background bots, the app on them: their engine stopped. The app can't restart it.
+  if (backgroundStopped(connection))
     return {
       tone: "danger",
       text: BACKGROUND_WORDS.stopped,
@@ -167,7 +160,7 @@ export function stripFor(
         connection.engine &&
         stage === "unreached" &&
         connection.wait === undefined &&
-        !background
+        !onBackground(connection)
       )
         return {
           tone: "danger",

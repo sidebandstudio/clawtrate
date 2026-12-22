@@ -883,12 +883,18 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         forgetWithout();
         if (without !== undefined) void letGoOf(without);
       }
-      session = (out || !markHere(id) ? inList[0] : undefined) ?? without ?? null;
-      // One engine is one computer, whatever address it was added by: the others there go.
+      // The one the app's own code made stays before any other: it is for this Mac at any port.
+      const { device: made } = notes.read(id) ?? {};
+      const listedOne = inList.find(({ device }) => device.id === made) ?? inList[0];
+      session = (out || !markHere(id) ? listedOne : undefined) ?? without ?? null;
+      // One engine is one computer, whatever address it was added by: the others there go, once it
+      // is open to end their sessions.
       const extra =
-        session === null || session === without ? [] : live.filter((kept) => kept !== session);
-      const stays =
-        !handed && session !== null && extra.length > 0 ? await drop(extra, session) : null;
+        session === null || session === without
+          ? []
+          : live.filter((kept) => kept !== session && kept !== without);
+      const merges = !handed && found.state === "open" && extra.length > 0;
+      const stays = merges && session !== null ? await drop(extra, session) : null;
       if (stays !== null) {
         session = stays;
         for (const kept of extra) void letGoOf(kept);

@@ -205,4 +205,13 @@ export function backgroundFoot(connection: ConnectionState): string | null {
 
 /** Whether a row is the one an open engine with no offer shows: a join is done, or one is offered. */
 export const isBareOffer = (row: BackgroundRow | null) =>
-  row?.kind === "offer" && row.line === null;
+  row?.kind === "offer" && row.line === W.connectLine;
+
+/** The app is on this Mac's background engine, and no other computer's bots are shown. */
+export const onBackground = ({ backgroundEngine: engine, otherComputer }: ConnectionState) =>
+  engine?.app === "on" && !otherComputer?.current;
+/** Its bots are shown and it stopped: only a look helps, at once, as often as one is asked for. */
+export const backgroundStopped = (connection: ConnectionState) =>
+  onBackground(connection) &&
+  connection.status !== "connected" &&
+  connection.backgroundEngine?.state === "stopped";

@@ -41,6 +41,14 @@ const sent = (page: Page) =>
       command.type.startsWith("backgroundEngine"),
     ),
   );
+/** How often the window asked the host to try its connection now. */
+const retries = (page: Page) =>
+  page.evaluate(
+    () =>
+      (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.filter(
+        ({ type }) => type === "retry",
+      ).length,
+  );
 const presses = async (page: Page) =>
   (await sent(page)).filter((command) => command.type !== "backgroundEngineCheck");
 
@@ -1216,12 +1224,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       await ready(page);
-      await drop(page, { state: "stopped", service: true, launcher: true, app: "on" });
+      const stopped = { state: "stopped", service: true, launcher: true, app: "on" } as const;
+      await drop(page, stopped);
       const strip = page.getByTestId("status-strip");
       await expect(strip).toContainText("Your bots on this Mac aren't running");
       await expect(strip.getByRole("button")).toHaveText("Try again");
       await expect(page.getByRole("button", { name: "Restart engine" })).toHaveCount(0);
       await picture(page, `this-mac-strip-stopped-dark-${size.name}.png`);
+      // Each press looks at once, however soon after the last one it stopped again.
+      for (const times of [1, 2]) {
+        await drop(page, stopped);
+        await strip.getByRole("button", { name: "Try again" }).click();
+        await expect.poll(() => retries(page)).toBe(times);
+      }
     });
 
     test("#4124: Loading your bots offers Open without them once it has taken long", async ({

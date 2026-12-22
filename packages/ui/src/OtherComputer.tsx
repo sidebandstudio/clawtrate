@@ -36,6 +36,7 @@ import {
   type ReactNode,
 } from "react";
 import { Creature } from "./Avatar.tsx";
+import { backgroundStopped } from "./background-engine.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
@@ -507,6 +508,7 @@ export function useWait(connection: ConnectionState) {
   }, [since, now]);
   const stage = waitStage(connection, now, trying, seen);
   const tryNow = () => {
+    if (backgroundStopped(connection)) return void bridge.send({ type: "retry" });
     if (trying || wait?.stopped) return;
     // Restart engine: the host starts it again at once, and the window's wait starts afresh.
     if (wait === undefined && stage === "unreached" && connection.status !== "error") startAfresh();

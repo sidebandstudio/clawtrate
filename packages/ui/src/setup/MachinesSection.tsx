@@ -5,6 +5,7 @@
 // paired with a setup code.
 import {
   BACKGROUND_ENGINE_SAYS,
+  type BackgroundEngineDrawn,
   type BotHome,
   type ConnectionState,
   type FoundMachine,
@@ -1243,6 +1244,14 @@ export function RemoveSheet({
   const from = fromOf(machine, here);
   const ssh = machine.kind === "ssh";
   const { connection } = useClawtrateState();
+  // This Mac's background engine as the sheet opened on it: the host does nothing once that isn't
+  // so any more.
+  const [drawn] = useState<BackgroundEngineDrawn | null>(() => {
+    const engine = connection.backgroundEngine;
+    if (machine.kind !== "here" || engine === undefined) return null;
+    const { state, app, offer } = engine;
+    return { state, app, ...(offer !== undefined && { offer }) };
+  });
   const which = machine.homeId ? { homeId: machine.homeId } : {};
   /** Whether an answer was a press that changed nothing: refused while a change ran, or gone. */
   const unchanged = (result: MachineResult | undefined) => {
@@ -1264,14 +1273,7 @@ export function RemoveSheet({
     if (running !== null) return setRefused(running);
     setRefused(null);
     setBusy(true);
-    const engine = connection.backgroundEngine;
-    if (machine.kind === "here" && engine !== undefined) {
-      // What was drawn: the host does nothing once that isn't so any more.
-      const drawn = {
-        state: engine.state,
-        app: engine.app,
-        ...(engine.offer !== undefined && { offer: engine.offer }),
-      };
+    if (drawn !== null) {
       bridge.invoke({ type: "backgroundEngineRemove", drawn }).then(
         (answer) => {
           // Done: Clawtrate restarts on its own engine, and the sheet stays as it is meanwhile.
