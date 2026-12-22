@@ -357,7 +357,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const key = JSON.stringify([request.turnId, request.id, deviceId ?? null]);
     if (refusedSends.has(key)) return;
     const target = record.view((state) => {
-      const connectionId = state.connectionFor(from)?.id;
+      const connectionId =
+        record.pendingMail.get(request.id)?.connectionId ?? state.connectionFor(from)?.id;
       const botId = state.task(request.taskId)?.botId;
       return connectionId && botId ? { connectionId, botId } : undefined;
     });
@@ -548,8 +549,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
     }
     try {
-      // An email a bot asks to send goes only from the app of the person who connected its
-      // account. Declining or skipping sends nothing, so any device that answers cards may.
+      // The original owner still approves directly. A paired device must belong to the
+      // person who connected this particular account. Declining or skipping sends nothing.
+      let approved: (() => void) | undefined;
       if (kind === "request.answer") {
         const { turnId, requestId } = payload;
         const request =
@@ -558,10 +560,33 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             : undefined;
         const mail = request?.action?.mail;
         const chosen = (payload.answer as { optionId?: unknown } | null)?.optionId;
-        if (request && mail && chosen !== DECLINE && !connectedAccounts(scopes, deviceId)) {
-          if (chosen === MAIL_SEND) refusedSend(request, mail.from, deviceId);
-          const machine = options.computer?.host;
-          return { t: "result", id, ok: false, reason: mailNotYours(mail.from, machine) };
+        if (request?.status === "open" && mail && chosen !== DECLINE) {
+          const call = record.pendingMail.get(request.id);
+          const pending =
+            call?.turnId === request.turnId && call.digest === mail.digest ? call : undefined;
+          const owner = connectedAccounts(scopes, deviceId);
+          const paired = deviceId !== undefined && devices.ownerApproval(deviceId);
+          const permitted = () =>
+            !!paired &&
+            paired() &&
+            pending !== undefined &&
+            record.view((state) => state.connectedHere(pending.connectionId));
+          if (!owner && (chosen !== MAIL_SEND || !permitted())) {
+            if (chosen === MAIL_SEND) refusedSend(request, mail.from, deviceId);
+            return {
+              t: "result",
+              id,
+              ok: false,
+              reason: mailNotYours(mail.from, options.computer?.host),
+            };
+          }
+          // The normal answer check still requires this card's digest. Only the command
+          // that actually moved this request to sending may record who approved it.
+          if (pending && chosen === MAIL_SEND) {
+            approved = () => {
+              pending.approvedBy = owner ? "owner" : permitted;
+            };
+          }
         }
       }
       if (kind === "request.answer") {
@@ -590,6 +615,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         at: clock.now(),
         ...(deviceId && { deviceId }),
       });
+      if (committed && receipt.status === "accepted") approved?.();
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
       // before these formats may hold, is never given back, nor any of its words or ids.

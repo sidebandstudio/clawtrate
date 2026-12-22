@@ -83,6 +83,35 @@ async function setup(configured = true, groups?: readonly GoogleGroup[]) {
   };
 }
 
+it("#4146: new local sign-ins share one private person after a restart without sharing account IDs", async () => {
+  const s = await setup();
+  await s.sign();
+  const first = s.current().id;
+  s.fake.address = "again@example.com";
+  s.fake.subject = randomUUID();
+  await s.sign();
+  const rows = s.record.shell().connections!;
+  expect(rows).toHaveLength(2);
+  expect(new Set(rows.map((row) => row.id)).size).toBe(2);
+  const db = new DatabaseSync(s.path, { readOnly: true });
+  try {
+    const person = db.prepare("SELECT value FROM meta WHERE key = 'local_person'").get()?.value;
+    expect(person).toEqual(expect.any(String));
+    const owners = db.prepare("SELECT connected_by FROM connections").all();
+    expect(owners.map((row) => row.connected_by)).toEqual([person, person]);
+    const events = db.prepare("SELECT payload_json FROM events").all();
+    expect(JSON.stringify([events, rows, s.frames, s.me.texts])).not.toContain(String(person));
+  } finally {
+    db.close();
+  }
+  await s.server.close();
+  s.record.close();
+  const again = testRecord(s.path);
+  expect(again.view((view) => view.connectedHere(first))).toBe(true);
+  expect(again.shell().connections).toEqual(rows);
+  expect(again.pendingMail.size).toBe(0);
+});
+
 it("#3633: startup and reading settings leave the browser closed until the owner starts sign-in", async () => {
   const s = await setup();
   const open = vi.spyOn(s.browser, "open");

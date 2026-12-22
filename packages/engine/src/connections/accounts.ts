@@ -56,6 +56,7 @@ export class KeychainUnavailable extends Error {}
 type Attempt = {
   id: string;
   socket: AbortSignal;
+  localOwner: boolean;
   cancel: AbortController;
   verifier: string;
   nonce: string;
@@ -140,7 +141,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   }
 
   async function save(
-    previous: Account | undefined,
+    target: Account | NewConnection,
     value: GoogleToken,
     scopes: GoogleScope[],
     requested: GoogleScope[],
@@ -148,7 +149,8 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     subjectKey?: string,
     refreshing?: GoogleToken,
   ) {
-    const created = previous ? undefined : new NewConnection();
+    const previous = target instanceof NewConnection ? undefined : target;
+    const created = target instanceof NewConnection ? target : undefined;
     const id = previous?.id ?? created!.connectionId;
     const loss =
       previous?.scopeLoss?.filter((item) => !requested.some((scope) => scope === item.scope)) ?? [];
@@ -213,7 +215,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   }
 
   function begin(kind: string): DirectCall {
-    return async (payload, socket) => {
+    return async (payload, socket, caller) => {
       if (!store || !clientId || !allowed.length) return refuseGroup(unavailable);
       if (pending || busy || closing.signal.aborted || socket.aborted) return { refused: failed };
       const { port, connectionId, scope, group, groups } = payload;
@@ -253,6 +255,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
       const attempt: Attempt = {
         id: randomUUID(),
         socket,
+        localOwner: caller?.localOwner === true,
         cancel: new AbortController(),
         nonce: randomBytes(32).toString("base64url"),
         verifier: randomBytes(32).toString("base64url"),
@@ -295,7 +298,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     };
   }
 
-  const finish: DirectCall = async ({ id, sealed }, socket) => {
+  const finish: DirectCall = async ({ id, sealed }, socket, caller) => {
     const attempt = pending;
     if (!attempt?.privateKey || attempt.socket !== socket || attempt.id !== id)
       return { refused: failed };
@@ -331,7 +334,9 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
       // Adding access cannot trade away the credential that still serves the existing grants.
       if (attempt.adding && previous?.scopes.some((s) => !isGoogleScope(s) || !scopes.includes(s)))
         return { refused: failed };
-      return await save(previous, value, scopes, requested, signal, subjectKey);
+      const target =
+        previous ?? new NewConnection(attempt.localOwner && caller?.localOwner === true);
+      return await save(target, value, scopes, requested, signal, subjectKey);
     } catch (error) {
       if (error instanceof IdentityUnavailable)
         return { refused: "identity-unavailable", kind: "identity-unavailable" };
@@ -433,14 +438,14 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   const renewing = new Map<string, Promise<boolean | "keychain">>();
   // Never queue a second mutation behind one for an older version of the account.
   function exclusive(call: DirectCall, refreshes = false): DirectCall {
-    return async (payload, signal) => {
+    return async (payload, signal, caller) => {
       if (busy || closing.signal.aborted || signal.aborted) return { refused: failed };
       // A use's refresh in flight holds back only the owner's own refresh of that account. A
       // disconnect or a sign-in goes ahead: the account's writes are one at a time (`inAccount`),
       // and the refresh's late answer is refused by the account's revision.
       if (refreshes && renewing.has(String(payload.connectionId))) return { refused: failed };
       try {
-        const work = Promise.resolve().then(() => call(payload, signal));
+        const work = Promise.resolve().then(() => call(payload, signal, caller));
         busy = work;
         return await work;
       } finally {
@@ -465,8 +470,8 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   // No provider response, keychain exception or callback detail reaches the socket or lastError.
   const callers: Record<string, DirectCall> = {};
   for (const [kind, handler] of Object.entries(handlers)) {
-    callers[kind] = (payload, socket) =>
-      handler(payload, socket).catch(() => ({ refused: failed }));
+    callers[kind] = (payload, socket, caller) =>
+      handler(payload, socket, caller).catch(() => ({ refused: failed }));
   }
   // One refresh per account, shared by every use of it that needs one; never while the owner's own
   // change runs. It goes on for the others when one caller gives up, and gives none of them more
