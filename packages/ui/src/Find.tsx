@@ -12,7 +12,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { prepareHistoryJump } from "./reading-line.ts";
+import { leaveLanding, prepareHistoryJump } from "./reading-line.ts";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, SearchIcon } from "./icons.tsx";
 import { foldCase } from "./work/reader-find.ts";
 
@@ -144,6 +144,14 @@ export function FindBar({
 
   useEffect(() => inputRef.current?.focus(), []);
 
+  // Moving to a match lets go of a message opened from search, even when nothing has to scroll: the
+  // fold a match opens would push the match out of view instead of that message (#4294). A search
+  // run again because the transcript changed isn't the person's move, and doesn't.
+  const leave = useCallback(() => {
+    const scroller = scope.current?.querySelector(".transcript");
+    if (scroller) leaveLanding(scroller);
+  }, [scope]);
+
   // Find on every keystroke, and again whenever the transcript's text changes.
   const show = useCallback((found: Range[]) => {
     setMatches(found);
@@ -202,9 +210,10 @@ export function FindBar({
   const step = useCallback(
     (by: number) => {
       if (matches.length === 0) return;
+      leave();
       setCurrent((index) => (index + by + matches.length) % matches.length);
     },
-    [matches.length],
+    [matches.length, leave],
   );
 
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -236,7 +245,9 @@ export function FindBar({
           setQuery(event.target.value);
           setCurrent(0);
           const root = scope.current?.querySelector(".transcript-inner");
-          show(root ? findRanges(root, event.target.value) : []);
+          const found = root ? findRanges(root, event.target.value) : [];
+          if (found.length > 0) leave();
+          show(found);
         }}
         onKeyDown={onKey}
         placeholder="Find in conversation"

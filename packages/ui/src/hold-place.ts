@@ -45,8 +45,8 @@ function caretTop(caret: Caret): number | null {
  *
  * An item a search has landed on holds the place instead of the reading line, wherever in the view
  * it was put, so a preview or a picture that loads above it doesn't move it. The reader's next
- * scroll, or a press on something above it, gives the place back to the reading line; so does the
- * item going, or folding away (#4266).
+ * scroll, a press on something above it, or Find moving to a match (#4294) gives the place back to
+ * the reading line; so does the item going, or folding away (#4266).
  *
  * The scroller's one child holds all its content, so its resizes are seen, and each message in it
  * carries `data-item`. The transcript and a reply thread (#3403) both hold their place this way.
@@ -269,6 +269,7 @@ export function useHoldPlace(
       record();
     };
     const stopLanding = onLanding(element, (items) => {
+      if (items.length === 0 && landed.current.length === 0) return;
       landed.current = items;
       record();
     });

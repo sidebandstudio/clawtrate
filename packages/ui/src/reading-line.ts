@@ -44,10 +44,15 @@ export function scrollToMessage(target: Element, block: ScrollLogicalPosition): 
 /** How each scroller that keeps a place (`useHoldPlace`) is told of an item landed on in it. */
 const holders = new WeakMap<Element, (landed: Element[]) => void>();
 
-/** `hold` is given what to keep in place, the closest to the words looked for first. */
+/** `hold` is given what to keep in place, the closest to the words looked for first, or nothing. */
 export function onLanding(scroller: Element, hold: (landed: Element[]) => void): () => void {
   holders.set(scroller, hold);
   return () => void holders.delete(scroller);
+}
+
+/** The reader goes to something else in the chat: what a search landed on no longer holds the view. */
+export function leaveLanding(scroller: Element): void {
+  holders.get(scroller)?.([]);
 }
 
 /**

@@ -23,6 +23,9 @@ const FOUND = "Leave the lantern by the ridge gate.";
 const NEWER = "The lantern is by the ridge gate now.";
 /** Said just above the picture. */
 const ABOVE = "Two things from the ridge.";
+/** An update of the bot's, folded away with the ones after it, and the answer under the fold. */
+const MATCH = "The compass is in the shed.";
+const ANSWER = "That is all of it.";
 const OTTO = "agent:otto:disk-space";
 
 type Fixture = { setState(change: (state: ClawtrateState) => ClawtrateState): void };
@@ -39,6 +42,7 @@ const FILES = [SCRIPT, person(ABOVE), PICTURE];
 
 const transcript = (page: Page) => page.getByTestId("transcript");
 const palette = (page: Page) => page.getByTestId("search-palette");
+const finder = (page: Page) => page.getByTestId("find-bar");
 const found = (page: Page) => page.locator(".transcript .msg-unit[data-found]");
 const loading = (page: Page) =>
   page.locator(
@@ -243,6 +247,20 @@ const patch = (page: Page, change: { say: string } | { ask: string } | { grow: s
     { key: OTTO, change },
   );
 
+/** Opens Find in the chat and puts the words in at once. */
+async function openFind(page: Page, words: string) {
+  await page.keyboard.press("ControlOrMeta+F");
+  await finder(page).getByRole("textbox", { name: "Find in conversation" }).fill(words);
+}
+
+/** The answer just above the message landed on grows. */
+async function growAbove(page: Page) {
+  const before = await depth(page, FOUND);
+  await patch(page, { grow: ANSWER });
+  await expect.poll(async () => (await depth(page, FOUND)) - before).toBeGreaterThan(200);
+  await settle(page);
+}
+
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   test.describe(size.name, () => {
     test.use(contextFor(size, "dark"));
@@ -397,5 +415,78 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await settle(page);
       expect(await fromEnd(page)).toBeLessThan(1);
     });
+
+    test("#4294: a match Find opens a tall fold for, above a message landed on, stays in view", async ({
+      page,
+    }) => {
+      const updates = Array.from({ length: 16 }, (_, n) => ({ bot: `Shelf ${n + 1} is dusted.` }));
+      await open(page, [
+        ...MARKERS.slice(0, 12),
+        person("What did you find?"),
+        { bot: MATCH },
+        ...updates,
+        { bot: ANSWER },
+        person(FOUND),
+        ...MARKERS,
+      ]);
+      await land(page);
+      const fold = page.getByTestId("reply-updates");
+      await expect(fold).not.toHaveAttribute("open");
+      await openFind(page, "compass");
+      await expect(finder(page).getByRole("status")).toHaveText("1 of 1");
+      await expect(fold).toHaveAttribute("open", "");
+      await settle(page);
+      await expect(transcript(page).getByText(MATCH)).toBeInViewport({ ratio: 1 });
+
+      // Landed on again, the message holds the view again.
+      await page.keyboard.press("Escape");
+      await expect(finder(page)).toHaveCount(0);
+      await release(page);
+      await land(page);
+      const at = await top(page, FOUND);
+      await growAbove(page);
+      await stays(page, FOUND, at);
+    });
+
+    for (const [move, words, key, count] of [
+      ["the next match", "compass", "Enter", "2 of 3"],
+      ["the previous match", "compass", "Shift+Enter", "3 of 3"],
+      ["the only match, already the current one", "is in the shed", "Enter", "1 of 1"],
+    ] as const) {
+      test(`#4294: Find moving to ${move} gives up a message landed on, with nothing to scroll`, async ({
+        page,
+      }) => {
+        await open(
+          page,
+          [
+            ...MARKERS.slice(0, 12),
+            person("What did you find?"),
+            { bot: MATCH },
+            { bot: "The second compass is broken." },
+            { bot: "The third compass is lost." },
+            { bot: ANSWER },
+            person(FOUND),
+            ...MARKERS,
+          ],
+          OTTO_DISK,
+        );
+        await openFind(page, words);
+        const status = finder(page).getByRole("status");
+        await expect(status).toHaveText(/^1 of /);
+        await expect(page.getByTestId("reply-updates")).toHaveAttribute("open", "");
+        await settle(page);
+        // Find stays open, on its first match.
+        await land(page);
+        await expect(status).toHaveText(/^1 of /);
+        const at = await top(page, MATCH);
+        await finder(page).getByRole("textbox").press(key);
+        await expect(status).toHaveText(count);
+        await settle(page);
+        await stays(page, MATCH, at);
+        // What is between the matches and the message grows down, away from the matches.
+        await growAbove(page);
+        await stays(page, MATCH, at);
+      });
+    }
   });
 }
