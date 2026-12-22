@@ -529,7 +529,7 @@ describe("#4325: the files of a message between bots", () => {
     expect(await card(later)).toEqual(asked);
   });
 
-  it("#4325: an app that doesn't say it lists files, as the iPhone app doesn't, is sent their names and sizes in words, and no yes when they don't fit", async () => {
+  it("#4325: an app that doesn't say it lists files is sent their names and sizes in words, and no yes when they don't fit", async () => {
     const approval = (peer: Peer, key: string) =>
       until(peer.client, (state) => state.transcripts[key]?.approvals[0]);
     const few = await asking("ask", { showsFiles: false });

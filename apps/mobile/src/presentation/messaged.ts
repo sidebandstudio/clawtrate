@@ -20,6 +20,7 @@ import {
   type Bot,
   type BotMessageCard,
   type InterSessionMessage,
+  type MessageFile,
   type QuestionCard,
   type Run,
   type SelectedCards,
@@ -173,7 +174,14 @@ export type MessagedView = {
   /** The line in full, as VoiceOver says it and the sheet is headed. */
   spoken: string;
   /** What was sent: who, "sent" or "asked to send", when, and the text; no row for a line's text alone. */
-  sent: { who: Bot | null; verb: string; at: string; text: string | null };
+  sent: {
+    who: Bot | null;
+    verb: string;
+    at: string;
+    text: string | null;
+    /** The files that went with it, or would have. */
+    files?: MessageFile[] | undefined;
+  };
   back: CameBack | null;
   open: OpenIn | null;
   /** What "Copy message" copies. */
@@ -292,7 +300,13 @@ export function messagedView(
     spoken: first
       ? `Messaged ${recipientBot.name}: ${first} ${shown}.`
       : `Messaged ${recipientBot.name}. ${shown}.`,
-    sent: { who: sender, verb: sentVerb(key), at: clockOf(card.requestedAt), text },
+    sent: {
+      who: sender,
+      verb: sentVerb(key),
+      at: clockOf(card.requestedAt),
+      text,
+      files: card.files,
+    },
     back,
     open: openIn(target, recipientBot.name, mainKey ? null : card.recipientRunId, env),
     message: text,
@@ -396,7 +410,7 @@ export function receivedView(
       first: "",
       state: null,
       spoken: `Message from ${who.name}`,
-      sent: { who: null, verb: "", at: "", text },
+      sent: { who: null, verb: "", at: "", text, files: message.files },
       back: null,
       open: null,
       message: text,
@@ -417,7 +431,7 @@ export function receivedView(
     first,
     state: { mark, word: shown, tone },
     spoken: `Message from ${who.name}: ${first} ${shown}.`,
-    sent: { who, verb: "sent", at: clockOf(message.timestamp), text },
+    sent: { who, verb: "sent", at: clockOf(message.timestamp), text, files: message.files },
     back:
       state === "queued" || state === "working"
         ? null

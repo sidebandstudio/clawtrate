@@ -772,6 +772,7 @@ function RowView({
             cards={cards ?? null}
             held={actions}
             column={row.kind === "messaged" ? column : { above: false, below: false }}
+            files={files}
             // Opened, it holds the reader's place, as an action card does.
             onDisclosureChange={toggled}
             onOpen={messaged.onOpen}
