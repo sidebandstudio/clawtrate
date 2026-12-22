@@ -6,6 +6,7 @@
     - listitem:
       - heading "Bots" [level=2]
       - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
   - status
   - status:
     - heading "Loading your bots" [level=2]
