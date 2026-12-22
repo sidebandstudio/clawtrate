@@ -41,6 +41,7 @@ test("F-049 F-265: a bot exported to a file holding exactly what it showed is im
   const file = readFileSync(await download.path(), "utf8");
   const exported = JSON.parse(file);
   expect(exported.format).toBe("clawtrate.bot");
+  expect(exported.formatVersion).toBe(1);
   expect(exported.bot).toEqual({
     name: "Vetch",
     label: "Garden",

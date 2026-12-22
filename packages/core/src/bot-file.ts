@@ -12,7 +12,7 @@
 // Clawtrate keeps of a picture (`MAX_PICTURE_CHARS`, avatar.ts), held here as numbers so this
 // module loads before those (a test holds them equal).
 import { fromBase64, utf8Bytes } from "./bytes.ts";
-import { GIVEN_FILE_REFUSED } from "./given-file-words.ts";
+import { GIVEN_FILE_REFUSED, NEEDS_NEWER } from "./given-file-words.ts";
 
 export const BOT_FILE_FORMAT = "clawtrate.bot";
 export const BOT_FILE_VERSION = 1;
@@ -273,6 +273,8 @@ export function readBotFile(bytes: Uint8Array): BotFileRead {
   const top = record(root);
   if (!top || top.format !== BOT_FILE_FORMAT) return refuse("It isn't a Clawtrate bot file.");
   const withGiven = top.formatVersion === BOT_FILE_GIVEN_VERSION;
+  if (typeof top.formatVersion === "number" && top.formatVersion > BOT_FILE_GIVEN_VERSION)
+    return refuse(NEEDS_NEWER);
   if (top.formatVersion !== BOT_FILE_VERSION && !withGiven) {
     const read = `version of Clawtrate reads versions ${BOT_FILE_VERSION} and ${BOT_FILE_GIVEN_VERSION}.`;
     return refuse(

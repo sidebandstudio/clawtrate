@@ -80,8 +80,8 @@ describe("F-265 the order a file is read in", () => {
   it("F-265 3, the format and its version", () => {
     expect(reason({ ...good(), format: "other.bot" })).toBe("It isn't a Clawtrate bot file.");
     expect(reason([1, 2])).toBe("It isn't a Clawtrate bot file.");
-    expect(reason({ ...good(), formatVersion: 3 })).toBe(
-      "Its format version is 3, and this version of Clawtrate reads versions 1 and 2.",
+    expect(reason({ ...good(), formatVersion: 0 })).toBe(
+      "Its format version is 0, and this version of Clawtrate reads versions 1 and 2.",
     );
   });
 
@@ -365,28 +365,38 @@ describe("#3870 the files an owner gave the bot, untrusted", () => {
     );
   });
 
-  it("#3870: only a file of format version 2 holds them, and one without any stays version 1", () => {
+  it("#3870: a file of a later format than this version reads says to update Clawtrate", () => {
+    expect(reason({ ...withFiles([TRIP], 3), later: true })).toBe(
+      "This file needs a newer Clawtrate. Update Clawtrate, then try again.",
+    );
+  });
+
+  const file: BotFile = {
+    writtenBy: null,
+    name: "Wren",
+    label: null,
+    picture: null,
+    model: null,
+    effort: null,
+    job: null,
+    instructions: {},
+  };
+  const written = (each: BotFile) => JSON.parse(utf8Strict(writeBotFile(each))!);
+
+  it("#3870: a bot exported with none of them stays format version 1, as every version opens", () => {
+    const none = written({ ...file, references: [] });
+    expect(none.formatVersion).toBe(1);
+    expect("references" in none.bot).toBe(false);
+  });
+
+  it("#3870: only a file of format version 2 holds them", () => {
     expect(reason(withFiles([TRIP], 1))).toBe(
       "It has a field Clawtrate doesn't read: “references”.",
     );
-    const file: BotFile = {
-      writtenBy: null,
-      name: "Wren",
-      label: null,
-      picture: null,
-      model: null,
-      effort: null,
-      job: null,
-      instructions: {},
-    };
-    const written = (each: BotFile) => JSON.parse(utf8Strict(writeBotFile(each))!);
     expect(written({ ...file, references: [TRIP] })).toMatchObject({
       formatVersion: 2,
       bot: { references: [TRIP] },
     });
-    const none = written({ ...file, references: [] });
-    expect(none.formatVersion).toBe(1);
-    expect("references" in none.bot).toBe(false);
     expect(readBotFile(writeBotFile({ ...file, references: [TRIP] }))).toEqual({
       ok: true,
       file: { ...file, references: [TRIP] },

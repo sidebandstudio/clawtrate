@@ -276,6 +276,10 @@ for (const size of SHOWN)
         await expect(box).not.toBeChecked();
       const none = dialog.getByText("None of these files go with the export.");
       await expect(none).toBeVisible();
+      const newer = dialog.getByText(
+        "A Clawtrate file with any of these opens only in this version of Clawtrate or a newer one.",
+      );
+      await expect(newer).toHaveCount(0);
       await none.scrollIntoViewIfNeeded();
       await settle(page);
       await expect(page).toHaveScreenshot(`export-bot-given-none-${size.name}.png`);
@@ -283,6 +287,7 @@ for (const size of SHOWN)
       await given.getByRole("checkbox", { name: /packing-notes\.md/ }).check();
       await expect(given.locator("pre")).toHaveText(NOTES.text);
       await expect(none).toHaveCount(0);
+      await expect(newer).toBeVisible();
       await given.scrollIntoViewIfNeeded();
       await settle(page);
       await expect(page).toHaveScreenshot(`export-bot-given-${size.name}.png`);
@@ -297,6 +302,9 @@ for (const size of SHOWN)
       await dialog.getByTestId("import-input").setInputFiles(asFile(COMES_WITH));
       const given = dialog.getByTestId("import-given");
       await expect(given.getByRole("heading", { name: "Files it comes with" })).toBeVisible();
+      await expect(given).toContainText(
+        "Wren reads these when they help, so look through them first. They can't change what Wren is allowed to do.",
+      );
       await expect(given.locator("pre")).toHaveCount(0);
       await given.getByRole("button", { name: "Show trip.txt" }).click();
       expect(await given.locator("pre").textContent()).toBe(TRIP.text);
