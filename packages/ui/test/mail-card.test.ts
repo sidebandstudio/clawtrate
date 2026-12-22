@@ -8,6 +8,8 @@ import { expect, it } from "vitest";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { MailCardView } from "../src/cards/MailCard.tsx";
 import { OutcomeUnknownError } from "../../engine-client/src/errors.ts";
+import { fromSnapshot } from "../../engine-client/src/fold/record.ts";
+import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 
 type Instance = {
   type: unknown;
@@ -106,5 +108,85 @@ it.each([
   });
   await act(async () => sendIn(view.root)());
   expect(alertsIn(view.root).map((node) => node.children)).toEqual([[words]]);
+  await act(() => view.unmount());
+});
+
+it("#4348: a card the engine's restart closed unanswered reads Not sent, with nothing to press", async () => {
+  // As the engine serves it once it starts again: the turn not taken up yet, the request closed,
+  // its email still as it was when nobody answered it.
+  const record = fromSnapshot({
+    t: "task.snapshot",
+    taskId: "t1",
+    sequence: 3,
+    task: { id: "t1", botId: "ada" },
+    messages: [],
+    turns: [
+      {
+        id: "turn-1",
+        taskId: "t1",
+        messageId: "m1",
+        status: "running",
+        canSteer: false,
+        stopRequested: false,
+        createdAt: 10,
+        startedAt: 11,
+        endedAt: null,
+        failureKind: null,
+        failureMessage: null,
+        resetsAt: null,
+        stopReason: null,
+        handed: true,
+      },
+    ],
+    items: [],
+    requests: [
+      {
+        id: "mail-1",
+        taskId: "t1",
+        turnId: "turn-1",
+        kind: "approval",
+        prompt: "Send this email from desk@example.com?",
+        options: [
+          { id: "send", label: "Send" },
+          { id: "decline", label: "Don't send" },
+        ],
+        status: "closed",
+        answer: null,
+        createdAt: 12,
+        action: { kind: "access", mail: MAIL },
+      },
+    ],
+    earlier: false,
+  } as unknown as Parameters<typeof fromSnapshot>[0]);
+  const card = transcriptOf("t1", record, 1).approvals[0]!;
+  let view!: Renderer;
+  await act(() => {
+    view = create(
+      createElement(
+        CardEnvContext.Provider,
+        {
+          value: {
+            taskKey: "t1",
+            bot: undefined,
+            connection: {
+              ...initialState.connection,
+              status: "connected",
+              scopes: ["read", "operate", "manage", "owner"],
+              canApprove: true,
+            },
+            connected: true,
+            invoke: async () => {},
+          } as unknown as CardEnv,
+        },
+        createElement(MailCardView, { card, mail: card.action!.mail!, domId: "mail" }),
+      ),
+    );
+  });
+  const { root } = view;
+  expect(root.findAll((node) => node.type === "h2")[0]?.children).toEqual(["Not sent"]);
+  expect(root.findAll((node) => node.props.role === "status")[0]?.children).toEqual([
+    "The request ended before anyone approved it.",
+  ]);
+  expect(root.findAll((node) => node.type === "button")).toEqual([]);
   await act(() => view.unmount());
 });

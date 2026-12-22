@@ -231,6 +231,15 @@ describe("#4108: an email to approve on iPhone", () => {
     expect(alerts()).toEqual([]);
   });
 
+  it("#4348: a card the engine's restart closed unanswered reads Not sent, with nothing to press", async () => {
+    // As the engine serves it once it starts again: the turn not taken up yet, the request closed,
+    // its email still as it was when nobody answered it.
+    const { text, labels } = await drawn("closed", "waiting", "Studio");
+    expect(text("mail-title")).toBe("Not sent");
+    expect(text("mail-line")).toBe("The request ended before anyone approved it.");
+    expect(labels()).toEqual([]);
+  });
+
   it("#4108: once the email no longer waits, the phone offers nothing", async () => {
     for (const [status, state] of [
       ["answered", "sending"],
