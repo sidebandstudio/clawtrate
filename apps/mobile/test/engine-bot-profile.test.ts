@@ -13,7 +13,7 @@ import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, waitForScreen as waitFor } from "./fixtures/render.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
-import { engine, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
+import { engine, peer, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
 import { DeleteBotSheet } from "../src/components/DeleteBotSheet.tsx";
 import { engineClient } from "../src/engine.ts";
 import type { Permission } from "../src/host/push.ts";
@@ -39,6 +39,7 @@ vi.mock("react-native", async () => ({
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
     sendAccessibilityEvent: vi.fn(),
+    announceForAccessibility: vi.fn(),
     announceForAccessibilityWithOptions: vi.fn(),
   },
 }));
@@ -150,7 +151,7 @@ async function pip(options: { skills?: boolean; turns?: Parameters<typeof engine
   /** The engine reads the phone asked for, of `kind`. */
   const reads = (kind: string) =>
     frames.filter((frame) => frame.t === "read" && frame.kind === kind).map((f) => f.payload);
-  return { client, session, engine: engineOf, botId, stamp, sent, reads };
+  return { client, session, engine: engineOf, botId, stamp, sent, reads, address: started.address };
 }
 
 /**
@@ -324,6 +325,29 @@ describe("a bot's profile on the engine", () => {
     ]);
   });
 
+  it("#4600: adding a rule keeps the rule and file limit received before the phone redraws", async () => {
+    const chosen = await pip();
+    const { botId } = chosen;
+    const other = await peer(chosen.address);
+    await until(other.client, () => other.client.bot(botId));
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-rules"));
+    await pressButton(view, "profile-rules");
+    await waitFor(() => ids(view).includes("profile-rule-add-web"));
+    const addWeb = view.root.findByProps({ testID: "profile-rule-add-web" }).props.onPress;
+    await act(async () => {
+      const rules = { deny: ["shell"], writeOnly: ["habits.md"] };
+      await other.client.command("bot.update", { botId, rules });
+      await until(chosen.engine, () => chosen.engine.bot(botId)?.rules?.deny.includes("shell"));
+      addWeb({ nativeEvent: {} });
+      await until(other.client, () => other.client.bot(botId)?.rules?.deny.includes("web"));
+    });
+    expect(other.client.bot(botId)?.rules).toMatchObject({
+      deny: ["shell", "web"],
+      writeOnly: ["habits.md"],
+    });
+  });
+
   it("#3550: Messages from other bots: every bot, every bot except those switched off, or no bot, each written to the bot's record", async () => {
     const chosen = await pip();
     const { client, session, botId, stamp } = chosen;
@@ -389,6 +413,27 @@ describe("a bot's profile on the engine", () => {
     await pick("every");
     await waitFor(() => record() === undefined);
     expect(value()).toBe("Every bot");
+
+    await pick("except");
+    const other = await peer(chosen.address);
+    await until(other.client, () => other.client.bot(botId));
+    const switchMoss = toggle(moss)!.props.onValueChange;
+    await act(async () => {
+      await other.client.command("bot.update", { botId, closedTo: [wren] });
+      await until(chosen.engine, () => record()?.includes(wren));
+      switchMoss(false);
+      await until(other.client, () => other.client.bot(botId)?.closedTo?.includes(moss));
+    });
+    expect([...(other.client.bot(botId)?.closedTo ?? [])].sort()).toEqual([wren, moss].sort());
+    const switchWren = toggle(wren)!.props.onValueChange;
+    await act(async () => {
+      await other.client.command("bot.update", { botId, closedTo: "all" });
+      await until(chosen.engine, () => record() === "all");
+      chosen.sent.length = 0;
+      switchWren(true);
+      expect(chosen.sent.some((command) => command.type === "setBotClosedTo")).toBe(false);
+    });
+    expect(record()).toBe("all");
   });
 
   it("F-795: a Notifications switch, on until switched, shows once iOS lets notifications through and sends the bot's choice", async () => {
