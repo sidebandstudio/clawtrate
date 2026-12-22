@@ -8,6 +8,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { mark } from "@clawtrate/agents";
+import { worksElsewhere } from "../bots/bot.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { clockTime, lineZone } from "../checkins/commands.ts";
@@ -244,8 +245,9 @@ export const oneLine = (text: string): string =>
 
 const cut = (value: unknown): string => cutAtWord(oneLine(String(value ?? "")), BRIEF_LISTED_CHARS);
 
-/** The bots a brief of `botId` may read: not removed, and not closed to it. */
-const OPEN_BOT = `bots.status <> 'removed' AND (bots.closed_to_json IS NULL OR (
+/** Scope every list and its count to the turn's machine before applying limits. */
+const OPEN_BOT = `bots.status <> 'removed' AND (:ownOnly = 0 OR bots.id = :brief)
+  AND (bots.closed_to_json IS NULL OR (
     bots.closed_to_json <> '"all"' AND NOT EXISTS (
       SELECT 1 FROM json_each(bots.closed_to_json) WHERE value = :brief)))`;
 
@@ -316,7 +318,7 @@ function sinceOf(
   checkInId: string | null,
   taskId: string,
   turnId: string,
-): { since: number; started: number } | undefined {
+): { since: number; started: number; elsewhere: boolean } | undefined {
   const whose =
     checkInId === null
       ? "messages.task_id = :task"
@@ -324,14 +326,19 @@ function sinceOf(
   const row = db
     .prepare(
       `SELECT
-         (SELECT started_at FROM turns WHERE id = :turn) AS started,
+         started_at AS started, works_on,
          (SELECT MAX(turns.started_at) FROM messages JOIN turns ON turns.id = messages.turn_id
-           WHERE messages.brief_json IS NOT NULL AND turns.id <> :turn AND ${whose}) AS last`,
+           WHERE messages.brief_json IS NOT NULL AND turns.id <> :turn AND ${whose}) AS last
+       FROM turns WHERE id = :turn`,
     )
     .get(checkInId === null ? { task: taskId, turn: turnId } : { id: checkInId, turn: turnId });
   if (row?.started == null) return undefined;
   const started = Number(row.started);
-  return { since: row.last != null ? Number(row.last) : started - BRIEF_FIRST_SINCE_MS, started };
+  return {
+    since: row.last != null ? Number(row.last) : started - BRIEF_FIRST_SINCE_MS,
+    started,
+    elsewhere: worksElsewhere(row.works_on as string | null),
+  };
 }
 
 /**
@@ -380,6 +387,7 @@ export function briefMaterial(
   };
   const params: Record<string, string | number | null> = {
     brief: botId,
+    ownOnly: Number(window.elsewhere),
     since,
     task: taskId,
     routine: checkInId,

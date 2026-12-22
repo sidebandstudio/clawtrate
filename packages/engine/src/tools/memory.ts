@@ -26,6 +26,10 @@ const WHERE: Record<MemoryScope, string> = {
 /** Where the bot's memory is; the profile only for a bot that uses it. */
 function placeFor(context: ToolContext, scope: MemoryScope): MemoryPlace {
   const { record, botsRoot, botId, profile } = context;
+  if (context.elsewhere) {
+    if (scope === "personal") refuse("On another computer, a bot keeps only its own memory.");
+    return { record, botsRoot };
+  }
   if (scope === "personal" && !record.view((state) => state.bot(botId)?.usesProfile === true)) {
     refuse("You don't use the person's profile: the person turned it off for you.");
   }

@@ -336,7 +336,13 @@ export const replyTurnText = "The reply above answers what you asked. Carry on w
  */
 export function briefHandoff(
   record: EngineRecord,
-  input: { taskId: string; message: Message; timeZone: string; readTask: boolean },
+  input: {
+    taskId: string;
+    message: Message;
+    timeZone: string;
+    readTask: boolean;
+    elsewhere: boolean;
+  },
 ): { handoff: string; text: string } | undefined {
   const { message } = input;
   const sender = message.fromBot;
@@ -349,14 +355,16 @@ export function briefHandoff(
   if (fromTask === undefined || task === undefined) return undefined;
   if (!reply && task.startedBy?.botId !== sender) return undefined;
   const name = record.view((state) => state.bot(sender))?.name;
-  const intro = reply
-    ? replyIntro(
-        name,
-        record.view((state) => state.task(fromTask))?.title ?? "",
-        fromTask,
-        input.readTask,
-      )
-    : briefIntro(name);
+  const intro = !reply
+    ? briefIntro(name)
+    : input.elsewhere
+      ? `${botWho(name)} answered the message you sent it from this task. This is its reply.`
+      : replyIntro(
+          name,
+          record.view((state) => state.task(fromTask))?.title ?? "",
+          fromTask,
+          input.readTask,
+        );
   const handoff = buildHandoff({
     intro,
     entries: [

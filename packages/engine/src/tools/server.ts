@@ -463,7 +463,9 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const madeIn = grant.elsewhere && typeof said === "string" ? said : undefined;
     for (const tool of TOOLS) register(server, tool, context, grant, madeIn);
     if (computer) register(server, computer.tool, context, grant, madeIn);
-    for (const tool of google) register(server, tool, context, grant, madeIn);
+    if (!grant.elsewhere) {
+      for (const tool of google) register(server, tool, context, grant, madeIn);
+    }
     // Plain JSON: no tool sends anything before its result, so no call needs a stream.
     const transport = new StreamableHTTPServerTransport({
       maxRequestBodySize: MAX_TOOL_REQUEST_BYTES,

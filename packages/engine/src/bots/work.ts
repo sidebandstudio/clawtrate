@@ -55,6 +55,7 @@ import {
   writeBot,
   writeBotFile,
 } from "./index.ts";
+import { worksElsewhere } from "./bot.ts";
 import { asMessage, BotError } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
 import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
@@ -351,17 +352,19 @@ export function createBotResolver(options: {
     const identity = folderIdentity(botsRoot, row);
     if (look && identity !== "own") folderChanged(record, botId, identity);
     if (identity === "missing") return undefined;
+    const elsewhere = worksElsewhere(row.worksOn);
+    const shared = !elsewhere && profile !== undefined ? { profile } : {};
     let parts: ContextPart[];
     try {
       // What changed in its memory since the engine last looked is not this turn's.
       if (look) {
-        seeMemory({ record, botsRoot, ...(profile !== undefined && { profile }) }, botId, taskId);
+        seeMemory({ record, botsRoot, ...shared }, botId, taskId);
       }
       parts = turnParts(botsRoot, botId, {
         // A folder on another machine has no copy of it yet (#2531), so its program is given it.
-        agentsMd: row.worksOn !== null || !READS_OWN_INSTRUCTIONS.includes(settings.agent),
+        agentsMd: elsewhere || !READS_OWN_INSTRUCTIONS.includes(settings.agent),
         ...(taskId !== undefined && { taskId }),
-        ...(row.usesProfile && profile !== undefined && { profile }),
+        ...(row.usesProfile && shared),
       });
     } catch (error) {
       if (look && error instanceof BotError && error.code === "not-found")

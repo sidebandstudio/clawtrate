@@ -70,6 +70,8 @@ export const readTask = defineTool({
     const { botId, taskId } = context;
     const id = asked ?? taskId;
     const task = context.record.view((state) => state.task(id));
+    if (context.elsewhere && task?.botId !== botId)
+      return refuse("On another computer, a bot can read only its own tasks.");
     // Never a task another bot asked this one from, all the way up, whoever started that task or
     // linked it: only the brief travels.
     // Where the record can't tell all that is above, no other bot's task is read.
