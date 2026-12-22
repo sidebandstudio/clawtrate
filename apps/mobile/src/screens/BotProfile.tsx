@@ -16,8 +16,6 @@ import {
   type UsagePeriod,
 } from "@clawtrate/core";
 import {
-  createContext,
-  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -35,23 +33,19 @@ import {
   RNHostView,
   Section as FormSection,
   Spacer,
-  Toggle,
   VStack,
 } from "@expo/ui/swift-ui";
 import {
   accessibilityHidden,
   accessibilityLabel,
   background,
-  disabled,
   frame,
   ignoreSafeArea,
-  labelsHidden,
   listRowBackground,
   refreshable,
   scrollContentBackground,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import * as Haptics from "expo-haptics";
 import { AccessibilityInfo, ScrollView, View } from "react-native";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import {
@@ -76,7 +70,7 @@ import { MEMORY_WORDS } from "../presentation/memory.ts";
 import { folderWords } from "../../../../packages/ui/src/live.ts";
 import { USES_PROFILE, usesProfileLine } from "../../../../packages/ui/src/memory/memory-groups.ts";
 import { ProfileEffort, type EffortSave } from "../components/ProfileEffort.tsx";
-import { ValueRow, Words } from "../components/FormWords.tsx";
+import { FormSwitch, Uncovered, useFormAlert, ValueRow, Words } from "../components/FormWords.tsx";
 import { FastModeRow } from "../components/FastModeRow.tsx";
 import { refusalWords } from "../presentation/composer.ts";
 import { ProfileFastMode } from "../components/ProfileFastMode.tsx";
@@ -129,9 +123,6 @@ type Detail =
 
 const gap = S["space-3"];
 const [INSTRUCTIONS, MEMORY, PERMISSIONS, MODEL, NOTIFICATIONS, ROUTINES] = BOT_SETTINGS_SECTIONS;
-
-/** Whether the profile is on screen and not under one of its pages. */
-const Uncovered = createContext(true);
 
 /**
  * React Native content as one row of the form. Sized to its content, React Native would lay it
@@ -200,12 +191,7 @@ function RowProblem({
   retry: () => void;
   retryId?: string | undefined;
 }) {
-  // SwiftUI text has no alert role: the problem is read out when it appears, or when the page
-  // over the profile closes on it.
-  const uncovered = useContext(Uncovered);
-  useEffect(() => {
-    if (uncovered) AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
-  }, [text, uncovered]);
+  useFormAlert(text);
   return (
     <>
       <Words color="text-muted">{text}</Words>
@@ -259,12 +245,7 @@ function BotSwitch({
   const { client, redactExcerpt } = useRuntime();
   const [pending, setPending] = useState<boolean | null>(null);
   const [failure, setFailure] = useState<string>();
-  // SwiftUI text has no alert role: the refusal is read out when it appears.
-  const uncovered = useContext(Uncovered);
-  useEffect(() => {
-    if (failure && uncovered)
-      AccessibilityInfo.announceForAccessibilityWithOptions(failure, { queue: true });
-  }, [failure, uncovered]);
+  useFormAlert(failure);
   const change = async (next: boolean) => {
     const now = client.store.get();
     if (!shown || !now.connection.canManage || pending !== null) return;
@@ -278,33 +259,15 @@ function BotSwitch({
       setPending(null);
     }
   };
-  const shownOn = pending ?? on;
-  // VoiceOver reads the switch by its name, so the name beside it is hidden.
   return (
-    <HStack spacing={12}>
-      <VStack alignment="leading" spacing={2}>
-        <HStack modifiers={[accessibilityHidden(true)]}>
-          <Words>{label}</Words>
-        </HStack>
-        <Words sub color="text-muted" testID={`${id}-line`}>
-          {failure ?? line}
-        </Words>
-      </VStack>
-      <Spacer />
-      <Toggle
-        testID={id}
-        isOn={shownOn}
-        onIsOnChange={(next) => {
-          if (next !== shownOn) void Haptics.selectionAsync().catch(() => {});
-          void change(next);
-        }}
-        modifiers={[
-          labelsHidden(),
-          accessibilityLabel(label),
-          ...(!shown || pending !== null ? [disabled(true)] : []),
-        ]}
-      />
-    </HStack>
+    <FormSwitch
+      id={id}
+      label={label}
+      line={failure ?? line}
+      on={pending ?? on}
+      held={!shown || pending !== null}
+      onSwitch={change}
+    />
   );
 }
 
@@ -1092,28 +1055,26 @@ export function BotProfile({
                     </RowResult>
                   )}
                   {settings.status === "ready" && fastShown && (
-                    <Native>
-                      <ProfileFastMode
-                        key={settingsKey}
-                        botId={bot.id}
-                        modelName={namedModel}
-                        shown={
-                          modelKey !== null && details.status === "loading" ? null : identityStamp
-                        }
-                        setting={settings.value}
-                        model={details.status === "ready" ? details.value : null}
-                        refused={fastRefusedNow}
-                        onRefused={() =>
-                          setFastRefused({
-                            scope,
-                            model:
-                              client.store.get().bots.find((each) => each.id === bot.id)?.model ??
-                              null,
-                            details,
-                          })
-                        }
-                      />
-                    </Native>
+                    <ProfileFastMode
+                      key={settingsKey}
+                      botId={bot.id}
+                      modelName={namedModel}
+                      shown={
+                        modelKey !== null && details.status === "loading" ? null : identityStamp
+                      }
+                      setting={settings.value}
+                      model={details.status === "ready" ? details.value : null}
+                      refused={fastRefusedNow}
+                      onRefused={() =>
+                        setFastRefused({
+                          scope,
+                          model:
+                            client.store.get().bots.find((each) => each.id === bot.id)?.model ??
+                            null,
+                          details,
+                        })
+                      }
+                    />
                   )}
                 </FormSection>
                 {runtime.push && <BotNotifications botId={bot.id} push={runtime.push} />}
