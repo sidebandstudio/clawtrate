@@ -588,6 +588,7 @@ describe("Settings' parts on the engine", () => {
     expect(engine.map(([, name]) => name)).toEqual([
       "Your plan",
       "Subscriptions",
+      "Allowed without asking",
       "Computers",
       "General",
       "Appearance",

@@ -3466,6 +3466,42 @@ pre.instructions-text {
   min-width: 0;
 }
 
+.b-allowed-call {
+  overflow-wrap: anywhere;
+}
+
+.b-allowed-at {
+  flex: none;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+
+/* Settings › Allowed without asking: its top line from the left, and each bot's picture before its
+   name, over its card. */
+.b-allowed > .b-lead {
+  text-align: left;
+}
+
+.b-allowed-bot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.b-allowed-bot .avatar {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+
+.b-allowed-never {
+  margin-top: var(--space-4);
+}
+
+.b-allowed-never .link-button {
+  font-size: inherit;
+}
+
 .b-rules > li > .info-tip-card {
   flex-basis: 100%;
 }

@@ -4,7 +4,13 @@ import { describe, expect, it } from "vitest";
 import { RULES_ENFORCED } from "../../agents/src/rules.ts";
 import { engineLineWords } from "../src/engine-lines.ts";
 import {
+  allowedLead,
+  allowedPageLead,
+  allowedRemoved,
+  allowedRow,
+  alwaysAllowedLine,
   blockedWords,
+  neverAskWords,
   ruleChoices,
   ruleDetail,
   ruleRows,
@@ -221,5 +227,59 @@ describe("#3548: a bot's rules in words", () => {
         "copilot",
       ),
     ).toBe(true);
+  });
+});
+
+describe("#4315: what a bot does without asking, in words", () => {
+  const tool = (tool: string) => ({ kind: "tool", tool }) as const;
+
+  it("#4315: names a tool by what it does, over how far it goes", () => {
+    expect(allowedRow(tool("WebSearch"))).toEqual({
+      title: "Search the web",
+      detail: "Every search.",
+    });
+    expect(allowedRow(tool("WebFetch"))).toEqual({
+      title: "Open web pages",
+      detail: "Every site.",
+    });
+    expect(allowedRow(tool("Skill"))).toEqual({ title: "Use Skill", detail: "Every use of it." });
+    expect(alwaysAllowedLine("Pip", tool("WebSearch"))).toBe(
+      "Always allowed. Pip searches the web without asking.",
+    );
+    expect(alwaysAllowedLine("Pip", tool("WebFetch"))).toBe(
+      "Always allowed. Pip opens web pages without asking.",
+    );
+    expect(alwaysAllowedLine("Pip", tool("Skill"))).toBe(
+      "Always allowed. Pip uses Skill without asking.",
+    );
+  });
+
+  it("#4315: the page's top line names the computer only when there are several", () => {
+    const line = "Answered with Always allow. Remove one and that bot asks again.";
+    expect(allowedPageLead(undefined)).toBe(line);
+    expect(allowedPageLead("studio")).toBe(`On studio: ${line}`);
+  });
+
+  it("#4315: a bot that never asks is never said to ask again once one is removed", () => {
+    expect(allowedLead("Pip", true)).toBe(
+      "You answered Always allow for these. Remove one and Pip asks again.",
+    );
+    expect(allowedRemoved("Pip", true)).toBe("Pip asks again next time");
+    const never = "Pip never asks: Ask before changes is off.";
+    expect(allowedLead("Pip", false)).toBe(`You answered Always allow for these. ${never}`);
+    expect(allowedRemoved("Pip", false)).toBe(`Removed. ${never}`);
+  });
+
+  it("#4315: names the bots that never ask, and counts the rest past three", () => {
+    const said = (names: string[]) => {
+      const { named, between, after } = neverAskWords(names);
+      const list = names.slice(0, named).map((name, at) => `${between[at]}${name}`);
+      return `${list.join("")}${after}`;
+    };
+    const rest = "never ask: Ask before changes is off for them.";
+    expect(said(["Pip"])).toBe("Pip never asks: Ask before changes is off.");
+    expect(said(["Pip", "Otto"])).toBe(`Pip and Otto ${rest}`);
+    expect(said(["Pip", "Otto", "Wren"])).toBe(`Pip, Otto and Wren ${rest}`);
+    expect(said(["Pip", "Otto", "Wren", "Fern", "Ada"])).toBe(`Pip, Otto and 3 more ${rest}`);
   });
 });
