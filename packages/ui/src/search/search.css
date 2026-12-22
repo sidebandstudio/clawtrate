@@ -343,9 +343,14 @@
   inset: -4px;
   border-radius: calc(var(--radius-lg) + 4px);
 }
-/* A progress note among its run's actions: within the note's own room, clear of them. */
-.transcript .run-note[data-found-ring]::after {
+/* A progress note among its run's actions, or another bot's message on its line in the chat: within
+   its own room, clear of them. */
+.transcript :is(.run-note, .peer-line)[data-found-ring]::after {
   inset: -4px 0;
+}
+/* The line of a reply that started no run has no room of its own above or below. */
+.transcript .event-details[data-received][data-found-ring]::after {
+  inset: 0;
 }
 
 /* Under a message opened from search, a newer one says the same words: quiet as a run's note, clear

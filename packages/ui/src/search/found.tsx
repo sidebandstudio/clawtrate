@@ -5,13 +5,15 @@
 import { isTerminal, type Transcript, type TranscriptItem } from "@clawtrate/core";
 import { createContext, useContext } from "react";
 import { findRanges, HighlightClass, highlights } from "../Find.tsx";
+import { markJump } from "../folds.ts";
 import { cutBlocks } from "../work/code-lines.ts";
 import { foldCase } from "../work/reader-find.ts";
 
 /**
  * The element a search hit's item is drawn as, found by its id and never by its words: the message
  * itself (a bubble, a call's line, a note), or else the item of the record that holds the id, such
- * as a file delivery, by its own row. Null when the chat draws neither.
+ * as a file delivery, by its own row, or the card another bot's message to this task is drawn as
+ * (`data-received`). Null when the chat draws none of them.
  */
 export function foundElement(
   scope: Element,
@@ -27,7 +29,11 @@ export function foundElement(
   const item = itemOf(transcript, messageId);
   if (!item) return null;
   if (item.progress && !notesDrawn && transcript) return noteStandIn(scope, transcript, item);
-  return scope.querySelector<HTMLElement>(`.transcript [data-item="${CSS.escape(item.id)}"]`);
+  const id = CSS.escape(item.id);
+  return (
+    scope.querySelector<HTMLElement>(`.transcript [data-item="${id}"]`) ??
+    scope.querySelector<HTMLElement>(`.transcript [data-received="${id}"]`)
+  );
 }
 
 /**
@@ -124,10 +130,13 @@ export function onScreen(element: Element, scroller: Element): boolean {
 
 /**
  * The parts of an item that hold its message's own words: its Markdown, a passage it quotes, what a
- * draft card says of the draft, a brief's rows, a call's line, and the names of its files.
+ * draft card says of the draft, a brief's rows, a call's line, the names of its files, and another
+ * bot's message where its card draws it: the first line, or the whole once the card is open.
  */
 const OWN_WORDS = [
   "[data-markdown]",
+  "[data-received]:not([open]) .peer-line-first",
+  "[data-received] .exchange-text",
   ".cut-quote",
   ".sent-quote-from",
   ".sent-quote-text",
@@ -182,6 +191,47 @@ export function foundWords(item: Element, term: string): Range[] {
   return parts
     .filter((part) => !parts.some((other) => other !== part && other.contains(part)))
     .flatMap((part) => findRanges(part, term, GENERATED));
+}
+
+/** Whether `words` are drawn in full on `line`: one too long for its room ends in a "…". */
+function inFull(words: Range, line: Element): boolean {
+  const room = line.getBoundingClientRect();
+  const at = words.getBoundingClientRect();
+  // The "…" takes the place of what is under it.
+  const cut = line.scrollWidth > line.clientWidth ? parseFloat(getComputedStyle(line).fontSize) : 0;
+  return at.width > 0 && at.left >= room.left - 0.5 && at.right <= room.right - cut + 0.5;
+}
+
+/** The person pressed a card a landing opened: how it stands is theirs from here on. */
+function pressed({ currentTarget }: Event): void {
+  const summary = currentTarget as HTMLElement;
+  summary.removeEventListener("click", pressed);
+  delete summary.parentElement?.dataset.foundOpened;
+}
+
+/**
+ * Opens another bot's message landed on, unless its closed card shows the words searched for as
+ * they are marked. The way back closes it again (`closeOpened`), unless the person has pressed it
+ * since.
+ */
+export function openForWords(item: HTMLElement, term: string): void {
+  if (!(item instanceof HTMLDetailsElement) || item.open || !item.matches("[data-received]"))
+    return;
+  const line = item.querySelector(".peer-line-first");
+  if (line && foundWords(item, term).some((words) => inFull(words, line))) return;
+  item.open = true;
+  markJump(item);
+  item.dataset.foundOpened = "";
+  item.querySelector("summary")?.addEventListener("click", pressed);
+}
+
+/** Closes the cards a landing opened and the person has left as they were. */
+export function closeOpened(scope: Element | null): void {
+  for (const card of scope?.querySelectorAll<HTMLDetailsElement>("[data-found-opened]") ?? []) {
+    card.open = false;
+    delete card.dataset.foundOpened;
+    card.querySelector("summary")?.removeEventListener("click", pressed);
+  }
 }
 
 /** The words marked in the item found, drawn by `::highlight` as Find's matches are (app.css). */

@@ -89,7 +89,7 @@ export function handoffScript(text: string): ScriptStep[] {
   if (steps !== null) {
     return steps[1]!.split(";").map((step, index): ScriptStep => {
       const words = step.trim();
-      const message = /^message (\S+)( and wait)? about (.+)$/.exec(words);
+      const message = /^message (\S+)( and wait)? about (.+)$/s.exec(words);
       if (message !== null) {
         const wait = message[2] === undefined ? {} : { wait: true };
         return tool(`message-${index}`, "message_bot", {
@@ -103,7 +103,7 @@ export function handoffScript(text: string): ScriptStep[] {
         return tool(`start-${index}`, "start_task", { handoff: "background", message: task[1]! });
       if (words === "keep working") return pause("source");
       if (words === "keep working past a Stop") return pause("past");
-      const reply = /^reply (.+)$/.exec(words);
+      const reply = /^reply (.+)$/s.exec(words);
       if (reply !== null) return say(reply[1]!);
       if (words === "fail") {
         return { type: "end", outcome: "failed", failure: { kind: "other", message: FAILED } };
