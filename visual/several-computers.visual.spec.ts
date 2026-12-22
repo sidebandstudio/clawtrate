@@ -1,8 +1,9 @@
 // Settings › Computers with several computers, each its own entry: two machines added over SSH and
 // one computer added with a setup code; adding a second machine beside the first; removing the one
-// in use, which leaves the others with This Mac in use; another computer's page; and a setup running
-// in another window. The host is the desktop app; the machine commands are
-// the test's, answered as the host would. Every name is made up.
+// in use, which leaves the others with This Mac in use; another computer's page, and removing it;
+// a setup or a removal running meanwhile; a removal whose list couldn't be written; and one for a
+// computer already gone. The host is the desktop app; the machine commands are the test's, answered
+// as the host would. Every name is made up.
 import { test, type Locator, type Page } from "@playwright/test";
 import type {
   BotHome,
@@ -37,7 +38,7 @@ const MACHINES = ["homelab", "mac-mini"];
 
 /**
  * This Mac's engine with `machines` kept over SSH and one computer added with a setup code, and the
- * machine commands answered here as the host would: Remove takes away that machine alone, and Add
+ * machine commands answered here as the host would: Remove takes away that computer alone, and Add
  * starts a run for the name given.
  */
 async function open(page: Page, theme: Theme, machines: string[]) {
@@ -115,6 +116,14 @@ async function open(page: Page, theme: Theme, machines: string[]) {
     const { invoke, send } = fixture;
     fixture.invoke = async (command) => {
       if (command.type === "machinesFound") return [];
+      if (command.type === "otherComputerForget") {
+        host.machineCalls.push(command);
+        fixture.setState((current) => ({
+          ...current,
+          botHomes: current.botHomes!.filter((home) => home.id !== command.homeId),
+        }));
+        return { state: "removed" };
+      }
       if (command.type !== "machineRemove") return invoke(command);
       host.machineCalls.push(command);
       names = names.filter((name) => `home-${name}` !== command.homeId);
@@ -249,6 +258,71 @@ async function setUpElsewhere(page: Page) {
       },
     }));
   });
+}
+
+/** A removal running, pressed in this window or another, as the host says it. */
+async function removingElsewhere(page: Page) {
+  await page.evaluate(() => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    fixture.setState((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        machine: { ...state.connection.machine!, setup: { removal: true } },
+      },
+    }));
+  });
+}
+
+/**
+ * Remove answered as the host answers it once Clawtrate was removed from `name` and its entry's
+ * write failed: listed, its session gone. A press again answers as the host's.
+ */
+async function writeFailsOnce(page: Page, name: string) {
+  await page.evaluate((name) => {
+    const host = window as unknown as Fixture;
+    const fixture = host.clawtrateFixture;
+    const invoke = fixture.invoke;
+    let failed = false;
+    fixture.invoke = async (command) => {
+      if (command.type !== "machineRemove" || failed) return invoke(command);
+      failed = true;
+      host.machineCalls.push(command);
+      const failure = { state: "save-failed" };
+      fixture.setState((state) => {
+        const machine = state.connection.machine!;
+        const list = machine.list!.map((each) =>
+          each.target === name ? { ...each, revoked: true, removal: failure } : each,
+        );
+        return {
+          ...state,
+          botHomes: state.botHomes!.map((home) =>
+            home.id === `home-${name}` ? { ...home, connected: false } : home,
+          ),
+          connection: { ...state.connection, machine: { ...machine, kept: list[0]!, list } },
+        };
+      });
+      return failure;
+    };
+  }, name);
+}
+
+/**
+ * Remove of `name` answered as the host answers it once another window removed it first: not
+ * found, and the list without it.
+ */
+async function goneBeforeRemove(page: Page, name: string) {
+  await page.evaluate((name) => {
+    const host = window as unknown as Fixture;
+    const fixture = host.clawtrateFixture;
+    const invoke = fixture.invoke;
+    fixture.invoke = async (command) => {
+      if (command.type !== "machineRemove") return invoke(command);
+      host.machineCalls.push(command);
+      (window as unknown as { removedElsewhere(name: string): void }).removedElsewhere(name);
+      return { state: "not-found" };
+    };
+  }, name);
 }
 
 /** The computer by setup code, `studio`, in use, with its session there ended. */
@@ -415,8 +489,119 @@ for (const theme of ["dark", "light"] as const) {
         await expect(away).toContainText("Over SSH");
         await expect(away.getByTestId("machine-state")).toHaveText("Connected");
         await expect(away.getByRole("button")).toHaveText(["Switch"]);
-        await expect(detail.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
         await picture(page, name("away"));
+      });
+
+      test("#4082: another computer's page has Remove, with the same sheet and steps, and the others stay", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, MACHINES);
+        await row(settings, "mac-mini").locator(".mh-open").click();
+        await settings.getByRole("button", { name: "Remove Clawtrate from mac-mini…" }).click();
+        const sheet = page.getByTestId("machine-remove");
+        await expect(
+          sheet.getByRole("heading", { name: "Remove Clawtrate from mac-mini?" }),
+        ).toBeVisible();
+        await expect(sheet.locator("#machine-remove-line")).toHaveText(
+          "Clawtrate stops there and This Mac disconnects. Your bots and their files stay on mac-mini. Install again to bring them back.",
+        );
+        await picture(page, name("away-remove"));
+        await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+        await expect(sheet).toHaveCount(0);
+        expect(await calls(page)).toEqual([{ type: "machineRemove", homeId: "home-mac-mini" }]);
+        await expect(settings.getByTestId("machine-removed")).toHaveText(
+          "Removed Clawtrate from mac-mini. Your bots and their files stay there.",
+        );
+        const list = settings.getByTestId("machines");
+        await expect(list.locator('[data-machine="here"]')).toContainText("Your bots");
+        await expect(
+          list.getByRole("button", { name: "Switch to homelab", exact: true }),
+        ).toBeVisible();
+        await expect(
+          list.getByRole("button", { name: "Switch to studio", exact: true }),
+        ).toBeVisible();
+        await expect(row(settings, "mac-mini")).toHaveCount(0);
+        await picture(page, name("away-removed"));
+      });
+
+      test("#4082: Remove and Add a computer while a removal runs say so, and do nothing", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, MACHINES);
+        await row(settings, "mac-mini").locator(".mh-open").click();
+        const remove = settings.getByRole("button", { name: "Remove Clawtrate from mac-mini…" });
+        // Pressed in the sheet once a removal started: the sheet says so.
+        await remove.click();
+        const sheet = page.getByTestId("machine-remove");
+        await removingElsewhere(page);
+        await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+        const busy = "A computer is being added or removed. Try again when that's done.";
+        await expect(sheet.getByTestId("setup-elsewhere")).toHaveText(busy);
+        await picture(page, name("busy-sheet"));
+        await sheet.getByRole("button", { name: "Cancel" }).click();
+        // Pressed on the page: the line, and no sheet.
+        await remove.click();
+        await expect(settings.getByTestId("setup-elsewhere")).toHaveText(busy);
+        await expect(sheet).toHaveCount(0);
+        await picture(page, name("busy"));
+        await settings.getByRole("button", { name: "Back to Computers" }).click();
+        await settings
+          .getByTestId("machines")
+          .getByRole("button", { name: /^Add a computer/ })
+          .click();
+        await expect(settings.getByTestId("setup-elsewhere")).toHaveText(busy);
+        await expect(page.getByTestId("add-machine")).toHaveCount(0);
+        expect(await calls(page)).toEqual([]);
+      });
+
+      test("#4082: a removal whose list couldn't be written says so, and Try again finishes it", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, MACHINES);
+        await writeFailsOnce(page, "mac-mini");
+        await row(settings, "mac-mini").locator(".mh-open").click();
+        const remove = settings.getByRole("button", { name: "Remove Clawtrate from mac-mini…" });
+        await remove.click();
+        const sheet = page.getByTestId("machine-remove");
+        await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+        const failed = "Couldn't update the list of computers. mac-mini is still on it.";
+        await expect(sheet.getByRole("alert")).toHaveText(failed);
+        // Clawtrate is gone there: Try again is all there is to do.
+        await expect(sheet.getByRole("button", { name: "Try again" })).toBeVisible();
+        await expect(sheet.getByRole("button", { name: /^Only remove it from/ })).toHaveCount(0);
+        await picture(page, name("save-failed"));
+        // Closed and opened again: the same words, and the page says it isn't connected.
+        await sheet.getByRole("button", { name: "Close" }).click();
+        await expect(sheet).toHaveCount(0);
+        await expect(settings.getByTestId("machine-away").getByTestId("machine-state")).toHaveText(
+          "Not connected",
+        );
+        await remove.click();
+        await expect(sheet.getByRole("alert")).toHaveText(failed);
+        await sheet.getByRole("button", { name: "Try again" }).click();
+        await expect(sheet).toHaveCount(0);
+        expect(await calls(page)).toEqual([
+          { type: "machineRemove", homeId: "home-mac-mini" },
+          { type: "machineRemove", homeId: "home-mac-mini" },
+        ]);
+        await expect(row(settings, "mac-mini")).toHaveCount(0);
+      });
+
+      test("#4082: Remove of a computer already gone closes its sheet and says it isn't listed", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, MACHINES);
+        await goneBeforeRemove(page, "mac-mini");
+        await row(settings, "mac-mini").locator(".mh-open").click();
+        await settings.getByRole("button", { name: "Remove Clawtrate from mac-mini…" }).click();
+        const sheet = page.getByTestId("machine-remove");
+        await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+        await expect(sheet).toHaveCount(0);
+        await expect(settings.getByTestId("machine-removed")).toHaveText(
+          "mac-mini isn't on this list anymore.",
+        );
+        await expect(row(settings, "mac-mini")).toHaveCount(0);
+        await picture(page, name("gone"));
       });
     });
   }
@@ -471,7 +656,7 @@ for (const theme of ["dark", "light"] as const) {
       await picture(page, `several-computers-long-names-${theme}-phone.png`);
     });
 
-    test("#3973: a machine over SSH whose session ended, not in use, shows its state and nothing to press", async ({
+    test("#3973: a machine over SSH whose session ended, not in use, shows its state and only Remove to press", async ({
       page,
     }) => {
       const settings = await open(page, theme, ["box", "mini"]);
@@ -484,7 +669,10 @@ for (const theme of ["dark", "light"] as const) {
       await expect(detail.getByTestId("machine-away")).toContainText("Not connected");
       for (const button of ["Retry", "Connect again", "Switch"])
         await expect(detail.getByRole("button", { name: button, exact: true })).toHaveCount(0);
-      await expect(detail.getByRole("button", { name: /^Remove/ })).toHaveCount(0);
+      // #4082: any computer but this one can be removed from its page.
+      await expect(detail.getByRole("button", { name: /^Remove/ })).toHaveText([
+        "Remove Clawtrate from box…",
+      ]);
       await picture(page, `several-computers-ended-ssh-${theme}-phone.png`);
     });
 
@@ -680,5 +868,67 @@ test.describe("Settings › Computers, the computer in use, dark, at phone", () 
     await expect(settings.getByTestId("machine-page").getByTestId("machine-state")).toHaveText(
       "Connected",
     );
+  });
+});
+
+test.describe("Settings › Computers, another computer, dark, at phone", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.name === "phone")!,
+      "dark",
+    ),
+  );
+
+  test("#4082: a computer by setup code not in use is removed from its page, from This Mac only", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", MACHINES);
+    await row(settings, "studio").locator(".mh-open").click();
+    await settings.getByRole("button", { name: "Remove studio from This Mac…" }).click();
+    const sheet = page.getByTestId("machine-remove");
+    await expect(sheet.locator("#machine-remove-line")).toHaveText(
+      "Clawtrate and your bots keep running on studio.",
+    );
+    await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(sheet).toHaveCount(0);
+    expect(await calls(page)).toEqual([{ type: "otherComputerForget", homeId: "home-studio" }]);
+    await expect(settings.getByTestId("machine-removed")).toHaveText(
+      "Removed studio from This Mac.",
+    );
+    await expect(row(settings, "studio")).toHaveCount(0);
+    await expect(row(settings, "homelab")).toHaveCount(1);
+  });
+
+  test("#4082: Remove while this window sets a computer up says a computer is being added", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", MACHINES);
+    await settings
+      .getByTestId("machines")
+      .getByRole("button", { name: /^Add a computer/ })
+      .click();
+    const add = page.getByTestId("add-machine");
+    await add.getByRole("textbox").fill("box");
+    await add.getByRole("button", { name: "Add", exact: true }).click();
+    const { by } = (await calls(page))[0] as { by: string };
+    await page.getByTestId("machine-run").getByRole("button", { name: "Back" }).click();
+    // This window's own setup, as the host says it.
+    await page.evaluate((by) => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      fixture.setState((state) => ({
+        ...state,
+        connection: {
+          ...state.connection,
+          machine: { ...state.connection.machine!, setup: { by } },
+        },
+      }));
+    }, by);
+    await row(settings, "homelab").locator(".mh-open").click();
+    await settings.getByRole("button", { name: "Remove Clawtrate from homelab…" }).click();
+    await expect(settings.getByTestId("setup-elsewhere")).toHaveText(
+      "A computer is being added or removed. Try again when that's done.",
+    );
+    await expect(page.getByTestId("machine-remove")).toHaveCount(0);
+    expect((await calls(page)).map((call) => call.type)).toEqual(["machineAdd"]);
   });
 });

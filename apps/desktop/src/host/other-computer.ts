@@ -360,19 +360,34 @@ export type OtherComputerOptions = {
   quietRetryMs?: number;
 };
 
-/** What a removal says: done, or nothing ran because a setup was running. */
+/**
+ * What a removal says: done; nothing ran because a change was under way (`busy`); no computer of
+ * that id is listed (`not-found`); or the list couldn't be written, and nothing changed
+ * (`save-failed`).
+ */
 export const REMOVED: MachineResult = { state: "removed" };
 export const BUSY: MachineResult = { state: "busy" };
+export const NOT_FOUND: MachineResult = { state: "not-found" };
+export const SAVE_FAILED: MachineResult = { state: "save-failed" };
 
-/** The one setup that runs at a time across the app, an add of either kind or Connect again. */
+/**
+ * The one change to the computers that runs at a time across the app: an add of either kind,
+ * Connect again, or a removal.
+ */
 export type Setup = {
   /**
-   * Starts `operation` now, as the setup the window `by` pressed: null, and it never runs, while
-   * another runs. `operation` may call `free` once what it shows has ended.
+   * Starts `operation` now, as the change the window `by` pressed (`removal`: a removal): null, and
+   * it never runs, while another runs. `operation` may call `free` once what it shows has ended.
    */
-  run<T>(by: string | undefined, operation: (free: () => void) => Promise<T>): Promise<T> | null;
-  /** The window whose setup runs ("" when it named none), or null while none runs. */
+  run<T>(
+    by: string | undefined,
+    operation: (free: () => void) => Promise<T>,
+    removal?: boolean,
+  ): Promise<T> | null;
+  /** The window whose change runs ("" when it named none), or null while none runs. */
   readonly by: string | null;
+  /** Whether the change that runs is a removal. */
+  readonly removal: boolean;
 };
 
 /** The runtime the windows use, and what only the host's own page may ask of it. */
@@ -384,7 +399,10 @@ export type OtherComputerRuntime = EngineHostRuntime & {
    */
   connect(text: string, by?: string): Promise<OtherComputerAnswer>;
   use(computer: "this" | "other"): Promise<void>;
-  /** Removes it from this Mac: says `removed`, or `busy`, with nothing done, while a setup runs. */
+  /**
+   * Removes it from this Mac, in the one change at a time: `removed`; `busy`, with nothing done,
+   * while another change runs; `not-found`; or `save-failed`, with nothing changed.
+   */
   forget(homeId?: string): Promise<MachineResult>;
   useBotHome(homeId: string): boolean;
   retryBotHome(homeId: string): Promise<void>;
@@ -489,9 +507,10 @@ export async function withOtherComputer(
   const replaced = new Set<Remote>();
   /**
    * Makes `change` to the list in its turn and writes it. It answers whether the write was kept as
-   * the store keeps anything (`ComputerStore.save`); either way the list is the new one.
+   * the store keeps anything (`ComputerStore.save`); either way the list is the new one, unless
+   * `landed` asks for a kept write.
    */
-  const keep = (change: (list: readonly KeptComputer[]) => KeptComputer[]) => {
+  const keep = (change: (list: readonly KeptComputer[]) => KeptComputer[], landed = false) => {
     const going = [...replaced];
     const done = writing.then(async () => {
       const next = change(listed);
@@ -499,7 +518,7 @@ export async function withOtherComputer(
       const kept = await kept$.save(
         first === undefined ? null : { ...first, ...(others.length === 0 ? {} : { others }) },
       );
-      listed = next;
+      if (kept || !landed) listed = next;
       for (const each of kept ? going : []) {
         if (!replaced.delete(each)) continue;
         if (ended(each)) each.client.stop();
@@ -515,9 +534,9 @@ export async function withOtherComputer(
   };
   /** The entry kept for `remote`'s session there. */
   const isOf = (remote: Remote) => (each: KeptComputer) => each.device.id === remote.kept.device.id;
-  /** Takes the entry of `remote` out of the list. */
-  const keepWithout = (remote: Remote) =>
-    keep((list) => list.filter((each) => !isOf(remote)(each)));
+  /** Takes the entry of `remote` out of the list; `landed`, as for `keep`. */
+  const keepWithout = (remote: Remote, landed = false) =>
+    keep((list) => list.filter((each) => !isOf(remote)(each)), landed);
   /** Writes which one is in use: `next`, first in the list, or (null) none of them. */
   const keepFocus = (next: Remote | null) =>
     keep((list) => {
@@ -935,18 +954,24 @@ export async function withOtherComputer(
   };
 
   let setupBy: string | null = null;
+  let setupRemoval = false;
   const setup: Setup = {
     get by() {
       return setupBy;
     },
-    run(by, operation) {
+    get removal() {
+      return setupBy !== null && setupRemoval;
+    },
+    run(by, operation, removal = false) {
       if (setupBy !== null || closed) return null;
       setupBy = by ?? "";
+      setupRemoval = removal;
       let freed = false;
       const free = () => {
         if (freed) return;
         freed = true;
         setupBy = null;
+        setupRemoval = false;
       };
       refresh();
       return operation(free).finally(() => {
@@ -1060,18 +1085,29 @@ export async function withOtherComputer(
       }
     },
     async forget(homeId) {
-      // Nothing beside a setup, which may be adding this very computer.
-      if (setupBy !== null) return BUSY;
-      const remote = homeId === undefined ? last : remotes.get(homeId);
-      if (!remote) return REMOVED;
-      remote.stop();
-      remotes.delete(remote.id);
-      if (last === remote) last = remotes.values().next().value ?? null;
-      if (focused === remote) focus(null);
-      else refresh();
-      await keepWithout(remote);
-      if (!ended(remote)) await revoke(remote.client, remote.kept.device.id);
-      return REMOVED;
+      // One change at a time: a press while another runs changes nothing.
+      const forgetting = setup.run(
+        undefined,
+        async (free) => {
+          const remote = homeId === undefined ? last : remotes.get(homeId);
+          if (!remote) return NOT_FOUND;
+          // The write first: until it landed, nothing of the computer changes here or there.
+          if (!(await keepWithout(remote, true).catch(() => false))) return SAVE_FAILED;
+          // Written. Its session there may have ended meanwhile, which took it out already.
+          remote.stop();
+          if (remotes.get(remote.id) === remote) remotes.delete(remote.id);
+          if (last === remote) last = remotes.values().next().value ?? null;
+          if (focused === remote) focus(null);
+          // Done here: letting go there, last, holds no other change back.
+          free();
+          refresh();
+          if (ended(remote)) remote.client.stop();
+          else await revoke(remote.client, remote.kept.device.id);
+          return REMOVED;
+        },
+        true,
+      );
+      return (await forgetting) ?? BUSY;
     },
     written,
     setup,

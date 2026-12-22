@@ -69,10 +69,10 @@ export type MachineState = {
   run: MachineRun | null;
   check?: MachineCheck;
   /**
-   * A setup runs (an add of either kind, or Connect again), one at a time across the app: `by`, the
-   * window that pressed it, when it said.
+   * A change to the computers runs (an add of either kind, Connect again, or a removal), one at a
+   * time across the app: `by`, the window that pressed it, when it said; `removal`, a removal.
    */
-  setup?: { by?: string };
+  setup?: { by?: string; removal?: true };
 };
 
 /**

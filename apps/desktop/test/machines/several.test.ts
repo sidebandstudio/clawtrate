@@ -820,12 +820,13 @@ describe("#3973: one rule per class, on the buttons' paths", () => {
     const here = runtime.client.state.botHomes!.find((home) => home.kind === "here")!.id;
 
     await press(runtime, { type: "machineForget", homeId: id });
+    // #4082: an entry that isn't listed is said as such, never as removed there.
     expect(await press(runtime, { type: "machineRemove", homeId: id })).toEqual({
-      state: "removed",
+      state: "not-found",
     });
     // This computer is never an entry Remove can touch.
     expect(await press(runtime, { type: "machineRemove", homeId: here })).toEqual({
-      state: "removed",
+      state: "not-found",
     });
     expect(await box.devices()).toHaveLength(1);
     expect(fakes.box.calls).not.toContain("uninstall");
@@ -1339,5 +1340,362 @@ describe("#3973: one setup at a time, each write its own change, and a quit that
     expect(entries(runtime)).toEqual([]);
     // Let go of before it answers: nothing it made is left there.
     expect(await studio.devices()).toEqual([]);
+  });
+});
+
+/** Secure storage that can go away, as it may while the app runs: writes then aren't kept. */
+const awayBox = () => {
+  const state = { up: true };
+  return { state, box: { ...fakeBox(), available: async () => state.up } satisfies SecretBox };
+};
+
+/** The names of the entries a store keeps. */
+const keptNames = async (store: {
+  load(): Promise<{ name: string | null; others?: { name: string | null }[] } | null>;
+}) => {
+  const kept = await store.load();
+  return kept === null ? [] : [kept, ...(kept.others ?? [])].map((each) => each.name);
+};
+
+describe("#4082: remove any computer in the list", () => {
+  it("#4082: removes one machine and forgets one computer by code, leaving the others connected", async () => {
+    const { box, mini, fakes, studio, office, files, runtime } = await four();
+    await connectedEach(runtime);
+    await switchTo(runtime, "mini", "Bea");
+
+    expect(await runtime.remove(idOf(runtime, "box"))).toMatchObject({ state: "removed" });
+    expect(fakes.box.calls).toContain("remove");
+    expect(fakes.mini.calls).not.toContain("remove");
+    expect(await box.devices()).toEqual([]);
+    expect(
+      entries(runtime)
+        .map((each) => each.name)
+        .sort(),
+    ).toEqual(["mini", "office", "studio"]);
+    // The machine in use stayed in use, with its bots.
+    expect(runtime.client.state.botHomeId).toBe(idOf(runtime, "mini"));
+    expect(botNames(runtime.client.state)).toEqual(["Bea"]);
+
+    expect(await runtime.forget(idOf(runtime, "studio"))).toEqual({ state: "removed" });
+    expect(await studio.devices()).toEqual([]);
+    expect(
+      entries(runtime)
+        .map((each) => each.name)
+        .sort(),
+    ).toEqual(["mini", "office"]);
+    expect(runtime.client.state.botHomeId).toBe(idOf(runtime, "mini"));
+    const clients = await connectedEach(runtime);
+    expect(clients.mini!.state.connection.gatewayId).toBe(mini.engine.engineId);
+    expect(clients.office!.state.connection.gatewayId).toBe(office.engine.engineId);
+    expect((await mini.devices()).map((device) => device.name)).toEqual(["Studio Mac"]);
+    expect((await office.devices()).map((device) => device.name)).toEqual(["Studio Mac"]);
+
+    // What is kept holds exactly the ones left.
+    await runtime.written();
+    expect(await keptNames(sealedMachineStore(files.machines, fakeBox()))).toEqual(["mini"]);
+    expect(await keptNames(sealedComputerStore(files.computers, fakeBox()))).toEqual(["office"]);
+  });
+
+  it("#4082: a failed SSH forget leaves its running recovery in place", async () => {
+    const { box, fakes, transport } = await twoBoxes();
+    const files = keptFiles();
+    const runtime = await app(await thisMac(), transport, files);
+    await addMachine(runtime, "mini");
+    await addMachine(runtime, "box");
+    const id = idOf(runtime, "box");
+    await box.owner.call("device.revoke", { deviceId: (await box.devices())[0]!.id });
+    await until(runtime.client.store, (state) =>
+      state.connection.machine?.list?.some((entry) => entry.id === id && entry.revoked),
+    );
+    const answer = Promise.withResolvers<"approved">();
+    const link = "https://login.tailscale.com/a/made-up-box";
+    fakes.box.say.check = { link, answered: answer.promise };
+    await press(runtime, { type: "machineConnectAgain" });
+    await until(runtime.client.store, () => runtime.checkLink() === link);
+    try {
+      await failWrites(files.machines);
+      // A forget while Connect again runs answers busy: nothing of it changes.
+      expect(await press(runtime, { type: "machineForget", homeId: id })).toEqual({
+        state: "busy",
+      });
+      expect(entries(runtime).map((entry) => entry.id)).toContain(id);
+      expect(runtime.checkLink()).toBe(link);
+    } finally {
+      answer.resolve("approved");
+    }
+  });
+
+  it("#4082: does not resurrect a concurrently forgotten code entry on relaunch", async () => {
+    const { transport } = await twoBoxes();
+    const studio = await codeComputer("studio", "Cy");
+    const office = await codeComputer("office", "Dee");
+    const files = keptFiles();
+    const code = held(sealedComputerStore(files.computers, fakeBox()));
+    const runtime = await app(await thisMac(), transport, files, code.store);
+    for (const computer of [studio, office])
+      expect((await runtime.connect(await computer.link())).kind).toBe("connected");
+    await until(runtime.client.store, () =>
+      ["studio", "office"].every((name) => entries(runtime).some((each) => each.name === name)),
+    );
+    const [studioId, officeId] = [idOf(runtime, "studio"), idOf(runtime, "office")];
+    await runtime.use("this");
+    await runtime.written();
+    code.hold();
+    const forgettingStudio = pressCode(runtime, { type: "otherComputerForget", homeId: studioId });
+    await code.saving;
+    // A second removal meanwhile changes nothing, and is never made later.
+    expect(await pressCode(runtime, { type: "otherComputerForget", homeId: officeId })).toEqual({
+      state: "busy",
+    });
+    code.release();
+    expect(await forgettingStudio).toEqual({ state: "removed" });
+    expect(entries(runtime).map(({ id }) => id)).toEqual([officeId]);
+    expect(await office.devices()).toHaveLength(1);
+    await runtime.close();
+    const again = await app(await thisMac(), transport, files);
+    expect(entries(again).map(({ id }) => id)).toEqual([officeId]);
+  });
+
+  it("#4082: with one Remove held at its write, a Remove of another computer and an Add each answer busy, and nothing of theirs runs once the first ends", async () => {
+    const { fakes, transport } = await twoBoxes();
+    const studio = await codeComputer("studio", "Cy");
+    const files = keptFiles();
+    const ssh = held(sealedMachineStore(files.machines, fakeBox()));
+    const runtime = await app(await thisMac(), transport, files, undefined, ssh.store);
+    await addMachine(runtime, "box");
+    await addMachine(runtime, "mini");
+    await runtime.written();
+    const [boxId, miniId] = [idOf(runtime, "box"), idOf(runtime, "mini")];
+    ssh.hold();
+    const removing = press(runtime, { type: "machineForget", homeId: boxId });
+    await ssh.saving;
+    // A removal holds the one change at a time, and says it is one.
+    expect(runtime.client.state.connection.machine?.setup).toEqual({ removal: true });
+    const onMini = fakes.mini.calls.length;
+    const writes = ssh.counted.writes;
+
+    expect(await press(runtime, { type: "machineRemove", homeId: miniId })).toEqual({
+      state: "busy",
+    });
+    expect(await press(runtime, { type: "machineForget", homeId: miniId })).toEqual({
+      state: "busy",
+    });
+    expect(
+      await pressCode(runtime, { type: "otherComputerConnect", text: await studio.link() }),
+    ).toMatchObject({ kind: "failed" });
+    await press(runtime, { type: "machineAdd", name: "mini" });
+    ssh.release();
+    expect(await removing).toEqual({ state: "removed" });
+    await runtime.written();
+    await later(200);
+
+    expect(entries(runtime).map((each) => each.name)).toEqual(["mini"]);
+    expect(fakes.mini.calls.slice(onMini)).toEqual([]);
+    expect(ssh.counted.writes).toBe(writes);
+    expect(await studio.devices()).toEqual([]);
+    expect(runtime.client.state.connection.machine?.setup).toBeUndefined();
+  });
+
+  it("#4082: a setup-code removal whose write fails: listed, connected, and in use as before", async () => {
+    const { transport } = await twoBoxes();
+    const studio = await codeComputer("studio", "Cy");
+    const files = keptFiles();
+    // Secure storage goes away: the write isn't kept. (Taking out the last entry removes the file
+    // rather than writing it, so a blocked next copy wouldn't fail it.)
+    const sealer = awayBox();
+    const store = sealedComputerStore(files.computers, sealer.box);
+    const runtime = await app(await thisMac(), transport, files, store);
+    expect((await runtime.connect(await studio.link())).kind).toBe("connected");
+    await until(runtime.client.store, () =>
+      entries(runtime).some((each) => each.name === "studio"),
+    );
+    await switchTo(runtime, "studio", "Cy");
+    await runtime.written();
+    const id = idOf(runtime, "studio");
+    const onDisk = await readFile(files.computers);
+    sealer.state.up = false;
+
+    expect(await pressCode(runtime, { type: "otherComputerForget", homeId: id })).toEqual({
+      state: "save-failed",
+    });
+    expect(await readFile(files.computers)).toEqual(onDisk);
+    expect(entries(runtime)).toEqual([
+      { id, kind: "code", name: "studio", current: true, connected: true },
+    ]);
+    expect(runtime.client.state.botHomeId).toBe(id);
+    expect(botNames(runtime.client.state)).toEqual(["Cy"]);
+    expect(runtime.homeClients().get(id)?.state.connection.status).toBe("connected");
+    expect(await studio.devices()).toHaveLength(1);
+  });
+
+  /**
+   * `box` and `mini` added, `box` in use, and Remove pressed for `box` with secure storage away, so
+   * its entry's write isn't kept once Clawtrate was removed there.
+   */
+  async function removedThereOnly() {
+    const { box, mini, fakes } = await twoBoxes();
+    const transport = routed(fakes);
+    const files = keptFiles();
+    const sealer = awayBox();
+    const store = sealedMachineStore(files.machines, sealer.box);
+    const runtime = await app(await thisMac(), transport, files, undefined, store);
+    await addMachine(runtime, "mini");
+    await addMachine(runtime, "box");
+    await runtime.written();
+    const id = idOf(runtime, "box");
+    sealer.state.up = false;
+    const answer = await press(runtime, { type: "machineRemove", homeId: id });
+    return { box, mini, fakes, transport, files, sealer, runtime, id, answer };
+  }
+
+  it("#4082: an uninstall that worked with a write that fails: save-failed, the entry reads Not connected, Try again makes no SSH call and removes it", async () => {
+    const { box, mini, fakes, files, sealer, runtime, id, answer } = await removedThereOnly();
+    expect(answer).toEqual({ state: "save-failed" });
+    expect(fakes.box.calls).toContain("uninstall");
+    expect(await box.devices()).toEqual([]);
+    // Still listed, with its session gone: not connected, never offline, and not in use.
+    const entry = runtime.client.state.connection.machine?.list?.find((each) => each.id === id);
+    expect(entry).toMatchObject({
+      revoked: true,
+      current: false,
+      removal: { state: "save-failed" },
+    });
+    expect(entries(runtime).find((each) => each.id === id)).toMatchObject({
+      connected: false,
+      current: false,
+    });
+    // The other machine stays as it was.
+    expect(runtime.homeClients().get(idOf(runtime, "mini"))?.state.connection.status).toBe(
+      "connected",
+    );
+    expect(await mini.devices()).toHaveLength(1);
+
+    sealer.state.up = true;
+    const before = { box: fakes.box.calls.length, mini: fakes.mini.calls.length };
+    expect(await press(runtime, { type: "machineRemove", homeId: id })).toMatchObject({
+      state: "removed",
+    });
+    expect(fakes.box.calls.slice(before.box)).toEqual([]);
+    expect(fakes.mini.calls.slice(before.mini)).toEqual([]);
+    expect(entries(runtime).map((each) => each.name)).toEqual(["mini"]);
+    await runtime.written();
+    expect(await keptNames(sealedMachineStore(files.machines, fakeBox()))).toEqual(["mini"]);
+  });
+
+  it.each(["machineRemove", "machineForget"] as const)(
+    "#4082: after a relaunch, %s of a machine Clawtrate was removed from but still listed takes it out",
+    async (type) => {
+      const { fakes, transport, files, runtime, id, answer } = await removedThereOnly();
+      expect(answer).toEqual({ state: "save-failed" });
+      await runtime.close();
+
+      // The failed write couldn't say it was removed there: it is listed as before.
+      const again = await app(await thisMac(), transport, files);
+      expect(entries(again).map((each) => each.id)).toContain(id);
+      const before = fakes.box.calls.length;
+      expect(await press(again, { type, homeId: id })).toMatchObject({ state: "removed" });
+      // Nothing is installed there to remove: done all the same, and nothing paired again.
+      if (type === "machineRemove") expect(fakes.box.calls.slice(before)).toContain("remove");
+      expect(fakes.box.calls.slice(before)).not.toContain("pair");
+      expect(entries(again).map((each) => each.name)).toEqual(["mini"]);
+      await again.written();
+      expect(await keptNames(sealedMachineStore(files.machines, fakeBox()))).toEqual(["mini"]);
+    },
+  );
+
+  it("#4082: a reconnect that comes in while a removal is writing: the entry isn't back, on the list or in the file, and no client or forward is left open", async () => {
+    const { fakes, transport } = await twoBoxes();
+    const files = keptFiles();
+    const ssh = held(sealedMachineStore(files.machines, fakeBox()));
+    const runtime = await app(await thisMac(), transport, files, undefined, ssh.store);
+    await addMachine(runtime, "box");
+    await addMachine(runtime, "mini");
+    await runtime.written();
+    const id = idOf(runtime, "box");
+    const forwards = () => fakes.box.calls.filter((call) => call === "forward").length;
+    const closes = () => fakes.box.calls.filter((call) => call === "close").length;
+
+    // Its forward drops, and its reconnect waits at the forward.
+    const forward = Promise.withResolvers<void>();
+    fakes.box.say.hold = forward.promise;
+    const tried = forwards();
+    await fakes.box.drop();
+    await expect.poll(forwards).toBeGreaterThan(tried);
+
+    ssh.hold();
+    const removing = press(runtime, { type: "machineForget", homeId: id });
+    await ssh.saving;
+    // The reconnect gets in while the removal's write is under way.
+    forward.resolve();
+    await expect
+      .poll(() => runtime.homeClients().get(id)?.state.connection.status)
+      .toBe("connected");
+    ssh.release();
+    expect(await removing).toEqual({ state: "removed" });
+    await runtime.written();
+    await later(200);
+
+    expect(entries(runtime).map((each) => each.name)).toEqual(["mini"]);
+    expect(runtime.homeClients().has(id)).toBe(false);
+    expect(await keptNames(sealedMachineStore(files.machines, fakeBox()))).toEqual(["mini"]);
+    expect(closes()).toBe(forwards());
+  });
+
+  it("#4082: a quit while a removal's write is paused leaves the file as it was or as written", async () => {
+    const { transport } = await twoBoxes();
+    const files = keptFiles();
+    const ssh = held(sealedMachineStore(files.machines, fakeBox()));
+    const runtime = await app(await thisMac(), transport, files, undefined, ssh.store);
+    await addMachine(runtime, "box");
+    await addMachine(runtime, "mini");
+    await runtime.written();
+    ssh.hold();
+    const removing = press(runtime, { type: "machineForget", homeId: idOf(runtime, "box") });
+    await ssh.saving;
+    const closing = runtime.close();
+    ssh.release();
+    await closing;
+    await removing;
+
+    // Started again: the file reads whole, with box's entry or without it.
+    const again = await app(await thisMac(), transport, files);
+    expect([["box", "mini"], ["mini"]]).toContainEqual(entries(again).map((each) => each.name));
+  });
+
+  it("#4082: two windows remove a different computer each, in turn: both stay removed after a relaunch, and a Remove of one already gone answers not-found", async () => {
+    const { box, mini, fakes, studio, office, files, runtime } = await four();
+    await connectedEach(runtime);
+    const [boxId, studioId] = [idOf(runtime, "box"), idOf(runtime, "studio")];
+    // One window removes box; the other, studio, in turn.
+    expect(await press(runtime, { type: "machineRemove", homeId: boxId })).toMatchObject({
+      state: "removed",
+    });
+    expect(await pressCode(runtime, { type: "otherComputerForget", homeId: studioId })).toEqual({
+      state: "removed",
+    });
+    // The second window's sheet for box, still open there: nothing is done again.
+    const before = fakes.box.calls.length;
+    expect(await press(runtime, { type: "machineRemove", homeId: boxId })).toEqual({
+      state: "not-found",
+    });
+    expect(await press(runtime, { type: "machineForget", homeId: boxId })).toEqual({
+      state: "not-found",
+    });
+    expect(await pressCode(runtime, { type: "otherComputerForget", homeId: studioId })).toEqual({
+      state: "not-found",
+    });
+    expect(fakes.box.calls.slice(before)).toEqual([]);
+    expect(await box.devices()).toEqual([]);
+    expect(await studio.devices()).toEqual([]);
+    expect((await mini.devices()).length).toBe(1);
+    expect((await office.devices()).length).toBe(1);
+    await runtime.close();
+
+    const again = await app(await thisMac(), routed(fakes), files);
+    expect(
+      entries(again)
+        .map((each) => each.name)
+        .sort(),
+    ).toEqual(["mini", "office"]);
   });
 });
