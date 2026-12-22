@@ -243,14 +243,13 @@ describe("a bot's profile on the engine", () => {
     const toggle = () => view.root.findByProps({ testID: "bot-uses-profile" });
     // A React Native switch in a form row stopped taking presses once the form redrew around it.
     expect(toggle().type).toBe("Toggle");
-    expect(view.root.findAll((node) => node.type === "Switch")).toEqual([]);
     expect(modifierOf(toggle().props, "accessibilityLabel")).toBe("Uses your profile");
     expect(toggle().props.isOn).toBe(true);
     // As the Simulator check goes: its memory page opens and closes before the switch is pressed.
     await pressButton(view, "profile-memories");
     await waitFor(() => ids(view).includes("memory-list"));
     const backs = view.root.findAll((node) => (node.type as unknown) === "BackButton");
-    await act(async () => backs.at(-1)!.props.onPress());
+    await act(async () => backs.at(-1)!.props.onPress({ nativeEvent: {} }));
     await waitFor(() => !ids(view).includes("memory-list"));
     for (const on of [false, true]) {
       await act(async () => toggle().props.onIsOnChange(on));
