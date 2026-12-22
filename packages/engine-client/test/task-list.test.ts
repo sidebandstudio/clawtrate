@@ -151,6 +151,7 @@ describe("the task list on the engine", () => {
       role,
       timestamp: item!.timestamp,
       snippet,
+      plain: true,
     });
     // Both were stored at one time on this engine's clock: their order is not the point here.
     expect(found).toEqual({

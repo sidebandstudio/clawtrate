@@ -84,6 +84,51 @@ export const LONG_REPLY = Array.from(
   (_, n) => `Line ${String(n + 1).padStart(3, "0")} of the long answer, kept whole to the end.`,
 ).join("\n");
 
+/**
+ * A reply that says "kestrel" in each kind of place a word can be: prose beside a footnote, bold, a
+ * link's words and another's address, a table, a code line far wider than the chat, a line cut under
+ * "Show all 20 lines", and the footnote. "20 lines" is in its own words once.
+ */
+export const KESTREL = {
+  ask: "Show the field notes",
+  end: "That is all 20 lines of the log.",
+  reply: [
+    "A kes**trel** hovered here.[^1] See [the kestrel page](https://example.com/birds) or",
+    "[the map](https://example.com/kestrel).",
+    "",
+    "| Bird | Seen |",
+    "| --- | --- |",
+    "| Kestrel | twice |",
+    "",
+    "~~~text",
+    ...Array.from({ length: 20 }, (_, n) =>
+      n === 2
+        ? `03 ${"wide ".repeat(80)}kestrel`
+        : n === 17
+          ? "18 kestrel again"
+          : `${String(n + 1).padStart(2, "0")} quiet`,
+    ),
+    "~~~",
+    "",
+    "That is all 20 lines of the log.",
+    "",
+    "[^1]: The same kestrel as before.",
+  ].join("\n"),
+} as const;
+
+/** A reply with "20 lines" only in what the chat draws, and "kestrel" only in a link's address. */
+export const QUIET = {
+  ask: "Show the quiet log",
+  end: "That is the whole log.",
+  reply: [
+    "~~~text",
+    ...Array.from({ length: 20 }, (_, n) => `${String(n + 1).padStart(2, "0")} quiet`),
+    "~~~",
+    "",
+    "That is the whole log. See [the map](https://example.com/kestrel).",
+  ].join("\n"),
+} as const;
+
 /** A reply drafted for somewhere else, marked as the guide teaches (packages/core/src/drafts.ts). */
 export const DRAFT_REPLY =
   "Here's one that agrees with her.\n\nDraft reply for X\n\nIn reply to Rin Okabe (@rin)\n\n" +
@@ -225,6 +270,8 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
     const url = text.slice("Show the report again: ".length);
     return [{ type: "say", pieces: ["[Open report](" + url + ")"] }];
   }
+  if (text === QUIET.ask) return [{ type: "say", pieces: [QUIET.reply] }];
+  if (text === KESTREL.ask) return [{ type: "say", pieces: [KESTREL.reply] }];
   if (/\bbold figure\b/i.test(text)) return [{ type: "say", pieces: [SAID.bold] }];
   if (/\blong answer\b/i.test(text)) {
     const pieces = LONG_REPLY.match(/[\s\S]{1,500}/g)!;

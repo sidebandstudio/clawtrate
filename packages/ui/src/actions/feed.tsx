@@ -96,6 +96,7 @@ import { callsClawtrateTool, failedCallKept } from "../live.ts";
 import { MemoryReceipts } from "../memory/MemoryReceipt.tsx";
 import { BriefReply } from "../brief/BriefReply.tsx";
 import { drawnBrief } from "../brief/words.ts";
+import { NewerNote } from "../search/found.tsx";
 
 /** What a non-action entry of a record is. */
 export type FeedRef =
@@ -1231,9 +1232,12 @@ function GroupView({
           );
         case "note":
           return (
-            <div className="run-note" data-message={ref.messageId}>
-              <Markdown text={ref.text} reply />
-            </div>
+            <>
+              <div className="run-note" data-message={ref.messageId}>
+                <Markdown text={ref.text} reply />
+              </div>
+              <NewerNote message={ref.messageId} />
+            </>
           );
         case "reply":
           return <>{reply(ref.run)}</>;

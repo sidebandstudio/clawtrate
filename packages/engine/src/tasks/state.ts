@@ -21,11 +21,20 @@ import {
 } from "../wire/frames.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
+import { drawnWords } from "./words.ts";
 
 /** Length of a message excerpt. A missed run has a complete plain preview. */
 export const PREVIEW_MAX_CHARS = 120;
 /** A search hit's excerpt: this many characters of the message, the match among them. */
 export const EXCERPT_CHARS = 120;
+/**
+ * One read of a search parses the Markdown of at most this many characters of the messages it
+ * found, newest first, for their excerpts' plain words, and of no message longer than
+ * `EXCERPT_MESSAGE_CHARS`: the parse holds the engine, and one long message can take it seconds.
+ * Any other excerpt is cut from the message as written.
+ */
+export const EXCERPT_READ_CHARS = 256 * 1024;
+export const EXCERPT_MESSAGE_CHARS = 32 * 1024;
 /** A page of a read is at most this long, and this long when the reader names none. */
 export const MAX_PAGE = 200;
 export const DEFAULT_PAGE = 50;
@@ -74,14 +83,17 @@ export const toTask = (row: Row): Task => ({
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/** The names of the files a message carries or hands over, as SQL on the messages row `row`. */
+const fileNames = (row: string): string =>
+  `COALESCE((SELECT group_concat(json_extract(value, '$.name'), ', ')
+     FROM json_each(COALESCE(${row}.files_json, '[]'))), '') || ' ' ||
+     COALESCE(json_extract(${row}.file_json, '$.name'), '')`;
+
 /**
  * A message's words, then the names of the files it carries or hands over, as SQL on the messages
  * row `row`: what a task's preview shows and a search reads, so a message of files alone has both.
  */
-const shown = (row: string): string =>
-  `trim(${row}.text || ' ' || COALESCE((SELECT group_concat(json_extract(value, '$.name'), ', ')
-     FROM json_each(COALESCE(${row}.files_json, '[]'))), '') || ' ' ||
-     COALESCE(json_extract(${row}.file_json, '$.name'), ''))`;
+const shown = (row: string): string => `trim(${row}.text || ' ' || ${fileNames(row)})`;
 
 /** One line of an agent's words, cut at a word: what an `asking` carries of them. */
 const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
@@ -471,6 +483,21 @@ export const TASK_READERS: Record<string, Reader> = {
       at: Number(row.created_at),
       id: String(row.id),
     });
+    const parts = db.prepare(
+      `SELECT text, ${fileNames("messages")} AS file_names FROM messages WHERE id = ?`,
+    );
+    let unread = EXCERPT_READ_CHARS;
+    /** The hit's excerpt, cut from the message's words as the chat draws them where it can be. */
+    const excerptOf = (row: Row) => {
+      const found = parts.get(String(row.id))!;
+      const markdown = String(found.text);
+      const most = Math.min(unread, EXCERPT_MESSAGE_CHARS);
+      const words = markdown.length <= most ? drawnWords(markdown) : null;
+      if (words === null) return { excerpt: excerpt(String(row.hit), folded) };
+      unread -= markdown.length;
+      const plain = oneLine(`${words} ${String(found.file_names)}`);
+      return { excerpt: excerpt(plain, fold(oneLine(text))), excerptPlain: true as const };
+    };
     const hits = rows.slice(0, pages.limit).map((row) => ({
       taskId: String(row.task_id),
       botId: String(row.bot_id),
@@ -480,7 +507,7 @@ export const TASK_READERS: Record<string, Reader> = {
       // A routine's message is the person's role, sent by the routine.
       ...(row.check_in_id == null ? {} : { checkInId: String(row.check_in_id) }),
       createdAt: Number(row.created_at),
-      excerpt: excerpt(String(row.hit), folded),
+      ...excerptOf(row),
     }));
     // A full page ends at its last hit; a scan that reached its bound first, at the last row read.
     const full = rows.length > pages.limit;

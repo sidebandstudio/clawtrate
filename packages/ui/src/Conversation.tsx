@@ -194,6 +194,7 @@ import { prepareHistoryJump, rowAtEdge, turnAtLine } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
 import { JUMP_OPENED, openFoldsAround } from "./folds.ts";
+import { NewerContext, NewerNote, type Newer } from "./search/found.tsx";
 import { foldCalls } from "./calls.ts";
 import { CallRow, type OpenedCalls } from "./CallRow.tsx";
 import { CallLayer, CallProvider } from "./Call.tsx";
@@ -265,6 +266,7 @@ const Turn = memo(function Turn({
           {(!!item.pictures?.length || !!item.files?.length) && (
             <TurnPictures taskKey={taskKey} item={item} />
           )}
+          <NewerNote item={item.id} />
         </>
       ) : (
         <MessageUnit
@@ -2128,6 +2130,7 @@ export function Conversation({
   confirmations = NO_CONFIRMATIONS,
   machine = null,
   revealing = false,
+  newer = null,
 }: {
   /** When the rail is hidden, its notice fits above the composer without moving the field. */
   aboveComposer?: ReactNode;
@@ -2138,6 +2141,8 @@ export function Conversation({
   machine?: string | null;
   /** A search result is being brought into view in this task. */
   revealing?: boolean;
+  /** A newer message says what a result shown here was searched for. */
+  newer?: Newer | null;
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
@@ -3073,7 +3078,7 @@ export function Conversation({
         <ReplyCache.Provider value={replyCache}>
           {/* A page's edits go to the bot through this task's composer, while it has one. */}
           <PageRequestContext.Provider value={task && bot && hasComposer ? pageRequest : null}>
-            {body}
+            <NewerContext.Provider value={newer}>{body}</NewerContext.Provider>
           </PageRequestContext.Provider>
         </ReplyCache.Provider>
       </SentLinkActionsContext.Provider>

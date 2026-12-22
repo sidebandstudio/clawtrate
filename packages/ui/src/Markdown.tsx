@@ -45,7 +45,14 @@ type Node = {
   type: string;
   tagName?: string;
   value?: string;
-  properties?: { className?: unknown; dataDiagram?: unknown; href?: unknown; dataAfter?: unknown };
+  properties?: {
+    className?: unknown;
+    dataDiagram?: unknown;
+    href?: unknown;
+    dataAfter?: unknown;
+    dataFootnoteRef?: unknown;
+    dataFootnoteBackref?: unknown;
+  };
   data?: { meta?: string };
   children?: Node[];
 };
@@ -159,6 +166,10 @@ const componentsFor = (reply: boolean): Components => ({
   // A thread's link is the thread (`ThreadLink.tsx`). Other links leave the app; hosts open them
   // in the system browser.
   a: ({ href, children, node }) => {
+    // A footnote's number and its way back are the chat's own marks, not the message's words.
+    const { dataFootnoteRef, dataFootnoteBackref } = (node as Node | undefined)?.properties ?? {};
+    if (dataFootnoteRef !== undefined || dataFootnoteBackref !== undefined)
+      return <span data-generated="">{children}</span>;
     const link = href ? parseThreadLink(href) : null;
     const label = node ? textOf(node as Node) : "";
     if (link) return <ThreadLinkChip link={link} title={label} />;

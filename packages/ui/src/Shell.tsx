@@ -149,7 +149,18 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { foundElement, itemOf, onScreen, ringTarget, unfound } from "./search/found.tsx";
+import {
+  foundElement,
+  foundWords,
+  itemOf,
+  markWords,
+  newerMention,
+  NEWER_WORDS,
+  onScreen,
+  ringTarget,
+  unfound,
+  type Newer,
+} from "./search/found.tsx";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
@@ -503,15 +514,20 @@ export function Shell({
     if (canFocus(opener)) opener.focus();
   }, []);
   /** A message opened from search: scrolled into view and ringed once its conversation shows. */
-  const [reveal, setReveal] = useState<{ key: string; messageId: string; said: string } | null>(
-    null,
-  );
+  const [reveal, setReveal] = useState<{
+    key: string;
+    messageId: string;
+    said: string;
+    /** The words searched for, marked in the message. */
+    term: string;
+  } | null>(null);
   /** The words typed when a result was opened: Search opens with them again, until closed. */
   const [searchTerm, setSearchTerm] = useState("");
   /** The message last opened from search, ringed in its chat while that chat is shown. */
   const [landed, setLanded] = useState<{
     key: string;
     messageId: string;
+    term: string;
     /** Its chat has been shown since: leaving it then ends the mark. */
     shown: boolean;
   } | null>(null);
@@ -1471,8 +1487,18 @@ export function Shell({
       if (target.kind === "bot") selection.selectBot(target.botId);
       else selection.selectTask(target.botId, target.key);
       if (target.kind === "message") {
-        setLanded({ key: target.key, messageId: target.messageId, shown: false });
-        setReveal({ key: target.key, messageId: target.messageId, said: target.said });
+        setLanded({
+          key: target.key,
+          messageId: target.messageId,
+          term: term.trim(),
+          shown: false,
+        });
+        setReveal({
+          key: target.key,
+          messageId: target.messageId,
+          said: target.said,
+          term: term.trim(),
+        });
         // As a drawer Work closes, so the message can be seen.
         if (drawerOpen) {
           keepFocus.current = true;
@@ -1522,8 +1548,8 @@ export function Shell({
   useEffect(() => {
     shownTranscript.current = transcript;
   });
-  /** The element a search hit landed on, ringed while its chat is shown. */
-  const foundElementRef = useRef<HTMLElement | null>(null);
+  /** Ends the ring and the marks on what a search hit landed on, there while its chat is shown. */
+  const endFound = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!revealReady || !reveal) return;
     const still = stillOnMachine;
@@ -1536,14 +1562,18 @@ export function Shell({
       const unit = main && foundElement(main, shownTranscript.current, reveal.messageId);
       const scroller = main?.querySelector(".transcript");
       if (unit && scroller) {
+        // One item at a time: what an earlier result landed on in this chat keeps no ring.
+        endFound.current?.();
+        endFound.current = null;
         openFoldsAround(unit);
         // Kept clear of the header as it is brought into view (search.css), ringed only where the
         // ring sits on it whole.
         const ring = ringTarget(unit);
         unit.dataset.found = ring ? "ring" : "";
         if (ring) ring.dataset.foundRing = "";
-        // With room above and below it: centred when it fits in the chat, else at its top.
-        landOn(unit);
+        // With room above and below it: centred when it fits in the chat, else at its top, or at
+        // the first of the words searched for when they are further down.
+        landOn(unit, foundWords(unit, reveal.term)[0]);
       }
       if (!unit || !scroller || !onScreen(unit, scroller)) {
         if (unit) unfound(unit);
@@ -1558,7 +1588,11 @@ export function Shell({
       setReveal(null);
       // On screen, and ringed while its chat is shown. A call's line has a ring on its words. The
       // landing only scrolls and rings: it never moves focus, which the person may have moved.
-      foundElementRef.current = unit;
+      const unmark = markWords(unit, reveal.term);
+      endFound.current = () => {
+        unmark();
+        unfound(unit);
+      };
       const bubbles = [...unit.querySelectorAll<HTMLElement>(".call-line-words")];
       for (const bubble of bubbles) {
         bubble.classList.remove("search-hit");
@@ -1601,10 +1635,58 @@ export function Shell({
     ringed === null || transcript?.status !== "ready" || itemOf(transcript, ringed) !== undefined;
   useEffect(() => {
     if (ringed !== null && itemHeld) return;
-    const element = foundElementRef.current;
-    if (element) unfound(element);
-    foundElementRef.current = null;
+    endFound.current?.();
+    endFound.current = null;
   }, [ringed, itemHeld]);
+
+  // A newer message that says what was searched for, told under the one found (`NewerNote`). Read
+  // once that one is ringed, and again as a message is kept or a reply starts or ends, never on
+  // each word of a reply still arriving.
+  const [mention, setMention] = useState<ReturnType<typeof newerMention>>(null);
+  const foundTerm = ringed !== null && landed ? landed.term : null;
+  const revealing = reveal !== null;
+  const messagesKept = useMemo(
+    () =>
+      foundTerm === null
+        ? null
+        : `${(transcript?.items ?? []).reduce((sum, item) => sum + item.blocks.length + 1, 0)} ${transcript?.live?.runId ?? ""}`,
+    [foundTerm, transcript?.items, transcript?.live?.runId],
+  );
+  useEffect(() => {
+    if (ringed === null || foundTerm === null || revealing) return setMention(null);
+    const frame = requestAnimationFrame(() => {
+      const main = mainRef.current;
+      const scroller = main?.querySelector(".transcript");
+      const found = main && foundElement(main, shownTranscript.current, ringed);
+      setMention(
+        scroller && found
+          ? newerMention(scroller, shownTranscript.current, found, foundTerm)
+          : null,
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ringed, foundTerm, revealing, messagesKept]);
+  const newer = useMemo<Newer | null>(
+    () =>
+      mention &&
+      landed && {
+        at: mention.at,
+        term: landed.term,
+        show: () => {
+          setLanded({ ...landed, messageId: mention.to });
+          setReveal({
+            key: landed.key,
+            messageId: mention.to,
+            said: NEWER_WORDS.shown,
+            term: landed.term,
+          });
+          // The line goes with the press: the chat takes focus in it.
+          const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
+          if (canFocus(shown)) shown.focus({ preventScroll: true });
+        },
+      },
+    [mention, landed],
+  );
 
   // The way between a step and its file (work-pane.md, section 10).
   const runs = transcript?.runs;
@@ -2166,6 +2248,7 @@ export function Shell({
                         confirmations={confirmations}
                         machine={lastVerified}
                         revealing={reveal !== null && reveal.key === taskKey}
+                        newer={newer}
                         task={task}
                         bot={bot}
                         taskCount={selection.tasks.length}
