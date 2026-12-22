@@ -1,7 +1,7 @@
-// Settings › Connections, the engine's owner alone: the list of Google accounts, each account's
-// page with what each bot may do there (read Gmail, save drafts and read the calendar, each Off or
-// Allow and all off at first), and Activity, today's attempts across the accounts. An account
-// whose identity isn't confirmed offers nothing. A switch acts as it is pressed.
+// Settings › Connections, the engine's owner alone: the list of Google accounts, or of bots, each
+// opening a page with what each bot may do there (read Gmail, save drafts and read the calendar,
+// each Off or Allow and all off at first), and Activity, today's attempts across the accounts. An
+// account whose identity isn't confirmed offers nothing. A switch acts as it is pressed.
 
 import type { Bot, GoogleAbility, GoogleAccount, HelloStamp } from "@clawtrate/core";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -35,7 +35,7 @@ type Page =
   | { page: "account"; provider: "google"; id: string }
   | { page: "bot"; id: string }
   | { page: "activity" };
-/** What is open over the account's page. */
+/** What is open over an account's page or a bot's. */
 type Over =
   | "accounts"
   | "more"

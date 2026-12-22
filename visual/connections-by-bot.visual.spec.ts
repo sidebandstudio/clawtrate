@@ -251,20 +251,20 @@ test("#4249: Send email on a bot's page is Off or Ask, as on the account's page"
 
 test("#4249: a bot that's gone while its page is open takes the page with it", async ({ page }) => {
   await byBot(page, "mixed");
-  const shown = await bot(page, "Otto");
-  await shown.getByRole("button", { name: "Remove Otto's access" }).focus();
+  const shown = await bot(page, "Marlow");
+  await shown.getByRole("button", { name: "Remove Marlow's access" }).focus();
   await page.evaluate(() => {
     const { clawtrateFixture } = window as unknown as {
       clawtrateFixture: { setState: (change: (state: ClawtrateState) => ClawtrateState) => void };
     };
     clawtrateFixture.setState((state) => ({
       ...state,
-      bots: state.bots.filter((each) => each.id !== "otto"),
+      bots: state.bots.filter((each) => each.id !== "marlow"),
     }));
   });
   await expect(title(page)).toHaveText("Connections");
   await expect(title(page)).toBeFocused();
-  await expect(row(page, "Otto")).toHaveCount(0);
+  await expect(row(page, "Marlow")).toHaveCount(0);
   await expect(row(page, "Pip")).toBeVisible();
 });
 
