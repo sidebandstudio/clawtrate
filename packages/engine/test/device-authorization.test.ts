@@ -234,6 +234,31 @@ it("#638: an answer to a request that ran out never opens access", async () => {
   expect(phone.said).toEqual(["unreachable", "open"]);
 });
 
+it("#638: a delayed answer loses time even if the timer has not run", async () => {
+  for (const field of ["identityMs", "approvalMs"] as const) {
+    const { clock, directory, pair } = setup();
+    const phone = pair("phone");
+    directory.hold = true;
+    await phone.use();
+    clock.jump(14 * SECOND);
+    await directory.grant({ [field]: 20 * SECOND });
+    clock.jump(6 * SECOND - 1);
+    expect(phone.remote("just in time")).toBe(true);
+    clock.jump(1);
+    expect(phone.remote("too late")).toBe(false);
+    expect(phone.routes[0]?.open).toBe(false);
+  }
+
+  const { clock, directory, pair } = setup();
+  directory.hold = true;
+  const phone = pair("phone");
+  await phone.use();
+  clock.jump(MINUTE + 1);
+  await directory.grant();
+  expect(phone.routes).toHaveLength(0);
+  expect(phone.access.connect()).toBeNull();
+});
+
 it("#638: an hour of use asks at most 66 times for each device, not for each command", async () => {
   const { directory, pair, pass } = setup();
   const devices = [pair("phone"), pair("tablet")];
@@ -344,19 +369,27 @@ it("#638: a removal closes access at once and no later answer brings it back", a
   expect(kept.remote("away")).toBe(true);
 });
 
-it("#638: a removal still counts when a newer check was answered first", async () => {
-  const { directory, pair, pass } = setup();
-  directory.hold = true;
-  const phone = pair("phone");
-  await phone.use();
-  await pass(61 * SECOND);
-  const old = directory.waiting.shift();
-  await directory.grant();
-  expect(phone.said).toEqual(["unreachable", "open"]);
-  old?.reply({ refused: "removed" });
-  await settle();
-  expect(phone.said).toEqual(["unreachable", "open", "removed"]);
-  expect(phone.routes[0]?.open).toBe(false);
+it("#638: a late sign-out, withdrawn approval or removal ends a newer route immediately", async () => {
+  for (const refused of ["signed-out", "not-approved", "removed"] as const) {
+    const { directory, pair, pass } = setup();
+    directory.hold = true;
+    const phone = pair("phone");
+    await phone.use();
+    await pass(61 * SECOND);
+    const old = directory.waiting.shift()!;
+    await directory.grant();
+    expect(phone.said).toEqual(["unreachable", "open"]);
+    expect(phone.remote("before")).toBe(true);
+    old.reply({ refused });
+    await settle();
+    expect(phone.said).toEqual(["unreachable", "open", refused]);
+    expect(phone.routes[0]?.open).toBe(false);
+    expect(phone.remote("after")).toBe(false);
+    expect(phone.access.connect()).toBeNull();
+    await phone.use();
+    await pass(MINUTE);
+    expect(directory.asked).toHaveLength(2);
+  }
 });
 
 it("#638: signing out closes access here first, even with the directory away", async () => {
@@ -374,7 +407,7 @@ it("#638: signing out closes access here first, even with the directory away", a
   expect(directory.asked).toHaveLength(1);
 });
 
-it("#638: an outage closes only remote access, which returns by itself without old work", async () => {
+it("#638: an outage closes remote access, which returns by itself without old work", async () => {
   const { directory, pair, pass, work } = setup();
   const phone = pair("phone");
   await phone.use();
@@ -407,6 +440,9 @@ it("#638: retries in an outage slow down, wait as told and stop when nobody is w
   await phone.use();
   await pass(HOUR);
   expect(phone.said).toEqual(["unreachable"]);
+  expect(directory.asked.slice(0, 9).map(({ at }) => at / SECOND)).toEqual([
+    0, 1, 3, 7, 15, 31, 63, 123, 183,
+  ]);
   expect(directory.asked.length).toBeLessThanOrEqual(66);
 
   await phone.use(false);

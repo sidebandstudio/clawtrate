@@ -109,11 +109,8 @@ export function remoteAccess(options: {
   }
 
   function answered(id: string, started: number, answer: Answer) {
-    if ("refused" in answer) {
-      // A removal counts however late it arrives.
-      if (asking === id || answer.refused === "removed") end(answer.refused);
-      return;
-    }
+    // A final refusal applies to this approval even if a newer check came back first.
+    if ("refused" in answer) return end(answer.refused);
     if (asking !== id) return;
     if ("retryMs" in answer) return failed(id, answer.retryMs);
     if (!paired()) return end("removed");
