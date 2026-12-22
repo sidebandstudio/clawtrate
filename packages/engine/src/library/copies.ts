@@ -50,19 +50,19 @@ import { versionHash, type BotCopy, type CopyRan, type LibraryRows } from "./row
 export const LIBRARY_PLACE_MAX_MS = 2_000;
 
 export const libraryCopyTaken = (name: string): string =>
-  `This bot has a skill of its own named ${name}, so the shared one wasn't copied. It comes once that one is renamed or removed.`;
+  `This bot has a skill of its own named ${name}, so the shared one wasn't copied. The shared one comes once the bot's own is renamed or removed.`;
 export const LIBRARY_COPY_DISK_FULL =
   "This computer's disk is full, so this skill couldn't be copied to the bot. The bot's next run tries again.";
 export const LIBRARY_COPY_UNWRITABLE =
   "The bot's skills folder couldn't be changed, so its copy of this skill was left as it was. The bot's next run tries again.";
 export const LIBRARY_COPY_NAME =
-  "This computer can't keep a file or folder with one of this skill's names, so the skill wasn't copied to the bot.";
+  "This skill has a file or folder name this computer can't use, so it wasn't copied to the bot.";
 export const LIBRARY_COPY_CHANGING =
   "The bot's copy of this skill was changing as its run started, so it was left as it was. The bot's next run tries again.";
 export const LIBRARY_COPY_MISSING =
-  "Part of this skill is missing from the library, so it wasn't copied to the bot.";
+  "Some of this skill's files are missing, so it wasn't copied to the bot.";
 export const LIBRARY_COPY_LATER =
-  "There was more to copy than fits before a run starts, so this skill comes with a later run of the bot.";
+  "Copying took too long, so this skill comes with a later run of the bot.";
 
 /** Why a copy was left as it was, as a person's sentence. */
 class CopyLeft extends Error {}
