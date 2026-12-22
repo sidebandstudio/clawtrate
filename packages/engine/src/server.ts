@@ -402,7 +402,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     [...connections].some((connection) => connection.deviceId === id && !connection.refused);
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...record.readers(),
-    "devices.list": async (_payload: Payload, _signal: AbortSignal, caller?: Caller) => ({
+    "devices.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
       value: devices.list(deviceConnected, caller?.localOwner ? "owner" : "devices"),
     }),
     "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),

@@ -1,5 +1,6 @@
 // Devices: one-time codes, device sessions, revoking them and turning sharing off.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -763,7 +764,9 @@ describe("the owner's devices", () => {
     const record = testRecord();
     const token = narrowSession(record, ["read"]);
     const id = record.deviceRows().all()[0]!.id;
-    record.deviceRows().setOwnerDevice(id, true);
+    const first = await serve(record, { clock: manualClock() });
+    expect(await markDevice(await owner(first.port), id, true)).toEqual({ value: null });
+    await first.close();
     const host = "engine.example.com";
     const { port } = await serve(record, { clock: manualClock(), allowedHosts: [host] });
     const { peer, frame } = await hello(port, SECRET, host);
@@ -773,6 +776,43 @@ describe("the owner's devices", () => {
     expect(await ask(peer, "read", "devices.list")).toEqual({
       value: [{ id, name: "read", createdAt: 0, lastSeenAt: 0, connected: true }],
     });
+    expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: true }]);
+  });
+
+  it("#3617: a listener on all addresses cannot mark a phone even with a loopback host", async () => {
+    const record = testRecord();
+    narrowSession(record, ["read", "operate"]);
+    const id = record.deviceRows().all()[0]!.id;
+    const first = await serve(record, { clock: manualClock() });
+    expect(await markDevice(await owner(first.port), id, true)).toEqual({ value: null });
+    await first.close();
+    const ownerSecret = randomBytes(32).toString("hex");
+    const server = await serve(record, { clock: manualClock(), host: "0.0.0.0", ownerSecret });
+    const { peer, frame } = await hello(server.port, ownerSecret);
+    expect(frame).toMatchObject({ t: "welcome", scopes: expect.arrayContaining(["owner"]) });
+    expect(await markDevice(peer, id, false)).toEqual({ refused: "not allowed" });
+    expect(await ask(peer, "read", "devices.list")).toEqual({
+      value: [{ id, name: "read operate", createdAt: 0, lastSeenAt: 0, connected: false }],
+    });
+    expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: true }]);
+  });
+
+  it("#3617: a second hello cannot turn a paired socket into the owner", async () => {
+    const { port, me, record } = await setUp();
+    const { peer, frame } = await pair(port, (await makeCode(me)).code);
+    const { id } = (frame as { device: { id: string } }).device;
+    expect(await markDevice(me, id, true)).toEqual({ value: null });
+    // A read already on the socket is answered before the refusal, without the mark.
+    const stream = (peer.socket as unknown as { _socket: Socket })._socket;
+    stream.cork();
+    peer.send({ t: "read", id: "list", kind: "devices.list", payload: {} });
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    stream.uncork();
+    const list = await peer.next();
+    expect(list).toMatchObject({ t: "answer", id: "list", ok: true, value: [{ id }] });
+    expect((list.value as Frame[])[0]).not.toHaveProperty("ownerDevice");
+    expect(await peer.next()).toEqual({ t: "refused", reason: "malformed" });
+    await peer.closed;
     expect(record.deviceRows().all()).toMatchObject([{ id, ownerDevice: true }]);
   });
 
