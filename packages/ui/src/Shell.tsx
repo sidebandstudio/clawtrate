@@ -2645,7 +2645,10 @@ export function Shell({
                     state.connection.engine &&
                     workTab === "computer" &&
                     !availableScreen(state.connection, bot) &&
-                    !workPlace(bot, state.workMachines, state.connection)
+                    !(
+                      bot?.worksOn !== undefined &&
+                      workPlace(bot, state.workMachines, state.connection)
+                    )
                       ? "details"
                       : workTab
                   }

@@ -304,8 +304,10 @@ export const WorkPanel = memo(function WorkPanel({
   const active = browserUse(transcript).active;
   const engine = connection.engine === true;
   const screen = availableScreen(connection, bot);
-  // On the engine, the Computer tab is there while it can say where the bot works or show a screen.
   const place = workPlace(bot, workMachines, connection);
+  // On the engine, the Computer tab is there only while it tells something: a screen, or the other
+  // computer the bot works on.
+  const computerTab = !engine || !!screen || (bot?.worksOn !== undefined && !!place);
   const unsavedInstructions = useHasUnsaved(connection.gatewayId, bot?.id);
   // The instructions' editor, widened: only while Settings shows it.
   const [editorWide, setEditorWide] = useState(false);
@@ -458,9 +460,7 @@ export const WorkPanel = memo(function WorkPanel({
         )}
         {!onSettings && (
           <TabBar
-            tabs={WORK_TABS.filter(
-              (each) => !engine || screen || place || each.id !== "computer",
-            ).map((each) =>
+            tabs={WORK_TABS.filter((each) => computerTab || each.id !== "computer").map((each) =>
               each.id === "computer" && active ? { ...each, mark: "Computer, in use" } : each,
             )}
             selected={tab}
@@ -549,7 +549,7 @@ export const WorkPanel = memo(function WorkPanel({
             <p className="work-note">Pick one of {name}'s tasks to see its files.</p>
           )}
         </div>
-        {(!engine || screen || place) && (
+        {computerTab && (
           <div
             role="tabpanel"
             id="work-tabpanel-computer"
