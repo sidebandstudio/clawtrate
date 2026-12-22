@@ -3,7 +3,7 @@ import { engineToolPrompt } from "@clawtrate/agents";
 import { sameName, type BotRow } from "../bots/record.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
-import { cameBack, MAX_TASK_CHAIN } from "./record.ts";
+import { answersReply, cameBack, MAX_TASK_CHAIN } from "./record.ts";
 import type { StoredEvent } from "../types.ts";
 import {
   defineTool,
@@ -92,14 +92,15 @@ function endedOf(
 }
 
 /**
- * Whether a call that ended with no reply was given up by its program while its run goes on: not
- * ended by its session, nor in a run that ended or is being stopped.
+ * Whether a call that ended with no reply was given up by its program while its run goes on, so
+ * the reply starts a turn: not ended by its session, nor in a run that ended or is being stopped.
+ * Nor in one that itself answers a reply, as two bots never answer each other's on and on.
  */
 const givenUpInRun = (context: ToolContext): boolean =>
   context.signal.reason !== SESSION_ENDED &&
   context.record.view((state) => {
     const turn = context.turnId === undefined ? undefined : state.turn(context.turnId);
-    return turn?.status === "running" && !turn.stopRequested;
+    return turn?.status === "running" && !turn.stopRequested && !answersReply(state, turn);
   });
 
 /** Whether the reply of a started task came back to this one and started a turn here. */
@@ -134,7 +135,9 @@ export const messageBot = defineTool({
     "without, returns the new task's id at once, and the reply comes back " +
     "to this task as a message from that bot. When too many calls already wait, it returns the " +
     "id at once, says it did not wait, and the reply comes back the same way. A reply that comes " +
-    "after a wait ended comes back to this task too, and you see it on your next turn. A reply does not " +
+    "after a wait ended comes back to this task too: it starts a turn when your program gave the " +
+    "call up and your turn went on, unless that turn answers a reply itself or none can start, and " +
+    "otherwise you see it on your next turn. A reply you do not wait for does not " +
     "come back to a turn that is itself answering a reply: wait for it there. Counts " +
     `against the ${MAX_TASKS_PER_TURN} tasks one turn can start; tasks started from tasks go at ` +
     `most ${MAX_TASK_CHAIN} deep.`,
@@ -164,10 +167,11 @@ export const messageBot = defineTool({
       const turnId = asked.firstTurnId;
       // Found, its first turn may have ended already: the answer is the record's, with no wait. Not
       // one whose reply has a turn of its own here, behind this one, which carries on from it.
-      if (asked.found && !hasItsTurn(context, asked.taskId)) ended = endedOf(context, turnId);
-      // Found and coming back here by itself, its reply starts a turn that carries on from it:
-      // waited for too, it would be answered twice.
-      waited = ended === undefined && release !== undefined && !asked.comesBack;
+      const carriedOn = asked.found === true && hasItsTurn(context, asked.taskId);
+      if (asked.found && !carriedOn) ended = endedOf(context, turnId);
+      // Found and coming back here by itself, or back already, its reply starts a turn that carries
+      // on from it: waited for too, it would be answered twice.
+      waited = ended === undefined && release !== undefined && !asked.comesBack && !carriedOn;
       // One the first call's wait gave up on is this call's to give, and comes back only once.
       if (asked.found && (waited || ended !== undefined)) {
         context.commit("handoff.take", { taskId: asked.taskId });
@@ -177,7 +181,8 @@ export const messageBot = defineTool({
         // This run being stopped by what leaves the other bot working, as the run limit does, ends
         // the wait too: its program may leave the call open, and a reply given to it would never
         // reach the chat. A person's Stop, which reaches that run in the same commit, waits for its
-        // end, which says how it was stopped.
+        // end, which says how it was stopped; one of a retry leaves alone a run its own call didn't
+        // start.
         const id = asked.taskId;
         ended = await context.nextEvent(
           (event) =>

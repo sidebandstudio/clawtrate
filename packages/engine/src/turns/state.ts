@@ -1,7 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
-import { REPLY_GIVEN, TASK_ONLY } from "./task-result.ts";
+import { GAVE_UP, REPLY_GIVEN, TASK_ONLY } from "./task-result.ts";
 import type {
   AgentRequest,
   FailureKind,
@@ -167,7 +167,8 @@ const toHandoff = (row: Row): Handoff => ({
   botId: String(row.bot_id),
   turnId: orNull(row.turn_id, String),
   stop: orNull(row.stop, String) as HandoffStop | null,
-  replyBack: row.reply_back === 1,
+  replyBack: row.reply_back === 1 || row.reply_back === GAVE_UP,
+  gaveUp: row.reply_back === GAVE_UP,
   replyLate: row.reply_back === 2,
   taskOnly: row.reply_back === TASK_ONLY,
 });

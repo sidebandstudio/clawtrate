@@ -177,6 +177,12 @@ function retried() {
   };
   return {
     record: () => record,
+    /** Changes a kept row, as an earlier choice of the person's left it. */
+    write: (sql: string) => {
+      const other = new DatabaseSync(path);
+      other.exec(sql);
+      other.close();
+    },
     ok,
     call,
     refusal,
@@ -694,5 +700,207 @@ describe("a message reads Replied only once the bot that asked was given the rep
     expect(says(e, bo)).toBeUndefined();
     expect((await e.call(a.taskId, e.retry(a.turnId), messageBot, WAITS)).text).toBe("Build 41.");
     expect(says(e, bo)).toBe("replied");
+  });
+});
+
+describe("the reply to a call whose wait ended before it came (#4259)", () => {
+  type Retried = ReturnType<typeof retried>;
+  const input = { bot: "Bo", message: ASK, wait: true };
+  /** Ada's waiting call to Bo in `turnId`, given up by its program while the turn goes on. */
+  const giveUp = async (e: Retried, taskId: string, turnId: string) => {
+    const cut = new AbortController();
+    const call = e.call(taskId, turnId, messageBot, input, cut.signal);
+    cut.abort();
+    return call;
+  };
+  /** Ada's run, still going on after its program gave up its waiting call to Bo. */
+  const gaveUp = async () => {
+    const e = retried();
+    const a = e.ada();
+    await giveUp(e, a.taskId, a.turnId);
+    const bo = e.started("bo")[0]!.id;
+    return { e, a, bo };
+  };
+  /** A retry of Ada's run, which stopped on a usage limit while its call waited for Bo. */
+  const retriedWait = async () => {
+    const e = retried();
+    const a = e.ada();
+    const cut = new AbortController();
+    const first = e.call(a.taskId, a.turnId, messageBot, input, cut.signal);
+    e.limit(a.turnId);
+    cut.abort();
+    await first;
+    return { e, a, bo: e.started("bo")[0]!.id, retryTurn: e.retry(a.turnId) };
+  };
+  /** Bo's replies in Ada's chat, and how many runs her task has had. */
+  const chat = (e: Retried, taskId: string) => {
+    const { messages, turns } = e.record().snapshot(taskId);
+    const replies = messages.filter((message) => message.fromBot === "bo");
+    return { replies: replies.map((message) => message.text), runs: turns.length };
+  };
+  const LATE = { replies: ["Build 41."], runs: 1 };
+
+  it.each([
+    ["the run limit stops", "turn.limit"],
+    ["the person stops", "turn.stop"],
+  ])(
+    "#4259: a run that gave up its wait and that %s gets the reply with no run, while it stops or after",
+    async (_, stop) => {
+      for (const comes of ["while it stops", "after"]) {
+        const { e, a, bo } = await gaveUp();
+        e.ok("turn.begin", { turnId: e.firstTurn(bo), subscriptionId: "codex" });
+        e.ok(stop, { turnId: a.turnId });
+        // Bo's run goes on to its end, also when the person's Stop asked it to stop.
+        if (comes === "while it stops") e.end(bo, "finished", "Build 41.");
+        e.ok("turn.end", { turnId: a.turnId, status: "stopped" });
+        if (comes === "after") e.end(bo, "finished", "Build 41.");
+        expect(chat(e, a.taskId), comes).toEqual(LATE);
+      }
+    },
+  );
+
+  it("#4259: a stop of a later run leaves the reply its own run", async () => {
+    const { e, a, bo } = await gaveUp();
+    e.ok("turn.end", { turnId: a.turnId, status: "finished" });
+    e.ok("message.send", { taskId: a.taskId, text: "And the pictures?" });
+    const later = e.record().snapshot(a.taskId).turns.at(-1)!.id;
+    e.ok("turn.begin", { turnId: later, subscriptionId: "codex" });
+    e.ok("turn.limit", { turnId: later });
+    e.end(bo, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual({ replies: ["Build 41."], runs: 3 });
+  });
+
+  it("#4259: a run that gave up its wait and then stops on a plan's limit gets the reply with no run, and the person can still have it tried again", async () => {
+    const { e, a, bo } = await gaveUp();
+    e.limit(a.turnId);
+    e.end(bo, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual(LATE);
+
+    const retryTurn = e.retry(a.turnId);
+    const given = e.record().view((state) => state.lateReplies(retryTurn));
+    expect(given.map((message) => message.text)).toEqual(["Build 41."]);
+    expect(chat(e, a.taskId)).toEqual({ replies: ["Build 41."], runs: 2 });
+  });
+
+  it("#4259: a retry of a run that gave up its wait waits for the same reply, and its call gets it", async () => {
+    const { e, a, bo } = await gaveUp();
+    e.limit(a.turnId);
+    const retryTurn = e.retry(a.turnId);
+    const again = e.call(a.taskId, retryTurn, messageBot, input);
+    e.end(bo, "finished", "Build 41.");
+    expect(await again).toEqual({ text: "Build 41." });
+    expect(e.started("bo")).toHaveLength(1);
+    expect(chat(e, a.taskId)).toEqual({ replies: [], runs: 2 });
+  });
+
+  it("#4259: a run that gave up its wait and then fails gets the reply with no run", async () => {
+    const { e, a, bo } = await gaveUp();
+    const failure = { failureKind: "other", failureMessage: "It broke." };
+    e.ok("turn.end", { turnId: a.turnId, status: "failed", ...failure });
+    e.end(bo, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual(LATE);
+  });
+
+  it("#4259: a run that gave up its wait and that a restart ends gets the reply with no run", async () => {
+    const { e, a, bo } = await gaveUp();
+    e.ok("turn.hand", { turnId: a.turnId });
+    e.restart();
+    e.ok("turns.recover", {});
+    expect(e.record().snapshot(a.taskId).turns).toMatchObject([{ status: "stopped" }]);
+    e.end(bo, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual(LATE);
+  });
+
+  it("#4259: a person who stops a retry ends its wait at once, and the reply comes with no run", async () => {
+    const { e, a, bo, retryTurn } = await retriedWait();
+    // Its program leaves the call open. The Stop leaves Bo at work, as the retry didn't ask it.
+    const waiting = e.call(a.taskId, retryTurn, messageBot, input);
+    e.ok("turn.stop", { turnId: retryTurn });
+    expect((await waiting).text).toMatch(/did not come in time/);
+    e.end(bo, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual({ replies: ["Build 41."], runs: 2 });
+    e.ok("turn.end", { turnId: retryTurn, status: "stopped" });
+    expect(chat(e, a.taskId)).toEqual({ replies: ["Build 41."], runs: 2 });
+  });
+
+  it("#4259: a retry that gave up its wait and that the person stops gets the reply with no run", async () => {
+    for (const comes of ["while it stops", "after"]) {
+      const { e, a, bo, retryTurn } = await retriedWait();
+      await giveUp(e, a.taskId, retryTurn);
+      e.ok("turn.stop", { turnId: retryTurn });
+      if (comes === "while it stops") e.end(bo, "finished", "Build 41.");
+      e.ok("turn.end", { turnId: retryTurn, status: "stopped" });
+      if (comes === "after") e.end(bo, "finished", "Build 41.");
+      expect(chat(e, a.taskId), comes).toEqual({ replies: ["Build 41."], runs: 2 });
+    }
+  });
+
+  it("#4259: a run that answers a reply and gives up its own wait gets that reply with no run, so none follows another on and on", async () => {
+    const e = retried();
+    const a = e.ada();
+    await e.call(a.taskId, a.turnId, messageBot, { bot: "Bo", message: "Check the tides." });
+    e.ok("turn.end", { turnId: a.turnId, status: "finished" });
+    e.end(e.started("bo")[0]!.id, "finished", "High at noon.");
+    // Bo's reply starts Ada's second run, which asks Bo again and gives that call up.
+    const answering = e.record().snapshot(a.taskId).turns.at(-1)!.id;
+    expect(answering).not.toBe(a.turnId);
+    e.ok("turn.begin", { turnId: answering, subscriptionId: "codex" });
+    await giveUp(e, a.taskId, answering);
+    e.ok("turn.end", { turnId: answering, status: "finished" });
+    e.end(e.started("bo")[1]!.id, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual({ replies: ["High at noon.", "Build 41."], runs: 2 });
+  });
+
+  it.each([
+    [
+      "its bot has no subscription chosen",
+      "UPDATE bots SET subscription_chosen = 0 WHERE id = 'ada'",
+      "Build 41.",
+    ],
+    [
+      "it starts with a command its bot's agent doesn't take",
+      `UPDATE bots SET agent = 'copilot', subscription = 'copilot', model = 'one',
+         model_subscription = 'copilot' WHERE id = 'ada'`,
+      "/build 41",
+    ],
+  ])("#4259: a reply that can't start a run is still in the chat: %s", async (_, change, reply) => {
+    const { e, a, bo } = await gaveUp();
+    e.write(change);
+    e.end(bo, "finished", reply);
+    expect(chat(e, a.taskId)).toEqual({ replies: [reply], runs: 1 });
+  });
+
+  it("#4259: a reply that has its own run already is left to it, and comes to the chat once", async () => {
+    const e = retried();
+    const a = e.ada();
+    // Its program is gone when the reply comes, and the engine closes under it below.
+    void e.call(a.taskId, a.turnId, messageBot, input).catch(() => undefined);
+    const bo = e.started("bo")[0]!.id;
+    e.limit(a.turnId);
+    const retryTurn = e.retry(a.turnId);
+    // Bo is done just as the retry's program gives the call up: the reply starts a run behind it.
+    e.end(bo, "finished", "Build 41.");
+    e.ok("handoff.late", { taskId: bo, back: true });
+    const once = { replies: ["Build 41."], runs: 3 };
+    expect(chat(e, a.taskId)).toEqual(once);
+
+    e.restart();
+    e.ok("handoff.late", { taskId: bo, back: true });
+    expect(chat(e, a.taskId)).toEqual(once);
+    // A call that finds it now has nothing to wait for.
+    expect(await giveUp(e, a.taskId, retryTurn)).toEqual({ text: `Started task ${bo} of Bo.` });
+    expect(chat(e, a.taskId)).toEqual(once);
+  });
+
+  it("#4259: a wait goes on when its own run ends as it should, and the call gets the reply", async () => {
+    const e = retried();
+    const a = e.ada();
+    const waiting = e.call(a.taskId, a.turnId, messageBot, input);
+    const bo = e.started("bo")[0]!.id;
+    // A helper of the bot's can still wait in the background.
+    e.ok("turn.end", { turnId: a.turnId, status: "finished" });
+    e.end(bo, "finished", "Build 41.");
+    expect(await waiting).toEqual({ text: "Build 41.", startedTaskId: bo });
+    expect(chat(e, a.taskId)).toEqual({ replies: [], runs: 1 });
   });
 });
