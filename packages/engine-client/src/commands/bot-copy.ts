@@ -3,11 +3,13 @@
 // import is one `bot.create` with the file's instructions and soul. Export reads only.
 import {
   cleanJob,
+  cleanLine,
   copyName,
   fromBase64,
   gatewayStamp,
   CHANGED_WHILE_CHOOSING,
   MAX_BOT_FILE_INSTRUCTION_BYTES,
+  MAX_DOCUMENT_NAME_CHARS,
   MAX_SHOWN_NAME_CHARS,
   megabytes,
   NEEDS_A_JOB,
@@ -25,7 +27,7 @@ import {
   type InstructionFile,
   type ReadStamp,
 } from "@clawtrate/core";
-import { BOT_LABEL_MAX_CHARS, type BotAgent } from "@clawtrate/engine/wire";
+import { BOT_LABEL_MAX_CHARS, type BotAgent, type BotPurged } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL, defaultModelName } from "../fold/accounts.ts";
@@ -155,12 +157,24 @@ function filesRefused(file: BotFile): string | null {
   return null;
 }
 
+/** Why a copy of the bot named `source` wasn't made, naming the file that stopped it when one did. */
+function copyFailed({ failure, file }: NonNullable<BotPurged["copy"]>, source: string): string {
+  const bot = cleanLine(source, MAX_SHOWN_NAME_CHARS);
+  const named = cleanLine(file ?? "", MAX_DOCUMENT_NAME_CHARS);
+  if (named !== "" && failure === "changed")
+    return `${named} changed while ${bot} was being copied. Try again.`;
+  if (named !== "" && failure === "unavailable")
+    return `${named} can't be read, so ${bot} wasn't copied. Remove it from ${bot}'s Knowledge, or try again.`;
+  return `The bot was not made (${failure}).`;
+}
+
 /** The made bot, ready, as a plan the screens open; a refusal or failure sent nothing more. */
 async function sent(
   client: EngineClient,
   kind: "bot.duplicate" | "bot.create",
   payload: Record<string, unknown>,
   plan: { stamp: ReadStamp; sourceId: string; name: string; origin?: "file" },
+  whyFailed?: (botId: string) => string | undefined,
 ): Promise<BotCopyOutcome> {
   let botId: string | null = null;
   try {
@@ -172,7 +186,11 @@ async function sent(
     const unknown =
       botId === null ? !(error instanceof EngineRefusal) : error instanceof OutcomeUnknownError;
     if (unknown) return { kind: "unconfirmed", name: plan.name, listed: null, botId };
-    return { kind: "not-sent", message: error instanceof Error ? error.message : String(error) };
+    const why = botId === null ? undefined : whyFailed?.(botId);
+    return {
+      kind: "not-sent",
+      message: why ?? (error instanceof Error ? error.message : String(error)),
+    };
   }
 }
 
@@ -218,7 +236,19 @@ export const BOT_COPY_COMMANDS = {
     if (name === null)
       return { kind: "not-sent", message: "The bot needs a name. Nothing was made." };
     const { botId, stamp } = command;
-    return sent(client, "bot.duplicate", { botId, name }, { stamp, sourceId: botId, name });
+    const source = client.bot(botId)?.name ?? botId;
+    // Why a copy failed comes as it goes, before the shell that drops it.
+    const failed = new Map<string, BotPurged["copy"]>();
+    const unpurged = client.onBotPurged((purged) => failed.set(purged.botId, purged.copy));
+    try {
+      const plan = { stamp, sourceId: botId, name };
+      return await sent(client, "bot.duplicate", { botId, name }, plan, (copyId) => {
+        const why = failed.get(copyId);
+        return why && copyFailed(why, source);
+      });
+    } finally {
+      unpurged();
+    }
   },
 
   async readBotExport(command, { client, policy }) {

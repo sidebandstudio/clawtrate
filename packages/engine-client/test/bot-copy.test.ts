@@ -1,5 +1,8 @@
 // Duplicate, Export and Import a bot through the session, against a real engine in this process.
 import { randomUUID } from "node:crypto";
+import type * as Fs from "node:fs";
+import { appendFileSync } from "node:fs";
+import { join } from "node:path";
 import type { AgentModel } from "@clawtrate/agents";
 import {
   AttachmentStore,
@@ -8,9 +11,21 @@ import {
   type BotFile,
   type BridgeSession,
 } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createEngineSession } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
+
+/** What a test does as the engine opens a file. */
+const disk = vi.hoisted(() => ({ onOpen: undefined as ((path: string) => void) | undefined }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof Fs>();
+  const openSync = ((...args: Parameters<typeof fs.openSync>) => {
+    disk.onOpen?.(String(args[0]));
+    return fs.openSync(...args);
+  }) as typeof fs.openSync;
+  const mocked = { ...fs, openSync };
+  return { ...mocked, default: mocked };
+});
 
 const MODELS: AgentModel[] = [
   { id: "gpt-a", name: "GPT A", isDefault: true, efforts: ["low", "high"], fast: false },
@@ -107,6 +122,77 @@ describe("a bot copied, exported and imported on the engine", () => {
     expect(outcome.plan.botId).not.toBe(source);
     expect(await botNow(me, outcome.plan.botId)).toEqual(await botNow(me, source));
     expect(me.client.bot(outcome.plan.botId)?.name).toBe("Ada copy");
+  });
+
+  /** A bot Ada given `trip.txt`, which does `then` as a copy opens it, and Ada duplicated. */
+  async function givenAda(
+    then: (path: string) => void,
+    reshape?: (frame: Record<string, unknown>) => void,
+  ) {
+    const { address, home } = await engine([]);
+    const me = await peer(address, reshape && { reshape });
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    await me.client.call("bot.reference.add", { botId, name: "trip.txt", text: "Platform 4.\n" });
+    const path = join(home, "bots", botId, "references", "trip.txt");
+    disk.onOpen = (opened) => {
+      if (opened === path) then(path);
+    };
+    onTestFinished(() => {
+      disk.onOpen = undefined;
+    });
+    const duplicate = async () =>
+      me.apply({
+        type: "duplicateBot",
+        botId,
+        stamp: read(me),
+        name: "Ada copy",
+        copy: [],
+        job: "",
+      });
+    const names = () => me.client.state.bots.map((each) => each.name);
+    return { me, botId, duplicate, names };
+  }
+  const unreadable = () => {
+    throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+  };
+
+  it("#4243: a copy stopped by a file that can't be read names it and leaves no bot, and works once it is removed", async () => {
+    const { me, botId, duplicate, names } = await givenAda(unreadable);
+    expect(await duplicate()).toEqual({
+      kind: "not-sent",
+      message:
+        "trip.txt can't be read, so Ada wasn't copied. Remove it from Ada's Knowledge, or try again.",
+    });
+    expect(names()).toEqual(["Ada"]);
+
+    await me.client.call("bot.reference.remove", { botId, name: "trip.txt" });
+    expect(await duplicate()).toMatchObject({ kind: "made", plan: { name: "Ada copy" } });
+    await until(me.client, () => names().includes("Ada copy"));
+  });
+
+  it("#4243: a copy stopped by a file that changed names it and leaves no bot, and works when tried again", async () => {
+    let changed = false;
+    const { duplicate, names } = await givenAda((path) => {
+      if (!changed) appendFileSync(path, "Or 5.\n");
+      changed = true;
+    });
+    expect(await duplicate()).toEqual({
+      kind: "not-sent",
+      message: "trip.txt changed while Ada was being copied. Try again.",
+    });
+    expect(names()).toEqual(["Ada"]);
+    expect(await duplicate()).toMatchObject({ kind: "made" });
+  });
+
+  it("#4243: the file a failed copy names is one plain line, cut to what a file's name may take", async () => {
+    const { duplicate } = await givenAda(unreadable, (frame) => {
+      if (frame.t === "bot.purged")
+        frame.copy = { failure: "changed", file: `trip\u202e.txt\n${"x".repeat(200)}` };
+    });
+    expect(await duplicate()).toEqual({
+      kind: "not-sent",
+      message: `trip .txt ${"x".repeat(110)} changed while Ada was being copied. Try again.`,
+    });
   });
 
   it("imports what it exported as an equal bot", async () => {

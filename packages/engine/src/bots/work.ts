@@ -25,9 +25,10 @@ import {
   type TurnContext,
 } from "../wire/frames.ts";
 import type { EffectHandler, EffectReport } from "../worker.ts";
-import type { Bot } from "./index.ts";
+import type { Bot, NewBot } from "./index.ts";
 import {
   clearUnfinishedCreate,
+  copyBot,
   createBot,
   FOLDER_FILE_MAX_BYTES,
   FOLDER_PAGE,
@@ -58,7 +59,7 @@ import {
   writeBotFile,
 } from "./index.ts";
 import { worksElsewhere } from "./bot.ts";
-import { asMessage, BotError } from "./files.ts";
+import { asMessage, BotError, inTurns } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
 import { undoSetting } from "./own-settings.ts";
 import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
@@ -111,7 +112,7 @@ function report(
 ): EffectHandler {
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
-    const { requestId, makeId } = effect.payload;
+    const { requestId, makeId, copyOf } = effect.payload;
     const before = settingsBefore(effect.payload);
     const asked = {
       ...(work === "remove" && { removedBy: effect.payload.removedBy }),
@@ -125,7 +126,16 @@ function report(
       return { kind: "bot.settle", payload: { botId, work, ok: true, ...asked, ...done } };
     } catch (error) {
       const failure = error instanceof BotError ? error.code : "unavailable";
-      return { kind: "bot.settle", payload: { botId, work, ok: false, failure, ...asked } };
+      // A copy that fails leaves no bot, and says which file stopped it.
+      const file = error instanceof BotError ? error.file : undefined;
+      const copy =
+        work === "create" && typeof copyOf === "string"
+          ? { copy: { failure, ...(file !== undefined && { file }) } }
+          : {};
+      return {
+        kind: "bot.settle",
+        payload: { botId, work, ok: false, failure, ...asked, ...copy },
+      };
     }
   };
 }
@@ -158,40 +168,51 @@ export function botEffectHandlers(
     return heldBot(row);
   };
   const handlers: Record<string, EffectHandler> = {
-    "bot.create": report("create", (payload) => {
+    "bot.create": report("create", async (payload) => {
       const copyOf = typeof payload.copyOf === "string" ? payload.copyOf : undefined;
-      const bot =
-        madeBefore(botsRoot, payload) ??
-        createBot(botsRoot, {
-          id: text(payload, "botId"),
-          name: text(payload, "name"),
-          ...(typeof payload.label === "string" && { label: payload.label }),
-          ...(typeof payload.job === "string" && { job: payload.job }),
-          ...(typeof payload.instructions === "string" && { instructions: payload.instructions }),
-          ...(typeof payload.instructionsFrom === "string" && {
-            instructionsFrom: payload.instructionsFrom,
-          }),
-          ...(typeof payload.soul === "string" && { soul: payload.soul }),
-          // A copy gets the files the person gave the source, as the record has them now, that the
-          // source still has.
-          ...(copyOf !== undefined && { copyOf, references: record.referencesGiven(copyOf) }),
-          agent: payload.agent as Bot["agent"],
-          // A copy's picture is its source's, read with its files.
-          picture: payload.copyOf === undefined ? pictureInput(payload.picture) : null,
-          model: payload.model as string | null,
-          effort: payload.effort as string | null,
-          fast: payload.fast === true,
-          permissions: payload.permissions as Bot["permissions"],
-          at: payload.createdAt as number,
-        });
-      if (copyOf === undefined) return { bot };
-      // Given from when the copy was made: what its own folder holds, so its list and its files
-      // always match, also for one made before the engine stopped.
-      const references = copiedFiles(join(botsRoot, bot.id)).map((file) => ({
-        ...file,
-        addedAt: bot.createdAt,
-      }));
-      return { bot, ...(references.length > 0 && { references }) };
+      const before = madeBefore(botsRoot, payload);
+      const input: NewBot = {
+        id: text(payload, "botId"),
+        name: text(payload, "name"),
+        ...(typeof payload.label === "string" && { label: payload.label }),
+        ...(typeof payload.job === "string" && { job: payload.job }),
+        ...(typeof payload.instructions === "string" && { instructions: payload.instructions }),
+        ...(typeof payload.instructionsFrom === "string" && {
+          instructionsFrom: payload.instructionsFrom,
+        }),
+        ...(typeof payload.soul === "string" && { soul: payload.soul }),
+        agent: payload.agent as Bot["agent"],
+        // A copy's picture is its source's, read with its files.
+        picture: copyOf === undefined ? pictureInput(payload.picture) : null,
+        model: payload.model as string | null,
+        effort: payload.effort as string | null,
+        fast: payload.fast === true,
+        permissions: payload.permissions as Bot["permissions"],
+        at: payload.createdAt as number,
+      };
+      if (copyOf === undefined) return { bot: before ?? createBot(botsRoot, input) };
+      // A copy gets the files the person gave the source, as the record has them, that the source
+      // still has. They are given from when the copy was made: what its own folder holds, so its
+      // list and its files always match, also for one made before the engine stopped, or whose
+      // folder is in place when the copy fails: that one is made.
+      const whole = async (made: Bot) => ({
+        bot: made,
+        references: await inTurns(copiedFiles(join(botsRoot, made.id))),
+      });
+      const { bot, references } =
+        before === undefined
+          ? await copyBot(botsRoot, {
+              ...input,
+              copyOf,
+              references: () => record.referencesGiven(copyOf),
+            }).catch((error: unknown) => {
+              const made = madeBefore(botsRoot, payload);
+              if (made === undefined) throw error;
+              return whole(made);
+            })
+          : await whole(before);
+      const given = references.map((file) => ({ ...file, addedAt: bot.createdAt }));
+      return { bot, ...(given.length > 0 && { references: given }) };
     }),
     "bot.move": report("create", (payload) => ({
       bot: moveBot(botsRoot, text(payload, "from"), text(payload, "botId")),
