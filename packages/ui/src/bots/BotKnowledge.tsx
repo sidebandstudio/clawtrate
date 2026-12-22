@@ -102,14 +102,11 @@ const plainPart = (part: string) =>
  * with nothing plain before its extension takes the fallback's, and keeps its own extension.
  */
 export function plainName(name: string, fallback: string): string {
-  const dot = name.lastIndexOf(".");
-  const extension = dot < 0 ? "" : plainPart(name.slice(dot + 1)).replace(/[^A-Za-z0-9]/g, "");
-  const own = plainPart(dot < 0 ? name : name.slice(0, dot));
-  const fallbackDot = fallback.lastIndexOf(".");
-  const base = own !== "" ? own : fallbackDot < 0 ? fallback : fallback.slice(0, fallbackDot);
+  const extension = /\.[A-Za-z0-9]{1,16}$/.exec(name)?.[0] ?? "";
+  const own = plainPart(name.slice(0, name.length - extension.length));
   if (own === "" && extension === "") return fallback;
-  if (extension === "") return base.slice(0, NAME_MAX);
-  return `${base.slice(0, Math.max(1, NAME_MAX - extension.length - 1))}.${extension}`;
+  const base = own === "" ? fallback.replace(/\.[^.]*$/, "") : own;
+  return `${base.slice(0, NAME_MAX - extension.length)}${extension}`;
 }
 
 /** A skill's name from a file's: its name without its extension, lower case. */

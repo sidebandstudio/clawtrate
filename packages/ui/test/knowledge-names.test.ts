@@ -17,6 +17,15 @@ describe("plainName", () => {
     expect(plainName(".txt", "notes.txt")).toBe("notes.txt");
   });
 
+  it("#3857: only a real extension counts as one, and a long name keeps its own within the limit", () => {
+    expect(plainName("Trip 3. Harbour line", "notes.txt")).toBe("Trip-3.-Harbour-line");
+    expect(plainName("release 1.2", "steps")).toBe("release-1.2");
+    expect(plainName("旅行.データ", "notes.txt")).toBe("notes.txt");
+    const long = plainName(`${"a".repeat(200)}.txt`, "notes.txt");
+    expect(long).toBe(`${"a".repeat(116)}.txt`);
+    expect(plainName(`.${"b".repeat(200)}`, "notes.txt")).toBe("b".repeat(120));
+  });
+
   it("#3857: steps with no plain name take the fallback, and plain names stay as they are", () => {
     expect(plainName("旅行", "steps")).toBe("steps");
     expect(plainName("", "steps")).toBe("steps");
