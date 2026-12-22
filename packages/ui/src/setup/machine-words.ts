@@ -90,6 +90,8 @@ export const MACHINE_WORDS = {
   signInFailed: (name: string) => `Couldn't sign in to ${name} over SSH.`,
   unreachable: (name: string) => `Can't reach ${name}.`,
   checkOnline: (name: string) => `Check the name, and that ${name} is on and online.`,
+  /** The same for one already added: it has no name to check any more. */
+  checkOn: (name: string) => `Check that ${name} is on and online.`,
   checkTailscale: (name: string) => `Check that ${name} is on and connected to Tailscale.`,
   sshFailed: "Clawtrate couldn't use your SSH setup.",
   rootTitle: "Clawtrate doesn't run bots as root.",
@@ -128,6 +130,8 @@ export const MACHINE_WORDS = {
     `It starts when you sign in on ${name}. Sign in there, then press Try again.`,
   connectFailed: (here: string, name: string) => `Couldn't connect ${here} to ${name}.`,
   couldntSetUp: (name: string) => `Couldn't set up ${name}.`,
+  otherVersion: (name: string) => `${name} runs another version`,
+  otherVersionLine: "Update Clawtrate there, then press Try again.",
 } as const;
 
 const W = MACHINE_WORDS;
@@ -188,13 +192,15 @@ export const unknownStop = (name: string): StopWords => ({
 
 /**
  * The desk's words for the result a run stopped at; `unknownStop`'s for a state the table has none
- * for. `tailscale`: the name is one ssh reaches over Tailscale.
+ * for. `tailscale`: the name is one ssh reaches over Tailscale. `added`: the machine is one already
+ * added, connecting again.
  */
 export function stopWords(
   run: MachineRun,
   stop: { call: MachineCall; result: MachineResult },
   here: string,
   tailscale: boolean,
+  added = false,
 ): StopWords {
   const { name } = run;
   const { call, result } = stop;
@@ -219,12 +225,14 @@ export function stopWords(
     }
     case "sign-in-failed":
       return { title: W.signInFailed(name), line: [W.check, ssh, W.worksThen], ...tryAgain };
-    case "unreachable":
+    case "unreachable": {
+      const online = added ? W.checkOn(name) : W.checkOnline(name);
       return {
         title: W.unreachable(name),
-        line: [tailscale ? W.checkTailscale(name) : W.checkOnline(name), " ", W.thenTryAgain],
+        line: [tailscale ? W.checkTailscale(name) : online, " ", W.thenTryAgain],
         ...tryAgain,
       };
+    }
     case "ssh-failed":
       return { title: W.sshFailed, line: [W.check, ssh, W.worksThen], ...tryAgain };
     case "key-not-kept":
@@ -277,6 +285,17 @@ export function stopWords(
       if (call === "connect" && run.results.keepRunning?.state === "no-session")
         return { title: notRunning, line: [W.signInThere(name)], ...tryAgain };
       return { title: notRunning, line: [W.notRunningLine], ...tryAgain };
+    // Connect again's own (`KeptMachineEntry.failed`).
+    case "no-session":
+      return { title: notRunning, line: [W.signInThere(name)], ...tryAgain };
+    case "other-version":
+      return { title: W.otherVersion(name), line: [W.otherVersionLine], ...tryAgain };
+    case "check-ended":
+      return {
+        title: MACHINES_WORDS.checkEnded(name),
+        line: [MACHINES_WORDS.checkEndedLine],
+        ...tryAgain,
+      };
     case "connect-failed":
       return { title: W.connectFailed(here, name), line: [W.pressTryAgain], ...tryAgain };
     default:
@@ -352,6 +371,11 @@ export const MACHINES_WORDS = {
   cantReach: (name: string) => `Couldn't reach ${name} to remove Clawtrate.`,
   cantRemove: (name: string) =>
     `Couldn't remove Clawtrate from ${name}. It's still installed there, and your bots keep running.`,
+  /** The service there is off, and what was left of the removal failed. */
+  halfRemoved: (name: string) =>
+    `Clawtrate was stopped on ${name} but couldn't be deleted. Bots there aren't running.`,
+  /** No answer came: it may be removed, or not. */
+  unconfirmed: (name: string) => `Couldn't confirm that ${name} was removed.`,
   tryAgain: "Try again",
   onlyHere: (here: string) => `Only remove it from ${here}`,
   onlyHereInfo: (name: string) =>
@@ -381,15 +405,21 @@ export const MACHINES_WORDS = {
   gone: (name: string) => `${name} isn't on this list anymore.`,
 } as const;
 
+/** The package's removal steps that come once the service there is off and nothing runs. */
+const AFTER_SERVICE: readonly string[] = ["root", "home", "link", "program"];
+
 /**
  * What a removal that failed says, by the package's `at`: one it couldn't reach, or gave no answer,
- * claims nothing of what is still there. One whose write here failed says the computer is still
- * listed.
+ * claims nothing of what is still there. One that failed after its service was off says that part is
+ * done. One whose write here failed says the computer is still listed; `unconfirmed` is a press whose
+ * own answer never came.
  */
 export const removeFailed = (result: MachineResult, name: string) => {
   if (result.state === "save-failed") return MACHINES_WORDS.saveFailed(name);
+  if (result.state === "unconfirmed") return MACHINES_WORDS.unconfirmed(name);
   const at = atOf(result);
-  return at === "reach" || at === "no-answer"
-    ? MACHINES_WORDS.cantReach(name)
+  if (at === "reach" || at === "no-answer") return MACHINES_WORDS.cantReach(name);
+  return at !== null && AFTER_SERVICE.includes(at)
+    ? MACHINES_WORDS.halfRemoved(name)
     : MACHINES_WORDS.cantRemove(name);
 };

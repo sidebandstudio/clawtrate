@@ -58,7 +58,7 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
           : command.type === "otherComputerPhoneCode"
             ? { kind: "failed" }
             : command.type === "otherComputerForget"
-              ? { state: "removed" }
+              ? { state: "unconfirmed" }
               : undefined) as Answer;
   if (computers === null || !caller()) return refused();
   try {

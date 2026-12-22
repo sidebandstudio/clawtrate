@@ -10,13 +10,15 @@ import {
   type EngineSocket,
   type PairedDevice,
 } from "@clawtrate/engine-client";
-import type { Transport } from "@clawtrate/machines";
+import type { Answer, Transport } from "@clawtrate/machines";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { setTimeout as later } from "node:timers/promises";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   sealedMachineStore,
@@ -39,6 +41,7 @@ import {
   engineBox,
   PKG,
   seedBox,
+  socketInFront,
   stampOf,
   until,
   type Say,
@@ -2600,4 +2603,318 @@ describe("#4082: a computer added with a setup code stays when its session ends,
       await until(again.client.store, () => homeOf(again, studioId)?.connected);
     },
   );
+});
+
+/** The latest Connect again of `box`, pressed and ended. */
+async function againOnBox(runtime: App, homeId: string) {
+  expect(await press(runtime, { type: "machineConnectAgain", homeId })).toEqual({
+    state: "started",
+  });
+  return (await ended(runtime, "box")).status;
+}
+
+/** What `box`'s call `step` answers from now on, in place of its own. */
+function answers(fake: ReturnType<typeof boxTransport>, step: string, instead: Partial<Answer>) {
+  const { run } = fake.transport;
+  fake.transport.run = async (...call) => {
+    const said = await run(...call);
+    return fake.calls.at(-1) === step ? { ...said, ...instead } : said;
+  };
+}
+
+/** A computer's engine from another version: it refuses what it is sent, as that engine would. */
+async function otherVersion() {
+  const server = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+  await once(server, "listening");
+  onTestFinished(() => {
+    for (const socket of server.clients) socket.terminate();
+    server.close();
+  });
+  server.on("connection", (socket) =>
+    socket.once("message", () => {
+      socket.send(JSON.stringify({ t: "refused", reason: "protocol" }));
+      socket.close(1008);
+    }),
+  );
+  return (server.address() as AddressInfo).port;
+}
+
+describe("#4227: a computer over SSH says why Connect again failed, and can be stopped", () => {
+  type Made = Awaited<ReturnType<typeof endedAway>>;
+  it.each<[string, (made: Made) => Promise<void> | void, string]>([
+    [
+      "the computer is off",
+      ({ fakes }) => {
+        fakes.box.say.down = true;
+        const stderr = "ssh: connect to host box.example port 22: Connection refused\n";
+        answers(fakes.box, "true", { stderr });
+      },
+      "unreachable",
+    ],
+    [
+      "Clawtrate is gone there",
+      ({ fakes }) => answers(fakes.box, "status", { code: 127, stdout: "" }),
+      "not-installed",
+    ],
+    [
+      "Clawtrate isn't running there",
+      ({ fakes }) => void (fakes.box.say.stopped = true),
+      "not-running",
+    ],
+    [
+      "its version is another",
+      async ({ fakes }) => {
+        const front = await socketInFront(await otherVersion());
+        const { forward } = fakes.box.transport;
+        fakes.box.transport.forward = async (...call) => {
+          const made = await forward(...call);
+          return made.state === "forwarded" ? { ...made, socketPath: front.socketPath } : made;
+        };
+      },
+      "other-version",
+    ],
+    [
+      "its check ran out",
+      ({ fakes }) =>
+        void (fakes.box.say.check = {
+          link: "https://login.tailscale.com/a/made-up",
+          answered: Promise.resolve("expired"),
+        }),
+      "check-ended",
+    ],
+  ])(
+    "#4227: when %s, its entry says so until it connects, and nothing else changes",
+    async (_, fail, state) => {
+      const made = await endedAway();
+      const { files, runtime, boxId, miniId } = made;
+      await fail(made);
+      expect(await againOnBox(runtime, boxId)).toBe("stopped");
+      expect(listed(runtime).box).toMatchObject({ revoked: true, failed: { state } });
+      expect(listed(runtime).mini).not.toHaveProperty("failed");
+      expect(runtime.client.state.botHomeId).toBe(miniId);
+      await runtime.written();
+      expect(await onDisk(files.machines)).toEqual({
+        box: { current: false, paired: false },
+        mini: { current: true, paired: true },
+      });
+    },
+  );
+
+  it("#4227: a press after a failure takes the reason away, and one that gets in leaves none", async () => {
+    const { fakes, runtime, boxId } = await endedAway();
+    fakes.box.say.down = true;
+    await againOnBox(runtime, boxId);
+    expect(listed(runtime).box?.failed).toMatchObject({ state: "ssh-failed" });
+    fakes.box.say.down = false;
+    const forward = Promise.withResolvers<void>();
+    fakes.box.say.hold = forward.promise;
+    await press(runtime, { type: "machineConnectAgain", homeId: boxId });
+    expect(listed(runtime).box).not.toHaveProperty("failed");
+    forward.resolve();
+    expect((await ended(runtime, "box")).status).toBe("done");
+    expect(listed(runtime).box).toMatchObject({ revoked: false });
+    expect(listed(runtime).box).not.toHaveProperty("failed");
+  });
+
+  it("#4227: where Clawtrate wasn't running, Try again starts it there, or says who has to sign in", async () => {
+    const { fakes, runtime, boxId } = await endedAway();
+    fakes.box.say.stopped = true;
+    const from = fakes.box.calls.length;
+    await againOnBox(runtime, boxId);
+    // The first press only tries: nothing is started there before the page has said it isn't running.
+    expect(fakes.box.calls.slice(from)).not.toContain("service");
+
+    fakes.box.say.service = { refused: "no-session" };
+    await againOnBox(runtime, boxId);
+    expect(listed(runtime).box?.failed).toEqual({ state: "no-session" });
+
+    delete fakes.box.say.service;
+    fakes.box.say.stopped = false;
+    const then = fakes.box.calls.length;
+    expect(await againOnBox(runtime, boxId)).toBe("done");
+    expect(fakes.box.calls.slice(then)).toContain("service");
+  });
+
+  it.each<[string, Record<string, unknown>, string]>([
+    [
+      "another program held its port",
+      { installed: true, refused: "port-in-use", port: 4790 },
+      "port-in-use",
+    ],
+    ["it couldn't be kept running", { installed: true, running: false }, "keep-running-failed"],
+  ])("#4227: after %s, one Try again starts it there and connects", async (_, service, state) => {
+    const { fakes, runtime, boxId } = await endedAway();
+    fakes.box.say.stopped = true;
+    await againOnBox(runtime, boxId);
+    fakes.box.say.service = service;
+    await againOnBox(runtime, boxId);
+    expect(listed(runtime).box?.failed?.state).toBe(state);
+
+    delete fakes.box.say.service;
+    fakes.box.say.stopped = false;
+    const then = fakes.box.calls.length;
+    expect(await againOnBox(runtime, boxId)).toBe("done");
+    expect(fakes.box.calls.slice(then)).toContain("service");
+  });
+
+  it("#4227: one that waits for a check is stopped, says nothing of it, and an Add starts at once", async () => {
+    const { fakes, runtime, boxId } = await endedAway();
+    const { promise: answered, resolve: end } = Promise.withResolvers<"expired">();
+    onTestFinished(() => end("expired"));
+    fakes.box.say.check = { link: "https://login.tailscale.com/a/made-up", answered };
+    await press(runtime, { type: "machineConnectAgain", homeId: boxId });
+    await until(runtime.client.store, () => listed(runtime).box?.check?.state === "waiting");
+    expect(runtime.client.state.connection.machine?.run).toMatchObject({
+      name: "box",
+      again: true,
+    });
+
+    expect(
+      await press(runtime, { type: "machineConnectAgain", homeId: boxId, cancel: true }),
+    ).toEqual({ state: "stopped" });
+    expect((await ended(runtime, "box")).status).toBe("stopped");
+    expect(listed(runtime).box).toMatchObject({ revoked: true });
+    expect(listed(runtime).box).not.toHaveProperty("failed");
+    expect(listed(runtime).box).not.toHaveProperty("check");
+    expect(runtime.checkLink(boxId)).toBeNull();
+    expect(runtime.client.state.connection.machine?.setup).toBeUndefined();
+
+    // Nothing waits for it any more: another change starts at its own press.
+    expect(await press(runtime, { type: "machineAdd", name: "mini" })).toEqual({
+      state: "started",
+    });
+    expect((await ended(runtime, "mini")).status).toBe("done");
+  });
+
+  it("#4227: Cancel ends only a Connect again of its own computer, never an Add", async () => {
+    const { fakes, runtime, boxId, miniId } = await endedAway();
+    const forward = Promise.withResolvers<void>();
+    onTestFinished(() => forward.resolve());
+    fakes.box.say.hold = forward.promise;
+    await press(runtime, { type: "machineAdd", name: "box" });
+    for (const homeId of [boxId, miniId])
+      expect(await press(runtime, { type: "machineConnectAgain", homeId, cancel: true })).toEqual({
+        state: "stopped",
+      });
+    expect(
+      await press(runtime, { type: "machineConnectAgain", homeId: "home-gone", cancel: true }),
+    ).toEqual({ state: "not-found" });
+    expect(runtime.client.state.connection.machine?.run).toMatchObject({ status: "running" });
+    expect(runtime.client.state.connection.machine?.run).not.toHaveProperty("again");
+    forward.resolve();
+    expect((await ended(runtime, "box")).status).toBe("done");
+  });
+});
+
+/** Clawtrate is off `box`, and the app quit before the list could say so. `mini` stays in use. */
+async function removedUnwritten() {
+  const { fakes, transport } = await twoBoxes();
+  const files = keptFiles();
+  const sealer = awayBox();
+  const store = sealedMachineStore(files.machines, sealer.box);
+  const runtime = await app(await thisMac(), transport, files, undefined, store);
+  await addMachine(runtime, "mini");
+  await addMachine(runtime, "box");
+  await runtime.written();
+  const id = idOf(runtime, "box");
+  // Secure storage goes away once Clawtrate is off that computer, before the list is written.
+  const { run } = fakes.box.transport;
+  fakes.box.transport.run = async (...call) => {
+    const said = await run(...call);
+    if (fakes.box.calls.at(-1) === "remove") sealer.state.up = false;
+    return said;
+  };
+  expect(await press(runtime, { type: "machineRemove", homeId: id })).toEqual({
+    state: "save-failed",
+  });
+  await runtime.close();
+  fakes.box.transport.run = run;
+  return { fakes, transport, files, id };
+}
+
+describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
+  it("#4227: an Add and Connect again pressed while a removal runs each answer busy, leave the run shown as it was, and start nothing later", async () => {
+    const { fakes, ssh, runtime, boxId, miniId } = await endedAway();
+    const run = runtime.client.state.connection.machine?.run;
+    ssh.hold();
+    const removing = press(runtime, { type: "machineForget", homeId: miniId });
+    await ssh.saving;
+    const onBox = fakes.box.calls.length;
+    expect(await press(runtime, { type: "machineAdd", name: "box" })).toEqual({ state: "busy" });
+    expect(await press(runtime, { type: "machineConnectAgain", homeId: boxId })).toEqual({
+      state: "busy",
+    });
+    expect(runtime.client.state.connection.machine?.run).toEqual(run);
+    ssh.release();
+    expect(await removing).toEqual({ state: "removed" });
+    await runtime.written();
+    expect(fakes.box.calls.slice(onBox)).toEqual([]);
+    expect(runtime.client.state.connection.machine?.run?.name).not.toBe("box");
+  });
+
+  it("#4227: after a removal whose last write failed, a relaunch lists it as one only Remove is left for", async () => {
+    const { transport, files, id } = await removedUnwritten();
+    const again = await app(await thisMac(), transport, files);
+    expect(listed(again).box).toMatchObject({ unfinished: true, current: false });
+    expect(listed(again).mini).not.toHaveProperty("unfinished");
+    // Not connected, never offered as one that is only offline.
+    expect(homeOf(again, id)).toMatchObject({ connected: false, ended: true });
+    expect(await press(again, { type: "machineRemove", homeId: id })).toMatchObject({
+      state: "removed",
+    });
+    expect(entries(again).map((each) => each.name)).toEqual(["mini"]);
+  });
+
+  it("#4227: a computer only Remove is left for stays that while a Remove can't reach it, after a relaunch too", async () => {
+    const { fakes, transport, files, id } = await removedUnwritten();
+    fakes.box.say.down = true;
+    for (let launch = 0; launch < 2; launch++) {
+      const again = await app(await thisMac(), transport, files);
+      expect(await press(again, { type: "machineRemove", homeId: id })).toEqual({
+        state: "remove-failed",
+        at: "no-answer",
+      });
+      expect(listed(again).box).toMatchObject({ unfinished: true, current: false });
+      await again.close();
+    }
+    fakes.box.say.down = false;
+    // Reached, and Clawtrate couldn't be taken off: it is there, so Connect again is offered.
+    fakes.box.say.remove = { result: "remove-failed", at: "program" };
+    const again = await app(await thisMac(), transport, files);
+    await press(again, { type: "machineRemove", homeId: id });
+    expect(listed(again).box).not.toHaveProperty("unfinished");
+  });
+
+  it("#4227: a removal that failed there leaves nothing unfinished after a relaunch", async () => {
+    const { fakes, transport } = await twoBoxes();
+    const files = keptFiles();
+    const runtime = await app(await thisMac(), transport, files);
+    await addMachine(runtime, "box");
+    fakes.box.say.remove = { result: "remove-failed", at: "program" };
+    expect(await press(runtime, { type: "machineRemove", homeId: idOf(runtime, "box") })).toEqual({
+      state: "remove-failed",
+      at: "program",
+    });
+    await runtime.close();
+    const again = await app(await thisMac(), transport, files);
+    expect(listed(again).box).toMatchObject({ revoked: true });
+    expect(listed(again).box).not.toHaveProperty("unfinished");
+  });
+
+  it("#4227: a press the host turns away is answered as one it can't confirm, never as removed", async () => {
+    const { runtime, boxId } = await endedAway();
+    const turnedAway = () => false;
+    for (const type of ["machineRemove", "machineForget"] as const)
+      expect(
+        await answerMachineCommand({ type, homeId: boxId }, runtime, turnedAway, async () => {}),
+      ).toEqual({ state: "unconfirmed" });
+    expect(
+      await answerOtherComputerCommand(
+        { type: "otherComputerForget", homeId: boxId },
+        runtime,
+        turnedAway,
+      ),
+    ).toEqual({ state: "unconfirmed" });
+    expect(entries(runtime).map((each) => each.id)).toContain(boxId);
+  });
 });

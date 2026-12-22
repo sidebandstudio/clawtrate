@@ -552,6 +552,12 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
+  /* The gap a sheet has under its title, also where Close is taller than the title. */
+  margin-bottom: 8px;
+}
+
+.b-confirm .mh-remove-head h2 {
+  margin: 0;
 }
 
 .mh-remove-head .icon-button {

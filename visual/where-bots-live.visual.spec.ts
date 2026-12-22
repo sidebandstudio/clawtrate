@@ -152,7 +152,7 @@ async function open(page: Page, found: unknown[] = FOUND, theme?: Theme, before?
     host.machineCalls = [];
     const answers: Record<string, unknown> = {
       machinesFound: found,
-      machineAdd: undefined,
+      machineAdd: { state: "started" },
       machineUse: undefined,
     };
     host.clawtrateFixture.invoke = (command) => {

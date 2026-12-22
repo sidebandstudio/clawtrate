@@ -12,6 +12,7 @@ import {
   type ChatLinkDelivery,
   type ConnectionState,
   type DiscoveryState,
+  type KeptMachineEntry,
   type MachineCheck,
   type MachineWait,
   type OtherComputer,
@@ -28,6 +29,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
 import { Creature } from "./Avatar.tsx";
@@ -38,7 +40,14 @@ import { ENGINE_RESTARTING } from "./engine-update.ts";
 import { usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, machineName } from "./format.ts";
 import { ChevronIcon, CloseIcon, MachineIcon } from "./icons.tsx";
-import { MACHINE_WORDS, MACHINES_WORDS, type LinePart } from "./setup/machine-words.ts";
+import { InfoCard, InfoTip } from "./InfoTip.tsx";
+import {
+  MACHINE_WORDS,
+  MACHINES_WORDS,
+  stopWords,
+  type LinePart,
+  type StopWords,
+} from "./setup/machine-words.ts";
 
 /** The device session that engine ended: revoked there, or unused for 30 days. */
 const SESSION_ENDED = "DEVICE_SESSION_ENDED";
@@ -454,6 +463,8 @@ export function TailscaleCheckProvider({
     setChosen(null);
     setOpen(true);
   }
+  // Try again pressed on the prompt while another change runs.
+  const { why, turnAway, clear } = useTurnedAway();
   // Read when pressed: what each machine's entry says then.
   const list = useRef(machine?.list);
   useEffect(() => {
@@ -469,16 +480,20 @@ export function TailscaleCheckProvider({
       // tried again on that machine only: paired again if its session there ended.
       again: (check?: MachineCheck) => {
         setOpened(null);
+        clear();
         const homeId = check?.id;
         if (homeId === undefined) return void bridge.send({ type: "retry" });
         if (list.current?.find((each) => each.id === homeId)?.revoked)
-          return void bridge
-            .invoke({ type: "machineConnectAgain", homeId, by: THIS_WINDOW })
-            .catch(() => {});
+          return void bridge.invoke({ type: "machineConnectAgain", homeId, by: THIS_WINDOW }).then(
+            (answer) => {
+              if (answer?.state === "busy") turnAway();
+            },
+            () => {},
+          );
         void bridge.send({ type: "retryBotHome", homeId });
       },
     }),
-    [bridge],
+    [bridge, turnAway, clear],
   );
   return (
     <CheckPrompt.Provider value={prompt}>
@@ -487,6 +502,7 @@ export function TailscaleCheckProvider({
         <TailscaleCheckSheet
           name={check.name}
           check={check.state}
+          busy={why}
           onVerify={() => {
             void bridge.send({
               type: "machineVerify",
@@ -506,12 +522,15 @@ export function TailscaleCheckProvider({
 export function TailscaleCheckSheet({
   name,
   check,
+  busy = null,
   onVerify,
   onAgain,
   onClose,
 }: {
   name: string;
   check: "waiting" | "ended";
+  /** Why Try again started nothing, while another change to the computers runs. */
+  busy?: string | null;
   onVerify: () => void;
   onAgain: () => void;
   onClose: () => void;
@@ -532,6 +551,11 @@ export function TailscaleCheckSheet({
         <p id="tailscale-check-text">
           {waiting ? MACHINES_WORDS.checkLine : MACHINES_WORDS.checkEndedLine}
         </p>
+        {!waiting && busy !== null && (
+          <p className="form-error" role="alert" data-testid="setup-elsewhere">
+            {busy}
+          </p>
+        )}
         <div className="b-actions">
           <button type="button" className="button" onClick={onClose}>
             {MACHINES_WORDS.later}
@@ -599,6 +623,154 @@ export function useBusyLine(): string | null {
   const elsewhere = useSetupElsewhere();
   if (connection.machine?.setup === undefined) return null;
   return elsewhere ? MACHINES_WORDS.setupElsewhere : MACHINES_WORDS.busy;
+}
+
+/**
+ * A press on the computers turned away while another change to them runs: `why`, said until that
+ * change ends or `clear`. Nothing of the press is kept for later.
+ */
+export function useTurnedAway() {
+  const busyLine = useBusyLine();
+  const [turned, setTurned] = useState(false);
+  const [was, setWas] = useState(busyLine);
+  if (was !== busyLine) {
+    setWas(busyLine);
+    if (busyLine === null) setTurned(false);
+  }
+  return {
+    busyLine,
+    // The host may turn a press away before the window hears of the change that runs.
+    why: turned ? (busyLine ?? MACHINES_WORDS.busy) : null,
+    turnAway: useCallback(() => setTurned(true), []),
+    clear: useCallback(() => setTurned(false), []),
+  };
+}
+
+/** Connect again of one computer over SSH, as its card draws it. */
+type Again = {
+  /** Its run, a setup of it or Retry is under way. */
+  connecting: boolean;
+  /** It is a Connect again that runs: Cancel ends it. */
+  cancels: boolean;
+  /** Why the latest one failed, in the words an add of it says. */
+  failed: StopWords | null;
+};
+
+/** `entry`: that computer's; `here`: this one, as the app says it. */
+export function againOf(
+  connection: ConnectionState,
+  entry: Pick<KeptMachineEntry, "target" | "trying" | "failed"> | undefined,
+  here: string,
+  tailscale = entry !== undefined && isTailscaleHost(entry.target),
+): Again {
+  const run = connection.machine?.run;
+  const runs = entry !== undefined && run?.status === "running" && run.name === entry.target;
+  const connecting = runs || entry?.trying === true;
+  const result = connecting ? undefined : entry?.failed;
+  return {
+    connecting,
+    cancels: runs && run.again === true,
+    failed:
+      entry === undefined || result === undefined
+        ? null
+        : stopWords(
+            { name: entry.target, step: "connect", status: "stopped", results: {} },
+            { call: "connect", result },
+            here,
+            tailscale,
+            true,
+          ),
+  };
+}
+
+/** The button of a Connect again that failed: as an add says it, or Connect again where it has none. */
+export const againLabel = (failed: StopWords | null) =>
+  failed?.button === "installAgain"
+    ? MACHINE_WORDS.installAgain
+    : failed?.button === "tryAgain"
+      ? MACHINE_WORDS.tryAgain
+      : MACHINES_WORDS.connectAgain;
+
+/** Why a Connect again failed, in a card's text: its title, its line under it, and the rest behind an "i". */
+export function AgainFailed({ words }: { words: StopWords }) {
+  const infoId = useId();
+  return (
+    <>
+      <small data-testid="again-failed">
+        {/* A line above another here, so it ends as one; a heading elsewhere has no full stop. */}
+        {/[.!?]$/.test(words.title) ? words.title : `${words.title}.`}
+        {words.info && <InfoTip id={infoId} about={words.title} />}
+      </small>
+      {words.line && (
+        <small>
+          <Line parts={words.line} />
+        </small>
+      )}
+      {words.info && (
+        <InfoCard id={infoId}>
+          <Line parts={words.info} />
+        </InfoCard>
+      )}
+    </>
+  );
+}
+
+/** Ends the Connect again under way for `homeId`'s computer, or for the one in use. */
+export function useCancelAgain() {
+  const bridge = useBridge();
+  return (homeId?: string) =>
+    void bridge
+      .invoke({ type: "machineConnectAgain", cancel: true, ...(homeId ? { homeId } : {}) })
+      .catch(() => {});
+}
+
+/**
+ * Holds the keyboard's place through a press on a computer's card. Once the words of its state
+ * (`said`) change and the button pressed is gone with the old ones, focus left nowhere goes to
+ * `place`, and `announce` says the new state, until one that `rests`; what it said goes with the
+ * card. Gives the press's listener.
+ */
+export function useHeldPress({
+  said,
+  rests,
+  place,
+  announce,
+}: {
+  said: string | null;
+  rests: boolean;
+  place: () => HTMLElement | null;
+  announce?: ((text: string) => void) | null;
+}) {
+  const pressed = useRef<Element | null>(null);
+  const last = useRef(said);
+  const spoke = useRef(false);
+  const latest = useRef({ rests, place, announce });
+  useEffect(() => {
+    latest.current = { rests, place, announce };
+  });
+  useEffect(() => {
+    if (last.current === said) return;
+    last.current = said;
+    if (pressed.current === null || pressed.current.isConnected) return;
+    const { rests, place, announce } = latest.current;
+    const focused = document.activeElement;
+    if (focused === null || focused === document.body) place()?.focus();
+    if (said !== null) {
+      announce?.(said);
+      spoke.current = true;
+    }
+    if (rests) pressed.current = null;
+  }, [said]);
+  useEffect(
+    () => () => {
+      if (spoke.current) latest.current.announce?.("");
+    },
+    [],
+  );
+  return (event: ReactMouseEvent) => {
+    const button = event.target instanceof Element ? event.target.closest("button") : null;
+    if (button !== null) pressed.current = button;
+  };
 }
 
 /**
@@ -1247,7 +1419,8 @@ function LoadingBots({
 /**
  * Panel 8: that engine let this computer go. A machine added over SSH (`ssh`) connects again by
  * itself while it is the one in use (`again`); one added with a code takes a new code. `cover` as
- * above. While Tailscale's check holds Connect again's try (`connection`), it says so, with Verify.
+ * above. While Connect again's try runs (`connection`) it says so, with Cancel, and with Verify
+ * while Tailscale's check holds it; one that failed says why.
  */
 export function EndedCard({
   other,
@@ -1256,7 +1429,9 @@ export function EndedCard({
   again = true,
   connection,
   check,
+  tailscale,
   onAgain,
+  onInstall,
 }: {
   other: Pick<OtherComputer, "name" | "here">;
   cover?: boolean;
@@ -1265,47 +1440,116 @@ export function EndedCard({
   connection?: ConnectionState;
   /** The check of the computer in use, in place of the window's (`ownCheck`). */
   check?: MachineCheck | null;
+  /** Whether `ssh` reaches it over Tailscale, where its page knows; else its name says. */
+  tailscale?: boolean | undefined;
   /** Connect again, or Paste a setup code, as its page presses it; else for the computer in use. */
   onAgain?: () => void;
+  /** Sets it up again, once Clawtrate isn't there any more; the cover opens its page. */
+  onInstall?: (() => void) | undefined;
 }) {
   const main = useFocusOnShow(cover);
+  const title = useRef<HTMLSpanElement>(null);
   const bridge = useBridge();
   const { botHomeId } = useClawtrateState();
   const open = useOpenOtherComputer();
-  const checked = useCheckLine(connection, check);
+  const cancelAgain = useCancelAgain();
+  const { busyLine, why, turnAway, clear } = useTurnedAway();
+  const line = useCheckLine(connection, check);
+  const entry =
+    ssh && connection ? connection.machine?.list?.find((each) => each.current) : undefined;
+  const { connecting, cancels, failed } = connection
+    ? againOf(connection, entry, other.here, tailscale)
+    : { connecting: false, cancels: false, failed: null };
+  // Its check that ended is what failed: said once, with Connect again's own button.
+  const checked = failed === null ? line : null;
+  const waits = connecting && checked === null;
+  const connectAgain = () => {
+    if (busyLine !== null) return turnAway();
+    clear();
+    bridge.invoke({ type: "machineConnectAgain", by: THIS_WINDOW }).then(
+      (answer) => {
+        if (answer?.state === "busy") turnAway();
+      },
+      () => {},
+    );
+  };
+  const pasteCode = () =>
+    open("", undefined, botHomeId ? { homeId: botHomeId, name: other.name } : undefined);
+  const installs = failed?.button === "installAgain" && onInstall !== undefined;
+  const label = installs
+    ? cover
+      ? OTHER_WORDS.openMachineSettings
+      : againLabel(failed)
+    : (checked?.label ?? (ssh ? againLabel(failed) : OTHER_WORDS.pasteCode));
+  const press = installs
+    ? onInstall
+    : (checked?.press ?? onAgain ?? (ssh ? connectAgain : pasteCode));
+  // Its page holds its own presses.
+  const held = useHeldPress({
+    said: checked?.line ?? (waits ? OTHER_WORDS.connectingWord : (failed?.title ?? "")),
+    rests: !connecting && checked === null,
+    place: () => (cover ? title.current : null),
+  });
   return (
-    <div className="facts settings-card" data-testid="other-ended">
+    <div className="facts settings-card" data-testid="other-ended" onClickCapture={held}>
       <div className="settings-card-row">
-        <span className="settings-card-text">
-          <span className="settings-card-title other-wrap">
+        <span className="settings-card-text" role={cover ? "status" : undefined}>
+          <span
+            className="settings-card-title other-wrap"
+            ref={title}
+            tabIndex={cover ? -1 : undefined}
+          >
             {OTHER_WORDS.ended(other.here, other.name)}
           </span>
-          <small>{checked?.line ?? (ssh ? MACHINES_WORDS.endedLine : OTHER_WORDS.endedLine)}</small>
+          {failed ? (
+            <AgainFailed words={failed} />
+          ) : (
+            <small>
+              {checked?.line ??
+                (waits
+                  ? OTHER_WORDS.connectingWord
+                  : ssh
+                    ? MACHINES_WORDS.endedLine
+                    : OTHER_WORDS.endedLine)}
+            </small>
+          )}
         </span>
       </div>
-      {(again || checked !== null) && (
-        <div className="settings-card-row other-actions">
-          <button
-            type="button"
-            className="button"
-            data-variant="primary"
-            ref={main}
-            onClick={
-              checked?.press ??
-              onAgain ??
-              (() =>
-                ssh
-                  ? void bridge.send({ type: "machineConnectAgain", by: THIS_WINDOW })
-                  : open(
-                      "",
-                      undefined,
-                      botHomeId ? { homeId: botHomeId, name: other.name } : undefined,
-                    ))
-            }
-          >
-            {checked?.label ?? (ssh ? MACHINES_WORDS.connectAgain : OTHER_WORDS.pasteCode)}
-          </button>
+      {failed?.code && (
+        <div className="other-code">
+          <CommandLine command={failed.code} label="Copy command" />
         </div>
+      )}
+      {(again || checked !== null || cancels) && (!waits || cancels) && (
+        <div className="settings-card-row other-actions">
+          {cancels && (
+            <button
+              key={MACHINES_WORDS.cancel}
+              type="button"
+              className="button"
+              onClick={() => cancelAgain(entry?.id)}
+            >
+              {MACHINES_WORDS.cancel}
+            </button>
+          )}
+          {!waits && (
+            <button
+              key={label}
+              type="button"
+              className="button"
+              data-variant="primary"
+              ref={main}
+              onClick={press}
+            >
+              {label}
+            </button>
+          )}
+        </div>
+      )}
+      {why !== null && (
+        <p className="form-error" role="alert" data-testid="setup-elsewhere">
+          {why}
+        </p>
       )}
     </div>
   );
@@ -1423,6 +1667,7 @@ export function OtherComputerCover({
             ssh={connection.machine?.kept?.current === true}
             connection={connection}
             check={ownCheck(connection)}
+            onInstall={onOpenMachine}
           />
         </div>
       ) : (
