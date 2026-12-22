@@ -3486,3 +3486,8 @@ pre.instructions-text {
 .b-sign-in > .fr-steps {
   margin: 0;
 }
+
+/* Its page's cards, a step apart. */
+[data-testid="subscription"] > .settings-card + .settings-card {
+  margin-top: 12px;
+}
