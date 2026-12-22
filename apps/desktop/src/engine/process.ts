@@ -2,13 +2,16 @@
 // for each start, hands it over the process's parent port, follows the engine where it listens,
 // starts it again when it ends unasked, and stops it when the app quits.
 import { serveComputer, type ComputerReply } from "./computer.ts";
-import { FILE_NOT_REMOVED_LINE, type ComputerHost } from "@clawtrate/engine";
+import type { ComputerHost } from "@clawtrate/engine";
+import { FILE_NOT_REMOVED_LINE } from "@clawtrate/engine/file-not-removed";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
 import { randomBytes } from "node:crypto";
-import { startHostRuntime, type EngineHostRuntime } from "../host/runtime.ts";
+import { startEngineRuntime } from "../host/engine-runtime.ts";
+import type { EngineHostRuntime } from "../host/runtime.ts";
 import type { EngineAgents } from "./mode.ts";
 import type {
   EngineFileNotRemoved,
+  EngineHeld,
   EnginePortTaken,
   EngineReady,
   EngineStart,
@@ -51,6 +54,11 @@ export interface EngineProcessOptions<Port> {
    * leaves it down for the app to leave. Without it, it stays down.
    */
   portTaken?(port: number): boolean;
+  /**
+   * A restart found the engine holding its record closed (`EngineHeld`): true starts it again at
+   * once, which tries again; false leaves it down for the app to leave. Without it, it stays down.
+   */
+  held?(held: Omit<EngineHeld, "type" | "code">): boolean;
   clock?: EngineClock;
 }
 
@@ -98,6 +106,50 @@ export class EnginePortTakenError extends Error {
     this.port = port;
   }
 }
+
+/**
+ * The engine didn't start: it holds its record closed, as it was before this version changed it
+ * (`failing`), or unchanged for want of a copy (`no-copy`). Told apart from a start still under
+ * way and from an engine that can't be reached by this code alone.
+ */
+export class EngineHeldError extends Error {
+  readonly code = "HELD";
+  readonly why: EngineHeld["why"];
+  /** What the engine said of it by its fields, for the app's own words (`heldDetail`). */
+  readonly held: Omit<EngineHeld, "type" | "code">;
+  constructor(why: EngineHeld["why"], held: Omit<EngineHeld, "type" | "code" | "why"> = {}) {
+    super(
+      why === "failing"
+        ? "The engine failed to start after changing its record, and put it back as it was."
+        : "The engine could not keep a copy of its record before changing it.",
+    );
+    this.name = "EngineHeldError";
+    this.why = why;
+    this.held = { why, ...held };
+  }
+}
+
+const isHeld = (data: unknown): data is EngineHeld => {
+  const failed = data as Partial<EngineHeld> | null;
+  const whole = (value: unknown) => value === undefined || Number.isSafeInteger(value);
+  return (
+    failed?.type === "failed" &&
+    failed.code === "HELD" &&
+    (failed.why === "failing" || failed.why === "no-copy") &&
+    whole(failed.failures) &&
+    whole(failed.needed) &&
+    whole(failed.free) &&
+    (failed.reason === undefined ||
+      (typeof failed.reason === "string" && failed.reason.length <= 500))
+  );
+};
+
+/** What the held engine's fields carry on, past its code. */
+const heldFields = ({ failures, reason, needed, free }: EngineHeld) => ({
+  ...(failures !== undefined && { failures }),
+  ...(reason !== undefined && { reason }),
+  ...(needed !== undefined && free !== undefined && { needed, free }),
+});
 
 const isPortTaken = (data: unknown): data is EnginePortTaken => {
   const failed = data as Partial<EnginePortTaken> | null;
@@ -161,8 +213,12 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
   /** When the running engine last said it listens; null until it has. */
   let upAt: number | null = null;
   let port: number | undefined;
-  let child: { process: EngineChild<Port>; port: EngineChannelPort; exited: Promise<void> } | null =
-    null;
+  let child: {
+    process: EngineChild<Port>;
+    port: EngineChannelPort;
+    exited: Promise<void>;
+    endComputer: (() => void) | undefined;
+  } | null = null;
   let attempt = 0;
   let cancelRestart: (() => void) | null = null;
   let stopping: Promise<void> | null = null;
@@ -176,9 +232,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     const forked = options.fork();
     const endComputer = options.computerHost && serveComputer(port1, options.computerHost);
     const exited = new Promise<void>((resolve) => forked.once("exit", resolve));
-    child = { process: forked, port: port1, exited };
+    child = { process: forked, port: port1, exited, endComputer };
     /** The port the engine kept, when this start found it taken. */
     let taken: number | undefined;
+    /** Why the engine holds its record closed, when this start found it so. */
+    let heldWhy: EngineHeld | undefined;
     void exited.then(() => {
       if (child?.process === forked) child = null;
       up = null;
@@ -190,6 +248,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       // A restart that found its port taken waits for no timer: the person is asked.
       if (taken !== undefined) {
         if (options.portTaken?.(taken) === true) start();
+        return;
+      }
+      // Nor one that found it held: it would only hold again, so the person is asked.
+      if (heldWhy !== undefined) {
+        if (options.held?.({ why: heldWhy.why, ...heldFields(heldWhy) }) === true) start();
         return;
       }
       // Unasked: again, in the same home with a secret of its own, after a wait that grows to a
@@ -208,6 +271,12 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       // A sweep left a stored file it can't remove: said in the app's log in these words alone,
       // whenever it comes, before the engine listens too.
       if (isFileNotRemoved(data)) return sayFileNotRemoved();
+      if (isHeld(data) && child?.process === forked) {
+        heldWhy = data;
+        if (!listened) first.reject(new EngineHeldError(data.why, heldFields(data)));
+        // Its process waits for this to end, as for a taken port.
+        return port1.postMessage({ type: "stop" });
+      }
       if (isPortTaken(data) && child?.process === forked) {
         taken = data.port;
         if (!listened) first.reject(new EnginePortTakenError(data.port));
@@ -231,6 +300,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         ...(port === undefined ? {} : { port }),
         agents: options.agents,
         ...(options.computerHost && { useComputer: true as const }),
+        ...(options.computerHost?.activity && { computerActivity: true as const }),
         reachesHome: options.reachesHome === true,
       },
       [port2],
@@ -254,7 +324,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         if (!listened) first.reject(new Error("The engine was stopped before it listened."));
         const running = child;
         if (running === null) return;
-        options.computerHost?.close();
+        running.endComputer?.();
         running.port.postMessage({ type: "stop" });
         const closed = await Promise.race([
           running.exited.then(() => true),
@@ -320,7 +390,7 @@ export function startDesktopEngine<Port>(
   const started = (async () => {
     try {
       const listening = await engine.ready;
-      const made = await startHostRuntime({
+      const made = await startEngineRuntime({
         kind: "desktop",
         displayName: "Clawtrate Desktop",
         version,
@@ -387,6 +457,48 @@ export function tryAgainOnTakenPort(
   return choice === 0;
 }
 
+const megabytes = (bytes: number): number => Math.ceil(bytes / (1024 * 1024));
+
+/** A reason as the middle of a sentence: its own last full stop dropped. */
+const clause = (reason: string): string => reason.trim().replace(/[.]+$/, "");
+
+/** What the app says when its engine holds its record closed, from what the engine said of it. */
+export function heldDetail(held: Omit<EngineHeld, "type" | "code">): string {
+  if (held.why === "no-copy") {
+    if (held.needed !== undefined && held.free !== undefined) {
+      return `Clawtrate needs ${megabytes(held.needed)} MB free to keep a copy of its records before this update changes them, and this Mac has ${megabytes(held.free)} MB. Nothing was changed. Free some space, then try again.`;
+    }
+    const detail = held.reason === undefined ? "" : ` (${clause(held.reason)})`;
+    return `Clawtrate couldn't keep a copy of its records before this update changes them${detail}, so nothing was changed. Try again, or reinstall the version of Clawtrate you had before.`;
+  }
+  const failed = `Clawtrate's engine failed to start ${held.failures ?? 3} times after this update, so it put its records back as they were and stopped trying.`;
+  return held.reason === undefined
+    ? `${failed} Try again, or reinstall the version of Clawtrate you had before.`
+    : `${failed} The last failure: ${clause(held.reason)}. Fix that and try again, or reinstall the version of Clawtrate you had before.`;
+}
+
+/**
+ * Says the engine holds its record closed, and why. True for "Try again", the default, which
+ * starts it again and so tries again; the other button, which Esc and a close box press too, is
+ * false.
+ */
+export function tryAgainWhenHeld(
+  dialog: StartFailureDialog,
+  held: Omit<EngineHeld, "type" | "code">,
+  platform: NodeJS.Platform = process.platform,
+): boolean {
+  const choice = dialog.showMessageBoxSync({
+    type: "error",
+    title: START_FAILED,
+    message: START_FAILED,
+    detail: heldDetail(held),
+    buttons: ["Try again", quitWord(platform)],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  return choice === 0;
+}
+
 /**
  * Starts the engine with `start`, and says so when it can't. When another program holds its port,
  * "Try again" starts it again (each start with a secret of its own); the other button, or any
@@ -404,6 +516,10 @@ export async function startSayingWhy<T>(
     } catch (error) {
       if (leaving()) return null;
       console.error(`[engine] ${error instanceof Error ? error.message : String(error)}`);
+      if (error instanceof EngineHeldError) {
+        if (!tryAgainWhenHeld(dialog, error.held) || leaving()) return null;
+        continue;
+      }
       if (!(error instanceof EnginePortTakenError)) {
         dialog.showErrorBox(START_FAILED, "Open Clawtrate again.");
         return null;

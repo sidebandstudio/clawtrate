@@ -9,6 +9,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { botsRoot, keptBot, removedFolders } from "./bot-folder.ts";
 import { seedBot } from "./seed.ts";
 import { openViewer } from "./viewer.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
@@ -17,7 +18,7 @@ const STOPS =
   "Clawtrate will cancel this bot's queued work and ask it to stop any work in progress. Other bots can keep working.";
 
 const botRow = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
 
 async function openBot(page: Page, name: string): Promise<void> {
   await page.goto(URL);
@@ -29,7 +30,7 @@ async function openBot(page: Page, name: string): Promise<void> {
 async function openDelete(page: Page, name: string) {
   if (!(await page.getByTestId("work-panel").isVisible()))
     await page.keyboard.press("ControlOrMeta+\\");
-  await page.getByRole("button", { name: "Bot settings" }).click();
+  await openBotSettings(page);
   await page.getByRole("button", { name: "Delete bot…" }).click();
   const dialog = page.getByTestId("delete-bot");
   await expect(dialog.getByRole("heading", { name: `Delete ${name}?` })).toBeVisible();

@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import {
+  chmodSync,
   mkdirSync,
   realpathSync,
   renameSync,
@@ -21,6 +22,8 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   ENGINE_PROTOCOL,
+  FILE_GONE,
+  FILE_NOT_ALLOWED,
   FOLDER_FILE_MAX_BYTES,
   FOLDER_PAGE,
   READ_SCOPES,
@@ -609,12 +612,18 @@ describe("a task's files", () => {
     const { botId } = await newBot(e);
     const taskId = await newTask(e.peer, botId);
     const many = ITEM_CHANGES_MAX + 50;
+    // Long paths for the files the title names and the first two events carry, short ones after:
+    // the item's own event and the next one still carry the most an event can.
     const long = "n".repeat(1000);
+    const longOnes = 2 * EVENT_CHANGES_MAX;
     e.plan(() => [
       [
         changed(
           "w1",
-          Array.from({ length: many }, (_, n) => ({ path: `${long}/${n}.txt`, kind: "made" })),
+          Array.from({ length: many }, (_, n) => ({
+            path: n < longOnes ? `${long}/${n}.txt` : `${n}.txt`,
+            kind: "made",
+          })),
         ),
       ],
     ]);
@@ -644,7 +653,9 @@ describe("a task's files", () => {
       EVENT_CHANGES_MAX,
     );
     expect(events.filter((event) => event.changesTotal === many).length).toBeGreaterThan(0);
-    expect(Math.max(...events.map((event) => JSON.stringify(event).length))).toBeLessThan(250_000);
+    const largest = Math.max(...events.map((event) => JSON.stringify(event).length));
+    expect(largest).toBeGreaterThan(EVENT_CHANGES_MAX * long.length);
+    expect(largest).toBeLessThan(250_000);
   });
 
   it("keeps on the task's row how many files it lists and a revision that moves at each change", async () => {
@@ -749,6 +760,18 @@ describe("a bot's folder", () => {
     expect(await read(e.peer, "bot.workspace.file", { botId, path: "out" })).toEqual({
       refused: "Not a plain file.",
     });
+    expect(await read(e.peer, "bot.workspace.file", { botId, path: "out/gone.txt" })).toEqual({
+      refused: FILE_GONE,
+    });
+    if (process.platform !== "win32" && process.getuid?.() !== 0) {
+      const locked = join(folder, "out/locked.txt");
+      writeFileSync(locked, "secret");
+      chmodSync(locked, 0o000);
+      onTestFinished(() => chmodSync(locked, 0o644));
+      expect(await read(e.peer, "bot.workspace.file", { botId, path: "out/locked.txt" })).toEqual({
+        refused: FILE_NOT_ALLOWED,
+      });
+    }
   });
 
   it("gives a page at a time, never past its limit", async () => {

@@ -19,11 +19,16 @@
 // - permissionMode: the bot never asks (bypassPermissions) unless asking is turned on, which is
 //   Claude Code's own asking mode (default). Only modes Claude Code enforces itself are offered.
 // - canUseTool: installed in every mode, for questions to the person and, when asking, approvals.
-// - hooks: when asking, one in-process hook before each tool is used and before a skill's shell
-//   command runs (`PreToolUse`, `PreSkillShellCommand`), which refuses a change to the bot's own
-//   settings files before any permission rule or mode decides (`Asks.beforeTool`).
+// - hooks: when asking or for a bot with rules, one in-process hook before each tool is used and
+//   before a skill's shell command runs (`PreToolUse`, `PreSkillShellCommand`), which refuses what
+//   the bot's rules deny and a change to the bot's own settings files before any permission rule
+//   or mode decides (`Asks.beforeTool`). Claude Code calls it in every mode, bypassing included,
+//   and for a sub-agent's tools too.
 // - stderr: read only to recognise known failures; never passed on.
 // - includePartialMessages: the reply's text arrives as it is written.
+// - perTaskStopAffordance: a Stop asks for each task to end by Claude Code's id (`stopTask`), so an
+//   interrupt ends only the turn and leaves alone a command an earlier turn started. A Claude Code
+//   that doesn't know it ends every task with the turn, as before.
 // - resume: the conversation to carry on, when there is one; otherwise Claude Code starts one.
 // - model, effort: only when the turn names them; Claude Code judges them.
 // - settings: the flag-tier `fastMode`, false unless the turn asks for fast, so the person's own
@@ -31,7 +36,8 @@
 //   effort or speed is applied to the live session with `setModel` and `applyFlagSettings`.
 // - mcpServers with mcpServersDelivery "initialize": the bot's tool server, sent in the start
 //   request over Claude Code's standard input, so its token is never in the program's arguments
-//   or environment, and the first prompt waits until Claude Code has taken the server.
+//   or environment, and the first prompt waits until Claude Code has taken the server. Its
+//   `timeout` is this server's alone: a call that waits for a person outlasts Claude Code's own.
 //
 // A task's name is asked of the same `claude` in one print-mode call (`claudeNameCall`), run
 // directly rather than through the SDK: the session's environment as given, the small model at
@@ -46,8 +52,11 @@ import type {
   CanUseTool,
   EffortLevel,
   HookCallback,
+  HookInput,
+  HookJSONOutput,
   ModelInfo,
   Options,
+  PermissionResult,
   PermissionMode as ClaudeMode,
   Query,
   SDKControlInitializeResponse,
@@ -61,12 +70,70 @@ import type {
   NameTaskInput,
   OpenSessionInput,
   PermissionMode,
-  TurnFailure,
+  ToolServer,
 } from "../adapter.ts";
 import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
-import { TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
+
+/**
+ * Whether each call of the engine's own tool carries the engine's ticket from Claude Code, put in
+ * its input by a hook before the tool is used, so the engine marks the call as its own while it
+ * runs. A run of the real Claude Code showed the changed input reaches the tool server, and the
+ * call as recorded keeps no ticket.
+ */
+export const CLAUDE_ENGINE_TICKETS = true;
+
+/**
+ * A call of the engine's own tool the person allowed, with its ticket: the one the hook put in its
+ * input, else one made now for the call's item. However Claude Code orders its hook and its question,
+ * an allowed call reaches the engine with its ticket. Any other answer, or tool, as it was.
+ */
+export function allowedWithTicket(
+  server: ToolServer | undefined,
+  turnId: string | null,
+  toolName: string,
+  toolUseID: string,
+  result: PermissionResult,
+): PermissionResult {
+  if (result.behavior !== "allow" || turnId === null || !server?.ticket) return result;
+  const prefix = `mcp__${TOOL_SERVER_NAME}__`;
+  const tool = toolName.startsWith(prefix) ? toolName.slice(prefix.length) : "";
+  if (tool === "" || tool.includes("__")) return result;
+  const input = result.updatedInput ?? {};
+  if (ENGINE_TICKET_ARGUMENT in input) return result;
+  return {
+    ...result,
+    updatedInput: { ...input, [ENGINE_TICKET_ARGUMENT]: server.ticket(turnId, toolUseID) },
+  };
+}
+
+/**
+ * The hook's answer that gives a call of the engine's own tool its ticket, for the item Claude Code
+ * names it by (its `tool_use_id`); nothing for any other tool, another server's included.
+ */
+export function ticketHookOutput(
+  server: ToolServer | undefined,
+  turnId: string | null,
+  input: HookInput,
+): HookJSONOutput {
+  if (input.hook_event_name !== "PreToolUse" || turnId === null || !server?.ticket) return {};
+  const prefix = `mcp__${TOOL_SERVER_NAME}__`;
+  const tool = input.tool_name.startsWith(prefix) ? input.tool_name.slice(prefix.length) : "";
+  if (tool === "" || tool.includes("__")) return {};
+  const given = input.tool_input;
+  const args = typeof given === "object" && given !== null ? given : {};
+  return {
+    hookSpecificOutput: {
+      hookEventName: "PreToolUse",
+      updatedInput: {
+        ...(args as Record<string, unknown>),
+        [ENGINE_TICKET_ARGUMENT]: server.ticket(turnId, input.tool_use_id),
+      },
+    },
+  };
+}
 
 /** What the adapter uses of the SDK's `Query`. */
 export interface QueryLike extends AsyncIterable<SDKMessage> {
@@ -79,6 +146,8 @@ export interface QueryLike extends AsyncIterable<SDKMessage> {
   }): Promise<SDKControlInterruptResponse | undefined>;
   /** In the SDK's implementation (`cancel_async_message`), not in its declared types. */
   cancelAsyncMessage?(uuid: string): Promise<boolean>;
+  /** Ends one task Claude Code runs, a helper agent or a background command, by its own id. */
+  stopTask?(taskId: string): Promise<void>;
   /** The model for the turns that follow; none is Claude Code's own default. */
   setModel(model?: string): Promise<void>;
   /** Merges into the flag-tier settings of the live session: the effort and the fast mode here. */
@@ -198,9 +267,29 @@ export { TOOL_SERVER_NAME };
 
 export interface QueryCallbacks {
   readonly canUseTool: CanUseTool;
-  /** The hook before each tool is used; given only when asking. */
+  /** The hook before each tool is used; installed only when asking or for a bot with rules. */
   readonly beforeTool?: HookCallback;
+  /** The hook that gives each call of the engine's tool its ticket; given only with tickets on. */
+  readonly ticketTool?: HookCallback;
   readonly stderr: (data: string) => void;
+}
+
+/**
+ * The session's hooks: the asking hook before each tool and skill command, and the ticket hook on
+ * the engine's own tools alone, in every mode; none when neither is given.
+ */
+function hooksOf(asking: HookCallback | undefined, ticket: HookCallback | undefined) {
+  const before = [
+    ...(asking === undefined ? [] : [{ hooks: [asking] }]),
+    ...(ticket === undefined ? [] : [{ matcher: `^mcp__${TOOL_SERVER_NAME}__`, hooks: [ticket] }]),
+  ];
+  if (before.length === 0) return {};
+  return {
+    hooks: {
+      PreToolUse: before,
+      ...(asking === undefined ? {} : { PreSkillShellCommand: [{ hooks: [asking] }] }),
+    },
+  };
 }
 
 /** The options `query` is started with. `resumeSessionId` absent starts a new conversation. */
@@ -224,16 +313,13 @@ export function queryOptions(
     permissionMode,
     ...(permissionMode === "bypassPermissions" ? { allowDangerouslySkipPermissions: true } : {}),
     canUseTool: callbacks.canUseTool,
-    ...(permissionMode === "default" && callbacks.beforeTool !== undefined
-      ? {
-          hooks: {
-            PreToolUse: [{ hooks: [callbacks.beforeTool] }],
-            PreSkillShellCommand: [{ hooks: [callbacks.beforeTool] }],
-          },
-        }
-      : {}),
+    ...hooksOf(
+      permissionMode === "default" || input.rules !== undefined ? callbacks.beforeTool : undefined,
+      callbacks.ticketTool,
+    ),
     stderr: callbacks.stderr,
     includePartialMessages: true,
+    perTaskStopAffordance: true,
     ...(input.resumeSessionId === undefined ? {} : { resume: input.resumeSessionId }),
     ...(input.model === undefined ? {} : { model: input.model }),
     ...(input.effort === undefined ? {} : { effort: input.effort as EffortLevel }),
@@ -246,6 +332,7 @@ export function queryOptions(
               type: "http",
               url: server.url,
               headers: { Authorization: `Bearer ${server.bearerToken}` },
+              timeout: TOOL_CALL_LIMIT_MS,
             },
           },
           mcpServersDelivery: "initialize",
@@ -331,25 +418,43 @@ export function claudeAskCall(
   executable: string,
   options: { readonly managedToolServers: boolean; readonly saveless: boolean },
 ): ProgramCall {
-  const stdin = askPrompt(input.prompt, input.schema);
+  const prompt = askPrompt(input.prompt, input.schema, input.images);
+  const stdin = input.images
+    ? JSON.stringify({
+        type: "user",
+        message: {
+          role: "user",
+          content: [
+            { type: "text", text: prompt },
+            ...input.images.map((data) => ({
+              type: "image",
+              source: { type: "base64", media_type: "image/png", data },
+            })),
+          ],
+        },
+      }) + "\n"
+    : prompt;
   return claudePrintCall(input, executable, options, input.model, stdin);
 }
 
 function claudePrintCall(
-  input: Pick<NameTaskInput, "env" | "home" | "cwd">,
+  input: NameTaskInput | AskOnceInput,
   executable: string,
   options: { readonly managedToolServers: boolean; readonly saveless: boolean },
   model: string,
   stdin: string,
 ): ProgramCall {
+  const question = "prompt" in input ? input : undefined;
   return {
     command: executable,
     args: [
       "-p",
+      ...(question?.images ? ["--input-format", "stream-json"] : []),
       "--output-format",
-      "json",
+      ...(question ? ["stream-json", "--verbose", "--include-partial-messages"] : ["json"]),
       "--model",
       model,
+      ...(question?.effort === undefined ? [] : ["--effort", question.effort]),
       "--tools",
       "",
       "--settings",
@@ -365,6 +470,9 @@ function claudePrintCall(
     stdin,
   };
 }
+
+/** Which launch option Claude Code refused, when it names one on standard error. */
+export const refusedOption = (stderr: string) => /option '--(model|effort)\b/.exec(stderr)?.[1];
 
 /** The reply in a print-mode call's JSON: its result, or nothing when it failed or printed none. */
 export function claudeNameOf(stdout: string): string | undefined {
@@ -382,32 +490,36 @@ export function claudeNameOf(stdout: string): string | undefined {
 }
 
 /**
- * A question's end in a print-mode call's JSON: its answer, or the failure its result reports, told
- * by the API's status as a turn's is (429 a usage limit, 401 a sign-in, 404 the model); undefined
- * when it printed no result.
+ * The result event's stop_reason comes from the Messages API. An API error has its own
+ * status, even on subtype "success".
  */
-export function claudeAskOf(stdout: string): AskOnceAnswer | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(stdout);
-  } catch {
-    return undefined;
+export function claudeAskOf(fields: Record<string, unknown>): AskOnceAnswer {
+  const answer =
+    fields.is_error !== true && typeof fields.result === "string" ? fields.result : undefined;
+  if (answer === undefined && fields.api_error_status != null) {
+    switch (fields.api_error_status) {
+      case 429:
+        return { failure: { kind: "usage_limit" } };
+      case 401:
+        return { failure: { kind: "not_signed_in" } };
+      case 404:
+        return { failure: { kind: "model_refused" } };
+      default:
+        return { failure: { kind: "other" } };
+    }
   }
-  const result: unknown = Array.isArray(parsed) ? parsed.at(-1) : parsed;
-  if (typeof result !== "object" || result === null) return undefined;
-  const fields = result as Record<string, unknown>;
-  if (fields.type !== "result") return undefined;
-  if (fields.is_error !== true && typeof fields.result === "string")
-    return { answer: fields.result };
-  const status = fields.api_error_status;
-  const kind: "usage_limit" | "not_signed_in" | "model_refused" | "other" =
-    status === 429
-      ? "usage_limit"
-      : status === 401
-        ? "not_signed_in"
-        : status === 404
-          ? "model_refused"
-          : "other";
-  const failure: TurnFailure = { kind };
-  return { failure };
+  switch (fields.subtype) {
+    case "error_max_turns":
+    case "error_max_budget_usd":
+    case "error_max_structured_output_retries":
+      return { failure: { kind: "program_limit" } };
+  }
+  if (fields.stop_reason === "refusal" || fields.stop_reason === "max_tokens") {
+    const kind = fields.stop_reason === "refusal" ? "declined" : "incomplete";
+    return {
+      failure: { kind, ...(answer === undefined ? {} : { answerChars: answer.trim().length }) },
+    };
+  }
+  if (answer !== undefined) return { answer };
+  return { failure: { kind: fields.is_error === true ? "incomplete" : "other" } };
 }

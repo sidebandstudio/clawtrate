@@ -33,14 +33,19 @@ export const MAX_NOTIFY_TASK_ID_CHARS = 256;
 const TASK_CHOICE_BYTES = 49;
 /** Quiet hours in the file, at their longest: `,"quiet":{"on":false,"from":{"hour":23,"minute":59},"to":{"hour":23,"minute":59}}`. */
 const QUIET_BYTES = 84;
+/** The device-wide switch in the file, at its longest: `"enabled":false,`. */
+const ENABLED_BYTES = 16;
+/** Desktop switches can prefix each bot id with its 32-character home id and a colon. */
+const HOME_PREFIX_BYTES = 33;
 /**
- * The largest file of switches, in bytes after encoding, read or written: `MAX_NOTIFICATIONS_OFF`
- * ids of `MAX_NOTIFY_BOT_ID_CHARS` with their quotes and commas, quiet hours, and
- * `MAX_TASK_NOTIFY_CHOICES` tasks' own settings with their ids at their longest (plain characters
- * only, so nothing in an id is escaped), and the brackets and names around them.
+ * The largest file of switches, in bytes after encoding, read or written: the device-wide switch,
+ * `MAX_NOTIFICATIONS_OFF` bot ids with their home prefixes, quotes and commas, quiet
+ * hours, and `MAX_TASK_NOTIFY_CHOICES` tasks' own settings with their ids at their longest (plain
+ * characters only, so nothing in an id is escaped), and the brackets and names around them.
  */
 export const MAX_NOTIFICATION_FILE_BYTES =
-  MAX_NOTIFICATIONS_OFF * (MAX_NOTIFY_BOT_ID_CHARS + 3) +
+  ENABLED_BYTES +
+  MAX_NOTIFICATIONS_OFF * (HOME_PREFIX_BYTES + MAX_NOTIFY_BOT_ID_CHARS + 3) +
   QUIET_BYTES +
   MAX_TASK_NOTIFY_CHOICES *
     (MAX_NOTIFY_GATEWAY_ID_CHARS + 2 * MAX_NOTIFY_TASK_ID_CHARS + TASK_CHOICE_BYTES) +
@@ -50,6 +55,12 @@ export const MAX_NOTIFICATION_FILE_BYTES =
  * defaults stand for this launch (every bot on).
  */
 export const MAX_NOTIFICATION_READ_MS = 3_000;
+/**
+ * The requests told of kept, each with its task and its engine: a request asked again, however its
+ * task's waiting moved meanwhile (another request in its place, a queued message run), is not told
+ * again. The oldest is let go first.
+ */
+export const MAX_REQUESTS_TOLD = 64;
 /** How long a "Finished." waits to give way to a question, an approval or a failure of its task. */
 export const NOTICE_SETTLE_MS = 1_500;
 
@@ -66,9 +77,18 @@ export type NoticeTarget = {
   taskKey: string;
   sessionId: string;
   card: "question" | "approval" | null;
+  /**
+   * On the engine, the request a question or an approval is about, by its card's id: each is told
+   * of once, and choosing it brings that very card into view.
+   */
+  requestId?: string;
 };
 
-export type TaskNotice = NoticeTarget & { event: NoticeEvent; title: string; body: string };
+export type TaskNotice = NoticeTarget & {
+  event: NoticeEvent;
+  title: string;
+  body: string;
+};
 
 /** A time of day on this device's wall clock: an hour (0 to 23) and a minute (0 to 59). */
 export type ClockTime = { hour: number; minute: number };
@@ -94,6 +114,8 @@ export type TaskNotifyChoice = NotifyTask & { on: boolean };
 
 /** What the person is looking at, and what they switched off. */
 export type NoticeView = {
+  /** Notifications on this device as a whole: on by default; false silences every event here. */
+  enabled?: boolean;
   /** The bot whose conversation is on screen, or null. */
   onScreenBot: string | null;
   /** The app's window has the keyboard. */
@@ -104,12 +126,16 @@ export type NoticeView = {
   tasks?: readonly TaskNotifyChoice[];
   /** Quiet hours are in force: nothing is shown. */
   quiet?: boolean;
+  /** The task the app has a call on, by its key: its replies are heard, so none is shown. */
+  calling?: string | null;
 };
 
 /** The system's answer for Clawtrate: not asked yet (or not known), showing them, or off. */
 export type SystemNotifications = "unknown" | "on" | "off";
 
 export type NotificationsSnapshot = {
+  /** Notifications on this device as a whole: on by default; false silences every event here. */
+  enabled: boolean;
   off: string[];
   system: SystemNotifications;
   /** Where the system's own switch is: the words differ (`NotificationsRow`). */
@@ -125,6 +151,7 @@ export type NotificationsSnapshot = {
  */
 export type DesktopNotifications = {
   get(): Promise<NotificationsSnapshot>;
+  setEnabled(on: boolean): Promise<NotificationsSnapshot>;
   setBot(botId: string, on: boolean): Promise<NotificationsSnapshot>;
   setQuiet(quiet: QuietHours): Promise<NotificationsSnapshot>;
   /** A task's own setting; the host takes it only for a task it lists on the connection now. */
@@ -132,6 +159,8 @@ export type DesktopNotifications = {
   subscribe(listener: (snapshot: NotificationsSnapshot) => void): () => void;
   /** The bot whose conversation is on screen, or null. */
   showing(botId: string | null): void;
+  /** The task the window has a call on, by its key, or null: its completion stays quiet. */
+  calling?(taskKey: string | null): void;
   /** Each notification the person chose, once. */
   onOpen(listener: (target: NoticeTarget) => void): () => void;
 };
@@ -142,6 +171,12 @@ export const NOTICE_WORDS = {
   question: "Has a question for you.",
   failed: "Couldn't finish.",
 } as const;
+
+/**
+ * In place of `failed`'s, for a run whose machine disconnected before its end was known
+ * (`Task.cutOff`): it never says the run failed or stopped.
+ */
+export const CUT_OFF_NOTICE = "Disconnected. We couldn't confirm how this run ended.";
 
 export type NoticeState = Pick<ClawtrateState, "connection" | "discovery" | "bots" | "tasksByBot">;
 
@@ -200,9 +235,13 @@ export function noticeName(text: string, max = MAX_NOTICE_LINE_CHARS): string | 
 export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
   if (after.status === "waiting") {
     if (!after.waitingFor) return null;
-    return before.status === "waiting" && before.waitingFor === after.waitingFor
-      ? null
-      : after.waitingFor;
+    if (before.status !== "waiting") return after.waitingFor;
+    // On the engine each request is named: another one asked in its place is news of its own.
+    const same =
+      before.asking && after.asking
+        ? before.asking.requestId === after.asking.requestId
+        : before.waitingFor === after.waitingFor;
+    return same ? null : after.waitingFor;
   }
   if (after.status === "failed") return before.status === "failed" ? null : "failed";
   if (after.status === "done")
@@ -249,6 +288,27 @@ export function noticeStillOpens(target: NoticeTarget, state: NoticeState): bool
 }
 
 /**
+ * Whether the request a question's or an approval's notice is about is settled in `state`: its
+ * task's rows read on the connection open now of the gateway it came from, and that very task
+ * neither waiting, running nor queued, or gone. On the engine's record a task waits, runs or is
+ * queued while any request of it is open, so one at work settles it only when its row lists every
+ * open request (`openRequests`) and this one isn't among them. A row without that list, from an
+ * engine before it or with too many to list, may still have this one open. False for a notice with
+ * no request, and while the rows aren't read on the connection open now.
+ */
+export function requestSettled(
+  notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId">,
+  state: NoticeState,
+): boolean {
+  if (notice.requestId === undefined || rowsReadOn(state) !== notice.gatewayId) return false;
+  const task = state.tasksByBot[notice.botId]?.find(
+    (each) => each.key === notice.taskKey && each.sessionId === notice.sessionId,
+  );
+  if (task === undefined || !["waiting", "running", "queued"].includes(task.status)) return true;
+  return task.openRequests !== undefined && !task.openRequests.includes(notice.requestId);
+}
+
+/**
  * The notifications the move from `before` to `after` makes (F-204): one per task whose status
  * moved to an event, while both show task rows read on the same connection of the same gateway;
  * none for a task first seen, a task without a session, a task switched off (its own setting, else
@@ -259,6 +319,7 @@ export function noticesBetween(
   after: NoticeState,
   view: NoticeView,
 ): TaskNotice[] {
+  if (view.enabled === false) return [];
   const gatewayId = rowsReadOn(after);
   const read = after.discovery.tasksRead;
   const readBefore = before.discovery.tasksRead;
@@ -284,8 +345,9 @@ export function noticesBetween(
       const was = earlier.find((each) => each.key === task.key);
       if (!was || was.sessionId !== task.sessionId) continue;
       const event = noticeEvent(was, task);
-      if (!event) continue;
-      const sentence = NOTICE_WORDS[event];
+      // The reply is heard on this window's call. A question, approval or failure still matters.
+      if (!event || (event === "finished" && view.calling === task.key)) continue;
+      const sentence = event === "failed" && task.cutOff ? CUT_OFF_NOTICE : NOTICE_WORDS[event];
       const name = task.isMain
         ? null
         : noticeName(
@@ -305,6 +367,9 @@ export function noticesBetween(
             "Clawtrate")
           : "Clawtrate",
         body: name ? `${name}\n${sentence}` : sentence,
+        ...((event === "question" || event === "approval") && task.asking
+          ? { requestId: task.asking.requestId }
+          : {}),
       });
     }
   }
@@ -325,7 +390,7 @@ export type NotifierOptions = {
   view(): NoticeView;
   /**
    * Whether the task's end is still being checked: a failure the gateway marked not to show, whose
-   * history is being read to tell a quiet answer from a failure (`ClawtrateClient.outcomePending`).
+   * history is being read to tell a quiet answer from a failure.
    */
   settling?(taskKey: string): boolean;
   show(notice: TaskNotice): void;
@@ -352,26 +417,39 @@ export function createNotifier(options: NotifierOptions) {
     string,
     { timer: unknown; notice: TaskNotice; read?: NoticeState["discovery"]["tasksRead"] }
   >();
+  // The requests told of, each with its engine and task, at most `MAX_REQUESTS_TOLD`, the oldest
+  // let go first: one request, one notification. Another engine's ids are its own.
+  const told = new Set<string>();
+  const firstTold = (notice: TaskNotice): boolean => {
+    if (notice.requestId === undefined) return true;
+    const key = JSON.stringify([notice.gatewayId, notice.taskKey, notice.requestId]);
+    if (told.has(key)) return false;
+    told.add(key);
+    if (told.size > MAX_REQUESTS_TOLD) told.delete(told.values().next().value!);
+    return true;
+  };
   const release = (key: string) => {
     const entry = held.get(key);
     if (entry === undefined) return;
     if (entry.timer !== null) options.clearTimer(entry.timer);
     held.delete(key);
   };
-  // Looked at again when its wait ends: the task switched off or its bot brought on screen
-  // meanwhile, quiet hours begun, or the app on another gateway or not connected, and it isn't
-  // shown.
+  // Looked at again when its wait ends: notifications turned off on this device, the task switched
+  // off or its bot brought on screen meanwhile, quiet hours begun, or the app on another gateway or
+  // not connected, and it isn't shown.
   const stillDue = (notice: TaskNotice): boolean => {
     const view = options.view();
     return (
       before !== null &&
       rowsReadOn(before) === notice.gatewayId &&
+      view.enabled !== false &&
       !view.quiet &&
       taskNotifies(view, notice.gatewayId, notice.botId, {
         key: notice.taskKey,
         sessionId: notice.sessionId,
       }) &&
-      !(view.focused && view.onScreenBot === notice.botId)
+      !(view.focused && view.onScreenBot === notice.botId) &&
+      view.calling !== notice.taskKey
     );
   };
   return {
@@ -412,9 +490,10 @@ export function createNotifier(options: NotifierOptions) {
       }
       let notices: TaskNotice[] = [];
       if (before && live) {
-        // During quiet hours nothing is shown, and nothing is kept to show later (F-368).
+        // Off on this device or during quiet hours: nothing is shown, and nothing is kept to show later.
         const view = options.view();
-        if (!view.quiet) notices = noticesBetween(before, state, view);
+        if (view.enabled !== false && !view.quiet)
+          notices = noticesBetween(before, state, view).filter(firstTold);
       }
       before = state;
       for (const notice of settled) if (stillDue(notice)) notices.push(notice);
@@ -439,6 +518,7 @@ export function createNotifier(options: NotifierOptions) {
     },
     stop(): void {
       for (const key of [...held.keys()]) release(key);
+      told.clear();
       before = null;
       gateway = null;
     },

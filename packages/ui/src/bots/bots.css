@@ -44,6 +44,13 @@
   background: var(--bg-scrim);
 }
 
+/* A sheet with another open over it, until that one closes: only the one in use shows, over one
+   scrim. A page stays in sight behind its sheets. */
+.b-dialog[data-under]:not([data-kind="page"]),
+.b-dialog[data-under]:not([data-kind="page"])::backdrop {
+  visibility: hidden;
+}
+
 .b-dialog[data-kind="settings"] {
   width: min(800px, calc(100vw - 48px));
   height: min(640px, calc(100dvh - 48px));
@@ -115,6 +122,21 @@
   margin: 0;
 }
 
+/* New bot's Create, and Create and ask beside it once there is a request to send (#3734). */
+.b-create-pair {
+  display: flex;
+  gap: 10px;
+}
+
+.b-create-pair > .button {
+  flex: 1;
+}
+
+/* The line under the first request, scrolled into view, stays whole and clear of the edge. */
+#b-request-line {
+  scroll-margin-block: 12px;
+}
+
 /* A sentence under a title, or between blocks. */
 .b-lead {
   margin: 0 0 var(--space-4);
@@ -127,9 +149,15 @@
 
 .b-hint {
   margin: 10px 2px 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--text-faint);
+}
+
+/* A refusal in the line's place, in a field error's colour. */
+.b-hint[data-tone="danger"] {
+  color: var(--danger);
 }
 
 .b-hint code,
@@ -302,8 +330,40 @@ button.b-job-text {
 
 /* new: what the bot is for, in a sentence or two, under its name. */
 .b-job-label {
-  display: block;
-  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.b-body > .b-job-label {
+  margin: 14px 0 6px;
+}
+
+.b-job-label select.b-select {
+  min-height: 30px;
+  max-width: 100%;
+  padding-block: 4px;
+  font-size: var(--text-sm);
+  border-radius: var(--radius-pill);
+}
+
+[data-input="touch"] .b-job-label select.b-select {
+  min-height: 44px;
+}
+
+.b-sheet .b-job-label + .b-job:not(:placeholder-shown) {
+  field-sizing: content;
+  height: auto;
+  max-height: 35vh;
+}
+
+/* It grows with its words, and scrolls once a long request reaches the field's cap. */
+.b-job[data-grow] {
+  min-height: 0;
+  resize: none;
+  overflow-y: auto;
 }
 
 .b-job {
@@ -677,6 +737,40 @@ button.b-choice:hover {
   color: var(--text-faint);
 }
 
+.b-body:has(.b-machine) :is(.b-choice-title, .b-choice-sub) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+/* A subscription's name wraps whole where a bot's subscription is chosen, as in Settings: its own
+   name comes last, and it is what tells two of one agent apart. */
+:is([data-testid="runs-on"], [data-testid="account-choices"][data-plans])
+  :is(.b-choice-title, .b-choice-title > .b-choice-name) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+/* Add a subscription (#4119), its row and its page: cards a step apart, Add a step under the note,
+   and the chosen agent's fill reaching the card's edges. */
+.settings-card + .settings-card:has(> div > [data-page="add-subscription"]),
+[data-testid="add-subscription"] > .settings-card + .settings-card,
+[data-testid="add-subscription"] > .b-actions {
+  margin-top: 12px;
+}
+
+.b-settings [data-testid="add-subscription"] .b-choice {
+  width: calc(100% + 36px);
+  margin: 0 -18px;
+  padding: 9px 18px;
+}
+
+.b-machine .b-menu {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
 .b-choice-sub [data-tone="warn"] {
   color: var(--warn);
 }
@@ -726,6 +820,26 @@ button.b-choice:hover {
   color: var(--text-muted);
 }
 
+/* New bot's narrowest width with large text: its two choices go on two lines, never past the edge. */
+.ap-segments.b-ask-first {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.ap-segments.b-ask-first button {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 30px;
+  padding-block: 5px;
+  white-space: normal;
+}
+
+/* Held as sent while a Create may have made the bot (#3734): no hover to suggest a change. */
+.ap-segments.b-ask-first button:disabled {
+  cursor: default;
+  pointer-events: none;
+}
+
 /* new: model and effort, side by side. Two pill buttons that open menus. */
 /* The engine's one model for an account, as words: nothing opens. */
 .b-model-plain {
@@ -763,7 +877,8 @@ button.b-choice[data-state="unready"]:hover {
 }
 
 /* In a narrow pane a task's model name wraps rather than losing its end. */
-.task-model-pair .b-select span {
+.task-model-pair .b-select span,
+.b-machine .b-select span {
   white-space: normal;
   overflow-wrap: anywhere;
 }
@@ -1240,6 +1355,10 @@ button.b-choice[data-state="unready"]:hover {
   .b-sheet[data-first] .b-field,
   .b-sheet[data-first] .b-group {
     margin-top: var(--space-3);
+  }
+
+  .b-sheet[data-first] .b-field + .b-field {
+    margin-top: var(--space-1);
   }
 
   .b-sheet[data-first] .b-copy-checks > li + li {
@@ -2193,6 +2312,7 @@ button.b-open > .icon {
   overflow-wrap: anywhere;
 }
 
+.b-field > .b-export-text,
 .b-import-row .b-export-text {
   margin-left: 0;
 }
@@ -2248,10 +2368,22 @@ button.b-open > .icon {
 }
 .b-import-file {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin: 0;
+}
+.b-import-file > span {
+  min-width: 0;
+}
+.b-import-file > button {
+  flex: none;
+}
+/* The "i" at the row's right edge, as in Export. */
+.b-import-row > .b-import-file > .info-tip-button {
+  margin-left: auto;
+}
+.b-import-row > .b-hint + div {
+  margin-top: 8px;
 }
 .b-import-file .link-button {
   margin-left: auto;
@@ -2278,12 +2410,19 @@ button.b-open > .icon {
 }
 
 .facts + .b-job-fact,
+.b-job-fact + .facts,
 .facts.b-solo {
   margin-top: 8px;
 }
 
-.b-tab > .b-tabgroup:first-child {
+.b-tab > .b-tabgroup:first-child,
+.b-tab > .b-section:first-child > .b-tabgroup:first-child {
   margin-top: 6px;
+}
+
+/* A section whose first card carries its name has no label above it: the label's gap instead. */
+.b-section > .b-solo:first-child {
+  margin-top: 18px;
 }
 
 /* new: a page inside the tab: Back and a title, no band. */
@@ -2538,6 +2677,65 @@ button.b-open > .icon {
   min-height: 56px;
 }
 
+/* The switch of bots.md's prototype: off is an outlined track, on the neutral
+   inverse fill. Never the accent. */
+.b-switch {
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--text-faint);
+  cursor: pointer;
+}
+
+.b-switch::after {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--text-faint);
+  transition: transform var(--dur-quick) var(--ease-out);
+}
+
+.b-switch[aria-checked="true"] {
+  background: var(--bg-inverse);
+  box-shadow: none;
+}
+
+.b-switch[aria-checked="true"]::after {
+  background: var(--text-inverse);
+  transform: translateX(16px);
+}
+
+.b-switch[aria-busy="true"] {
+  cursor: progress;
+}
+
+.b-switch:disabled {
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  cursor: default;
+}
+
+.b-switch:disabled::after {
+  background: var(--border-strong);
+}
+
+.b-switch[aria-checked="true"]:disabled {
+  background: color-mix(in srgb, var(--bg-bubble) 70%, var(--text-faint));
+  box-shadow: none;
+}
+
+.b-switch[aria-checked="true"]:disabled::after {
+  background: var(--bg-bubble);
+}
+
 [data-input="touch"] .b-switch::before {
   content: "";
   position: absolute;
@@ -2624,6 +2822,27 @@ button.b-open > .icon {
   min-width: 0;
   width: 100%;
   resize: vertical;
+}
+
+/* Preview context: a part's name, and its size at the row's right end. */
+.ctx-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--space-3);
+}
+
+.ctx-head small {
+  flex: none;
+  color: var(--text-muted);
+}
+
+/* What stands in for a name not known yet, tinted as a selection so it never reads as the text. */
+.ctx-placeholder {
+  padding: 0 4px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-selected);
+  color: var(--text-muted);
 }
 
 /* Delete bot…: what doesn't come back, said by the button, and the name typed to confirm. */
@@ -2997,6 +3216,22 @@ button.b-open > .icon {
   color: var(--warn);
 }
 
+.b-row[data-inactive="true"] .b-row-main > span,
+.b-notify[data-inactive="true"] .b-row-main > span,
+.b-pair[data-inactive="true"] .b-select:disabled {
+  color: var(--text-muted);
+}
+
+.b-select:disabled:hover {
+  background-color: var(--bg-bubble);
+}
+
+.quiet-hours-times[data-inactive="true"] .quiet-hours-time,
+.quiet-hours-times[data-inactive="true"] .input:disabled {
+  color: var(--text-faint);
+  cursor: default;
+}
+
 /* Fast mode's switch rows (FastModeSwitch.tsx): its name over one grey line, the switch beside. */
 .b-fast {
   margin-top: 8px;
@@ -3008,6 +3243,11 @@ button.b-open > .icon {
   gap: 2px;
   min-width: 0;
   padding: 8px 0;
+}
+
+/* Messages from other bots: its choice stays whole beside the row's name and line. */
+.b-fast select.b-select {
+  flex-shrink: 0;
 }
 
 .b-fast-line {
@@ -3055,23 +3295,8 @@ button.b-open > .icon {
   }
 }
 
-/* A bot's instructions (bots.md section 25): each file in a mono field of its own, its text drawn
-   as text. A file shown, not edited (too long, or below admin), keeps its line breaks and scrolls
-   inside its block. */
-.instructions-file {
-  display: grid;
-  gap: 6px;
-  margin-top: 14px;
-}
-
-.instructions-file + .b-actions {
-  margin-top: var(--space-4);
-}
-
-.instructions-file > label.b-group {
-  display: block;
-}
-
+/* A bot's instructions as the gateway now has them, in the note of a file changed elsewhere
+   (bots.md section 25): mono, keeping its line breaks, scrolling inside its block. */
 .instructions-text {
   width: 100%;
   margin: 0;
@@ -3080,14 +3305,6 @@ button.b-open > .icon {
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-textarea.instructions-text {
-  height: auto;
-  min-height: 96px;
-  border-radius: var(--radius-md);
-  padding: 10px 12px;
-  resize: vertical;
 }
 
 pre.instructions-text {
@@ -3219,28 +3436,93 @@ pre.instructions-text {
   gap: var(--space-2);
 }
 
-.instructions-preview-head {
+/* A bot's rules: each one's lines and status under its name, its why below, Remove at the right. */
+.b-rules,
+.b-rule-files {
+  list-style: none;
+}
+
+.b-rules > li,
+.b-rule-files > li {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  min-height: 42px;
+  font-size: var(--text-md);
 }
 
-.instructions-preview-head .b-group {
+.b-rules > li + li,
+.b-rule-files > li + li {
+  border-top: 1px solid var(--border);
+}
+
+.b-rules > li {
+  flex-wrap: wrap;
+}
+
+.b-rules > li > .b-row-main {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.b-rules > li > .info-tip-card {
+  flex-basis: 100%;
+}
+
+.b-rule-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.b-rule-pick {
+  flex: 1;
+  min-width: 0;
+}
+
+.b-rule-files label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+/* A skill's instructions (#3651): the whole SKILL.md, tall enough to read, as the instructions are. */
+.b-field textarea.b-skill-text {
+  height: auto;
+  min-height: 240px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+}
+
+.b-skill-removed .button {
+  margin-left: 4px;
+}
+
+.b-skills > .b-actions {
+  margin-top: 8px;
+}
+
+/* A named subscription's sign-in on its page (#4119): the account's line, then first run's step,
+   without its number. */
+.b-settings .settings-card.b-sign-in {
+  padding: 14px 18px 1px;
+}
+
+.b-sign-in > .b-hint {
   margin: 0;
 }
 
-.instructions-preview {
-  min-width: 0;
-  max-height: 50dvh;
-  padding: 14px;
-  overflow: auto;
-  overflow-wrap: anywhere;
-  border-radius: var(--radius-md);
-  background: var(--bg-inset);
-  line-height: 1.55;
+.b-sign-in > .fr-steps {
+  margin: 0;
 }
 
-.instructions-preview .md > :is(h1, h2) {
-  font-size: var(--text-lg);
+/* Its page's cards, a step apart. */
+[data-testid="subscription"] > .settings-card + .settings-card {
+  margin-top: 12px;
 }

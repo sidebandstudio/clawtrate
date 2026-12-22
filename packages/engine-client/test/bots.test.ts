@@ -103,6 +103,31 @@ describe("a bot's files on the engine", () => {
     expect(changed.outcome).toBe("changed");
   });
 
+  it("#3561: reads what the bot gets at the start of its next turn, its memory labelled, and changes nothing", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    writeFileSync(join(home, "bots", botId, "MEMORY.md"), "- Tomatoes by the wall.\n");
+
+    expect((await me.apply({ type: "readTurnContext", botId })).placeholder).toBe("[task name]");
+    const main = me.client.state.tasksByBot[botId]!.find((task) => task.isMain)!;
+    await me.apply({ type: "renameTask", key: main.key, label: "Garden", stamp: stamp(me.client) });
+
+    const context = await me.apply({ type: "readTurnContext", botId });
+    expect(context.parts.map((part) => part.kind)).toEqual([
+      "job",
+      "frame",
+      "memory",
+      "frame",
+      "situation",
+    ]);
+    expect(context.parts[2]).toMatchObject({ scope: "bot", file: "MEMORY.md" });
+    expect(context.parts[2]!.text).toContain("Tomatoes by the wall.");
+    expect(context.loads.map((file) => file.name)).toEqual(["AGENTS.md"]);
+    expect(context.note).toMatch(/^<clawtrate-note>\nToday is /);
+    expect(await me.apply({ type: "readTurnContext", botId })).toEqual(context);
+  });
+
   it("F-627: a short edit cannot overwrite a full personality, even with its current digest", async () => {
     const { address } = await engine([]);
     const me = await peer(address);
@@ -222,6 +247,42 @@ describe("a bot's files on the engine", () => {
     expect(me.client.bot(botId)).toBeUndefined();
     expect(me.client.state.bots).toEqual([]);
     expect((await me.apply({ type: "readBotDelete", botId })).listed).toBe(false);
+  });
+});
+
+describe("deleting a bot the dialog no longer shows as it is", () => {
+  it("F-050: anything the dialog showed that changed sends nothing: gone, replaced, renamed", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada");
+    const removals = () =>
+      me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === "bot.remove");
+    const reviewed = reviewOf(await me.apply({ type: "readBotDelete", botId }));
+    const remove = {
+      type: "deleteBot",
+      botId,
+      stamp: stamp(me.client),
+      deleteFiles: false,
+      reviewed,
+      typed: "Ada",
+    } as const;
+
+    // A dialog that showed another bot made under the same id.
+    expect(
+      await me.apply({ ...remove, reviewed: { ...reviewed, createdAt: reviewed.createdAt! + 1 } }),
+    ).toMatchObject({ kind: "changed", reason: "replaced" });
+    await me.apply({ type: "renameBot", botId, name: "Bea", seen: "Ada", stamp: stamp(me.client) });
+    await until(me.client, () => me.client.bot(botId)?.name === "Bea");
+    expect(await me.apply(remove)).toMatchObject({ kind: "changed", reason: "changed" });
+    expect(removals()).toEqual([]);
+
+    const fresh = reviewOf(await me.apply({ type: "readBotDelete", botId }));
+    expect(await me.apply({ ...remove, reviewed: fresh, typed: "Bea" })).toMatchObject({
+      kind: "answered",
+    });
+    expect(removals()).toHaveLength(1);
+    expect(await me.apply(remove)).toMatchObject({ kind: "changed", reason: "gone" });
+    expect(removals()).toHaveLength(1);
   });
 });
 

@@ -28,7 +28,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=computer`);
       await onEngine(page);
       const pane = page.getByTestId("work-panel");
-      await expect(pane.getByRole("tab")).toHaveText(["Library", "Instructions", "Details"]);
+      await expect(pane.getByRole("tab")).toHaveText(["Library", "Details"]);
       await expect(pane.getByRole("tab", { name: "Details" })).toHaveAttribute(
         "aria-selected",
         "true",
@@ -42,7 +42,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `${FILES}&files=loaded&access=admin`);
       await onEngine(page);
       await listed(page);
-      await expect(filesPanel(page).locator(".file-row").last()).toContainText("Otto's workspace");
+      await expect(filesPanel(page).locator(".file-row").last()).toHaveAccessibleName(
+        "Otto's workspace, all files, by folder",
+      );
       await expect(filesPanel(page)).not.toContainText("available yet");
       await settle(page);
       await expect(page).toHaveScreenshot(`engine-files-dark-${size.name}.png`);
@@ -52,7 +54,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `${FILES}&files=loaded&access=admin`);
       await onEngine(page);
       await listed(page);
-      await filesPanel(page).locator(".file-row", { hasText: "Otto's workspace" }).click();
+      await filesPanel(page)
+        .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+        .click();
       await expect(page.getByRole("heading", { name: "Otto's workspace" })).toBeVisible();
       await expect(filesPanel(page).locator(".file-list .file-name")).toHaveText([
         "charts",
@@ -82,7 +86,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ).clawtrateFixture;
         const efforts = ["low", "medium", "high"];
         const models = [
-          ["default", "Codex's default", efforts],
+          ["default", "Codex picks", efforts],
           ["gpt-5.5", "GPT-5.5", efforts],
           ["gpt-5.5-mini", "GPT-5.5 mini", []],
         ].map(([id, name, levels]) => ({
@@ -117,7 +121,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
       const pane = page.getByTestId("work-panel");
       await expect(pane.getByTestId("task-model-select")).toHaveAccessibleName(
-        "Model: Codex's default",
+        "Model: Codex picks",
       );
       await expect(pane.getByTestId("task-model-select")).toBeEnabled();
       await expect(pane.getByTestId("task-effort-select")).toBeEnabled();
@@ -130,7 +134,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await pane.getByTestId("task-model-select").click();
       const menu = page.getByRole("menu", { name: "Model" });
       await expect(menu.getByRole("menuitemradio")).toHaveText([
-        "Codex's defaultGPT-5.5 today",
+        "Codex picksGPT-5.5 today",
         "GPT-5.5",
         "GPT-5.5 mini",
       ]);
@@ -146,7 +150,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const connection = page.locator(".rail-footer .gateway-pill").last();
       await expect(connection).toHaveAccessibleName("This Mac, running.");
       await connection.click();
-      const menu = page.getByRole("menu", { name: "Machine and settings" });
+      const menu = page.getByRole("menu", { name: "Computer and settings" });
       await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
       for (const said of ["This Mac", "Running"])
         await expect(menu.getByText(said, { exact: true })).toBeVisible();

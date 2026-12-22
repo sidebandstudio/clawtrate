@@ -1,0 +1,36 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "MacBook Air":
+  - button "Back to Computers"
+  - heading "MacBook Air" [level=3]
+  - text: Not connected Last seen today 4:29 PM
+  - heading "Bots that work here" [level=4]
+  - text: Juniper Otto
+  - button "Remove MacBook Air from This Mac…"
+  - alertdialog "Remove MacBook Air from This Mac?":
+    - heading "Remove MacBook Air from This Mac?" [level=2]
+    - paragraph: Juniper and Otto need a subscription on This Mac before they can work there. Their working folders stay on MacBook Air.
+    - text: Juniper No subscription chosen Otto No subscription chosen
+    - button "Cancel"
+    - button "Remove"
+  - status
+- status

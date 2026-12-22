@@ -212,6 +212,12 @@ interface System {
   start: string[][];
   restart: string[][];
   stop: string[];
+  /**
+   * Starts the service's program again in one step the service manager carries out by itself, so
+   * a kill of the program that asked can't leave it stopped with nothing set to start it; how it
+   * starts with the system is left as it was. Its first command fails for a job not loaded.
+   */
+  again: string[][];
   /** Asks the system, read only, whether the service is loaded and running. */
   state: string[];
   stateOf(run: ServiceRun): ServiceState;
@@ -222,7 +228,7 @@ interface System {
 }
 
 /** Loaded and running; loaded and not running; not loaded; or the system did not say. */
-type ServiceState = "running" | "stopped" | "unloaded" | "unknown";
+export type ServiceState = "running" | "stopped" | "unloaded" | "unknown";
 
 /** The exit status `launchctl print` gives for a service that is not loaded: "Could not find service". */
 const LAUNCHCTL_NOT_FOUND = 113;
@@ -365,6 +371,8 @@ function macSystem(folder: string, uid: number): System {
     // Taking out a job that is not loaded fails, and is no failure here.
     restart: [["launchctl", "bootout", target], bootstrap],
     stop: ["launchctl", "bootout", target],
+    // launchd ends the running program and starts the job again itself.
+    again: [["launchctl", "kickstart", "-k", target]],
     state: ["launchctl", "print", target],
     stateOf: (run) =>
       run.code === 0
@@ -446,6 +454,9 @@ function linuxSystem(folder: string): System {
     start,
     restart: start,
     stop: user("disable", "--now", SYSTEMD_UNIT),
+    // One job for systemd, which carries it out whether or not the program that asked is there.
+    // Not `enable`: whether it starts with the person's session stays as it was.
+    again: [user("reset-failed", SYSTEMD_UNIT), user("restart", SYSTEMD_UNIT)],
     state: user(
       "show",
       SYSTEMD_UNIT,
@@ -608,10 +619,35 @@ export function stableProgram(
   return { node: join(named, "node"), entry: join(named, "engine.mjs"), current: true };
 }
 
+/**
+ * How the service of ours that runs `home` is, as its system says, read only; undefined when no
+ * unit of ours runs that home, or on a system with no service.
+ */
+export async function serviceStateOf(
+  options: Pick<ServiceOptions, "platform" | "unitFolder" | "uid" | "starter">,
+  home: string,
+): Promise<ServiceState | undefined> {
+  const { platform, unitFolder, uid, starter } = options;
+  if (platform !== "darwin" && platform !== "linux") return undefined;
+  const system = platform === "darwin" ? macSystem(unitFolder, uid) : linuxSystem(unitFolder);
+  let found: Found;
+  try {
+    found = readUnit(system);
+  } catch {
+    return undefined;
+  }
+  const runs = found.kind === "ours" ? found.program?.at(-1) : undefined;
+  if (runs === undefined || resolve(runs) !== resolve(home)) return undefined;
+  return system.stateOf(await starter(system.state));
+}
+
 /** The service of a packaged engine: the home it serves, and its restart. */
 export interface PackagedService {
   home: string;
-  /** Stops the service and starts it again, as `install` does after an update. */
+  /**
+   * Starts its program again in one step of the service manager's own (`System.again`); a job
+   * not loaded is loaded, as `install` would.
+   */
   restart(): Promise<void>;
 }
 
@@ -633,7 +669,12 @@ export function packagedService(
   }
   return {
     home: program.at(-1)!,
-    restart: () => runAll(starter, system, system.restart, stopWaitMs),
+    restart: async () => {
+      const ran = await starter(system.again[0]!);
+      // Not loaded, so not running: loaded and started, never stopped first.
+      if (ran.code !== 0) return runAll(starter, system, system.start, stopWaitMs);
+      await runAll(starter, system, system.again.slice(1), stopWaitMs);
+    },
   };
 }
 

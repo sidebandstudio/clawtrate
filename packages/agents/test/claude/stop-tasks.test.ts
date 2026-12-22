@@ -1,0 +1,574 @@
+// What a Stop asks Claude Code to end besides its turn (#4312): every helper agent it runs, and every
+// command but one an earlier turn started. A stand-in for the SDK's query plays hand-made frames,
+// typed from the SDK, as the test says; no recording and no program is used. No real Claude Code
+// has been seen doing any of this: these frames are what the SDK's types say it sends.
+import { randomUUID } from "node:crypto";
+import type {
+  Options,
+  SDKBackgroundTasksChangedMessage,
+  SDKControlInitializeResponse,
+  SDKMessage,
+  SDKResultMessage,
+  SDKTaskNotificationMessage,
+  SDKTaskStartedMessage,
+  SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import {
+  ClaudeAdapter,
+  STOP_TASKS_WAIT_MS,
+  type AgentEvent,
+  type AgentSession,
+  type Clock,
+} from "../../src/index.ts";
+import type { QueryLike, RunQuery } from "../../src/claude/launch.ts";
+import { AsyncQueue } from "../../src/claude/queue.ts";
+import { claude } from "./harness.ts";
+
+// No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
+vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
+  query: () => {
+    throw new Error("a test reached the Agent SDK's real query");
+  },
+}));
+afterAll(() => claude.remove());
+
+const SESSION = "s1";
+
+/** Waits that end only when the test passes their time. */
+class HeldClock implements Clock {
+  #waits: { ms: number; resolve: () => void }[] = [];
+  sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => this.#waits.push({ ms, resolve }));
+  }
+  pass(ms: number): void {
+    const due = this.#waits.filter((wait) => wait.ms === ms);
+    this.#waits = this.#waits.filter((wait) => wait.ms !== ms);
+    for (const wait of due) wait.resolve();
+  }
+}
+
+/** One query the adapter opened: what it was sent, and the frames the test has it say. */
+interface Opened {
+  readonly options: Options;
+  readonly prompts: SDKUserMessage[];
+  readonly stopped: string[];
+  interrupts: number;
+  closed: boolean;
+  say(frame: unknown): void;
+}
+
+function program(options: { initializing?: Promise<void>; change?: Promise<void> } = {}) {
+  const clock = new HeldClock();
+  const queries: Opened[] = [];
+  const run: RunQuery = ({ prompt, options: given }) => {
+    const out = new AsyncQueue<SDKMessage>();
+    const opened: Opened = {
+      options: given,
+      prompts: [],
+      stopped: [],
+      interrupts: 0,
+      closed: false,
+      say: (frame) => out.push(frame as SDKMessage),
+    };
+    queries.push(opened);
+    void (async () => {
+      for await (const message of prompt) opened.prompts.push(message);
+    })();
+    const query: QueryLike = {
+      [Symbol.asyncIterator]: () => out,
+      interrupt: async () => {
+        opened.interrupts += 1;
+        return undefined;
+      },
+      stopTask: async (taskId) => {
+        opened.stopped.push(taskId);
+      },
+      setModel: async () => options.change,
+      applyFlagSettings: async () => {},
+      supportedModels: async () => [],
+      ...(options.initializing && {
+        initializationResult: async () => {
+          await options.initializing;
+          return { commands: [] } as unknown as SDKControlInitializeResponse;
+        },
+      }),
+      close: () => {
+        opened.closed = true;
+        out.end();
+      },
+    };
+    return query;
+  };
+  const adapter = new ClaudeAdapter({ run, newUuid: randomUUID, clock });
+  return { adapter, clock, queries, query: () => queries.at(-1)! };
+}
+
+type Program = ReturnType<typeof program>;
+
+/** Lets every promise already settled run on. Counted in turns of the event loop, never in time. */
+async function flush(): Promise<void> {
+  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve));
+}
+
+class Heard {
+  readonly events: AgentEvent[] = [];
+  constructor(session: AgentSession) {
+    session.subscribe((event) => this.events.push(event));
+  }
+  ended(turnId: string) {
+    return this.events.filter((event) => event.type === "turn_ended" && event.turnId === turnId);
+  }
+  closed() {
+    return this.events.filter((event) => event.type === "session" && event.status === "closed");
+  }
+}
+
+async function open(p: Program, more: Record<string, unknown> = {}) {
+  const session = await p.adapter.openSession({
+    cwd: "/tmp",
+    instructions: "",
+    env: { PATH: claude.dir },
+    ...more,
+  });
+  return { session, heard: new Heard(session) };
+}
+
+const begun = (uuid: string) => ({
+  type: "command_lifecycle",
+  state: "started",
+  command_uuid: uuid,
+  uuid: randomUUID(),
+  session_id: SESSION,
+});
+
+function result(uuid: string, stopped = false): SDKResultMessage {
+  const base = {
+    type: "result",
+    duration_ms: 1,
+    duration_api_ms: 1,
+    num_turns: 1,
+    total_cost_usd: 0,
+    usage: {},
+    modelUsage: {},
+    permission_denials: [],
+    user_message_uuids: [uuid],
+    uuid: randomUUID(),
+    session_id: SESSION,
+  };
+  return (stopped
+    ? { ...base, subtype: "error_during_execution", is_error: true, errors: [] }
+    : {
+        ...base,
+        subtype: "success",
+        is_error: false,
+        result: "ok",
+      }) as unknown as SDKResultMessage;
+}
+
+type Kind = "local_agent" | "local_bash";
+
+const started = (id: string, type: Kind, background = true): SDKTaskStartedMessage => ({
+  type: "system",
+  subtype: "task_started",
+  task_id: id,
+  tool_use_id: `toolu_${id}`,
+  description: id,
+  is_backgrounded: background,
+  task_type: type,
+  uuid: randomUUID(),
+  session_id: SESSION,
+});
+
+const notified = (id: string, status: "completed" | "stopped" = "stopped") =>
+  ({
+    type: "system",
+    subtype: "task_notification",
+    task_id: id,
+    tool_use_id: `toolu_${id}`,
+    status,
+    output_file: "",
+    summary: id,
+    uuid: randomUUID(),
+    session_id: SESSION,
+  }) as unknown as SDKTaskNotificationMessage;
+
+const listed = (tasks: [string, Kind][]): SDKBackgroundTasksChangedMessage =>
+  ({
+    type: "system",
+    subtype: "background_tasks_changed",
+    tasks: tasks.map(([task_id, task_type]) => ({ task_id, task_type, description: task_id })),
+    uuid: randomUUID(),
+    session_id: SESSION,
+  }) as unknown as SDKBackgroundTasksChangedMessage;
+
+/** Starts `turnId` and has Claude Code take its prompt; gives the prompt's uuid. */
+async function begin(p: Program, session: AgentSession, turnId: string): Promise<string> {
+  const before = p.query().prompts.length;
+  await session.startTurn({ turnId, text: "Go", files: [] });
+  await flush();
+  const prompt = p.query().prompts[before];
+  expect(prompt, "the turn's prompt reached Claude Code").toBeDefined();
+  p.query().say(begun(prompt!.uuid!));
+  await flush();
+  return prompt!.uuid!;
+}
+
+/** A turn that runs and finishes, leaving behind what `frames` started. */
+async function finishedRun(p: Program, session: AgentSession, turnId: string, frames: unknown[]) {
+  const uuid = await begin(p, session, turnId);
+  for (const frame of frames) p.query().say(frame);
+  p.query().say(result(uuid));
+  await flush();
+}
+
+describe("what a Stop asks Claude Code to end (#4312)", () => {
+  it("#4312: declares that each task is stopped on its own, so a Stop ends only the turn by itself", async () => {
+    const p = program();
+    await open(p);
+    expect(p.query().options).toMatchObject({ perTaskStopAffordance: true });
+  });
+
+  it("#4312: asks to end this run's helper and command, and ends the turn once Claude Code says both ended", async () => {
+    const p = program();
+    const { session, heard } = await open(p);
+    const uuid = await begin(p, session, "t1");
+    p.query().say(started("helper", "local_agent"));
+    p.query().say(started("server", "local_bash"));
+    await flush();
+    const stopping = session.interruptTurn();
+    await flush();
+    expect(p.query().interrupts).toBe(1);
+    expect(p.query().stopped).toEqual(["helper", "server"]);
+    p.query().say(result(uuid, true));
+    p.query().say(notified("helper"));
+    await flush();
+    // The turn waits for the command too: a message sent meanwhile waits behind it.
+    expect(heard.ended("t1")).toEqual([]);
+    await expect(session.startTurn({ turnId: "t2", text: "Next", files: [] })).rejects.toThrow(
+      /still running/,
+    );
+    p.query().say(notified("server"));
+    await stopping;
+    expect(heard.ended("t1")).toEqual([{ type: "turn_ended", turnId: "t1", outcome: "stopped" }]);
+    expect(p.query().closed).toBe(false);
+    expect(heard.closed()).toEqual([]);
+  });
+
+  it("#4312: ends the program when Claude Code never says they ended, and a later message opens it again", async () => {
+    const p = program();
+    const { session, heard } = await open(p);
+    const uuid = await begin(p, session, "t1");
+    p.query().say(started("helper", "local_agent"));
+    await flush();
+    const stopping = session.interruptTurn();
+    await flush();
+    p.query().say(result(uuid, true));
+    await flush();
+    expect(heard.ended("t1")).toEqual([]);
+    p.clock.pass(STOP_TASKS_WAIT_MS);
+    await stopping;
+    expect(heard.ended("t1")).toEqual([{ type: "turn_ended", turnId: "t1", outcome: "stopped" }]);
+    // The helper lives inside the program: ending the program ends it.
+    expect(p.query().closed).toBe(true);
+    expect(heard.closed()).toHaveLength(1);
+    await expect(session.startTurn({ turnId: "t2", text: "Next", files: [] })).rejects.toThrow(
+      /closed/,
+    );
+    // The engine opens a session again for the next message: a program of its own.
+    const again = await open(p);
+    await finishedRun(p, again.session, "t2", []);
+    expect(p.queries).toHaveLength(2);
+    expect(again.heard.ended("t2")).toMatchObject([{ outcome: "finished" }]);
+  });
+
+  it("#4312: waits for nothing when no helper or command runs", async () => {
+    const p = program();
+    const { session, heard } = await open(p);
+    const uuid = await begin(p, session, "t1");
+    const stopping = session.interruptTurn();
+    await flush();
+    p.query().say(result(uuid, true));
+    await stopping;
+    expect(heard.ended("t1")).toEqual([{ type: "turn_ended", turnId: "t1", outcome: "stopped" }]);
+    expect(p.query().stopped).toEqual([]);
+    // The turn ended with the result, before any time passed; passing it then does nothing.
+    p.clock.pass(STOP_TASKS_WAIT_MS);
+    await flush();
+    expect(p.query().closed).toBe(false);
+    expect(heard.closed()).toEqual([]);
+  });
+
+  it("#4312: the wait counts from the Stop, also for a helper that starts after it", async () => {
+    const p = program();
+    const { session, heard } = await open(p);
+    const uuid = await begin(p, session, "t1");
+    const stopping = session.interruptTurn();
+    await flush();
+    p.query().say(started("late-helper", "local_agent", true));
+    p.query().say(result(uuid, true));
+    await flush();
+    expect(p.query().stopped).toEqual(["late-helper"]);
+    expect(heard.ended("t1")).toEqual([]);
+    p.clock.pass(STOP_TASKS_WAIT_MS);
+    await stopping;
+    expect(heard.ended("t1")).toEqual([{ type: "turn_ended", turnId: "t1", outcome: "stopped" }]);
+    expect(p.query().closed).toBe(true);
+  });
+
+  it("#4312: a turn Claude Code answers for only after the wait ends then, with its program", async () => {
+    const p = program();
+    const { session, heard } = await open(p);
+    const uuid = await begin(p, session, "t1");
+    p.query().say(started("helper", "local_agent"));
+    await flush();
+    const stopping = session.interruptTurn();
+    await flush();
+    // Unanswered, the turn is the engine's to close when its own wait for the Stop runs out.
+    p.clock.pass(STOP_TASKS_WAIT_MS);
+    await flush();
+    expect(heard.ended("t1")).toEqual([]);
+    expect(p.query().closed).toBe(false);
+    p.query().say(result(uuid, true));
+    await stopping;
+    expect(heard.ended("t1")).toEqual([{ type: "turn_ended", turnId: "t1", outcome: "stopped" }]);
+    expect(p.query().closed).toBe(true);
+  });
+
+  it("#4312: an older Claude Code that ends everything by itself ends the turn without the wait", async () => {
+    const p = program();
+    const { session, heard } = await open(p);
+    await finishedRun(p, session, "t1", [started("earlier-server", "local_bash")]);
+    const uuid = await begin(p, session, "t2");
+    p.query().say(started("helper", "local_agent"));
+    await flush();
+    const stopping = session.interruptTurn();
+    await flush();
+    // It doesn't know the declaration: its interrupt ends every task, the earlier server too.
+    p.query().say(notified("earlier-server"));
+    p.query().say(notified("helper"));
+    p.query().say(result(uuid, true));
+    await stopping;
+    expect(heard.ended("t2")).toEqual([{ type: "turn_ended", turnId: "t2", outcome: "stopped" }]);
+    expect(p.query().stopped).toEqual(["helper"]);
+    expect(p.query().closed).toBe(false);
+  });
+
+  it("#4312: asks to end a helper an earlier run started and left running", async () => {
+    const p = program();
+    const { session, heard } = await open(p);
+    await finishedRun(p, session, "t1", [started("researcher", "local_agent")]);
+    const uuid = await begin(p, session, "t2");
+    const stopping = session.interruptTurn();
+    await flush();
+    expect(p.query().stopped).toEqual(["researcher"]);
+    p.query().say(result(uuid, true));
+    p.query().say(notified("researcher"));
+    await stopping;
+    expect(heard.ended("t2")).toMatchObject([{ outcome: "stopped" }]);
+  });
+
+  it("#4312: leaves running a command an earlier run started, and stops this run's", async () => {
+    const p = program();
+    const { session, heard } = await open(p);
+    await finishedRun(p, session, "t1", [started("dev-server", "local_bash")]);
+    const uuid = await begin(p, session, "t2");
+    p.query().say(started("build", "local_bash"));
+    await flush();
+    const stopping = session.interruptTurn();
+    await flush();
+    expect(p.query().stopped).toEqual(["build"]);
+    p.query().say(result(uuid, true));
+    p.query().say(notified("build"));
+    await stopping;
+    expect(heard.ended("t2")).toMatchObject([{ outcome: "stopped" }]);
+    // A later Stop spares it too.
+    const later = await begin(p, session, "t3");
+    const again = session.interruptTurn();
+    await flush();
+    p.query().say(result(later, true));
+    await again;
+    expect(p.query().stopped).toEqual(["build"]);
+  });
+
+  it("#4312: stops a command it never saw start, as one only listed among those running", async () => {
+    const p = program();
+    const { session } = await open(p);
+    await finishedRun(p, session, "t1", [listed([["unknown", "local_bash"]])]);
+    const uuid = await begin(p, session, "t2");
+    const stopping = session.interruptTurn();
+    await flush();
+    expect(p.query().stopped).toEqual(["unknown"]);
+    p.query().say(result(uuid, true));
+    // Left out of the next list: it ended.
+    p.query().say(listed([]));
+    await stopping;
+  });
+
+  it("#4312: asks once for two Stops in a row, and both hear the turn end", async () => {
+    const p = program();
+    const { session, heard } = await open(p);
+    const uuid = await begin(p, session, "t1");
+    p.query().say(started("helper", "local_agent"));
+    await flush();
+    const first = session.interruptTurn();
+    const second = session.interruptTurn();
+    await flush();
+    expect(p.query().interrupts).toBe(1);
+    expect(p.query().stopped).toEqual(["helper"]);
+    p.query().say(result(uuid, true));
+    p.query().say(notified("helper"));
+    await Promise.all([first, second]);
+    expect(heard.ended("t1")).toHaveLength(1);
+  });
+
+  it("#4312: a Stop while the session is still opening sends nothing until Claude Code takes the turn", async () => {
+    const ready = Promise.withResolvers<void>();
+    const p = program({ initializing: ready.promise });
+    const { session, heard } = await open(p);
+    await session.startTurn({ turnId: "t1", text: "Go", files: [] });
+    const stopping = session.interruptTurn();
+    await flush();
+    expect(p.query().interrupts).toBe(0);
+    expect(p.query().stopped).toEqual([]);
+    ready.resolve();
+    await flush();
+    const uuid = p.query().prompts[0]!.uuid!;
+    p.query().say(begun(uuid));
+    await flush();
+    expect(p.query().interrupts).toBe(1);
+    p.query().say(result(uuid, true));
+    await stopping;
+    expect(heard.ended("t1")).toMatchObject([{ outcome: "stopped" }]);
+    expect(p.query().stopped).toEqual([]);
+  });
+
+  it("#4312: a Stop while the turn's model is being changed waits for an earlier helper, and never sends the prompt", async () => {
+    const change = Promise.withResolvers<void>();
+    const p = program({ change: change.promise });
+    const { session, heard } = await open(p);
+    await finishedRun(p, session, "t1", [started("helper", "local_agent")]);
+    const starting = session.startTurn({
+      turnId: "t2",
+      text: "Go",
+      files: [],
+      choice: { model: "other", fast: false },
+    });
+    const stopping = session.interruptTurn();
+    await flush();
+    expect(p.query().stopped).toEqual(["helper"]);
+    expect(heard.ended("t2")).toEqual([]);
+    p.query().say(notified("helper"));
+    await stopping;
+    change.resolve();
+    await starting;
+    await flush();
+    expect(heard.ended("t2")).toEqual([{ type: "turn_ended", turnId: "t2", outcome: "stopped" }]);
+    expect(p.query().prompts).toHaveLength(1);
+  });
+
+  it("#4312: in a resumed session, stops every task Claude Code lists or starts outside a turn", async () => {
+    const p = program();
+    const { session } = await open(p, { resumeSessionId: "old" });
+    // Claude Code brings back a helper of the stored conversation, and lists a command it runs.
+    p.query().say(started("resumed-helper", "local_agent"));
+    p.query().say(
+      listed([
+        ["resumed-helper", "local_agent"],
+        ["old-command", "local_bash"],
+      ]),
+    );
+    await flush();
+    const uuid = await begin(p, session, "t1");
+    const stopping = session.interruptTurn();
+    await flush();
+    expect(p.query().stopped).toEqual(["resumed-helper", "old-command"]);
+    p.query().say(result(uuid, true));
+    p.query().say(listed([]));
+    await stopping;
+  });
+
+  it("#4312: the engine closing the session during the wait ends the turn once, and the wait then does nothing", async () => {
+    const p = program();
+    const { session, heard } = await open(p);
+    const uuid = await begin(p, session, "t1");
+    p.query().say(started("helper", "local_agent"));
+    await flush();
+    const stopping = session.interruptTurn();
+    await flush();
+    p.query().say(result(uuid, true));
+    await flush();
+    await session.close();
+    await stopping;
+    expect(heard.ended("t1")).toEqual([{ type: "turn_ended", turnId: "t1", outcome: "stopped" }]);
+    expect(p.query().closed).toBe(true);
+    p.clock.pass(STOP_TASKS_WAIT_MS);
+    await flush();
+    expect(heard.ended("t1")).toHaveLength(1);
+    expect(heard.closed()).toHaveLength(1);
+  });
+
+  it("#4312: what a helper asks while the Stop waits for it is declined, with no card then or on the next run", async () => {
+    const p = program();
+    const { session, heard } = await open(p, { permissionMode: "ask" });
+    const uuid = await begin(p, session, "t1");
+    p.query().say(started("helper", "local_agent"));
+    await flush();
+    const stopping = session.interruptTurn();
+    await flush();
+    p.query().say(result(uuid, true));
+    const signal = new AbortController().signal;
+    const asked = p.query().options.canUseTool!("Bash", { command: "rm -rf build" }, {
+      signal,
+      toolUseID: "toolu_late",
+    } as Parameters<NonNullable<Options["canUseTool"]>>[2]);
+    expect(await asked).toMatchObject({ behavior: "deny" });
+    expect(heard.ended("t1")).toEqual([]);
+    p.query().say(notified("helper"));
+    await stopping;
+    await finishedRun(p, session, "t2", []);
+    expect(heard.events.filter((event) => event.type === "request")).toEqual([]);
+  });
+
+  it("#4312: work the turn itself waited on ends with it, also past the wait, and leaves the program open", async () => {
+    const p = program();
+    const { session, heard } = await open(p);
+    await finishedRun(p, session, "t1", [started("server", "local_bash")]);
+    const uuid = await begin(p, session, "t2");
+    p.query().say(started("build", "local_bash", false));
+    p.query().say(started("reader", "local_agent", false));
+    await flush();
+    const stopping = session.interruptTurn();
+    await flush();
+    p.clock.pass(STOP_TASKS_WAIT_MS);
+    await flush();
+    p.query().say(result(uuid, true));
+    await stopping;
+    await flush();
+    expect(heard.ended("t2")).toEqual([{ type: "turn_ended", turnId: "t2", outcome: "stopped" }]);
+    expect(p.query().closed).toBe(false);
+    expect(heard.closed()).toEqual([]);
+  });
+
+  it("#4312: a turn stopped while its model is being changed isn't taken before it has ended", async () => {
+    const change = Promise.withResolvers<void>();
+    const p = program({ change: change.promise });
+    const { session, heard } = await open(p);
+    await finishedRun(p, session, "t1", [started("helper", "local_agent")]);
+    let returned = false;
+    const choice = { model: "other", fast: false };
+    const starting = session
+      .startTurn({ turnId: "t2", text: "Go", files: [], choice })
+      .then(() => (returned = true));
+    const stopping = session.interruptTurn();
+    change.resolve();
+    await flush();
+    // The change is done and the earlier helper is not: the turn is still open, so it isn't taken.
+    expect(heard.ended("t2")).toEqual([]);
+    expect(returned).toBe(false);
+    p.query().say(notified("helper"));
+    await Promise.all([stopping, starting]);
+    expect(heard.ended("t2")).toHaveLength(1);
+    expect(p.query().prompts).toHaveLength(1);
+  });
+});

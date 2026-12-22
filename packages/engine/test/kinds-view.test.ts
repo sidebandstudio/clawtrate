@@ -2,6 +2,7 @@
 // as every one released before it, reads Codex and Claude Code; one that names fewer than the engine
 // offers is sent nothing of the rest: no subscription, row or offer of them, no bot on one, nor
 // that bot's tasks, search hits or check-ins. Naming them again sends the shell again at once.
+import { tempDir } from "../../../test/temp-dir.ts";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -136,12 +137,12 @@ describe("the agent kinds a connection is sent", () => {
     );
   });
 
-  it("an app that names fewer kinds is told only the subscriptions of those that can answer a question", async () => {
+  it("F-777: an app that names fewer kinds is told only the subscriptions of those that can answer a question", async () => {
     const { held } = record();
     const answering = () =>
       new ScriptedAgent({ turns: [], askOnce: async () => ({ answer: "Amber." }) });
     const agents = new Map(["codex", "opencode", "kiro"].map((kind) => [kind, answering()]));
-    const asker = createAsker({ record: held, agents });
+    const asker = createAsker({ home: tempDir("question-home-"), record: held, agents });
     const { port } = await serve(held, { callers: asker.callers });
     const ask = async (peer: Peer, id: string) => {
       peer.send({ t: "call", id, kind: "agent.ask.subscriptions", payload: {} });
@@ -225,16 +226,20 @@ describe("an answer as an app that reads some kinds is sent it", () => {
     expect(answerForKinds("task.history", listed, kinds, left)).toBe(listed);
   });
 
-  it("keeps the subscriptions of those kinds that can answer a question, and none it can't place", () => {
+  it("F-777: keeps the subscriptions of those kinds that can answer a question, and none it can't place", () => {
     const agentOf = () =>
       new Map([
         ["codex", "codex"],
         ["kiro", "kiro"],
         ["sub-work", "claude"],
       ]);
-    const asked = { subscriptions: ["codex", "kiro", "sub-work", "sub-gone"] };
+    const asked = {
+      subscriptions: ["codex", "kiro", "sub-work", "sub-gone"],
+      asks: { codex: { effort: true }, kiro: { effort: true } },
+    };
     expect(answerForKinds("agent.ask.subscriptions", asked, kinds, left, agentOf)).toEqual({
       subscriptions: ["codex", "sub-work"],
+      asks: { codex: { effort: true } },
     });
     const whole = { subscriptions: ["codex", "sub-work"] };
     expect(answerForKinds("agent.ask.subscriptions", whole, kinds, left, agentOf)).toBe(whole);

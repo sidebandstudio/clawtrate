@@ -1,0 +1,5 @@
+- paragraph: Speech becomes text on this Mac. Nothing is sent until you send it.
+- group "Dictation":
+  - button "Discard"
+  - text: Dictating Clear the transcode cache and keep the old copy 0:02
+  - button "Done"

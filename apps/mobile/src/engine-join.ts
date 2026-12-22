@@ -9,7 +9,13 @@ import {
   type EngineSocket,
   type PairedDevice,
 } from "@clawtrate/engine-client";
-import { deviceNameFor, isEngineLink, parseEngineLink, type EngineLink } from "./engine-link.ts";
+import {
+  deviceNameFor,
+  isEngineLink,
+  isNewerLink,
+  parseEngineLink,
+  type EngineLink,
+} from "./engine-link.ts";
 
 // The code page's contract with what reads and redeems a code (`SetupCodeEntry`).
 export type SetupCodeSource = "scan" | "paste";
@@ -17,6 +23,8 @@ export type SetupCodeSource = "scan" | "paste";
 /** Why a code didn't join this phone to an engine. */
 export type SetupCodeProblem =
   | "invalid"
+  /** A link only a newer Clawtrate can use. */
+  | "newer"
   | "unsafe-address"
   | "expired"
   | "code-refused"
@@ -92,13 +100,19 @@ export const JOIN_WAIT_MS = 20_000;
 export const REVOKE_WAIT_MS = 5_000;
 
 export type EngineJoin = {
-  open: (url: string) => EngineSocket;
+  open: (url: string, pin?: string) => EngineSocket;
   /** The model's machine identifier, as iOS gives it. */
   deviceModel: () => string | null;
   /** On a device, loopback is the phone's own: only the Simulator reaches its computer there. */
   loopback: boolean;
   /** Keeps the session the engine handed over, with the name it was given, and moves onto it. */
-  joined: (host: string, device: PairedDevice, name: string) => Promise<void>;
+  joined: (
+    host: string,
+    device: PairedDevice,
+    name: string,
+    engineId: string,
+    pin?: string,
+  ) => Promise<void>;
   /** A code read from a link, to be scrubbed wherever it could show. */
   learn: (code: string) => void;
   now?: () => number;
@@ -116,7 +130,7 @@ export function engineCodes(join: EngineJoin): SetupCodes {
   const waitMs = join.waitMs ?? JOIN_WAIT_MS;
   let cancel: (() => boolean) | null = null;
 
-  const pair = (url: string, host: string, code: string, name: string) =>
+  const pair = ({ url, host, code, pin }: EngineLink, name: string) =>
     new Promise<Outcome>((resolve) => {
       let sent = false;
       let paired: PairedDevice | null = null;
@@ -129,7 +143,7 @@ export function engineCodes(join: EngineJoin): SetupCodes {
       };
       const client = createEngineClient({
         open: (address) => {
-          const socket = join.open(address);
+          const socket = join.open(address, pin);
           const send = socket.send.bind(socket);
           // The hello carries the code: once it went, the code may be used up.
           socket.send = (data) => {
@@ -162,11 +176,11 @@ export function engineCodes(join: EngineJoin): SetupCodes {
         return went;
       };
       const stop = client.store.subscribe(() => {
-        const { status, error } = client.state.connection;
-        if (status === "connected" && paired) {
+        const { status, error, gatewayId } = client.state.connection;
+        if (status === "connected" && paired && gatewayId) {
           const device = paired;
           end(
-            join.joined(host, device, name).then(
+            join.joined(host, device, name, gatewayId, pin).then(
               () => "paired" as const,
               () => "failed" as const,
             ),
@@ -182,20 +196,21 @@ export function engineCodes(join: EngineJoin): SetupCodes {
 
   return {
     inspect(value) {
+      if (isNewerLink(value)) return { problem: "newer" };
       if (!isEngineLink(value)) return { problem: "invalid" };
       const link = parseEngineLink(value);
-      if (!link) return { problem: "invalid" };
+      if (!link || (link.pin !== undefined && link.loopback)) return { problem: "invalid" };
       join.learn(link.code);
       if (link.loopback && !join.loopback) return { problem: "unsafe-address" };
       return {
         review: {
           url: link.url,
-          engine: link,
+          engine: Object.freeze(link),
           expiresAtMs: now() + ENGINE_CODE_MS,
           redeem: async () => {
             if (cancel) return "code-refused";
             const name = deviceNameFor(join.deviceModel());
-            return pair(link.url, link.host, link.code, name);
+            return pair(link, name);
           },
         },
       };

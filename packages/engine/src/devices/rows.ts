@@ -16,6 +16,8 @@ export interface DeviceRow {
   lastSeenAt: number;
   /** Once the device has shown it holds the token. */
   claimed: boolean;
+  /** The owner marked this pairing on the engine's computer. */
+  ownerDevice: boolean;
   /** Where its notifications go while it has no socket open; null when it gave none. */
   pushAddress: string | null;
   /** What it chose about them, given with the address; null with none. */
@@ -26,13 +28,15 @@ export interface DeviceRow {
 
 export interface DeviceRows {
   all(): DeviceRow[];
-  insert(row: DeviceRow): void;
+  /** A new session always starts unmarked. */
+  insert(row: Omit<DeviceRow, "ownerDevice">): void;
   remove(id: string): void;
   /** Removes a machine's session, keeping its token's hash to tell that machine it ended. */
   endMachine(id: string, tokenHash: string): void;
   /** The ended machine session whose token has this hash, or undefined. */
   endedMachine(tokenHash: string): string | undefined;
   rename(id: string, name: string): void;
+  setOwnerDevice(id: string, ownerDevice: boolean): boolean;
   seen(id: string, at: number): void;
   claim(id: string): void;
   setPush(
@@ -57,6 +61,7 @@ const toRow = (row: Record<string, unknown>): DeviceRow => ({
   createdAt: Number(row.created_at),
   lastSeenAt: Number(row.last_seen_at),
   claimed: row.claimed === 1,
+  ownerDevice: row.owner_device === 1,
   pushAddress: row.push_address == null ? null : String(row.push_address),
   pushChoices:
     row.push_choices_json == null
@@ -99,6 +104,9 @@ export function deviceRows(db: DatabaseSync): DeviceRows {
       return row === undefined ? undefined : String(row.id);
     },
     rename: (id, name) => void db.prepare("UPDATE devices SET name = ? WHERE id = ?").run(name, id),
+    setOwnerDevice: (id, ownerDevice) =>
+      db.prepare("UPDATE devices SET owner_device = ? WHERE id = ?").run(ownerDevice ? 1 : 0, id)
+        .changes === 1,
     seen: (id, at) =>
       void db.prepare("UPDATE devices SET last_seen_at = ? WHERE id = ?").run(at, id),
     claim: (id) => void db.prepare("UPDATE devices SET claimed = 1 WHERE id = ?").run(id),

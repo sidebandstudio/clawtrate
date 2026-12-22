@@ -7,6 +7,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { keptBot } from "./bot-folder.ts";
 import { seedBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
@@ -15,11 +16,11 @@ async function botSettings(page: Page, name: string) {
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${name}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
     .click();
   if (!(await page.getByTestId("work-panel").isVisible()))
     await page.keyboard.press("ControlOrMeta+\\");
-  await page.getByRole("button", { name: "Bot settings" }).click();
+  await openBotSettings(page);
   const settings = page.getByTestId("bot-settings");
   await expect(settings).toBeVisible();
   return settings;
@@ -38,12 +39,12 @@ test("F-042: the model chosen in a bot's settings is the engine's, and read back
   await model.click();
   await page
     .getByRole("menu", { name: "Model" })
-    .getByRole("menuitemradio", { name: "Codex's default" })
+    .getByRole("menuitemradio", { name: "Codex picks" })
     .click();
-  await expect(model).toHaveAccessibleName("Model: Codex's default");
+  await expect(model).toHaveAccessibleName("Model: Codex picks");
   await expect.poll(() => keptBot(botId)?.model).toBeNull();
   settings = await botSettings(page, "Linden");
-  await expect(settings.getByTestId("model-select")).toHaveAccessibleName("Model: Codex's default");
+  await expect(settings.getByTestId("model-select")).toHaveAccessibleName("Model: Codex picks");
 
   // A model the menu doesn't list, by its id.
   await settings.getByTestId("model-select").click();

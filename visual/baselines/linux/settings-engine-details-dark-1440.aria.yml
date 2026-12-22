@@ -6,12 +6,14 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
-    - button "Machines"
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "This Mac, running."
@@ -21,6 +23,6 @@
   - button "Back to This Mac"
   - heading "Details" [level=3]
   - term: Version
-  - definition: 2026.10.6
+  - definition: 0.1.0
   - status
 - status

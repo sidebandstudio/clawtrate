@@ -1,4 +1,4 @@
-// "Regenerate name" and a queued message's "Send now" through the session, against a real engine
+// "Regenerate name" and a queued message's "Tell it now" through the session, against a real engine
 // in this process.
 import type { NameTaskInput, ScriptStep } from "@clawtrate/agents";
 import {
@@ -57,7 +57,7 @@ function shelfRow(message: OutgoingMessage, taskKey: string): string {
   const refuse = () => Promise.reject(new Error("not in this test"));
   const bridge: ClawtrateBridge = {
     desktopUpdates: noDesktopUpdates,
-    info: { kind: "desktop", version: "test", devGateway: null },
+    info: { kind: "desktop", version: "test" },
     getState: () => {
       throw new Error("not in this test");
     },
@@ -71,6 +71,7 @@ function shelfRow(message: OutgoingMessage, taskKey: string): string {
     taskKey,
     stopping: false,
     asking: false,
+    steers: true,
     act: () => {},
     onTakenBack: () => {},
     onNotice: () => {},
@@ -182,7 +183,7 @@ describe("Regenerate name on the engine", () => {
   });
 });
 
-describe("Send now on the engine", () => {
+describe("Tell it now on the engine", () => {
   it("starts a queued message's turn first when none is running, the others in their order", async () => {
     const turns = held();
     const { address, agent } = await engine(turns.turns, { agent: { clock: turns.clock } });
@@ -214,7 +215,7 @@ describe("Send now on the engine", () => {
     expect(started.map((turn) => turn.turnId)).toEqual([three, one, two]);
   });
 
-  it("lists a message queued in a task with nothing running, with Send now, and starts it first", async () => {
+  it("lists a message queued in a task with nothing running, with Tell it now, and starts it first", async () => {
     const turns = held();
     const { address } = await engine(turns.turns, { agent: { clock: turns.clock } });
     const me = await peer(address);
@@ -233,7 +234,9 @@ describe("Send now on the engine", () => {
       [two.messageId, "queued"],
       [three.messageId, "queued"],
     ]);
-    expect(shelfRow(queued.outbox[1]!, key)).toBe("Queued Three Send now Cancel");
+    expect(shelfRow(queued.outbox[1]!, key)).toBe(
+      "Sends when it&#x27;s done Three Tell it now Cancel",
+    );
 
     // A check-in's message queued the same way is drawn as a message: it can't be sent now.
     const { made } = await me.client.command("checkin.create", {

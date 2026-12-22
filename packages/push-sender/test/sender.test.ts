@@ -1,17 +1,21 @@
 // The push sender against a stand-in APNs: registering, each kind's alert, a gone address, the
 // limits, the Node entry's settings, and what it logs.
-import { randomBytes } from "node:crypto";
+import { createECDH, randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { BRIEF_MAX_BYTES, BRIEF_MAX_CHARS, sealBrief } from "../../engine/src/devices/brief.ts";
 import { APNS_TOKEN_MS, createApns } from "../src/apns.ts";
 import {
+  apnsPayload,
+  APPROVAL_CATEGORY,
   createHandler,
   GONE_LINE,
   MAX_BODY_BYTES,
   MAX_BRIEF_CHARS,
+  MAX_ID_CHARS,
   PUSH_WINDOW_MS,
   PUSH_WORDS,
   PUSHES_PER_ADDRESS,
@@ -19,7 +23,7 @@ import {
   REGISTERS_PER_CLIENT,
   REGISTERS_PER_WINDOW,
 } from "../src/handler.ts";
-import { REQUIRED_SETTINGS, startSender } from "../src/main.ts";
+import { clientOf, REQUIRED_SETTINGS, startSender } from "../src/main.ts";
 import { openStore } from "../src/store.ts";
 import { standInApns } from "./apns-stand-in.ts";
 
@@ -126,6 +130,7 @@ describe("the push sender", () => {
       "question",
       "failed",
       "routine",
+      "disconnected",
     ]);
     for (const kind of Object.keys(PUSH_WORDS)) {
       expect((await push(address, kind)).status).toBe(200);
@@ -158,6 +163,84 @@ describe("the push sender", () => {
     expect(sent.aps).toMatchObject({ "mutable-content": 1 });
     expect(JSON.stringify({ ...sent, brief: undefined })).not.toContain("Otto");
     expect(Buffer.byteLength(JSON.stringify(sent))).toBeLessThanOrEqual(4096);
+  });
+
+  it("#2532: says a run its machine cut off is unconfirmed, never that it failed", async () => {
+    const { apnsStandIn, register, push } = await setUp();
+    const address = await register({ apnsToken: TOKEN, environment: "production" });
+    expect((await push(address, "disconnected")).status).toBe(200);
+    expect(apnsStandIn.pushed.at(-1)?.payload).toMatchObject({
+      aps: { alert: { body: "Disconnected. We couldn't confirm how this run ended." } },
+      kind: "disconnected",
+    });
+  });
+
+  it("F-709: the largest sealed brief fits APNs even when every id needs JSON escaping", async () => {
+    const { apnsStandIn, register, push } = await setUp();
+    const address = await register({ apnsToken: TOKEN, environment: "production" });
+    const phone = createECDH("prime256v1");
+    const key = {
+      p256dh: phone.generateKeys().toString("base64url"),
+      auth: randomBytes(16).toString("base64url"),
+    };
+    const text = "é".repeat(BRIEF_MAX_BYTES - BRIEF_MAX_CHARS).padEnd(BRIEF_MAX_CHARS, "a");
+    const brief = sealBrief(key, text);
+    expect(brief).toHaveLength(MAX_BRIEF_CHARS);
+    const id = '"'.repeat(MAX_ID_CHARS);
+    for (const kind of Object.keys(PUSH_WORDS)) {
+      const response = await push(address, kind, { engineId: id, botId: id, taskId: id, brief });
+      expect(response.status).toBe(200);
+      const { payload } = apnsStandIn.pushed.at(-1)!;
+      expect(payload.brief).toBe(brief);
+      expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThanOrEqual(4096);
+    }
+  });
+
+  it("#3754: gives an approval its answer category and ids, only with both ids, and never at the brief's cost", async () => {
+    const { apnsStandIn, register, push } = await setUp();
+    const address = await register({ apnsToken: TOKEN, environment: "production" });
+    const ids = { turnId: "turn-1", requestId: "call-1" };
+    expect((await push(address, "approval", ids)).status).toBe(200);
+    expect(apnsStandIn.pushed.at(-1)?.payload).toEqual({
+      aps: {
+        alert: { title: "Clawtrate", body: PUSH_WORDS.approval },
+        sound: "default",
+        category: APPROVAL_CATEGORY,
+      },
+      engineId: "engine-1",
+      botId: "bot-1",
+      taskId: "task-1",
+      kind: "approval",
+      ...ids,
+    });
+    // A device the engine gives no ids, one that can't approve, gets the notification as before.
+    expect((await push(address, "approval")).status).toBe(200);
+    expect(apnsStandIn.pushed.at(-1)?.payload).toEqual({
+      aps: { alert: { title: "Clawtrate", body: PUSH_WORDS.approval }, sound: "default" },
+      engineId: "engine-1",
+      botId: "bot-1",
+      taskId: "task-1",
+      kind: "approval",
+    });
+    for (const more of [
+      { turnId: "turn-1" },
+      { requestId: "call-1" },
+      { ...ids, requestId: "" },
+      { ...ids, turnId: 7 },
+      { ...ids, requestId: "x".repeat(MAX_ID_CHARS + 1) },
+    ]) {
+      expect((await push(address, "approval", more)).status).toBe(400);
+    }
+    expect((await push(address, "question", ids)).status).toBe(400);
+    expect(apnsStandIn.pushed).toHaveLength(2);
+
+    // At the largest brief and ids, the brief stays and the notification only opens the task.
+    const id = '"'.repeat(MAX_ID_CHARS);
+    const brief = "A".repeat(MAX_BRIEF_CHARS);
+    const largest = { kind: "approval", engineId: id, botId: id, taskId: id, brief } as const;
+    const payload = apnsPayload({ ...largest, approval: { turnId: id, requestId: id } });
+    expect(payload).toEqual(apnsPayload(largest));
+    expect(Buffer.byteLength(JSON.stringify(payload))).toBeLessThanOrEqual(4096);
   });
 
   it("refuses an engine body it can't read, and an unknown kind", async () => {
@@ -382,5 +465,44 @@ describe("the push sender on Node", () => {
     expect(traced).toBe(405);
     expect((await fetch(`${base}/register`, { method: "POST", body: "{}" })).status).toBe(400);
     expect(lines).toEqual([`The push sender listens on port ${sender.port}.`]);
+  });
+
+  it("takes the client from the proxy's X-Forwarded-For only on loopback", () => {
+    expect(clientOf("127.0.0.1", "198.51.100.7")).toBe("198.51.100.7");
+    expect(clientOf("::1", "203.0.113.1, 198.51.100.7")).toBe("198.51.100.7");
+    expect(clientOf("::ffff:127.0.0.1", ["203.0.113.1", "198.51.100.7"])).toBe("198.51.100.7");
+    expect(clientOf("127.0.0.1", undefined)).toBe("127.0.0.1");
+    expect(clientOf("127.0.0.1", " ")).toBe("127.0.0.1");
+    expect(clientOf("203.0.113.5", "198.51.100.7")).toBe("203.0.113.5");
+  });
+
+  it("counts each phone behind the proxy on its own", async () => {
+    const apnsStandIn = await standInApns();
+    onTestFinished(() => apnsStandIn.close());
+    const { dir, keyFile } = settings();
+    writeFileSync(keyFile, apnsStandIn.key.pem);
+    const sender = await startSender(
+      {
+        CLAWTRATE_PUSH_APNS_KEY_FILE: keyFile,
+        CLAWTRATE_PUSH_APNS_KEY_ID: apnsStandIn.key.keyId,
+        CLAWTRATE_PUSH_APNS_TEAM_ID: apnsStandIn.key.teamId,
+        CLAWTRATE_PUSH_DATABASE: join(dir, "push.db"),
+        CLAWTRATE_PUSH_APNS_ORIGIN: apnsStandIn.origin,
+        CLAWTRATE_PUSH_PORT: "0",
+      },
+      () => {},
+    );
+    onTestFinished(() => sender.close());
+    const register = (phone: string) =>
+      fetch(`http://127.0.0.1:${sender.port}/register`, {
+        method: "POST",
+        headers: { "x-forwarded-for": phone },
+        body: JSON.stringify({ apnsToken: TOKEN, environment: "production" }),
+      }).then((answer) => answer.status);
+    for (let made = 0; made < REGISTERS_PER_CLIENT; made += 1) {
+      expect(await register(CLIENT)).toBe(200);
+    }
+    expect(await register(CLIENT)).toBe(429);
+    expect(await register("203.0.113.9")).toBe(200);
   });
 });

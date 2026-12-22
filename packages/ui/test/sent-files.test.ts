@@ -16,10 +16,17 @@ import {
 
 const shot: SentAttachment = { fileName: "shot.png", mimeType: "image/png", sizeBytes: 2_048 };
 const notes: SentAttachment = { fileName: "notes.txt", mimeType: "text/plain", sizeBytes: 10 };
+/** Over 5 MB: drawn from a copy this device makes. */
 const large: SentAttachment = {
   fileName: "large.png",
   mimeType: "image/png",
   sizeBytes: 5_242_881,
+};
+/** Over the most a person can send: no picture drawn. */
+const huge: SentAttachment = {
+  fileName: "huge.png",
+  mimeType: "image/png",
+  sizeBytes: 33_554_433,
 };
 const drawing: SentAttachment = {
   fileName: "drawing.svg",
@@ -44,12 +51,18 @@ function render(files: SentAttachment[], messageKey: string | null): HTMLLikeRes
 type HTMLLikeResult = { html: string; kinds: string[] };
 
 describe("F-557: your files on your message", () => {
-  it("F-557: a picture this app may hold is asked for; a file, one over 5 MB and a type not drawn are named with their size, in order", () => {
-    const { html, kinds } = render([shot, notes, large, drawing], "m1:user");
-    expect(kinds).toEqual(["sent-picture:loading", "sent-file", "sent-file", "sent-file"]);
+  it("F-557: a picture this app may hold is asked for, one over 5 MB too; a file, one over 32 MB and a type not drawn are named with their size, in order", () => {
+    const { html, kinds } = render([shot, notes, large, huge, drawing], "m1:user");
+    expect(kinds).toEqual([
+      "sent-picture:loading",
+      "sent-file",
+      "sent-picture:loading",
+      "sent-file",
+      "sent-file",
+    ]);
     expect(html.indexOf("notes.txt")).toBeLessThan(html.indexOf("large.png"));
-    expect(html.indexOf("large.png")).toBeLessThan(html.indexOf("drawing.svg"));
-    expect(html).toContain("5.0 MB");
+    expect(html.indexOf("huge.png")).toBeLessThan(html.indexOf("drawing.svg"));
+    expect(html).toContain("32.0 MB");
     expect(html).not.toContain("<img");
   });
 

@@ -1,11 +1,19 @@
-// The Work pane's Instructions tab: the bot's AGENTS.md in an editor a person types in and saves,
-// with what Clawtrate keeps of the file itself shown apart and read only, then its Personality
-// (SOUL.md) and Memory a press away. It edits through the same drafts and saves as the bot's
-// Settings page (`useInstructionsEditor`): a draft outlives the pane and the window, and a save is
-// held to the file as it was read, so a file changed elsewhere is shown, never overwritten unasked.
+// A bot's instructions, as a page of its Settings: its AGENTS.md (How it works) or its SOUL.md
+// (Personality) in an editor a person types in and saves, with what Clawtrate keeps of AGENTS.md
+// itself shown apart and read only. It edits through the drafts and saves of `useInstructionsEditor`:
+// a draft outlives the pane and the window, and a save is held to the file as it was read, so a
+// file changed elsewhere is shown, never overwritten unasked. A file's preview is parsed in the
+// background, with the file reader's limits, for anyone who can read it; a structured personality
+// on the engine, and "View personality" on the job's row, open Personality on it.
 
-import type { ConnectionState, HostInfo, InstructionFile, InstructionRead } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import {
+  guideReading,
+  isJobDocument,
+  type ConnectionState,
+  type InstructionFile,
+  type InstructionRead,
+} from "@clawtrate/core";
+import { useRef, useState } from "react";
 import {
   BackIcon,
   CheckIcon,
@@ -14,13 +22,13 @@ import {
   EditIcon,
   ExpandIcon,
   EyeIcon,
-  FileIcon,
   LockIcon,
 } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { BotMemory } from "../memory/BotMemory.tsx";
 import { FILE_TITLE, useInstructionsEditor } from "../bots/Instructions.tsx";
 import { GrantedBar, Note } from "../bots/parts.tsx";
+import { useMarkdownPreview } from "../bots/Personality.tsx";
+import { PartArt } from "./art/PartArt.tsx";
 
 /** The line under each file's name. */
 export const FILE_ABOUT: Record<InstructionFile, string> = {
@@ -44,143 +52,103 @@ export function sheetStatus(state: {
   return state.preview ? "Preview" : "Type to edit";
 }
 
-type Sub = "SOUL.md" | "memory" | null;
-
 export function InstructionsTab({
   botId,
   name,
+  file,
   connection,
-  info,
   visible,
   announce,
+  onBack,
   wide = false,
   onWide = () => {},
+  preview = false,
 }: {
   botId: string;
   name: string;
+  file: InstructionFile;
   connection: ConnectionState;
-  info: HostInfo;
   visible: boolean;
   announce: (text: string) => void;
+  onBack: () => void;
   /** The pane is widened for the editor, and the way to widen it or give the width back. */
   wide?: boolean;
   onWide?: (wide: boolean) => void;
+  /** Opened by "View personality": the sheet starts on its preview. */
+  preview?: boolean;
 }) {
-  const editor = useInstructionsEditor({ botId, connection, info, visible, announce });
-  const [sub, setSub] = useState<Sub>(null);
-  const subTitle = useRef<HTMLHeadingElement>(null);
-  const opener = useRef<Sub>(null);
-  const rows = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (sub !== null) subTitle.current?.focus();
-    else if (opener.current !== null) {
-      rows.current?.querySelector<HTMLElement>(`[data-open="${opener.current}"]`)?.focus();
-      opener.current = null;
-    }
-  }, [sub]);
-  const open = (to: Exclude<Sub, null>) => {
-    opener.current = to;
-    setSub(to);
-  };
-  const back = () => setSub(null);
-
-  if (sub === "memory")
-    return (
-      <div className="ins" data-testid="instructions-tab">
-        <BotMemory
-          botId={botId}
-          name={name}
-          connection={connection}
-          info={info}
-          visible={visible}
-          announce={announce}
-          onBack={back}
-        />
-      </div>
-    );
-
+  const editor = useInstructionsEditor({ botId, connection, visible, announce });
   const { reads, readError, online } = editor;
-  const agents = reads?.find((read) => read.name === "AGENTS.md");
-  const soul = reads?.find((read) => read.name === "SOUL.md");
-  const body = (
-    <>
-      {editor.granted && <GrantedBar />}
-      {!online && (
-        <p className="b-hint">Connect to {editor.place.where} to read the instructions.</p>
-      )}
-      {online && !reads && !readError && <p role="status">Loading instructions…</p>}
-      {readError && !reads && (
-        <p role="alert">
-          Couldn't read the instructions. {readError}{" "}
-          <button type="button" className="button" onClick={editor.retry}>
-            Try again
-          </button>
-        </p>
-      )}
-    </>
-  );
-
-  if (sub === "SOUL.md")
-    return (
-      <div className="ins" data-testid="instructions-tab">
-        <div className="ins-subhead">
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label="Back to instructions"
-            title="Back"
-            onClick={back}
-          >
-            <BackIcon />
-          </button>
-          <h3 ref={subTitle} tabIndex={-1}>
-            Personality
-          </h3>
-        </div>
-        {body}
-        {soul && <Sheet read={soul} editor={editor} name={name} wide={wide} onWide={onWide} />}
-      </div>
-    );
-
+  const read = reads?.find((each) => each.name === file);
   return (
     <div className="ins" data-testid="instructions-tab">
-      {body}
-      {agents && <Sheet read={agents} editor={editor} name={name} wide={wide} onWide={onWide} />}
-      {agents && agents.guide !== "" && <Guidance text={agents.guide} />}
-      {reads && (
-        <div className="ins-links" ref={rows}>
-          <button
-            type="button"
-            className="ins-link"
-            data-open="SOUL.md"
-            onClick={() => open("SOUL.md")}
-          >
-            <span className="ins-link-name">Personality</span>
-            <span className="ins-link-tail">
-              {soul && editor.changed.includes(soul) ? "Draft" : "SOUL.md"}
-            </span>
-            <ChevronIcon />
-          </button>
-          <button
-            type="button"
-            className="ins-link"
-            data-open="memory"
-            onClick={() => open("memory")}
-          >
-            <span className="ins-link-name">Memory</span>
-            <span className="ins-link-tail">MEMORY.md</span>
-            <ChevronIcon />
-          </button>
-        </div>
+      <div className="b-subhead">
+        <button
+          type="button"
+          className="icon-button"
+          data-variant="quiet"
+          aria-label="Back to settings"
+          // Leaving unmounts the editor: a save still out would land with no page to settle it.
+          disabled={editor.saving}
+          onClick={onBack}
+        >
+          <BackIcon />
+        </button>
+        <h3 tabIndex={-1} data-bs-focus="">
+          {FILE_TITLE[file]}
+        </h3>
+      </div>
+      {editor.missing ? (
+        <p role="alert">
+          {editor.missing.title} {editor.missing.reason}
+        </p>
+      ) : (
+        <>
+          {editor.granted && <GrantedBar />}
+          {!online && (
+            <p className="b-hint">Connect to {editor.place.where} to read the instructions.</p>
+          )}
+          {online && !reads && !readError && <p role="status">Loading instructions…</p>}
+          {readError && !reads && (
+            <p role="alert">
+              Couldn't read the instructions. {readError}{" "}
+              <button type="button" className="button" onClick={editor.retry}>
+                Try again
+              </button>
+            </p>
+          )}
+          {read && (
+            <Sheet
+              read={read}
+              editor={editor}
+              name={name}
+              wide={wide}
+              onWide={onWide}
+              // A structured personality on the engine is read first.
+              startOnPreview={
+                preview ||
+                (file === "SOUL.md" &&
+                  connection.engine === true &&
+                  !read.tooLong &&
+                  isJobDocument(read.text.replace(/\n$/, "")))
+              }
+            />
+          )}
+          {read && file === "AGENTS.md" && read.guide !== "" && <Guidance text={read.guide} />}
+        </>
       )}
     </div>
   );
 }
 
-/** Clawtrate's own part of the file: shown, folded, and never a field. */
+/**
+ * Clawtrate's own part of the file: shown, folded, and never a field. Its markers and notice are
+ * left out and the rest is drawn as a message's Markdown is; a section out of shape is shown as
+ * its text.
+ */
 function Guidance({ text }: { text: string }) {
   const [open, setOpen] = useState(false);
+  const reading = guideReading(text);
   return (
     <div className="ins-guidance" data-testid="instructions-guidance">
       <button
@@ -196,11 +164,34 @@ function Guidance({ text }: { text: string }) {
       </button>
       {open && (
         <div id="instructions-guidance-text">
-          <p>Clawtrate keeps this part of AGENTS.md apart from your edits.</p>
-          <pre>{text.trimEnd()}</pre>
+          <p>Clawtrate keeps this part of AGENTS.md separate from your edits.</p>
+          {reading === null ? <pre>{text.trimEnd()}</pre> : <Markdown text={reading} />}
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * A file's preview, parsed in the background with the file reader's limits and drawn as a
+ * message's Markdown is. One that can't be drawn points to Edit where Edit is offered, and is the
+ * file's text where it isn't.
+ */
+function SheetPreview({ text, editable }: { text: string; editable: boolean }) {
+  const result = useMarkdownPreview(text);
+  if (!result)
+    return (
+      <p className="ins-empty" role="status">
+        Preparing preview…
+      </p>
+    );
+  if ("tree" in result) return <Markdown text={text} tree={result.tree} />;
+  return editable ? (
+    <p className="ins-empty" role="status">
+      Couldn't show the preview. Choose Edit to read the text.
+    </p>
+  ) : (
+    <pre>{text}</pre>
   );
 }
 
@@ -213,20 +204,27 @@ function Sheet({
   name,
   wide,
   onWide,
+  startOnPreview = false,
 }: {
   read: InstructionRead;
   editor: Editor;
   name: string;
   wide: boolean;
   onWide: (wide: boolean) => void;
+  startOnPreview?: boolean;
 }) {
   const { canEdit, saving, outcomes, needsAdmin } = editor;
-  const [preview, setPreview] = useState(false);
+  // A file too long to edit is read only in part, and has no preview.
+  const [preview, setPreview] = useState(startOnPreview && !read.tooLong);
   const area = useRef<HTMLTextAreaElement>(null);
   const draft = editor.draftOf(read);
   const outcome = outcomes[read.name];
   const unsaved = editor.changed.includes(read);
   const editable = canEdit && !read.tooLong;
+  // On a conflict, "Save mine over it" saves over the file as it is now, so the draft is measured
+  // against that version: its line endings or Clawtrate's section may have grown.
+  const sizedOn = outcome?.kind === "changed" ? outcome.now : draft.base;
+  const tooLongError = editable ? editor.tooLongErrorOf(sizedOn, draft.text) : null;
   const id = `ins-${read.name.replace(".", "-")}`;
   const status = sheetStatus({
     canEdit,
@@ -241,7 +239,7 @@ function Sheet({
   const onKeyDown = (event: React.KeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
-      if (editable && unsaved) save();
+      if (editable && unsaved && tooLongError === null) save();
     } else if (event.key === "Escape" && preview) {
       event.preventDefault();
       event.stopPropagation();
@@ -263,15 +261,13 @@ function Sheet({
       onKeyDown={onKeyDown}
     >
       <header>
-        <span className="ins-mark" aria-hidden="true">
-          <FileIcon />
-        </span>
+        <PartArt part={read.name} size={33} />
         <div className="ins-title">
           <strong id={`${id}-name`}>{read.name}</strong>
           <span>{FILE_ABOUT[read.name]}</span>
         </div>
-        {editable &&
-          (preview ? (
+        {editable ? (
+          preview ? (
             <button
               type="button"
               className="button"
@@ -294,7 +290,23 @@ function Sheet({
             >
               <EyeIcon />
             </button>
-          ))}
+          )
+        ) : (
+          // Read only, the preview is the same toggle, pressed while it shows: there is no Edit.
+          !read.tooLong && (
+            <button
+              type="button"
+              className="icon-button"
+              data-variant="quiet"
+              aria-label="Preview formatting"
+              aria-pressed={preview}
+              title="Preview formatting"
+              onClick={() => setPreview(!preview)}
+            >
+              <EyeIcon />
+            </button>
+          )
+        )}
         <button
           type="button"
           className="icon-button ins-wide"
@@ -341,17 +353,21 @@ function Sheet({
           ) : shown.trim() === "" ? (
             <p className="ins-empty">Nothing written yet.</p>
           ) : preview ? (
-            <Markdown text={shown} />
+            <SheetPreview text={shown} editable={editable} />
           ) : (
             <pre>{shown}</pre>
           )}
         </div>
       )}
-      {outcome?.kind === "failed" && (
+      {tooLongError ? (
+        <p className="b-field-error" role="alert">
+          {tooLongError}
+        </p>
+      ) : outcome?.kind === "failed" ? (
         <p className="b-field-error" role="alert">
           Couldn't save. {outcome.error} Your text is kept here.
         </p>
-      )}
+      ) : null}
       {outcome?.kind === "unknown" && (
         <Note tone="warn">
           Clawtrate couldn't read {read.name} back: {outcome.error} Your text is kept here. Check
@@ -379,7 +395,12 @@ function Sheet({
               type="button"
               className="button"
               data-size="sm"
-              disabled={saving || !canEdit || outcome.now.tooLong}
+              disabled={
+                saving ||
+                !canEdit ||
+                outcome.now.tooLong ||
+                editor.tooLongErrorOf(outcome.now, draft.text) !== null
+              }
               onClick={async () => {
                 editor.setSaving(true);
                 const done = await editor.saveFile(read.name, draft.text, outcome.now, true);
@@ -428,7 +449,7 @@ function Sheet({
             className="button"
             data-variant="primary"
             title="Save changes (⌘S or Ctrl+S)"
-            disabled={!unsaved || saving}
+            disabled={!unsaved || saving || tooLongError !== null}
             onClick={save}
           >
             Save

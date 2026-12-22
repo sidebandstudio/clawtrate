@@ -110,6 +110,37 @@ describe("routines on the engine", () => {
     expect(listed(me)[0]).toMatchObject({ enabled: false, nextRunAt: null });
     expect(await toggle(true)).toMatchObject({ status: "saved", routine: { enabled: true } });
 
+    // A pause names its change, and its Undo, naming it, puts it back.
+    const undoOf = (enabled: boolean, ifChange: string | null) =>
+      me.apply({
+        type: "setRoutineEnabled",
+        id,
+        enabled,
+        ifChange,
+        listedOn: listedOn(me),
+        stamp: stamp(me.client),
+      });
+    const paused = await toggle(false);
+    if (paused.status !== "saved" || typeof paused.change !== "string")
+      throw new Error("no change");
+    expect(await undoOf(true, paused.change)).toMatchObject({
+      status: "saved",
+      routine: { enabled: true },
+    });
+    // Once another change came after it, its Undo does nothing, and says the routine changed.
+    const again = await toggle(false);
+    if (again.status !== "saved" || typeof again.change !== "string") throw new Error("no change");
+    await toggle(true);
+    await toggle(false);
+    expect(await undoOf(true, again.change)).toMatchObject({
+      status: "conflict",
+      current: { enabled: false },
+    });
+    // A switch that changed nothing names no change, and its Undo sends nothing.
+    expect(await toggle(false)).toMatchObject({ status: "saved", change: null });
+    expect(await undoOf(true, null)).toMatchObject({ status: "conflict" });
+    expect(await toggle(true)).toMatchObject({ status: "saved", routine: { enabled: true } });
+
     const ran = await me.apply({
       type: "runRoutineNow",
       id,
@@ -142,9 +173,157 @@ describe("routines on the engine", () => {
       listedOn: listedOn(me),
       stamp: stamp(me.client),
     });
-    expect(removed).toEqual({ status: "removed" });
+    // Kept for an hour, so Undo can put it back: the engine said so as it welcomed this connection.
+    expect(me.client.state.connection.routineRestore).toBe(true);
+    expect(removed).toEqual({ status: "removed", restorable: true, change: expect.any(String) });
     expect(listed(me)).toEqual([]);
     expect(await me.apply({ type: "readRoutine", id })).toBeNull();
+
+    // Undo: put back as it was, with its run.
+    const restore = { type: "restoreRoutine", id, stamp: stamp(me.client) } as const;
+    expect(await me.apply({ ...restore, listedOn: listedOn(me) })).toEqual({ status: "restored" });
+    await until(me.client, (state) => state.routines.routines.some((each) => each.id === id));
+    expect(await me.apply({ type: "readRoutine", id })).toMatchObject({ id, enabled: true });
+    expect((await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs).toHaveLength(1);
+    // Nothing more to put back: it is no longer deleted.
+    expect(await me.apply({ ...restore, listedOn: listedOn(me) })).toEqual({ status: "gone" });
+    // Deleted again: the first delete's Undo can't put back this one.
+    if (removed.status !== "removed" || removed.change === undefined) throw new Error("no change");
+    await me.apply({ type: "removeRoutine", id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    expect(
+      await me.apply({ ...restore, ifChange: removed.change, listedOn: listedOn(me) }),
+    ).toEqual({ status: "conflict" });
+    expect(await me.apply({ type: "readRoutine", id })).toBeNull();
+  });
+
+  it("lists a routine put back even when a list read from before its delete answers after", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "one",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not made");
+    const id = made.routine.id;
+    const origin = () => ({ id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    expect(
+      (await me.apply({ type: "setRoutineEnabled", ...origin(), enabled: false })).status,
+    ).toBe("saved");
+    await until(me.client, (state) => state.routines.routines[0]?.enabled === false);
+    const reload = () => me.apply({ type: "refreshRoutines" });
+    await reload();
+    // One list read, made before the delete, answers only after the Undo.
+    const read = me.client.read.bind(me.client);
+    const got = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let first = true;
+    vi.spyOn(me.client, "read").mockImplementation(async (kind, payload) => {
+      const data = await read(kind, payload);
+      if (kind === "checkins.list" && first) {
+        first = false;
+        got.resolve();
+        await release.promise;
+      }
+      return data;
+    });
+    const pending = reload();
+    await got.promise;
+    expect((await me.apply({ type: "removeRoutine", ...origin() })).status).toBe("removed");
+    expect(listed(me)).toEqual([]);
+    const restoring = me.apply({ type: "restoreRoutine", ...origin() });
+    await vi.waitFor(async () =>
+      expect(await me.apply({ type: "readRoutine", id })).toMatchObject({ id, enabled: false }),
+    );
+    release.resolve();
+    await pending;
+    expect((await restoring).status).toBe("restored");
+    expect(listed(me).map((each) => each.id)).toEqual([id]);
+    await reload();
+    expect(listed(me).map((each) => each.id)).toEqual([id]);
+  });
+
+  it("lists a routine put back even when a read from before its delete could not read it whole", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const add = async (key: string) => {
+      const made = await me.apply({
+        type: "createRoutine",
+        input: { ...routine(botId), name: key },
+        key,
+        stamp: stamp(me.client),
+      });
+      if (made.status !== "saved") throw new Error("not made");
+      return made.routine.id;
+    };
+    const id = await add("First");
+    const second = await add("Second");
+    const origin = () => ({ id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    expect(
+      (await me.apply({ type: "setRoutineEnabled", ...origin(), enabled: false })).status,
+    ).toBe("saved");
+    const reload = () => me.apply({ type: "refreshRoutines" });
+    await reload();
+    await reload();
+    expect(listed(me)).toHaveLength(2);
+    // A read lists both before the delete, finds the first gone, and reads the second only after
+    // the Undo.
+    const read = me.client.read.bind(me.client);
+    const gotList = Promise.withResolvers<void>();
+    const releaseList = Promise.withResolvers<void>();
+    const gotMissing = Promise.withResolvers<void>();
+    const gotSlow = Promise.withResolvers<void>();
+    const releaseSlow = Promise.withResolvers<void>();
+    let held = false;
+    vi.spyOn(me.client, "read").mockImplementation(async (kind, payload) => {
+      try {
+        const data = await read(kind, payload);
+        if (kind === "checkins.list" && !held && JSON.stringify(data).includes("Renamed")) {
+          held = true;
+          gotList.resolve();
+          await releaseList.promise;
+        }
+        if (kind === "checkin.get" && payload?.checkInId === second && held) {
+          gotSlow.resolve();
+          await releaseSlow.promise;
+        }
+        return data;
+      } catch (error) {
+        if (kind === "checkin.get" && payload?.checkInId === id) gotMissing.resolve();
+        throw error;
+      }
+    });
+    await me.client.command("checkin.update", { checkInId: second, name: "Renamed" });
+    const pending = reload();
+    await gotList.promise;
+    const removed = await me.apply({ type: "removeRoutine", ...origin() });
+    if (removed.status !== "removed") throw new Error("not deleted");
+    releaseList.resolve();
+    await Promise.all([gotMissing.promise, gotSlow.promise]);
+    const restoring = me.apply({
+      type: "restoreRoutine",
+      ...origin(),
+      ...(removed.change === undefined ? {} : { ifChange: removed.change }),
+    });
+    await vi.waitFor(async () =>
+      expect(await me.apply({ type: "readRoutine", id })).toMatchObject({ id, enabled: false }),
+    );
+    releaseSlow.resolve();
+    await pending;
+    expect((await restoring).status).toBe("restored");
+    await reload();
+    await reload();
+    // Both listed, in whichever order the list gives them.
+    expect(
+      listed(me)
+        .map((each) => each.name)
+        .toSorted(),
+    ).toEqual(["First", "Renamed"]);
   });
 
   it("shows a routine brought over as paused, and turns it on", async () => {
@@ -185,6 +364,20 @@ describe("routines on the engine", () => {
     });
     expect(on).toMatchObject({ status: "saved", routine: { enabled: true } });
     expect(listed(me)[0]?.nextRunAt).toEqual(expect.any(Number));
+
+    // Undo of the resume puts it back as it came over: paused because it was brought over.
+    const back = await me.apply({
+      type: "setRoutineEnabled",
+      id: paused.id,
+      enabled: false,
+      pausedReason: "imported",
+      listedOn: listedOn(me),
+      stamp: stamp(me.client),
+    });
+    expect(back).toMatchObject({
+      status: "saved",
+      routine: { enabled: false, pausedReason: "imported" },
+    });
   });
 
   it("sends no write held to an earlier connection", async () => {

@@ -126,6 +126,38 @@ function setUp() {
   };
 }
 
+it("F-778 sends and resends ordinary words to an older engine with an empty quote list", async () => {
+  const { client, connect, welcome, sent, give } = setUp();
+  await connect();
+  welcome("engine-1");
+  give(shell);
+  const sending = client.command("message.send", { taskId: "t1", text: "Hi", quotes: [] });
+  client.pause();
+  client.retry();
+  welcome("engine-1");
+  give(shell);
+  const frames = sent.filter((frame) => frame.kind === "message.send");
+  give({ t: "result", id: frames[0]?.id, ok: true, committed: true, sequence: 1, made: ["m1"] });
+  await sending;
+  expect(frames).toHaveLength(2);
+  expect(frames[0]?.payload).toEqual({ taskId: "t1", text: "Hi" });
+  expect(frames[1]).toEqual(frames[0]);
+});
+
+it("refuses a quoted message before sending any of it to an older engine", async () => {
+  const { client, connect, welcome, sent } = setUp();
+  await connect();
+  welcome("engine-1");
+  await expect(
+    client.command("message.send", {
+      taskId: "t1",
+      text: "Please check.",
+      quotes: [{ messageId: "reply", at: 0, text: "tomorrow", comment: "When?" }],
+    }),
+  ).rejects.toThrow("Update the engine");
+  expect(sent.some((frame) => frame.kind === "message.send")).toBe(false);
+});
+
 describe("a followed task after the engine connection comes back", () => {
   it("is in sync again after an empty catch-up answer, and not before it", async () => {
     const it = setUp();

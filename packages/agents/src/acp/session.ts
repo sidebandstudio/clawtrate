@@ -19,7 +19,7 @@ import type {
   TurnFailure,
   TurnInput,
 } from "../adapter.ts";
-import { UNHEARD_NOTICES } from "../adapter.ts";
+import { refusalNow, UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { Secrets } from "../codex/scrub.ts";
@@ -47,7 +47,7 @@ import {
   type TextBlock,
 } from "./protocol.ts";
 import { AcpNoAnswerError, AcpRpc, AcpRpcError, type RpcId } from "./rpc.ts";
-import { TurnUpdates } from "./updates.ts";
+import { TurnUpdates, type QuestionChunk } from "./updates.ts";
 
 /** How long a stopped turn's agent has to answer its prompt before its program is ended. */
 export const CANCEL_WAIT_MS = 15_000;
@@ -98,12 +98,12 @@ interface Turn {
   readonly settle: () => void;
 }
 
-const newTurn = (id: string): Turn => {
+const newTurn = (id: string, question?: QuestionChunk): Turn => {
   let settle = () => {};
   const ended = new Promise<void>((resolve) => (settle = resolve));
   return {
     id,
-    updates: new TurnUpdates(id),
+    updates: new TurnUpdates(id, question),
     dispatched: false,
     stopping: false,
     stopWanted: false,
@@ -252,6 +252,7 @@ export class AcpSession implements AgentSession {
       await this.#handshake();
       if (this.#capabilities.loadSession !== true) return undefined;
       const params = { sessionId: NO_CONVERSATION, cwd: this.#input.cwd, mcpServers: [] };
+      this.#input.beforeActing?.();
       await this.#rpc.request<unknown>("session/load", params);
       return undefined;
     } catch (error) {
@@ -357,6 +358,7 @@ export class AcpSession implements AgentSession {
       const { cwd } = this.#input;
       const params = { cwd, mcpServers: this.#toolServers(), ...this.#systemPrompt(), sessionId };
       const updatesBefore = this.#configUpdates;
+      this.#input.beforeActing?.();
       const setup = await this.#rpc.request<SessionSetup>(method, params);
       if (this.#isClosed()) throw new Error("the session was closed");
       // Only what the new process says counts: its answer, else its updates while it opened,
@@ -516,14 +518,14 @@ export class AcpSession implements AgentSession {
     return () => this.#listeners.delete(listener);
   }
 
-  async startTurn(input: TurnInput): Promise<void> {
+  async startTurn(input: TurnInput, question?: QuestionChunk): Promise<void> {
     // While a retired process is being replaced, a turn waits for the new one.
     const { status } = this.#state;
     const restoring = status === "starting" && this.#restoring !== null;
     const ready = !this.#notReady && (status === "ready" || restoring);
     if (!ready || !this.#sessionId) throw new Error("the session is not ready");
     if (this.#turn) throw new Error(`turn ${this.#turn.id} is still running`);
-    const turn = newTurn(input.turnId);
+    const turn = newTurn(input.turnId, question);
     this.#turn = turn;
     this.#emit({ type: "turn_started", turnId: turn.id });
     // A command of the program's own could change what it does without asking: only one it names
@@ -544,6 +546,12 @@ export class AcpSession implements AgentSession {
     if (this.#turn !== turn) return;
     if (turn.stopWanted) return this.#end(turn, { outcome: "stopped" });
     if (failed !== undefined) return this.#end(turn, { failure: failed });
+    // Read after the settings it waited on.
+    const may = refusalNow(this.#input);
+    if (may !== undefined) {
+      this.#end(turn, { failure: { kind: "other", message: may } });
+      return void (await this.close());
+    }
     // From here to the prompt's write nothing is awaited, so no update can come between them.
     const refused = this.#confirmed(plan.wanted);
     const mode = plan.wanted.find(([name]) => name === "mode")?.[1];
@@ -613,9 +621,10 @@ export class AcpSession implements AgentSession {
     readonly requestId: string;
     readonly answer: RequestAnswer;
   }): Promise<void> {
+    this.#input.beforeActing?.();
     const { event, reply } = this.#asks.answer(input.requestId, input.answer);
-    this.#emit(event);
     if (reply) this.#rpc.respond(reply.id, reply.result);
+    this.#emit(event);
   }
 
   /**
@@ -659,6 +668,7 @@ export class AcpSession implements AgentSession {
             : undefined;
       if (method === undefined)
         throw new Error(`${this.#agent.name} does not offer to load or resume a conversation`);
+      this.#input.beforeActing?.();
       try {
         const setup = await this.#rpc.request<SessionSetup>(method, {
           ...params,
@@ -670,6 +680,7 @@ export class AcpSession implements AgentSession {
           throw error;
       }
     }
+    this.#input.beforeActing?.();
     const setup = await this.#rpc.request<SessionSetup>("session/new", params);
     const sessionId = text(setup?.sessionId);
     if (!sessionId) throw new Error(`${this.#agent.name} started no conversation`);
@@ -908,6 +919,8 @@ export class AcpSession implements AgentSession {
       reason === "refusal"
         ? `${this.#agent.name} refused to go on`
         : `${this.#agent.name} ended the turn early (${said})`;
+    if (reason === "max_turn_requests")
+      return { failure: { kind: "other", message, requestLimit: true } };
     return { failure: { kind: "other", message } };
   }
 
@@ -1016,9 +1029,19 @@ export class AcpSession implements AgentSession {
   /** Nothing follows the session's closed event, and no event shows a secret, even in part. */
   #emit(event: AgentEvent) {
     if (this.#state.status === "closed") return;
-    let shown = this.#secrets.value(event);
-    if (shown.type === "message" && shown.streaming) {
-      shown = { ...shown, text: this.#secrets.streamed(shown.text) };
+    let shown: AgentEvent;
+    if (event.type === "message" && event.streaming) {
+      const key = `${event.turnId}\0${event.id}`;
+      const text = this.#secrets.streamedFor(key, event.text);
+      const turnId = this.#secrets.text(event.turnId);
+      const id = this.#secrets.text(event.id);
+      shown =
+        text === event.text && turnId === event.turnId && id === event.id
+          ? event
+          : { ...event, turnId, id, text };
+    } else {
+      if (event.type === "message") this.#secrets.endStream(`${event.turnId}\0${event.id}`);
+      shown = this.#secrets.value(event);
     }
     this.#open.track(shown);
     if (shown.type === "session") this.#state = shown;

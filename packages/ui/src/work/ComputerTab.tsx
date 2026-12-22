@@ -22,7 +22,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBridge } from "../bridge.tsx";
-import { GetHelpButton } from "../GetHelp.tsx";
+import { GetHelpButton } from "../help-context.tsx";
 import { EyeIcon, EyeOffIcon, ExpandIcon, HandIcon, ScreenIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { gatewayTitle } from "../format.ts";
@@ -69,7 +69,7 @@ export type ComputerTabProps = {
   interactive: boolean;
   visible: boolean;
   announce: (text: string) => void;
-  onShowInChat: (stepId: string) => void;
+  onShowInChat: ((stepId: string) => void) | null;
   /** Bring that question's card into view in the chat. */
   onShowQuestion: (questionId?: string) => void;
   /** Absent on a host pinned to the read tier: it never asks for more access. */

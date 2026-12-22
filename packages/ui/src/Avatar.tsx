@@ -9,6 +9,7 @@ import {
   type AvatarChoice,
   type AvatarMotionName,
   type AvatarShape,
+  type AvatarState,
   type AvatarVariation,
   type Bot,
 } from "@clawtrate/core";
@@ -22,7 +23,14 @@ import "./styles/avatars.css";
 
 /** The states a creature can show (conversation.md, section 4). */
 export type FaceState =
-  "idle" | "thinking" | "working" | "waiting" | "blocked" | "done" | "failed" | "stopped";
+  | "idle"
+  | "thinking"
+  | "working"
+  | "waiting"
+  | "blocked"
+  | "done"
+  | "failed"
+  | "stopped";
 
 const easing = ([a, b, c, d]: [number, number, number, number]) =>
   `cubic-bezier(${a}, ${b}, ${c}, ${d})`;
@@ -36,7 +44,10 @@ export function avatarKeyframes(): string {
         if (frame.translate)
           rules.push(`translate: ${frame.translate[0]}px ${frame.translate[1]}px`);
         if (frame.rotate !== undefined) rules.push(`rotate: ${frame.rotate}deg`);
-        if (frame.scale !== undefined) rules.push(`scale: ${frame.scale}`);
+        if (frame.scale !== undefined)
+          rules.push(
+            `scale: ${typeof frame.scale === "number" ? frame.scale : frame.scale.join(" ")}`,
+          );
         if (frame.opacity !== undefined) rules.push(`opacity: ${frame.opacity}`);
         if (frame.dash) rules.push(`stroke-dasharray: ${frame.dash[0]} ${frame.dash[1]}`);
         if (frame.dashOffset !== undefined) rules.push(`stroke-dashoffset: ${frame.dashOffset}`);
@@ -60,7 +71,8 @@ function useKeyframes() {
 
 function animation(name: AvatarMotionName, delay = 0): string {
   const motion = AVATAR_MOTIONS[name];
-  return `av-${name} ${motion.duration}ms ${easing(motion.easing)} ${delay}ms infinite`;
+  const repeat = motion.once ? "1 both" : "infinite";
+  return `av-${name} ${motion.duration}ms ${easing(motion.easing)} ${delay}ms ${repeat}`;
 }
 
 function Shape({ shape, clip }: { shape: AvatarShape; clip: string }): ReactElement {
@@ -71,17 +83,15 @@ function Shape({ shape, clip }: { shape: AvatarShape; clip: string }): ReactElem
   }
   if (shape.rotate) style.rotate = `${shape.rotate}deg`;
   if (shape.motion) style.animation = animation(shape.motion, shape.delay);
-  if (shape.still !== undefined) style["--av-still"] = `${shape.still}deg`;
-  const className = [shape.fine && "av-fine", shape.still !== undefined && "av-still"]
-    .filter(Boolean)
-    .join(" ");
   const props = {
-    ...(className ? { className } : {}),
+    ...(shape.fine ? { className: "av-fine" } : {}),
     ...(Object.keys(style).length > 0 ? { style } : {}),
     ...(shape.part ? { "data-part": shape.part } : {}),
-    // Marks what moves, so the page can hold it still where nobody sees it.
-    ...(shape.motion ? { "data-motion-part": "" } : {}),
+    // Marks what moves, so the page can hold it still where nobody sees it. A motion that plays
+    // once is left alone: held and let go, it would play again, a laptop set down twice.
+    ...(shape.motion && !AVATAR_MOTIONS[shape.motion].once ? { "data-motion-part": "" } : {}),
     ...(shape.fill ? { fill: shape.fill } : {}),
+    ...(shape.gradient ? { fill: `url(#${clip}-${shape.gradient.id})` } : {}),
     ...(shape.stroke ? { stroke: shape.stroke } : {}),
     ...(shape.strokeWidth !== undefined ? { strokeWidth: shape.strokeWidth } : {}),
     ...(shape.round ? { strokeLinecap: "round" as const, strokeLinejoin: "round" as const } : {}),
@@ -93,9 +103,27 @@ function Shape({ shape, clip }: { shape: AvatarShape; clip: string }): ReactElem
     ...(shape.transform ? { transform: shape.transform } : {}),
     ...(shape.clip ? { clipPath: `url(#${clip}-${shape.clip})` } : {}),
   };
+  const paint = shape.gradient && (
+    <linearGradient
+      id={`${clip}-${shape.gradient.id}`}
+      x1={shape.gradient.x1}
+      y1={shape.gradient.y1}
+      x2={shape.gradient.x2}
+      y2={shape.gradient.y2}
+    >
+      {shape.gradient.stops.map(([offset, color, opacity]) => (
+        <stop key={offset} offset={offset} stopColor={color} stopOpacity={opacity} />
+      ))}
+    </linearGradient>
+  );
   switch (shape.kind) {
     case "path":
-      return <path {...props} d={shape.d} />;
+      return (
+        <>
+          {paint}
+          <path {...props} d={shape.d} />
+        </>
+      );
     case "circle":
       return <circle {...props} cx={shape.cx} cy={shape.cy} r={shape.r} />;
     case "ellipse":
@@ -140,7 +168,14 @@ export function Creature({
 }) {
   useKeyframes();
   const clip = `av${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
-  const scene = avatarScene(choice, avatarPose(state), variation);
+  const pose = avatarPose(state);
+  // The pose before this one: leaving working, the laptop is put away as the next pose starts.
+  const [shown, setShown] = useState<{ pose: AvatarState; from: AvatarState | null }>({
+    pose,
+    from: null,
+  });
+  if (shown.pose !== pose) setShown({ pose, from: shown.pose });
+  const scene = avatarScene(choice, pose, variation, { from: shown.from });
   return (
     <svg
       viewBox="0 0 40 40"
@@ -222,8 +257,9 @@ const STATE_WORDS: Record<FaceState, string> = {
 
 /**
  * A bot's avatar with its state (conversation.md, section 4): the creature
- * acting out the state, the ring that travels while a tool runs, and a badge
- * for the states that need the person or went wrong. Named "<Bot>, <state>"
+ * acting out the state, at its laptop while it works (a bot's own picture
+ * gets a travelling ring instead), and a badge for the states that need the
+ * person or went wrong. Named "<Bot>, <state>"
  * unless `hidden`, for where the control around it already says the state.
  */
 export function Presence({

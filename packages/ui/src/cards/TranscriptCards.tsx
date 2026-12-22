@@ -5,7 +5,6 @@
 // how each looks (cards.css).
 
 import {
-  MAX_INTER_SESSION,
   selectLateQuestions,
   selectStartedTasks,
   tasksShownHere,
@@ -26,6 +25,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
+import { scrollToMessage } from "../reading-line.ts";
 import { useBridge, useClawtrateState, useEngineMachine } from "../bridge.tsx";
 import { ApprovalCardView } from "./ApprovalCard.tsx";
 import {
@@ -46,14 +46,7 @@ import {
   takeArrival,
   takeReturnPoint,
 } from "./MessagedCard.tsx";
-import {
-  botMessageKey,
-  mayDispatch,
-  nameOf,
-  routineMessage,
-  sentToTask,
-  sentVerb,
-} from "./model.ts";
+import { mayDispatch, routineMessage, sentToTask } from "./model.ts";
 import { Announcer } from "./parts.tsx";
 import { cardDomId, codingCalls, placeCards, refKey, type CardRef } from "./placement.ts";
 import { LateQuestionCard } from "./LateQuestionCard.tsx";
@@ -84,10 +77,19 @@ const MAX_STEP_STATES = 64;
 export function CardScope({
   taskKey,
   transcript,
+  notesShown = true,
+  onTarget,
   children,
 }: {
   taskKey: string;
   transcript: Transcript;
+  /**
+   * Whether the conversation draws the bot's progress notes. One it leaves out is no row for a card
+   * to follow: the card would be left out with it.
+   */
+  notesShown?: boolean;
+  /** A card is to be found as the task opens, from "Open in <bot>" or coming back from it. */
+  onTarget?: () => void;
   children: ReactNode;
 }) {
   const state = useClawtrateState();
@@ -138,7 +140,7 @@ export function CardScope({
           runs: transcript.runs,
           approvals: transcript.approvals,
           questions: transcript.questions,
-          items: transcript.items,
+          items: notesShown ? transcript.items : transcript.items.filter((item) => !item.progress),
           interSession: transcript.interSession,
         },
         cards.selected,
@@ -146,7 +148,7 @@ export function CardScope({
         lateQuestions,
         { inTime },
       ),
-    [transcript, cards.selected, startedTasks, lateQuestions, inTime],
+    [transcript, cards.selected, startedTasks, lateQuestions, inTime, notesShown],
   );
   // Ordinary steps' states, for the card a step becomes; the newest `MAX_STEP_STATES` kept.
   const stepStates = useRef(new Map<string, StepState>());
@@ -217,7 +219,8 @@ export function CardScope({
   useLayoutEffect(() => {
     const runId = takeArrival(taskKey);
     arriving.current = runId === null ? null : { taskKey, runId };
-  }, [taskKey]);
+    if (runId !== null) onTarget?.();
+  }, [taskKey, onTarget]);
   useLayoutEffect(() => {
     const pending = arriving.current;
     if (!pending || pending.taskKey !== taskKey) return;
@@ -227,7 +230,7 @@ export function CardScope({
       );
       if (!element) return false;
       element.open = true;
-      element.scrollIntoView({ block: "center" });
+      scrollToMessage(element, "center");
       element.querySelector<HTMLElement>("summary")?.focus({ preventScroll: true });
       return true;
     };
@@ -245,6 +248,7 @@ export function CardScope({
   useLayoutEffect(() => {
     const back = takeReturnPoint(taskKey);
     if (!back) return;
+    onTarget?.();
     let frame = 0;
     const restore = (tries: number) => {
       const element = document.getElementById(back.domId);
@@ -257,7 +261,7 @@ export function CardScope({
       if (scroller && back.scrollTop !== null) {
         scroller.scrollTop = back.scrollTop;
         scroller.dispatchEvent(new Event("scroll"));
-      } else element.scrollIntoView({ block: "center" });
+      } else scrollToMessage(element, "center");
       const button = [...element.querySelectorAll<HTMLButtonElement>(".card-actions button")].find(
         (each) => each.textContent?.startsWith("Open"),
       );
@@ -265,7 +269,7 @@ export function CardScope({
     };
     frame = requestAnimationFrame(() => (frame = requestAnimationFrame(() => restore(10))));
     return () => cancelAnimationFrame(frame);
-  }, [taskKey]);
+  }, [taskKey, onTarget]);
 
   // ⌘[ goes back to where "Open in <bot>" was chosen.
   useEffect(() => {
@@ -280,17 +284,19 @@ export function CardScope({
     return () => window.removeEventListener("keydown", onKey);
   }, [taskKey, openTask]);
 
+  const scope = useMemo(
+    () => ({
+      placement,
+      cards,
+      startedTasks,
+      lateQuestions,
+      sessionId: transcript.sessionId ?? null,
+      listed,
+    }),
+    [placement, cards, startedTasks, lateQuestions, transcript.sessionId, listed],
+  );
   return (
-    <ScopeContext.Provider
-      value={{
-        placement,
-        cards,
-        startedTasks,
-        lateQuestions,
-        sessionId: transcript.sessionId ?? null,
-        listed,
-      }}
-    >
+    <ScopeContext.Provider value={scope}>
       <CardEnvContext.Provider value={env}>
         <StepHandoverContext.Provider value={handover}>
           <Announcer>{children}</Announcer>
@@ -303,7 +309,7 @@ export function CardScope({
 export function focusPending(ref: CardRef): void {
   const element = document.getElementById(cardDomId(ref));
   if (!element) return;
-  element.scrollIntoView({ block: "start" });
+  scrollToMessage(element, "start");
   // An approval's first decision, Allow, once the whole request shows; while it is cut, the
   // request, so nobody allows what they haven't seen.
   const decision =
@@ -358,8 +364,6 @@ export function CardFor({ cardRef }: { cardRef: CardRef }) {
           card={card}
           task={sentToTask(card, listed, env.taskKey)}
           read={cards.rawState(card.stepId)}
-          related={related(env, cards.selected, card.recipient.sessionKey, card.recipient.agentId)}
-          partial={partialHistory(env.transcript)}
         />
       );
     }
@@ -380,84 +384,6 @@ export function CardFor({ cardRef }: { cardRef: CardRef }) {
       return <StartedTaskCardView card={card} read={cards.rawState(card.stepId)} />;
     }
   }
-}
-
-/**
- * Whether what this viewer holds of the task may leave out some of its
- * messages: history has earlier pages, which the engine does not load
- * (`hasMore`); runs or a run's steps were let go under the engine's bounds
- * (`runsOmitted`, `omittedSteps`); or the incoming messages fill their bound.
- */
-function partialHistory(transcript: Transcript): boolean {
-  return (
-    transcript.hasMore ||
-    transcript.runsOmitted > 0 ||
-    transcript.runs.some((run) => run.omittedSteps > 0) ||
-    transcript.interSession.length >= MAX_INTER_SESSION
-  );
-}
-
-/** Every message between this task's bot and one recipient that this task holds, oldest first. */
-function related(
-  env: CardEnv,
-  selected: ReturnType<typeof useCards>["selected"],
-  sessionKey: string | null,
-  agentId: string | null,
-) {
-  const sender = env.bot;
-  const same = (key: string | null, agent: string | null) =>
-    (sessionKey !== null && key === sessionKey) || (agentId !== null && agent === agentId);
-  const sent = selected.botMessages
-    .filter((card) => same(card.recipient.sessionKey, card.recipient.agentId) && card.text)
-    .map((card) => ({
-      id: card.id,
-      who: sender ?? {
-        id: "bot",
-        name: "The bot",
-        emoji: null,
-        avatarUrl: null,
-        theme: null,
-        model: null,
-        isDefault: false,
-      },
-      verb: sentVerb(botMessageKey(card)),
-      text: card.text!,
-      at: card.requestedAt,
-    }));
-  const replies = selected.botMessages
-    .filter((card) => same(card.recipient.sessionKey, card.recipient.agentId) && card.reply)
-    .map((card) => ({
-      id: `${card.id}:reply`,
-      who: recipientBot(env, card.recipient.agentId),
-      verb: "replied",
-      text: card.reply!.text,
-      at: card.resultAt,
-    }));
-  const incoming = env.transcript.interSession
-    .filter((message) => same(message.sourceSessionKey, message.senderAgentId))
-    .map((message) => ({
-      id: message.itemId,
-      who: recipientBot(env, message.senderAgentId),
-      verb: "sent",
-      text: message.text,
-      at: message.timestamp,
-    }));
-  return [...sent, ...replies, ...incoming].sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
-}
-
-function recipientBot(env: CardEnv, id: string | null) {
-  const name = nameOf(env.bots, id, "another bot");
-  return (
-    env.bots.find((bot) => bot.id === id) ?? {
-      id: id ?? name,
-      name,
-      emoji: null,
-      avatarUrl: null,
-      theme: null,
-      model: null,
-      isDefault: false,
-    }
-  );
 }
 
 /**

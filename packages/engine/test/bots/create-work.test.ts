@@ -14,6 +14,10 @@ vi.mock("../../src/bots/index.ts", async (importOriginal) => {
       given.inputs.push({ ...input });
       return original.createBot(root, input);
     },
+    copyBot: (root: string, input: Bots.NewBot & { copyOf: string }) => {
+      given.inputs.push({ ...input });
+      return original.copyBot(root, input);
+    },
   };
 });
 

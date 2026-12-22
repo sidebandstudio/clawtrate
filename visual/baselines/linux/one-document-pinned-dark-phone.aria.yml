@@ -1,0 +1,162 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Sat, Nov 14 5:40 PM
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
+    - group "You":
+      - paragraph: Make me a guide to the ridge loop I can print and edit.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here is the guide, to print and to edit.
+    - button "Preview Ridge loop guide"
+    - button "Ridge loop guide"
+    - button "Preview ridge-guide.pdf from chat": PDF
+    - button "Preview ridge-guide.docx from chat": Word
+    - button "Open Ridge loop guide in the panel"
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - text: Today 5:22 PM
+    - group "You":
+      - paragraph: Finish the trail report and send an editable copy too, with the crew rota.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here is the report as a PDF and in Word, and the rota.
+    - button "Preview Trail report"
+    - button "Trail report"
+    - button "Preview trail-report.pdf from chat": PDF
+    - button "Preview trail-report.docx from chat": Word
+    - button "Open Trail report in the panel"
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "crew-rota.docx, Word document, 5.9 KB. Open in the Work pane.": crew-rota.docx Word document · 5.9 KB
+    - button "Save crew-rota.docx": Save
+    - status
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Bot settings"
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Details"
+  - tabpanel "Library":
+    - text: Checked 5:36 PM
+    - button "Refresh the file list"
+    - searchbox "Search file names and folders"
+    - button "Filter and sort"
+    - heading "Pinned" [level=3]
+    - list "Pinned":
+      - listitem:
+        - button "Preview trail-report.pdf"
+        - button "Trail report"
+        - text: 5:22 PM
+        - button "Open trail-report.pdf": PDF
+        - button "Open trail-report.docx": Word
+        - button "Unpin Trail report" [pressed]
+    - heading "Today" [level=3]
+    - list "Today":
+      - listitem:
+        - button "crew-rota.docx, sent 5:22 PM, Word document · 5.9 KB": crew-rota.docx 5:22 PM Word document · 5.9 KB
+        - button "Pin crew-rota.docx"
+    - button "6 earlier files"
+    - heading "Changed in this task" [level=3]
+    - list "Changed in this task":
+      - listitem:
+        - button "usage.png, in charts, 169 KB, changed 5:37 PM": usage.png 5:37 PM charts · 169 KB
+        - button "Pin usage.png"
+      - listitem:
+        - button "disk-2026-11-16.md, in notes, 293 B, changed 5:36 PM, changed last run":
+          - text: disk-2026- 11-16.md 5:36 PM notes · 293 B
+          - strong: · Changed last run
+        - button "Pin disk-2026-11-16.md"
+      - listitem:
+        - button "media-box.md, in notes, 34 B, changed Yesterday": media-box.md Yesterday notes · 34 B
+        - button "Pin media-box.md"
+    - heading "Read" [level=3]
+    - list "Read":
+      - listitem:
+        - button "transcode.log, in logs, 3.4 MB, changed 5:29 PM": transcode.log 5:29 PM logs · 3.4 MB
+        - button "Pin transcode.log"
+      - listitem:
+        - button "cache-walkthrough.mp4, in notes, 14 MB, changed 5:10 PM": cache-walkthr ough.mp4 5:10 PM notes · 14 MB
+        - button "Pin cache-walkthrough.mp4"
+      - listitem:
+        - button "voice-memo.wav, in notes, 7.9 KB, changed 5:00 PM": voice-memo.wav 5:00 PM notes · 7.9 KB
+        - button "Pin voice-memo.wav"
+      - listitem:
+        - button "rack-clip.webm, in notes, 736 B, changed 4:55 PM": rack-clip.webm 4:55 PM notes · 736 B
+        - button "Pin rack-clip.webm"
+      - listitem:
+        - button "scan.heic, in charts, 2 KB, changed 4:50 PM": scan.heic 4:50 PM charts · 2 KB
+        - button "Pin scan.heic"
+      - listitem:
+        - button "receipts.pdf, in notes, 47 KB, changed Sat": receipts.pdf Sat notes · 47 KB
+        - button "Pin receipts.pdf"
+      - listitem:
+        - button "AGENTS.md, 189 B, changed Fri": AGENTS.md Fri 189 B
+        - button "Pin AGENTS.md"
+      - listitem:
+        - button "inventory.md, 235 B, changed Nov 9": inventory.md Nov 9 235 B
+        - button "Pin inventory.md"
+    - list:
+      - listitem:
+        - button "Otto's workspace, all files, by folder": Workspace
+  - status
+- status

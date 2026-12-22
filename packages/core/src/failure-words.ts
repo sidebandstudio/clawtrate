@@ -7,5 +7,14 @@ export const LIVE_UPDATES_NOT_STARTED = "Live updates for this task couldn't be 
 /** Why a write stamped on an earlier connection target is not sent (`requireSameGateway`). */
 export const CONNECTION_CHANGED =
   "The connection changed since this screen was read, so nothing was sent. Look again, then try again.";
+/** The same refusal on the engine, where there is no gateway to name. */
+export const CHANGED_WHILE_CHOOSING = "This changed while you were choosing. Choose again.";
+/** A Create answered again under its id, as after a lost answer, whose bot was removed since. */
+export const MADE_THEN_REMOVED = "The bot was made, then removed.";
+/**
+ * What the strip adds when bots and tasks couldn't be loaded and the gateway's last answer to
+ * every read that failed was one it marks as passing (`answerKind`): only then is it true.
+ */
+export const DISCOVERY_NOT_READY = "The gateway wasn't ready.";
 /** Why a client with `adminOnRequest` asks for admin only at a protected address. */
 export const ADMIN_NEEDS_PROTECTED = "Admin access needs an encrypted address.";

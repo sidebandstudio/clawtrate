@@ -1,7 +1,7 @@
-// A run the engine stopped when it restarted, waiting on an approval, against approved records at
-// 1440 and at phone width, dark: one line that Otto stopped when Clawtrate restarted, with Try
-// again, and the approval saying it can't be answered any more, never "Closed"; the line an earlier
-// engine wrote beside such a run is left out. The transcript is the engine client's fold of the
+// A run an earlier engine stopped when it restarted, with no summary of what the restart did,
+// waiting on an approval, against approved records at 1440 and at phone width, dark: one line that
+// Otto stopped when Clawtrate restarted, with Try again, and the approval closed by the restart;
+// the line an earlier engine wrote beside such a run is left out. A run with the summary: restart-recovery-engine.visual.spec.ts. The transcript is the engine client's fold of the
 // task's events (packages/engine-client/src/fold/transcript.ts).
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
@@ -127,7 +127,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`A run the engine stopped when it restarted at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("F-755: one line that Otto stopped when Clawtrate restarted, with Try again, and the approval it waited on not answered", async ({
+    test("F-755: one line that Otto stopped when Clawtrate restarted, with Try again, and the approval it waited on closed by the restart", async ({
       page,
     }) => {
       await onScene(page);
@@ -137,15 +137,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(note.locator("p")).toHaveCount(1);
       await expect(note.locator("p b")).toHaveText("Otto stopped when Clawtrate restarted.");
       await expect(note.getByRole("button", { name: "Try again" })).toBeEnabled();
-      await expect(transcript.getByText(/engine restarted|no local Stop|Closed/)).toHaveCount(0);
+      // The line an earlier engine wrote beside it is left out.
+      await expect(transcript.getByText(RESTARTED_LINE)).toHaveCount(0);
+      await expect(transcript.getByText(/no local Stop/)).toHaveCount(0);
       const card = transcript.getByTestId("approval-card");
-      await expect(card.locator(".tag")).toHaveText("Not answered");
+      await expect(card.locator(".tag")).toHaveText("Closed");
       await shoot(page, `restart-stop-dark-${size.name}.png`);
 
       await card.locator("summary").first().click();
-      await expect(card).toContainText(
-        "This can't be answered any more because the run stopped. Nothing was done.",
-      );
+      await expect(card).toContainText("Closed when the engine restarted.");
+      await expect(card).not.toContainText("will ask again");
+      await expect(card).not.toContainText("Nothing was done");
       await shoot(page, `restart-stop-approval-dark-${size.name}.png`);
     });
   });

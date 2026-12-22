@@ -131,7 +131,8 @@ interface Added {
 }
 
 type Looked =
-  { available: false; reason: TunnelReason } | { available: true; name: string; served: Served };
+  | { available: false; reason: TunnelReason }
+  | { available: true; name: string; served: Served };
 
 export type TunnelOnAnswer =
   | { result: "on"; host: string }

@@ -14,7 +14,8 @@
       - button "Reply in a thread to your message"
       - button "More for your message"
     - group:
-      - text: "Couldn't use clawtrate: make bot Failed"
+      - img "Clawtrate"
+      - text: Couldn't create a bot
       - paragraph:
         - button "Open chat with Otto"
       - tablist "Detail view":
@@ -28,7 +29,7 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Worked for 9s 1 action 1 failed
+    - group: 0:09
     - status
   - button "Attach files"
   - textbox "Message Otto"

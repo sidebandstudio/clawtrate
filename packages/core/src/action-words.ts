@@ -76,8 +76,6 @@ export const VERBS = {
   send: v("Sending", "Message on", "Couldn't send on"),
 } as const;
 
-export type VerbId = keyof typeof VERBS;
-
 /** Objects the reading names in words rather than taking from the call. */
 export const OBJECTS = {
   t3Code: "T3 Code",
@@ -417,7 +415,10 @@ export const KIND_PHRASES = {
 export const RUN_LINE = {
   worked: (after: string | null) => (after ? `Worked for ${after}` : "Worked"),
   stopped: (after: string | null) => (after ? `Stopped after ${after}` : "Stopped"),
-  failed: (after: string | null) => (after ? `Failed after ${after}` : "Failed"),
+  // The failed turn's card says the bot "couldn't finish"; its line says the same (#3036).
+  failed: (after: string | null) => (after ? `Couldn't finish after ${after}` : "Couldn't finish"),
+  /** A run its machine dropped before its end was known (`machine-away`). */
+  disconnected: "Disconnected",
   failedCount: (n: number) => `${n} failed`,
   /** The run line's record: the model and the effort the task asks for, each only when reported. */
   record: (model: string | null, effort: string | null) =>

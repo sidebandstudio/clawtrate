@@ -1,8 +1,6 @@
 - status
 - region "Conversation":
   - button "Back to bots"
-  - button "main, no task selected. Show details.": main
-  - button "Show work panel"
   - heading "Set up your first bot" [level=1]
   - button "Get started"
   - status
@@ -15,17 +13,27 @@
     - /placeholder: Juniper
     - text: Juniper
   - text: What is it for?
+  - combobox "Choose a job":
+    - option "Write my own" [selected]
+    - option "Inbox triage"
+    - option "Meeting prep"
+    - option "Research"
+    - option "Daily brief"
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
   - radiogroup "Subscription":
-    - heading "Subscriptions" [level=4]
     - list:
       - listitem:
-        - radio "Your ChatGPT plan, Through Codex on this Mac, Not signed in" [disabled]: Your ChatGPT plan Through Codex on this Mac. Not signed in
+        - radio "Your ChatGPT plan · Default, Through Codex on this Mac, Not signed in" [disabled]: Your ChatGPT plan · Default Through Codex on this Mac. Not signed in
       - listitem:
-        - radio "Your Claude Max plan, Through Claude Code, Not on this Mac" [disabled]: Your Claude Max plan Through Claude Code. Not on this Mac
+        - radio "Your Claude plan, Through Claude Code, Not on this Mac" [disabled]: Your Claude plan Through Claude Code. Not on this Mac
       - listitem:
-        - radio "Work, Through Codex on this Mac, Not signed in" [disabled]: Work Through Codex on this Mac. Not signed in
+        - radio "Your ChatGPT plan · Work, Through Codex on this Mac, Not signed in" [disabled]: Your ChatGPT plan · Work Through Codex on this Mac. Not signed in
+  - text: First request
+  - button "Fill in an example"
+  - textbox "First request":
+    - /placeholder: Something for Juniper to do now
+  - paragraph: Optional. Leave it empty and Create bot just opens Juniper's chat.
   - contentinfo:
     - button "Create bot" [disabled]
     - status: No agent is ready on this Mac yet.

@@ -8,7 +8,7 @@
 //     no routines, a failed read, still loading, Morning digest running now,
 //     the gateway's scheduler off, Morning digest with 27 recorded runs, or
 //     more routines than the client keeps, one of them a bot's it does not hold,
-//     and one of Pip's that only Pip's own read or a search finds
+//     and one of Pip's found by id, by Pip's own read or by a search
 //   routinehold=<id>   a routine's read, runs and conversations wait for releaseRoutineReads()
 //   routinefail=<id>   a routine's read, runs and conversations fail
 //   olderruns=fail     a routine's first read of older runs fails; reading it again answers
@@ -23,6 +23,7 @@
 
 // The module, not the package: the package brings the DOM, which the node-typed tests lack.
 import { zonedTime } from "../../../../packages/ui/src/routines/schedule.ts";
+import { nextBriefAt, routineBlocked } from "./briefs.ts";
 import {
   changedFields,
   gatewayStamp,
@@ -61,7 +62,11 @@ export type RoutineParams = {
   save?: "refused" | "noanswer" | "conflict" | "changed" | null;
   pause?: "fail" | null;
   run?: "already" | "fail" | "held" | null;
-  remove?: "fail" | null;
+  /** `keep`: as the engine does, a deleted routine is kept for Undo (`restoreRoutine`). */
+  /** `fail`, refused with a reason; `silent`, unsettled with none; `keep`, put back on Undo. */
+  remove?: "fail" | "silent" | "keep" | null;
+  /** Undo of a delete: `gone`, purged meanwhile; `unknown`, an engine that doesn't know it. */
+  restore?: "gone" | "unknown" | null;
   botOmitted?: number;
 };
 
@@ -92,7 +97,8 @@ export function routineParams(params: URLSearchParams): RoutineParams {
     save: oneOf(params.get("save"), ["refused", "noanswer", "conflict", "changed"] as const),
     pause: oneOf(params.get("pause"), ["fail"] as const),
     run: oneOf(params.get("run"), ["already", "fail", "held"] as const),
-    remove: oneOf(params.get("delete"), ["fail"] as const),
+    remove: oneOf(params.get("delete"), ["fail", "silent", "keep"] as const),
+    restore: oneOf(params.get("restore"), ["gone", "unknown"] as const),
     botOmitted: Number(params.get("botomitted")) || 0,
   };
 }
@@ -195,7 +201,7 @@ function nextAt(now: number, tz: string, hour: number, minute = 0): number {
 
 export const DIGEST = "routine-digest";
 
-/** Routines past those the client keeps (`routines=truncated`), found only by their bot's read or a search. */
+/** Routines past those the client keeps (`routines=truncated`), found by id, by their bot or in search. */
 export function unkeptRoutines(now: number): Routine[] {
   return [
     base({
@@ -503,8 +509,20 @@ const applied = (routine: Routine, original: RoutineFields, edit: RoutineFields)
 
 const createdId = (key: string) => `routine-${key}`;
 
+/** One bridge's routines outside the shared list, including creates awaiting a refresh. */
+export function outsideList(now: number, params: RoutineParams) {
+  return {
+    samples: params.state === "truncated" ? unkeptRoutines(now) : [],
+    pending: [] as Routine[],
+  };
+}
+
 /** One fixture bridge's answers to the routine commands, or undefined for any other command. */
-export function routineCommands(now: number, params: RoutineParams) {
+export function routineCommands(
+  now: number,
+  params: RoutineParams,
+  outside = outsideList(now, params),
+) {
   /** Creates in doubt whose write has not landed yet, by draft key. */
   const drafts = new Map<string, Routine>();
   /**
@@ -518,8 +536,16 @@ export function routineCommands(now: number, params: RoutineParams) {
   let olderFail = params.olderFail === true;
   /** Manual runs started here: the `<n>` of the gateway's `manual:<id>:<ms>:<n>`. */
   let manualRuns = 0;
+  let changes = 0;
+  const revised = (routine: Routine) =>
+    routine.purpose === "brief" ? { ...routine, change: `revision-${++changes}` } : routine;
   /** Each id's removals: a removed routine's run never lands on one made again with its id. */
   const removals = new Map<string, number>();
+  /** With `delete=keep`, each deleted routine with its runs and its place, for Undo. */
+  const deleted = new Map<
+    string,
+    { routine: Routine; runs: RoutineRun[]; at: number; change?: string }
+  >();
   const runsOf = (routine: Routine) => {
     let runs = recorded.get(routine.id);
     if (!runs) {
@@ -534,6 +560,24 @@ export function routineCommands(now: number, params: RoutineParams) {
     get: () => ClawtrateState,
     set: (state: ClawtrateState) => void,
   ): Promise<unknown> | undefined => {
+    const { connection } = get();
+    if (
+      connection.briefs &&
+      (command.type === "setRoutineEnabled" ||
+        command.type === "runRoutineNow" ||
+        command.type === "removeRoutine" ||
+        command.type === "restoreRoutine" ||
+        command.type === "updateRoutine")
+    ) {
+      const blocked = routineBlocked(connection, command);
+      if (blocked) return Promise.resolve(blocked);
+      if (
+        command.type === "removeRoutine" &&
+        command.ifChange !== undefined &&
+        !connection.routineGuards
+      )
+        return Promise.resolve({ status: "not-sent", reason: "changed" });
+    }
     // The sample list stands in for routines the list omitted, never for one removed here.
     const find = (id: string) =>
       [
@@ -561,7 +605,7 @@ export function routineCommands(now: number, params: RoutineParams) {
           ? all.map((each) => (each.id === next.id ? next : each))
           : [...all, next],
       );
-    const admin = () => get().connection.canAdmin;
+    const admin = () => get().connection.canManage;
     // A write names the gateway its draft came from, as the engine refuses one
     // that does not (routines.ts `blocked`): a save before the identity is read,
     // or after another gateway confirmed, is not sent.
@@ -639,7 +683,12 @@ export function routineCommands(now: number, params: RoutineParams) {
           .then(() => {
             if (command.stamp !== undefined && !bound(command.stamp))
               throw new Error("Another gateway is connected now.");
-            return kept(command.id) ?? null;
+            return (
+              kept(command.id) ??
+              outside.pending.find((row) => row.id === command.id) ??
+              outside.samples.find((row) => row.id === command.id) ??
+              null
+            );
           });
       case "updateRoutine": {
         if (!admin()) return Promise.resolve({ status: "not-sent", reason: "admin" });
@@ -652,7 +701,7 @@ export function routineCommands(now: number, params: RoutineParams) {
         const end = outcome();
         if (end === "conflict") {
           const theirs = {
-            ...routine,
+            ...revised(routine),
             text: `${routine.text} Keep it to three lines.`,
             updatedAt: Date.now(),
           };
@@ -666,7 +715,7 @@ export function routineCommands(now: number, params: RoutineParams) {
               "invalid cron.update params: CronDate: Failed to convert date to timezone 'Mars/Base'. Please provide a valid IANA timezone.",
           }));
         if (end === "noanswer") {
-          replace(applied(routine, command.original, command.edit));
+          replace(revised(applied(routine, command.original, command.edit)));
           return later(400, () => ({
             status: "unknown",
             error: "The gateway didn't answer in time.",
@@ -677,31 +726,62 @@ export function routineCommands(now: number, params: RoutineParams) {
           const current = kept(command.id);
           if (!current) return { status: "deleted" };
           // Only the edited fields: a run that ended while the edit was out stays ended.
-          const next = applied(current, command.original, command.edit);
+          if (!changedFields(command.original, command.edit).length)
+            return { status: "saved", routine: current };
+          const next = revised(applied(current, command.original, command.edit));
           replace(next);
           return { status: "saved", routine: next };
         });
       }
       case "setRoutineEnabled": {
-        const routine = kept(command.id);
-        if (!admin() || !routine) return Promise.resolve({ status: "not-sent", reason: "admin" });
+        if (!admin() || (!connection.briefs && !kept(command.id)))
+          return Promise.resolve({ status: "not-sent", reason: "admin" });
         if (params.pause === "fail")
           return later(500, () => ({ status: "refused", error: "missing scope: operator.admin" }));
         return later(300, () => {
           const current = kept(command.id);
-          if (!current) return { status: "deleted" };
+          if (!current)
+            return connection.briefs
+              ? { status: "refused", error: "That routine does not exist." }
+              : { status: "deleted" };
+          if (
+            command.ifChange !== undefined &&
+            (command.ifChange !== current.change || command.enabled === current.enabled)
+          )
+            return { status: "conflict", current };
+          if (current.purpose === "brief" && command.enabled === current.enabled)
+            return {
+              status: "saved",
+              routine: current,
+              ...(connection.routineRestore ? { change: null } : {}),
+            };
+          const { pausedReason: _, ...rest } = current;
+          const change = current.purpose === "brief" ? `toggle-${++changes}` : undefined;
           const next = {
-            ...current,
+            ...rest,
+            ...(change ? { change } : {}),
             enabled: command.enabled,
-            nextRunAt: command.enabled ? now + DAY : null,
+            nextRunAt: !command.enabled
+              ? null
+              : change
+                ? nextBriefAt(current.schedule, Date.now())
+                : now + DAY,
+            ...(!command.enabled && command.pausedReason === "imported"
+              ? { pausedReason: "imported" as const }
+              : {}),
           };
           replace(next);
-          return { status: "saved", routine: next };
+          return {
+            status: "saved",
+            routine: next,
+            ...(change && connection.routineRestore ? { change } : {}),
+          };
         });
       }
       case "runRoutineNow": {
         const routine = kept(command.id);
-        if (!admin() || !routine) return Promise.resolve({ status: "not-sent", reason: "admin" });
+        if ((!connection.briefs && !admin()) || !routine)
+          return Promise.resolve({ status: "not-sent", reason: "admin" });
         if (params.run === "already") return later(300, () => ({ status: "already-running" }));
         const notFound = () => ({
           status: "refused",
@@ -745,21 +825,52 @@ export function routineCommands(now: number, params: RoutineParams) {
         if (!admin()) return Promise.resolve({ status: "not-sent", reason: "admin" });
         if (params.remove === "fail")
           return later(400, () => ({ status: "refused", error: "missing scope: operator.admin" }));
+        if (params.remove === "silent") return later(400, () => ({ status: "unknown", error: "" }));
         return later(300, () => {
+          const all = get().routines.routines;
+          const at = all.findIndex((each) => each.id === command.id);
+          const routine = all[at];
+          if (command.ifChange !== undefined && command.ifChange !== routine?.change)
+            return { status: "refused", error: "the routine has changed since." };
+          const keep = connection.briefs ? connection.routineRestore : params.remove === "keep";
+          const change =
+            routine?.purpose === "brief" && keep ? { change: `delete-${++changes}` } : {};
+          if (keep && routine)
+            deleted.set(command.id, { routine, runs: runsOf(routine), at, ...change });
           put((all) => all.filter((each) => each.id !== command.id));
           recorded.delete(command.id);
           removals.set(command.id, (removals.get(command.id) ?? 0) + 1);
-          return { status: "removed" };
+          return keep && routine
+            ? { status: "removed", restorable: true, ...change }
+            : { status: "removed" };
+        });
+      }
+      case "restoreRoutine": {
+        if (!admin()) return Promise.resolve({ status: "not-sent", reason: "admin" });
+        const keptFor = deleted.get(command.id);
+        if (params.restore === "unknown" || !keptFor)
+          return later(300, () => ({ status: "unsupported" }));
+        if (params.restore === "gone") return later(300, () => ({ status: "gone" }));
+        return later(300, () => {
+          if (command.ifChange !== undefined && command.ifChange !== keptFor.change)
+            return { status: "conflict" };
+          deleted.delete(command.id);
+          recorded.set(command.id, keptFor.runs);
+          put((all) => [
+            ...all.slice(0, keptFor.at),
+            revised(keptFor.routine),
+            ...all.slice(keptFor.at),
+          ]);
+          return { status: "restored" };
         });
       }
       case "refreshRoutines":
         return Promise.resolve();
       case "readBotRoutines":
         return answer(command.botId, () => ({
-          routines: [
-            ...fixtureRoutineList(now, params),
-            ...(params.state === "truncated" ? unkeptRoutines(now) : []),
-          ].filter((each) => each.botId === command.botId),
+          routines: [...fixtureRoutineList(now, params), ...outside.samples].filter(
+            (each) => each.botId === command.botId,
+          ),
           omitted: params.botOmitted ?? 0,
         }));
       case "readRoutineRuns": {

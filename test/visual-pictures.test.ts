@@ -1,5 +1,5 @@
-// The visual fixture's three picture modes (CLAWTRATE_VISUAL_PICTURES): unset and `capture` on a
-// stand-in page that records its screenshots, so no browser starts; `compare` on a real one.
+// The visual fixture's two picture modes (CLAWTRATE_VISUAL_PICTURES): unset and `capture` on a
+// stand-in page with no browser.
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -25,13 +25,9 @@ writeFileSync(
 );
 mkdirSync(join(dir, "records"));
 writeFileSync(join(dir, "records", "shot.aria.yml"), '- paragraph: "Saved"\n');
-// A picture that is not what the page shows. The real page's words have no picture.
-writeFileSync(join(dir, "records", "shot.png"), "not this picture");
-writeFileSync(join(dir, "records", "real.aria.yml"), "- paragraph: Saved\n");
 writeFileSync(
   join(dir, "modes.spec.ts"),
-  `import { existsSync } from "node:fs";
-import { writeFileSync } from "node:fs";
+  `import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "@playwright/test";
 import { expect } from ${JSON.stringify(join(ROOT, "visual/fixture.ts"))};
@@ -55,10 +51,7 @@ function standIn(words: string) {
   return { page, shots };
 }
 
-const compare = process.env.CLAWTRATE_VISUAL_PICTURES === "compare";
-
 test("the same words", async ({}, info) => {
-  test.skip(compare);
   const { page, shots } = standIn("Saved");
   await expect(page as never).toHaveScreenshot("shot.png");
   const picture = join(info.project.outputDir, "pictures", "shot.png");
@@ -69,7 +62,6 @@ test("the same words", async ({}, info) => {
 });
 
 test("a changed word", async () => {
-  test.skip(compare);
   const { page, shots } = standIn("Sent");
   const error = await expect(page as never)
     .toHaveScreenshot("shot.png")
@@ -79,14 +71,6 @@ test("a changed word", async () => {
   expect(message).toContain('- - paragraph: \\"Saved\\"');
   expect(message).toContain('+ - paragraph: \\"Sent\\"');
   expect(shots.length).toBe(process.env.CLAWTRATE_VISUAL_PICTURES === "capture" ? 1 : 0);
-});
-
-test("a real page", async ({ page }) => {
-  test.skip(!compare);
-  await page.setContent("<p>Saved</p>");
-  // The words match; the picture is compared, and its missing PNG fails the test.
-  // A missing PNG waits for two matching screenshots first, which can exceed 300 ms.
-  await expect(page).toHaveScreenshot("real.png", { timeout: 10_000 });
 });
 `,
 );
@@ -126,11 +110,5 @@ describe("the visual fixture's pictures", () => {
     expect(output).toMatch(/2 passed/);
     expect(passed, output).toBe(true);
     expect(existsSync(join(dir, "out", "pictures", "shot.png"))).toBe(true);
-  }, 60_000);
-
-  it("compare: compares the picture with its PNG, as before", async () => {
-    const { passed, output } = await run("compare");
-    expect(output).toContain(`A snapshot doesn't exist at ${join(dir, "records", "real.png")}`);
-    expect(passed, output).toBe(false);
   }, 60_000);
 });

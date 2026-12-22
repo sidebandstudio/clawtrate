@@ -1,13 +1,10 @@
-// The windows job in ci.yml runs on a pull request only when the pull request changes a file the
-// job uses: one of the plan's WINDOWS_PATHS (.github/scripts/ci-plan.ts). This checks that list
-// against the job's steps, mirroring test/ci-macos-gate.test.ts. Each step says here what it uses,
-// and every file it reaches through imports outside shared packages/ must be in the list, along
-// with every shared core/ui source file that checks process.platform === "win32".
+// Check the test and installer jobs separately. Each step names the inputs
+// it reads from disk. Follow their imports to check the job's path list.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { WINDOWS_PATHS } from "../.github/scripts/ci-plan.ts";
+import { WINDOWS_PATHS, WINDOWS_PACKAGE_PATHS } from "../.github/scripts/ci-plan.ts";
 import { reached, ROOT, tracked } from "./ci-gate.ts";
 
 const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") as {
@@ -19,16 +16,20 @@ type Job = { if?: string; steps: Step[] };
 const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
   jobs: Record<string, Job>;
 };
-const windows = workflow.jobs.windows!;
+const jobs = [
+  ["windows", WINDOWS_PATHS],
+  ["windows-package", WINDOWS_PACKAGE_PATHS],
+] as const;
+const windowsSteps = jobs.flatMap(([name]) => workflow.jobs[name]!.steps);
 
-/** The built app, from the entries electron-vite builds for main, preload and engine utility. */
+/** The built app, from the entries electron-vite builds for main, preload, renderer and engine utility. */
 const APP = [
   "apps/desktop/package.json",
   "apps/desktop/electron.vite.config.ts",
   "apps/desktop/src/main/index.ts",
-  "apps/desktop/src/setup/settings-parse.ts",
   "apps/desktop/src/engine/utility.ts",
   "apps/desktop/src/preload/index.ts",
+  "apps/desktop/src/renderer",
 ];
 
 function stepText(step: Step): string {
@@ -45,15 +46,7 @@ const STEPS: { step: string; uses: string[] }[] = [
     uses: ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "apps/desktop/package.json"],
   },
   {
-    step: "vitest run apps/desktop/test/settings-reader.test.ts",
-    uses: ["vitest.config.ts"],
-  },
-  {
     step: "vitest run ./test/windows.test.ts",
-    uses: ["vitest.config.ts"],
-  },
-  {
-    step: "vitest run ./tools/dev-gateway/test/windows-native-identity.test.ts",
     uses: ["vitest.config.ts"],
   },
   {
@@ -67,6 +60,7 @@ const STEPS: { step: string; uses: string[] }[] = [
     // are in WINDOWS_PATHS whole; the desktop app's suites are walked.
     uses: ["vitest.config.ts", "test/run-temp.ts", "test/temp-dir.ts"],
   },
+  { step: "actions/cache", uses: [] },
   { step: "require('electron')", uses: ["apps/desktop/package.json"] },
   {
     step: "vitest run apps/desktop/test/windows-secure-storage.test.ts",
@@ -107,28 +101,37 @@ const STEPS: { step: string; uses: string[] }[] = [
 
 describe("the windows job's gate", () => {
   it("runs the job when the changes job says so", () => {
-    expect(windows.if).toBe("needs.changes.outputs.windows == 'true'");
+    for (const [name] of jobs)
+      expect(workflow.jobs[name]!.if).toBe(`needs.changes.outputs.${name} == 'true'`);
   });
 
   it("names what each of the job's steps uses", () => {
-    for (const step of windows.steps) {
+    for (const step of windowsSteps) {
       const text = stepText(step);
       const named = STEPS.filter((entry) => text.includes(entry.step));
       expect(named.length, `the windows step "${text.split("\n")[0]}" is named here once`).toBe(1);
     }
     for (const entry of STEPS) {
-      const steps = windows.steps.filter((step) => stepText(step).includes(entry.step));
-      expect(steps.length, `"${entry.step}" names one step of the windows job`).toBe(1);
+      const steps = windowsSteps.filter((step) => stepText(step).includes(entry.step));
+      expect(
+        steps.length,
+        `"${entry.step}" names at least one step of the windows jobs`,
+      ).toBeGreaterThanOrEqual(1);
     }
   });
 
-  it("lists every file the job's steps use", () => {
-    const covered = new Set(tracked(...WINDOWS_PATHS.map((path) => `:(glob)${path}`)));
+  it.each(jobs)("#2761: %s covers the inputs of each step", (name, paths) => {
+    const covered = new Set(tracked(...paths.map((path) => `:(glob)${path}`)));
     const missing = new Set<string>();
     for (const entry of STEPS) {
-      const step = windows.steps.find((each) => stepText(each).includes(entry.step))!;
-      const tests =
-        (step.run ?? "").match(/\S+\.test\.ts/g)?.map((f) => f.replace(/^\.\//, "")) ?? [];
+      const matching = workflow.jobs[name]!.steps.filter((each) =>
+        stepText(each).includes(entry.step),
+      );
+      if (!matching.length) continue;
+      const tests = matching.flatMap(
+        (step) =>
+          (step.run ?? "").match(/\S+\.test\.ts/g)?.map((f) => f.replace(/^\.\//, "")) ?? [],
+      );
       const files = entry.uses.flatMap((path) => {
         const found = tracked(path);
         expect(found.length, `${path}, which "${entry.step}" uses, exists`).toBeGreaterThan(0);
@@ -137,11 +140,11 @@ describe("the windows job's gate", () => {
       for (const file of reached([...tests, ...files]))
         if (!covered.has(file)) missing.add(`${file} (${entry.step})`);
     }
-    expect([...missing], "files the windows job uses that WINDOWS_PATHS leaves out").toEqual([]);
+    expect([...missing], `files missing from ${name}`).toEqual([]);
   });
 
-  it("covers every shared core and ui source file with a win32 branch", () => {
-    const covered = new Set(tracked(...WINDOWS_PATHS.map((path) => `:(glob)${path}`)));
+  it.each(jobs)("#2761: %s covers shared core and ui files with a win32 branch", (name, paths) => {
+    const covered = new Set(tracked(...paths.map((path) => `:(glob)${path}`)));
     const shared = tracked(
       "packages/core/src/**/*.ts",
       "packages/ui/src/**/*.ts",
@@ -150,14 +153,11 @@ describe("the windows job's gate", () => {
     const missing = shared.filter(
       (file) => /\bwin32\b/.test(readFileSync(join(ROOT, file), "utf8")) && !covered.has(file),
     );
-    expect(
-      missing,
-      "shared core/ui source files mentioning win32 left out of WINDOWS_PATHS",
-    ).toEqual([]);
+    expect(missing, `shared core/ui source files mentioning win32 left out of ${name}`).toEqual([]);
   });
 
   it("lists no path that matches nothing", () => {
-    for (const path of WINDOWS_PATHS)
+    for (const path of new Set(jobs.flatMap(([, paths]) => paths)))
       expect(tracked(`:(glob)${path}`).length, `${path} matches a file`).toBeGreaterThan(0);
   });
 });

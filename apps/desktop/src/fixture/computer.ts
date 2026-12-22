@@ -65,10 +65,7 @@ import {
 } from "@clawtrate/core";
 import { vncResponse } from "../../../../packages/core/src/des.ts";
 import { OPEN_TASK } from "./data.ts";
-import {
-  desktopSession,
-  type DesktopSession,
-} from "../../../../tools/dev-gateway/src/scripted-desktop.ts";
+import { desktopSession, type DesktopSession } from "./scripted-desktop.ts";
 
 export const COMPUTER_STATES = [
   "noplugin",
@@ -556,7 +553,7 @@ export function computerFixture(
       return socket;
     },
     gatewayUrl: () => get().connection.gatewayUrl,
-    canWrite: () => get().connection.canWrite,
+    canWrite: () => get().connection.canOperate,
     online: () => get().connection.status === "connected",
     now: () => Date.now(),
     get: () =>
@@ -575,7 +572,7 @@ export function computerFixture(
         ? mode === "native"
         : desktop !== null
           ? desktop !== "needsadmin"
-          : get().connection.canAdmin,
+          : get().connection.canManage,
     sameComputer: () => desktop === "same",
     signIns: {
       load: async () => signIn,

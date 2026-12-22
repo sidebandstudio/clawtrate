@@ -1,5 +1,5 @@
 // The rail's two ways to make something new and the keyboard: the bots' "+" opens New bot, and
-// Escape gives focus back to it; New task at the head of the open bot's tasks, or ⌥T, opens the new
+// Escape gives focus back to it; New task beside a bot, or ⌥T, opens the new
 // task with its message field focused, and the first key typed arrives there.
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, SIZES } from "./fixture.ts";
@@ -7,7 +7,7 @@ import { contextFor, openFixture, SIZES } from "./fixture.ts";
 const OTTO = "bot=otto&task=agent:otto:disk-space";
 
 const plus = (page: Page) => page.getByTestId("plus");
-const newTask = (page: Page) => page.getByTestId("new-task-row");
+const newTask = (page: Page) => page.getByRole("button", { name: "New task with Otto" });
 const newBot = (page: Page) => page.getByTestId("new-bot");
 const composer = (page: Page) => page.getByTestId("composer-input");
 

@@ -3,7 +3,7 @@
 // is answered in words. Dark, at 1440 with the docked pane at its narrowest, at 390 and at 320;
 // then by keyboard at 390 and 320. The PDFs are made up (apps/desktop/src/fixture/).
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, keepWidth, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -35,8 +35,7 @@ for (const size of [WIDE, PHONE, SMALL]) {
       page,
     }) => {
       // At 1440, the docked pane at its narrowest.
-      if (size === WIDE)
-        await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
+      if (size === WIDE) await keepWidth(page, "readingWidth", "392");
       await openPdf(page, "artifact-guide", "lake-and-ridge-field-guide.pdf");
       await expect(row(page).getByRole("group", { name: "Zoom" })).toBeVisible();
       await expect(row(page).getByRole("textbox", { name: "Go to page" })).toBeVisible();

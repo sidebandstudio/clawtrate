@@ -19,8 +19,12 @@ import {
 } from "./read-places.ts";
 
 /** What a place is measured by: a line of code or text, a block of a rendered document, a diff line. */
-// An open comment is temporary. It must not renumber the blocks below it.
-const MARKS = ".code-line, .reader-preview > .md > :not(.docx-comment), .diff-line";
+// Keep one level of blocks, in reading order. A code sample in Markdown already belongs to
+// its block. An open Word comment is temporary and must not renumber the blocks below it.
+const MARKS =
+  ".code-line:not(.md *), .reader-preview > .md:not(.docx) > *, .reader-preview .docx-sheet > :not(.docx-comment), .diff-line";
+
+const marksOf = (body: HTMLElement) => body.querySelectorAll<HTMLElement>(MARKS);
 
 /** The pane's scroller, which holds the reader. */
 const scrollerOf = (body: HTMLElement) => body.closest<HTMLElement>(".work-sections");
@@ -29,25 +33,37 @@ const scrollerOf = (body: HTMLElement) => body.closest<HTMLElement>(".work-secti
 const drawn = (body: HTMLElement) => body.getClientRects().length > 0;
 
 /** The line or block at the top of the scroller now; null at the start, or with none to measure. */
-export function topOf(body: HTMLElement, scroller: HTMLElement): Top | null {
+export function topOf(body: HTMLElement, scroller: HTMLElement, marks = marksOf(body)): Top | null {
   if (scroller.scrollTop <= 0) return null;
   const edge = scroller.getBoundingClientRect().top;
-  const marks = body.querySelectorAll<HTMLElement>(MARKS);
-  for (let at = 0; at < marks.length; at += 1) {
-    const box = marks[at]!.getBoundingClientRect();
-    if (box.bottom <= edge) continue;
-    const within = box.height > 0 ? (edge - box.top) / box.height : 0;
-    return { at, within: Math.min(1, Math.max(0, within)) };
+  // Measure only the path to the first block ending below the edge. Even a single Word
+  // sheet can hold thousands of paragraphs when the file has no explicit page breaks.
+  let at = 0;
+  let end = marks.length;
+  while (at < end) {
+    const mid = Math.floor((at + end) / 2);
+    if (marks[mid]!.getBoundingClientRect().bottom <= edge) at = mid + 1;
+    else end = mid;
   }
-  return null;
+  const box = marks[at]?.getBoundingClientRect();
+  if (!box) return null;
+  if (box.top > edge) return { at, within: 0, gap: box.top - edge };
+  const within = box.height > 0 ? (edge - box.top) / box.height : 0;
+  return { at, within: Math.min(1, Math.max(0, within)) };
 }
 
 /** Scroll so `top`'s line or block is at the top of the scroller again. */
-export function scrollToTop(body: HTMLElement, scroller: HTMLElement, top: Top) {
-  const mark = body.querySelectorAll<HTMLElement>(MARKS)[top.at];
+export function scrollToTop(
+  body: HTMLElement,
+  scroller: HTMLElement,
+  top: Top,
+  marks = marksOf(body),
+) {
+  const mark = marks[top.at];
   if (!mark) return;
   const box = mark.getBoundingClientRect();
-  scroller.scrollTop += box.top - scroller.getBoundingClientRect().top + top.within * box.height;
+  scroller.scrollTop +=
+    box.top - scroller.getBoundingClientRect().top + top.within * box.height - (top.gap ?? 0);
 }
 
 /** The pane back at the file's start, as a file read for the first time opens. */
@@ -125,22 +141,37 @@ export function useReadPlace<V extends string | null>(
     const body = read ? bodyRef.current : null;
     const scroller = body && scrollerOf(body);
     if (!body || !scroller) return;
+    // Reuse the list between scroll events. Positions stay live across reflow, and a
+    // change to the document (for example, revealing more lines) replaces the list.
+    let marks: ReturnType<typeof marksOf> | undefined;
+    const blocks = () => (marks ??= marksOf(body));
+    const changed = new MutationObserver(() => {
+      marks = undefined;
+    });
+    changed.observe(body, { childList: true, subtree: true });
+    /** Where `settle` last scrolled to: the scroll it makes there is the pane's, not the person's. */
+    let settled = -1;
     /** Back to the place: the kept top, or the file's start once its content changed. */
     const settle = () => {
       if (!drawn(body)) return;
       if (restart.current) {
         restart.current = false;
         toStart(scroller);
-      } else if (top.current) scrollToTop(body, scroller, top.current);
+      } else if (top.current) scrollToTop(body, scroller, top.current, blocks());
+      settled = scroller.scrollTop;
     };
     settle();
     let frame = 0;
     const onScroll = () => {
-      cancelAnimationFrame(frame);
+      // Measured, settle's own scroll would hold back the next resize's settle, and a pane that
+      // goes on changing size (opening, closing) would keep the block its new layout put at the top.
+      if (scroller.scrollTop === settled) return;
+      settled = -1;
+      if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
         if (!drawn(body)) return;
-        top.current = topOf(body, scroller);
+        top.current = topOf(body, scroller, blocks());
         keep();
       });
     };
@@ -156,6 +187,7 @@ export function useReadPlace<V extends string | null>(
       cancelAnimationFrame(frame);
       scroller.removeEventListener("scroll", onScroll);
       resized.disconnect();
+      changed.disconnect();
     };
   }, [read, view, version, bodyRef, keep]);
 
@@ -180,14 +212,20 @@ export const artifactWhere = (request: ArtifactRequest): PlaceWhere => ({
 });
 
 /** Where a workspace file's place is kept: the gateway it is read on now, its task and its path. */
+export function fileWhere(
+  connection: { target: number; gatewayId: string | null },
+  source: ReaderSource,
+): PlaceWhere | null {
+  const { target, gatewayId } = connection;
+  const taskKey = source.key ?? (source.kind === "workspace" ? `bot:${source.botId}` : null);
+  if (taskKey === null) return null;
+  const fileKey =
+    source.kind === "task" ? `task:${source.path}` : `workspace:${source.botId}:${source.path}`;
+  return { gateway: { target, gatewayId }, taskKey, fileKey };
+}
+
+/** `fileWhere` for the connection as the reader opens: the reader is keyed by its file. */
 export function useFileWhere(bridge: ClawtrateBridge, source: ReaderSource): PlaceWhere | null {
-  const [where] = useState<PlaceWhere | null>(() => {
-    const { target, gatewayId } = bridge.getState().connection;
-    const taskKey = source.key ?? (source.kind === "workspace" ? `bot:${source.botId}` : null);
-    if (taskKey === null) return null;
-    const fileKey =
-      source.kind === "task" ? `task:${source.path}` : `workspace:${source.botId}:${source.path}`;
-    return { gateway: { target, gatewayId }, taskKey, fileKey };
-  });
+  const [where] = useState(() => fileWhere(bridge.getState().connection, source));
   return where;
 }

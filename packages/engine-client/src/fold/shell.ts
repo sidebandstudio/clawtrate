@@ -1,5 +1,6 @@
 // The engine's shell (its bots and its task list) as the state's bots, tasks and discovery. A bot
 // or task that did not change keeps its object, and so does a list none of whose rows changed.
+import { MAX_WORK_MACHINES } from "@clawtrate/core";
 import type {
   Bot,
   ClawtrateState,
@@ -8,18 +9,26 @@ import type {
   EngineImport,
   ReadStamp,
   Task,
+  TaskAsking,
+  TaskAskingAction,
   TaskFast,
   TaskStatus,
+  WorkMachine,
 } from "@clawtrate/core";
-import { plainPreview } from "@clawtrate/core";
+import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
+import { connectionsOf } from "./connections.ts";
 import {
   offeredBy,
   type Shell,
   type ShellAgent,
   type ShellBot,
+  type ShellMachine,
   type ShellTask,
 } from "@clawtrate/engine/wire";
-import { DEFAULT_MODEL } from "./accounts.ts";
+import { cardId } from "./cards.ts";
+
+/** The model an account offers first: no model named, so the agent runs its own default. */
+export const DEFAULT_MODEL = "default";
 
 const TASK_STATUS: Record<string, TaskStatus> = {
   idle: "idle",
@@ -36,6 +45,11 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
   return {
     id: bot.id,
     name: bot.name,
+    // With its id, which bot this is: one made again under the same id is another (#3734).
+    createdAt: bot.createdAt,
+    ...(bot.missingFolder !== undefined && {
+      missingFolder: bot.missingFolder,
+    }),
     emoji: null,
     avatarUrl,
     // The line under its name, as a gateway's bot gives it.
@@ -43,8 +57,24 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     model: bot.model,
     isDefault: false,
     permissions: bot.permissions,
+    ...(bot.closedTo !== undefined && { closedTo: bot.closedTo }),
     ...(bot.canUseMac !== undefined && { canUseMac: bot.canUseMac }),
+    ...(bot.usesProfile !== undefined && { usesProfile: bot.usesProfile }),
+    commandsRev: bot.commandsRev,
+    ...(bot.instructionsRev !== undefined && { instructionsRev: bot.instructionsRev }),
+    ...(bot.rules !== undefined &&
+      bot.ruleStatus !== undefined && {
+        rules: {
+          deny: [...bot.rules.deny],
+          ...(bot.rules.writeOnly === undefined ? {} : { writeOnly: [...bot.rules.writeOnly] }),
+          status: bot.ruleStatus,
+        },
+      }),
+    ...(bot.allowed !== undefined && { allowed: bot.allowed.map((each) => ({ ...each })) }),
+    ...(bot.tools !== undefined && { tools: [...bot.tools] }),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
+    ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
+    ...(bot.needsSubscription === true && { needsSubscription: true as const }),
     // Undo of a rename is offered only for the one it can still undo.
     ...(bot.renameId !== null && bot.previousName !== null ? { renameId: bot.renameId } : {}),
   };
@@ -76,28 +106,119 @@ function choiceOf(task: ShellTask, bot: ShellBot | undefined): Partial<Task> {
   };
 }
 
+/** Keep the starting bot even when it has since been deleted. */
+function starterOf(task: ShellTask): Pick<Task, "startedByBot" | "startedBy"> {
+  const starter = Object.hasOwn(task, "startedBy") ? task.startedBy : null;
+  if (typeof starter !== "object" || starter === null || !Object.hasOwn(starter, "botId"))
+    return {};
+  const { botId } = starter;
+  if (typeof botId !== "string" || botId === "") return {};
+  // Only a task its own bot started gets the "started from" line. A message from another bot
+  // already names its sender and the task it came from.
+  return botId === task.botId
+    ? { startedByBot: botId, startedBy: { botId, fromKey: starter.taskId } }
+    : { startedByBot: botId };
+}
+
+const ACTION_KINDS: readonly TaskAskingAction["kind"][] = [
+  "command",
+  "file_change",
+  "tool",
+  "access",
+];
+const COMPUTER: readonly NonNullable<TaskAskingAction["computer"]>[] = [
+  "consent",
+  "accessibility",
+  "recording",
+];
+const words = (value: unknown): value is string => typeof value === "string" && value !== "";
+
+/**
+ * The request a waiting task waits on, as the list of what needs the person reads it: only while
+ * the task waits on it, and only the parts the engine gave of the shape this app knows.
+ */
+function askingOf(task: ShellTask): TaskAsking | undefined {
+  const asking = task.status === "waiting" ? task.asking : undefined;
+  if (
+    asking === undefined ||
+    !words(asking.requestId) ||
+    !words(asking.turnId) ||
+    (asking.kind !== "question" && asking.kind !== "approval") ||
+    typeof asking.prompt !== "string" ||
+    !Number.isFinite(asking.createdAt)
+  )
+    return undefined;
+  const action = asking.action;
+  const kind = ACTION_KINDS.find((each) => each === action?.kind);
+  return {
+    requestId: cardId({ turnId: asking.turnId, id: asking.requestId }),
+    kind: asking.kind,
+    prompt: asking.prompt,
+    createdAt: asking.createdAt,
+    ...(action === undefined || kind === undefined
+      ? {}
+      : {
+          action: {
+            kind,
+            ...(COMPUTER.includes(action.computer!) ? { computer: action.computer! } : {}),
+            ...(words(action.command) ? { command: action.command } : {}),
+            ...(Array.isArray(action.paths) && action.paths.every(words)
+              ? { paths: [...action.paths] }
+              : {}),
+            ...(words(action.tool) ? { tool: action.tool } : {}),
+          },
+        }),
+    ...(asking.ownerOnly === true && { ownerOnly: true }),
+    ...(asking.live === true && { live: true }),
+  };
+}
+
+/**
+ * The ids of a task's open requests, each as `askingOf` names one: only a list the engine gave in
+ * full and of the shape this app knows, never cut. Else none, and any request may still be open.
+ */
+function openRequestsOf(task: ShellTask): Pick<Task, "openRequests"> {
+  const open: unknown = task.openRequests;
+  if (
+    !Array.isArray(open) ||
+    open.length > MAX_OPEN_REQUEST_IDS ||
+    !open.every(
+      (each) =>
+        typeof each === "object" && each !== null && words(each.requestId) && words(each.turnId),
+    )
+  )
+    return {};
+  return {
+    openRequests: open.map((each) => cardId({ turnId: each.turnId, id: each.requestId })),
+  };
+}
+
 export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
+  const asking = askingOf(task);
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
   return {
     key: task.id,
     botId: task.botId,
     sessionId: task.id,
     title: titleOf(task.title),
-    preview: plainPreview(task.preview),
+    preview: task.previewPlain ? task.preview : plainPreview(task.preview),
+    ...(task.missedRun && { missedRun: task.missedRun }),
     // The list goes by a task's last message, as the engine orders it.
     updatedAt: task.lastMessageAt ?? task.updatedAt,
     status: TASK_STATUS[task.status] ?? "idle",
     unread: task.unread,
+    // A person's mark: an open chat's read on opening leaves it (`useGatewayRead`).
+    ...(task.markedUnreadAt === undefined ? {} : { unreadMarker: task.markedUnreadAt }),
     ...(task.pinned ? { pinned: true } : {}),
     ...(task.isMain ? { isMain: true } : {}),
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
-    // Only a task its own bot started: one another bot's `message_bot` started is drawn from that
-    // message, and listed as started from the sender's task its Messaged card would read "Sent to".
-    ...(task.startedBy === null || task.startedBy.botId !== task.botId
-      ? {}
-      : { startedBy: { botId: task.startedBy.botId, fromKey: task.startedBy.taskId } }),
+    ...(asking === undefined ? {} : { asking }),
+    ...openRequestsOf(task),
+    ...starterOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
+    ...(task.status === "failed" && task.cutOff === true && { cutOff: true as const }),
+    ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
   };
 }
 
@@ -147,6 +268,19 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   ...(agent.lastSignInId === undefined ? {} : { lastSignInId: agent.lastSignInId }),
   ...(agent.checkFailed === undefined ? {} : { checkFailed: agent.checkFailed }),
   lookedAt: agent.lookedAt,
+});
+
+/** A machine bots work on, with only the agents this app knows that the engine offers. */
+const machineOf = (machine: ShellMachine, offers: (agent: string) => boolean): WorkMachine => ({
+  id: machine.id,
+  name: machine.name,
+  connected: machine.connected,
+  lastSeenAt: machine.lastSeenAt,
+  ...(machine.agents && {
+    agents: machine.agents
+      .filter(({ agent }) => offers(agent))
+      .map(({ agent, state }) => ({ agent, state })),
+  }),
 });
 
 /** The running import's counts, as the shell carries them; none while none runs. */
@@ -211,8 +345,16 @@ export function foldShell(
   const agents = shell.agents?.filter((agent) => offers(agent.agent)).map(agentOf);
   const sameAgents =
     agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
+  // To a connection that manages the engine alone; none otherwise.
+  const workMachines = shell.machines
+    ?.slice(0, MAX_WORK_MACHINES)
+    .map((machine) => machineOf(machine, offers));
+  const sameMachines = JSON.stringify(workMachines) === JSON.stringify(state.workMachines);
   const running = importOf(shell);
   const sameImport = JSON.stringify(running) === JSON.stringify(state.engineImport);
+  // Whether this computer joined another engine, and its last move there.
+  const work = shell.work;
+  const sameWork = JSON.stringify(work) === JSON.stringify(state.engineWork);
   // The local network: whether it is on and listens, and, to the engine's owner alone, why it
   // doesn't and the port it keeps there. Its addresses stay with the engine, and the pin is never
   // in a shell.
@@ -222,27 +364,36 @@ export function foldShell(
   const lan = shell.lan && { on: shell.lan.on, listening: shell.lan.listening, ...why, ...port };
   const held$ = state.connection.lan;
   const sameLan = JSON.stringify(lan) === JSON.stringify(held$);
+  // The Google accounts, to the engine's owner alone.
+  const connections = connectionsOf(state, shell, bots);
   if (
+    connections === state.connections &&
     bots === state.bots &&
     sameTasks &&
     sameDiscovery &&
     sameLimit &&
     sameAgents &&
     sameImport &&
-    sameLan
+    sameLan &&
+    sameMachines &&
+    sameWork
   )
     return state;
-  // An import that ended leaves the state.
-  const { engineImport: _ended, ...rest } = state;
+  // An import that ended leaves the state, and so does work an engine no longer sends.
+  const { connections: _accounts, workMachines: _machines, ...base } = state;
+  const { engineImport: _ended, engineWork: _work, ...rest } = base;
   const { lan: _gone, ...connection } = state.connection;
   return {
-    ...(sameImport ? state : rest),
+    ...rest,
+    ...(connections && { connections }),
+    ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
     ...(sameAgents ? {} : { engineAgents: agents }),
-    ...(sameImport || running === undefined ? {} : { engineImport: running }),
+    ...(running && { engineImport: sameImport ? state.engineImport! : running }),
+    ...(work && { engineWork: sameWork ? state.engineWork! : work }),
     ...(sameLan ? {} : { connection: lan ? { ...connection, lan } : connection }),
   };
 }

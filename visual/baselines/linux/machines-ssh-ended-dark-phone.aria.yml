@@ -1,6 +1,6 @@
 - status
 - region "homelab Your bots":
-  - button "Back to Machines"
+  - button "Back to Computers"
   - heading "homelab Your bots" [level=3]
   - text: This Mac is no longer connected to homelab It was removed there, or went unused for 30 days.
   - button "Connect again"

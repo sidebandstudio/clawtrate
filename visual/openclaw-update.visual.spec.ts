@@ -25,7 +25,7 @@ import {
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
-const ADMIN = `scene=main&${OTTO_DISK}&access=admin&openclaw=behind`;
+const ADMIN = `gateway=on&scene=main&${OTTO_DISK}&access=admin&openclaw=behind`;
 
 type Fixture = {
   clawtrateFixture: {
@@ -177,7 +177,7 @@ test.describe("update openclaw behaviour", () => {
   test("F-589: without admin access, Update stays disabled in the confirmation and Clawtrate sends no update.run", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&openclaw=behind`, "dark");
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&openclaw=behind`, "dark");
     const dialog = await updatesPane(page);
     await dialog.getByRole("button", { name: "Update OpenClaw to 2026.11.6" }).click();
     const confirm = page.getByRole("alertdialog", { name: "Update OpenClaw?" });

@@ -110,7 +110,7 @@ async function open(page: Page, reads: unknown[], changes: unknown[] = [], chang
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
-    .getByRole("button", { name: /^Machines/ })
+    .getByRole("button", { name: /^Computers/ })
     .first()
     .click();
   await settings.locator('[data-machine="ssh"] .mh-open').click();
@@ -398,7 +398,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     });
 
     test("without full access: no list read, nothing to press", async ({ page }) => {
-      const { section } = await open(page, [ALL], [], { canAdmin: false });
+      const { section } = await open(page, [ALL], [], { canManage: false });
       await expect(section.getByTestId("paired-devices-not-allowed")).toHaveText(
         "This device doesn't have permission to view, rename or remove paired devices on homelab.",
       );
@@ -517,7 +517,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
               connection: {
                 ...state.connection,
                 ...(change === "grant lost"
-                  ? { canAdmin: false }
+                  ? { canManage: false }
                   : { hello: state.connection.hello + 1 }),
               },
             }));

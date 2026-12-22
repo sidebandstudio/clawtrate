@@ -109,6 +109,25 @@ const item = {
 } as const;
 
 describe("the scripted agent's tool step", () => {
+  it("#4118: says the last call's result after its words, as an agent says what it found", async () => {
+    const server = await toolServer({
+      answer: () => ({ content: [{ type: "text", text: "Read back: it is paused." }] }),
+    });
+    const { session, events, done } = await open(
+      [[SEND, { type: "say", pieces: ["Done. "], found: true }]],
+      server.given,
+    );
+    await session.startTurn(turn);
+    await done;
+    expect(events.findLast((event) => event.type === "message")).toEqual({
+      type: "message",
+      turnId: "t1",
+      id: "t1:message:1",
+      text: "Done. Read back: it is paused.",
+      streaming: false,
+    });
+  });
+
   it("calls the tool over the session's tool server with its token, shows the call, then goes on", async () => {
     const server = await toolServer({
       answer: () => ({ content: [{ type: "text", text: "Sent report.pdf." }] }),

@@ -79,7 +79,13 @@ describe("official credits and third-party notices", () => {
     const desktop = generated["apps/desktop/src/renderer/public/third-party-notices.txt"];
     expect(desktop).toContain("linkedom ");
     expect(desktop).toContain("sucrase ");
-    expect(generated["packages/engine/third-party-notices.txt"]).toContain("croner 10.0.1");
+    const engine = generated["packages/engine/third-party-notices.txt"];
+    expect(engine).toContain("croner 10.0.1");
+    expect(engine).toContain("packages/engine/src/mac/driver.ts");
+    expect(desktop).toContain("Cua Driver (ported code)");
+    expect(engine).not.toContain("Cua Driver (ported code)");
+    expect(engine).not.toContain("apps/desktop/packaging/");
+    expect(desktop).not.toContain("apps/desktop/packaging/mac/engine-host.m");
   });
 
   it("ships a notice for every package version Vite bundles into engine.mjs", async () => {
@@ -215,11 +221,15 @@ describe("official credits and third-party notices", () => {
     ];
     for (const [pagePath, fontHref] of sitePages) {
       const html = readFileSync(join(REPO_ROOT, pagePath), "utf8");
-      expect(html, `${pagePath} links CREDITS.md`).toContain("/blob/main/CREDITS.md");
-      expect(html, `${pagePath} links THIRD_PARTY_NOTICES.md`).toContain(
+      const links = [
+        "/blob/main/CREDITS.md",
         "/blob/main/THIRD_PARTY_NOTICES.md",
-      );
-      expect(html, `${pagePath} links ${fontHref}`).toContain(`href="${fontHref}"`);
+        `href="${fontHref}"`,
+      ];
+      expect(
+        links.filter((link) => !html.includes(link)),
+        `Missing links in ${pagePath}`,
+      ).toEqual([]);
     }
   });
 });

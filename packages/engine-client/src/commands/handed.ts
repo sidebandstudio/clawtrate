@@ -3,23 +3,26 @@
 // task's own messages, read with `task.file` only while the engine the screen drew it from is still
 // the connected one. Nothing a file holds is logged.
 import {
+  chatDocument,
   cleanFileName,
   fromBase64,
   type GatewayStamp,
+  isReducedPictureSize,
   MAX_CHAT_FILE_BYTES,
   MAX_HANDED_FILES,
   ownPictureRead,
-  toBase64,
   type ChatFileRead,
   type ChatPictureRead,
   type HandedFileList,
 } from "@clawtrate/core";
-import type { HandedFile, Message, TaskFile } from "@clawtrate/engine/wire";
+import { FILE_GONE, type HandedFile, type Message, type TaskFile } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { isHandedPicture } from "../fold/transcript.ts";
+import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
-import { readWhole } from "./files.ts";
+import { exchangedFile } from "./exchange.ts";
+import { picturePiece, readWhole, taskFileFrom } from "./files.ts";
 
 const PICTURE_FAILED = "The picture didn't load.";
 const FILE_FAILED = "The file didn't load.";
@@ -63,18 +66,19 @@ async function allHanded(client: EngineClient, key: string): Promise<HandedFile[
 }
 
 /**
- * A file the bot handed over in the task, for the host to save: its size as the engine gave it, and
- * its bytes from the first, a `task.file` read at a time. The task must be one this client follows,
- * and every read is held to the engine `stamp` names: once another engine or none is connected,
- * the next read throws, as do a refused read, a piece that isn't where the last one ended and one
- * that isn't base64. Counting the bytes against the size is the caller's.
+ * A file the bot handed over in the task, for the host to save: its name as the conversation shows
+ * it, its size as the engine gave it, and its bytes from the first, a `task.file` read at a time.
+ * The task must be one this client follows, or one an exchange read here gave the file of, and every
+ * read is held to the engine `stamp` names: once another engine or none is connected, the next read
+ * throws, as do a refused read, a piece that isn't where the last one ended and one that isn't
+ * base64. Counting the bytes against the size is the caller's.
  */
 export function handedForSave(
   client: EngineClient,
   stamp: GatewayStamp,
   taskId: string,
   fileId: string,
-): { size: number; pieces(): AsyncGenerator<Uint8Array> } {
+): { name: string; size: number; pieces(): AsyncGenerator<Uint8Array> } {
   heldTo(client, stamp);
   const messages = client.record(taskId)?.messages ?? NO_MESSAGES;
   // One of the messages held, else one "Sent in chat" listed from the task's older messages.
@@ -83,9 +87,11 @@ export function handedForSave(
     listed
       .get(client)
       ?.get(taskId)
-      ?.find((each) => each.id === fileId);
+      ?.find((each) => each.id === fileId) ??
+    exchangedFile(client, taskId, fileId);
   if (file === undefined || file === null) throw new Error(FILE_FAILED);
   return {
+    name: cleanFileName(file.name),
     size: file.size,
     async *pieces() {
       for (let at = 0; ;) {
@@ -119,9 +125,21 @@ export const HANDED_COMMANDS = {
     if (file === undefined || !isHandedPicture(file)) {
       return { status: "failed", message: PICTURE_FAILED };
     }
+    if (isReducedPictureSize(file.size)) {
+      const picture = {
+        mimeType: file.type,
+        size: file.size,
+        offset: command.offset ?? 0,
+        maxChars: viewer.policy.maxResultChars,
+      };
+      const piece = await picturePiece(picture, taskFileFrom(viewer.client, key, file.id));
+      return typeof piece === "object" && piece !== null
+        ? piece
+        : { status: "failed", message: PICTURE_FAILED };
+    }
     const bytes = await readWhole(viewer.client, key, file.id, file.size);
     if (bytes === null) return { status: "failed", message: PICTURE_FAILED };
-    const read = ownPictureRead({ mimeType: file.type, content: toBase64(bytes) }, (whole) =>
+    const read = ownPictureRead({ mimeType: file.type, content: bytes }, (whole) =>
       viewer.transfers.start(viewer, whole, viewer.policy.maxResultChars),
     );
     return read.status === "content" || read.status === "failed"
@@ -131,14 +149,25 @@ export const HANDED_COMMANDS = {
   /** A file the bot handed over, its bytes as the engine serves them, up to what a viewer takes. */
   async readChatFile(command, viewer): Promise<ChatFileRead> {
     heldTo(viewer.client, command.stamp);
-    const key = viewer.mine(command.key);
+    // One an exchange gave is in the other bot's task, which this viewer needn't have open.
+    const exchanged = exchangedFile(viewer.client, command.key, command.artifactId);
+    const key = exchanged ? command.key : viewer.mine(command.key);
     // One of a message older than those held is found in the task's whole list.
     const file =
+      exchanged ??
       handedFile(viewer, key, command.artifactId) ??
       (await allHanded(viewer.client, key)).find((each) => each.id === command.artifactId);
     if (file === undefined) return { status: "failed", message: FILE_FAILED };
     if (file.size > MAX_CHAT_FILE_BYTES) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
-    const bytes = await readWhole(viewer.client, key, file.id, file.size);
+    let bytes: Uint8Array | null;
+    try {
+      bytes = await readWhole(viewer.client, key, file.id, file.size);
+    } catch (error) {
+      // Its bytes are no longer kept: it says so, and a second try would find nothing (#3864).
+      if (error instanceof EngineRefusal && error.reason === FILE_GONE)
+        return { status: "failed", message: FILE_GONE, gone: true };
+      throw error;
+    }
     if (bytes === null) return { status: "failed", message: FILE_FAILED };
     const { transfers, policy } = viewer;
     return {
@@ -156,13 +185,17 @@ export const HANDED_COMMANDS = {
     const messages = viewer.client.record(key)?.messages;
     const known = messages === undefined ? undefined : lists.get(messages);
     if (known !== undefined) return known;
-    const files = (await allHanded(viewer.client, key)).map((file) => ({
-      artifactId: file.id,
-      name: cleanFileName(file.name),
-      mimeType: file.type,
-      sizeBytes: file.size,
-      seq: file.ordinal,
-    }));
+    const files = (await allHanded(viewer.client, key)).map((file) => {
+      const document = chatDocument(file.document);
+      return {
+        artifactId: file.id,
+        name: cleanFileName(file.name),
+        mimeType: file.type,
+        sizeBytes: file.size,
+        seq: file.ordinal,
+        ...(document && { document }),
+      };
+    });
     const list = { files: files.slice(0, MAX_HANDED_FILES), total: files.length };
     if (messages !== undefined) lists.set(messages, list);
     return list;

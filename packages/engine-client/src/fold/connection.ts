@@ -10,7 +10,12 @@ import {
   type ServerFrame,
 } from "@clawtrate/engine/wire";
 
-type Welcome = Extract<ServerFrame, { t: "welcome" }>;
+/**
+ * The engine's welcome. `briefRoutines`: a brief routine's `checkin.create` takes the `taskId` its
+ * runs go to, its `deliver.phone` is honoured, and a brief may have no routine behind it; an engine
+ * without all three says nothing.
+ */
+export type Welcome = Extract<ServerFrame, { t: "welcome" }>;
 
 /**
  * What one message may carry on the engine: any file up to its ceiling, a picture included, and
@@ -52,10 +57,23 @@ export function welcomed(
     serverVersion: frame.version,
     protocol: frame.protocol,
     scopes: [...frame.scopes],
-    canWrite: operate,
+    canOperate: operate,
+    replyQuotes: frame.replyQuotes === true,
+    pushKinds: frame.pushKinds === true,
+    routineRestore: frame.routineRestore === true,
+    routineGuards: frame.routineGuards === true,
+    macComputer: frame.macComputer === true && frame.scopes.includes("manage"),
+    macAccessOnly: frame.macAccessOnly === true && frame.scopes.includes("manage"),
+    virtualScreen: frame.virtualScreen === true && frame.scopes.includes("manage"),
+    calls: frame.calls === true,
+    briefs: frame.briefs === true,
+    briefRoutines: frame.briefRoutines === true,
+    proposalReceipts: frame.proposalReceipts === true,
+    googleMail: frame.google?.groups.includes("mail") === true,
+    pageRevisions: frame.pageRevisions === true,
     canAnswer: operate,
     canApprove: operate,
-    canAdmin: frame.scopes.includes("manage"),
+    canManage: frame.scopes.includes("manage"),
     error: null,
     retryAt: null,
     connectedAt: now,

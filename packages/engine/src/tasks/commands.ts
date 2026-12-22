@@ -1,7 +1,9 @@
 import { graphemes } from "@clawtrate/agents";
 import { BotError } from "../bots/files.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
-import { goneHandoffs, stopTurn } from "../turns/commands.ts";
+import { goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
+import { cancelled } from "../turns/retry.ts";
+import { REPORT_ID_PREFIX } from "../worker.ts";
 import { MAIN_TASK_STAYS } from "./main.ts";
 import type {
   Command,
@@ -96,12 +98,19 @@ function notifySender(
     : [];
 }
 
-/** Stops what the task has running or queued, each as `turn.stop` does. */
+/**
+ * Stops what the task has running or queued, each as `turn.stop` does, but an answer about to run:
+ * that is set aside, its question kept answered, never taken back (`setAside`).
+ */
 function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effects: NewEffect[] } {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
   for (const turn of state.activeTurns(taskId)) {
-    const stopped = stopTurn(turn);
+    const answer =
+      turn.status === "queued" &&
+      turn.retryOf === undefined &&
+      state.message(turn.messageId)?.answers !== undefined;
+    const stopped = answer ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
     events.push(...stopped.events);
     effects.push(...stopped.effects);
   }
@@ -173,7 +182,10 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (unread === undefined) return { refused: "Say whether it is unread." };
     if (unread === task.unread) return NOTHING;
     if (unread && task.archivedAt !== null) return { refused: "That task is archived." };
-    return { events: [{ kind: "task.marked", taskId: task.id, payload: { unread } }], effects: [] };
+    // The engine's own mark, for a reply nobody saw, is a report; any other is a person's.
+    const byPerson = unread && !command.id.startsWith(REPORT_ID_PREFIX);
+    const payload = { unread, ...(byPerson ? { byPerson } : {}) };
+    return { events: [{ kind: "task.marked", taskId: task.id, payload }], effects: [] };
   },
 
   "task.archive"(state, command) {
@@ -184,11 +196,18 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const open = state.openRequests(task.id);
     if (flag(command, "stop") !== true) {
       if (state.activeTurns(task.id).length > 0)
-        return { refused: "That task has a turn running." };
-      if (open.length > 0) return { refused: "That task has a question open." };
+        return { refused: "That task has a turn running.", refusedKind: "active-run" };
+      if (open.length > 0)
+        return { refused: "That task has a question open.", refusedKind: "active-run" };
     }
     // Its turns stop and what it asked is closed, so nothing waits on the person in a hidden task.
     const stopped = stopTurns(state, task.id);
+    // A retry still waiting for its time has no turn to stop: it is cancelled too, so a restore
+    // never runs it. One already queued was cancelled with its turn just now.
+    const retries = state
+      .pendingRetries({ taskId: task.id })
+      .filter((retry) => retry.state === "scheduled")
+      .map((retry) => cancelled(retry, "stop"));
     const closed = open.map((request): NewEvent => ({
       kind: "request.closed",
       taskId: task.id,
@@ -196,7 +215,13 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     }));
     const archived: NewEvent = { kind: "task.archived", taskId: task.id, payload: {} };
     return {
-      events: [...stopped.events, ...closed, archived, ...notifySender(state, task.id, "archived")],
+      events: [
+        ...stopped.events,
+        ...retries,
+        ...closed,
+        archived,
+        ...notifySender(state, task.id, "archived"),
+      ],
       effects: stopped.effects,
     };
   },
@@ -219,7 +244,12 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
     const { events, effects } = stopTurns(state, task.id);
-    const deleted: NewEvent = { kind: "task.deleted", taskId: task.id, payload: {} };
+    // Its bot, for what the engine keeps of the task outside the record: its notes.
+    const deleted: NewEvent = {
+      kind: "task.deleted",
+      taskId: task.id,
+      payload: { botId: task.botId },
+    };
     const gone = goneHandoffs(state, [state.handoffOf(task.id)]);
     return {
       events: [...events, ...gone, deleted, ...notifySender(state, task.id, "gone")],

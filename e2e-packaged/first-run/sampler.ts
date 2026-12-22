@@ -67,7 +67,7 @@ export function createSampler(
     pauses?: readonly number[];
     wait?: (ms: number) => Promise<unknown>;
     now?: () => number;
-    /** No pause starts that would end past this moment: the walk's own deadline. */
+    /** The walk starts no retry at or beyond this deadline, even after a late wake. */
     until?: () => number;
   } = {},
 ) {
@@ -79,7 +79,7 @@ export function createSampler(
   let retries = 0;
   let failure: ObservationFailure | null = null;
 
-  function read(windowJson: unknown, processLines: string, appPid: number | undefined): Seen {
+  function read(windowJson: Window[], processLines: string, appPid: number | undefined): Seen {
     const processes = new Map<number, string>();
     for (const line of processLines.split("\n")) {
       const match = /^\s*(\d+)\s+(.+)$/.exec(line);
@@ -89,7 +89,7 @@ export function createSampler(
       installerName.test(name) ? [{ pid, name }] : [],
     );
     for (const process of installerProcesses) installers.set(process.pid, process);
-    const windows = (windowJson as Window[]).map((window) => ({
+    const windows = windowJson.map((window) => ({
       ...window,
       owner: window.owner ?? processes.get(window.pid) ?? null,
     }));
@@ -126,13 +126,14 @@ export function createSampler(
       const [windows, processes] = await Promise.allSettled([
         Promise.resolve()
           .then(commands.windows)
-          .then((text) => JSON.parse(text) as unknown),
+          .then((text) => {
+            const list: unknown = JSON.parse(text);
+            if (!Array.isArray(list)) throw new Error("The window list was not a list.");
+            return list;
+          }),
         Promise.resolve().then(commands.processes),
       ]);
       if (windows.status === "fulfilled" && processes.status === "fulfilled") {
-        if (!Array.isArray(windows.value)) {
-          throw new ObservationError("window-list-failed", "The window list was not a list.");
-        }
         return read(windows.value, processes.value, appPid);
       }
       const [list, reason] =
@@ -141,18 +142,21 @@ export function createSampler(
           : (["process-list", (processes as PromiseRejectedResult).reason] as const);
       const lost: ObservationFailure = `${list}-${timedOut(reason) ? "timeout" : "failed"}`;
       const pause = steps[tries - 1];
-      if (pause === undefined || now() + pause >= until()) {
-        if (retry) failure ??= lost;
-        const said = [windows, processes].map((result) =>
-          result.status === "rejected" ? String(result.reason) : "answered",
-        );
-        throw new ObservationError(
-          lost,
-          `A system sample failed ${tries} times (${lost}); last window list: ${said[0]}; last process list: ${said[1]}`,
-        );
+      if (pause !== undefined && now() + pause < until()) {
+        await wait(pause);
+        if (now() < until()) {
+          retries += 1;
+          continue;
+        }
       }
-      retries += 1;
-      await wait(pause);
+      if (retry) failure ??= lost;
+      const said = [windows, processes].map((result) =>
+        result.status === "rejected" ? String(result.reason) : "answered",
+      );
+      throw new ObservationError(
+        lost,
+        `A system sample failed ${tries} times (${lost}); last window list: ${said[0]}; last process list: ${said[1]}`,
+      );
     }
   }
 

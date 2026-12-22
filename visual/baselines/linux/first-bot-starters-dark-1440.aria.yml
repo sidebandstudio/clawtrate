@@ -28,15 +28,25 @@
     - /placeholder: Juniper
     - text: Juniper
   - text: What is it for?
+  - combobox "Choose a job":
+    - option "Write my own" [selected]
+    - option "Inbox triage"
+    - option "Meeting prep"
+    - option "Research"
+    - option "Daily brief"
   - textbox "What is it for?":
     - /placeholder: "For example: keeps my reading list and tells me what to read next"
   - radiogroup "Subscription":
-    - heading "Subscriptions" [level=4]
     - list:
       - listitem:
         - radio "Your ChatGPT plan, Through Codex on this Mac" [checked]: Your ChatGPT plan Through Codex on this Mac.
       - listitem:
         - radio "Your Claude plan, Through Claude Code on this Mac": Your Claude plan Through Claude Code on this Mac.
+  - text: First request
+  - button "Fill in an example"
+  - textbox "First request":
+    - /placeholder: Something for Juniper to do now
+  - paragraph: Optional. Leave it empty and nothing is sent.
   - group "Add starter bots too":
     - heading "Add starter bots too" [level=3]
     - list:
@@ -50,8 +60,8 @@
         - checkbox "Patch Ask it to explain code and write or review changes"
         - text: Patch Ask it to explain code and write or review changes
       - listitem:
-        - checkbox "Keeper Ask it about its machine’s disks, logs and backups" [checked]
-        - text: Keeper Ask it about its machine’s disks, logs and backups
+        - checkbox "Keeper Ask it about its computer’s disks, logs and backups" [checked]
+        - text: Keeper Ask it about its computer’s disks, logs and backups
   - contentinfo:
     - button "Create 3 bots"
   - status

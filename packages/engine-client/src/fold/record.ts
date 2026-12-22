@@ -2,6 +2,8 @@
 // them (`events.ts`). Pure: a change makes new arrays and new rows only where something changed.
 import type {
   AgentRequest,
+  Call,
+  Brief,
   LivePiece,
   Message,
   ServerFrame,
@@ -10,8 +12,13 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { HELD_MARK, scrubHeld } from "@clawtrate/core";
-import { begin, commandIdOf, PROJECT } from "./events.ts";
+import { HELD_MARK, scrubHeld, storedRunPrefix, type ReplyQuote } from "@clawtrate/core";
+import { begin, commandIdOf, keptCalls, PROJECT } from "./events.ts";
+
+export { keptCalls };
+
+/** When hiding a credential changed the text, offsets match only up to the first change. */
+export type ShownMessage = Message & { unchangedUpTo?: number };
 
 export interface TaskRecord {
   /** The last event sequence this record reflects. */
@@ -19,12 +26,19 @@ export interface TaskRecord {
   /** Null when the engine has no such task. */
   task: Task | null;
   /** In their order. */
-  messages: readonly Message[];
+  messages: readonly ShownMessage[];
   turns: readonly Turn[];
   items: readonly WorkItem[];
   requests: readonly AgentRequest[];
   /** Older messages were left out of the snapshot. */
   earlier: boolean;
+  /**
+   * The task's calls the engine sent with its messages and since, oldest first, at most
+   * `MAX_TASK_CALLS`, the newest. Absent from an engine before calls, which sends none.
+   */
+  calls?: readonly Call[];
+  /** The latest call.started event, to identify a start whose command answer was lost. */
+  lastCallStart?: { commandId: string; callId: string };
   /** A reply's text while it streams, by message id, until the stored message is whole. */
   live: Readonly<Record<string, LivePiece>>;
   /**
@@ -61,18 +75,36 @@ const withCommandIds = (messages: readonly Message[]): Message[] =>
     return message.commandId === commandId ? message : { ...message, commandId };
   });
 
-/** A record from a snapshot; streamed text the snapshot does not hold yet is kept. */
+/**
+ * A record from a snapshot; streamed text the snapshot does not hold yet is kept. Its calls are
+ * the snapshot's, which says what each is now; an engine before calls sends none.
+ */
 export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
   const { sequence, task, turns, items, requests, earlier } = frame;
   const messages = withCommandIds(frame.messages);
   const live = held?.live ?? {};
   // What this client saw begin stays known through a snapshot taken again.
   const begun = held?.begun === undefined ? {} : { begun: held.begun };
-  return settleLive({ sequence, task, messages, turns, items, requests, earlier, live, ...begun });
+  const calls = frame.calls === undefined ? {} : { calls: keptCalls(frame.calls) };
+  return settleLive({
+    sequence,
+    task,
+    messages,
+    turns,
+    items,
+    requests,
+    earlier,
+    live,
+    ...begun,
+    ...calls,
+  });
 }
 
 /** The page before a record's oldest message, as the engine's `task.history` reads it. */
-export type EarlierPage = Pick<TaskRecord, "messages" | "turns" | "items" | "requests" | "earlier">;
+export type EarlierPage = Pick<
+  TaskRecord,
+  "messages" | "turns" | "items" | "requests" | "earlier" | "calls"
+>;
 
 /** Rows of `page` the record does not hold yet, in their order. */
 const missing = <T>(held: readonly T[], page: readonly T[], id: (row: T) => string) => {
@@ -101,6 +133,15 @@ export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
     items: [...missing(record.items, page.items, ofTurn), ...record.items],
     requests: [...missing(record.requests, page.requests, ofTurn), ...record.requests],
     earlier: page.earlier,
+    // A call the record holds is as its events left it, newer than the page's read of it.
+    ...(page.calls === undefined || page.calls.length === 0
+      ? {}
+      : {
+          calls: keptCalls([
+            ...missing(record.calls ?? [], page.calls, (row) => row.id),
+            ...(record.calls ?? []),
+          ]),
+        }),
   };
 }
 
@@ -114,14 +155,23 @@ export function applyEvents(record: TaskRecord, events: readonly StoredEvent[]):
   return next === record ? record : settleLive(next);
 }
 
+/** A resumed turn's replies have ids of their own, even if the agent reuses its message ids. */
+export const onAttempt = (turn: Turn, messageId: string) =>
+  turn.recovery?.outcome !== "resumed" ||
+  messageId.startsWith(`${turn.id}~${turn.recovery.generation}/`);
+
 /**
  * Whether streamed text is behind what the record holds: its message is stored whole or at least
- * as long, or its turn has ended. Nothing of an ended turn stays streamed.
+ * as long, or its turn has ended. Nothing of an ended turn, or of a task that is gone, stays streamed.
  */
 function stale(record: TaskRecord, piece: LivePiece): boolean {
   const stored = record.messages.find((message) => message.id === piece.messageId);
   const turn = record.turns.find((each) => each.id === piece.turnId);
   return (
+    record.task === null ||
+    piece.taskId !== record.task.id ||
+    (turn !== undefined && !onAttempt(turn, piece.messageId)) ||
+    (stored !== undefined && (stored.turnId !== piece.turnId || stored.role !== "bot")) ||
     stored?.status === "whole" ||
     (stored !== undefined && stored.text.length >= piece.text.length) ||
     (turn !== undefined && turn.status !== "queued" && turn.status !== "running")
@@ -187,35 +237,204 @@ function hiddenIn<T>(value: T, hide: (text: string) => string): T {
   return shown === json ? value : (JSON.parse(shown) as T);
 }
 
-/** A work item with `hide` over what its action shows: its title, its input and its output. */
-export function shownItem(item: WorkItem, hide: (text: string) => string): WorkItem {
+export function shownQuotes<Q extends ReplyQuote>(
+  quotes: Q[],
+  hide: (text: string) => string,
+): Q[] {
+  const shown = quotes.map((quote) => {
+    const text = hide(quote.text);
+    const comment = hide(quote.comment);
+    const from = quote.from && hide(quote.from);
+    return text === quote.text && comment === quote.comment && from === quote.from
+      ? quote
+      : { ...quote, text, comment, ...(from !== undefined && { from }) };
+  });
+  return shown.every((quote, i) => quote === quotes[i]) ? quotes : shown;
+}
+
+type HideFn = (text: string) => string;
+
+const itemCache = new WeakMap<HideFn, WeakMap<WorkItem, WorkItem>>();
+const messageCache = new WeakMap<HideFn, WeakMap<Message, Message>>();
+const messagesListCache = new WeakMap<HideFn, WeakMap<readonly Message[], readonly Message[]>>();
+const itemsListCache = new WeakMap<HideFn, WeakMap<readonly WorkItem[], readonly WorkItem[]>>();
+const livePieceCache = new WeakMap<HideFn, WeakMap<LivePiece, LivePiece>>();
+
+function cacheFor<K extends object, V>(
+  outer: WeakMap<HideFn, WeakMap<K, V>>,
+  hide: HideFn,
+): WeakMap<K, V> {
+  let inner = outer.get(hide);
+  if (inner === undefined) {
+    inner = new WeakMap();
+    outer.set(hide, inner);
+  }
+  return inner;
+}
+
+/**
+ * A work item with `hide` over what its action shows: its title, its input, its output, the title of
+ * the record the engine's own call acted on, and what a call asked another bot.
+ */
+export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
+  const cache = cacheFor(itemCache, hide);
+  const cached = cache.get(item);
+  if (cached !== undefined) return cached;
   const title = hide(item.title);
   const detail = hiddenIn(item.detail, hide);
   const input = hiddenIn(item.input, hide);
-  return title === item.title && detail === item.detail && input === item.input
-    ? item
-    : { ...item, title, detail, ...(input === undefined ? {} : { input }) };
+  const engineTitle = item.engineTitle === undefined ? undefined : hide(item.engineTitle);
+  const asked = item.asked === undefined ? undefined : hide(item.asked);
+  const askedBot = item.askedBot === undefined ? undefined : hide(item.askedBot);
+  const result =
+    title === item.title &&
+    detail === item.detail &&
+    input === item.input &&
+    engineTitle === item.engineTitle &&
+    asked === item.asked &&
+    askedBot === item.askedBot
+      ? item
+      : {
+          ...item,
+          title,
+          detail,
+          ...(input === undefined ? {} : { input }),
+          ...(engineTitle === undefined ? {} : { engineTitle }),
+          ...(asked === undefined ? {} : { asked }),
+          ...(askedBot === undefined ? {} : { askedBot }),
+        };
+  cache.set(item, result);
+  return result;
+}
+
+/**
+ * A brief with `hide` over its bot's words, its title and each row's; the same brief when none.
+ * Only words are touched: a row or section a newer engine shapes otherwise is kept as it came.
+ */
+function shownBrief(brief: Brief, hide: HideFn): Brief {
+  const title = typeof brief.title === "string" ? hide(brief.title) : brief.title;
+  let changed = title !== brief.title;
+  const given = (brief.sections ?? {}) as Record<string, unknown>;
+  const sections: Record<string, unknown> = {};
+  for (const [section, rows] of Object.entries(given)) {
+    sections[section] = !Array.isArray(rows)
+      ? rows
+      : rows.map((row: { text?: unknown }) => {
+          if (typeof row !== "object" || row === null || typeof row.text !== "string") return row;
+          const text = hide(row.text);
+          if (text === row.text) return row;
+          changed = true;
+          return { ...row, text };
+        });
+  }
+  return changed ? { ...brief, title, sections: sections as Brief["sections"] } : brief;
+}
+
+function shownMessage(message: Message, hide: HideFn): ShownMessage {
+  const cache = cacheFor(messageCache, hide);
+  const cached = cache.get(message);
+  if (cached !== undefined) return cached;
+  const text = hide(message.text);
+  const quotes = message.quotes ? shownQuotes(message.quotes, hide) : undefined;
+  const brief =
+    typeof message.brief === "object" && message.brief !== null
+      ? shownBrief(message.brief, hide)
+      : message.brief;
+  const result =
+    text === message.text && quotes === message.quotes && brief === message.brief
+      ? message
+      : {
+          ...message,
+          text,
+          ...(message.call &&
+            message.status === "streaming" &&
+            text !== message.text && { unchangedUpTo: storedRunPrefix(message.text, text) }),
+          ...(quotes !== undefined && { quotes }),
+          ...(brief !== undefined && { brief }),
+        };
+  cache.set(message, result);
+  return result;
 }
 
 /**
  * `record` with `hide` over the text its screens show of a bot's words and work: its messages,
  * their streaming pieces and its work items. A row with nothing hidden is the same row.
  */
-export function shownRecord(record: TaskRecord, hide: (text: string) => string): TaskRecord {
-  const text = <R extends { text: string }>(row: R) => {
-    const shown = hide(row.text);
-    return shown === row.text ? row : { ...row, text: shown };
-  };
-  const messages = record.messages.map(text);
-  const items = record.items.map((item) => shownItem(item, hide));
-  const live = Object.fromEntries(
-    Object.entries(record.live).map(([id, piece]) => [id, text(piece)]),
-  );
-  const same = (a: readonly unknown[], b: readonly unknown[]) =>
-    a.every((row, at) => row === b[at]);
-  return same(messages, record.messages) &&
-    same(items, record.items) &&
-    same(Object.values(live), Object.values(record.live))
+export function shownRecord(record: TaskRecord, hide: HideFn): TaskRecord {
+  const msgListCache = cacheFor(messagesListCache, hide);
+  let messages = msgListCache.get(record.messages);
+  if (messages === undefined) {
+    let changed = false;
+    const mapped = record.messages.map((message) => {
+      const shown = shownMessage(message, hide);
+      if (shown !== message) changed = true;
+      return shown;
+    });
+    messages = changed ? mapped : record.messages;
+    msgListCache.set(record.messages, messages);
+  }
+
+  const itmListCache = cacheFor(itemsListCache, hide);
+  let items = itmListCache.get(record.items);
+  if (items === undefined) {
+    let changed = false;
+    const mapped = record.items.map((item) => {
+      const shown = shownItem(item, hide);
+      if (shown !== item) changed = true;
+      return shown;
+    });
+    items = changed ? mapped : record.items;
+    itmListCache.set(record.items, items);
+  }
+
+  const pieceCache = cacheFor(livePieceCache, hide);
+  let liveChanged = false;
+  let live: Record<string, LivePiece> | null = null;
+  const liveKeys = Object.keys(record.live);
+  for (let i = 0; i < liveKeys.length; i += 1) {
+    const id = liveKeys[i]!;
+    const piece = record.live[id]!;
+    let shown = pieceCache.get(piece);
+    if (shown === undefined) {
+      const text = hide(piece.text);
+      shown = text === piece.text ? piece : { ...piece, text };
+      pieceCache.set(piece, shown);
+    }
+    if (shown !== piece) {
+      if (live === null) {
+        live = {};
+        for (let j = 0; j < i; j += 1) {
+          const prev = liveKeys[j]!;
+          live[prev] = record.live[prev]!;
+        }
+      }
+      live[id] = shown;
+      liveChanged = true;
+    } else if (live !== null) {
+      live[id] = piece;
+    }
+  }
+
+  // A call's subject is its bot's words.
+  let calls = record.calls;
+  if (calls !== undefined) {
+    const shown = calls.map((call) => {
+      const subject = call.subject === null ? null : hide(call.subject);
+      return subject === call.subject ? call : { ...call, subject };
+    });
+    if (shown.some((call, i) => call !== calls![i])) calls = shown;
+  }
+
+  return messages === record.messages &&
+    items === record.items &&
+    !liveChanged &&
+    calls === record.calls
     ? record
-    : { ...record, messages, items, live };
+    : {
+        ...record,
+        messages,
+        items,
+        live: live ?? record.live,
+        ...(calls === undefined ? {} : { calls }),
+      };
 }

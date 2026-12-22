@@ -1,0 +1,52 @@
+// A stand-in for the signed helper. It answers with the shipped rule, from a made-up screen in the
+// file beside it: the front app, the app with the keyboard, a fault, then each window front to back.
+#include "../../packaging/mac/own-window-rule.h"
+#include <limits.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static ScreenWindow windows[32];
+static size_t count;
+static uint32_t target;
+static int front, focus;
+static char fault[16];
+
+static void look(const char *program, double x, double y) {
+    char path[PATH_MAX];
+    snprintf(path, sizeof(path), "%.*s/screen", (int)(strrchr(program, '/') - program), program);
+    FILE *file = fopen(path, "r");
+    if (!file || fscanf(file, "%d %d %15s", &front, &focus, fault) != 3) exit(1);
+    count = target = 0;
+    unsigned id;
+    int owner, layer, through;
+    double left, top, width, height;
+    while (fscanf(file, "%u %d %d %lf %lf %lf %lf %d", &id, &owner, &layer, &left, &top, &width, &height, &through) == 8) {
+        windows[count++] = (ScreenWindow){id, owner, layer, left, top, width, height};
+        // macOS gives a press to the first window that doesn't let it through.
+        if (!target && !through && holds(&windows[count - 1], x, y)) target = id;
+    }
+    fclose(file);
+}
+
+int main(int argc, char *argv[]) {
+    if (argc == 1) return puts("ready") < 0;
+    int command;
+    while ((command = getchar()) != EOF) {
+        double x = -1, y = -1;
+        if (command == 'p' && scanf("%lf %lf%*c", &x, &y) != 2) return 1;
+        if (command != 'p' && command != 'k') puts("ready");
+        else {
+            look(argv[0], x, y);
+            if (!strcmp(fault, "exit")) return 1;
+            if (!strcmp(fault, "silent")) pause();
+            if (!strcmp(fault, "blank")) puts("");
+            else if (!strcmp(fault, "odd")) puts("ready");
+            else puts((command == 'p' ? mayPress(windows, count, x, y, target, front) : mayType(windows, count, focus))
+                ? "clear" : "clawtrate");
+        }
+        fflush(stdout);
+    }
+    return 0;
+}

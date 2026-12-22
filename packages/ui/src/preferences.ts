@@ -29,9 +29,6 @@ export const THEME_CHOICES = [
 ] as const;
 export type ThemeChoice = (typeof THEME_CHOICES)[number][0];
 
-/** The theme for a viewer who has chosen none. */
-export const DEFAULT_THEME: ThemeChoice = "dark";
-
 /**
  * The mode: dark until the viewer picks one, `?theme=` overriding it. It lives in the appearance
  * store with the themes, so every place that shows or changes it agrees.
@@ -47,19 +44,22 @@ export const BUBBLE_CHOICES = [
 ] as const;
 export type BubbleChoice = (typeof BUBBLE_CHOICES)[number][0];
 
-/** Your messages' fill: the accent, or neutral (`--bg-inverse`). `?bubbles=` overrides it. */
-export function useBubbles(): [BubbleChoice, (choice: BubbleChoice) => void] {
-  const { bubbles } = useAppearance();
-  return [bubbles, appearanceStore().chooseBubbles];
-}
+/** A device switch as a server draws it: off, its default, with nothing stored read. */
+const offOnServer = (): boolean => false;
+
+/** A device switch's hook, and a way to hear it change in the same change, before anything draws. */
+type DeviceSwitch = (() => [boolean, (shown: boolean) => void]) & {
+  onChange(heard: (shown: boolean) => void): () => void;
+};
 
 /**
  * A switch kept on this device (conversation.md, 7.11), off by default, stored as
  * `clawtrate.<key>` = "show"; `?<key>=show` overrides the stored choice. One value
  * for the whole window, so Settings, the conversation and the Computer tab change together.
  */
-function deviceSwitch(key: string): () => [boolean, (shown: boolean) => void] {
+function deviceSwitch(key: string): DeviceSwitch {
   const listeners = new Set<() => void>();
+  const changes = new Set<(shown: boolean) => void>();
   let value: boolean | null = null;
   const read = (): boolean => {
     if (value === null) {
@@ -68,18 +68,32 @@ function deviceSwitch(key: string): () => [boolean, (shown: boolean) => void] {
     }
     return value;
   };
-  return function useDeviceSwitch() {
-    const shown = useSyncExternalStore((listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    }, read);
+  function useDeviceSwitch(): [boolean, (shown: boolean) => void] {
+    const shown = useSyncExternalStore(
+      (listener) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+      read,
+      offOnServer,
+    );
     const choose = useCallback((next: boolean) => {
+      const was = read();
       writePreference(key, next ? "show" : null);
       value = next;
+      if (was !== next) for (const heard of changes) heard(next);
       for (const listener of listeners) listener();
     }, []);
     return [shown, choose];
-  };
+  }
+  return Object.assign(useDeviceSwitch, {
+    onChange(heard: (shown: boolean) => void) {
+      changes.add(heard);
+      return () => {
+        changes.delete(heard);
+      };
+    },
+  });
 }
 
 /**

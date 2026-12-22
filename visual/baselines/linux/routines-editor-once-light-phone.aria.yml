@@ -85,15 +85,12 @@
         - button "More for Inbox tidy-up"
   - region "Start from a template":
     - heading "Start from a template" [level=2]
-    - button "Use the Morning briefing template":
-      - strong: Morning briefing
-      - text: A plan for the day ahead.
     - button "Use the Reading roundup template":
       - strong: Reading roundup
-      - text: Highlights from saved articles.
-    - button "Use the Weekly review template":
-      - strong: Weekly review
-      - text: What changed and what’s next.
+      - text: This week's best writing on your work.
+    - button "Use the Weekly tidy-up template":
+      - strong: Weekly tidy-up
+      - text: Your bot cleans up its memory and skills.
   - paragraph: Routines on this Mac run only while Clawtrate is open.
   - status
   - dialog "New routine":
@@ -105,14 +102,14 @@
         - /placeholder: Morning briefing
       - text: Bot
       - combobox "Bot":
-        - option "Juniper" [selected]
+        - option "Juniper"
         - option "Marlow"
-        - option "Otto"
+        - option "Otto" [selected]
         - option "Pip"
         - option "Quartermaster of the Family Calendar and Errands"
       - text: Instructions
       - textbox "Instructions":
-        - /placeholder: What should Juniper do each time?
+        - /placeholder: What should Otto do each time?
       - text: Repeats
       - combobox "Repeats":
         - option "Every day"
@@ -123,9 +120,10 @@
         - option "Once" [selected]
       - text: Time New York
       - textbox "Time": 08:00
+      - slider "Time of day": "480"
       - text: Date
       - textbox "Date": 2026-11-17
-      - paragraph: Runs once, Nov 17, 2026 at 8:00 AM, New York time.
+      - paragraph: Next run · Tue Nov 17 at 8:00 AM
       - group: More
     - text: Creating it doesn't run it.
     - button "Cancel"

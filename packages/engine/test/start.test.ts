@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  renameSync,
   statSync,
   symlinkSync,
   writeFileSync,
@@ -229,6 +230,76 @@ describe("starting the engine", () => {
     });
   });
 
+  it("F-762: a turn discovers a moved folder before the agent starts", async () => {
+    const home = newHome();
+    const bot = scripted([]);
+    const { engine } = await start(home, bot.agents);
+    const peer = await owner(engine.port);
+    const { botId, taskId } = await botAndTask(peer);
+    const folder = join(home, "bots", botId);
+    renameSync(folder, join(home, "away"));
+    await sent(peer, taskId, "Hello");
+    await eventOf(peer, "turn.ended");
+    const reason = `Ada's folder is missing. Put it back at ${folder}, or remove Ada.`;
+    expect(bot.agent.opened).toHaveLength(0);
+    expect((await snapshot(peer, taskId)).turns).toMatchObject([
+      { status: "failed", failureMessage: reason, handed: false },
+    ]);
+    peer.send({ t: "follow", stream: "shell" });
+    expect((await until(peer, (frame) => frame.t === "shell")).bots).toMatchObject([
+      { id: botId, failure: "missing", missingFolder: folder },
+    ]);
+    peer.send({ t: "command", id: "again", kind: "message.send", payload: { taskId, text: "Hi" } });
+    expect(await until(peer, (frame) => frame.id === "again")).toMatchObject({ ok: false, reason });
+    expect(existsSync(folder)).toBe(false);
+  });
+
+  it.each(["startup", "instructions"])(
+    "F-762: %s reports a missing folder and checking after its return lets the bot run",
+    async (when) => {
+      const home = newHome();
+      const bot = scripted([say("Back")]);
+      const { engine } = await start(home, bot.agents);
+      let peer = await owner(engine.port);
+      const { botId, taskId } = await botAndTask(peer);
+      const folder = join(home, "bots", botId);
+      const away = join(home, "away");
+      if (when === "startup") await engine.close();
+      renameSync(folder, away);
+      if (when === "startup") {
+        peer = await owner((await start(home, bot.agents)).engine.port);
+      }
+      const read = async () => {
+        const id = `r-${++ids}`;
+        peer.send({ t: "read", id, kind: "bot.file", payload: { botId, name: "AGENTS.md" } });
+        return until(peer, (frame) => frame.id === id);
+      };
+      if (when === "instructions") {
+        expect(await read()).toMatchObject({
+          ok: false,
+          reason: `Ada's folder is missing. Put it back at ${folder}, or remove Ada.`,
+        });
+      }
+      const shown = async () => {
+        peer.send({ t: "follow", stream: "shell" });
+        return (await until(peer, (frame) => frame.t === "shell")).bots;
+      };
+      expect
+        .soft(await shown())
+        .toMatchObject([{ id: botId, failure: "missing", missingFolder: folder }]);
+      expect(existsSync(folder)).toBe(false);
+      renameSync(away, folder);
+      expect(await read()).toMatchObject({ ok: true });
+      const ready = await shown();
+      expect(ready).toMatchObject([{ id: botId, status: "ready", failure: null }]);
+      expect(ready).not.toHaveProperty("0.missingFolder");
+      await snapshot(peer, taskId);
+      await sent(peer, taskId, "Hello");
+      await eventOf(peer, "turn.ended");
+      expect(bot.counts.started).toBe(1);
+    },
+  );
+
   it("gives a turn's session the tool endpoint and a token, which gets no answer once the engine closes", async () => {
     const first = scripted([say("Hello there")]);
     const { engine } = await start(newHome(), first.agents);
@@ -334,7 +405,7 @@ describe("starting the engine", () => {
     expect(asked[0]?.aborted).toBe(true);
   });
 
-  it("gives up on a session that never opens once its wait is over, and the next start stops its turn with its line", async () => {
+  it("gives up on a session that never opens once its wait is over; its input never went, so the next start runs it once", async () => {
     const home = newHome();
     const opening = reached(() => new Promise(() => {}));
     const { engine, clock } = await start(home, scripted([ASK], { open: opening.hook }).agents);
@@ -350,14 +421,16 @@ describe("starting the engine", () => {
     }
     await closing;
 
-    const again = (await start(home, scripted([]).agents)).engine;
+    const second = scripted([say("Back")]);
+    const again = (await start(home, second.agents)).engine;
     peer = await owner(again.port);
-    expect((await snapshot(peer, taskId)).turns).toMatchObject([
-      { status: "stopped", failureKind: "engine-restarted" },
-    ]);
+    const shown = await snapshotWhen(peer, taskId, (now) => now.turns[0]?.status === "finished");
+    expect(shown.turns).toMatchObject([{ status: "finished" }]);
+    expect(shown.messages.map((message) => message.role)).toEqual(["person", "bot"]);
+    expect(second.counts.started).toBe(1);
   });
 
-  it("closes a session that opens after the close began, at once, and never starts its turn", async () => {
+  it("closes a session that opens after the close began, at once, never starting its turn, which the next start runs once", async () => {
     const home = newHome();
     const gate = deferred();
     const opening = reached(() => gate.promise);
@@ -372,11 +445,13 @@ describe("starting the engine", () => {
     await closing;
     expect(late.counts).toEqual({ started: 0, closed: 1 });
 
-    const again = (await start(home, scripted([]).agents)).engine;
+    const second = scripted([say("Back")]);
+    const again = (await start(home, second.agents)).engine;
     peer = await owner(again.port);
-    expect((await snapshot(peer, taskId)).turns).toMatchObject([
-      { status: "stopped", failureKind: "engine-restarted" },
-    ]);
+    const shown = await snapshotWhen(peer, taskId, (now) => now.turns[0]?.status === "finished");
+    expect(shown.turns).toMatchObject([{ status: "finished" }]);
+    expect(shown.messages.map((message) => message.role)).toEqual(["person", "bot"]);
+    expect(second.counts.started).toBe(1);
   });
 
   it("closes a session that opens after its task was deleted, at once and only once, and never starts its turn", async () => {

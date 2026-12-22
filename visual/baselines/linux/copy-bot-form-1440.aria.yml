@@ -6,38 +6,49 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Otto's chats"
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
         - listitem:
+          - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
         - listitem:
+          - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
         - listitem:
+          - button "Pip's chats" [expanded]
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+          - list "Pip's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Plan the week, unread": Plan the week
+              - button "Settle Plan the week"
+            - listitem:
+              - button "Trip to the coast in March, last run failed": Trip to the coast in March
+              - button "Settle Trip to the coast in March"
+            - listitem:
+              - button "Birthday dinner"
+              - button "Settle Birthday dinner"
+            - listitem:
+              - button "Show 1 more"
+            - listitem:
+              - button "Settled"
         - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
       - button "Show all 5 bots": All 5 bots
-    - listitem:
-      - heading "Tasks" [level=2]
-      - button "New task"
-      - list "Pip's tasks":
-        - listitem:
-          - button "Plan the week, unread": Plan the week
-        - listitem:
-          - button "Trip to the coast in March, last run failed": Trip to the coast in March
-        - listitem:
-          - button "Birthday dinner"
-        - listitem:
-          - button "Reading list for the spring"
-        - listitem:
-          - button "Main"
-        - listitem:
-          - button "Archived"
   - status
   - button "Routines"
   - button "This Mac, running."
@@ -55,30 +66,44 @@
   - status
 - complementary "Work":
   - separator "Work pane width"
-  - button "Bot settings" [pressed]
+  - button "Back"
+  - heading "Settings" [level=2]
   - button "Close work panel"
   - button "Change Pip's picture"
   - heading "Pip" [level=2]:
     - button "Pip. Rename": Pip
   - button "Change Pip's label, planning": planning
-  - tablist "Work":
-    - tab "Library"
-    - tab "Instructions"
-    - tab "Details"
   - region "Bot settings":
-    - heading "About" [level=3]
-    - button "Instructions How it works, 4 lines · Personality, 1 line"
-    - term: What it's for
-    - definition:
-      - 'button "What it''s for: Plans my week and reminds me of what''s coming up.. Change"': Plans my week and reminds me of what's coming up.
-    - heading "Model" [level=3]
-    - button "Runs on, Codex · Default. Open.": Runs on Codex · Default
-    - 'button "Model: Codex''s default"': Codex's default
-    - heading "Permissions" [level=3]
-    - text: Ask before changes Pip asks you before it changes anything or runs a command that changes something.
-    - switch "Ask before changes"
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition:
+        - 'button "What it''s for: Plans my week and reminds me of what''s coming up. Change"': Plans my week and reminds me of what's coming up.
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+      - button "Knowledge"
+    - region "Permissions":
+      - heading "Permissions" [level=3]
+      - text: Ask before changes Pip asks you before it changes anything or runs a command that changes something.
+      - switch "Ask before changes"
+      - button "Rules None"
+    - region "Model":
+      - heading "Model" [level=3]
+      - button "Runs on, Your ChatGPT plan. Open.": Runs on Your ChatGPT plan
+      - 'button "Model: Codex picks"': Codex picks
+    - region "Routines":
+      - button "Routines"
     - heading "More" [level=3]
-    - button "Memory"
+    - text: Messages from other bots Any of your other bots can message Pip.
+    - combobox "Messages from other bots":
+      - option "Every bot" [selected]
+      - option "Every bot except…"
+      - option "No bot"
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill"
     - heading "Manage" [level=3]
     - button "Duplicate…"
     - button "Export…"

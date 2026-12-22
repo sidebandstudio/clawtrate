@@ -1,5 +1,7 @@
 // Codex, driven through its own long-running program, `codex app-server`.
 
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type {
   AgentAdapter,
   AgentCapabilities,
@@ -8,18 +10,22 @@ import type {
   AskOnceAnswer,
   AskOnceInput,
   DeviceSignInStart,
+  Illustration,
   LookInput,
   NameTaskInput,
   OpenSessionInput,
   ProgramLaunch,
 } from "../adapter.ts";
 import { COULD_NOT_LOOK } from "../adapter.ts";
-import { ASK_DEADLINE_MS } from "../ask.ts";
+import { ASK_DEADLINE_MS, fieldsOf, questionLines } from "../ask.ts";
 import type { Clock } from "../clock.ts";
 import { ProgramNotFoundError } from "../find.ts";
 import { nameOf, runProgram, spawnProgram, withDeadline, type StartProgram } from "../name.ts";
 import {
   codexAskCall,
+  imageLaunch,
+  imageEnvironment,
+  previewName,
   codexLaunch,
   codexNameCall,
   codexToolServerList,
@@ -30,10 +36,14 @@ import {
   enabledToolServers,
   findCodex,
   refuseNul,
+  THIS_HOST,
   type CodexLaunch,
 } from "./launch.ts";
+import { illustrate } from "./illustrate.ts";
 import { readCodexAccount, startCodexDeviceSignIn } from "./account.ts";
+import { CODEX_ENGINE_RECEIPTS } from "./items.ts";
 import { CODEX_PERMISSION_MODES, permissionPolicy } from "./permissions.ts";
+import { RULES_ENFORCED, ruleKind, unenforced } from "../rules.ts";
 import { Secrets } from "./scrub.ts";
 import { CodexSession } from "./session.ts";
 import { spawnCodex, type CodexProcess } from "./transport.ts";
@@ -49,6 +59,8 @@ export interface CodexAdapterOptions {
   readonly clock?: Clock;
   /** Starts the program a task's name is asked of; tests give a stand-in. */
   readonly startProgram?: StartProgram;
+  /** Gives back the engine's receipt on each done call of its tool; `CODEX_ENGINE_RECEIPTS` when not given. */
+  readonly engineReceipts?: boolean;
 }
 
 const CAPABILITIES: AgentCapabilities = {
@@ -60,6 +72,8 @@ const CAPABILITIES: AgentCapabilities = {
 
 export class CodexAdapter implements AgentAdapter {
   readonly kind = "codex";
+  readonly reportsFirstOutput = true;
+  readonly acceptsAskImages = true;
   readonly #options: CodexAdapterOptions;
 
   constructor(options: CodexAdapterOptions) {
@@ -67,21 +81,40 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   capabilities(): AgentCapabilities {
-    return CAPABILITIES;
+    return this.#receipts ? { ...CAPABILITIES, engineReceipts: true } : CAPABILITIES;
+  }
+
+  get #receipts(): boolean {
+    return this.#options.engineReceipts ?? CODEX_ENGINE_RECEIPTS;
   }
 
   /**
    * One process a session. Resolves once the conversation is started or resumed. Fails with
-   * `ProgramNotFoundError` when there is no `codex` to start.
+   * `ProgramNotFoundError` when there is no `codex` to start, and before starting anything when
+   * the bot's rules cannot all be held (`codexRuleArgs`), or a denied tool server's could not be
+   * checked against the person's list.
    */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     permissionPolicy(input.permissionMode);
-    const launch = codexLaunch(input, this.#options.codexPath);
+    const rules = input.rules;
+    const cannot = rules === undefined ? [] : unenforced(rules, RULES_ENFORCED.codex ?? []);
+    if (cannot.length > 0)
+      throw new Error(`This bot's rules are not enforced on Codex: ${cannot.join(", ")}.`);
+    input.beforeActing?.();
+    const listed = rules?.deny.some((pattern) => ruleKind(pattern) === "server")
+      ? await this.#toolServers(input, new AbortController().signal, true).catch(() => {
+          throw new Error(
+            "Codex's tool servers could not be read, so this bot's rules can't be held.",
+          );
+        })
+      : [];
+    const launch = codexLaunch(input, this.#options.codexPath, THIS_HOST, listed);
     refuseNul(launch);
     // A recording's transport stands in for the program, which is then not looked for.
     if (this.#options.start === undefined && !(await findCodex(input.env, this.#options.codexPath)))
       throw new ProgramNotFoundError("Codex is not installed: there is no `codex` on the PATH");
     const start = this.#options.start ?? spawnCodex;
+    input.beforeActing?.();
     let process: CodexProcess;
     try {
       process = start(launch);
@@ -92,7 +125,7 @@ export class CodexAdapter implements AgentAdapter {
       // eslint-disable-next-line preserve-caught-error -- a cause would carry the text unhidden.
       throw new Error(`Codex could not be started: ${secrets.text(message)}`);
     }
-    const session = new CodexSession(process, input, this.#options.clock);
+    const session = new CodexSession(process, input, this.#options.clock, this.#receipts);
     await session.open(this.#options.version);
     return session;
   }
@@ -190,11 +223,30 @@ export class CodexAdapter implements AgentAdapter {
     });
   }
 
-  /**
-   * Its last message on stdout is the answer, as a name's is, after the same list of the person's
-   * tool servers so each is turned off. Codex's `exec` says no more of a failure than its words,
-   * so a call that ends badly fails without one.
-   */
+  async illustrate(input: AskOnceInput): Promise<Illustration> {
+    const safe = { ...input, env: imageEnvironment(input.env) };
+    const options = this.#options;
+    const limit = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
+    return withDeadline("Codex", limit, async (signal) => {
+      let process: CodexProcess;
+      let step = "tool server discovery";
+      try {
+        const tools = await this.#toolServers(safe, signal, true);
+        signal.throwIfAborted();
+        step = "program launch";
+        const launch = imageLaunch(safe, tools, options.codexPath);
+        refuseNul(launch);
+        process = (options.start ?? spawnCodex)(launch);
+      } catch {
+        signal.throwIfAborted();
+        input.onIllustrationIssue?.(step);
+        return { kind: "image-setup" } as const;
+      }
+      return illustrate(process, safe, options.version, signal, options.clock);
+    });
+  }
+
+  /** Only a completed turn's last completed message is an answer. */
   async askOnce(input: AskOnceInput): Promise<AskOnceAnswer> {
     const program = "Codex";
     const start = this.#options.startProgram ?? spawnProgram;
@@ -202,11 +254,57 @@ export class CodexAdapter implements AgentAdapter {
     const limits = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
     return withDeadline(program, limits, async (signal) => {
       const toolServers = await this.#toolServers(input, signal);
+      // Only Codex needs files. The engine owns cleanup, including after Stop or a restart.
+      for (const [index, data] of (input.images ?? []).entries()) {
+        await writeFile(join(input.cwd, previewName(index)), Buffer.from(data, "base64"), {
+          flag: "wx",
+          mode: 0o600,
+          signal,
+        });
+      }
       const call = codexAskCall(input, toolServers, codexPath);
       refuseNul(call);
-      const result = await runProgram(start, call, program, signal);
+      let first = input.onFirstOutput;
+      let answer: AskOnceAnswer | undefined;
+      let completed = false;
+      let failed = false;
+      const lines = questionLines(
+        signal,
+        (event) => {
+          if (completed || failed) return;
+          // Exec can stay silent from the start of the turn until the final answer.
+          if (event.type === "turn.started") {
+            first?.();
+            first = undefined;
+          }
+          if (event.type === "turn.completed") completed = true;
+          if (event.type === "turn.failed") failed = true;
+          if (event.type !== "item.completed") return;
+          const item = fieldsOf(event.item);
+          if (item.type === "agent_message" && typeof item.text === "string") {
+            // Older exec versions have no phase. A progress message alone is never a result.
+            answer =
+              item.phase === undefined || item.phase === "final_answer"
+                ? { answer: item.text }
+                : undefined;
+          }
+        },
+        () => {
+          if (!completed) answer = { failure: { kind: "answer_too_long" } };
+        },
+      );
+      const result = await runProgram(
+        start,
+        { ...call, onStdout: lines.onStdout },
+        program,
+        signal,
+        input.onProgramStart,
+      );
+      lines.finish();
       if (result.code !== 0) throw new Error(`${program} ended with code ${String(result.code)}`);
-      return { answer: result.stdout };
+      if (failed) return { failure: { kind: "other" } };
+      if (!completed || !answer) return { failure: { kind: "incomplete" } };
+      return answer;
     });
   }
 
@@ -214,6 +312,7 @@ export class CodexAdapter implements AgentAdapter {
   async #toolServers(
     input: Pick<NameTaskInput, "env" | "home" | "cwd">,
     signal: AbortSignal,
+    required = false,
   ): Promise<string[]> {
     const start = this.#options.startProgram ?? spawnProgram;
     return withDeadline(
@@ -223,8 +322,13 @@ export class CodexAdapter implements AgentAdapter {
         const call = codexToolServerList(input, this.#options.codexPath);
         refuseNul(call);
         const listed = await runProgram(start, call, "Codex", listing);
+        if (required && (listed.code !== 0 || !Array.isArray(JSON.parse(listed.stdout))))
+          throw new Error("Could not check tool servers");
         return listed.code === 0 ? enabledToolServers(listed.stdout) : [];
       },
-    ).catch(() => []);
+    ).catch((error) => {
+      if (required) throw error;
+      return [];
+    });
   }
 }

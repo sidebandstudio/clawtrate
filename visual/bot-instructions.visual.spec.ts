@@ -1,23 +1,26 @@
-// A bot's instructions in its settings (bots.md section 25; F-040): its AGENTS.md and SOUL.md,
-// read from the gateway and edited apart from its memory, Clawtrate's own guide section kept out
-// of the field; each file saved on its own, held to the version read, and said from its own
-// read-back; a file changed elsewhere shown, not overwritten; text left unsaved kept; a file too
-// long to edit only shown; below admin, text and the reason. The pictures are dark at 1440 and
-// phone width. The live checks, on the engine, are in e2e-engine/bot-instructions.spec.ts.
+// A bot's instructions in its Settings' Instructions section (bots.md section 25; F-040, F-772): its
+// AGENTS.md (How it works) and SOUL.md (Personality), each a page of Settings, read from the
+// gateway and edited apart from its memory,
+// Clawtrate's own guide section kept out of the field; each file saved on its own, held to the
+// version read, and said from its own read-back; a file changed elsewhere shown, not overwritten;
+// text left unsaved kept; a file too long to edit only shown; below admin, text and the reason.
+// The pictures are dark at 1440 and phone width. The live checks, on the engine, are in
+// e2e-engine/bot-instructions.spec.ts.
 import { test, type Page } from "@playwright/test";
-import { onEngine } from "./bots-helpers.ts";
+import { onEngine, openInstructions } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 const SETTINGS = `scene=main&${OTTO_DISK}&panel=open&tab=settings`;
+const TAB = `${SETTINGS}&access=read`;
 const ADMIN = `${SETTINGS}&access=admin`;
 type Fixture = {
   clawtrateFixture: {
     sent: Array<Record<string, unknown>>;
     setState(
       change: (state: {
-        connection: { connectedAt: number | null };
+        connection: { connectedAt: number | null; target: number };
         discovery: { botsRead: { gatewayId: string | null; connectedAt: number | null } | null };
       }) => unknown,
     ): void;
@@ -32,6 +35,14 @@ const staleList = (page: Page) =>
         ...state.discovery,
         botsRead: { ...state.discovery.botsRead!, gatewayId: "another-gateway" },
       },
+    })),
+  );
+/** A new socket whose bot list hasn't been read yet: the page is drawn again with no read to edit on. */
+const unreadSocket = (page: Page) =>
+  page.evaluate(() =>
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, target: state.connection.target + 1 },
     })),
   );
 const writes = (page: Page) =>
@@ -55,92 +66,100 @@ const newRead = (page: Page) =>
       };
     }),
   );
-const row = (page: Page) => page.locator("[data-bs='instructions']");
+const pane = (page: Page) => page.getByRole("region", { name: "Bot settings" });
+/** The fixture, on How it works. */
 const open = async (page: Page, query: string) => {
   await openFixture(page, query, "dark");
-  await expect(row(page)).toContainText("How it works, 4 lines · Personality, 1 line");
-  await row(page).click();
-  await expect(page.getByTestId("instructions-page")).toBeVisible();
+  await openInstructions(page);
   await expect(page.getByTestId("instructions-AGENTS.md")).toBeVisible();
 };
-const agents = (page: Page) => page.getByRole("textbox", { name: "How it works" });
-const soul = (page: Page) => page.getByRole("textbox", { name: "Personality" });
+/** Settings' Personality: SOUL.md in its own sheet. */
+const openPersonality = async (page: Page) => {
+  await openInstructions(page, "Personality");
+  await expect(page.getByTestId("instructions-SOUL.md")).toBeVisible();
+};
+const agents = (page: Page) => page.getByRole("textbox", { name: "Edit AGENTS.md" });
+const soul = (page: Page) => page.getByRole("textbox", { name: "Edit SOUL.md" });
+const soulSheet = (page: Page) => page.getByTestId("instructions-SOUL.md");
+const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
+const lostAnswer = (page: Page) =>
+  soulSheet(page).getByText("Clawtrate couldn't read SOUL.md back");
 
 for (const size of [WIDE, PHONE]) {
   test.describe(`bot instructions ${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("F-040: the settings tab's About group has an Instructions row with what each file holds", async ({
+    test("on admin, AGENTS.md is a field with Cancel and Save, under Back to settings", async ({
+      page,
+    }) => {
+      await open(page, ADMIN);
+      await expect(agents(page)).toHaveValue(/^# How you work/);
+      await expect(save(page)).toBeDisabled();
+      await expect(pane(page).getByRole("button", { name: "Back to settings" })).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-instructions-tab-dark-${size.name}.png`);
+    });
+
+    test("a Personality changed elsewhere while it was edited is shown with the gateway's text", async ({
+      page,
+    }) => {
+      await open(page, `gateway=on&${ADMIN}&instructions=changed`);
+      await openPersonality(page);
+      await soul(page).fill("Brisk and exact.\n");
+      await save(page).click();
+      await expect(page.getByTestId("instructions-changed-SOUL.md")).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-instructions-tab-changed-dark-${size.name}.png`);
+    });
+
+    test("a save whose answer was lost says it couldn't check, with Check again", async ({
+      page,
+    }) => {
+      await open(page, `${ADMIN}&instructions=unknown`);
+      await openPersonality(page);
+      await soul(page).fill("Brisk and exact.\n");
+      await save(page).click();
+      await expect(lostAnswer(page)).toBeVisible();
+      await expect(soulSheet(page).getByRole("button", { name: "Check again" })).toBeVisible();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-instructions-tab-unknown-dark-${size.name}.png`);
+    });
+
+    test("below admin the files are text, read only, with the reason in the footer", async ({
+      page,
+    }) => {
+      await open(page, TAB);
+      await expect(agents(page)).toHaveCount(0);
+      await expect(page.getByTestId("instructions-AGENTS.md")).toContainText(
+        "Read only. Changing Otto's instructions needs admin access.",
+      );
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`bot-instructions-tab-below-admin-dark-${size.name}.png`);
+    });
+
+    test("F-040: How it works warns over the save limit with no byte count and disables Save", async ({
       page,
     }) => {
       await openFixture(page, ADMIN, "dark");
       await onEngine(page);
-      const tab = page.getByTestId("bot-settings");
-      await expect(row(page)).toContainText("How it works, 4 lines · Personality, 1 line");
+      await openInstructions(page);
+      const field = page.getByRole("textbox", { name: "Edit AGENTS.md" });
+      await expect(field).toBeVisible();
+      const oversized = "Keep replies brief and check logs before making changes.\n".repeat(1350);
+      await field.fill(oversized);
+      const alert = page.getByTestId("instructions-AGENTS.md").getByRole("alert");
+      await expect(alert).toHaveText(
+        "These instructions are too long to save. Shorten them by about a fifth.",
+      );
+      await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await settle(page);
-      const label = (await row(page).getByText("Instructions", { exact: true }).boundingBox())!;
-      const value = row(page).locator(".b-open-value > span");
-      const summary = (await value.boundingBox())!;
-      expect.soft(summary.y).toBeGreaterThanOrEqual(label.y + label.height);
-      expect.soft(summary.x).toBeCloseTo(label.x, 0);
-      expect.soft(await value.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
-      const instructions = (await row(page).boundingBox())!;
-      const job = (await tab.getByTestId("bot-job").boundingBox())!;
-      expect(job.y - instructions.y - instructions.height).toBeGreaterThanOrEqual(8);
-      await expect(page).toHaveScreenshot(`bot-instructions-row-dark-${size.name}.png`);
-    });
-
-    test("F-040: an Instructions row with nothing written says so", async ({ page }) => {
-      await openFixture(page, `${ADMIN}&instructions=empty`, "dark");
-      await onEngine(page);
-      await expect(row(page)).toContainText("Not written yet");
-      await expect(row(page)).not.toContainText("0 lines");
-      await settle(page);
-      await expect(page).toHaveScreenshot(`bot-instructions-row-empty-dark-${size.name}.png`);
-    });
-
-    test("F-040: the page, on admin: the two files in their fields", async ({ page }) => {
-      await open(page, ADMIN);
-      await settle(page);
-      const personality = (await soul(page).boundingBox())!;
-      const saveButton = (await page
-        .getByRole("button", { name: "Save", exact: true })
-        .boundingBox())!;
-      expect(saveButton.y - personality.y - personality.height).toBeGreaterThanOrEqual(16);
-      await expect(page).toHaveScreenshot(`bot-instructions-page-dark-${size.name}.png`);
-    });
-
-    test("F-040: a file changed elsewhere while it was edited is shown with the gateway's text", async ({
-      page,
-    }) => {
-      await open(page, `${ADMIN}&instructions=changed`);
-      await soul(page).fill("Brisk and exact.\n");
-      await page.getByRole("button", { name: "Save", exact: true }).click();
-      await expect(page.getByTestId("instructions-changed-SOUL.md")).toBeVisible();
-      await settle(page);
-      await expect(page).toHaveScreenshot(`bot-instructions-changed-dark-${size.name}.png`);
-    });
-
-    test("F-040: a save whose answer was lost says it couldn't check, with Check again", async ({
-      page,
-    }) => {
-      await open(page, `${ADMIN}&instructions=unknown`);
-      await soul(page).fill("Brisk and exact.\n");
-      await page.getByRole("button", { name: "Save", exact: true }).click();
-      await expect(
-        page.getByTestId("instructions-SOUL.md").getByText("Personality: couldn't check"),
-      ).toBeVisible();
-      await settle(page);
-      await expect(page).toHaveScreenshot(`bot-instructions-unknown-dark-${size.name}.png`);
-    });
-
-    test("F-040: below admin the files are text, with the reason behind the i", async ({
-      page,
-    }) => {
-      await open(page, SETTINGS);
-      await expect(agents(page)).toHaveCount(0);
-      await settle(page);
-      await expect(page).toHaveScreenshot(`bot-instructions-below-admin-dark-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`bot-instructions-tab-over-limit-dark-${size.name}.png`);
     });
   });
 }
@@ -150,32 +169,33 @@ test.describe("bot instructions 1440 dark: too long", () => {
   test("F-040: a file too long to edit is shown, with no field that could cut it", async ({
     page,
   }) => {
-    await openFixture(page, `${ADMIN}&instructions=long`, "dark");
-    await row(page).click();
+    await open(page, `${ADMIN}&instructions=long`);
     const file = page.getByTestId("instructions-AGENTS.md");
-    await expect(file).toContainText("How it works is too long to edit here.");
+    await expect(file).toContainText("AGENTS.md is too long to edit here.");
+    await expect(file).toContainText("Read only");
     await expect(agents(page)).toHaveCount(0);
-    await expect(soul(page)).toBeVisible();
+    await page.mouse.move(0, 0);
     await settle(page);
-    await expect(page).toHaveScreenshot("bot-instructions-too-long-dark-1440.png");
+    await expect(page).toHaveScreenshot("bot-instructions-tab-too-long-dark-1440.png");
+    await openPersonality(page);
+    await expect(soul(page)).toBeVisible();
   });
 });
 
 test.describe("bot instructions behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
-  test("F-040: the field holds the bot's own text; Save sends Clawtrate's section as read, then the text, held to the hash, and says the read-back", async ({
+  test("F-040: the field holds the bot's own text; Save sends Clawtrate's section as read, then the text, held to the hash, and says Saved", async ({
     page,
   }) => {
     await open(page, ADMIN);
     await expect(agents(page)).not.toHaveValue(/clawtrate:guides/);
     await expect(agents(page)).toHaveValue(/^# How you work/);
-    const save = page.getByRole("button", { name: "Save", exact: true });
-    await expect(save).toBeDisabled();
+    await expect(save(page)).toBeDisabled();
     await agents(page).fill("# How you work\n\nKeep answers short.\n");
-    await save.click();
+    await save(page).click();
     await expect(page.getByTestId("instructions-AGENTS.md").getByRole("status")).toHaveText(
-      /^How it works: saved, read back at \d{1,2}:\d{2} (AM|PM)$/,
+      "Saved",
     );
     const [sent] = await writes(page);
     expect(sent).toMatchObject({ botId: "otto", name: "AGENTS.md" });
@@ -188,39 +208,50 @@ test.describe("bot instructions behaviour", () => {
     expect(sent!.expectedHash).toMatch(/^[a-f0-9]{64}$/);
     // Only the file that changed is written.
     expect(await writes(page)).toHaveLength(1);
-    await expect(save).toBeDisabled();
+    await expect(save(page)).toBeDisabled();
   });
 
-  test("F-040: text left unsaved stays: the row says Not saved, coming back shows it, and Discard changes puts the file's text back", async ({
+  test("F-040: text left unsaved stays: the gear and the Personality row say so, coming back shows it, and Cancel puts the file's text back", async ({
     page,
   }) => {
     await open(page, ADMIN);
+    await openPersonality(page);
     await soul(page).fill("Brisk and exact.\n");
-    await page.getByRole("button", { name: "Back to settings" }).click();
-    await expect(row(page)).toContainText("Not saved");
-    await row(page).click();
+    await pane(page).getByRole("button", { name: "Back to settings" }).click();
+    await expect(pane(page).getByRole("button", { name: /^Personality/ })).toContainText("Draft");
+    await expect(pane(page).getByRole("button", { name: /^How it works/ })).not.toContainText(
+      "Draft",
+    );
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Bot settings, unsaved instructions" }),
+    ).toBeVisible();
+    await openPersonality(page);
     await expect(soul(page)).toHaveValue("Brisk and exact.\n");
-    await page.getByRole("button", { name: "Discard changes" }).click();
+    await soulSheet(page).getByRole("button", { name: "Cancel" }).click();
     await expect(soul(page)).toHaveValue("Calm, plain and kind.\n");
+    await pane(page).getByRole("button", { name: "Back to settings" }).click();
+    await expect(pane(page).getByRole("button", { name: /^Personality/ })).not.toContainText(
+      "Draft",
+    );
     expect(await writes(page)).toEqual([]);
   });
 
-  test("F-040: a file changed elsewhere: Use the gateway's takes its text; Save mine over it writes, held to the version shown", async ({
+  test("F-040: a file changed elsewhere: Save mine over it writes, held to the version shown", async ({
     page,
   }) => {
-    await open(page, `${ADMIN}&instructions=changed`);
+    await open(page, `gateway=on&${ADMIN}&instructions=changed`);
+    await openPersonality(page);
     await soul(page).fill("Brisk and exact.\n");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await save(page).click();
     const note = page.getByTestId("instructions-changed-SOUL.md");
     await expect(note).toContainText(
-      "Personality changed on the gateway while you were editing. Your text is kept here. The gateway now has:",
+      "SOUL.md changed on the gateway while you were editing. Your text is kept here. The gateway now has:",
     );
     await expect(note).toContainText("Answer in the language you were asked in.");
     await expect(soul(page)).toHaveValue("Brisk and exact.\n");
     await note.getByRole("button", { name: "Save mine over it" }).click();
-    await expect(page.getByTestId("instructions-SOUL.md").getByRole("status")).toContainText(
-      "Personality: saved",
-    );
+    await expect(soulSheet(page).getByRole("status")).toHaveText("Saved");
     const sent = await writes(page);
     expect(sent).toHaveLength(2);
     expect(sent[1]!.expectedHash).not.toBe(sent[0]!.expectedHash);
@@ -229,9 +260,10 @@ test.describe("bot instructions behaviour", () => {
   test("F-040: Use the gateway's replaces the person's text with the gateway's", async ({
     page,
   }) => {
-    await open(page, `${ADMIN}&instructions=changed`);
+    await open(page, `gateway=on&${ADMIN}&instructions=changed`);
+    await openPersonality(page);
     await soul(page).fill("Brisk and exact.\n");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await save(page).click();
     await page.getByRole("button", { name: "Use the gateway's" }).click();
     await expect(soul(page)).toHaveValue(
       "Calm, plain and kind.\nAnswer in the language you were asked in.\n",
@@ -243,11 +275,11 @@ test.describe("bot instructions behaviour", () => {
     page,
   }) => {
     await open(page, `${ADMIN}&instructions=unknownlanded`);
+    await openPersonality(page);
     await soul(page).fill("Brisk and exact.\n");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    const file = page.getByTestId("instructions-SOUL.md");
-    await expect(file.getByText("Personality: couldn't check")).toBeVisible();
-    await file.getByRole("button", { name: "Check again" }).click();
+    await save(page).click();
+    await expect(lostAnswer(page)).toBeVisible();
+    await soulSheet(page).getByRole("button", { name: "Check again" }).click();
     // The first text landed on the gateway; the check's read waits while the person types on.
     await soul(page).fill("Brisk, exact and warm.\n");
     await page.waitForFunction(() => "releaseInstructionsCheck" in window);
@@ -257,16 +289,17 @@ test.describe("bot instructions behaviour", () => {
       ).releaseInstructionsCheck(),
     );
     await expect(soul(page)).toHaveValue("Brisk, exact and warm.\n");
-    await expect(file.getByText("Personality: couldn't check")).toBeVisible();
-    await expect(file.getByText(/Personality: saved/)).toHaveCount(0);
+    await expect(lostAnswer(page)).toBeVisible();
+    await expect(soulSheet(page).getByRole("status")).toHaveText("Unsaved changes");
   });
 
   test("F-040: a refusal keeps the text with the gateway's reason", async ({ page }) => {
     await open(page, `${ADMIN}&instructions=refused`);
+    await openPersonality(page);
     await soul(page).fill("Brisk and exact.\n");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByTestId("instructions-SOUL.md").getByRole("alert")).toHaveText(
-      "agents.files.set: INVALID_REQUEST (a gateway's own words)",
+    await save(page).click();
+    await expect(soulSheet(page).getByRole("alert")).toHaveText(
+      "Couldn't save. agents.files.set: INVALID_REQUEST (a gateway's own words) Your text is kept here.",
     );
     await expect(soul(page)).toHaveValue("Brisk and exact.\n");
   });
@@ -274,15 +307,12 @@ test.describe("bot instructions behaviour", () => {
   test("F-040: with no bot list read on the live connection, nothing is offered and no reason is given", async ({
     page,
   }) => {
-    await openFixture(page, ADMIN, "dark");
-    await staleList(page);
-    await row(page).click();
-    await expect(page.getByTestId("instructions-page")).toBeVisible();
+    await open(page, TAB);
+    await unreadSocket(page);
+    await expect(page.getByTestId("instructions-AGENTS.md")).toHaveCount(0);
     await expect(agents(page)).toHaveCount(0);
-    await expect(soul(page)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "About Otto's instructions" }).click();
-    await expect(page.getByRole("note")).not.toContainText("needs admin access");
+    await expect(save(page)).toHaveCount(0);
+    await expect(pane(page)).not.toContainText("needs admin access");
     expect(await writes(page)).toEqual([]);
   });
 
@@ -290,11 +320,12 @@ test.describe("bot instructions behaviour", () => {
     page,
   }) => {
     await open(page, ADMIN);
+    await openPersonality(page);
     await soul(page).fill("Brisk and exact.\n");
     await staleList(page);
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByTestId("instructions-SOUL.md").getByRole("alert")).toHaveText(
-      "The connection changed since this screen was read, so nothing was sent. Look again, then try again.",
+    await save(page).click();
+    await expect(soulSheet(page).getByRole("alert")).toHaveText(
+      "Couldn't save. The connection changed since this screen was read, so nothing was sent. Look again, then try again. Your text is kept here.",
     );
     await expect(soul(page)).toHaveValue("Brisk and exact.\n");
     expect(await writes(page)).toEqual([]);
@@ -304,23 +335,26 @@ test.describe("bot instructions behaviour", () => {
     page,
   }) => {
     await open(page, ADMIN);
+    await openPersonality(page);
     await newRead(page);
     await soul(page).fill("Brisk and exact.\n");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect(page.getByTestId("instructions-SOUL.md").getByRole("status")).toContainText(
-      "Personality: saved",
-    );
+    await save(page).click();
+    await expect(soulSheet(page).getByRole("status")).toHaveText("Saved");
     expect(await writes(page)).toHaveLength(1);
   });
 
-  test("F-040: below admin nothing is offered for editing, and the reason is behind the i", async ({
+  test("F-040: below admin nothing is offered for editing, and the footer gives the reason", async ({
     page,
   }) => {
-    await open(page, SETTINGS);
-    await expect(page.getByRole("button", { name: "Save", exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "About Otto's instructions" }).click();
-    await expect(page.getByRole("note")).toContainText(
-      "Changing Otto's instructions needs admin access.",
+    await open(page, TAB);
+    await expect(save(page)).toHaveCount(0);
+    await expect(page.getByTestId("instructions-AGENTS.md").locator("footer")).toHaveText(
+      "Read only. Changing Otto's instructions needs admin access.",
+    );
+    await openPersonality(page);
+    await expect(soul(page)).toHaveCount(0);
+    await expect(soulSheet(page).locator("footer")).toHaveText(
+      "Read only. Changing Otto's instructions needs admin access.",
     );
   });
 });

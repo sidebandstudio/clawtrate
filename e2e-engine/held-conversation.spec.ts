@@ -49,11 +49,11 @@ async function send(page: Page, text: string): Promise<void> {
   await field(page).press("Enter");
 }
 
-/** Turns on Show commands, this device's setting in General: Raw is shown with it. */
+/** Turns on Show commands, this device's setting in Advanced (#3888): Raw is shown with it. */
 async function showCommands(page: Page): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
   const commands = settings.getByRole("switch", { name: "Show commands" });
   if ((await commands.getAttribute("aria-checked")) !== "true") await commands.click();
   await expect(commands).toHaveAttribute("aria-checked", "true");
@@ -83,6 +83,7 @@ const READ_ONLY_COMMANDS = new Set([
   "openSession",
   "closeSession",
   "readBotJob",
+  "readExchange",
   "readStepRaw",
   "refreshAccounts",
 ]);
@@ -144,7 +145,9 @@ test.describe("on a read-only device", () => {
 
       const card = reader.getByTestId("approval-card");
       await expect(card).toContainText("Empty the rain barrel?");
-      await expect(reader.getByTestId("read-only-wait")).toContainText("on a read-only connection");
+      await expect(reader.getByTestId("read-only-wait")).toContainText(
+        "This device can read it but not answer it.",
+      );
       await expect(card).toContainText(
         "You can read this request but not answer it from this device.",
       );
@@ -252,7 +255,7 @@ test.describe("on a read-only device", () => {
     page,
     browser,
   }) => {
-    await seedBot(own.url, "Fulmar");
+    await seedBot(own.url, "Fulmar", "full");
     await seedBot(own.url, "Gannet");
     const { reader, writes } = await readerOn(browser, "Fulmar");
     try {
@@ -270,11 +273,18 @@ test.describe("on a read-only device", () => {
         await expect(said(reader, "I messaged Gannet.")).toHaveCount(1);
         await expect(messaged).toHaveCount(1);
         // The call did not wait: Gannet's reply came back to this task.
-        await expect(summary).toHaveAttribute("aria-label", "Messaged Gannet. Replied.");
+        await expect(summary).toHaveAttribute(
+          "aria-label",
+          "Messaged Gannet: the gate code by the shed. Replied.",
+        );
       }
       // The reply has evidence of its own: in Gannet's task, the message from Fulmar and the
       // answer Gannet's agent gave it, read on the read-only device.
       await summary.click();
+      await expect(messaged.locator(".exchange-text")).toHaveText([
+        "the gate code by the shed",
+        HELLO,
+      ]);
       await messaged.getByRole("button", { name: "Open this message in Gannet's task" }).click();
       const received = reader.getByTestId("received-card");
       await expect(received).toHaveCount(1);
@@ -391,7 +401,11 @@ test("F-387: during an outage a press of Retry now tries at once, the strip stil
     await retry.click();
     await expect.poll(() => engine.starts()).toBe(3);
     await expect(strip.filter({ hasText: WAITING })).toHaveCount(0);
-    await send(page, "Say hello again");
+    // The strip goes with the connection. The composer holds the draft until the engine answers
+    // the chat's follow on it (reconnect-hold.ts), and an Enter before that sends nothing.
+    await field(page).fill("Say hello again");
+    await expect(page.getByTestId("send")).toBeEnabled();
+    await field(page).press("Enter");
     await expect(said(page, HELLO)).toHaveCount(2);
     expect(engine.exitsHandled()).toBe(2);
     // From the crash to the recovery the strip said it was connecting and never went away between;
@@ -453,7 +467,7 @@ test("F-106: under Steer, each quick message is sent once the composer takes it,
       );
     for (const text of quick) {
       await field(page).fill(text);
-      await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "How to send: Now" })).toBeVisible();
       await field(page).press("Enter");
       // Taken by the composer, and the next typed at once: none before it has reached the agent.
       await expect(field(page)).toHaveValue("");

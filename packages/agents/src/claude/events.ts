@@ -17,6 +17,7 @@ import type {
 } from "../adapter.ts";
 import { isoFromSeconds } from "../codex/failure.ts";
 import { startedTaskOf } from "../engine-tools.ts";
+import type { Blocked } from "../rules.ts";
 import { resultText } from "../text.ts";
 import type { Secrets } from "../codex/scrub.ts";
 
@@ -37,12 +38,19 @@ export class Translator {
   readonly #engineTools: string | undefined;
   /** The calls in `#tools` of the engine's own tools. */
   readonly #engineCalls = new Set<string>();
+  /** What the bot's rules refused of a call, and by which rule, by its id; taken once. */
+  readonly #blocked: (toolUseId: string) => Blocked | undefined;
   /** The error kind of the last failed request to the model, as Claude Code reported it. */
   lastError: string | undefined;
 
-  constructor(secrets: Secrets, engineServer?: string) {
+  constructor(
+    secrets: Secrets,
+    engineServer?: string,
+    blocked: (toolUseId: string) => Blocked | undefined = () => undefined,
+  ) {
     this.#secrets = secrets;
     this.#engineTools = engineServer === undefined ? undefined : `mcp__${engineServer}__`;
+    this.#blocked = blocked;
   }
 
   events(message: SDKMessage, turnId: string): AgentEvent[] {
@@ -55,7 +63,7 @@ export class Translator {
       const id = `${this.#streaming}:${event.index}`;
       const raw = (this.#streamed.get(id) ?? "") + event.delta.text;
       this.#streamed.set(id, raw);
-      const text = this.#secrets.streamed(raw);
+      const text = this.#secrets.streamedFor(id, raw);
       if (text === "" || text === this.#shown.get(id)) return [];
       this.#shown.set(id, text);
       return [{ type: "message", turnId, id, text, streaming: true }];
@@ -75,7 +83,15 @@ export class Translator {
         if (block.type === "text" && message.parent_tool_use_id === null) {
           this.#streamed.delete(id);
           this.#shown.delete(id);
-          events.push({ type: "message", turnId, id, text: block.text, streaming: false });
+          this.#secrets.endStream(id);
+          events.push({
+            type: "message",
+            turnId,
+            id,
+            text: block.text,
+            streaming: false,
+            responseId: messageId,
+          });
         } else if (block.type === "thinking" || block.type === "redacted_thinking") {
           const detail = block.type === "thinking" ? block.thinking.trim() : "";
           const item = {
@@ -129,7 +145,9 @@ export class Translator {
           events.push(started === undefined ? done : { ...done, startedTaskId: started });
         } else {
           const failed = { ...item, status: "failed", detail: resultText(block.content) } as const;
-          events.push(item.changes ? { ...failed, changes: notApplied(item.changes) } : failed);
+          const changed = item.changes ? { ...failed, changes: notApplied(item.changes) } : failed;
+          const blocked = this.#blocked(block.tool_use_id);
+          events.push(blocked === undefined ? changed : { ...changed, blocked });
         }
       }
       return events;
@@ -169,7 +187,13 @@ function resultLinks(output: unknown): unknown {
 function describeTool(
   name: string,
   input: unknown,
-): { kind: WorkItemKind; title: string; detail?: string; changes?: ChangedFile[] } {
+): {
+  kind: WorkItemKind;
+  title: string;
+  detail?: string;
+  changes?: ChangedFile[];
+  reads?: string[];
+} {
   const field = (key: string) => {
     const value = typeof input === "object" && input !== null ? Reflect.get(input, key) : null;
     return typeof value === "string" && value !== "" ? value : undefined;
@@ -190,10 +214,17 @@ function describeTool(
       return { ...titled("file_change", path), changes };
     }
     case "Grep":
-    case "Glob":
-      return titled("search", field("pattern"));
+    case "Glob": {
+      // A search of files, not the web's: its pattern is its detail, as a read's file is.
+      const pattern = field("pattern");
+      return { kind: "tool_call", title: name, ...(pattern ? { detail: pattern } : {}) };
+    }
     case "WebSearch":
       return titled("search", field("query"));
+    case "Read": {
+      const path = field("file_path");
+      return { ...titled("tool_call", name), ...(path ? { detail: path, reads: [path] } : {}) };
+    }
     default: {
       const detail = field("file_path") ?? field("url") ?? field("description");
       return { kind: "tool_call", title: name, ...(detail ? { detail } : {}) };
@@ -229,6 +260,7 @@ export function failureOf(
   const text = result.subtype === "success" ? result.result : result.errors.join("\n");
   const message = text.trim() === "" ? {} : { message: text };
   const status = result.subtype === "success" ? result.api_error_status : undefined;
+  if (status === 529 || lastError === "overloaded") return { kind: "busy", ...message };
   if (status === 429 || lastError === "rate_limit" || limit?.status === "rejected") {
     const resetsAt = isoFromSeconds(limit?.resetsAt);
     return {

@@ -47,15 +47,19 @@ export function newTaskBody(bot: string): string {
   return `Your first message starts a new task with ${bot}.`;
 }
 
-/** The composer during a run, with the iPhone's placeholder; `chosen`, the mode the menu set. */
+/**
+ * The composer during a run, with the iPhone's placeholder; `chosen`, the mode the menu set.
+ * `holding`: Send waits for the connection, and nothing typed meanwhile goes on its own.
+ */
 export function composerView(
   transcript: Transcript | undefined,
   bot: string,
   connected: boolean,
   answersHere = false,
   chosen: "steer" | "queue" | null = null,
+  holding = false,
 ): ComposerView {
-  const view = composerFor(transcript, { bot, connected, chosen });
+  const view = composerFor(transcript, { bot, connected, chosen, holding });
   if (view.placeholder === `Message ${bot}`) return { ...view, placeholder: `Ask ${bot}` };
   if (view.placeholder === `Answer above, or message ${bot}`)
     return {
@@ -90,7 +94,7 @@ export function waitWords(wait: SendWait, connection: EngineConnection): string 
   const on = engineMachine(connection);
   if (on === undefined) return COMPOSER_WORDS[wait];
   return wait === "elsewhere"
-    ? "This chat is from another machine. Go back and open the task again to send there."
+    ? "This chat is from another computer. Go back and open the task again to send there."
     : `Waiting for ${on}. Your words stay here.`;
 }
 

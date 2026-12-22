@@ -128,6 +128,33 @@ describe("the Claude Code adapter, against recordings", () => {
     ]);
   });
 
+  it("#3867: names the file its Read tool reads, and no file for a search or a command that prints one", async () => {
+    const at = "/tmp/claude-adapter-test/references/trip.txt";
+    const played = play(
+      withFileTools([
+        { name: "Read", input: { file_path: at }, output: {} },
+        { name: "Grep", input: { pattern: "platform", path: at }, output: {} },
+        { name: "Bash", input: { command: `cat ${at}` }, output: {} },
+      ]),
+    );
+    const watched = await open(played);
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    expect(await watched.ended("t1")).toMatchObject({ outcome: "finished" });
+    played.player.finish();
+    const done = of(watched.events, "work_item").filter(
+      (item) => item.status === "completed" && item.kind !== "thinking",
+    );
+    expect(done.map((item) => [item.title, item.reads])).toEqual([
+      ["Read", [at]],
+      ["Grep", undefined],
+      [`cat ${at}`, undefined],
+    ]);
+  });
+
   it("plays a simple turn and learns the session id", async () => {
     const played = play("simple/claude_transcript.ndjson");
     const watched = await open(played);
@@ -144,7 +171,8 @@ describe("the Claude Code adapter, against recordings", () => {
       { type: "turn_started", turnId: "t1" },
       // With its fast mode's state as the tier, from its first frame.
       { type: "session", status: "ready", agentSessionId: id, tier: "off" },
-      // Its first frame lists no commands and no skills.
+      // Its first frame lists no tools, no commands and no skills.
+      { type: "tools", tools: [] },
       { type: "commands", commands: [] },
       // The model its first reply came from.
       {
@@ -158,8 +186,20 @@ describe("the Claude Code adapter, against recordings", () => {
         type: "message",
         turnId: "t1",
         id: "msg_01CM449j71BXKjsRZZpW2z64:0",
+        responseId: "msg_01CM449j71BXKjsRZZpW2z64",
         text: "fixture simple ok",
         streaming: false,
+      },
+      {
+        type: "usage",
+        turnId: "t1",
+        of: "conversation",
+        count: {
+          tokens: { read: 2341, reread: 9455, written: 6 },
+          cost: { amount: 0.011703, unit: "USD" },
+        },
+        atLeast: { read: 2341, reread: 9455, written: 6 },
+        covers: "whole",
       },
       { type: "turn_ended", turnId: "t1", outcome: "finished" },
       { type: "session", status: "closed" },
@@ -255,6 +295,26 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(write.map((item) => item.status)).toEqual(["running", "failed"]);
     expect(of(watched.events, "message").at(-1)).toMatchObject({ text: "write permission denied" });
     expect(watched.open()).toEqual([]);
+  });
+
+  it("#4211: an approval names the tool call it waits on, by its item's id", async () => {
+    const played = play("tool_call_denied_write/claude_transcript.ndjson");
+    const watched = await open(played, { permissionMode: "ask" });
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    const asked = await watched.next((event) => event.type === "request");
+    const [write] = of(watched.events, "work_item").filter((item) => item.kind === "file_change");
+    expect(write).toMatchObject({ status: "running" });
+    expect(asked).toMatchObject({ itemId: write!.id });
+    await watched.session.respond({
+      requestId: (asked as { id: string }).id,
+      answer: { optionId: "decline" },
+    });
+    await watched.ended("t1");
+    played.player.finish();
   });
 
   it("turns a question into a request and sends the answer back as the tool's result", async () => {
@@ -371,6 +431,29 @@ describe("the Claude Code adapter, against recordings", () => {
     },
   );
 
+  it("#2531: starts no fresh conversation for a gone one once the session may no longer act", async () => {
+    const played = play("resume_missing_result/claude_transcript.ndjson", { holdAt: ["result"] });
+    const gone = played.recording.metadata?.resumeSessionId as string;
+    let left = false;
+    const watched = await open(played, {
+      resumeSessionId: gone,
+      beforeActing: () => {
+        if (left) throw new Error("Not here now.");
+      },
+    });
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    await played.player.reached("result");
+    left = true;
+    played.player.release("result");
+    expect(await watched.ended("t1")).toMatchObject({ outcome: "failed" });
+    await watched.closed();
+    expect(played.replay.opened.map((options) => options.resume)).toEqual([gone]);
+  });
+
   it("gives the conversation so far only to a conversation that turned out gone", async () => {
     // The hand-made recording, its message sent again to the new conversation with the history
     // ahead of it. The first try, to the stored conversation, has none.
@@ -416,6 +499,34 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(of(watched.events, "message").at(-1)).toMatchObject({
       text: "steering fixture observed",
     });
+  });
+
+  it("#3828: Claude Code reports busy on overloaded or status 529, never from the words", async () => {
+    for (const [error, status, kind] of [
+      ["overloaded", null, "busy"],
+      ["server_error", 529, "busy"],
+      ["server_error", 500, "other"],
+    ] as const) {
+      const played = play(
+        edited("usage_limit", (frame) => {
+          if (frame.type === "assistant") return { ...frame, error };
+          if (frame.type === "result")
+            return { ...frame, api_error_status: status, result: "Overloaded" };
+          return frame;
+        }),
+      );
+      const watched = await open(played);
+      await watched.session.startTurn({
+        turnId: "t1",
+        text: prompts(played.recording)[0]!,
+        files: [],
+      });
+      expect(await watched.ended("t1")).toMatchObject({
+        outcome: "failed",
+        failure: { kind, message: "Overloaded" },
+      });
+      played.player.finish();
+    }
   });
 
   it("ends a turn that hit a usage limit with that kind", async () => {

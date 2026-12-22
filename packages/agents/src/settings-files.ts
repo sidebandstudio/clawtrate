@@ -75,6 +75,10 @@ export class OwnSettings {
     this.refresh();
   }
 
+  get folder(): string {
+    return this.#folder;
+  }
+
   refresh(): void {
     this.#home = systemPath(this.#folder, this.#look);
     this.#places = OWN_SETTINGS.map((parts) =>

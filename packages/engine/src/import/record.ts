@@ -93,7 +93,8 @@ const lineEvent = (taskId: string, given: LineFor, ordinal: number, at: number, 
 export function lineOf(row: Record<string, unknown>): TaskLine | null {
   if (row.role !== "system" || typeof row.source !== "string") return null;
   const product = LINE_SOURCE.exec(row.source)?.[1] as
-    Extract<TaskLine, { kind: "fresh-start" }>["product"] | undefined;
+    | Extract<TaskLine, { kind: "fresh-start" }>["product"]
+    | undefined;
   return product === undefined
     ? null
     : { kind: "fresh-start", product, at: Number(row.created_at) };
@@ -492,7 +493,15 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     }
     if (found !== undefined) return { ...NOTHING, made: [found] };
     const { name, label, agent, picture } = command.payload;
-    const payload = { name, label: label ?? null, job: "", agent, picture: picture ?? null };
+    // A bot brought over works as it did, without asking first.
+    const payload = {
+      name,
+      label: label ?? null,
+      job: "",
+      agent,
+      picture: picture ?? null,
+      permissions: "full",
+    };
     // A bot comes in with its name, even one another bot has.
     const decided = createBot(state, { ...command, payload }, newId, true);
     if ("refused" in decided) return decided;

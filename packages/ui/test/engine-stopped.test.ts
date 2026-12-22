@@ -29,8 +29,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const sent: BridgeCommand[] = [];
 const bridge = {
   info: { kind: "desktop", version: "1.0.0", engine: true },
@@ -94,7 +92,7 @@ describe("this Mac's engine starting with nothing loaded", () => {
     await act(() => renderer.update(screen({ ...next, status: "connected" })));
     await act(() => renderer.update(screen(failed)));
     expect(details()).toHaveLength(0);
-    renderer.unmount();
+    await act(() => renderer.unmount());
   });
 
   it("says it is starting for five minutes, then that it stopped responding, with Restart engine", async () => {
@@ -111,7 +109,7 @@ describe("this Mac's engine starting with nothing loaded", () => {
     expect(buttons.map((button) => button.props.children)).toEqual(["Restart engine"]);
     const title = renderer.root.findAllByType("h2")[0]!;
     expect(title.props.role).toBe("status");
-    renderer.unmount();
+    await act(() => renderer.unmount());
   });
 
   it("Restart engine restarts it at once and starts a new wait, back to starting", async () => {
@@ -128,7 +126,7 @@ describe("this Mac's engine starting with nothing loaded", () => {
     expect(shown(renderer)).toBe("starting");
     await advance(1);
     expect(shown(renderer)).toBe("stopped");
-    renderer.unmount();
+    await act(() => renderer.unmount());
   });
 
   it("is never said once the engine answers", async () => {
@@ -138,6 +136,6 @@ describe("this Mac's engine starting with nothing loaded", () => {
     await act(() => renderer.update(screen({ ...starting, status: "connected" })));
     await advance(GIVE_UP_MS);
     expect(shown(renderer)).not.toBe("stopped");
-    renderer.unmount();
+    await act(() => renderer.unmount());
   });
 });

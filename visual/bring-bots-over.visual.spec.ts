@@ -290,8 +290,6 @@ async function firstRun(
   } = {},
 ) {
   await openFixture(page, FIRST, theme);
-  await page.getByTestId("new-bot").waitFor();
-  await page.keyboard.press("Escape");
   await answers(page, {
     importHomes:
       options.homes ??
@@ -375,8 +373,6 @@ async function landed(page: Page, theme: Theme, result = DONE) {
 /** The app on a machine set up over SSH, its first run going on there. */
 async function readyPage(page: Page, theme: Theme, bots: ImportBotPreview[]) {
   await openFixture(page, `${FIRST}&other=connected`, theme);
-  await page.getByTestId("new-bot").waitFor();
-  await page.keyboard.press("Escape");
   await answers(page, {
     importHomes: homes(false),
     importPreview: { [OC]: { product: "openclaw", bots } },
@@ -791,6 +787,70 @@ for (const theme of ["dark", "light"] as const) {
         await expect(notices).toHaveText([
           "We couldn't confirm whether the import started on this Mac. It may still be running.",
         ]);
+      });
+
+      /** A start whose answer never came, its notice shown with the sheet closed. */
+      async function unconfirmed(page: Page, read: unknown[]) {
+        const opened = await choose(page, theme);
+        await answers(page, {
+          importStart: { importId: null, unconfirmed: true, ref: "a".repeat(32) },
+          importStarted: { each: read },
+          importSettle: null,
+          importRelease: null,
+        });
+        await opened.getByRole("button", { name: "Bring 4 bots over" }).click();
+        await expect(opened.getByTestId("bring-start-unsure")).toBeVisible();
+        await opened.getByRole("button", { name: "Close" }).click();
+        await page
+          .getByTestId("first-run")
+          .getByRole("button", { name: "Make a new bot" })
+          .waitFor();
+        await page.keyboard.press("Escape");
+        return page.getByTestId("bring-notice");
+      }
+      /** Back on the engine on another connection: the start is read again there. */
+      async function back(page: Page) {
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, hello: state.connection.hello + 1, canManage: true },
+          }));
+        });
+      }
+      const UNSURE =
+        "We couldn't confirm whether the import started on this Mac. It may still be running.";
+
+      test("F-782: a start that couldn't be confirmed, read on the way back: Prevent a late start, at once, and kept from starting", async ({
+        page,
+      }) => {
+        const notice = await unconfirmed(page, [{ state: "no-receipt" }, { state: "settled" }]);
+        await expect(notice).toHaveText(UNSURE);
+        await expect(notice.getByRole("button", { name: "Prevent a late start" })).toHaveCount(0);
+        await back(page);
+        const prevent = notice.getByRole("button", { name: "Prevent a late start" });
+        await expect(prevent).toBeVisible();
+        await expect(notice.getByRole("button", { name: "Try again" })).toHaveCount(0);
+        await picture(page, name("start-prevent-notice"));
+        // At once: no question, and what the read after it found.
+        await prevent.click();
+        await expect(page.getByRole("alertdialog")).toHaveCount(0);
+        await expect(notice).toHaveText(
+          "This import didn't start on this Mac and won't start later.Try again",
+        );
+        await expect(notice.getByRole("button", { name: "Try again" })).toBeVisible();
+        await picture(page, name("start-settled"));
+      });
+
+      test("F-782: a start that couldn't be confirmed, read on the way back as refused, with Try again", async ({
+        page,
+      }) => {
+        const notice = await unconfirmed(page, [{ state: "refused" }]);
+        await back(page);
+        await expect(notice).toHaveText("This import didn't start on this Mac.Try again");
+        await expect(notice.getByRole("button", { name: "Try again" })).toBeVisible();
+        await expect(notice.getByRole("button", { name: "Prevent a late start" })).toHaveCount(0);
+        await picture(page, name("start-refused"));
       });
 
       test("an import whose end couldn't be read, its notice with the sheet closed", async ({
@@ -1562,7 +1622,7 @@ test.describe("Bring your bots over, from a machine's page in Settings", () => {
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
     await settings
-      .getByRole("button", { name: /^Machines/ })
+      .getByRole("button", { name: /^Computers/ })
       .first()
       .click();
     await settings.locator('[data-machine="ssh"] .mh-open').click();

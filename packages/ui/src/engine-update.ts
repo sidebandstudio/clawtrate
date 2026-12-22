@@ -1,0 +1,194 @@
+// The engine's own update from the app (`engineUpdate`, packages/engine-client/src/engine-update.ts)
+// in the words the title bar's panel and Settings › Updates show: one card for each phase.
+
+import type { ClawtrateState, EngineUpdateFailure } from "@clawtrate/core";
+import { machineName } from "./format.ts";
+
+/** What the window says in place of its lost connection while the engine restarts on its update. */
+export const ENGINE_RESTARTING = "Engine restarting…";
+
+/** `engineBehind`'s answer: the engine's computer and version, and the app's. */
+type Behind = { computer: string; version: string; app: string };
+
+/** A card's one grey sentence; a pair has `clawtrate-engine update` between its halves. */
+export type EngineLine = string | readonly [string, string];
+
+export type EngineCard = {
+  title: string;
+  line?: EngineLine;
+  /** `update` waits for the bots at work, `now` stops them, `dismiss` puts the state away. */
+  actions: Array<{ label: string; send: "update" | "now" | "dismiss"; filled?: true }>;
+  busy?: true;
+};
+
+/** Each reason's grey sentence, and whether Try again can help. */
+const FAILURES: Record<
+  EngineUpdateFailure,
+  { why: (on: string, On: string) => EngineLine; retry: boolean }
+> = {
+  "no-feed": { why: () => "Couldn't reach the update server.", retry: true },
+  "bad-signature": {
+    why: () => "The download wasn't signed by Clawtrate, so it wasn't installed.",
+    retry: true,
+  },
+  "bad-feed": { why: () => "The update server's answer couldn't be read.", retry: true },
+  "no-file": {
+    why: () => "There's no engine release for this kind of computer yet.",
+    retry: false,
+  },
+  "not-newer": { why: () => "The newest release is older than this engine.", retry: false },
+  "bad-download": { why: () => "The download didn't finish intact.", retry: true },
+  "bad-package": {
+    why: () => "The download didn't pass its checks, so it wasn't installed.",
+    retry: true,
+  },
+  busy: { why: (on) => `Another update is already running on ${on}.`, retry: true },
+  root: {
+    why: () => "The engine runs as an administrator account, so it can't update itself.",
+    retry: false,
+  },
+  "not-supported": {
+    why: (_, On) => [`${On} can't update its engine from the app, so run `, " there."],
+    retry: false,
+  },
+  "not-available": {
+    why: (on) => ["This engine is too old to update from the app, so run ", ` on ${on} once.`],
+    retry: false,
+  },
+  "not-allowed": { why: () => "This device isn't allowed to update the engine.", retry: false },
+  "not-connected": { why: () => "The engine isn't connected.", retry: true },
+  "not-running": { why: () => "The engine hasn't come back after 5 minutes.", retry: true },
+  // The command refuses an engine not installed from a release too.
+  "not-packaged": {
+    why: () =>
+      "This engine wasn't installed from a release, so update it the way it was installed.",
+    retry: false,
+  },
+  failed: { why: (on) => `A file of the engine's on ${on} couldn't be changed.`, retry: true },
+};
+
+const TRY_AGAIN = { label: "Try again", send: "update", filled: true } as const;
+
+/**
+ * A check the engine gave no answer: it has no such call (switched off, or from before it), this
+ * device may not use it, or the connection went. Then nothing is offered but the command.
+ */
+const NO_ANSWER: readonly EngineUpdateFailure[] = ["not-available", "not-allowed", "not-connected"];
+
+/**
+ * Whether the card asks the engine first: it is behind and nothing is known of its update. Update
+ * engine is offered only once the engine answered the check.
+ */
+export const engineCheckDue = (
+  behind: Behind | null | undefined,
+  state: Pick<ClawtrateState, "engineUpdate">,
+): boolean => !!behind && state.engineUpdate === undefined;
+
+/**
+ * The bots a restart now would stop, by the engine client's own rule: a task of theirs running,
+ * queued or waiting on the person. "Pip", "Pip and Otto", "Pip, Otto and 2 more".
+ */
+export function workingBots(
+  state: Pick<ClawtrateState, "bots" | "tasksByBot">,
+): { who: string; one: boolean } | null {
+  const names = state.bots
+    .filter((bot) =>
+      state.tasksByBot[bot.id]?.some(
+        ({ status }) => status === "running" || status === "queued" || status === "waiting",
+      ),
+    )
+    .map((bot) => bot.name);
+  if (names.length === 0) return null;
+  const [first, second] = names;
+  return {
+    who:
+      names.length === 1
+        ? first!
+        : names.length === 2
+          ? `${first} and ${second}`
+          : `${first}, ${second} and ${names.length - 2} more`,
+    one: names.length === 1,
+  };
+}
+
+/** The card for where the update stands; null while the engine isn't behind and none is under way. */
+export function engineCard(
+  behind: Behind | null | undefined,
+  state: Pick<ClawtrateState, "engineUpdate" | "connection" | "bots" | "tasksByBot">,
+): EngineCard | null {
+  const update = state.engineUpdate;
+  const on = machineName(state.connection);
+  const On = machineName(state.connection, true);
+  const unanswered =
+    update?.phase === "failed" && update.asked !== true && NO_ANSWER.includes(update.reason);
+  if (!unanswered)
+    switch (update?.phase) {
+      case "waiting": {
+        const names = workingBots(state);
+        return {
+          title: names
+            ? `The engine updates once ${names.who} ${names.one ? "finishes" : "finish"}.`
+            : "The engine updates once the bots finish.",
+          actions: [
+            { label: "Update now", send: "now" },
+            { label: "Cancel", send: "dismiss" },
+          ],
+        };
+      }
+      case "updating":
+        return {
+          title: `Updating the engine on ${on}…`,
+          line: "Downloading and checking the new version.",
+          actions: [],
+          busy: true,
+        };
+      case "restarting":
+        return { title: "Restarting the engine…", actions: [], busy: true };
+      case "rolled-back":
+        return {
+          title: `The new engine didn't start, so ${on} went back to ${update.version}.`,
+          actions: [TRY_AGAIN],
+        };
+      case "failed": {
+        const { why, retry } = FAILURES[update.reason];
+        return {
+          title: "Couldn't update the engine.",
+          line: why(on, On),
+          actions: retry ? [TRY_AGAIN] : [],
+        };
+      }
+    }
+  if (!behind) return null;
+  const title = `Engine ${behind.version} is behind Clawtrate ${behind.app}`;
+  // The check is out: nothing is offered until the engine answers it.
+  if (update === undefined || update.phase === "checking") return { title, actions: [] };
+  if (unanswered) return { title, line: ["Run ", ` on ${behind.computer}.`], actions: [] };
+  if (update.phase === "current")
+    return {
+      title: `The engine is on ${update.current}, the newest release.`,
+      line: "A newer engine isn't out yet.",
+      actions: [],
+    };
+  if (update.phase === "updated" && update.atNextStart)
+    return {
+      title: `${update.to} is installed. The engine starts on it the next time it restarts.`,
+      actions: [],
+    };
+  const names = workingBots(state);
+  return {
+    title,
+    line: names
+      ? `${names.who} ${names.one ? "is working, so updating now stops it." : "are working, so updating now stops them."}`
+      : `Updating restarts the engine on ${on} for about a minute.`,
+    actions: names
+      ? [
+          {
+            label: names.one ? "Update when it finishes" : "Update when they finish",
+            send: "update",
+            filled: true,
+          },
+          { label: "Update now", send: "now" },
+        ]
+      : [{ label: "Update engine", send: "update", filled: true }],
+  };
+}

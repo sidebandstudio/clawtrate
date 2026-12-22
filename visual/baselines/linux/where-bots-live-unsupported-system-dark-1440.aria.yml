@@ -9,32 +9,22 @@
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
-      - list "Bot list":
-        - listitem:
-          - button "main, primary bot": main
-    - listitem:
-      - heading "Tasks" [level=2]
-      - button "New task"
-      - list "main's tasks":
-        - listitem:
-          - button "Main"
+      - strong: No bots
   - status
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
-  - button "main, no task selected. Show details.": main
-  - button "Show work panel"
   - heading "Set up your first bot" [level=1]
   - button "Get started"
-  - text: Bots on another machine? Use this Mac to work with them.
+  - text: Bots on another computer? Use this Mac to work with them.
   - button "Connect"
   - status
 - dialog "Clawtrate can't run bots on homelab's system yet. About Clawtrate can't run bots on homelab's system yet.":
   - button "Back"
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots work around the clock on a machine you choose, with the agent you already have.
+  - paragraph: Your bots work around the clock on a computer you choose, with the agent you already have.
   - heading "Where your bots live" [level=3]
   - list:
     - listitem:

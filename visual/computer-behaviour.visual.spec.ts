@@ -746,7 +746,7 @@ test.describe("the computer button, recovery and the machine", () => {
   }) => {
     await openFixture(
       page,
-      `scene=main&bot=clawtrate-main-bot&task=agent:clawtrate-main-bot:ebook-apps&panel=closed&tab=files&computer=active`,
+      `gateway=on&scene=main&bot=clawtrate-main-bot&task=agent:clawtrate-main-bot:ebook-apps&panel=closed&tab=files&computer=active`,
       "light",
     );
     const button = page.getByTestId("computer-button");
@@ -1273,7 +1273,7 @@ test.describe("closing edits", () => {
       .catch(() => {});
     await page
       .getByTestId("bot-list")
-      .getByRole("button", { name: /^Otto\b/ })
+      .getByRole("button", { name: /^Otto(,|$)/ })
       .click();
     await page
       .getByRole("list", { name: "Otto's tasks" })

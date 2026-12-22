@@ -140,7 +140,7 @@ test.describe("ask about this behaviour", () => {
     await expect(page.getByTestId("composer-input")).toHaveValue("");
 
     // Where the connection only reads there is no message field, and no action.
-    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`, "dark");
+    await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=read`, "dark");
     await show(page, "disk_sizes.py", "code");
     await selectLines(page, 2, 3);
     await settle(page);

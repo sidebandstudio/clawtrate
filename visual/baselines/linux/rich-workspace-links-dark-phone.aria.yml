@@ -1,0 +1,42 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, North ridge trail. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "North ridge trail" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - group "You":
+      - paragraph: Which route should we take? Send the trail report, too.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group: 3 updates
+    - group "Otto":
+      - heading "Router and deploy paths" [level=2]
+      - paragraph:
+        - text: Check the router config (
+        - code: src/router/config.ts:42
+        - text: ), the retry window (
+        - code: src/router/config.ts:42-50
+        - text: ), deploy notes (
+        - code: ./docs/deploy.md
+        - text: ), and the old draft (
+        - code: /other/trail-report.docx
+        - text: ).
+      - paragraph:
+        - text: "Already named:"
+        - code: src/router/config.ts:42
+        - text: and See ./docs/deploy.md.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: "Otto: Router and deploy paths Check the router config, the retry window, deploy notes, and the old draft. Already named: src/router/config.ts:42 and See ./docs/deploy.md."
+- status

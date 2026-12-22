@@ -6,12 +6,14 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
-    - button "Machines"
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "This Mac, running."
@@ -20,17 +22,9 @@
 - region "General":
   - heading "General" [level=3]
   - heading "Conversation" [level=4]
-  - text: Show thinking
-  - button "About Show thinking"
-  - text: A bot's reasoning, when its model shares it.
-  - switch "Show thinking"
-  - text: Show commands
-  - button "About Show commands"
-  - text: Each action a bot takes, as its own card.
-  - switch "Show commands"
-  - text: Turn time limit
-  - button "About Turn time limit"
-  - text: Stops any bot's turn that runs this long, whichever device started it.
-  - spinbutton "Turn time limit minutes": "50"
+  - text: Stop a reply that runs longer than
+  - button "About stopping a long reply"
+  - text: For every bot, whichever device started the reply.
+  - spinbutton "Stop a reply that runs longer than minutes": "50"
   - status
 - status

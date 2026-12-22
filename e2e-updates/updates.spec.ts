@@ -29,6 +29,7 @@ import { feedFor, feedServer, json, payload } from "../apps/desktop/test/update/
 import { fileKeyFor, FILE_EXTENSION } from "../apps/desktop/src/main/update/feed.ts";
 import { PRIVATE_DIRECTORIES_TIMEOUT_MS } from "../apps/desktop/src/main/private-update-directory.ts";
 import { appEnv, debuggingPort } from "../e2e-packaged/desktop-driver.ts";
+import { starts, within } from "./starts.ts";
 
 type TestApp = {
   page: Page;
@@ -80,6 +81,10 @@ const test = base.extend<{
   installer: ["manual", { option: true }],
   quietChecks: [false, { option: true }],
   desktopApp: async ({ playwright, installer, quietChecks }, use, testInfo) => {
+    const builtOut = process.env.CLAWTRATE_UPDATE_TEST_OUT;
+    if (!builtOut) throw new Error("Missing CLAWTRATE_UPDATE_TEST_OUT from globalSetup");
+    const start = starts(join(builtOut, ".."));
+    start.check();
     const desktop = join(import.meta.dirname, "../apps/desktop");
     const require = createRequire(join(desktop, "package.json"));
     const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate-update-app-")));
@@ -111,8 +116,6 @@ const test = base.extend<{
         response.end(body.subarray(2000000));
       });
       const env = appEnv();
-      const builtOut = process.env.CLAWTRATE_UPDATE_TEST_OUT;
-      if (!builtOut) throw new Error("Missing CLAWTRATE_UPDATE_TEST_OUT from globalSetup");
       cpSync(builtOut, join(dir, "out"), { recursive: true });
       cpSync(join(desktop, "resources"), join(dir, "resources"), { recursive: true });
       symlinkSync(
@@ -158,34 +161,53 @@ const test = base.extend<{
         app.stdout!.on("data", keep);
         app.stderr!.on("data", keep);
         cleanup.defer(() => stopElectron(app));
-        await once(app, "spawn");
-        const port = await debuggingPort(profile, app).catch((error: Error) => {
-          // What the app printed and what its data folder holds say where its start stopped.
+        let shown: Page | undefined;
+        try {
+          await within("process started", once(app, "spawn"));
+          const port = await debuggingPort(profile, app);
+          const browser = await within(
+            "debugger connected",
+            playwright.chromium.connectOverCDP("http://127.0.0.1:" + port),
+          );
+          cleanup.defer(() => browser.close());
+          const context = browser.contexts()[0]!;
+          const page =
+            context.pages()[0] ?? (await within("first window", context.waitForEvent("page")));
+          shown = page;
+          page.on("request", (r) => {
+            if (/^https?:/.test(r.url())) rendererRequests.push(r.url());
+          });
+          // On Windows the title row draws inside .app while the engine starts. The
+          // shell that handles the Settings shortcut is ready once the rail appears.
+          await within("sidebar drawn", page.locator(".rail").waitFor({ timeout: 0 }));
+          return page;
+        } catch (cause) {
+          // What the app printed, its data folder and its window say where its start stopped.
           let files: string;
           try {
             files = readdirSync(profile).join(", ");
-          } catch (cause) {
-            files = String(cause);
+          } catch (error) {
+            files = String(error);
           }
-          throw new Error(`${error.message}\nData folder: ${files}\nApp output:\n${output}`, {
-            cause: error,
-          });
-        });
-        const browser = await playwright.chromium.connectOverCDP("http://127.0.0.1:" + port);
-        cleanup.defer(() => browser.close());
-        const context = browser.contexts()[0]!;
-        const page = context.pages()[0] ?? (await context.waitForEvent("page"));
-        await page.locator(".app").waitFor();
-        page.on("request", (r) => {
-          if (/^https?:/.test(r.url())) rendererRequests.push(r.url());
-        });
-        return page;
+          const text = await shown
+            ?.locator("body")
+            .innerText({ timeout: 2_000 })
+            .catch((error: Error) => error.message.split("\n")[0]);
+          throw new Error(
+            `${(cause as Error).message}\nProcess: ${app.exitCode ?? "running"}\nData folder: ${files}\nWindow: ${shown?.url() ?? "none"} ${JSON.stringify(text ?? "")}\nApp output:\n${output}`,
+            { cause },
+          );
+        }
       }
       if (quietChecks) {
         mkdirSync(profile, { recursive: true });
         writeFileSync(join(profile, "quiet-checks"), "");
       }
-      const page = await launch("0.1.0");
+      const page = await launch("0.1.0").catch((error: unknown) => {
+        start.failed(error);
+        throw error;
+      });
+      start.ok();
       await use({
         page,
         relaunch: launch,
@@ -237,6 +259,8 @@ const test = base.extend<{
 // A failure may be visible only in the host's state, which fixture teardown closes away.
 test.afterEach(async ({ desktopApp }, testInfo) => {
   if (testInfo.status === "passed" || testInfo.status === "skipped") return;
+  // An app that never started has no state to read, and its own error says why.
+  if (!desktopApp) return;
   // A test that captured before its own cleanup gets that capture, still under way or done.
   await captureHostState(
     testInfo,
@@ -822,7 +846,7 @@ async function openNewBot(page: Page) {
   });
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Juniper\b/ })
+    .getByRole("button", { name: /^Juniper(,|$)/ })
     .click();
 }
 
@@ -851,6 +875,49 @@ test.describe("the app's own checks", () => {
     ).toBeVisible(longWait(checkWait));
     expect(feedRequests(server)).toEqual(["/stable", filePath]);
     expect(rendererRequests).toEqual([]);
+  });
+
+  test("#4044: Restart says the bots go on only while none runs on this computer's engine, and names the runs it stops", async ({
+    desktopApp,
+  }) => {
+    const { page } = desktopApp;
+    desktopApp.resume();
+    await openShell(page);
+    const keep = "Your bots keep working while Clawtrate updates.";
+    // This computer as the engine names it to its owner.
+    const here =
+      process.platform === "darwin"
+        ? "this Mac"
+        : process.platform === "win32"
+          ? "this PC"
+          : "this computer";
+    const titlebar = page.getByTestId("titlebar");
+    const panel = titlebar.getByRole("dialog", { name: "Clawtrate 1.1.0" });
+    await titlebar.getByRole("button", { name: "Update available: Clawtrate 1.1.0" }).click();
+    await panel.getByRole("button", { name: "Download", exact: true }).click();
+    const restart = titlebar.getByRole("button", { name: "Restart to Update: Clawtrate 1.1.0" });
+    await expect(restart).toBeVisible(longWait(checkWait));
+    // No bot lives on this computer's engine yet: nothing the restart stops.
+    await restart.click();
+    await expect(panel).toContainText(keep);
+    await page.keyboard.press("Escape");
+    // A bot here, at work: its run ends with the engine, so the panel says so instead.
+    await openNewBot(page);
+    await page.getByTestId("composer-input").fill("Please wait");
+    await page.keyboard.press("Enter");
+    const stop = page.getByRole("button", { name: "Stop Juniper" });
+    await expect(stop).toBeVisible();
+    await restart.click();
+    await expect(panel).toContainText(`1 run on ${here} stops when Clawtrate restarts.`);
+    await expect(panel).not.toContainText(keep);
+    await page.keyboard.press("Escape");
+    // The run ends: the warning goes, and the line stays away while the bot lives here.
+    await stop.click();
+    await expect(stop).toHaveCount(0);
+    await restart.click();
+    await expect(panel.getByRole("button", { name: "Restart", exact: true })).toBeVisible();
+    await expect(panel).not.toContainText("stops when Clawtrate restarts");
+    await expect(panel).not.toContainText(keep);
   });
 });
 

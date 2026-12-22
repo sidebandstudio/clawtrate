@@ -5,61 +5,66 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
       - list "Bot list":
         - listitem:
+          - button "Otto's chats" [expanded]
           - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
           - button "More for Otto"
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+              - button "More for Main"
+            - listitem:
+              - button "Weekly backup check, pinned, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+              - button "More for Weekly backup check"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+              - button "More for Rotate the logs on every machine in the rack before the disks fill up again"
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+              - button "More for Disk almost full on the media box"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
         - listitem:
+          - button "Juniper's chats"
           - button "Juniper, 3 tasks, unread, research": Juniper research
           - button "More for Juniper"
+          - button "New task with Juniper"
         - listitem:
+          - button "Marlow's chats"
           - button "Marlow, editing": Marlow editing
           - button "More for Marlow"
+          - button "New task with Marlow"
         - listitem:
+          - button "Pip's chats"
           - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
           - button "More for Pip"
+          - button "New task with Pip"
         - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
           - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
           - button "More for Quartermaster of the Family Calendar and Errands"
+          - button "New task with Quartermaster of the Family Calendar and Errands"
     - listitem:
       - button "Show all 5 bots": All 5 bots
-    - listitem:
-      - heading "Tasks" [level=2]
-      - button "New task"
-      - list "Otto's tasks":
-        - listitem:
-          - button "Weekly backup check, pinned, unread": Weekly backup check
-          - button "More for Weekly backup check"
-        - listitem:
-          - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
-          - button "More for Rotate the logs on every machine in the rack before the disks fill up again"
-        - listitem:
-          - button "Disk almost full on the media box"
-          - button "More for Disk almost full on the media box"
-        - listitem:
-          - button "Certificate renewal warning"
-          - button "More for Certificate renewal warning"
-        - listitem:
-          - button "Router firmware"
-          - button "More for Router firmware"
-        - listitem:
-          - button "Printer offline again"
-          - button "More for Printer offline again"
-        - listitem:
-          - button "Show all 15"
-        - listitem:
-          - button "Archived"
   - status
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - status
 - button "Cancel"
-- dialog "Stop and archive “Rotate the logs on every machine in the rack before the disks fill up again”?":
-  - heading "Stop and archive “Rotate the logs on every machine in the rack before the disks fill up again”?" [level=2]
-  - paragraph: Otto is still working on this task. Archiving it stops its run first.
+- dialog "Stop and settle “Rotate the logs on every machine in the rack before the disks fill up again”?":
+  - heading "Stop and settle “Rotate the logs on every machine in the rack before the disks fill up again”?" [level=2]
+  - paragraph: Otto is still working on this task. Settling it will stop this run.
   - button "Cancel"
-  - button "Stop and archive"
+  - button "Stop and settle"

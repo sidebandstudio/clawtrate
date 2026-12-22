@@ -6,6 +6,7 @@
 
 import { refusedModelLine, type StartedTaskCard } from "@clawtrate/core";
 import { useContext, useEffect, useRef } from "react";
+import { scrollToMessage } from "../reading-line.ts";
 import { Avatar } from "../Avatar.tsx";
 import { ModelAllowedLine } from "../bots/ModelAllowedLine.tsx";
 import { CardThoughtContext, useCardEnv } from "./context.tsx";
@@ -22,7 +23,7 @@ function showReply(itemId: string, from: Element): void {
   const scope = from.closest('[data-testid="transcript"]') ?? document;
   const turn = scope.querySelector<HTMLElement>(`[data-item="${CSS.escape(itemId)}"]`);
   if (!turn) return;
-  turn.scrollIntoView({ block: "center" });
+  scrollToMessage(turn, "center");
   if (!turn.hasAttribute("tabindex")) turn.setAttribute("tabindex", "-1");
   turn.focus({ preventScroll: true });
 }

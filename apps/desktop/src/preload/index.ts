@@ -8,7 +8,9 @@ import type {
   BridgeCommand,
   ChatLinkDelivery,
   GatewayStamp,
+  HandedFilesSaveResult,
   HandedSaveResult,
+  HapticKind,
   ClawtrateState,
   DesktopNotifications,
   HostInfo,
@@ -16,23 +18,44 @@ import type {
   NotificationsSnapshot,
   OpenPictureResult,
   SaveResult,
+  StatePatch,
+  SpeechSource,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
+import { desktopSpeech, dictatePress } from "./dictate.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 
 export type DesktopHostApi = {
   desktopUpdates: DesktopUpdates;
   platform: string;
+  speech?: SpeechSource;
   /** The page's zoom: 2 after zooming in to 200%. */
   zoomFactor(): number;
   hello(): Promise<{ info: HostInfo; state: ClawtrateState }>;
   /** Resolves with the command's answer (see `BridgeResultFor`). */
   send(command: BridgeCommand): Promise<unknown>;
   onState(listener: (state: ClawtrateState) => void): () => void;
+  onStatePatch(listener: (patch: StatePatch) => void): () => void;
   /** The number of waiting or unread tasks, for the dock or taskbar badge. */
   setBadge(count: number): void;
+  /**
+   * Whether a composer holds words or a file not yet sent: no update installs by itself then. A
+   * Mac's only: absent on other systems.
+   */
+  setUnsent?(holds: boolean): void;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
+  /** On Windows, leave F10 with the focused computer view while it handles keys. */
+  computerKeys(focused: boolean): void;
+  /** Open the window's menu at a point in the page's CSS px; on Windows only, where no menu bar shows. */
+  windowMenu(at: { x: number; y: number; keyboard: boolean }): void;
+  /**
+   * Hears each time F10, or Alt pressed and let go alone, asks for the window's menu; on Windows
+   * only. The window takes those keys before the page and every frame in it does.
+   */
+  onWindowMenuKey(listener: () => void): () => void;
+  /** Hears whether the window is in full screen, on each change and once the page loads; on Windows only. */
+  onFullScreen(listener: (full: boolean) => void): () => void;
   /** Hand a file's bytes to the main process for a later message. */
   attach(file: { name: string; type: string; data: ArrayBuffer }): Promise<AttachmentInfo>;
   /** Save bytes the Work pane holds to a file the person chooses in the system's save dialog. */
@@ -44,9 +67,18 @@ export type DesktopHostApi = {
     name: string;
     stamp: GatewayStamp;
   }): Promise<HandedSaveResult>;
+  /** Save several of them into one folder the person chooses, by their ids; never over a file there. */
+  saveHandedFiles(files: {
+    taskId: string;
+    fileIds: string[];
+    stamp: GatewayStamp;
+  }): Promise<HandedFilesSaveResult>;
   /** Open a picture's bytes in the system's default app for its type; the main process checks them. */
   openPicture(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
-  /** A setup link the clipboard holds, as the main process writes it again; null for anything else. */
+  /**
+   * A setup link the clipboard holds, as the main process writes it again, or the start alone of
+   * one for a newer Clawtrate; null for anything else.
+   */
   pasteSetupLink(): Promise<string | null>;
   /** The folder chosen in the system's folder picker, or null when it was closed. */
   chooseFolder(): Promise<string | null>;
@@ -55,11 +87,21 @@ export type DesktopHostApi = {
   /** Each Clawtrate link the app receives, validated by the main process, once. */
   onChatLink(listener: (link: ChatLinkDelivery) => void): () => void;
   onMenuShortcut(listener: (shortcut: MenuShortcut) => void): () => void;
+  /** Edit › Undo, or Cmd/Ctrl+Z: run the Undo on offer, or else `undoInPage`. */
+  onMenuUndo(listener: () => void): () => void;
+  /** The page's own text undo, as the system's Undo would do it. */
+  undoInPage(): void;
+  /** The Mac's thermal state, now and as it changes; the main process reads it from the system. */
+  onThermalState(listener: (state: unknown) => void): () => void;
+  /** Whether the Mac is in Low Power Mode, now and as it changes; the main process reads it. */
+  onLowPower(listener: (on: unknown) => void): () => void;
   /**
    * System notifications: each bot's switch, quiet hours, the tasks' own settings, the system's
    * answer, and the one chosen.
    */
   notifications: DesktopNotifications;
+  /** Trackpad feedback for a moment, by its kind alone. A Mac's only: absent on other systems. */
+  haptic?(kind: HapticKind): void;
 };
 
 /** Take the notification the person chose, once, and hand it to the listeners there are now. */
@@ -144,12 +186,19 @@ function invokeUpdateTrack(
     : ipcRenderer.invoke(channel);
 }
 
+// Keep the stamp delivered with this page's last state, including patches that beat hello.
+let origin: string | undefined;
+let homeId: string | undefined;
 const api: DesktopHostApi = {
   platform: process.platform,
+  ...(process.platform === "darwin" && process.argv.includes("--clawtrate-dictate-ready")
+    ? { speech: desktopSpeech(ipcRenderer, dictatePress(), dictatePress("dictate-switch")) }
+    : {}),
   zoomFactor: () => webFrame.getZoomFactor(),
   notifications: {
     get: () => ipcRenderer.invoke("clawtrate:notifications:get"),
-    setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on),
+    setEnabled: (on) => ipcRenderer.invoke("clawtrate:notifications:enabled", on),
+    setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on, homeId),
     setQuiet: (quiet) => ipcRenderer.invoke("clawtrate:notifications:quiet", quiet),
     setTask: (task, choice) => ipcRenderer.invoke("clawtrate:notifications:task", task, choice),
     subscribe(listener) {
@@ -159,6 +208,7 @@ const api: DesktopHostApi = {
       return () => ipcRenderer.removeListener("clawtrate:notifications:changed", changed);
     },
     showing: (botId) => ipcRenderer.send("clawtrate:notifications:showing", botId),
+    calling: (taskKey) => ipcRenderer.send("clawtrate:notifications:calling", taskKey),
     onOpen(listener) {
       const subscribed = (target: NoticeTarget) => listener(target);
       openListeners.add(subscribed);
@@ -187,6 +237,7 @@ const api: DesktopHostApi = {
         ? ipcRenderer.invoke("clawtrate:update:download", id)
         : ipcRenderer.invoke("clawtrate:update:download"),
     setBackgroundDownload: (on) => ipcRenderer.invoke("clawtrate:update:background", on === true),
+    setIdleInstall: (on) => ipcRenderer.invoke("clawtrate:update:idle", on === true),
     subscribe(listener) {
       const changed = (_event: IpcRendererEvent, snapshot: DesktopUpdateSnapshot) => {
         try {
@@ -199,11 +250,17 @@ const api: DesktopHostApi = {
       return () => ipcRenderer.removeListener("clawtrate:update:changed", changed);
     },
   },
-  hello: () => ipcRenderer.invoke("clawtrate:hello"),
-  send: (command) => ipcRenderer.invoke("clawtrate:command", command),
-  attach: (file) => ipcRenderer.invoke("clawtrate:attach", file),
+  async hello() {
+    const reply = await ipcRenderer.invoke("clawtrate:hello");
+    origin ??= reply.origin;
+    homeId ??= reply.state.botHomeId;
+    return { info: reply.info, state: reply.state };
+  },
+  send: (command) => ipcRenderer.invoke("clawtrate:command", command, origin),
+  attach: (file) => ipcRenderer.invoke("clawtrate:attach", file, origin),
   save: (file) => ipcRenderer.invoke("clawtrate:save", file),
   saveHanded: (file) => ipcRenderer.invoke("clawtrate:saveHanded", file),
+  saveHandedFiles: (files) => ipcRenderer.invoke("clawtrate:saveHandedFiles", files),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
   pasteSetupLink: () => ipcRenderer.invoke("clawtrate:pasteSetupLink"),
   chooseFolder: () => ipcRenderer.invoke("clawtrate:chooseFolder"),
@@ -213,13 +270,73 @@ const api: DesktopHostApi = {
     ipcRenderer.on("clawtrate:state", handler);
     return () => ipcRenderer.removeListener("clawtrate:state", handler);
   },
+  onStatePatch(listener) {
+    const handler = (_event: IpcRendererEvent, patch: StatePatch, stamp: string) => {
+      origin = stamp;
+      homeId = patch.set?.botHomeId ?? homeId;
+      listener(patch);
+    };
+    ipcRenderer.on("clawtrate:state-patch", handler);
+    return () => ipcRenderer.removeListener("clawtrate:state-patch", handler);
+  },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
+  computerKeys: (focused) => ipcRenderer.send("clawtrate:computer-keys", focused),
+  windowMenu: (at) => ipcRenderer.send("clawtrate:window-menu", at),
+  onWindowMenuKey(listener) {
+    const handler = () => listener();
+    ipcRenderer.on("clawtrate:window-menu-key", handler);
+    return () => ipcRenderer.removeListener("clawtrate:window-menu-key", handler);
+  },
+  onFullScreen(listener) {
+    const handler = (_event: IpcRendererEvent, full: unknown) => listener(full === true);
+    ipcRenderer.on("clawtrate:full-screen", handler);
+    return () => ipcRenderer.removeListener("clawtrate:full-screen", handler);
+  },
   onMenuShortcut(listener) {
     const handler = (_event: IpcRendererEvent, shortcut: MenuShortcut) => listener(shortcut);
     ipcRenderer.on("clawtrate:shortcut", handler);
     return () => ipcRenderer.removeListener("clawtrate:shortcut", handler);
   },
+  onMenuUndo(listener) {
+    const handler = () => listener();
+    ipcRenderer.on("clawtrate:menu-undo", handler);
+    return () => ipcRenderer.removeListener("clawtrate:menu-undo", handler);
+  },
+  undoInPage: () => ipcRenderer.send("clawtrate:undo-in-page"),
+  onThermalState(listener) {
+    let live = true;
+    const handler = (_event: IpcRendererEvent, state: unknown) => listener(state);
+    ipcRenderer.on("clawtrate:thermal", handler);
+    // The state now, then each change.
+    void ipcRenderer.invoke("clawtrate:thermal:get").then((state: unknown) => {
+      if (live) listener(state);
+    });
+    return () => {
+      live = false;
+      ipcRenderer.removeListener("clawtrate:thermal", handler);
+    };
+  },
+  onLowPower(listener) {
+    let live = true;
+    const handler = (_event: IpcRendererEvent, on: unknown) => listener(on);
+    ipcRenderer.on("clawtrate:low-power", handler);
+    // The state now, then each change.
+    void ipcRenderer.invoke("clawtrate:low-power:get").then((on: unknown) => {
+      if (live) listener(on);
+    });
+    return () => {
+      live = false;
+      ipcRenderer.removeListener("clawtrate:low-power", handler);
+    };
+  },
+  // Only the kind word crosses; the main process checks it, the window and the time since the last.
+  ...(process.platform === "darwin"
+    ? {
+        haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
+        setUnsent: (holds: boolean) => ipcRenderer.send("clawtrate:unsent", holds === true),
+      }
+    : {}),
   onChatLink(listener) {
     // Each subscription is its own, even for a listener given twice.
     const subscribed = (link: ChatLinkDelivery) => listener(link);

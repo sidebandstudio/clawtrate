@@ -9,15 +9,7 @@
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
-      - list "Bot list":
-        - listitem:
-          - button "main, primary bot": main
-    - listitem:
-      - heading "Tasks" [level=2]
-      - button "New task"
-      - list "main's tasks":
-        - listitem:
-          - button "Main"
+      - strong: No bots
   - status
   - button "Routines"
   - button "This Mac, running."
@@ -26,8 +18,6 @@
 - region "Conversation":
   - status "Synced":
     - strong: Synced
-  - button "main, no task selected. Show details.": main
-  - button "Show work panel"
   - heading "Set up your first bot" [level=1]
   - button "Get started"
   - status: Connected

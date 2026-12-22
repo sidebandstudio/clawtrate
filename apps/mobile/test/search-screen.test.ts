@@ -14,16 +14,20 @@ import {
   type Task,
   type TranscriptItem,
 } from "@clawtrate/core";
+import type { NativeStackNavigationOptions } from "@react-navigation/native-stack";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connected, plainBot, plainClient, type PlainClient } from "./fixtures/plain-state.ts";
 import { said, task, transcript } from "./fixtures/run-model.ts";
 import { deferred, memoryStorage, sleep, until } from "./fixtures/waits.ts";
+import { modifierOf } from "./expo-ui-modifiers.ts";
 import { PAUSE_MS, SAY_AFTER_MS } from "../../../packages/ui/src/search/rules.ts";
 import { createAttached } from "../src/attached.ts";
+import { Composer } from "../src/components/Composer.tsx";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
+import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { createDrafts } from "../src/drafts.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { countedHolds } from "../src/holds.ts";
@@ -59,15 +63,7 @@ vi.mock("react-native", async () => {
     findNodeHandle: (node: unknown) => (node ? 7 : null),
     AppState: motion.AppState,
     Easing: motion.Easing,
-    Animated: {
-      ...motion.Animated,
-      View: "Animated.View",
-      timing: (_value: unknown, config: { delay: number }) => ({
-        start: (done: (result: { finished: boolean }) => void) =>
-          native.fades.push({ delay: config.delay, end: () => done({ finished: true }) }),
-        stop: () => {},
-      }),
-    },
+    Animated: { ...motion.Animated, View: "Animated.View" },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
@@ -78,7 +74,31 @@ vi.mock("react-native", async () => {
     },
   };
 });
-vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
+vi.mock("react-native-reanimated", async (load) => {
+  let ended: ((finished: boolean) => void) | undefined;
+  return {
+    ...(await load()),
+    withTiming: (to: number, _config?: object, done?: (finished: boolean) => void) => {
+      ended = done;
+      return to;
+    },
+    withDelay: (delay: number, animation: number) => {
+      const done = ended;
+      native.fades.push({ delay, end: () => done?.(true) });
+      return animation;
+    },
+  };
+});
+vi.mock("react-native-safe-area-context", () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+  SafeAreaView: "SafeAreaView",
+}));
+vi.mock("@legendapp/list/keyboard", async () =>
+  (await import("./legend-list-native.ts")).legendListKeyboard(),
+);
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
@@ -98,8 +118,6 @@ vi.mock("../src/host/index.ts", () => ({
     throw new Error("the unit tests start no iOS host");
   },
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const SECRET = "device-token-7f3a9c2e";
 const DISK = "agent:otto:disk";
@@ -272,7 +290,7 @@ async function mount(runtime: Runtime, tree: ReactElement) {
  * Search over Home, drawn from the client's state; `cover` puts a place over it or takes it
  * away (Back). `ahead` moves core's connection, as a press reads it, before the screen has heard.
  */
-async function searchOn(client: SearchClient) {
+async function searchOn(client: SearchClient, bar?: NavBarScreenValue) {
   const made = runtimeOf(client);
   const ahead: { connection: ConnectionState | null } = { connection: null };
   const store = {
@@ -296,9 +314,13 @@ async function searchOn(client: SearchClient) {
       onOpen: (target: SearchTarget) => void opened.push(target),
     });
   }
-  const renderer = await mount(runtime, createElement(Live, { covered: false }));
+  const page = (covered: boolean) =>
+    bar
+      ? createElement(NavBarScreen.Provider, { value: bar }, createElement(Live, { covered }))
+      : createElement(Live, { covered });
+  const renderer = await mount(runtime, page(false));
   const cover = (covered: boolean) =>
-    act(async () => renderer.update(within(runtime, createElement(Live, { covered }))));
+    act(async () => renderer.update(within(runtime, page(covered))));
   return { ...made, runtime, renderer, opened, cancelled, cover, ahead };
 }
 
@@ -629,6 +651,123 @@ describe("where a result opens", () => {
   });
 });
 
+describe("#3483: Search under the system navigation bar", () => {
+  async function barred() {
+    const { client } = await phone([hit()]);
+    const setOptions = vi.fn<(options: NativeStackNavigationOptions) => void>();
+    const systemField = { focus: vi.fn(), blur: vi.fn(), setText: vi.fn() };
+    const ends = new Set<() => void>();
+    const onShown = (run: () => void) => {
+      ends.add(run);
+      return () => void ends.delete(run);
+    };
+    const drawn = await searchOn(client, { setOptions, holdBack: vi.fn(), onShown });
+    const pushEnds = () => act(async () => [...ends].forEach((run) => run()));
+    const options = () => setOptions.mock.lastCall![0].headerSearchBarOptions!;
+    // The bar draws its field and hands the screen its ref.
+    (options().ref as { current: unknown }).current = systemField;
+    await act(() => sleep(10));
+    const typeInBar = (text: string) =>
+      act(async () => options().onChangeText!({ nativeEvent: { text } } as never));
+    return { ...drawn, setOptions, systemField, options, typeInBar, pushEnds };
+  }
+  const scopes = (renderer: ReactTestRenderer) => renderer.root.findByType("Picker" as never);
+  const choose = (renderer: ReactTestRenderer, scope: string) =>
+    act(async () => scopes(renderer).props.onSelectionChange(scope));
+
+  it("#3483: the search bar's options name it Search and focus it, with no field of its own", async () => {
+    const { renderer, setOptions, options, systemField, pushEnds } = await barred();
+    expect(setOptions.mock.lastCall![0]).toMatchObject({
+      title: "Search",
+      headerTransparent: false,
+    });
+    expect(options()).toMatchObject({
+      placeholder: "Search",
+      placement: "stacked",
+      hideWhenScrolling: false,
+      autoCapitalize: "none",
+    });
+    // Focused once the push has drawn the bar, and only after that first push.
+    systemField.focus.mockClear();
+    await pushEnds();
+    expect(systemField.focus).toHaveBeenCalledTimes(1);
+    await pushEnds();
+    expect(systemField.focus).toHaveBeenCalledTimes(1);
+    // The search key only puts the keyboard away.
+    await act(async () => options().onSearchButtonPress!({} as never));
+    expect(systemField.blur).toHaveBeenCalledTimes(1);
+    expect(all(renderer, "search-field")).toEqual([]);
+    expect(all(renderer, "search-cancel")).toEqual([]);
+    // The scopes are a segmented control, All chosen first.
+    expect(scopes(renderer).props.selection).toBe("all");
+    expect(modifierOf(scopes(renderer).props, "pickerStyle")).toBe("segmented");
+    expect(
+      scopes(renderer).props.children.map((each: ReactElement<{ children: string }>) => [
+        each.props.children,
+        modifierOf(each.props as never, "tag"),
+      ]),
+    ).toEqual([
+      ["All", "all"],
+      ["Messages", "messages"],
+      ["Bots", "bots"],
+    ]);
+  });
+
+  it("#3820: a result covering Search before the push ends keeps the keyboard down through Back", async () => {
+    const frame = vi.fn<(run: () => void) => void>();
+    vi.stubGlobal("requestAnimationFrame", frame);
+    const { cover, systemField, pushEnds } = await barred();
+    await cover(true);
+    await act(async () => frame.mock.calls[0]![0]());
+    await pushEnds();
+    expect(systemField.focus).not.toHaveBeenCalled();
+    await cover(false);
+    await pushEnds();
+    expect(systemField.focus).not.toHaveBeenCalled();
+  });
+
+  it("#3483: typing in the bar asks the engine once typing pauses", async () => {
+    const { renderer, commands, typeInBar } = await barred();
+    await typeInBar("cache");
+    expect(commands.filter((each) => each.type === "searchMessages")).toEqual([]);
+    await act(() => sleep(PAUSE_MS + 50));
+    await settle(() => all(renderer, `search-option-${MESSAGE}`).length === 1);
+    expect(commands.filter((each) => each.type === "searchMessages")).toHaveLength(1);
+  });
+
+  it("#3483: the bar's Cancel clears Search and goes Home", async () => {
+    const { cancelled, options } = await barred();
+    await act(async () => options().onCancelButtonPress!({} as never));
+    expect(cancelled).toEqual([1]);
+  });
+
+  it("#3483: another scope shows only what it holds", async () => {
+    const { renderer, typeInBar } = await barred();
+    await typeInBar("ott");
+    expect(startsWith(renderer, "search-group-").map((node) => node.props.testID)).toContain(
+      "search-group-bots",
+    );
+    await choose(renderer, "messages");
+    expect(scopes(renderer).props.selection).toBe("messages");
+    expect(all(renderer, "search-group-bots")).toEqual([]);
+  });
+
+  it("#3483: Back from a result keeps the query and its results", async () => {
+    const { renderer, cover, typeInBar, systemField, opened } = await barred();
+    await typeInBar("cache");
+    await act(() => sleep(PAUSE_MS + 50));
+    await settle(() => all(renderer, `search-option-${MESSAGE}`).length === 1);
+    await press(option(renderer, MESSAGE));
+    await settle(() => opened.length === 1);
+    systemField.setText.mockClear();
+    await cover(true);
+    expect(systemField.blur).toHaveBeenCalled();
+    await cover(false);
+    expect(systemField.setText).not.toHaveBeenCalled();
+    expect(all(renderer, `search-option-${MESSAGE}`)).toHaveLength(1);
+  });
+});
+
 describe("what VoiceOver hears with no results", () => {
   it("is scrubbed of a credential the query holds", async () => {
     const { client } = await phone();
@@ -669,7 +808,12 @@ describe("the chat a message result opened", () => {
    * frame, with a way to open the chat at another message.
    */
   async function openedAt(
-    order: "view first" | "rows first" | "view last" | "content a frame late" = "view first",
+    order:
+      | "view first"
+      | "rows first"
+      | "view last"
+      | "content a frame late"
+      | "row a frame late" = "view first",
     then: (renderer: ReactTestRenderer, openAt: (at: At) => void) => void = () => {},
   ) {
     const { client } = await phone();
@@ -699,6 +843,7 @@ describe("the chat a message result opened", () => {
     };
     const row = laidOut(one(renderer, "turn-bot"));
     scroll.scrollTo.mockClear();
+    scroll.scrollToEnd.mockClear();
     const layout = (y: number, height: number) => ({
       nativeEvent: { layout: { x: 0, y, width: 390, height } },
     });
@@ -720,12 +865,28 @@ describe("the chat a message result opened", () => {
         rows();
         one(renderer, "transcript").props.onContentSizeChange(390, 3_000);
         one(renderer, "transcript").props.onLayout(layout(0, 600));
+      } else if (order === "row a frame late") {
+        view();
+        // Read 600 points up from the end, so Jump to latest shows.
+        one(renderer, "transcript").props.onScroll({
+          nativeEvent: {
+            contentOffset: { y: 1_800 },
+            contentSize: { height: 3_000 },
+            layoutMeasurement: { height: 600 },
+          },
+        });
+        return;
       } else {
         one(renderer, "transcript").props.onLayout(layout(0, 600));
         rows();
       }
       then(renderer, openAt);
     });
+    if (order === "row a frame late") {
+      await act(() => sleep(5));
+      await act(async () => then(renderer, openAt));
+      await act(async () => rows());
+    }
     if (order === "content a frame late") {
       await act(() => sleep(5));
       await act(async () => one(renderer, "transcript").props.onContentSizeChange(390, 3_000));
@@ -778,6 +939,34 @@ describe("the chat a message result opened", () => {
     expect(moves()).toEqual([]);
     expect(all(renderer, "message-ring")).toEqual([]);
     expect(native.announced).toEqual([]);
+  });
+
+  it("#3401: Jump to latest before the message's row reports leaves the reader at the latest", async () => {
+    const { renderer } = await openedAt("row a frame late", (drawn) =>
+      one(drawn, "jump-to-latest").props.onPress({ nativeEvent: {} }),
+    );
+    expect(scroll.scrollToEnd).toHaveBeenCalled();
+    expect(moves()).toEqual([]);
+    expect(all(renderer, "message-ring")).toEqual([]);
+    expect(native.announced).toEqual([]);
+  });
+
+  it("#3401: a send before the message's row reports leaves the reader at the latest", async () => {
+    const { renderer } = await openedAt("row a frame late", (drawn) =>
+      drawn.root.findByType(Composer).props.onSent(null, "m-new", null),
+    );
+    expect(scroll.scrollToEnd).toHaveBeenCalled();
+    expect(moves()).toEqual([]);
+    expect(all(renderer, "message-ring")).toEqual([]);
+    expect(native.announced).toEqual([]);
+  });
+
+  it("#3401: with nothing done before the message's row reports, it still opens there", async () => {
+    const { renderer } = await openedAt("row a frame late");
+    // From 600 points above the end, up by the smallest scroll to the message's top.
+    expect(moves()).toEqual([{ y: 60 + 1_500 - S["space-2"], animated: false }]);
+    expect(all(renderer, "message-ring")).toHaveLength(1);
+    expect(native.announced).toEqual([SAID]);
   });
 
   it("brings the message into view by the smallest scroll, rings it, says where, and goes to it", async () => {

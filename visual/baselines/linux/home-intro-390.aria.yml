@@ -1,0 +1,17 @@
+- heading "Your agents, orchestrated." [level=1]
+- paragraph:
+  - text: Run AI bots on your Mac with the
+  - link "providers you already use":
+    - /url: "#engine"
+  - text: . Give them work in Slack or Discord.
+- link "Download for Mac":
+  - /url: download/mac/
+- link "iPhone on TestFlight":
+  - /url: https://testflight.apple.com/join/eHGeScRV
+- link "Windows beta":
+  - /url: download/windows/
+- link "See it work":
+  - /url: "#demo"
+- link "Free and open source":
+  - /url: https://github.com/sidebandstudio/clawtrate
+- img "A mint Claw conducts two friends at a laptop with the baton from the Clawtrate logo."

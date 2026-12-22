@@ -1402,7 +1402,7 @@ describe("F-423 F-090 reasoning, the run line and the status line", () => {
       "Stopped after 33s",
     );
     expect(runLineOf({ ...base, state: "failed", closedCards }, calls)?.label).toBe(
-      "Failed after 33s",
+      "Couldn't finish after 33s",
     );
     // A wait with an end or a start not recorded leaves the duration as it was.
     const unknown = [card(10_000), card(null, 50_000)];
@@ -1423,7 +1423,7 @@ describe("F-423 F-090 reasoning, the run line and the status line", () => {
       "Stopped after 40s · 1 action",
     );
     expect(runLineOf({ ...base, state: "failed", endedAt: 12_000 }, calls.slice(0, 1))?.text).toBe(
-      "Failed after 12s · 1 action",
+      "Couldn't finish after 12s · 1 action",
     );
     expect(runLineOf({ ...base, state: "completed", endedAt: null }, calls.slice(0, 1))?.text).toBe(
       "Worked · 1 action",

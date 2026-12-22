@@ -11,8 +11,6 @@ vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 let rendered: ReactTestRenderer | undefined;
 afterEach(async () => {
   await act(async () => rendered?.unmount());

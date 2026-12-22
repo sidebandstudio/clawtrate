@@ -1,0 +1,73 @@
+- status: "Restarting…: Clawtrate 0.2.0-beta.20261116.1"
+- status:
+  - img "main, idle"
+  - img "Juniper, idle"
+  - img "Marlow, idle"
+  - img "Otto, working"
+  - img "Pip, idle"
+  - img "Quartermaster of the Family Calendar and Errands, idle"
+  - paragraph: Your bots keep working while Clawtrate updates.
+- navigation "Bots":
+  - text: Clawtrate Beta
+  - 'button "Restarting…: Clawtrate 0.2.0-beta.20261116.1" [disabled]'
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats, studio" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations, studio": Otto home server operations studio
+          - button "More for Otto, studio"
+          - button "New task with Otto, studio"
+          - list "Otto's tasks, studio":
+            - listitem:
+              - button "Main, studio": Main
+              - button "More for Main, studio"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working, studio": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again, studio" [disabled]
+              - button "More for Rotate the logs on every machine in the rack before the disks fill up again, studio"
+            - listitem:
+              - button "Disk almost full on the media box, studio": Disk almost full on the media box
+              - button "Settle Disk almost full on the media box, studio"
+              - button "More for Disk almost full on the media box, studio"
+            - listitem:
+              - button "Weekly backup check, unread, studio": Weekly backup check
+              - button "Settle Weekly backup check, studio"
+              - button "More for Weekly backup check, studio"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats, studio"
+          - button "Juniper, 3 tasks, unread, research, studio": Juniper research studio
+          - button "More for Juniper, studio"
+          - button "New task with Juniper, studio"
+        - listitem:
+          - button "Marlow's chats, studio"
+          - button "Marlow, editing, studio": Marlow editing studio
+          - button "More for Marlow, studio"
+          - button "New task with Marlow, studio"
+        - listitem:
+          - button "Pip's chats, studio"
+          - button "Pip, a run failed, 4 tasks, unread, planning, studio": Pip planning studio
+          - button "More for Pip, studio"
+          - button "New task with Pip, studio"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats, studio"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics, studio": Quartermaster of the Family Calendar and Errands studio
+          - button "More for Quartermaster of the Family Calendar and Errands, studio"
+          - button "New task with Quartermaster of the Family Calendar and Errands, studio"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "studio, running."
+  - button "Settings"
+- status

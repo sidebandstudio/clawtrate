@@ -1,0 +1,310 @@
+name: Windows beta
+
+# Builds the unsigned Windows x64 installer of a published beta, from that beta's tag and commit,
+# with the same three-number version, installs it and checks the installed app, and only then
+# records GitHub build provenance for the installer itself, in a job of its own that runs no build
+# code. It reads only the Windows Beta feed. It publishes nothing: it never creates, edits or
+# uploads to a release and never touches a feed. Each attempt leaves its own result record, the
+# `windows-beta-result-<attempt>` artifact (apps/desktop/packaging/windows-beta.ts).
+# docs/development/releases.md, "The Windows beta build", has the flow.
+#
+#   gh workflow run windows-beta.yml -f tag=v<version>
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The published beta to build, such as v0.2.160
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+run-name: Windows beta ${{ inputs.tag }}
+
+concurrency:
+  group: windows-beta-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  select:
+    name: Check the published beta
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.select.outputs.version }}
+      commit: ${{ steps.select.outputs.commit }}
+      epoch: ${{ steps.select.outputs.epoch }}
+      team: ${{ steps.select.outputs.team }}
+      attempt: ${{ steps.select.outputs.version && github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # The whole three-number check, before any request names the tag.
+      - name: Check the tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: node apps/desktop/packaging/windows-beta.ts tag "$TAG"
+      - name: Read the beta's tag, release and Mac files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/beta" "$RUNNER_TEMP/tag"
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" > "$RUNNER_TEMP/release.json"
+          # The tag ref by its full name, never a branch of the same name, peeled to its commit.
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" > "$RUNNER_TEMP/tag/ref.json"
+          objects=()
+          object=$(jq -r '.object | select(.type == "tag") | .sha' "$RUNNER_TEMP/tag/ref.json")
+          for step in 1 2 3 4; do
+            [ -n "$object" ] || break
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/$object" > "$RUNNER_TEMP/tag/$step.json"
+            objects+=("$RUNNER_TEMP/tag/$step.json")
+            object=$(jq -r '.object | select(.type == "tag") | .sha' "$RUNNER_TEMP/tag/$step.json")
+          done
+          node apps/desktop/packaging/windows-beta.ts commit "$TAG" "$RUNNER_TEMP/tag/ref.json" "${objects[@]}" \
+            | sed -n 's/^commit=//p' > "$RUNNER_TEMP/commit"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/beta" \
+            -p feed.json -p latest-mac.json -p engine-feed.json -p engine-feed.json.sig
+      - id: select
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          node apps/desktop/packaging/windows-beta.ts select "$TAG" "$(cat "$RUNNER_TEMP/commit")" \
+            "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/beta"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-beta-inputs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/beta/engine-feed.json
+          if-no-files-found: error
+          retention-days: 7
+
+  # The build runs the beta's own code, so it gets no token that can attest anything.
+  build:
+    name: Build the installer
+    needs: select
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    outputs:
+      name: ${{ steps.installer.outputs.name }}
+      size: ${{ steps.installer.outputs.size }}
+      sha256: ${{ steps.installer.outputs.sha256 }}
+      sha512: ${{ steps.installer.outputs.sha512 }}
+      artifact-name: windows-installer-${{ needs.select.outputs.version }}-${{ github.run_attempt }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+      attempt: ${{ steps.upload.outputs.artifact-id && github.run_attempt }}
+    env:
+      VERSION: ${{ needs.select.outputs.version }}
+      COMMIT: ${{ needs.select.outputs.commit }}
+      SOURCE_DATE_EPOCH: ${{ needs.select.outputs.epoch }}
+      # The Windows Beta feed alone: with a Stable feed as well, a three-number build runs on Stable.
+      CLAWTRATE_NIGHTLY_UPDATE_FEED_URL: https://clawtrate.dev/updates/channel/beta/windows/feed.json
+      CLAWTRATE_ENGINE_VERSION: ${{ needs.select.outputs.version }}
+      CLAWTRATE_ENGINE_TEAM_ID: ${{ needs.select.outputs.team }}
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.select.outputs.commit }}
+          persist-credentials: false
+      - name: Check the checkout is the beta's commit
+        shell: bash
+        run: test "$(git rev-parse HEAD)" = "$COMMIT"
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-beta-inputs-${{ needs.select.outputs.attempt }}
+          path: ${{ runner.temp }}/beta
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: node apps/desktop/packaging/unsigned-environment.ts
+      - run: pnpm install --frozen-lockfile
+      - name: Build the installer
+        shell: bash
+        run: |
+          test -z "${CLAWTRATE_UPDATE_FEED_URL:-}"
+          CLAWTRATE_ENGINE_FEED="$RUNNER_TEMP/beta/engine-feed.json" \
+            node apps/desktop/packaging/candidate-build.ts candidate "$VERSION" --unsigned-only
+      - name: Check the unpacked Windows app architecture
+        run: python -I apps/desktop/packaging/inspect-candidate.py unpacked-amd64 apps/desktop/dist/win-unpacked/Clawtrate.exe candidate/win-x64.json
+      - name: Check the installer is unsigned
+        shell: bash
+        run: node apps/desktop/packaging/check-unsigned.ts candidate "$VERSION"
+      # The checks come from this workflow's own commit; only the build comes from the beta's.
+      - uses: actions/checkout@v7
+        with:
+          path: .workflow
+          persist-credentials: false
+      - id: installer
+        shell: bash
+        run: node .workflow/apps/desktop/packaging/windows-beta.ts installer candidate "$VERSION" "$COMMIT"
+      - id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer-${{ needs.select.outputs.version }}-${{ github.run_attempt }}
+          path: candidate/${{ steps.installer.outputs.name }}
+          if-no-files-found: error
+          retention-days: 30
+
+  # The exact installer, by its artifact ID, installed on a runner of its own: the installed app
+  # must say it is Beta, at the tag's version, with its engine at the same version.
+  installed:
+    name: Check the installed app
+    needs: [select, build]
+    runs-on: windows-2025
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      facts: ${{ steps.check.outputs.facts }}
+      attempt: ${{ steps.check.outputs.facts && github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/installer
+      - name: Check the installer is the one the build made
+        shell: bash
+        env:
+          NAME: ${{ needs.build.outputs.name }}
+          SIZE: ${{ needs.build.outputs.size }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          test "$(find "$RUNNER_TEMP/installer" -type f | wc -l)" -eq 1
+          file=$(find "$RUNNER_TEMP/installer" -type f -name "$NAME")
+          test "$(stat -c %s "$file")" = "$SIZE"
+          # From stdin: Git Bash prefixes the hash of a path with backslashes, such as RUNNER_TEMP's.
+          test "$(sha256sum < "$file" | cut -d' ' -f1)" = "$SHA256"
+          echo "INSTALLER=$(cygpath -w "$file")" >> "$GITHUB_ENV"
+      - id: check
+        env:
+          VERSION: ${{ needs.select.outputs.version }}
+        run: node e2e-packaged/windows-beta/installed.ts --installer "$env:INSTALLER" --version "$env:VERSION" --out "$env:RUNNER_TEMP\installed.json"
+
+  # Provenance for the installer that was checked, by a job that runs no build code: it downloads
+  # the installer by its artifact ID, checks its bytes against the build's digest, and attests it.
+  attest:
+    name: Attest the installer
+    needs: [build, installed]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      attestation-id: ${{ steps.attest.outputs.attestation-id }}
+      attestation-url: ${{ steps.attest.outputs.attestation-url }}
+      attempt: ${{ steps.attest.outputs.attestation-id && github.run_attempt }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: ${{ runner.temp }}/installer
+      - name: Check the installer is the one the build made
+        env:
+          NAME: ${{ needs.build.outputs.name }}
+          SIZE: ${{ needs.build.outputs.size }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          test "$(find "$RUNNER_TEMP/installer" -type f | wc -l)" -eq 1
+          file=$(find "$RUNNER_TEMP/installer" -type f -name "$NAME")
+          test "$(stat -c %s "$file")" = "$SIZE"
+          test "$(sha256sum "$file" | cut -d' ' -f1)" = "$SHA256"
+          echo "SUBJECT=$file" >> "$GITHUB_ENV"
+      - id: attest
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ env.SUBJECT }}
+
+  record:
+    name: Write the result record
+    needs: [select, build, installed, attest]
+    if: always() && needs.select.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # Each attempt lists only the jobs it ran; a job a rerun kept is found in its own attempt.
+      - name: Read the run's jobs and artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+        run: |
+          echo '{}' > "$RUNNER_TEMP/jobs.json"
+          for attempt in $(seq 1 "$GITHUB_RUN_ATTEMPT"); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$attempt/jobs?per_page=100" \
+              --jq '[.jobs[] | {name, id, html_url, conclusion}]' > "$RUNNER_TEMP/attempt.json"
+            jq --arg n "$attempt" --slurpfile jobs "$RUNNER_TEMP/attempt.json" '.[$n] = $jobs[0]' \
+              "$RUNNER_TEMP/jobs.json" > "$RUNNER_TEMP/next.json"
+            mv "$RUNNER_TEMP/next.json" "$RUNNER_TEMP/jobs.json"
+          done
+          echo '[]' > "$RUNNER_TEMP/artifacts.json"
+          if [ -n "$ARTIFACT_ID" ]; then
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID" \
+              --jq '[{id, name, digest, run: .workflow_run.id}]' > "$RUNNER_TEMP/artifacts.json"
+          fi
+      - name: Write the record
+        env:
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ needs.select.outputs.version }}
+          COMMIT: ${{ needs.select.outputs.commit }}
+          INSTALLER_NAME: ${{ needs.build.outputs.name }}
+          INSTALLER_SIZE: ${{ needs.build.outputs.size }}
+          INSTALLER_SHA256: ${{ needs.build.outputs.sha256 }}
+          INSTALLER_SHA512: ${{ needs.build.outputs.sha512 }}
+          INSTALLED: ${{ needs.installed.outputs.facts }}
+          ATTESTATION_ID: ${{ needs.attest.outputs.attestation-id }}
+          ATTESTATION_URL: ${{ needs.attest.outputs.attestation-url }}
+          ARTIFACT_NAME: ${{ needs.build.outputs.artifact-name }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact-digest }}
+          BUILD_ATTEMPT: ${{ needs.build.outputs.attempt }}
+          PRODUCED_SELECT: ${{ needs.select.outputs.attempt }}
+          PRODUCED_INSTALLED: ${{ needs.installed.outputs.attempt }}
+          PRODUCED_ATTEST: ${{ needs.attest.outputs.attempt }}
+        run: |
+          JOBS_BY_ATTEMPT=$(cat "$RUNNER_TEMP/jobs.json")
+          ARTIFACT_ROWS=$(cat "$RUNNER_TEMP/artifacts.json")
+          ARTIFACTS=$(jq -nc --arg name "$ARTIFACT_NAME" --arg id "$ARTIFACT_ID" --arg digest "$ARTIFACT_DIGEST" \
+            --arg attempt "$BUILD_ATTEMPT" \
+            'if $id == "" then [] else
+              [{name: $name, id: ($id | tonumber), digest: $digest, job: "Build the installer", attempt: ($attempt | tonumber)}]
+             end')
+          PRODUCED=$(jq -nc --arg s "$PRODUCED_SELECT" --arg b "$BUILD_ATTEMPT" --arg i "$PRODUCED_INSTALLED" \
+            --arg a "$PRODUCED_ATTEST" \
+            '{"Check the published beta": $s, "Build the installer": $b, "Check the installed app": $i, "Attest the installer": $a}
+              | with_entries(select(.value != "") | .value |= tonumber)')
+          export JOBS_BY_ATTEMPT ARTIFACT_ROWS ARTIFACTS PRODUCED
+          node apps/desktop/packaging/windows-beta.ts record windows-beta-result.json
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-beta-result-${{ github.run_attempt }}
+          path: windows-beta-result.json
+          if-no-files-found: error
+          retention-days: 90

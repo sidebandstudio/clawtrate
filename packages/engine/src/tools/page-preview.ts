@@ -69,10 +69,12 @@ export async function previewInChrome(
     }
   };
   try {
+    let first: Crashed;
     try {
       return await attempt();
     } catch (error) {
       if (!(error instanceof Crashed) || signal.aborted) throw error;
+      first = error;
     }
     // A browser can crash on a machine that has just started or is loaded, through no fault of
     // the page. One fresh browser, never more. A page's own errors come back as its report.
@@ -80,10 +82,14 @@ export async function previewInChrome(
       return await attempt();
     } catch (error) {
       if (signal.aborted) throw error;
-      return refuse(
+      // The bot receives only the refusal. Test reports can show which step failed
+      // in each browser without printing page data, command arguments or Chrome's text.
+      const second = error instanceof Crashed ? error.message : "Capture did not finish";
+      throw new ToolRefusal(
         error instanceof Crashed
           ? "The temporary browser crashed twice while capturing the page. Nothing was published."
           : "The temporary browser crashed while capturing the page, and a fresh one could not finish it. Nothing was published.",
+        { cause: new Error(`${first.message}. ${second}.`) },
       );
     }
   } catch (error) {
@@ -108,6 +114,9 @@ async function capture(
   signal: AbortSignal,
   deadline: number,
 ) {
+  // Helpers can keep the pipes open on Mac or write to the profile on Linux
+  // after Chrome exits. Stop the preview's own group before removing its folder.
+  const privateGroup = process.platform === "darwin" || process.platform === "linux";
   const child = spawn(
     path,
     [
@@ -137,6 +146,7 @@ async function capture(
           : {}),
       },
       stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
+      detached: privateGroup,
       windowsHide: true,
     },
   );
@@ -154,30 +164,44 @@ async function capture(
     result: { objectId: string; value?: { height: number; errors: string[] } };
     exceptionDetails?: object;
     data: string;
+    frameTree: { frame: { url: string } };
   }
   const pipe = write;
   let seq = 0;
   let pending: PromiseWithResolvers<Reply> | undefined;
-  let stopped = false;
   // The first reason the capture ended is the one it reports.
   let ended: Error | undefined;
   const stop = (reason: Error = Error("Preview ended.")) => {
-    ended ??= reason;
-    stopped = true;
-    if (child.exitCode === null && !child.killed) child.kill("SIGKILL");
+    if (ended) return;
+    ended = reason;
+    // A child's close event waits for its pipes, even after its own exit.
+    pipe.destroy();
+    read.destroy();
+    if (child.exitCode === null && !child.signalCode && !child.killed) {
+      child.kill("SIGKILL");
+    }
+    // A helper can outlive the browser, even when its exit triggered this stop.
+    if (privateGroup && child.pid) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // The browser may have been the last process in the group.
+      }
+    }
     pending?.reject(ended);
   };
-  const crashed = () => stop(new Crashed());
+  let command = "Startup";
+  const crash = (reason: string) => new Crashed(command + ": " + reason);
   const later = (ms: number) => setTimeout(stop, Math.min(ms, deadline - Date.now()));
   // A browser's first start after boot reads it from a cold disk: 7 s on a CI runner, where later
   // starts take 0.4 s. The start has its own deadline, and the page's 14 s begin once it answers.
   let timer = later(30000);
   const cancel = () => stop();
   signal.addEventListener("abort", cancel, { once: true });
-  child.on("error", crashed);
-  child.on("exit", crashed);
-  read.on("error", crashed);
-  write.on("error", crashed);
+  child.on("error", () => stop(crash("browser error")));
+  child.on("exit", (code, signal) => stop(crash(`browser exited (${signal ?? code})`)));
+  read.on("error", () => stop(crash("read failed")));
+  write.on("error", () => stop(crash("write failed")));
   let targetId: string | undefined;
   let sessionId: string | undefined;
   // A crashed tab answers nothing more, so the command waiting on it would wait out the limit.
@@ -200,11 +224,11 @@ async function capture(
     while ((at = buffer.indexOf("\0")) !== -1) {
       try {
         const message = JSON.parse(buffer.slice(0, at));
-        if (gone(message)) crashed();
+        if (gone(message)) stop(crash(message.method));
         else if (message.id === seq && pending) {
           // An error answer is the browser losing its page ("Cannot find context with specified
           // id"). A page's own errors arrive inside the report, never as one.
-          if (message.error) pending.reject(new Crashed());
+          if (message.error) pending.reject(crash("command rejected"));
           else if (!message.result) pending.reject(Error("Preview failed."));
           else pending.resolve(message.result);
         }
@@ -215,7 +239,8 @@ async function capture(
     }
   });
   function call(method: string, params: object) {
-    if (stopped || signal.aborted) throw ended ?? Error();
+    if (ended || signal.aborted) throw ended ?? Error();
+    command = method;
     pending = Promise.withResolvers<Reply>();
     pipe.write(JSON.stringify({ id: ++seq, method, params, sessionId }) + "\0");
     return pending.promise;
@@ -230,6 +255,10 @@ async function capture(
     clearTimeout(timer);
     timer = later(14000);
     sessionId = (await call("Target.attachToTarget", { targetId, flatten: true })).sessionId;
+    // The tab answers before its blank page commits. Run in the empty document it starts with,
+    // and the commit destroys the preview's context mid-run, which reads as a crash.
+    while (!(await call("Page.getFrameTree", {})).frameTree.frame.url.startsWith("data:"))
+      await new Promise((resolve) => setTimeout(resolve, 20));
     // And the tab's own word, which Chrome sends once its domain is on.
     await call("Inspector.enable", {});
     const { width } = input;
@@ -253,7 +282,8 @@ async function capture(
     // The fixed function catches every error of the page, which runs in its own frame. If it
     // fails itself, the browser lost its document, and its empty answer is no report.
     const { value } = report.result;
-    if (report.exceptionDetails || typeof value?.height !== "number") throw new Crashed();
+    if (report.exceptionDetails) throw crash("preview threw");
+    if (typeof value?.height !== "number") throw crash("missing report");
     const offset = Math.min(input.offset ?? 0, Math.max(0, value.height - 1));
     const height = Math.min(value.height - offset, 1800);
     const text = JSON.stringify({ ...value, offset, capturedHeight: height });

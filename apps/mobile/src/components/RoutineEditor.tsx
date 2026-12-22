@@ -1,3 +1,7 @@
+// The routine editor is a page sheet holding a SwiftUI navigation stack: its own bar with Cancel
+// and Save, a grouped form, and the time zones a page pushed inside the sheet. It lives with the
+// Routines page that opens it, so a save goes straight back to that page.
+
 import {
   changedFields,
   fieldsOf,
@@ -9,24 +13,64 @@ import {
   type RoutineWrite,
 } from "@clawtrate/core";
 import {
+  Button,
+  DatePicker,
+  DisclosureGroup,
+  Form,
+  HStack,
+  Host,
+  LabeledContent,
+  NavigationDestination,
+  NavigationLink,
+  NavigationStack,
+  Picker,
+  RNHostView,
+  Section,
+  Spacer,
+  Text,
+  TextField,
+  Toggle,
+  Toolbar,
+  ToolbarItem,
+  useNativeState,
+  VStack,
+  type TextFieldProps,
+  type TextFieldRef,
+} from "@expo/ui/swift-ui";
+import {
+  autocorrectionDisabled,
+  background,
+  bold,
+  disabled,
+  environment,
+  font,
+  foregroundStyle,
+  keyboardType,
+  lineLimit,
+  listRowBackground,
+  navigationBarTitleDisplayMode,
+  navigationTitle,
+  onSubmit,
+  pickerStyle,
+  scrollContentBackground,
+  scrollDismissesKeyboard,
+  searchable,
+  submitLabel,
+  tag,
+  textInputAutocapitalization,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
+import {
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type ComponentRef,
   type ReactNode,
 } from "react";
-import {
-  AccessibilityInfo,
-  Keyboard,
-  Modal,
-  Pressable,
-  ScrollView,
-  TextInput,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { AccessibilityInfo, Keyboard, Modal } from "react-native";
+import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
   draftOf,
   ENGINE_TARGETS,
@@ -41,7 +85,6 @@ import {
   WEEK_DAYS,
   whenWords,
   type Draft,
-  type Problems,
 } from "../../../../packages/ui/src/routines/draft.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import {
@@ -51,18 +94,19 @@ import {
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { useRuntime } from "../runtime.ts";
-import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
-import { CheckIcon, ChevronIcon, CloseIcon } from "./icons.tsx";
-import { KeyboardPadding } from "./KeyboardPadding.tsx";
+import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { RoutineTime } from "./RoutineTime.tsx";
 import { useSheetAnimation } from "./motion.ts";
-import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
-import { Button, Choice, PageTitle, RoundButton, secondaryLine, SHEET_TURNS, Txt } from "./ui.tsx";
+import { VerticalBarHost } from "./VerticalBar.tsx";
+import { SHEET_TURNS } from "./ui.tsx";
 
 export type RoutineEditorTarget =
-  { mode: "new"; botId: string } | { mode: "edit"; routine: Routine };
+  | { mode: "new"; botId: string }
+  | { mode: "edit"; routine: Routine };
 
 const ANSWER_MS = 30_000;
 const MAX_SHOWN_ZONES = 40;
+const ZONES = "zones";
 
 type Check =
   | { status: "idle" }
@@ -77,7 +121,13 @@ type Save =
   | { status: "saving" }
   | { status: "refused"; error: string }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
-  | { status: "unknown"; error: string; sent: RoutineFields; asked: Asked; check: Check }
+  | {
+      status: "unknown";
+      error: string;
+      sent: RoutineFields;
+      asked: Asked;
+      check: Check;
+    }
   | { status: "conflict"; current: Routine };
 
 type Asked = { key: string } | { id: string; original: RoutineFields; expected: RoutineFields };
@@ -86,9 +136,21 @@ const nowMs = () => Date.now();
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const announce = (text: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
+const pad = (value: number) => String(value).padStart(2, "0");
+
+// The date picker carries the draft's day in this device's zone, and gives it back as the same
+// "YYYY-MM-DD" the engine is sent.
+function pickerDate(date: string): Date | undefined {
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(date);
+  return day ? new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]), 12) : undefined;
+}
+const dateOf = (picked: Date) =>
+  `${picked.getFullYear()}-${pad(picked.getMonth() + 1)}-${pad(picked.getDate())}`;
 
 function allTimeZones(): string[] {
-  const intl = Intl as typeof Intl & { supportedValuesOf?: (key: string) => string[] };
+  const intl = Intl as typeof Intl & {
+    supportedValuesOf?: (key: string) => string[];
+  };
   if (typeof intl.supportedValuesOf === "function") {
     try {
       return intl.supportedValuesOf("timeZone");
@@ -99,33 +161,17 @@ function allTimeZones(): string[] {
   return [viewerZone()];
 }
 
-type Measurable = {
-  measureInWindow: (cb: (x: number, y: number, width: number, height: number) => void) => void;
-  isFocused?: () => boolean;
-};
-
-function reveal(
-  field: Measurable | null,
-  group: Measurable | null,
-  view: Pick<ComponentRef<typeof ScrollView>, "measureInWindow" | "scrollTo"> | null,
-  scrollY: number,
-  focused = false,
-) {
-  if (!view || (!focused && !field?.isFocused?.())) return;
-  view.measureInWindow((_vx, viewY, _vw, viewHeight) =>
-    (group ?? field)?.measureInWindow((_gx, top) => {
-      const target = field ?? group;
-      target?.measureInWindow((_x, y, _w, height) => {
-        if (viewHeight <= 0) return;
-        const gap = 12;
-        const above = top - (viewY + gap);
-        const below = y + height + gap - (viewY + viewHeight);
-        const fits = y + height - top + 2 * gap <= viewHeight;
-        const shift = !fits ? below : above < 0 ? above : Math.max(0, below);
-        if (shift !== 0) view.scrollTo({ y: Math.max(0, scrollY + shift), animated: true });
-      });
-    }),
-  );
+/** A system text field showing `value`; remount it with a new key to put new words in it. */
+function Field({
+  value,
+  onChange,
+  ...props
+}: Omit<TextFieldProps, "text" | "onTextChange"> & {
+  value: string;
+  onChange: (text: string) => void;
+}) {
+  const text = useNativeState(value);
+  return <TextField {...props} text={text} onTextChange={onChange} />;
 }
 
 function Banner({
@@ -139,59 +185,12 @@ function Banner({
 }) {
   const { c } = useTheme();
   return (
-    <View
+    <Section
       testID={testID}
-      style={{
-        backgroundColor: c[tone === "danger" ? "danger-soft" : "warn-soft"],
-        borderRadius: S["radius-md"],
-        padding: S["space-3"],
-        gap: S["space-2"],
-      }}
+      modifiers={[listRowBackground(c[tone === "danger" ? "danger-soft" : "warn-soft"])]}
     >
       {children}
-    </View>
-  );
-}
-
-function Disclosure({
-  label,
-  open,
-  onToggle,
-  testID,
-  children,
-}: {
-  label: string;
-  open: boolean;
-  onToggle: () => void;
-  testID: string;
-  children: ReactNode;
-}) {
-  const { c } = useTheme();
-  return (
-    <View style={{ gap: S["space-2"] }}>
-      <Pressable
-        testID={testID}
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        accessibilityState={{ expanded: open }}
-        onPress={() => onToggle()}
-        style={{
-          minHeight: TOUCH.taskRow,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: S["space-2"],
-          alignSelf: "flex-start",
-        }}
-      >
-        <View style={{ transform: [{ rotate: open ? "90deg" : "0deg" }] }}>
-          <ChevronIcon color={c["text-muted"]} />
-        </View>
-        <Txt weight="medium" color="text-muted">
-          {label}
-        </Txt>
-      </Pressable>
-      {open && children}
-    </View>
+    </Section>
   );
 }
 
@@ -209,13 +208,10 @@ export function RoutineEditor({
   onSaved: (routine: Routine, created: boolean) => void;
 }) {
   const { c, scheme } = useTheme();
-  const sheet = useSheetAnimation();
-  const { fontScale } = useWindowDimensions();
-  const stack = stacked(fontScale);
   const { client, send, redact } = useRuntime();
   const { connection, bots, routines: store } = state;
   const shown = listedBots(state);
-  const admin = connection.status === "connected" && connection.canAdmin;
+  const admin = connection.status === "connected" && connection.canManage;
   const on = redact(machineName(connection));
   const who = atStart(on);
   const [now] = useState(() => openedNow ?? Date.now());
@@ -247,93 +243,52 @@ export function RoutineEditor({
       complete,
     ),
   );
+  const [opened] = useState(draft);
+  // Bumped when the draft's words are replaced, so the text fields show the new ones.
+  const [written, setWritten] = useState(0);
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
   const key = useRef(randomId());
   const [save, setSave] = useState<Save>({ status: "idle" });
   const [gone, setGone] = useState(false);
-  const [checkedAt, setCheckedAt] = useState<number | null>(null);
-  const [mine, setMine] = useState<{ draft: Draft; base: RoutineFields } | null>(null);
+  const [mine, setMine] = useState<{
+    draft: Draft;
+    base: RoutineFields;
+  } | null>(null);
   const [gateway, setGateway] = useState(connection.gatewayId);
   const [openedTarget] = useState(connection.target);
   const stamp = { gatewayId: gateway, target: openedTarget };
   const [openedAt] = useState(connection.connectedAt);
-  const [botsOpen, setBotsOpen] = useState(false);
-  const [tzOpen, setTzOpen] = useState(false);
+  const animation = useSheetAnimation();
+  // On the folded Duo the stack stops drawing its bar once the keyboard has been up, and never draws
+  // it again. A new stack once the keyboard is gone has its bar; no one is typing by then. Elsewhere
+  // the bar is fine, and a new stack would only scroll the form back to the top.
+  const shape = useContext(VerticalBarHost)?.shape;
+  const folded = shape?.hasHinge === true && shape.sizeClass === "compact";
+  const [stackKey, setStackKey] = useState(0);
+  useEffect(() => {
+    if (!folded) return;
+    const hidden = Keyboard.addListener("keyboardDidHide", () => setStackKey((key) => key + 1));
+    return () => hidden.remove();
+  }, [folded]);
+  const [path, setPath] = useState<string[]>([]);
   const [tzQuery, setTzQuery] = useState("");
+  const tzSearch = useNativeState("");
   const [moreOpen, setMoreOpen] = useState(() => draft.cron.trim() !== "");
   const [yoursOpen, setYoursOpen] = useState(false);
   const attempt = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
-  const scrollY = useRef(0);
-  const focusedField = useRef<{
-    input: ComponentRef<typeof TextInput> | null;
-    group: ComponentRef<typeof View> | null;
-  }>({ input: null, group: null });
-  const nameRef = useRef<ComponentRef<typeof TextInput>>(null);
-  const nameGroup = useRef<ComponentRef<typeof View>>(null);
-  const textRef = useRef<ComponentRef<typeof TextInput>>(null);
-  const textGroup = useRef<ComponentRef<typeof View>>(null);
-  const countRef = useRef<ComponentRef<typeof TextInput>>(null);
-  const timeRef = useRef<ComponentRef<typeof TextInput>>(null);
-  const dateRef = useRef<ComponentRef<typeof TextInput>>(null);
-  const whenGroup = useRef<ComponentRef<typeof View>>(null);
-  const whenFieldsRef = useRef<ComponentRef<typeof View>>(null);
-  const previewRef = useRef<ComponentRef<typeof View>>(null);
-  const [whenChosen, setWhenChosen] = useState(0);
-  const cronRef = useRef<ComponentRef<typeof TextInput>>(null);
-  const cronGroup = useRef<ComponentRef<typeof View>>(null);
-  const tzSearchRef = useRef<ComponentRef<typeof TextInput>>(null);
-  const tzGroup = useRef<ComponentRef<typeof View>>(null);
+  const nameRef = useRef<TextFieldRef>(null);
+  const textRef = useRef<TextFieldRef>(null);
+  const countRef = useRef<TextFieldRef>(null);
+  const cronRef = useRef<TextFieldRef>(null);
 
-  const trackFocus = (
-    input: ComponentRef<typeof TextInput> | null,
-    group: ComponentRef<typeof View> | null,
-  ) => {
-    focusedField.current = { input, group };
-    reveal(input, group, scroller.current, scrollY.current, true);
-    requestAnimationFrame(() => reveal(input, group, scroller.current, scrollY.current, true));
-  };
-
-  const clearFocus = (input: ComponentRef<typeof TextInput> | null) => {
-    if (focusedField.current.input === input) focusedField.current = { input: null, group: null };
-  };
-
-  const dismissKeyboard = () => {
-    Keyboard.dismiss?.();
-  };
-
-  useEffect(() => {
-    if (whenChosen === 0 || !scroller.current) return;
-    let inner = 0;
-    const outer = requestAnimationFrame(() => {
-      inner = requestAnimationFrame(() => {
-        const top = whenFieldsRef.current ?? whenGroup.current;
-        const bottom = previewRef.current ?? whenFieldsRef.current ?? whenGroup.current;
-        if (bottom) reveal(bottom, top, scroller.current, scrollY.current, true);
-      });
-    });
-    return () => {
-      cancelAnimationFrame(outer);
-      if (inner) cancelAnimationFrame(inner);
-    };
-  }, [whenChosen]);
-
-  useEffect(() => {
-    const shownSub = Keyboard.addListener("keyboardDidShow", () =>
-      reveal(
-        focusedField.current.input,
-        focusedField.current.group,
-        scroller.current,
-        scrollY.current,
-      ),
-    );
-    return () => {
-      shownSub.remove();
+  useEffect(
+    () => () => {
       attempt.current += 1;
       if (timerRef.current !== null) clearTimeout(timerRef.current);
-    };
-  }, []);
+    },
+    [],
+  );
 
   if (gateway === null && connection.gatewayId !== null && connection.connectedAt === openedAt)
     setGateway(connection.gatewayId);
@@ -345,7 +300,14 @@ export function RoutineEditor({
       onClose();
   }, [gateway, connection.gatewayId, onClose]);
 
-  const errors: Problems = checkedAt === null ? {} : problems(draft, checkedAt);
+  const found = problems(draft, nowMs());
+  // A field still as it opened, empty on a new routine, asks for nothing yet: Save waits for it.
+  const errors = {
+    ...found,
+    name: draft.name === opened.name ? undefined : found.name,
+    text: draft.text === opened.text ? undefined : found.text,
+  };
+  const valid = Object.keys(found).length === 0;
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = redact(bot?.name ?? draft.botId);
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
@@ -383,34 +345,13 @@ export function RoutineEditor({
 
   const set = (change: Partial<Draft>) => setDraft((each) => ({ ...each, ...change }));
 
-  const focusError = (found: Problems) => {
-    const first = (["name", "text", "when", "cron"] as const).find((each) => found[each]);
-    if (!first) return;
-    announce(found[first]!);
-    dismissKeyboard();
-    if (first === "cron") setMoreOpen(true);
-    const group =
-      first === "name"
-        ? nameGroup.current
-        : first === "text"
-          ? textGroup.current
-          : first === "cron"
-            ? cronGroup.current
-            : whenGroup.current;
-    if (group) {
-      reveal(null, group, scroller.current, scrollY.current, true);
-      requestAnimationFrame(() => reveal(null, group, scroller.current, scrollY.current, true));
-    }
-  };
-
   const submit = (against = accepted, asNew = mode.mode === "new") => {
     if (saving || (asNew && mode.mode === "edit" && !accepted?.canRecreate)) return;
-    dismissKeyboard();
-    const submittedAt = nowMs();
-    setCheckedAt(submittedAt);
-    const found = problems(draft, submittedAt);
-    if (Object.keys(found).length > 0) {
-      focusError(found);
+    const missing = problems(draft, nowMs());
+    const first = (["name", "text", "when", "cron"] as const).find((each) => missing[each]);
+    if (first) {
+      announce(missing[first]!);
+      if (first === "cron") setMoreOpen(true);
       return;
     }
     const fields = fieldsOfDraft(draft);
@@ -510,7 +451,12 @@ export function RoutineEditor({
               input: sent,
               stamp,
             })
-          : await send({ type: "checkRoutineUpdate", ...asked, edit: sent, stamp });
+          : await send({
+              type: "checkRoutineUpdate",
+              ...asked,
+              edit: sent,
+              stamp,
+            });
       if (currentAttempt !== attempt.current) return;
       if (found.status === "missing" && "key" in asked) return at({ status: "missing" });
       if (found.status === "missing") {
@@ -535,23 +481,11 @@ export function RoutineEditor({
   const showTheirs = (current: Routine) => {
     setMine({ draft, base: original ?? fieldsOfDraft(draft) });
     setDraft(draftOf(current, now));
+    setWritten((each) => each + 1);
     setOriginal(fieldsOf(current));
     setAccepted(current);
     setSave({ status: "idle" });
   };
-
-  const bannerKey = [
-    save.status === "refused" && "refused",
-    save.status === "not-sent" && "not-sent",
-    save.status === "unknown" && !deleted && "unknown",
-    changed && !deleted && "changed",
-    deleted && "deleted",
-  ]
-    .filter(Boolean)
-    .join(" ");
-  useEffect(() => {
-    if (bannerKey) scroller.current?.scrollTo({ y: 0, animated: true });
-  }, [bannerKey]);
 
   const botZones = useMemo(
     () => [
@@ -580,903 +514,580 @@ export function RoutineEditor({
     !draft.locked &&
     (draft.cron.trim() !== "" || (draft.when !== "every" && draft.when !== "once"));
   const preview =
-    !draft.locked && !errors.when && !errors.cron
-      ? schedulePreview(draft, checkedAt ?? now, on)
-      : null;
-
-  const inputStyle = {
-    minHeight: TOUCH.large,
-    paddingHorizontal: S["space-3"],
-    paddingVertical: S["space-3"],
-    borderRadius: S["radius-md"],
-    backgroundColor: c["bg-inset"],
-    color: c.text,
-    fontFamily: FONTS.regular,
-    fontSize: TOUCH.bodyText,
-  };
+    !draft.locked && !errors.when && !errors.cron ? schedulePreview(draft, now, on) : null;
+  const autoZone = `Auto-detect (${zoneCity(viewerZone())})`;
+  const zoneWords = (zone: string) => `${zoneCity(zone)} (${zone})`;
 
   const normalizeTime = () => {
-    const match = /^(\d):(\d{2})$/u.exec(draft.time.trim());
-    if (match) set({ time: `0${match[1]}:${match[2]}` });
+    setDraft((each) => {
+      const match = /^(\d):(\d{2})$/u.exec(each.time.trim());
+      return match ? { ...each, time: `0${match[1]}:${match[2]}` } : each;
+    });
   };
 
   const close = () => {
     if (!saving) onClose();
   };
 
+  const rows = [listRowBackground(c["bg-bubble"])];
+  const look = [scrollContentBackground("hidden"), background(c.bg), tint(c.accent)];
+  const muted = [foregroundStyle(c["text-muted"])];
+  const danger = [foregroundStyle(c.danger)];
+  const strong = [bold()];
+  const off = [disabled(busy)];
+  const closeButton = <Button label="Close" onPress={onClose} />;
+
+  const banners = (
+    <>
+      {save.status === "refused" && (
+        <Banner tone="danger" testID="routine-editor-refused">
+          <Text modifiers={danger}>
+            <Text modifiers={strong}>{`${who} didn't save this.`}</Text> {redact(save.error)}
+          </Text>
+        </Banner>
+      )}
+      {save.status === "not-sent" && (
+        <Banner tone="warn" testID="routine-editor-offline">
+          <Text>
+            <Text modifiers={strong}>Not saved.</Text>{" "}
+            {save.reason === "offline"
+              ? `Clawtrate isn't connected to ${on}, so nothing was sent.`
+              : save.reason === "changed"
+                ? "The connection changed since this was opened, so nothing was sent."
+                : save.reason === "gateway"
+                  ? "This changed while you were editing, so nothing was sent. Try again."
+                  : "This connection can't change routines."}
+          </Text>
+        </Banner>
+      )}
+      {save.status === "unknown" && !deleted && (
+        <Banner tone="warn" testID="routine-editor-unknown">
+          {save.check.status === "matches" ? (
+            <Text>
+              <Text modifiers={strong}>
+                {`${redact(save.check.routine.name)} now reads as you typed it.`}
+              </Text>{" "}
+              That may be your save, or the same change made elsewhere.
+            </Text>
+          ) : save.check.status === "unchanged" ? (
+            <Text>
+              <Text modifiers={strong}>{`${who} still has this routine as it was.`}</Text> The save
+              may not have arrived yet. Check again in a moment.
+            </Text>
+          ) : save.check.status === "missing" ? (
+            <Text>
+              <Text modifiers={strong}>{`${who} has no routine from this form yet.`}</Text> The save
+              may still arrive. Saving again makes a new routine, so if the first save arrives too,
+              there will be two.
+            </Text>
+          ) : (
+            <Text>
+              <Text modifiers={strong}>Not confirmed.</Text>{" "}
+              {`${redact(save.error)} This may or may not have saved. ${
+                save.check.status === "failed"
+                  ? `Couldn't check: ${redact(save.check.error)}`
+                  : `Check what ${on} has before saving again.`
+              }`}
+            </Text>
+          )}
+          {save.check.status !== "matches" && (
+            <Button
+              testID="routine-editor-check"
+              label={
+                save.check.status === "checking"
+                  ? `Checking what ${on} has…`
+                  : save.check.status === "idle"
+                    ? "Check now"
+                    : "Check again"
+              }
+              onPress={() => void check()}
+              modifiers={[disabled(save.check.status === "checking")]}
+            />
+          )}
+          {save.check.status === "matches" && closeButton}
+          {save.check.status === "missing" && admin && (
+            <Button
+              testID="routine-editor-save-again"
+              label="Save again"
+              onPress={() => {
+                key.current = randomId();
+                submit();
+              }}
+            />
+          )}
+        </Banner>
+      )}
+      {changed && !deleted && (
+        <Banner tone="warn" testID="routine-editor-changed">
+          <Text>
+            <Text modifiers={strong}>This routine was changed elsewhere</Text> while you were
+            editing.
+          </Text>
+          <Button
+            testID="routine-editor-show-theirs"
+            label="Show the new version"
+            onPress={() => showTheirs(changed)}
+          />
+          {admin && (
+            <Button
+              testID="routine-editor-save-mine"
+              label="Save mine anyway"
+              onPress={() => submit(changed)}
+            />
+          )}
+        </Banner>
+      )}
+      {deleted && (
+        <Banner tone="warn" testID="routine-editor-deleted">
+          <Text>
+            <Text modifiers={strong}>This routine was deleted</Text> while you were editing.
+          </Text>
+          {admin && accepted?.canRecreate && (
+            <Button
+              testID="routine-editor-recreate"
+              label="Save as a new routine"
+              onPress={() => submit(undefined, true)}
+            />
+          )}
+          {closeButton}
+        </Banner>
+      )}
+    </>
+  );
+
+  const whenFooter = (errors.when || preview || mode.mode === "new") && (
+    <VStack alignment="leading" spacing={4}>
+      {errors.when && (
+        <Text testID="routine-when-error" modifiers={danger}>
+          {errors.when}
+        </Text>
+      )}
+      {preview && (
+        <Text testID="routine-preview" modifiers={muted}>
+          {preview.text}
+        </Text>
+      )}
+      {mode.mode === "new" && (
+        <Text modifiers={muted}>
+          It runs first at its next time; creating it doesn&apos;t run it.
+        </Text>
+      )}
+    </VStack>
+  );
+
+  const when = draft.locked ? (
+    <Section
+      modifiers={rows}
+      title="When"
+      footer={
+        <Text modifiers={muted}>
+          This schedule can&apos;t be changed in this editor. You can rename the routine and change
+          its instruction here. To run it at other times, make a new routine and delete this one.
+        </Text>
+      }
+    >
+      <Text
+        testID="routine-locked"
+        modifiers={scheduleWords(draft.locked).written ? [font({ design: "monospaced" })] : []}
+      >
+        {scheduleWords(draft.locked).text}
+        {draft.locked.tz ? `, ${zoneCity(draft.locked.tz)}` : ""}
+      </Text>
+    </Section>
+  ) : (
+    <Section modifiers={rows} {...(whenFooter && { footer: whenFooter })}>
+      {draft.cron.trim() ? (
+        <Text modifiers={muted}>Set by the cron expression under More.</Text>
+      ) : (
+        <>
+          <Picker
+            testID="routine-when"
+            label="When"
+            selection={draft.when}
+            onSelectionChange={(kind) => set({ when: kind })}
+            modifiers={off}
+          >
+            {SCHEDULE_KINDS.map(([kind, label]) => (
+              <Text key={kind} testID={`routine-when-${kind}`} modifiers={[tag(kind)]}>
+                {label}
+              </Text>
+            ))}
+          </Picker>
+          {draft.when === "days" &&
+            WEEK_DAYS.map(([day, label]) => {
+              const selected = draft.days.includes(day);
+              return (
+                <Toggle
+                  key={day}
+                  testID={`routine-day-${day}`}
+                  label={label}
+                  isOn={selected}
+                  onIsOnChange={() =>
+                    set({
+                      days: selected
+                        ? draft.days.filter((each) => each !== day)
+                        : [...draft.days, day],
+                    })
+                  }
+                  modifiers={off}
+                />
+              );
+            })}
+          {draft.when === "every" && (
+            <>
+              <LabeledContent label="Every">
+                <Field
+                  key={`count-${written}`}
+                  ref={countRef}
+                  testID="routine-count"
+                  placeholder="30"
+                  value={draft.count}
+                  onChange={(count) => set({ count })}
+                  modifiers={[keyboardType("numeric"), ...off]}
+                />
+              </LabeledContent>
+              <Picker
+                testID="routine-unit"
+                label="Unit"
+                selection={draft.unit}
+                onSelectionChange={(unit) => set({ unit })}
+                modifiers={[pickerStyle("segmented"), ...off]}
+              >
+                {(["minutes", "hours"] as const).map((unit) => (
+                  <Text key={unit} testID={`routine-unit-${unit}`} modifiers={[tag(unit)]}>
+                    {unit}
+                  </Text>
+                ))}
+              </Picker>
+            </>
+          )}
+          {draft.when === "once" && (
+            <DatePicker
+              testID="routine-date"
+              title="On"
+              displayedComponents={["date"]}
+              {...withSelection(pickerDate(draft.date))}
+              onDateChange={(picked) => set({ date: dateOf(picked) })}
+              modifiers={off}
+            />
+          )}
+          {draft.when !== "every" && (
+            // The lighthouse scene is React Native: its drag, ticks and sun stay as they are.
+            // Presented in the sheet, it needs its own root for its gestures.
+            <RNHostView matchContents={{ vertical: true }}>
+              <GestureHandlerRootView>
+                <RoutineTime
+                  editable={!saving}
+                  value={draft.time}
+                  onChangeText={(time) => set({ time })}
+                  onBlur={normalizeTime}
+                  style={{
+                    minHeight: TOUCH.large,
+                    paddingHorizontal: S["space-3"],
+                    paddingVertical: S["space-3"],
+                    borderRadius: S["radius-md"],
+                    backgroundColor: c["bg-inset"],
+                    color: c.text,
+                    fontFamily: FONTS.regular,
+                    fontSize: TOUCH.bodyText,
+                  }}
+                />
+              </GestureHandlerRootView>
+            </RNHostView>
+          )}
+        </>
+      )}
+    </Section>
+  );
+
+  const zone = showZone && (
+    <Section
+      modifiers={rows}
+      {...(draft.tz === "auto" && {
+        footer: (
+          <Text modifiers={muted}>
+            Writes this device&apos;s zone, {viewerZone()}. It does not follow the device later.
+          </Text>
+        ),
+      })}
+    >
+      <NavigationLink value={ZONES} testID="routine-tz-picker" modifiers={off}>
+        <LabeledContent label="Time zone">
+          <Text>{draft.tz === "auto" ? autoZone : zoneWords(draft.tz)}</Text>
+        </LabeledContent>
+      </NavigationLink>
+    </Section>
+  );
+
+  const more = (
+    <Section modifiers={rows}>
+      <DisclosureGroup
+        testID="routine-more"
+        label="More"
+        isExpanded={moreOpen}
+        onIsExpandedChange={setMoreOpen}
+      >
+        {!draft.locked && (
+          <LabeledContent label="Cron expression">
+            <Field
+              key={`cron-${written}`}
+              ref={cronRef}
+              testID="routine-cron"
+              placeholder="0 8 * * 1-5"
+              value={draft.cron}
+              onChange={(cron) => set({ cron })}
+              modifiers={[
+                font({ design: "monospaced" }),
+                autocorrectionDisabled(),
+                textInputAutocapitalization("never"),
+                ...off,
+              ]}
+            />
+          </LabeledContent>
+        )}
+        {!draft.locked && errors.cron && (
+          <Text testID="routine-cron-error" modifiers={danger}>
+            {errors.cron}
+          </Text>
+        )}
+        {mode.mode === "new" ? (
+          <Picker
+            testID="routine-target"
+            label="Runs in"
+            selection={draft.target}
+            onSelectionChange={(value) => set({ target: value })}
+            modifiers={off}
+          >
+            {ENGINE_TARGETS.map(([value, words]) => (
+              <Text key={value} testID={`routine-target-${value}`} modifiers={[tag(value)]}>
+                {words}
+              </Text>
+            ))}
+          </Picker>
+        ) : (
+          <LabeledContent label="Runs in">
+            <Text modifiers={muted}>
+              {ENGINE_TARGETS.find(([value]) => value === draft.target)?.[1] ?? ""}
+            </Text>
+          </LabeledContent>
+        )}
+      </DisclosureGroup>
+    </Section>
+  );
+
+  const yours = mine && (
+    <Section modifiers={rows}>
+      <DisclosureGroup
+        testID="routine-your-version"
+        label="Your version"
+        isExpanded={yoursOpen}
+        onIsExpandedChange={setYoursOpen}
+      >
+        <Text>
+          <Text modifiers={strong}>{redact(mine.draft.name)}</Text>
+          {` · ${whenWords(fieldsOfDraft(mine.draft))}`}
+        </Text>
+        <Text modifiers={muted}>{redact(mine.draft.text)}</Text>
+        <Button
+          testID="routine-use-mine"
+          label="Use my version"
+          onPress={() => {
+            setDraft(mineOver(draft, mine));
+            setWritten((each) => each + 1);
+          }}
+          modifiers={off}
+        />
+      </DisclosureGroup>
+    </Section>
+  );
+
   return (
+    // React Native's page sheet, not SwiftUI's: on the folded Duo's short screen SwiftUI's sheet
+    // rose over the keyboard past the top of the screen and stayed there.
     <Modal
-      supportedOrientations={SHEET_TURNS}
-      presentationStyle="overFullScreen"
       visible
-      animationType={sheet}
+      supportedOrientations={SHEET_TURNS}
+      animationType={animation}
+      presentationStyle="pageSheet"
+      allowSwipeDismissal={!saving}
       onRequestClose={close}
     >
-      <ScreenFrame
-        testID="routine-editor"
-        accessibilityViewIsModal
-        style={{ flex: 1, backgroundColor: c.bg }}
-      >
-        <KeyboardPadding style={{ flex: 1 }}>
-          <ScreenScrollHeader bodyID="routine-editor-body">
-            <ClockRow
-              style={{
-                flexDirection: "row",
-                alignItems: "center",
-                gap: S["space-3"],
-                padding: S["space-4"],
-              }}
+      <Host style={{ flex: 1, backgroundColor: c.bg }} colorScheme={scheme}>
+        {/* The bar's Cancel takes the label colour of the app's other bar items; the form tints its
+        controls, and Save, with the accent. */}
+        <NavigationStack
+          key={stackKey}
+          path={path}
+          onPathChange={setPath}
+          modifiers={[environment("colorScheme", scheme), tint(c.text)]}
+        >
+          <Toolbar>
+            <Form
+              testID="routine-editor"
+              modifiers={[
+                navigationTitle(mode.mode === "new" ? "New routine" : "Edit routine"),
+                navigationBarTitleDisplayMode("inline"),
+                scrollDismissesKeyboard("immediately"),
+                ...look,
+              ]}
             >
-              <Pressable accessible={false} onPress={() => dismissKeyboard()} style={{ flex: 1 }}>
-                <PageTitle testID="routine-editor-title">
-                  {mode.mode === "new" ? "New routine" : "Edit routine"}
-                </PageTitle>
-              </Pressable>
-              {!saving && (
-                <RoundButton label="Close" testID="routine-editor-close" onPress={close}>
-                  <CloseIcon color={c.text} />
-                </RoundButton>
-              )}
-            </ClockRow>
-          </ScreenScrollHeader>
-          <ScrollView
-            ref={scroller}
-            testID="routine-editor-body"
-            keyboardDismissMode="on-drag"
-            keyboardShouldPersistTaps="handled"
-            onLayout={() =>
-              reveal(
-                focusedField.current.input,
-                focusedField.current.group,
-                scroller.current,
-                scrollY.current,
-              )
-            }
-            onScroll={(event) => {
-              scrollY.current = event.nativeEvent.contentOffset.y;
-            }}
-            scrollEventThrottle={16}
-            contentContainerStyle={{
-              flexGrow: 1,
-              paddingHorizontal: S["space-4"],
-              paddingBottom: S["space-4"],
-            }}
-          >
-            <Pressable
-              accessible={false}
-              onPress={() => dismissKeyboard()}
-              style={{ flexGrow: 1, gap: S["space-4"] }}
-            >
-              {save.status === "refused" && (
-                <Banner tone="danger" testID="routine-editor-refused">
-                  <Txt accessibilityRole="alert" color="danger">
-                    <Txt weight="strong" color="danger">
-                      {who} didn&apos;t save this.
-                    </Txt>{" "}
-                    {redact(save.error)}
-                  </Txt>
-                </Banner>
-              )}
-              {save.status === "not-sent" && (
-                <Banner tone="warn" testID="routine-editor-offline">
-                  <Txt accessibilityRole="alert">
-                    <Txt weight="strong">Not saved.</Txt>{" "}
-                    {save.reason === "offline"
-                      ? `Clawtrate isn't connected to ${on}, so nothing was sent.`
-                      : save.reason === "changed"
-                        ? "The connection changed since this was opened, so nothing was sent."
-                        : save.reason === "gateway"
-                          ? "This changed while you were editing, so nothing was sent. Try again."
-                          : "This connection can't change routines."}
-                  </Txt>
-                </Banner>
-              )}
-              {save.status === "unknown" && !deleted && (
-                <Banner tone="warn" testID="routine-editor-unknown">
-                  <Txt accessibilityRole="alert">
-                    {save.check.status === "matches" ? (
-                      <>
-                        <Txt weight="strong">
-                          {redact(save.check.routine.name)} now reads as you typed it.
-                        </Txt>{" "}
-                        That may be your save, or the same change made elsewhere.
-                      </>
-                    ) : save.check.status === "unchanged" ? (
-                      <>
-                        <Txt weight="strong">{who} still has this routine as it was.</Txt> The save
-                        may not have arrived yet. Check again in a moment.
-                      </>
-                    ) : save.check.status === "missing" ? (
-                      <>
-                        <Txt weight="strong">{who} has no routine from this form yet.</Txt> The save
-                        may still arrive. Saving again makes a new routine, so if the first save
-                        arrives too, there will be two.
-                      </>
-                    ) : (
-                      <>
-                        <Txt weight="strong">Not confirmed.</Txt> {redact(save.error)} This may or
-                        may not have saved.{" "}
-                        {save.check.status === "failed"
-                          ? `Couldn't check: ${redact(save.check.error)}`
-                          : `Check what ${on} has before saving again.`}
-                      </>
-                    )}
-                  </Txt>
-                  <View
-                    style={{
-                      flexDirection: stack ? "column" : "row",
-                      flexWrap: "wrap",
-                      gap: S["space-2"],
-                    }}
-                  >
-                    {save.check.status !== "matches" && (
-                      <Button
-                        testID="routine-editor-check"
-                        small
-                        large={stack}
-                        disabled={save.check.status === "checking"}
-                        busy={save.check.status === "checking"}
-                        label={
-                          save.check.status === "checking"
-                            ? `Checking what ${on} has…`
-                            : save.check.status === "idle"
-                              ? "Check now"
-                              : "Check again"
-                        }
-                        onPress={() => void check()}
-                      />
-                    )}
-                    {save.check.status === "matches" && (
-                      <Button small large={stack} label="Close" onPress={onClose} />
-                    )}
-                    {save.check.status === "missing" && admin && (
-                      <Button
-                        testID="routine-editor-save-again"
-                        small
-                        large={stack}
-                        label="Save again"
-                        onPress={() => {
-                          key.current = randomId();
-                          submit();
-                        }}
-                      />
-                    )}
-                  </View>
-                </Banner>
-              )}
-              {changed && !deleted && (
-                <Banner tone="warn" testID="routine-editor-changed">
-                  <Txt accessibilityRole="alert">
-                    <Txt weight="strong">This routine was changed elsewhere</Txt> while you were
-                    editing.
-                  </Txt>
-                  <View
-                    style={{
-                      flexDirection: stack ? "column" : "row",
-                      flexWrap: "wrap",
-                      gap: S["space-2"],
-                    }}
-                  >
-                    <Button
-                      testID="routine-editor-show-theirs"
-                      small
-                      large={stack}
-                      label="Show the new version"
-                      onPress={() => showTheirs(changed)}
-                    />
-                    {admin && (
-                      <Button
-                        testID="routine-editor-save-mine"
-                        small
-                        large={stack}
-                        label="Save mine anyway"
-                        onPress={() => submit(changed)}
-                      />
-                    )}
-                  </View>
-                </Banner>
-              )}
-              {deleted && (
-                <Banner tone="warn" testID="routine-editor-deleted">
-                  <Txt accessibilityRole="alert">
-                    <Txt weight="strong">This routine was deleted</Txt> while you were editing.
-                  </Txt>
-                  <View
-                    style={{
-                      flexDirection: stack ? "column" : "row",
-                      flexWrap: "wrap",
-                      gap: S["space-2"],
-                    }}
-                  >
-                    {admin && accepted?.canRecreate && (
-                      <Button
-                        testID="routine-editor-recreate"
-                        small
-                        large={stack}
-                        label="Save as a new routine"
-                        onPress={() => submit(undefined, true)}
-                      />
-                    )}
-                    <Button small large={stack} label="Close" onPress={onClose} />
-                  </View>
-                </Banner>
-              )}
-
-              <View style={{ gap: S["space-2"] }}>
-                <Txt weight="medium">Bot</Txt>
+              {banners}
+              <Section
+                modifiers={rows}
+                {...(mode.mode === "edit" && {
+                  footer: (
+                    <Text modifiers={muted}>To run it on another bot, make a new routine.</Text>
+                  ),
+                })}
+              >
                 {mode.mode === "new" ? (
-                  <>
-                    <Pressable
-                      testID="routine-bot-picker"
-                      accessibilityRole="button"
-                      accessibilityLabel={`Bot, ${botName}`}
-                      accessibilityState={{ expanded: botsOpen, disabled: busy }}
-                      disabled={busy}
-                      onPress={() => {
-                        dismissKeyboard();
-                        setBotsOpen((open) => !open);
-                      }}
-                      style={({ pressed }) => ({
-                        minHeight: TOUCH.taskRow,
-                        flexDirection: "row",
-                        alignItems: "center",
-                        justifyContent: "space-between",
-                        gap: S["space-2"],
-                        paddingHorizontal: S["space-3"],
-                        paddingVertical: S["space-2"],
-                        borderRadius: S["radius-md"],
-                        backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
-                        ...secondaryLine(c),
-                      })}
-                    >
-                      <Txt weight="medium" style={{ flex: 1 }}>
-                        {botName}
-                      </Txt>
-                      <View style={{ transform: [{ rotate: botsOpen ? "90deg" : "0deg" }] }}>
-                        <ChevronIcon color={c["text-muted"]} />
-                      </View>
-                    </Pressable>
-                    {botsOpen && (
-                      <View
-                        accessibilityRole="radiogroup"
-                        accessibilityLabel="Bot"
-                        style={{ gap: S["space-2"] }}
+                  <Picker
+                    testID="routine-bot-picker"
+                    label="Bot"
+                    selection={draft.botId}
+                    onSelectionChange={(botId) =>
+                      setDraft((current) => forBot(current, botId, store.routines, complete))
+                    }
+                    modifiers={off}
+                  >
+                    {offered.map((each) => (
+                      <Text
+                        key={each.id}
+                        testID={`routine-bot-${redact(each.id)}`}
+                        modifiers={[tag(each.id)]}
                       >
-                        {offered.map((each) => (
-                          <Choice
-                            key={each.id}
-                            testID={`routine-bot-${redact(each.id)}`}
-                            label={redact(each.name)}
-                            selected={draft.botId === each.id}
-                            disabled={busy}
-                            selectedAccessory={<CheckIcon color={c.text} />}
-                            onPress={() => {
-                              setDraft((current) =>
-                                forBot(current, each.id, store.routines, complete),
-                              );
-                              setBotsOpen(false);
-                            }}
-                          />
-                        ))}
-                      </View>
-                    )}
-                  </>
+                        {redact(each.name)}
+                      </Text>
+                    ))}
+                  </Picker>
                 ) : (
-                  <Txt color="text-muted">
-                    {botName}. To run it on another bot, make a new routine.
-                  </Txt>
+                  <LabeledContent label="Bot">
+                    <Text>{botName}</Text>
+                  </LabeledContent>
                 )}
-              </View>
-
-              <View ref={nameGroup} style={{ gap: S["space-2"] }}>
-                <Txt weight="medium">Name</Txt>
-                <TextInput
+              </Section>
+              <Section modifiers={rows} title="Name">
+                <Field
+                  key={`name-${written}`}
                   ref={nameRef}
                   testID="routine-name"
-                  accessibilityLabel="Name"
                   placeholder="Morning check-in"
-                  placeholderTextColor={c["text-faint"]}
-                  keyboardAppearance={scheme}
                   maxLength={MAX_NAME_CHARS}
-                  autoCorrect
-                  returnKeyType={mode.mode === "edit" ? "done" : "next"}
-                  submitBehavior={mode.mode === "edit" ? "blurAndSubmit" : "submit"}
-                  editable={!busy}
                   value={draft.name}
-                  onChangeText={(name) => set({ name })}
-                  onFocus={() => trackFocus(nameRef.current, nameGroup.current)}
-                  onBlur={() => clearFocus(nameRef.current)}
-                  onSubmitEditing={() => {
-                    if (mode.mode === "new") textRef.current?.focus();
-                  }}
-                  style={inputStyle}
+                  onChange={(name) => set({ name })}
+                  modifiers={[
+                    submitLabel(mode.mode === "edit" ? "done" : "next"),
+                    onSubmit(() => {
+                      if (mode.mode === "new") void textRef.current?.focus();
+                    }),
+                    ...off,
+                  ]}
                 />
+                {/* A row, not a footer: a footer coming and going rebuilds the section, and the
+                field being typed in loses the keyboard. */}
                 {errors.name && (
-                  <Txt testID="routine-name-error" color="danger" accessibilityRole="alert">
+                  <Text testID="routine-name-error" modifiers={danger}>
                     {errors.name}
-                  </Txt>
+                  </Text>
                 )}
-              </View>
-
-              <View ref={textGroup} style={{ gap: S["space-2"] }}>
-                <Txt weight="medium">Instruction</Txt>
-                <TextInput
+              </Section>
+              <Section modifiers={rows} title="Instruction">
+                <Field
+                  key={`text-${written}`}
                   ref={textRef}
                   testID="routine-instruction"
-                  accessibilityLabel="Instruction"
                   placeholder={`What should ${botName} do each time?`}
-                  placeholderTextColor={c["text-faint"]}
-                  keyboardAppearance={scheme}
-                  multiline
-                  textAlignVertical="top"
-                  editable={!busy}
+                  axis="vertical"
                   value={draft.text}
-                  onChangeText={(text) => set({ text })}
-                  onFocus={() => trackFocus(textRef.current, textGroup.current)}
-                  onBlur={() => clearFocus(textRef.current)}
-                  onContentSizeChange={() =>
-                    reveal(textRef.current, textGroup.current, scroller.current, scrollY.current)
-                  }
-                  style={[inputStyle, { minHeight: 112 }]}
+                  onChange={(text) => set({ text })}
+                  modifiers={[lineLimit({ min: 3, max: 12 }), ...off]}
                 />
                 {errors.text && (
-                  <Txt testID="routine-instruction-error" color="danger" accessibilityRole="alert">
+                  <Text testID="routine-instruction-error" modifiers={danger}>
                     {errors.text}
-                  </Txt>
+                  </Text>
                 )}
-              </View>
-
-              {draft.locked ? (
-                <View style={{ gap: S["space-2"] }}>
-                  <Txt weight="medium">When</Txt>
-                  <View
-                    testID="routine-locked"
-                    style={{
-                      padding: S["space-3"],
-                      borderRadius: S["radius-md"],
-                      backgroundColor: c["bg-bubble"],
-                      gap: S["space-1"],
+              </Section>
+              {when}
+              {zone}
+              {more}
+              {yours}
+            </Form>
+            <Toolbar.Content>
+              {/* The instruction and the number pad have no key that puts the keyboard away. */}
+              <ToolbarItem placement="keyboard">
+                <HStack>
+                  <Spacer />
+                  <Button
+                    testID="routine-editor-done"
+                    label="Done"
+                    onPress={() => {
+                      for (const field of [nameRef, textRef, countRef, cronRef])
+                        void field.current?.blur();
                     }}
-                  >
-                    <Txt
-                      style={
-                        scheduleWords(draft.locked).written ? { fontFamily: FONTS.mono } : undefined
-                      }
-                    >
-                      {scheduleWords(draft.locked).text}
-                      {draft.locked.tz ? `, ${zoneCity(draft.locked.tz)}` : ""}
-                    </Txt>
-                    <Txt size={S["text-sm"]} color="text-muted">
-                      This schedule can&apos;t be changed in this editor. You can rename the routine
-                      and change its instruction here. To run it at other times, make a new routine
-                      and delete this one.
-                    </Txt>
-                  </View>
-                </View>
-              ) : (
-                <>
-                  <View ref={whenGroup} style={{ gap: S["space-2"] }}>
-                    <Txt weight="medium">When</Txt>
-                    {draft.cron.trim() ? (
-                      <Txt color="text-muted">Set by the cron expression under More.</Txt>
-                    ) : (
-                      <>
-                        <View
-                          accessibilityRole="radiogroup"
-                          accessibilityLabel="When"
-                          style={{ gap: S["space-2"] }}
-                        >
-                          {SCHEDULE_KINDS.map(([kind, label]) => (
-                            <Choice
-                              key={kind}
-                              testID={`routine-when-${kind}`}
-                              label={label}
-                              selected={draft.when === kind}
-                              disabled={busy}
-                              selectedAccessory={<CheckIcon color={c.text} />}
-                              onPress={() => {
-                                dismissKeyboard();
-                                set({ when: kind });
-                                setWhenChosen((count) => count + 1);
-                              }}
-                            />
-                          ))}
-                        </View>
-
-                        <View
-                          ref={whenFieldsRef}
-                          testID="routine-when-fields"
-                          style={{ gap: S["space-2"] }}
-                        >
-                          {draft.when === "days" && (
-                            <View
-                              accessibilityLabel="Days"
-                              style={{
-                                flexDirection: "row",
-                                flexWrap: "wrap",
-                                gap: S["space-2"],
-                                paddingTop: S["space-1"],
-                              }}
-                            >
-                              {WEEK_DAYS.map(([day, label]) => {
-                                const selected = draft.days.includes(day);
-                                return (
-                                  <Pressable
-                                    key={day}
-                                    testID={`routine-day-${day}`}
-                                    accessibilityRole="button"
-                                    accessibilityLabel={label}
-                                    accessibilityState={{ selected, disabled: busy }}
-                                    disabled={busy}
-                                    onPress={() => {
-                                      dismissKeyboard();
-                                      set({
-                                        days: selected
-                                          ? draft.days.filter((each) => each !== day)
-                                          : [...draft.days, day],
-                                      });
-                                    }}
-                                    style={({ pressed }) => ({
-                                      minHeight: TOUCH.roundButton,
-                                      minWidth: 48,
-                                      paddingHorizontal: S["space-3"],
-                                      borderRadius: 999,
-                                      alignItems: "center",
-                                      justifyContent: "center",
-                                      backgroundColor: selected
-                                        ? c["bg-inverse"]
-                                        : pressed
-                                          ? c["bg-selected"]
-                                          : c["bg-bubble"],
-                                    })}
-                                  >
-                                    <Txt
-                                      weight={selected ? "strong" : "regular"}
-                                      color={selected ? "text-inverse" : "text"}
-                                      size={S["text-sm"]}
-                                    >
-                                      {label}
-                                    </Txt>
-                                  </Pressable>
-                                );
-                              })}
-                            </View>
-                          )}
-
-                          {(draft.when === "daily" ||
-                            draft.when === "weekdays" ||
-                            draft.when === "days") && (
-                            <View style={{ gap: S["space-1"], paddingTop: S["space-1"] }}>
-                              <Txt size={S["text-sm"]} color="text-muted">
-                                At (24-hour, HH:MM)
-                              </Txt>
-                              <TextInput
-                                ref={timeRef}
-                                testID="routine-time"
-                                accessibilityLabel="At"
-                                placeholder="08:00"
-                                placeholderTextColor={c["text-faint"]}
-                                keyboardType="numbers-and-punctuation"
-                                keyboardAppearance={scheme}
-                                autoCorrect={false}
-                                editable={!busy}
-                                value={draft.time}
-                                onChangeText={(time) => set({ time })}
-                                onBlur={() => {
-                                  clearFocus(timeRef.current);
-                                  normalizeTime();
-                                }}
-                                onFocus={() => trackFocus(timeRef.current, whenGroup.current)}
-                                style={inputStyle}
-                              />
-                            </View>
-                          )}
-
-                          {draft.when === "every" && (
-                            <View style={{ gap: S["space-2"], paddingTop: S["space-1"] }}>
-                              <Txt size={S["text-sm"]} color="text-muted">
-                                Every
-                              </Txt>
-                              <View
-                                style={{
-                                  flexDirection: stack ? "column" : "row",
-                                  alignItems: stack ? "stretch" : "center",
-                                  gap: S["space-2"],
-                                }}
-                              >
-                                <TextInput
-                                  ref={countRef}
-                                  testID="routine-count"
-                                  accessibilityLabel="Every"
-                                  placeholder="30"
-                                  placeholderTextColor={c["text-faint"]}
-                                  keyboardType="number-pad"
-                                  keyboardAppearance={scheme}
-                                  editable={!busy}
-                                  value={draft.count}
-                                  onChangeText={(count) => set({ count })}
-                                  onFocus={() => trackFocus(countRef.current, whenGroup.current)}
-                                  onBlur={() => clearFocus(countRef.current)}
-                                  style={[inputStyle, !stack && { width: 96 }]}
-                                />
-                                <View
-                                  accessibilityRole="radiogroup"
-                                  accessibilityLabel="Unit"
-                                  style={{
-                                    flexDirection: "row",
-                                    gap: S["space-1"],
-                                    flex: stack ? undefined : 1,
-                                  }}
-                                >
-                                  {(["minutes", "hours"] as const).map((unit) => {
-                                    const selected = draft.unit === unit;
-                                    return (
-                                      <Pressable
-                                        key={unit}
-                                        testID={`routine-unit-${unit}`}
-                                        accessibilityRole="radio"
-                                        accessibilityLabel={unit}
-                                        accessibilityState={{ checked: selected, disabled: busy }}
-                                        disabled={busy}
-                                        onPress={() => {
-                                          dismissKeyboard();
-                                          set({ unit });
-                                        }}
-                                        style={({ pressed }) => ({
-                                          flex: 1,
-                                          minHeight: TOUCH.large,
-                                          paddingHorizontal: S["space-3"],
-                                          borderRadius: S["radius-md"],
-                                          alignItems: "center",
-                                          justifyContent: "center",
-                                          backgroundColor: selected
-                                            ? c["bg-inverse"]
-                                            : pressed
-                                              ? c["bg-selected"]
-                                              : c["bg-bubble"],
-                                        })}
-                                      >
-                                        <Txt
-                                          weight={selected ? "strong" : "regular"}
-                                          color={selected ? "text-inverse" : "text"}
-                                        >
-                                          {unit}
-                                        </Txt>
-                                      </Pressable>
-                                    );
-                                  })}
-                                </View>
-                              </View>
-                            </View>
-                          )}
-
-                          {draft.when === "once" && (
-                            <View style={{ gap: S["space-2"], paddingTop: S["space-1"] }}>
-                              <View style={{ gap: S["space-1"] }}>
-                                <Txt size={S["text-sm"]} color="text-muted">
-                                  On (YYYY-MM-DD)
-                                </Txt>
-                                <TextInput
-                                  ref={dateRef}
-                                  testID="routine-date"
-                                  accessibilityLabel="On"
-                                  placeholder="2026-12-20"
-                                  placeholderTextColor={c["text-faint"]}
-                                  keyboardType="numbers-and-punctuation"
-                                  keyboardAppearance={scheme}
-                                  autoCorrect={false}
-                                  editable={!busy}
-                                  value={draft.date}
-                                  onChangeText={(date) => set({ date })}
-                                  onFocus={() => trackFocus(dateRef.current, whenGroup.current)}
-                                  onBlur={() => clearFocus(dateRef.current)}
-                                  style={inputStyle}
-                                />
-                              </View>
-                              <View style={{ gap: S["space-1"] }}>
-                                <Txt size={S["text-sm"]} color="text-muted">
-                                  At (24-hour, HH:MM)
-                                </Txt>
-                                <TextInput
-                                  ref={timeRef}
-                                  testID="routine-time"
-                                  accessibilityLabel="At"
-                                  placeholder="08:00"
-                                  placeholderTextColor={c["text-faint"]}
-                                  keyboardType="numbers-and-punctuation"
-                                  keyboardAppearance={scheme}
-                                  autoCorrect={false}
-                                  editable={!busy}
-                                  value={draft.time}
-                                  onChangeText={(time) => set({ time })}
-                                  onBlur={normalizeTime}
-                                  onFocus={() => trackFocus(timeRef.current, whenGroup.current)}
-                                  style={inputStyle}
-                                />
-                              </View>
-                            </View>
-                          )}
-                        </View>
-                      </>
-                    )}
-                    {errors.when && (
-                      <Txt testID="routine-when-error" color="danger" accessibilityRole="alert">
-                        {errors.when}
-                      </Txt>
-                    )}
-                  </View>
-
-                  {showZone && (
-                    <View ref={tzGroup} style={{ gap: S["space-2"] }}>
-                      <Txt weight="medium">Time zone</Txt>
-                      <Pressable
-                        testID="routine-tz-picker"
-                        accessibilityRole="button"
-                        accessibilityLabel={`Time zone, ${draft.tz === "auto" ? `Auto-detect (${zoneCity(viewerZone())})` : `${zoneCity(draft.tz)} (${draft.tz})`}`}
-                        accessibilityState={{ expanded: tzOpen, disabled: busy }}
-                        disabled={busy}
-                        onPress={() => {
-                          dismissKeyboard();
-                          setTzOpen((open) => !open);
-                        }}
-                        style={({ pressed }) => ({
-                          minHeight: TOUCH.taskRow,
-                          flexDirection: "row",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: S["space-2"],
-                          paddingHorizontal: S["space-3"],
-                          paddingVertical: S["space-2"],
-                          borderRadius: S["radius-md"],
-                          backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
-                          ...secondaryLine(c),
-                        })}
-                      >
-                        <Txt weight="medium" style={{ flex: 1 }}>
-                          {draft.tz === "auto"
-                            ? `Auto-detect (${zoneCity(viewerZone())})`
-                            : `${zoneCity(draft.tz)} (${draft.tz})`}
-                        </Txt>
-                        <View style={{ transform: [{ rotate: tzOpen ? "90deg" : "0deg" }] }}>
-                          <ChevronIcon color={c["text-muted"]} />
-                        </View>
-                      </Pressable>
-                      {tzOpen && (
-                        <View style={{ gap: S["space-2"] }}>
-                          <TextInput
-                            ref={tzSearchRef}
-                            testID="routine-tz-search"
-                            accessibilityLabel="Filter time zones"
-                            placeholder="Filter city or zone"
-                            placeholderTextColor={c["text-faint"]}
-                            keyboardAppearance={scheme}
-                            autoCorrect={false}
-                            autoCapitalize="none"
-                            editable={!busy}
-                            value={tzQuery}
-                            onChangeText={setTzQuery}
-                            onFocus={() => trackFocus(tzSearchRef.current, tzGroup.current)}
-                            style={inputStyle}
-                          />
-                          <Choice
-                            testID="routine-tz-auto"
-                            label={`Auto-detect (${zoneCity(viewerZone())})`}
-                            selected={draft.tz === "auto"}
-                            disabled={busy}
-                            selectedAccessory={<CheckIcon color={c.text} />}
-                            onPress={() => {
-                              set({ tz: "auto", tzChosen: true });
-                              setTzOpen(false);
-                            }}
-                          />
-                          {botZones.map((zone) => (
-                            <Choice
-                              key={zone}
-                              testID={`routine-tz-${zone}`}
-                              label={`${zoneCity(zone)} (${zone})`}
-                              selected={draft.tz === zone}
-                              disabled={busy}
-                              selectedAccessory={<CheckIcon color={c.text} />}
-                              onPress={() => {
-                                set({ tz: zone, tzChosen: true });
-                                setTzOpen(false);
-                              }}
-                            />
-                          ))}
-                          {filteredZones.map((zone) => (
-                            <Choice
-                              key={zone}
-                              testID={`routine-tz-${zone}`}
-                              label={`${zoneCity(zone)} (${zone})`}
-                              selected={draft.tz === zone}
-                              disabled={busy}
-                              selectedAccessory={<CheckIcon color={c.text} />}
-                              onPress={() => {
-                                set({ tz: zone, tzChosen: true });
-                                setTzOpen(false);
-                              }}
-                            />
-                          ))}
-                        </View>
-                      )}
-                      {draft.tz === "auto" && (
-                        <Txt size={S["text-sm"]} color="text-muted">
-                          Writes this device&apos;s zone, {viewerZone()}. It does not follow the
-                          device later.
-                        </Txt>
-                      )}
-                    </View>
-                  )}
-
-                  {preview && (
-                    <View ref={previewRef} testID="routine-preview-row">
-                      <Txt
-                        testID="routine-preview"
-                        size={S["text-sm"]}
-                        color="text-muted"
-                        accessibilityLiveRegion={preview.hasNext ? "polite" : "none"}
-                      >
-                        {preview.text}
-                      </Txt>
-                    </View>
-                  )}
-                </>
-              )}
-
-              <Disclosure
-                label="More"
-                open={moreOpen}
-                onToggle={() => setMoreOpen((open) => !open)}
-                testID="routine-more"
-              >
-                <View style={{ gap: S["space-3"] }}>
-                  {!draft.locked && (
-                    <View ref={cronGroup} style={{ gap: S["space-2"] }}>
-                      <Txt weight="medium">Cron expression</Txt>
-                      <TextInput
-                        ref={cronRef}
-                        testID="routine-cron"
-                        accessibilityLabel="Cron expression"
-                        placeholder="0 8 * * 1-5"
-                        placeholderTextColor={c["text-faint"]}
-                        keyboardAppearance={scheme}
-                        autoCorrect={false}
-                        autoCapitalize="none"
-                        editable={!busy}
-                        value={draft.cron}
-                        onChangeText={(cron) => set({ cron })}
-                        onFocus={() => trackFocus(cronRef.current, cronGroup.current)}
-                        onBlur={() => clearFocus(cronRef.current)}
-                        style={[inputStyle, { fontFamily: FONTS.mono }]}
-                      />
-                      {errors.cron && (
-                        <Txt testID="routine-cron-error" color="danger" accessibilityRole="alert">
-                          {errors.cron}
-                        </Txt>
-                      )}
-                    </View>
-                  )}
-                  <View style={{ gap: S["space-2"] }}>
-                    <Txt weight="medium">Runs in</Txt>
-                    {mode.mode === "new" ? (
-                      <View
-                        accessibilityRole="radiogroup"
-                        accessibilityLabel="Runs in"
-                        style={{ gap: S["space-2"] }}
-                      >
-                        {ENGINE_TARGETS.map(([value, words]) => (
-                          <Choice
-                            key={value}
-                            testID={`routine-target-${value}`}
-                            label={words}
-                            selected={draft.target === value}
-                            disabled={busy}
-                            selectedAccessory={<CheckIcon color={c.text} />}
-                            onPress={() => set({ target: value })}
-                          />
-                        ))}
-                      </View>
-                    ) : (
-                      <Txt color="text-muted">
-                        {ENGINE_TARGETS.find(([value]) => value === draft.target)?.[1] ?? ""}
-                      </Txt>
-                    )}
-                  </View>
-                </View>
-              </Disclosure>
-
-              {mine && (
-                <Disclosure
-                  label="Your version"
-                  open={yoursOpen}
-                  onToggle={() => setYoursOpen((open) => !open)}
-                  testID="routine-your-version"
-                >
-                  <View
-                    style={{
-                      padding: S["space-3"],
-                      borderRadius: S["radius-md"],
-                      backgroundColor: c["bg-bubble"],
-                      gap: S["space-2"],
-                    }}
-                  >
-                    <Txt>
-                      <Txt weight="strong">{redact(mine.draft.name)}</Txt> ·{" "}
-                      {whenWords(fieldsOfDraft(mine.draft))}
-                    </Txt>
-                    <Txt color="text-muted">{redact(mine.draft.text)}</Txt>
-                    <Button
-                      testID="routine-use-mine"
-                      small
-                      disabled={busy}
-                      label="Use my version"
-                      onPress={() => setDraft(mineOver(draft, mine))}
-                    />
-                  </View>
-                </Disclosure>
-              )}
-
-              {mode.mode === "new" && (
-                <Txt size={S["text-sm"]} color="text-muted">
-                  It runs first at its next time; creating it doesn&apos;t run it.
-                </Txt>
-              )}
-            </Pressable>
-          </ScrollView>
-
-          {admin && (
-            <View
-              style={{
-                padding: S["space-4"],
-                borderTopWidth: 1,
-                borderTopColor: c.border,
-                flexDirection: stack ? "column" : "row",
-                justifyContent: "flex-end",
-                gap: S["space-2"],
-              }}
-            >
-              <Button
-                testID="routine-editor-cancel"
-                label="Cancel"
-                large={stack}
-                disabled={saving}
-                onPress={close}
-              />
-              {save.status !== "unknown" && !deleted && !changed && (
+                  />
+                </HStack>
+              </ToolbarItem>
+              <ToolbarItem placement="cancellationAction">
                 <Button
-                  testID="routine-editor-save"
-                  label={saving ? "Saving…" : "Save"}
-                  variant="primary"
-                  large={stack}
-                  disabled={saving}
-                  busy={saving}
-                  onPress={() => submit()}
+                  testID="routine-editor-cancel"
+                  label="Cancel"
+                  onPress={close}
+                  modifiers={[disabled(saving)]}
                 />
+              </ToolbarItem>
+              {admin && save.status !== "unknown" && !deleted && !changed && (
+                <ToolbarItem placement="confirmationAction">
+                  <Button
+                    testID="routine-editor-save"
+                    label={saving ? "Saving…" : "Save"}
+                    onPress={() => submit()}
+                    modifiers={[tint(c.accent), disabled(saving || !valid)]}
+                  />
+                </ToolbarItem>
               )}
-            </View>
-          )}
-        </KeyboardPadding>
-      </ScreenFrame>
+            </Toolbar.Content>
+          </Toolbar>
+          <NavigationDestination value={ZONES}>
+            <Form
+              testID="routine-tz-list"
+              modifiers={[
+                navigationTitle("Time zone"),
+                navigationBarTitleDisplayMode("inline"),
+                searchable(tzSearch, {
+                  prompt: "Filter city or zone",
+                  onChange: setTzQuery,
+                }),
+                ...look,
+              ]}
+            >
+              <Section modifiers={rows}>
+                <Picker
+                  testID="routine-tz"
+                  label="Time zone"
+                  selection={draft.tz}
+                  onSelectionChange={(tz) => {
+                    set({ tz, tzChosen: true });
+                    setPath([]);
+                  }}
+                  modifiers={[pickerStyle("inline"), ...off]}
+                >
+                  <Text testID="routine-tz-auto" modifiers={[tag("auto")]}>
+                    {autoZone}
+                  </Text>
+                  {[...botZones, ...filteredZones].map((each) => (
+                    <Text key={each} testID={`routine-tz-${each}`} modifiers={[tag(each)]}>
+                      {zoneWords(each)}
+                    </Text>
+                  ))}
+                </Picker>
+              </Section>
+            </Form>
+          </NavigationDestination>
+        </NavigationStack>
+      </Host>
     </Modal>
   );
 }
+
+const withSelection = (selection: Date | undefined) => (selection ? { selection } : {});

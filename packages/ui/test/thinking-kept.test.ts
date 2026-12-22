@@ -34,6 +34,7 @@ vi.mock("../src/actions/view-state.ts", async (original) => ({
 vi.mock("../src/bridge.tsx", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   useClawtrateState: () => initialState,
+  useClawtrateSelector: (select: (state: unknown) => unknown) => select(initialState),
   useEngineMachine: () => "this Mac",
 }));
 
@@ -78,10 +79,25 @@ const reply = (messageId: string, text: string, ordinal: number, callsBefore?: n
   });
 
 /**
- * A turn that reasoned, ran a command, reasoned again, then did `rest`, made after the events
- * before it, and ended; by default it replied, as an engine from before `callsBefore` sends a reply.
+ * A turn that did `before`, by default reasoned, ran a command and reasoned again, then did `rest`,
+ * each made after the events before it, and ended; by default it replied, as an engine from before
+ * `callsBefore` sends a reply.
  */
-function turn(rest = () => [reply("b1", REPLY, 2)]): Transcript {
+function turn(
+  rest = () => [reply("b1", REPLY, 2)],
+  before = () => [
+    thought("r1", FIRST),
+    event("item.changed", {
+      turnId: "u1",
+      itemId: "i1",
+      kind: "command",
+      status: "completed",
+      title: COMMAND,
+      detail: "north\nsouth",
+    }),
+    thought("r2", SECOND),
+  ],
+): Transcript {
   const empty = fromSnapshot({
     t: "task.snapshot",
     taskId: KEY,
@@ -102,16 +118,7 @@ function turn(rest = () => [reply("b1", REPLY, 2)]): Transcript {
       startsTurn: "u1",
     }),
     event("turn.began", { turnId: "u1", canSteer: false }),
-    thought("r1", FIRST),
-    event("item.changed", {
-      turnId: "u1",
-      itemId: "i1",
-      kind: "command",
-      status: "completed",
-      title: COMMAND,
-      detail: "north\nsouth",
-    }),
-    thought("r2", SECOND),
+    ...before(),
     ...rest(),
     event("turn.ended", { turnId: "u1", status: "finished" }),
   ]);
@@ -184,5 +191,24 @@ describe("a finished run on the engine, with Show thinking on", () => {
     );
     expect(order[0]).toBeGreaterThan(-1);
     expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it("#4172: one reasoning before a reply is one Thought line right over it, never two", () => {
+    for (const commands of [false, true]) {
+      const html = draw(
+        turn(
+          () => [reply("b1", REPLY, 2, 0)],
+          () => [thought("r1", FIRST)],
+        ),
+        commands,
+      );
+      expect(html.match(/<details class="thought"/g)).toHaveLength(1);
+      expect(html.split(FIRST)).toHaveLength(2);
+      // Raw comes with Show commands alone (7.11).
+      expect(html.match(/>Raw</g) ?? []).toHaveLength(commands ? 1 : 0);
+      expect(html).toMatch(
+        /<details class="thought" data-place="reply" data-thought="reasoning:r1">.*?<\/details><div class="msg-unit" data-message="b1"/,
+      );
+    }
   });
 });

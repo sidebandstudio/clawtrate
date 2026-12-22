@@ -8,7 +8,13 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startHostRuntime, type EngineHostRuntime } from "../src/host/runtime.ts";
-import { followEngine, startNotifications } from "../src/main/notifications.ts";
+import {
+  electronNotifier,
+  followEngine,
+  startNotifications,
+  type SystemNotifier,
+} from "../src/main/notifications.ts";
+import { notificationCenter } from "./notification-center.ts";
 
 const SECRET = "owner-secret-3c1f-4e8a-9d27-b6a0-71e5";
 /** Noon on this device's clock: no quiet hours. */
@@ -25,13 +31,22 @@ function gate() {
   };
 }
 
-/** An engine in this process, its bots' `codex` playing `turns`, one script a turn. */
-async function engineAt(home: string, turns: (readonly ScriptStep[])[], clock = gate().clock) {
-  const agent = new ScriptedAgent({ turns, clock });
+/**
+ * An engine in this process, its bots' `codex` playing `turns`, one script a turn of each task, and
+ * its `claude`, when given, playing `claude`.
+ */
+async function engineAt(
+  home: string,
+  turns: (readonly ScriptStep[])[],
+  clock = gate().clock,
+  claude?: (readonly ScriptStep[])[],
+) {
+  const agents = new Map([["codex", new ScriptedAgent({ turns, clock })]]);
+  if (claude) agents.set("claude", new ScriptedAgent({ turns: claude, clock }));
   const engine = await startEngine({
     home,
     ownerSecret: SECRET,
-    agents: new Map([["codex", agent]]),
+    agents,
     env: {},
   });
   onTestFinished(() => engine.close());
@@ -93,20 +108,27 @@ async function startTask(runtime: EngineHostRuntime) {
 }
 
 /** The app's notifications following `runtime`'s client, each shown one kept here. */
-async function notificationsOn(runtime: EngineHostRuntime) {
-  const shown: { body: string; chosen(): void }[] = [];
+async function notificationsOn(
+  runtime: EngineHostRuntime,
+  options: { system?: SystemNotifier; ownEngine?: string } = {},
+) {
+  const shown: { body: string; chosen(): void; closed: boolean }[] = [];
   const timers: { run: () => void; ms: number; cleared: boolean }[] = [];
   const notifications = startNotifications({
-    system: {
+    system: options.system ?? {
       show(text, events) {
-        shown.push({ body: text.body, chosen: events.chosen });
-        return { close() {} };
+        const entry = { body: text.body, chosen: events.chosen, closed: false };
+        shown.push(entry);
+        // Made at once, as the system says it once it delivers a notification.
+        events.shown();
+        return { close: () => (entry.closed = true) };
       },
     },
     file: { read: async () => null, write: async () => {} },
     platform: "darwin",
     focused: () => false,
     current: () => runtime.client.state,
+    ...(options.ownEngine && { ownEngine: options.ownEngine }),
     now: () => NOON,
     setTimer: (run, ms) => {
       const timer = { run, ms, cleared: false };
@@ -118,7 +140,7 @@ async function notificationsOn(runtime: EngineHostRuntime) {
     chosen() {},
   });
   await notifications.ready;
-  onTestFinished(() => notifications.stop());
+  onTestFinished(() => void notifications.stop());
   followEngine(notifications, runtime.client);
   return {
     notifications,
@@ -182,7 +204,248 @@ describe("system notifications on the engine", () => {
       taskKey: key,
       sessionId: key,
       card: "question",
+      requestId: expect.any(String),
     });
+  });
+
+  it("#3783: a question's notification is closed once its task stops waiting on it; another task's question and the Finished. stay", async () => {
+    const engine = await engineAt(join(tempDir("notify-engine-"), "home"), [
+      [
+        {
+          type: "ask",
+          id: "q",
+          kind: "question",
+          prompt: "Which notes?",
+          options: [{ id: "all", label: "All of them" }],
+        },
+        { type: "say", pieces: ["Tidied."] },
+      ],
+    ]);
+    const runtime = await runtimeOn(engine);
+    const app = await notificationsOn(runtime);
+    const { session, botId, key } = await startTask(runtime);
+    await until(runtime, (state) => rowOf(state, key)?.waitingFor === "question");
+    const { key: filing } = await session.apply({
+      type: "createTask",
+      botId,
+      text: "File",
+      label: "Filing",
+    });
+    await until(runtime, (state) => rowOf(state, filing)?.waitingFor === "question");
+    const banners = () => app.shown.map((each) => [each.body, each.closed]);
+    expect(banners()).toEqual([
+      ["Notes\nHas a question for you.", false],
+      ["Filing\nHas a question for you.", false],
+    ]);
+
+    // Answered: that question's notification goes; the other task's stays.
+    const question = await until(runtime, (state) => state.transcripts[key]?.questions[0]);
+    await session.apply({
+      type: "answerQuestion",
+      key,
+      questionId: question.id,
+      answers: { answer: [{ option: 0 }] },
+    });
+    await until(runtime, (state) => rowOf(state, key)?.status === "done");
+    app.settle();
+    expect(banners()).toEqual([
+      ["Notes\nHas a question for you.", true],
+      ["Filing\nHas a question for you.", false],
+      ["Notes\nFinished.", false],
+    ]);
+  });
+
+  for (const action of ["answered while away", "task deleted", "bot deleted"] as const) {
+    it(`#3783: a question's notification is closed once it is ${action} on another device`, async () => {
+      const engine = await engineAt(join(tempDir("notify-engine-"), "home"), [
+        [
+          {
+            type: "ask",
+            id: "q",
+            kind: "question",
+            prompt: "Which notes?",
+            options: [{ id: "all", label: "All of them" }],
+          },
+          { type: "say", pieces: ["Tidied."] },
+        ],
+      ]);
+      const runtime = await runtimeOn(engine);
+      const app = await notificationsOn(runtime);
+      const { botId, key } = await startTask(runtime);
+      await until(runtime, (state) => rowOf(state, key)?.status === "waiting");
+      expect(app.shown.map((entry) => entry.closed)).toEqual([false]);
+
+      const other = await runtimeOn(engine);
+      await until(other, (state) => rowOf(state, key)?.status === "waiting");
+      const actor = other.session({});
+      if (action === "answered while away") {
+        await actor.apply({ type: "openSession", key });
+        const question = await until(other, (state) => state.transcripts[key]?.questions[0]);
+        runtime.detach();
+        expect(app.shown[0]!.closed).toBe(false);
+        await actor.apply({
+          type: "answerQuestion",
+          key,
+          questionId: question.id,
+          answers: { answer: [{ option: 0 }] },
+        });
+        await until(other, (state) => rowOf(state, key)?.status === "done");
+        expect(app.shown[0]!.closed).toBe(false);
+        await runtime.reattach({
+          port: engine.port,
+          ownerSecret: SECRET,
+          engineId: engine.engineId,
+        });
+        await until(runtime, (state) => rowOf(state, key)?.status === "done");
+      } else if (action === "task deleted") {
+        await actor.apply({ type: "deleteTask", key, stamp: stamp(other) });
+        await until(runtime, (state) => rowOf(state, key) === undefined);
+      } else {
+        const reviewed = await actor.apply({ type: "readBotDelete", botId });
+        await actor.apply({
+          type: "deleteBot",
+          botId,
+          stamp: stamp(other),
+          deleteFiles: false,
+          reviewed,
+          typed: reviewed.confirm.text,
+        });
+        await until(runtime, (state) => !state.bots.some((bot) => bot.id === botId));
+      }
+      expect(app.shown.map((entry) => entry.closed)).toEqual([true]);
+    });
+  }
+
+  it("#3938: on this Mac's own engine a question still waits after the app quits and opens again, and an approval doesn't", async () => {
+    const home = join(tempDir("notify-engine-"), "home");
+    const center = notificationCenter();
+    const engine = await engineAt(
+      home,
+      [
+        [
+          {
+            type: "ask",
+            id: "q",
+            kind: "question",
+            prompt: "Which notes?",
+            options: [{ id: "all", label: "All of them" }],
+          },
+        ],
+      ],
+      undefined,
+      [[{ type: "ask", id: "a", kind: "approval", prompt: "Delete them?" }]],
+    );
+    const runtime = await runtimeOn(engine);
+    const app = await notificationsOn(runtime, {
+      system: electronNotifier(center.launch(), center.asked),
+      ownEngine: engine.engineId,
+    });
+    const { session, key } = await startTask(runtime);
+    const asked = await until(runtime, (state) => rowOf(state, key)?.asking);
+    // Another bot's, on the other agent: each task plays its agent's scripts from the first.
+    const { botId: other } = await session.apply({
+      type: "createBot",
+      name: "Tansy",
+      avatar: null,
+      account: null,
+      provider: "claude",
+      model: "",
+      effort: null,
+      job: "Files the notes.",
+      stamp: stamp(runtime),
+    });
+    const { key: filing } = await session.apply({
+      type: "createTask",
+      botId: other,
+      text: "File",
+      label: "Filing",
+    });
+    await until(runtime, (state) => rowOf(state, filing)?.waitingFor === "approval");
+    const question = "Notes\nHas a question for you.";
+    expect(center.bodies()).toEqual([question, "Filing\nNeeds your approval."]);
+
+    // The app quits, and its engine with it.
+    center.end(app.notifications.stop());
+    expect(center.bodies()).toEqual([question]);
+    await runtime.stop();
+    await engine.close();
+
+    // It opens again. The engine stopped both runs: the question is still open, by the same id, and
+    // the approval is closed.
+    const again = await engineAt(home, [[{ type: "say", pieces: ["Tidied."] }]], undefined, []);
+    const reopened = await runtimeOn(again);
+    await notificationsOn(reopened, {
+      system: electronNotifier(center.launch(), center.asked),
+      ownEngine: again.engineId,
+    });
+    const row = await until(reopened, (state) => rowOf(state, key));
+    expect(row).toMatchObject({ status: "waiting", waitingFor: "question" });
+    expect(row.asking!.requestId).toBe(asked.requestId);
+    expect(rowOf(reopened.client.state, filing)).toMatchObject({ status: "stopped" });
+    expect(center.bodies()).toEqual([question]);
+
+    // Answered, its run goes on, and the notification the last launch left goes.
+    const window = reopened.session({});
+    await window.apply({ type: "openSession", key });
+    const card = await until(reopened, (state) => state.transcripts[key]?.questions[0]);
+    await window.apply({
+      type: "answerQuestion",
+      key,
+      questionId: card.id,
+      answers: { answer: [{ option: 0 }] },
+    });
+    await until(reopened, (state) => rowOf(state, key)?.status === "done");
+    expect(center.bodies()).not.toContain(question);
+  });
+
+  it("#3937: a question's notification left by a force quit, answered meanwhile on another device, closes once the relaunched app hears from the engine", async () => {
+    const center = notificationCenter();
+    const engine = await engineAt(join(tempDir("notify-engine-"), "home"), [
+      [
+        {
+          type: "ask",
+          id: "q",
+          kind: "question",
+          prompt: "Which notes?",
+          options: [{ id: "all", label: "All of them" }],
+        },
+        { type: "say", pieces: ["Tidied."] },
+      ],
+    ]);
+    const runtime = await runtimeOn(engine);
+    await notificationsOn(runtime, { system: electronNotifier(center.launch(), center.asked) });
+    const { key } = await startTask(runtime);
+    await until(runtime, (state) => rowOf(state, key)?.status === "waiting");
+    const question = "Notes\nHas a question for you.";
+    expect(center.bodies()).toEqual([question]);
+    // Forced to quit: its connection drops, and nothing is closed.
+    await runtime.stop();
+
+    const other = await runtimeOn(engine);
+    const actor = other.session({});
+    await actor.apply({ type: "openSession", key });
+    const card = await until(other, (state) => state.transcripts[key]?.questions[0]);
+    await actor.apply({
+      type: "answerQuestion",
+      key,
+      questionId: card.id,
+      answers: { answer: [{ option: 0 }] },
+    });
+    await until(other, (state) => rowOf(state, key)?.status === "done");
+
+    // Opened again, over a connection that isn't there yet.
+    const reopened = await runtimeOn(engine);
+    reopened.detach();
+    await notificationsOn(reopened, { system: electronNotifier(center.launch(), center.asked) });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(center.looks()).toBe(1);
+    expect(center.bodies()).toEqual([question]);
+    await reopened.reattach({ port: engine.port, ownerSecret: SECRET, engineId: engine.engineId });
+    await until(
+      reopened,
+      (state) => state.connection.status === "connected" && rowOf(state, key)?.status === "done",
+    );
+    expect(center.bodies()).toEqual([]);
   });
 
   it("a reconnect's catch-up notifies nothing new, nor anything again after the engine restarts", async () => {

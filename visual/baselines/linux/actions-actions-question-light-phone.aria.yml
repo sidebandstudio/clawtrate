@@ -10,22 +10,35 @@
     - group "You":
       - paragraph: Plan Saturday's errands around the backup window.
     - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
       - button "More for your message"
-    - group: Read backup-2026-11-15.log 6 lines
-    - group: Couldn't ask a question questions must contain at least one question Failed
-    - group: Read errands.md 3 lines
-    - 'region "Question, answered: Which route on Saturday?"':
-      - heading "Which route on Saturday?" [level=2]
-      - text: Lake loop
-      - button "Raw"
+    - group: Ran cat logs/backup-2026-11-15.log
+    - group:
+      - img "Clawtrate"
+      - text: Couldn't ask a question questions must contain at least one question
+    - group: Ran cat notes/errands.md
+    - group:
+      - img "Clawtrate"
+      - text: Asked a question
+      - time: 30s
+    - 'button "Answer to: Which route on Saturday?"': Which route on Saturday?
+    - group "You":
+      - paragraph: Lake loop
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "Otto":
       - paragraph: "Lake loop it is: hardware store first, then the library and the post office."
     - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Worked 4 actions 1 failed
+    - group: Worked for 1s 4 actions
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

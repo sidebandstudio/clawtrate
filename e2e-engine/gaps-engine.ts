@@ -27,6 +27,7 @@ import {
   ScriptedAgent,
   type AgentAdapter,
   type AgentCommand,
+  type RequestAction,
   type ScriptStep,
   type TurnInput,
 } from "../packages/agents/src/index.ts";
@@ -40,6 +41,14 @@ export const STATUS_COMMAND: AgentCommand = {
   description: "Show the session's status",
 };
 
+/** What the standing approval asks to run, exactly as the agent would run it. */
+export const SPRINKLER = {
+  kind: "command",
+  command: "sprinkler --zone back",
+  reason: "The back beds are dry.",
+  exact: true,
+} as const satisfies RequestAction;
+
 /** The job the made bot is given, as the person chose it. */
 export const MADE_JOB = "Keeps the allotment's watering log.";
 /** The link a call of the coder's tool returns. */
@@ -49,7 +58,15 @@ const approval = (
   id: string,
   prompt: string,
   options: { id: string; label: string }[],
-): ScriptStep => ({ type: "ask", id, kind: "approval", prompt, options });
+  action?: RequestAction,
+): ScriptStep => ({
+  type: "ask",
+  id,
+  kind: "approval",
+  prompt,
+  options,
+  ...(action && { action }),
+});
 
 const tool = (id: string, name: string, input: Record<string, unknown>): ScriptStep => ({
   type: "tool",
@@ -66,7 +83,7 @@ export function gapScript(text: string): ScriptStep[] {
   const both = /\bstart a task to (.+?), then message (\S+) about (.+)$/i.exec(text);
   if (both !== null)
     return [
-      tool("start-1", "start_task", { message: both[1]!, title: both[1]! }),
+      tool("start-1", "start_task", { handoff: "background", message: both[1]!, title: both[1]! }),
       tool("message-1", "message_bot", { bot: both[2]!, message: both[3]!.trim() }),
       say(`I started a task and messaged ${both[2]}.`),
     ];
@@ -86,13 +103,41 @@ export function gapScript(text: string): ScriptStep[] {
       ]),
       say("The barrel is empty."),
     ];
+  // Words before each of its actions, as a bot says what it is about to do.
+  if (/\bsay it first\b/i.test(text))
+    return [
+      say("First I look at the barrel."),
+      approval("barrel", "Empty the rain barrel?", [
+        { id: "accept", label: "Allow" },
+        { id: "decline", label: "Decline" },
+      ]),
+      {
+        type: "work",
+        id: "empty",
+        kind: "command",
+        title: "barrel --empty",
+        status: "completed",
+      },
+      say("Now I write it down."),
+      tool("start-note", "start_task", {
+        handoff: "background",
+        message: "note the barrel",
+        title: "note the barrel",
+      }),
+      say("The barrel is empty and noted."),
+    ];
   if (/\bstanding approval\b/i.test(text))
     return [
-      approval("sprinkler", "Run the sprinkler?", [
-        { id: "accept", label: "Yes" },
-        { id: "acceptForSession", label: "Yes, and don't ask again this session" },
-        { id: "decline", label: "No" },
-      ]),
+      approval(
+        "sprinkler",
+        "Run the sprinkler?",
+        [
+          { id: "accept", label: "Yes" },
+          { id: "acceptForSession", label: "Yes, and don't ask again this session" },
+          { id: "decline", label: "No" },
+        ],
+        SPRINKLER,
+      ),
       say("The sprinkler ran."),
     ];
   if (/\bpick a trail\b/i.test(text))
@@ -433,10 +478,11 @@ export async function startGapsEngine(options: GapsEngineOptions = {}): Promise<
       const server = input.toolServer;
       const token = server?.bearerToken ?? "";
       if (relay !== null && server !== undefined) relay.route(token, server.url);
+      // The engine's tickets go with the calls the relay passes on, so it marks them its own.
       const opened =
         relay === null || server === undefined
           ? input
-          : { ...input, toolServer: { url: relay.url, bearerToken: token } };
+          : { ...input, toolServer: { ...server, url: relay.url } };
       const session = await new ScriptedAgent({ turns: script, clock }).openSession(opened);
       return {
         subscribe: (listener) => session.subscribe(listener),

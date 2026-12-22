@@ -139,20 +139,9 @@ const SHOTS: Shot[] = [
     rows: MESSAGED,
     prepare: async (page, card) => {
       await open(page, card);
-      for (const label of ["Open in Marlow", "Show full exchange"]) {
-        const button = card.getByText(label, { exact: true });
-        await expect(button).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
-        await expect(button).toHaveCSS("border-radius", "999px");
-      }
-    },
-  },
-  {
-    name: "messaged-full-exchange",
-    scene: "messaged-replied",
-    rows: "F-308",
-    prepare: async (_page, card) => {
-      await open(_page, card);
-      await card.getByRole("button", { name: /Show every message between/ }).click();
+      const button = card.getByText("Open in Marlow", { exact: true });
+      await expect(button).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      await expect(button).toHaveCSS("border-radius", "999px");
     },
   },
   {
@@ -285,7 +274,7 @@ for (const size of [WIDE, PHONE, { name: "200%", width: 720, height: 450 }]) {
       test(`F-292: Review and ⌘J show the title and focus the first decision of ${scene}`, async ({
         page,
       }) => {
-        await openFixture(page, `scene=${scene}&panel=closed&gatewayName=Home`);
+        await openFixture(page, `gateway=on&scene=${scene}&panel=closed&gatewayName=Home`);
         const card = page.getByTestId(testIdOf(scene));
         const control =
           scene === "approval-plugin"

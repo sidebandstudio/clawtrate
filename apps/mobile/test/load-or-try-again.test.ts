@@ -1,38 +1,20 @@
-// F-020's first open of its task when the gateway is slow to send the task's history (#843). The
-// app gives the gateway 60 s to answer `chat.history`, then says it could not load the task, with
-// Try again. The check taps Try again once and goes on; a second failure fails. On CI the history
-// almost always loads at once, so the other paths are proven here, against a stand-in for the
-// Maestro commands F-020's steps use and for the chat they look at.
+// Exercise the Simulator's single retry with a stand-in for the chat and Maestro's clock.
 
 import { describe, expect, it } from "vitest";
 import { CONVERSATION_WORDS as W } from "../src/presentation/conversation-words.ts";
-import { lit, type Step } from "../simulator/harness.ts";
+import { type Step } from "../simulator/harness.ts";
 import {
-  f020Runs,
-  flowsLimitMs,
   LOAD_WAIT_MS,
   LOADED_AGAIN,
   loadOrTryAgain,
-  MAESTRO_LOOKUP_MS,
-  runLimit,
   triedAgain,
   TRY_AGAIN_FLOW,
-} from "../simulator/held-runs.ts";
+} from "../simulator/load-or-try-again.ts";
 
-const KEY = "agent:marlow:ios-anything-new-3b02";
-const TASK = `task-${lit(KEY)}`;
 const SHOWN = "Here is a long answer, streamed slowly\\..*";
-const f020 = f020Runs(KEY, "Anything new 3b02");
-/** F-020's first open, from the tap on its task to the wait for the run's text it always had. */
-const OPEN = (() => {
-  const flow = f020.first.held["open-run"];
-  const from = flow.findIndex(
-    (step) => JSON.stringify(step) === JSON.stringify({ tapOn: { id: TASK } }),
-  );
-  return flow.slice(from, from + 4);
-})();
+const OPEN = loadOrTryAgain(SHOWN);
 
-/** One load of the task's history: whether the gateway answers in time, and when it settles. */
+/** One load of the task's history: whether the engine answers in time, and when it settles. */
 type Load = { loads: boolean; ms: number };
 /** Past the app's 60 s for `chat.history`, the chat says it could not load the task. */
 const TIMED_OUT: Load = { loads: false, ms: 61_000 };
@@ -47,22 +29,20 @@ class Failed extends Error {}
 
 /**
  * Run `steps` as Maestro does, on a clock, against a chat whose loads go as `loads` say: the tap
- * on the task starts the first, and each tap on Try again the next. A wait passes once what it
+ * on Try again starts the next load. A wait passes once what it
  * waits for shows, and fails the steps otherwise unless it is optional. The output is Maestro's
  * plain-text log: each command that ran named by its label, or what it does, as "<name>... <status>".
  */
 function run(steps: Step[], loads: Load[], retrying: Retrying = "loading") {
   let clock = 0;
-  let load = -1;
+  let load = 0;
   let startedAt = 0;
   let taps = 0;
   const lines: string[] = [];
   const screen = (at: number): Array<{ id?: string; text: string }> => {
-    if (load < 0) return [{ id: TASK, text: "Anything new 3b02, working" }];
     const { loads: ok, ms } = loads[load]!;
     const failure = (pending: boolean) => [
       { text: W.loadFailed },
-      { text: "gateway request timed out after 60000ms: chat.history" },
       { id: "chat-try-again", text: pending ? "Retrying…" : W.tryAgain },
     ];
     if (at < startedAt + ms)
@@ -91,8 +71,8 @@ function run(steps: Step[], loads: Load[], retrying: Retrying = "loading") {
         const named = `${pad}${label ?? `Tap on ${JSON.stringify(where)}`}...`;
         if (!shows(where, clock)) throw new Failed(`${named} FAILED`);
         lines.push(`${named} COMPLETED`);
-        if (where.id === TASK || where.id === "chat-try-again") {
-          if (where.id === "chat-try-again") taps += 1;
+        if (where.id === "chat-try-again") {
+          taps += 1;
           load += 1;
           startedAt = clock;
         }
@@ -180,24 +160,5 @@ describe("F-020: the first open of a task whose history comes late", () => {
       message: "Maestro's output didn't say whether F-020's first open needed Try again",
       type: "warning",
     });
-  });
-
-  it("counts its waits and its tap in F-020's first run's --timeout", () => {
-    const added = loadOrTryAgain(SHOWN);
-    expect(flowsLimitMs({ open: added })).toBe(2 * LOAD_WAIT_MS + MAESTRO_LOOKUP_MS);
-    const flow = f020.first.held["open-run"];
-    const without = {
-      ...f020.first,
-      held: {
-        ...f020.first.held,
-        "open-run": flow.filter(
-          (step) => !added.some((a) => JSON.stringify(a) === JSON.stringify(step)),
-        ),
-      },
-    };
-    expect(without.held["open-run"]).toHaveLength(flow.length - added.length);
-    expect(runLimit(f020.first).neededS - runLimit(without).neededS).toBe(
-      (2 * LOAD_WAIT_MS + MAESTRO_LOOKUP_MS) / 1000,
-    );
   });
 });

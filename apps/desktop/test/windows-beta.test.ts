@@ -1,0 +1,606 @@
+// The Windows beta workflow: which published beta it builds, what it takes the installer to be,
+// the result record it leaves, and the workflow's own guards. GitHub's answers are stand-ins and
+// the keys are made here.
+
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { BETA_FEED_URL, makeLatestMac, releaseFolder } from "../packaging/beta-files.ts";
+import { feedFingerprint } from "../packaging/candidate-addresses.ts";
+import { sha512Base64 } from "../packaging/feed.ts";
+import {
+  checkArtifacts,
+  installerFacts,
+  JOBS,
+  main,
+  OUTCOMES,
+  producingJobs,
+  resultRecord,
+  SELECT_FILES,
+  selectRelease,
+  tagCommit,
+  tagVersion,
+  type ResultRecord,
+} from "../packaging/windows-beta.ts";
+import { WINDOWS_BETA_FEED_URL } from "../packaging/windows-feed.ts";
+
+const VERSION = "0.2.160";
+const TAG = `v${VERSION}`;
+const COMMIT = "a".repeat(40);
+const keys = generateKeyPairSync("ed25519");
+const KEY = keys.publicKey.export({ type: "spki", format: "pem" }).toString();
+const other = generateKeyPairSync("ed25519");
+
+function betaFiles(change: { feed?: Record<string, unknown>; engineVersion?: string } = {}) {
+  const url = (key: string) => `${releaseFolder(TAG)}Clawtrate-${VERSION}-${key}.zip`;
+  const sha = "b".repeat(64);
+  const feed = JSON.stringify({
+    format: 1,
+    track: "nightly",
+    version: VERSION,
+    releaseDate: "2026-12-21T06:20:20.000Z",
+    files: {
+      "mac-arm64": { url: url("mac-arm64"), size: 100, sha512: "c".repeat(86) + "==" },
+      "mac-x64": { url: url("mac-x64"), size: 100, sha512: "c".repeat(86) + "==" },
+    },
+    buildFeed: BETA_FEED_URL,
+    ...change.feed,
+  });
+  const latest = JSON.stringify(
+    makeLatestMac(VERSION, "TEAMID1234", {
+      "mac-arm64": { url: url("mac-arm64"), sha256: sha },
+      "mac-x64": { url: url("mac-x64"), sha256: sha },
+      "win-x64": undefined,
+    }),
+  );
+  const engine = Buffer.from(
+    JSON.stringify({ format: 1, version: change.engineVersion ?? VERSION, files: {} }),
+  );
+  return {
+    "feed.json": Buffer.from(feed),
+    "latest-mac.json": Buffer.from(latest),
+    "engine-feed.json": engine,
+    "engine-feed.json.sig": Buffer.from(
+      sign(null, engine, keys.privateKey).toString("base64") + "\n",
+    ),
+  };
+}
+
+function releaseRow(files: Record<string, Buffer>, extra: Record<string, unknown> = {}) {
+  return {
+    tag_name: TAG,
+    draft: false,
+    prerelease: true,
+    target_commitish: COMMIT,
+    assets: Object.entries(files).map(([name, body]) => ({
+      name,
+      state: "uploaded",
+      digest: `sha256:${createHash("sha256").update(body).digest("hex")}`,
+    })),
+    ...extra,
+  };
+}
+
+describe("which beta the Windows build takes", () => {
+  it("#4005: builds from a published three-number beta's tag and commit, with its Mac date and team", () => {
+    const files = betaFiles();
+    expect(
+      selectRelease({ tag: TAG, commit: COMMIT, release: releaseRow(files), files, keys: [KEY] }),
+    ).toEqual({
+      version: VERSION,
+      commit: COMMIT,
+      epoch: String(Date.parse("2026-12-21T06:20:20.000Z") / 1000),
+      team: "TEAMID1234",
+    });
+    expect(SELECT_FILES).toEqual(Object.keys(files));
+  });
+
+  it.each([
+    ["a draft", { draft: true }, "is not a published prerelease"],
+    ["a full release", { prerelease: false }, "is not a published prerelease"],
+    ["another commit", { target_commitish: "main" }, "was released from main"],
+    ["another tag", { tag_name: "v0.2.161" }, "is not the release's tag"],
+  ])("#4005: refuses %s", (_name, extra, message) => {
+    const files = betaFiles();
+    expect(() =>
+      selectRelease({
+        tag: TAG,
+        commit: COMMIT,
+        release: releaseRow(files, extra),
+        files,
+        keys: [KEY],
+      }),
+    ).toThrow(message);
+  });
+
+  it("#4005: refuses a dated tag, a changed file, an unsigned engine feed and a build for another feed", () => {
+    const files = betaFiles();
+    const select = (options: Partial<Parameters<typeof selectRelease>[0]>) => () =>
+      selectRelease({
+        tag: TAG,
+        commit: COMMIT,
+        release: releaseRow(files),
+        files,
+        keys: [KEY],
+        ...options,
+      });
+    expect(select({ tag: "v0.1.1-beta.20261211.6" })).toThrow("not a three-number beta tag");
+    expect(select({ commit: "HEAD" })).toThrow("does not name a full commit");
+    expect(select({ files: { ...files, "feed.json": Buffer.from("{}") } })).toThrow(
+      "does not carry feed.json as GitHub's digest names it",
+    );
+    expect(
+      select({ keys: [other.publicKey.export({ type: "spki", format: "pem" }).toString()] }),
+    ).toThrow("an engine feed no release key signed");
+    const elsewhere = betaFiles({
+      feed: { buildFeed: "https://clawtrate.dev/updates/beta/feed.json" },
+    });
+    expect(select({ files: elsewhere, release: releaseRow(elsewhere) })).toThrow(
+      `does not record a build that reads ${BETA_FEED_URL}`,
+    );
+    const engine = betaFiles({ engineVersion: "0.2.159" });
+    expect(select({ files: engine, release: releaseRow(engine) })).toThrow(
+      "an engine feed for another version",
+    );
+  });
+
+  it("#4005: refuses anything but a three-number beta tag before asking GitHub about it", () => {
+    expect(tagVersion(TAG)).toBe(VERSION);
+    for (const tag of [
+      "v0.1.1-beta.20261211.6",
+      "v0.2.160.1",
+      "v0.2.160abc",
+      "0.2.160",
+      "v0.2",
+      "v0.2.160\n",
+      "main",
+    ])
+      expect(() => tagVersion(tag)).toThrow("is not a three-number beta tag");
+  });
+
+  it("#4005: takes the commit only from the tag ref, peeled, never from a branch of the same name", () => {
+    const commit = { type: "commit", sha: COMMIT };
+    // A lightweight tag, and an annotated one through its tag object.
+    expect(tagCommit(TAG, { ref: `refs/tags/${TAG}`, object: commit })).toBe(COMMIT);
+    const annotated = { type: "tag", sha: "d".repeat(40) };
+    expect(
+      tagCommit(TAG, { ref: `refs/tags/${TAG}`, object: annotated }, [
+        { tag: TAG, sha: annotated.sha, object: commit },
+      ]),
+    ).toBe(COMMIT);
+    expect(() => tagCommit(TAG, { ref: `refs/heads/${TAG}`, object: commit })).toThrow(
+      `is not a tag ref (refs/heads/${TAG})`,
+    );
+    expect(() =>
+      tagCommit(TAG, { ref: `refs/tags/${TAG}`, object: annotated }, [
+        { tag: "v0.2.159", sha: annotated.sha, object: commit },
+      ]),
+    ).toThrow("points through another tag object");
+    expect(() => tagCommit(TAG, { ref: `refs/tags/${TAG}`, object: annotated })).toThrow(
+      "does not peel to a commit",
+    );
+  });
+
+  it("#4005: takes a renamed release title as cosmetic, and refuses release files for another version", () => {
+    const files = betaFiles();
+    const select =
+      (release: object, given = files) =>
+      () =>
+        selectRelease({
+          tag: TAG,
+          commit: COMMIT,
+          release: release as never,
+          files: given,
+          keys: [KEY],
+        });
+    expect(select(releaseRow(files, { name: "Clawtrate beta, renamed" }))()).toMatchObject({
+      version: VERSION,
+    });
+    const feed = betaFiles({ feed: { version: "0.2.159" } });
+    expect(select(releaseRow(feed, { name: TAG }), feed)).toThrow(
+      "Mac files that do not check out",
+    );
+    const engine = betaFiles({ engineVersion: "0.2.161" });
+    expect(select(releaseRow(engine, { name: TAG }), engine)).toThrow(
+      "an engine feed for another version",
+    );
+  });
+});
+
+describe("the built installer", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "clawtrate-windows-beta-"));
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  function build(receipt: Record<string, unknown> = {}) {
+    const name = `Clawtrate-${VERSION}-win-x64.exe`;
+    writeFileSync(join(dir, name), "installer");
+    writeFileSync(
+      join(dir, "win-x64.json"),
+      JSON.stringify({
+        commit: COMMIT,
+        name,
+        sha512: sha512Base64(join(dir, name)),
+        feedAddresses: { stable: null, nightly: feedFingerprint(WINDOWS_BETA_FEED_URL) },
+        ...receipt,
+      }),
+    );
+    return name;
+  }
+
+  it("#4005: is the one installer, from the beta's commit, reading the Windows Beta feed alone", () => {
+    const name = build();
+    expect(installerFacts(dir, VERSION, COMMIT)).toEqual({
+      name,
+      size: 9,
+      sha256: createHash("sha256").update("installer").digest("hex"),
+      sha512: createHash("sha512").update("installer").digest("base64"),
+    });
+  });
+
+  it.each([
+    ["another commit", { commit: "b".repeat(40) }, "was built from"],
+    [
+      "a Stable feed as well",
+      { feedAddresses: { stable: "x", nightly: feedFingerprint(WINDOWS_BETA_FEED_URL) } },
+      "alone",
+    ],
+    [
+      "the Mac Beta feed",
+      { feedAddresses: { stable: null, nightly: feedFingerprint(BETA_FEED_URL) } },
+      "alone",
+    ],
+    ["another installer's digest", { sha512: "d".repeat(86) + "==" }, "names another installer"],
+  ])("#4005: is refused when its receipt names %s", (_name, receipt, message) => {
+    build(receipt);
+    expect(() => installerFacts(dir, VERSION, COMMIT)).toThrow(message);
+  });
+
+  it("#4005: is refused beside another installer", () => {
+    build();
+    writeFileSync(join(dir, "Clawtrate-0.2.159-win-x64.exe"), "old");
+    expect(() => installerFacts(dir, VERSION, COMMIT)).toThrow("alone in");
+  });
+});
+
+describe("the result record", () => {
+  const installer = {
+    name: `Clawtrate-${VERSION}-win-x64.exe`,
+    size: 1234,
+    sha256: "e".repeat(64),
+    sha512: "f".repeat(86) + "==",
+  };
+  const base: Parameters<typeof resultRecord>[0] = {
+    repository: "sidebandstudio/clawtrate",
+    tag: TAG,
+    commit: COMMIT,
+    candidate: VERSION,
+    predecessor: null,
+    run: {
+      id: 101,
+      attempt: 2,
+      url: "https://github.com/sidebandstudio/clawtrate/actions/runs/101",
+    },
+    jobs: Object.values(JOBS).map((name, index) => ({
+      name,
+      id: index + 1,
+      attempt: 2,
+      url: `https://github.com/x/job/${index + 1}`,
+      conclusion: "success",
+    })),
+    artifacts: [
+      {
+        name: `windows-installer-${VERSION}-2`,
+        id: 77,
+        digest: "sha256:" + "1".repeat(64),
+        job: JOBS.build,
+        attempt: 2,
+      },
+    ],
+    installer,
+    installed: {
+      version: VERSION,
+      engineVersion: VERSION,
+      track: "nightly",
+      feedHost: "clawtrate.dev",
+    },
+    attestation: { id: "9", url: "https://github.com/sidebandstudio/clawtrate/attestations/9" },
+    outcomes: Object.fromEntries(
+      OUTCOMES.map((name) => [name, "not-run"]),
+    ) as ResultRecord["outcomes"],
+  };
+
+  it("#4005: names the versions, tag, commit, run, jobs, artifacts, installer and five outcomes", () => {
+    const record = resultRecord(base);
+    expect(record).toEqual({
+      format: 1,
+      workflow: ".github/workflows/windows-beta.yml",
+      ...base,
+      verdict: "incomplete",
+    });
+    expect(OUTCOMES).toEqual([
+      "idle-upgrade",
+      "busy-upgrade",
+      "changed-installer-refused",
+      "bad-signature-refused",
+      "older-version-refused",
+    ]);
+  });
+
+  it("#4005: records a failed build even when no installer was uploaded or attested", () => {
+    const dir = mkdtempSync(join(tmpdir(), "clawtrate-failed-build-"));
+    const path = join(dir, "record.json");
+    try {
+      const jobs = base.jobs.map((job, index) => ({
+        ...job,
+        html_url: job.url,
+        conclusion: ["success", "failure", "skipped", "skipped"][index],
+      }));
+      expect(
+        main(["record", path], {
+          GITHUB_REPOSITORY: base.repository,
+          GITHUB_SERVER_URL: "https://github.com",
+          GITHUB_RUN_ID: "101",
+          GITHUB_RUN_ATTEMPT: "2",
+          TAG,
+          COMMIT,
+          VERSION,
+          ARTIFACTS: "[]",
+          ARTIFACT_ROWS: "[]",
+          JOBS_BY_ATTEMPT: JSON.stringify({ 2: jobs }),
+          PRODUCED: "{}",
+        }),
+      ).toBe(0);
+      const record = JSON.parse(readFileSync(path, "utf8"));
+      expect(record).toMatchObject({
+        verdict: "failed",
+        candidate: VERSION,
+        installer: null,
+        attestation: null,
+        artifacts: [],
+        outcomes: base.outcomes,
+      });
+      expect(record.jobs[1]).toMatchObject({ name: JOBS.build, conclusion: "failure" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("#4005: passes only when every outcome passed and every job succeeded", () => {
+    const all = (result: string) =>
+      Object.fromEntries(OUTCOMES.map((name) => [name, result])) as ResultRecord["outcomes"];
+    expect(resultRecord({ ...base, outcomes: all("passed") }).verdict).toBe("passed");
+    expect(
+      resultRecord({ ...base, outcomes: { ...all("passed"), "busy-upgrade": "failed" } }).verdict,
+    ).toBe("failed");
+    expect(
+      resultRecord({
+        ...base,
+        outcomes: all("passed"),
+        jobs: base.jobs.map((job, index) => (index ? job : { ...job, conclusion: "failure" })),
+      }).verdict,
+    ).toBe("failed");
+    // An installer whose installed app was never checked attests to nothing.
+    expect(resultRecord({ ...base, installed: null }).verdict).toBe("failed");
+  });
+
+  it("#4005: is refused when the installed app is not that Beta version with the same engine", () => {
+    for (const installed of [
+      { ...base.installed!, version: "0.2.159" },
+      { ...base.installed!, engineVersion: "source" },
+      { ...base.installed!, track: "stable" },
+      { ...base.installed!, feedHost: "clawtrate.dev,clawtrate.dev" },
+    ])
+      expect(() => resultRecord({ ...base, installed })).toThrow(
+        "the installed app is not this Beta version with the same engine",
+      );
+  });
+
+  it("#4005: a record-only rerun names the build, check and attestation from the earlier attempt", () => {
+    const job = (name: string, id: number, attempt: number, conclusion = "success") => ({
+      name,
+      id,
+      html_url: `https://github.com/x/actions/runs/101/job/${id}`,
+      conclusion,
+      attempt,
+    });
+    // Attempt 1 built, checked and attested; its record job failed. Attempt 2 reran the record alone.
+    const attempts = {
+      "1": [
+        job(JOBS.select, 11, 1),
+        job(JOBS.build, 12, 1),
+        job(JOBS.installed, 13, 1),
+        job(JOBS.attest, 14, 1),
+        job("Write the result record", 15, 1, "failure"),
+      ],
+      "2": [job("Write the result record", 25, 2)],
+    };
+    const produced = { [JOBS.select]: 1, [JOBS.build]: 1, [JOBS.installed]: 1, [JOBS.attest]: 1 };
+    const jobs = producingJobs(Object.values(JOBS), attempts, produced);
+    expect(jobs.map(({ name, id, attempt }) => [name, id, attempt])).toEqual([
+      [JOBS.select, 11, 1],
+      [JOBS.build, 12, 1],
+      [JOBS.installed, 13, 1],
+      [JOBS.attest, 14, 1],
+    ]);
+    const record = resultRecord({
+      ...base,
+      run: { ...base.run, attempt: 2 },
+      jobs,
+      artifacts: [{ ...base.artifacts[0]!, name: `windows-installer-${VERSION}-1`, attempt: 1 }],
+    });
+    expect(record.verdict).toBe("incomplete");
+    // A result said to come from an attempt that does not list its job is refused.
+    expect(() => producingJobs([JOBS.build], attempts, { [JOBS.build]: 2 })).toThrow(
+      "lists no Build the installer job in attempt 2",
+    );
+    // A job that left no result is named from the newest attempt that ran it.
+    const rerun = { ...attempts, "2": [...attempts["2"], job(JOBS.attest, 24, 2, "failure")] };
+    expect(producingJobs([JOBS.attest], rerun, {})[0]).toMatchObject({ id: 24, attempt: 2 });
+    // An artifact named from an attempt its job did not run in is refused.
+    expect(() =>
+      resultRecord({ ...base, artifacts: [{ ...base.artifacts[0]!, attempt: 1 }] }),
+    ).toThrow("from a job or attempt it does not list");
+  });
+
+  it("#4005: checks GitHub holds each artifact by its ID, with that name and digest, from this run", () => {
+    const artifact = base.artifacts[0]!;
+    const row = { id: 77, name: artifact.name, digest: artifact.digest, run: 101 };
+    expect(() => checkArtifacts([artifact], [row], 101)).not.toThrow();
+    for (const changed of [
+      { ...row, id: 78 },
+      { ...row, name: `windows-installer-${VERSION}-1` },
+      { ...row, digest: "sha256:" + "2".repeat(64) },
+      { ...row, run: 100 },
+    ])
+      expect(() => checkArtifacts([artifact], [changed], 101)).toThrow(
+        `GitHub does not hold ${artifact.name} as 77`,
+      );
+  });
+
+  it.each([
+    ["another version than its tag", { candidate: "0.2.159" }, "another version than its tag"],
+    ["no artifact", { artifacts: [] }, "no artifact IDs"],
+    [
+      "one artifact twice",
+      { artifacts: [base.artifacts[0]!, { ...base.artifacts[0]!, id: 78 }] },
+      "names one artifact twice",
+    ],
+    [
+      "another installer",
+      { installer: { ...installer, name: "Clawtrate-0.2.159-win-x64.exe" } },
+      "another installer",
+    ],
+    ["no attestation", { attestation: { id: "", url: "" } }, "no attestation"],
+    ["a missing outcome", { outcomes: { "idle-upgrade": "passed" } }, "must give exactly"],
+    ["no jobs", { jobs: [] }, "no job IDs"],
+  ] as const)("#4005: is refused with %s", (_name, change, message) => {
+    expect(() => resultRecord({ ...base, ...(change as object) })).toThrow(message);
+  });
+});
+
+describe("the workflow", () => {
+  const raw = readFileSync(
+    new URL("../../../.github/workflows/windows-beta.yml", import.meta.url),
+    "utf8",
+  );
+  interface Step {
+    id?: string;
+    name?: string;
+    uses?: string;
+    run?: string;
+    with?: Record<string, unknown>;
+  }
+  interface Job {
+    "runs-on": string;
+    needs?: string[];
+    env: Record<string, string>;
+    permissions?: Record<string, string>;
+    steps: Step[];
+  }
+  const yaml = createRequire(import.meta.url)("js-yaml") as {
+    load: (text: string) => { on: object; permissions: object; jobs: Record<string, Job> };
+  };
+  const flow = yaml.load(raw);
+
+  it("#4005: runs only by hand, reads the repository, and publishes nothing", () => {
+    expect(Object.keys(flow.on)).toEqual(["workflow_dispatch"]);
+    expect(flow.permissions).toEqual({ contents: "read" });
+    for (const job of Object.values(flow.jobs))
+      expect(job.permissions?.contents ?? "read").toBe("read");
+    expect(raw).not.toMatch(
+      /gh release (create|upload|edit|delete)|--method (POST|PATCH|PUT|DELETE)|secrets\./,
+    );
+    expect(raw).not.toMatch(/self-hosted/);
+    for (const job of Object.values(flow.jobs))
+      expect(["ubuntu-latest", "windows-2025"]).toContain(job["runs-on"]);
+  });
+
+  it("#4005: builds at the beta's commit with the Windows Beta feed alone and the engine's version", () => {
+    const build = flow.jobs.build!;
+    expect(build.env.CLAWTRATE_NIGHTLY_UPDATE_FEED_URL).toBe(WINDOWS_BETA_FEED_URL);
+    expect(raw).not.toMatch(/^ *CLAWTRATE_UPDATE_FEED_URL:/m);
+    expect(raw).toContain('test -z "${CLAWTRATE_UPDATE_FEED_URL:-}"');
+    expect(build.env.CLAWTRATE_ENGINE_VERSION).toBe("${{ needs.select.outputs.version }}");
+    const checkouts = build.steps.filter((step: Step) =>
+      step.uses?.startsWith("actions/checkout@"),
+    );
+    const checkout = checkouts[0]!;
+    expect(checkout.with?.ref).toBe("${{ needs.select.outputs.commit }}");
+    // The workflow's own checks run from its own commit, beside the build, never instead of it.
+    expect(checkouts[1]!.with).toEqual({ path: ".workflow", "persist-credentials": false });
+    const installer = build.steps.find((step: Step) => step.id === "installer");
+    expect(installer?.run).toMatch(
+      /^node \.workflow\/apps\/desktop\/packaging\/windows-beta\.ts installer /,
+    );
+    const order = (id: string) =>
+      build.steps.findIndex((step: Step) => step.id === id || step.name === id);
+    expect(order("Build the installer")).toBeLessThan(build.steps.indexOf(checkouts[1]!));
+  });
+
+  it("#4005: checks the tag before any request names it, and reads its commit from the tag ref alone", () => {
+    const steps = flow.jobs.select!.steps;
+    const tag = steps.findIndex((step: Step) => step.name === "Check the tag");
+    const asked = steps.findIndex((step: Step) => /\bgh (api|release)\b/.test(step.run ?? ""));
+    expect(steps[tag]?.run).toBe('node apps/desktop/packaging/windows-beta.ts tag "$TAG"');
+    expect(tag).toBeGreaterThanOrEqual(0);
+    expect(tag).toBeLessThan(asked);
+    expect(raw).toContain('gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG"');
+    expect(raw).not.toMatch(/commits\/\$TAG|git\/refs\//);
+  });
+
+  it("#4005: installs the exact installer and checks the installed app before anything attests it", () => {
+    const { build, installed, attest } = flow.jobs as Record<string, Job>;
+    // The build runs the beta's own code, so it can attest nothing.
+    expect(build!.permissions).toEqual({ contents: "read" });
+    expect(raw.match(/id-token: write/g)).toHaveLength(1);
+    expect(installed!.needs).toEqual(["select", "build"]);
+    expect(installed!.permissions).toEqual({ contents: "read" });
+    const download = (job: Job) =>
+      job.steps.find((step: Step) => step.uses?.startsWith("actions/download-artifact@"));
+    expect(download(installed!)?.with?.["artifact-ids"]).toBe(
+      "${{ needs.build.outputs.artifact-id }}",
+    );
+    expect(installed!.steps.at(-1)?.run).toMatch(
+      /^node e2e-packaged\/windows-beta\/installed\.ts --installer /,
+    );
+    expect(attest!.needs).toEqual(["build", "installed"]);
+    expect(attest!.permissions).toEqual({
+      contents: "read",
+      "id-token": "write",
+      attestations: "write",
+    });
+    // No build code where the token can attest: no checkout, no package manager, no Node.
+    expect(attest!.steps.map((step: Step) => step.uses?.replace(/@.*/, "") ?? "run")).toEqual([
+      "actions/download-artifact",
+      "run",
+      "actions/attest-build-provenance",
+    ]);
+    expect(download(attest!)?.with?.["artifact-ids"]).toBe(
+      "${{ needs.build.outputs.artifact-id }}",
+    );
+    expect(attest!.steps[1]!.run).toContain(
+      'test "$(sha256sum "$file" | cut -d\' \' -f1)" = "$SHA256"',
+    );
+    expect(attest!.steps[2]!.with).toEqual({ "subject-path": "${{ env.SUBJECT }}" });
+  });
+
+  it("#4005: leaves one result record for each attempt, naming its artifacts by attempt", () => {
+    const record = flow.jobs.record!;
+    expect(record.needs).toEqual(["select", "build", "installed", "attest"]);
+    const upload = record.steps.at(-1);
+    expect(upload?.with).toMatchObject({
+      name: "windows-beta-result-${{ github.run_attempt }}",
+      path: "windows-beta-result.json",
+    });
+    for (const name of raw.matchAll(/^ +name: (windows-[\w-]+-\$\{\{.*)$/gm))
+      expect(name[1]).toMatch(/\$\{\{ (github\.run_attempt|needs\.\w+\.outputs\.attempt) \}\}$/);
+    expect(raw).toContain("/attempts/$attempt/jobs");
+    expect(raw).toContain('if $id == "" then []');
+  });
+});

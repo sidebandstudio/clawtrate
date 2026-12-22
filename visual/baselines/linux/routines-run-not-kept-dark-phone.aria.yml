@@ -5,7 +5,7 @@
   - paragraph: Otto · Yesterday 3:30 AM
   - paragraph:
     - strong: This run has no conversation to show.
-  - paragraph: This Mac recorded nothing this run returned.
+  - paragraph: Studio recorded nothing this run returned.
   - strong: Done
   - button "Open chat"
   - status

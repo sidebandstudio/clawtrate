@@ -1,0 +1,140 @@
+// The words of a bot's Knowledge page (#3857): giving it a reference as a file to use, something
+// to remember, or steps to follow, and what it has of each. Plain text, no React and no DOM, so
+// the iPhone can take them too. Every sentence a person reads there is here.
+
+import type { ReferenceOrigin } from "@clawtrate/core";
+import {
+  ABOUT_YOU,
+  ABOUT_YOU_LINE,
+  botGroupLine,
+  remembersGroup,
+} from "../memory/memory-groups.ts";
+
+export const KNOWLEDGE = "Knowledge";
+
+/** The three ways a bot can take a reference, each onto what it already has. */
+export type ReferenceUse = "file" | "memory" | "steps";
+
+export const uses = (
+  bot: string,
+): readonly { use: ReferenceUse; title: string; line: string }[] => [
+  { use: "file", title: "Use this file", line: `${bot} reads it when it helps.` },
+  { use: "memory", title: "Remember this", line: `${bot} keeps it in its memory.` },
+  { use: "steps", title: "Follow these steps", line: `Saved as steps ${bot} can repeat.` },
+];
+
+export const giveHeading = (bot: string) => `Give ${bot} a reference`;
+export const ADD_FILE = "Add a file";
+export const TEXT_LABEL = "Or paste text";
+export const TEXT_PLACEHOLDER = "Paste a passage";
+export const FILE_NAME = "File name";
+export const STEPS_NAME = "Name";
+export const STEPS_WHEN = "When to use it";
+export const STEPS_WHEN_PLACEHOLDER = "What these steps are for";
+export const KEEP_IN = "Keep it in";
+export const clearFile = (name: string) => `Clear ${name}`;
+/** The two scopes a person keeps a reference in, by their Memory page's names. */
+export const scopeChoices = (bot: string) =>
+  [
+    { scope: "bot", title: remembersGroup(bot), line: botGroupLine(bot) },
+    { scope: "personal", title: ABOUT_YOU, line: ABOUT_YOU_LINE },
+  ] as const;
+
+/** The button that gives it, for each way. */
+export const giveButton = (use: ReferenceUse, bot: string) =>
+  use === "file"
+    ? `Add to ${bot}`
+    : use === "memory"
+      ? `Remember for ${bot}`
+      : `Save steps for ${bot}`;
+/** What is said once it is given; a file goes with the next message. */
+export const givenLine = (use: ReferenceUse, bot: string) =>
+  use === "file"
+    ? `Added to ${bot}'s files. ${bot} gets it with your next message.`
+    : use === "memory"
+      ? `Saved to ${bot}'s memory.`
+      : `Saved as one of ${bot}'s skills.`;
+
+/** What each way can and can't do, said under it. */
+export const useLimit = (use: ReferenceUse, bot: string) =>
+  use === "steps"
+    ? `Steps are instructions. They can't give ${bot} permission to do anything.`
+    : `${bot} may use what it says. It can't change what ${bot} is allowed to do.`;
+
+export const FILE_TOO_LARGE = "That file is larger than 1 MB.";
+export const FILE_UNREAD = "Couldn't read that file. Try again.";
+export const NO_TEXT = "Add a file or paste some text first.";
+export const NOT_TEXT_FILE = "Only a text file can be given here, such as .txt, .md or .csv.";
+export const TOO_LONG_TO_REMEMBER =
+  "That's longer than one memory holds (2,000 characters). Keep only the part to remember.";
+
+export const hasHeading = (bot: string) => `What ${bot} has`;
+export const NOTHING_GIVEN = "Nothing given yet.";
+export const LOADING = "Loading…";
+export const FILE_KIND = "File";
+export const MEMORY_KIND = "Remembered";
+export const STEPS_KIND = "Steps";
+
+/** Where a reference came from, in a row: "From trip.txt", "From text you pasted". */
+export const originWords = (from: ReferenceOrigin) =>
+  from.kind === "file" ? `From ${from.name}` : "From text you pasted";
+/** On a file that came with an imported bot: it may not be the person's own. */
+export const CAME_WITH_IMPORT = "Came with an imported bot";
+/** Who has it: the bot, or every bot that uses the profile. */
+export const forWords = (bot: string, everyBot = false) =>
+  everyBot ? "For every bot that uses your profile" : `For ${bot}`;
+
+/** A row's second line: what it is, who it's for, and where it came from. */
+export function rowLine(
+  kind: string,
+  bot: string,
+  from: ReferenceOrigin | null,
+  everyBot = false,
+): string {
+  return [kind, forWords(bot, everyBot), ...(from ? [originWords(from)] : [])].join(" · ");
+}
+
+export const OPTIONS = (name: string) => `Options for ${name}`;
+export const VIEW_FILE = "View file";
+export const REMOVE = "Remove";
+export const CLOSE_FILE = "Close file";
+export const CANCEL = "Cancel";
+export const removeTitle = (name: string) => `Remove ${name}?`;
+export const REMOVE_FILE = "Remove file";
+export const REMOVE_MEMORY = "Remove memory";
+export const REMOVE_STEPS = "Remove steps";
+export const REMOVE_THIS_MEMORY = "Remove this memory?";
+
+/** What removing a file does, and what it leaves: what was remembered from it is its own. */
+export function removeFileLine(bot: string, remembered: number): string {
+  const kept =
+    remembered === 0
+      ? "Answers it already gave stay as they are."
+      : remembered === 1
+        ? `The one thing ${bot} remembers from it stays until you remove it.`
+        : `The ${remembered} things ${bot} remembers from it stay until you remove them.`;
+  return `${bot} stops getting this file. ${kept}`;
+}
+/** What removing a memory does, and that the file it came from stays. */
+export const removeMemoryLine = (bot: string, file: string | null) =>
+  `${bot} stops getting this.${file === null ? "" : ` ${file} stays in ${bot}'s files.`}`;
+/** What removing a file the bot no longer has does: it only leaves the list. */
+export const removeMissingLine = (bot: string) =>
+  `This takes it off the list. Nothing in ${bot}'s files changes.`;
+export const removeStepsLine = (bot: string) => `${bot} stops following these steps.`;
+export const removedLine = (name: string) => `Removed ${name}.`;
+export const MEMORY_REMOVED = "Memory removed.";
+/** A file changed while its Remove card was open: the card closed, and nothing was removed. */
+export const notRemovedLine = (name: string, bot: string, missing: boolean) =>
+  `${name} changed, so it wasn't removed.${missing ? "" : ` It's still in ${bot}'s files.`}`;
+/** A memory whose file was removed: said under it, so it isn't taken for the file. */
+export const fileGoneLine = (file: string) =>
+  `${file} was removed. This stays until you remove it.`;
+
+/** A read of a file that failed, and what the person can do. */
+export const fileGoneTitle = (file: string, bot: string) => `${file} isn't in ${bot}'s files now.`;
+export const FILE_GONE_NEXT = "Add it again above to use it.";
+export const readFailedTitle = (file: string) => `Couldn't open ${file}.`;
+export const READ_FAILED_NEXT = "Try again. If it keeps failing, remove it and add it again.";
+export const TRY_AGAIN = "Try again";
+export const listFailed = (reason: string) => `Couldn't read what's here. ${reason}`;

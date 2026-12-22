@@ -4,11 +4,11 @@
 
 import { createServer, Socket, type Server } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
+import { EngineProxy } from "../simulator/engine-proxy.ts";
 import {
   attemptsNotice,
+  closeWithin,
   countAttempts,
-  deadPort,
-  Proxy,
   retriedAtOnce,
   RETRY_AT_ONCE_MS,
 } from "../simulator/harness.ts";
@@ -18,7 +18,8 @@ const SHOWN = 1_000_000;
 const TAPPED = SHOWN + 3_000;
 
 describe("retriedAtOnce", () => {
-  it("passes Retry now's attempt and the reset backoff's next one, a second later", () => {
+  it("#3707: recognises the engine client's first retry after half a second", () => {
+    expect(retriedAtOnce([SHOWN + 2_000, SHOWN + 2_500], SHOWN, TAPPED)).toBe(true);
     expect(retriedAtOnce([SHOWN + 2_000, SHOWN + 3_100], SHOWN, TAPPED)).toBe(true);
   });
 
@@ -30,8 +31,8 @@ describe("retriedAtOnce", () => {
   });
 
   it("passes however long the runner took from the strip to the end of the tap's steps", () => {
-    // The backoff's own attempts at 10 s and 37 s, the tap at 60 s, its steps ending at 70 s.
-    const attempts = [10_000, 37_000, 60_200, 61_300, 63_500].map((ms) => SHOWN + ms);
+    // The backoff's own attempts at 10 s and 40 s, the tap at 60 s, its steps ending at 70 s.
+    const attempts = [10_000, 40_000, 60_200, 60_700, 61_700].map((ms) => SHOWN + ms);
     expect(retriedAtOnce(attempts, SHOWN, SHOWN + 70_000)).toBe(true);
   });
 
@@ -40,8 +41,8 @@ describe("retriedAtOnce", () => {
     expect(retriedAtOnce(attempts, SHOWN, TAPPED)).toBe(true);
   });
 
-  it("fails when Retry now did nothing: the backoff's own attempts are 25 s or more apart", () => {
-    const attempts = [9_000, 34_000, 59_000, 89_000].map((ms) => SHOWN + ms);
+  it("fails when Retry now did nothing: the engine client keeps its long waits", () => {
+    const attempts = [9_000, 39_000, 69_000, 99_000].map((ms) => SHOWN + ms);
     expect(retriedAtOnce(attempts, SHOWN, TAPPED)).toBe(false);
     expect(retriedAtOnce(attempts, SHOWN, SHOWN + 90_000)).toBe(false);
   });
@@ -100,9 +101,17 @@ describe("countAttempts", () => {
     for (const close of closes.splice(0)) await close();
   });
 
+  it("F-557: a close bounded in time leaves no timer once it is done", async () => {
+    const timers = () => process.getActiveResourcesInfo().filter((each) => each === "Timeout");
+    // Done at once, so nothing but the close runs in between: no other timer comes or goes.
+    const before = timers().length;
+    await closeWithin(Promise.resolve(), 60_000);
+    expect(timers()).toHaveLength(before);
+  });
+
   it("counts each request for a WebSocket and drops its connection, and drops others uncounted", async () => {
-    const port = await deadPort();
-    const counted = await countAttempts(port);
+    const counted = await countAttempts(0);
+    const { port } = counted;
     closes.push(counted.close);
     const before = Date.now();
     await send(port, UPGRADE);
@@ -115,17 +124,18 @@ describe("countAttempts", () => {
     expect(counted.attempts[1]).toBeLessThanOrEqual(Date.now());
   });
 
-  it("passes nothing on to the gateway", async () => {
+  it("passes nothing on to the engine", async () => {
     let reached = 0;
-    const gateway: Server = createServer((socket) => {
+    const engine: Server = createServer((socket) => {
       reached += 1;
       socket.destroy();
     });
-    await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
-    closes.push(() => new Promise<void>((resolve) => gateway.close(() => resolve())));
-    const proxy = new Proxy((gateway.address() as { port: number }).port);
+    await new Promise<void>((resolve) => engine.listen(0, "127.0.0.1", resolve));
+    closes.push(() => new Promise<void>((resolve) => engine.close(() => resolve())));
+    const port = (engine.address() as { port: number }).port;
+    const proxy = new EngineProxy(`ws://127.0.0.1:${port}/ws`, "pair");
     await proxy.start();
-    closes.push(() => proxy.stop());
+    closes.push(() => proxy.cut());
     await proxy.cut();
     const counted = await countAttempts(proxy.port);
     closes.push(counted.close);
@@ -133,20 +143,21 @@ describe("countAttempts", () => {
     await send(proxy.port, UPGRADE);
     expect(counted.attempts).toHaveLength(1);
     expect(reached).toBe(0);
-    expect(proxy.connections).toBe(0);
+    expect(proxy.upgrades).toHaveLength(0);
   });
 
   it("frees the port when closed, so the proxy is restored there", async () => {
     let reached = 0;
-    const gateway: Server = createServer((socket) => {
+    const engine: Server = createServer((socket) => {
       reached += 1;
       socket.destroy();
     });
-    await new Promise<void>((resolve) => gateway.listen(0, "127.0.0.1", resolve));
-    closes.push(() => new Promise<void>((resolve) => gateway.close(() => resolve())));
-    const proxy = new Proxy((gateway.address() as { port: number }).port);
+    await new Promise<void>((resolve) => engine.listen(0, "127.0.0.1", resolve));
+    closes.push(() => new Promise<void>((resolve) => engine.close(() => resolve())));
+    const port = (engine.address() as { port: number }).port;
+    const proxy = new EngineProxy(`ws://127.0.0.1:${port}/ws`, "pair");
     await proxy.start();
-    closes.push(() => proxy.stop());
+    closes.push(() => proxy.cut());
     await proxy.cut();
     const counted = await countAttempts(proxy.port);
     await counted.close();
@@ -157,6 +168,5 @@ describe("countAttempts", () => {
     await new Promise<void>((resolve) => app.connect(proxy.port, "127.0.0.1", resolve));
     await expect.poll(() => reached, { timeout: 5_000 }).toBe(1);
     app.destroy();
-    expect(proxy.connections).toBe(1);
   });
 });

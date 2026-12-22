@@ -4,6 +4,7 @@
 
 import { expect, test, type Locator } from "@playwright/test";
 import { seedBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 
@@ -12,7 +13,7 @@ test("a task on the engine has no Computer tab and no gateway menu item", async 
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Iris\b/ })
+    .getByRole("button", { name: /^Iris(,|$)/ })
     .click();
   await expect(page.getByTestId("transcript")).toBeVisible();
 
@@ -20,14 +21,14 @@ test("a task on the engine has no Computer tab and no gateway menu item", async 
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
   await expect(pane).toBeVisible();
   const tabs = pane.getByRole("tablist", { name: "Work" });
-  await expect(tabs.getByRole("tab")).toHaveText(["Library", "Instructions", "Details"]);
+  await expect(tabs.getByRole("tab")).toHaveText(["Library", "Details"]);
   await expect(pane.getByRole("tab", { name: /Computer/ })).toHaveCount(0);
 
   // The computer the engine runs on, and that it runs: no address.
   const connection = page.locator(".rail-footer .gateway-pill");
   await expect(connection).toHaveAccessibleName(/^This (Mac|PC|computer), running\.$/);
   await connection.click();
-  const menu = page.getByRole("menu", { name: "Machine and settings" });
+  const menu = page.getByRole("menu", { name: "Computer and settings" });
   await expect(menu.getByRole("menuitem", { name: "Settings" })).toBeVisible();
   for (const gone of [/gateway/, /^Disconnect$/, /^Get help/])
     await expect(menu.getByRole("menuitem", { name: gone })).toHaveCount(0);
@@ -41,7 +42,7 @@ test("a message on the engine takes a file: Attach files, and a pasted one goes 
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Wren\b/ })
+    .getByRole("button", { name: /^Wren(,|$)/ })
     .click();
   const field = page.getByTestId("composer-input");
   await expect(field).toBeVisible();
@@ -69,7 +70,7 @@ test("a message on the engine takes the engine's file limits: a 7 MB picture, an
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Moss\b/ })
+    .getByRole("button", { name: /^Moss(,|$)/ })
     .click();
   const field = page.getByTestId("composer-input");
   await expect(field).toBeVisible();
@@ -122,7 +123,7 @@ test("a bot on the engine is copied, exported and imported from its four places"
 }) => {
   await seedBot(URL, "Juno");
   await page.goto(URL);
-  const row = page.getByTestId("bot-list").getByRole("button", { name: /^Juno\b/ });
+  const row = page.getByTestId("bot-list").getByRole("button", { name: /^Juno(,|$)/ });
   await row.click();
   await expect(page.getByTestId("transcript")).toBeVisible();
   const item = (menu: Locator, name: string) => menu.getByRole("menuitem", { name, exact: true });
@@ -137,7 +138,7 @@ test("a bot on the engine is copied, exported and imported from its four places"
   // The bot's Settings tab, under Manage.
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
-  await pane.getByRole("button", { name: "Bot settings" }).click();
+  await openBotSettings(page);
   const settings = pane.getByTestId("bot-settings");
   await expect(settings.getByRole("heading", { name: "Manage" })).toBeVisible();
   await expect(settings.getByRole("button", { name: "Delete bot…" })).toBeVisible();
@@ -146,7 +147,7 @@ test("a bot on the engine is copied, exported and imported from its four places"
 
   // The connection menu.
   await page.locator(".rail-footer .gateway-pill").click();
-  const connection = page.getByRole("menu", { name: "Machine and settings" });
+  const connection = page.getByRole("menu", { name: "Computer and settings" });
   await expect(item(connection, "Import a bot file…")).toBeVisible();
   await noEmptyRule(connection);
   await page.keyboard.press("Escape");
@@ -165,6 +166,6 @@ test("a bot on the engine is copied, exported and imported from its four places"
   await dialog.getByTestId("copy-send").click();
   await expect(dialog).toHaveCount(0);
   await expect(
-    page.getByTestId("bot-list").getByRole("button", { name: /^Juno copy\b/ }),
+    page.getByTestId("bot-list").getByRole("button", { name: /^Juno copy(,|$)/ }),
   ).toHaveAttribute("aria-current", "true");
 });

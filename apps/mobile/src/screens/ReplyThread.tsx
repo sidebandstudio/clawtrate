@@ -1,10 +1,22 @@
 // A reply thread is a view of this task's loaded history. Its native sheet keeps the chat and
 // its draft mounted, and iOS handles a swipe to dismiss the same way as the close button.
-import { useState, useSyncExternalStore } from "react";
-import { Modal, ScrollView, View } from "react-native";
+import {
+  createContext,
+  useContext,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+} from "react";
+import {
+  Modal,
+  ScrollView,
+  View,
+  type AccessibilityActionEvent,
+  type AccessibilityActionInfo,
+  type PressableProps,
+} from "react-native";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
-import { Markdown } from "../components/Markdown.tsx";
 import { CloseIcon } from "../components/icons.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
 import { Button, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
@@ -23,6 +35,27 @@ import { S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ChatShownRow } from "../presentation/questions.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
 
+/** A message's choices as VoiceOver offers them on the message, and what each does. */
+export type Spoken = {
+  accessibilityActions: AccessibilityActionInfo[];
+  onAccessibilityAction: (event: AccessibilityActionEvent) => void;
+};
+
+/**
+ * Inside a bot's bubble that can be held: VoiceOver's custom actions for each part it reads, so
+ * its links stay parts of their own (`Markdown`).
+ */
+export const HeldText = createContext<Spoken | null>(null);
+
+export const useHeldText = () => useContext(HeldText);
+
+/** A held bubble's press: how long, and what the finger going down and staying does. */
+export type Press = Pick<PressableProps, "delayLongPress" | "onPressIn" | "onLongPress">;
+export const HeldPress = createContext<Press | null>(null);
+
+/** Inside a message of files alone that can be held: the hold, for a picture's own press. */
+export const useHeldPress = () => useContext(HeldPress);
+
 // One expanded message at a time. The same guarded whole read serves Copy and Select Text.
 type WholeRead = {
   current: () => boolean;
@@ -35,11 +68,11 @@ function Message({
   note,
   testID,
   role,
-  markdown = false,
+  markdown,
   files = [],
 }: {
   role?: "user" | "assistant";
-  markdown?: boolean;
+  markdown?: ReactElement | undefined;
   files?: string[];
   author: string;
   text: string;
@@ -48,7 +81,7 @@ function Message({
 }) {
   const { c } = useTheme();
   // Only a loaded bot bubble has interactive Markdown. Whole reads and file names stay literal.
-  const formatted = markdown && text.length > 0;
+  const formatted = markdown !== undefined;
   const plain = [formatted ? "" : text, ...files].filter(Boolean).join("\n\n");
   return (
     <View style={{ gap: S["space-1"] }}>
@@ -64,7 +97,7 @@ function Message({
           padding: S["space-3"],
         }}
       >
-        {formatted && <Markdown text={text} />}
+        {markdown}
         {(plain.length > 0 || !formatted) && (
           <Txt
             testID={formatted ? undefined : testID}
@@ -86,6 +119,7 @@ function Message({
 }
 
 export function ReplyThread({
+  renderMarkdown,
   chatRows,
   taskReadKey,
   messageId,
@@ -97,6 +131,7 @@ export function ReplyThread({
   onReply,
   onClose,
 }: {
+  renderMarkdown: (text: string) => ReactElement;
   chatRows: readonly ChatShownRow[];
   taskReadKey: string;
   messageId: string;
@@ -165,7 +200,14 @@ export function ReplyThread({
           author={author(row)}
           role={row.item.role === "user" ? "user" : "assistant"}
           text={body}
-          markdown={row.item.role === "assistant" && !whole && botBubbles.get(row.key) === body}
+          markdown={
+            row.item.role === "assistant" &&
+            !whole &&
+            body.length > 0 &&
+            botBubbles.get(row.key) === body
+              ? renderMarkdown(body)
+              : undefined
+          }
           files={files}
           note={note}
         />

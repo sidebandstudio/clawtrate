@@ -6,6 +6,7 @@
 import { readFileSync, statSync } from "node:fs";
 import type {
   EffortLevel,
+  HookInput,
   SDKControlInterruptResponse,
   SDKMessage,
   SDKRateLimitInfo,
@@ -21,29 +22,39 @@ import type {
   RequestAnswer,
   SessionEvent,
   SteerInput,
+  TokensUsed,
   TurnChoice,
   TurnEndedEvent,
   TurnFile,
   TurnInput,
 } from "../adapter.ts";
-import { UNHEARD_NOTICES } from "../adapter.ts";
+import { refusalNow, STOP_TASKS_WAIT_MS, UNHEARD_NOTICES } from "../adapter.ts";
 import { Secrets } from "../codex/scrub.ts";
 import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { forConversation, turnText } from "../context.ts";
 import { isPicture } from "../files.ts";
 import { OpenWork } from "../settle.ts";
 import { cleanText } from "../text.ts";
+import { addTokens, NO_TOKENS } from "../usage.ts";
 import { Asks } from "./asks.ts";
 import { engineServer } from "../engine-tools.ts";
 import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
-import { queryOptions, TOOL_SERVER_NAME, type QueryLike, type RunQuery } from "./launch.ts";
+import {
+  allowedWithTicket,
+  CLAUDE_ENGINE_TICKETS,
+  queryOptions,
+  refusedOption,
+  ticketHookOutput,
+  TOOL_SERVER_NAME,
+  type QueryLike,
+  type RunQuery,
+} from "./launch.ts";
 import { AsyncQueue } from "./queue.ts";
+import { conversationUsed, loopUsed } from "./usage.ts";
 import type { Clock } from "../clock.ts";
 
 /** What Claude Code writes to standard error when a conversation to resume is gone. */
 const NOT_FOUND = "No conversation found with session ID:";
-/** What Claude Code writes to standard error when it refuses the model or effort it was started with. */
-const REFUSED_OPTION = /option '--(model|effort)\b/;
 /** How long Claude Code has to take a change of model, effort or speed before a turn. */
 export const CHANGE_DEADLINE_MS = 30_000;
 /**
@@ -95,6 +106,14 @@ interface Turn {
   stopping: boolean;
   /** Claude Code is being told the turn's model, effort or speed; nothing is sent yet. */
   choosing: boolean;
+  /** Stopping, Claude Code has answered for the turn itself: its result came, or it had nothing. */
+  answered: boolean;
+  /** Stopping, the tasks Claude Code was asked to end and has not said ended. */
+  readonly ending: Set<string>;
+  /** Stopping, `STOP_TASKS_WAIT_MS` has passed since the Stop. */
+  late: boolean;
+  /** What its results so far say its own model loop used (`loopUsed`). */
+  used: TokensUsed;
   /**
    * The turn's input and its message's uuid, when it went to a resumed conversation without the
    * conversation so far: should that conversation be gone, it is pushed again with it.
@@ -104,12 +123,28 @@ interface Turn {
   readonly end: () => void;
 }
 
+/**
+ * A task Claude Code said it runs: a helper agent, a shell command, or work of another kind. Only a
+ * shell command an earlier turn started is left running by a Stop; a task never seen starting in a
+ * turn is not known to be an earlier one's.
+ */
+interface ProgramTask {
+  /** A shell command (`local_bash`); anything else thinks, or is not known not to. */
+  command: boolean;
+  /** The turn that was running when Claude Code said it started; null when none was. */
+  startedIn: string | null;
+  /** Running in the background, out of any turn's tool call. */
+  background: boolean;
+}
+
 export interface SessionDeps {
   readonly executable: string;
   readonly run: RunQuery;
   readonly log: (line: string) => void;
   readonly newUuid: () => string;
   readonly clock: Clock;
+  /** Gives each call of the engine's tool its ticket; `CLAUDE_ENGINE_TICKETS` when not given. */
+  readonly engineTickets?: boolean;
 }
 
 export class ClaudeSession implements AgentSession {
@@ -123,6 +158,7 @@ export class ClaudeSession implements AgentSession {
   #query: QueryLike | null = null;
   /** Settles once the current query's output has ended and the session has told it. */
   #queryEnded: Promise<void> = Promise.resolve();
+  #initialized: Promise<void> | undefined;
   #prompts = new AsyncQueue<SDKUserMessage>();
   #translator: Translator;
   #limit: SDKRateLimitInfo | undefined;
@@ -145,24 +181,32 @@ export class ClaudeSession implements AgentSession {
   #offers: Offers = { rows: null, changed: false, names: null, skills: [], terminal: [] };
   /** The list last reported, as JSON. */
   #reported: string | null = null;
+  #toolsReported: string | null = null;
   /** Notices said before anyone listened, at most `UNHEARD_NOTICES`, for the first listener. */
   #unheard: AgentEvent[] = [];
   /** By agent session, the tool servers said not to have started: each is said once. */
   readonly #failedServers = new Map<string, Set<string>>();
+  /** The agent sessions whose server under the engine's tool server's name was said to be up. */
+  readonly #engineToolsSaid = new Set<string>();
   /** The agent sessions whose model has been said: none is said again. */
   readonly #modelSaid = new Set<string>();
+  /** The tasks this program said it runs and has not said ended, by Claude Code's own id. */
+  readonly #tasks = new Map<string, ProgramTask>();
 
   constructor(input: OpenSessionInput, deps: SessionDeps) {
     this.#input = input;
     this.#deps = deps;
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
-    this.#translator = new Translator(this.#secrets, engineServer(input)?.name);
+    this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
+      this.#asks.blocked(id),
+    );
     this.#asks = new Asks(
       (event) => this.#emit(event),
       input.permissionMode === "ask",
       input.filesFolder,
       input.cwd,
       engineServer(input),
+      input.rules,
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
@@ -199,6 +243,10 @@ export class ClaudeSession implements AgentSession {
       begun: false,
       stopping: false,
       choosing: false,
+      answered: false,
+      ending: new Set(),
+      late: false,
+      used: NO_TOKENS,
       ended,
       end,
     };
@@ -212,6 +260,8 @@ export class ClaudeSession implements AgentSession {
       turn.choosing = false;
       // Stopped, closed or ended by the program's end meanwhile.
       if (this.#turn !== turn) return;
+      // Its prompt never goes: this returns once the turn has ended, as for one stopped at once.
+      if (turn.stopping) return turn.ended;
       if (changed === "refused") {
         // Claude Code would not take it; its words are not passed on.
         return this.#endTurn(turn, { outcome: "failed", failure: { kind: "model_refused" } });
@@ -225,6 +275,8 @@ export class ClaudeSession implements AgentSession {
         });
       }
     }
+    // Read after any change it waited on.
+    if (!this.#maySend(turn)) return;
     const message = this.#message(forConversation(input, this.#resumed));
     if (this.#resumed && input.history !== undefined) turn.given = { uuid: message.uuid!, input };
     this.#push(turn, message);
@@ -277,21 +329,35 @@ export class ClaudeSession implements AgentSession {
   async steerTurn(input: SteerInput): Promise<void> {
     const turn = this.#turn;
     if (!turn) throw new Error("no turn is running");
+    this.#input.beforeActing?.();
     this.#push(turn, { ...this.#message(input), priority: "next" });
   }
 
   /**
    * Resolves once the turn has ended. A stop asked before Claude Code has taken the turn's prompt
-   * waits until it has, then is sent.
+   * waits until it has, then is sent. Every task Claude Code runs is asked to end with it, but a
+   * shell command an earlier turn started; the turn ends once Claude Code says each has ended, or
+   * once the program is ended for not saying so within `STOP_TASKS_WAIT_MS` of the Stop.
    */
   async interruptTurn(): Promise<void> {
     const turn = this.#turn;
     if (!turn) return;
-    // Nothing reached Claude Code yet: the turn ends here.
-    if (turn.choosing) return this.#endTurn(turn, { outcome: "stopped" });
     if (!turn.stopping) {
       turn.stopping = true;
-      if (turn.begun) this.#interrupt();
+      // Counted from the Stop: what is still not said ended then goes with the program.
+      void this.#deps.clock.sleep(STOP_TASKS_WAIT_MS).then(() => {
+        turn.late = true;
+        this.#settle(turn);
+      });
+      for (const [id, task] of this.#tasks) {
+        if (task.command && task.startedIn !== null && task.startedIn !== turn.id) continue;
+        this.#endTask(turn, id);
+      }
+      // Nothing reached Claude Code yet: it has nothing to answer for the turn.
+      if (turn.choosing) {
+        turn.answered = true;
+        this.#settle(turn);
+      } else if (turn.begun) this.#interrupt();
     }
     await turn.ended;
   }
@@ -314,33 +380,84 @@ export class ClaudeSession implements AgentSession {
   }
 
   #start(resumeSessionId: string | undefined) {
+    this.#input.beforeActing?.();
     const { resumeSessionId: _stored, model: _model, effort: _effort, ...fresh } = this.#input;
     const chosen = { ...fresh, ...this.#inForce };
     const input = resumeSessionId === undefined ? chosen : { ...chosen, resumeSessionId };
     const options = queryOptions(input, this.#deps.executable, {
-      canUseTool: (toolName, toolInput, options) =>
-        this.#asks.decide(this.#turn?.id ?? null, toolName, toolInput, options),
+      canUseTool: async (toolName, toolInput, options) => {
+        // What still asks once the turn is being stopped is declined, with no card.
+        const turnId = this.#turn?.stopping === false ? this.#turn.id : null;
+        const answer = await this.#asks.decide(turnId, toolName, toolInput, options);
+        if (answer.behavior === "deny") return answer;
+        if (refusalNow(input) !== undefined) {
+          return {
+            behavior: "deny",
+            message: "The session can no longer act.",
+            toolUseID: options.toolUseID,
+          };
+        }
+        const tickets = (this.#deps.engineTickets ?? CLAUDE_ENGINE_TICKETS) && input.toolServer;
+        return tickets
+          ? allowedWithTicket(tickets, turnId, toolName, options.toolUseID, answer)
+          : answer;
+      },
       beforeTool: (hookInput) => this.#asks.beforeTool(this.#turn?.id ?? null, hookInput),
+      ...((this.#deps.engineTickets ?? CLAUDE_ENGINE_TICKETS) && input.toolServer?.ticket
+        ? {
+            ticketTool: async (hookInput: HookInput) =>
+              ticketHookOutput(input.toolServer, this.#turn?.id ?? null, hookInput),
+          }
+        : {}),
       stderr: (data) => (this.#stderr = (this.#stderr + data).slice(-STDERR_TAIL)),
     });
     this.#prompts = new AsyncQueue<SDKUserMessage>();
-    this.#translator = new Translator(this.#secrets, engineServer(input)?.name);
+    this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
+      this.#asks.blocked(id),
+    );
     this.#answering = null;
     this.#stderr = "";
-    const query = this.#deps.run({ prompt: this.#prompts, options });
+    // What a program runs ends with it; a new one says what it runs from its start.
+    this.#tasks.clear();
+    const prompt = input.beforeActing ? this.#deliver(this.#prompts) : this.#prompts;
+    const query = this.#deps.run({ prompt, options });
     this.#query = query;
     this.#offers = { rows: null, changed: false, names: null, skills: [], terminal: [] };
     this.#queryEnded = this.#read(query);
     // The SDK keeps the answer to the start request it already sent: nothing more is asked.
-    query.initializationResult?.().then(
+    this.#initialized = query.initializationResult?.().then(
       (result) => {
         if (this.#query !== query || this.#offers.changed) return;
         if (!Array.isArray(result?.commands)) return;
         this.#offers.rows = result.commands;
         this.#offered();
       },
-      () => {},
+      () => {
+        if (input.beforeActing && this.#query === query) {
+          query.close();
+          this.#ended();
+        }
+      },
     );
+  }
+
+  // The SDK can take messages before it finishes starting and send them later without asking us.
+  async *#deliver(prompts: AsyncQueue<SDKUserMessage>) {
+    for await (const message of prompts) {
+      await this.#initialized;
+      if (this.#prompts !== prompts || !this.#query) return;
+      if (!this.#turn?.outstanding.includes(message.uuid!)) continue;
+      if (!this.#maySend(this.#turn)) return;
+      yield message;
+    }
+  }
+
+  #maySend(turn: Turn): boolean {
+    const refused = refusalNow(this.#input);
+    if (refused === undefined) return true;
+    this.#endTurn(turn, { outcome: "failed", failure: { kind: "other", message: refused } });
+    void this.close();
+    return false;
   }
 
   async #read(query: QueryLike) {
@@ -382,6 +499,7 @@ export class ClaudeSession implements AgentSession {
         });
       }
       this.#toolServers(message.session_id, servers);
+      this.#tools(message.tools, servers);
       const listed = (value: unknown) => (Array.isArray(value) ? (value as string[]) : null);
       this.#offers.names = listed(message.slash_commands);
       this.#offers.skills = listed(message.skills) ?? [];
@@ -395,6 +513,7 @@ export class ClaudeSession implements AgentSession {
       this.#offered();
       return;
     }
+    if (message.type === "system" && this.#tracked(message)) return;
     if (message.type === "rate_limit_event") {
       this.#limit = message.rate_limit_info;
       this.#learnLimits(message.rate_limit_info);
@@ -450,12 +569,39 @@ export class ClaudeSession implements AgentSession {
     this.#emit({ type: "commands", commands });
   }
 
+  /** Reports the tools the first frame lists and its tool servers, when they differ from the last report. */
+  #tools(given: unknown, servers: readonly ToolServer[]) {
+    // A frame that lists none says nothing of them.
+    if (!Array.isArray(given)) return;
+    const engine = engineServer(this.#input)?.name;
+    const own = (name: string) => engine !== undefined && name.startsWith(`mcp__${engine}__`);
+    const names = given.filter((name) => typeof name === "string");
+    const tools = [
+      ...new Set([
+        ...names.filter((name) => !own(name)),
+        ...servers.flatMap(({ name }) => (name === engine ? [] : [`mcp__${name}`])),
+      ]),
+    ];
+    const shown = JSON.stringify(tools);
+    if (shown === this.#toolsReported) return;
+    this.#toolsReported = shown;
+    this.#emit({ type: "tools", tools });
+  }
+
   /**
    * Says each tool server the first frame gives as `failed`, once per name in an agent session; not
    * one that needs a sign-in or is still starting. A resumed session says its own like any other:
-   * the engine's record keeps a name from being said twice for one session.
+   * the engine's record keeps a name from being said twice for one session. For a session given
+   * the engine's tool server, says once an agent session that the server under its name is
+   * connected: the engine knows whether that server is its own.
    */
   #toolServers(sessionId: string, servers: readonly ToolServer[]) {
+    const engine = engineServer(this.#input)?.name;
+    const up = servers.some(({ name, status }) => name === engine && status === "connected");
+    if (up && !this.#engineToolsSaid.has(sessionId)) {
+      this.#engineToolsSaid.add(sessionId);
+      this.#emit({ type: "notice", notice: { kind: "engine_tools_ready" } });
+    }
     const said = this.#failedServers.get(sessionId) ?? new Set<string>();
     this.#failedServers.set(sessionId, said);
     for (const { name, status } of servers) {
@@ -536,7 +682,13 @@ export class ClaudeSession implements AgentSession {
     if (!turn) return;
     // The result of a message of an ended turn, such as a steer that ran after a stop.
     if (stamp.length > 0 ? answering !== turn : answering === "ended") return;
-    if (turn.stopping) return this.#endTurn(turn, { outcome: "stopped" });
+    this.#used(turn, result);
+    if (turn.stopping) {
+      // First what ends with the turn: past the wait, one of those still counted would end the program.
+      this.#foregroundEnded();
+      turn.answered = true;
+      return this.#settle(turn);
+    }
     if (stamp.length > 0) {
       turn.outstanding = turn.outstanding.filter((uuid) => !stamp.includes(uuid));
     } else if (result.subtype === "error_during_execution" && turn.outstanding.length > 1) {
@@ -552,17 +704,39 @@ export class ClaudeSession implements AgentSession {
     this.#endTurn(turn, { outcome: "failed", failure });
   }
 
+  /** Says the conversation's running total, when the turn's result gives one. */
+  #used(turn: Turn, result: SDKResultMessage) {
+    turn.used = addTokens(turn.used, loopUsed(result));
+    const count = conversationUsed(result);
+    if (count === undefined) return;
+    this.#emit({
+      type: "usage",
+      turnId: turn.id,
+      of: "conversation",
+      count,
+      atLeast: turn.used,
+      covers: "whole",
+    });
+  }
+
   /** The query ended: Claude Code's program is gone. */
   #ended() {
     this.#query = null;
     const turn = this.#turn;
-    if (this.#missing || (this.#resuming && this.#stderr.includes(NOT_FOUND))) {
+    // A fresh conversation only while the program may still act: otherwise it ends as any end does.
+    const missing = this.#missing || (this.#resuming && this.#stderr.includes(NOT_FOUND));
+    if (missing && refusalNow(this.#input) === undefined) {
       this.#missing = false;
       this.#resuming = false;
       this.#resumed = false;
       this.#emit({ type: "session", status: "ready", conversationGone: true });
       this.#prompts.end();
-      this.#start(undefined);
+      if (this.#state.status === "closed") return;
+      try {
+        this.#start(undefined);
+      } catch {
+        return this.#finish();
+      }
       if (turn) {
         turn.begun = false;
         turn.outstanding = [];
@@ -581,9 +755,15 @@ export class ClaudeSession implements AgentSession {
       }
       return;
     }
+    this.#finish();
+  }
+
+  #finish() {
     this.#prompts.end();
+    this.#tasks.clear();
+    const turn = this.#turn;
     if (turn) {
-      const kind = REFUSED_OPTION.test(this.#stderr) ? "model_refused" : "process_ended";
+      const kind = refusedOption(this.#stderr) ? "model_refused" : "process_ended";
       this.#endTurn(
         turn,
         turn.stopping ? { outcome: "stopped" } : { outcome: "failed", failure: { kind } },
@@ -654,6 +834,96 @@ export class ClaudeSession implements AgentSession {
     query.interrupt({ cancelQueued: true }).then(survivors, () => {});
   }
 
+  /**
+   * Keeps what Claude Code says of the tasks it runs; true for a frame that says only that. A task
+   * started while a turn stops is asked to end at once.
+   */
+  #tracked(message: Extract<SDKMessage, { type: "system" }>): boolean {
+    const turn = this.#turn;
+    switch (message.subtype) {
+      case "task_started": {
+        const { task_id: id, task_type: type, is_backgrounded: background } = message;
+        const known = this.#tasks.get(id);
+        this.#tasks.set(id, {
+          command: type === undefined ? known?.command === true : type === "local_bash",
+          startedIn: turn?.id ?? null,
+          background: background === true || known?.background === true,
+        });
+        if (turn?.stopping) this.#endTask(turn, id);
+        return true;
+      }
+      case "task_updated": {
+        const { status, is_backgrounded: background } = message.patch;
+        if (status === "completed" || status === "failed" || status === "killed") {
+          this.#taskEnded(message.task_id);
+          return true;
+        }
+        const known = this.#tasks.get(message.task_id);
+        if (known !== undefined && background !== undefined) known.background = background;
+        return true;
+      }
+      case "task_notification":
+        this.#taskEnded(message.task_id);
+        return true;
+      case "background_tasks_changed": {
+        // The whole set of what runs in the background: one left out has ended; one never seen
+        // starting is not known to be an earlier turn's.
+        const listed = new Map(message.tasks.map((task) => [task.task_id, task]));
+        for (const [id, task] of this.#tasks) {
+          if (task.background && !listed.has(id)) this.#taskEnded(id);
+        }
+        for (const [id, task] of listed) {
+          const known = this.#tasks.get(id);
+          if (known !== undefined) {
+            known.background = true;
+            continue;
+          }
+          this.#tasks.set(id, {
+            command: task.task_type === "local_bash",
+            startedIn: null,
+            background: true,
+          });
+          if (turn?.stopping) this.#endTask(turn, id);
+        }
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+
+  /** Asks Claude Code to end one task, for the stopping `turn`, which then waits for it. */
+  #endTask(turn: Turn, id: string) {
+    if (turn.ending.has(id)) return;
+    turn.ending.add(id);
+    void this.#query?.stopTask?.(id).catch(() => {});
+  }
+
+  /** Work a tool call waited on ends with its turn, said or not. */
+  #foregroundEnded() {
+    for (const [id, task] of this.#tasks) if (!task.background) this.#taskEnded(id);
+  }
+
+  #taskEnded(id: string) {
+    this.#tasks.delete(id);
+    const turn = this.#turn;
+    if (turn?.ending.delete(id)) this.#settle(turn);
+  }
+
+  /**
+   * The stopping turn ends once Claude Code has answered for it and said every task it was asked to
+   * end has ended; or, answered past `STOP_TASKS_WAIT_MS`, by ending the program. One that never
+   * answers for the turn is the engine's to close.
+   */
+  #settle(turn: Turn) {
+    if (this.#turn !== turn || !turn.answered) return;
+    if (turn.ending.size === 0) return this.#endTurn(turn, { outcome: "stopped" });
+    if (!turn.late) return;
+    // Not said ended in time: the program is ended, and everything it runs with it; the turn reads
+    // stopped, as Claude Code answered for it.
+    void this.close();
+  }
+
   #sent(uuid: string): boolean {
     return (
       this.#endedUuids.has(uuid) || (this.#turn?.messages.some((m) => m.uuid === uuid) ?? false)
@@ -663,6 +933,7 @@ export class ClaudeSession implements AgentSession {
   #endTurn(turn: Turn, ending: Ending) {
     if (this.#turn !== turn) return;
     this.#turn = null;
+    this.#foregroundEnded();
     for (const message of turn.messages) this.#endedUuids.add(message.uuid!);
     if (this.#answering === turn) this.#answering = "ended";
     this.#asks.forget(turn.id);

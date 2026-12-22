@@ -1,6 +1,7 @@
 // Parity rows for reading a transcript: the task's header, stamps, bubbles,
 // markdown and wide tables, progress narration, and find.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -78,7 +79,7 @@ test("F-059: the task's header shows context use as tokens used out of the windo
   // Marlow's gateway reports none: the header has no context line, and says nothing in its place.
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Marlow\b/ })
+    .getByRole("button", { name: /^Marlow(,|$)/ })
     .click();
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await expect(page.getByTestId("task-context")).toHaveCount(0);
@@ -147,6 +148,8 @@ test("F-063: centred grey stamps separate blocks: before the first message and a
 test("F-064: your messages are right-aligned round bubbles in the accent, and the appearance choice turns them neutral", async ({
   page,
 }) => {
+  // The original column is still available with Colors only.
+  await page.addInitScript(() => localStorage.setItem("clawtrate.extended", "off"));
   await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
   const bubble = page.locator('.msg[data-role="user"] .bubble').last();
   const column = await rect(page.locator(".transcript-inner"));
@@ -165,14 +168,17 @@ test("F-064: your messages are right-aligned round bubbles in the accent, and th
       return color;
     }),
   );
-  // The choice is in Settings, Appearance.
+  // The choice is in Settings, Appearance. Its colours fade for a moment; they are read once the
+  // fade's class is gone.
   const choose = async (name: "Accent" | "Neutral") => {
     await page.keyboard.press("ControlOrMeta+,");
     await page.getByRole("button", { name: "Appearance", exact: true }).click();
-    await page
+    const radio = page
       .getByRole("radiogroup", { name: "Your messages" })
-      .getByRole("radio", { name })
-      .click();
+      .getByRole("radio", { name });
+    await radio.click();
+    await expect(radio).toBeChecked();
+    await expect(page.locator("html")).not.toHaveClass(/(^|\s)ts-switching(\s|$)/);
   };
   await choose("Neutral");
   // Neutral is the inverse fill: black with white text in the light theme.
@@ -190,6 +196,8 @@ test("F-064: your messages are right-aligned round bubbles in the accent, and th
 test("F-065: every message of the bot's is drawn one way, short notes and a structured answer alike, with no bubble on the column", async ({
   page,
 }) => {
+  // The original column is still available with Colors only.
+  await page.addInitScript(() => localStorage.setItem("clawtrate.extended", "off"));
   await openFixture(page, `scene=main&${PIP_WEEK}`, "light");
   await atTop(page);
   const column = await rect(page.locator(".transcript-inner"));
@@ -211,24 +219,25 @@ test("F-065: every message of the bot's is drawn one way, short notes and a stru
   const table = bubbles.nth(3).locator("table");
   await expect(table.locator("th")).toHaveCount(8);
   await expect(table.locator("tbody tr")).toHaveCount(3);
-  // The wide table takes the room beside the message: its bubble is wider
-  // than a bubble of text may be, up to the column, and the text keeps its measure.
+  // A reply with a table spans the full column, table and surrounding words alike.
   const wide = await rect(bubbles.nth(3));
   expect(wide.width).toBeGreaterThan(640);
   expect(wide.x + wide.width).toBeLessThanOrEqual(column.x + column.width - 20 + 1);
   const paragraph = await rect(bubbles.nth(3).locator("p"));
-  expect(paragraph.width).toBeLessThanOrEqual(612);
-  // A short table uses the same column while the words around it keep their measure.
+  expect(Math.abs(paragraph.width - wide.width)).toBeLessThanOrEqual(1);
+  // A short table uses the same column and keeps its surrounding words at the same width.
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Otto\b/ })
+    .getByRole("button", { name: /^Otto(,|$)/ })
     .click();
   await page.getByRole("list", { name: "Otto's tasks" }).getByText("Disk almost full").click();
   const disk = page
     .locator('.msg[data-role="assistant"] .bubble')
     .filter({ has: page.locator("table") });
   expect(Math.abs((await rect(disk)).width - wide.width)).toBeLessThanOrEqual(1);
-  expect((await rect(disk.locator(".md > p").first())).width).toBeLessThanOrEqual(612);
+  expect(
+    Math.abs((await rect(disk.locator(".md > p").first())).width - wide.width),
+  ).toBeLessThanOrEqual(1);
 });
 
 test("F-065: bot replies render bold, emphasis, links, inline code, headings, lists and code blocks", async ({
@@ -347,12 +356,9 @@ test("F-076: Cmd/Ctrl+F finds text in the open conversation", async ({ page }) =
   const { top } = await highlighted();
   expect(top!).toBeGreaterThan(box.y + 98 - 1);
   expect(top!).toBeLessThan(box.y + box.height);
-  // A match inside a closed action card opens the card: its line, then its result.
+  // Without Show commands the chat draws no action cards, so words only in one aren't found (#3888).
   await field.fill("Permission denied");
-  await expect(count).toHaveText("1 of 2");
-  await page.keyboard.press("Enter");
-  await expect(count).toHaveText("2 of 2");
-  await expect(page.locator("details.action[open]")).toHaveCount(1);
+  await expect(count).toHaveText("No matches");
   await field.fill("no such words here");
   await expect(count).toHaveText("No matches");
   await expect(page.getByRole("button", { name: "Next match" })).toBeDisabled();
@@ -362,6 +368,16 @@ test("F-076: Cmd/Ctrl+F finds text in the open conversation", async ({ page }) =
   await expect(page.locator(".title-pill")).toBeVisible();
   await expect(transcript).toBeFocused();
   expect((await highlighted()).all).toBe(0);
+  // With it on, a match inside a closed action card opens the card: its line, then its result.
+  await openFixture(page, `scene=main&${OTTO_DISK}&commands=show`, "light");
+  await settle(page);
+  await transcript.focus();
+  await page.keyboard.press("ControlOrMeta+F");
+  await field.fill("Permission denied");
+  await expect(count).toHaveText("1 of 2");
+  await page.keyboard.press("Enter");
+  await expect(count).toHaveText("2 of 2");
+  await expect(page.locator("details.action[open]")).toHaveCount(1);
 });
 
 test("F-076: find reads text as it is rendered, across bold, emphasis, links and inline code, but not from one block into the next", async ({
@@ -414,4 +430,322 @@ test("F-076: find reads text as it is rendered, across bold, emphasis, links and
     return [contents.querySelector("a")?.textContent, contents.querySelector("code")?.textContent];
   });
   expect(covered).toEqual(["the library's help page", "Add a library"]);
+});
+
+test.describe("Closing Find in a chat you can write in", () => {
+  const WRITABLE = `scene=main&${OTTO_DISK}&engine=on&panel=closed&access=admin`;
+  type Held = { held: FrameRequestCallback[]; own: typeof requestAnimationFrame };
+  // The next frame is held, as on a busy machine, and run when the test says.
+  const holdFrames = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as Held;
+      w.held = [];
+      w.own = window.requestAnimationFrame.bind(window);
+      window.requestAnimationFrame = (run) => (w.held.push(run), 0);
+    });
+  const runFrames = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as Held;
+      window.requestAnimationFrame = w.own;
+      for (const run of w.held.splice(0)) run(performance.now());
+    });
+  const openFind = async (page: Page) => {
+    await openFixture(page, WRITABLE, "light");
+    await expect(page.locator(".composer-input")).toBeVisible();
+    await page.locator(".transcript").focus();
+    await page.keyboard.press("ControlOrMeta+F");
+    await expect(page.getByRole("textbox", { name: "Find in conversation" })).toBeFocused();
+  };
+
+  test("#3433: Escape gives focus back to the transcript that opened Find, not the message field", async ({
+    page,
+  }) => {
+    await openFind(page);
+    await holdFrames(page);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("find-bar")).toHaveCount(0);
+    await runFrames(page);
+    await expect(page.locator(".transcript")).toBeFocused();
+  });
+
+  test("#3433: a click into the message field right after Escape keeps focus there", async ({
+    page,
+  }) => {
+    await openFind(page);
+    await holdFrames(page);
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("find-bar")).toHaveCount(0);
+    const message = page.locator(".composer-input");
+    await message.click();
+    await expect(message).toBeFocused();
+    await runFrames(page);
+    await expect(message).toBeFocused();
+  });
+});
+
+test.describe("A task with hundreds of messages", () => {
+  const LONG = `scene=main&${OTTO_DISK}&long=1000`;
+  const turn = (page: Page, note: number) =>
+    page.getByTestId("transcript-turn").filter({ hasText: `(note-${note})` });
+  const allDrawn = (page: Page) =>
+    expect(page.getByTestId("transcript-turn")).toHaveCount(1000, { timeout: 20_000 });
+
+  test("#3090: it opens at its latest message and stays there while the older ones are drawn", async ({
+    page,
+  }) => {
+    await openFixture(page, LONG, "light");
+    await expect(turn(page, 1000)).toBeInViewport();
+    await allDrawn(page);
+    await settle(page);
+    await expect(turn(page, 1000)).toBeInViewport();
+    await expect(page.getByTestId("jump-latest")).toHaveCount(0);
+  });
+
+  test("#3464: opening a chat draws older messages while the newest reply changes every frame", async ({
+    page,
+  }) => {
+    await openFixture(page, "scene=main&bot=otto&task=agent:otto:main&long=100&search=on", "light");
+    // Let a batch take longer than a frame so the next word can interrupt it.
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Emulation.setCPUThrottlingRate", { rate: 3 });
+    const opened = await page.evaluate(async () => {
+      type Fixture = { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      const key = "agent:otto:disk-space";
+      document.querySelector<HTMLButtonElement>(`.rail [data-key="${key}"]`)!.click();
+      for (let i = 0; i < 120; i++) {
+        await new Promise(requestAnimationFrame);
+        if (document.querySelector('.transcript [data-item="long-1"]')) return true;
+        clawtrateFixture.setState((state) => {
+          const chat = state.transcripts[key]!;
+          const items = chat.items.slice();
+          items[items.length - 1] = {
+            ...items.at(-1)!,
+            blocks: [{ kind: "text", text: `Checking file ${i + 1}` }],
+          };
+          return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, items } } };
+        });
+      }
+      return false;
+    });
+    await cdp.detach();
+    expect(opened).toBe(true);
+    await expect(page.getByTestId("transcript-turn")).toHaveCount(100);
+    await expect(page.getByText(/Checking file \d+/)).toBeInViewport();
+  });
+
+  test("#3090: a reader scrolled back keeps their message in place while older ones are drawn above it", async ({
+    page,
+  }) => {
+    await openFixture(page, LONG, "light");
+    const transcript = page.getByTestId("transcript");
+    await transcript.evaluate((el) => {
+      el.scrollTop -= 1500;
+    });
+    await settle(page);
+    // Read as the next frame is drawn: a batch drawn since the last frame has moved the message
+    // until the transcript's own resize observer puts it back, and an observer made later runs
+    // after it.
+    const read = await transcript.evaluate(
+      (el) =>
+        new Promise<{ item: string; top: number }>((resolve) => {
+          const observer = new ResizeObserver(() => {
+            observer.disconnect();
+            const line = el.getBoundingClientRect().top + 200;
+            const at = [...el.querySelectorAll<HTMLElement>("[data-item]")].find(
+              (each) => each.getBoundingClientRect().top > line,
+            )!;
+            resolve({ item: at.dataset.item!, top: at.getBoundingClientRect().top });
+          });
+          observer.observe(el);
+        }),
+    );
+    await allDrawn(page);
+    await settle(page);
+    const top = await transcript.evaluate(
+      (el, item) => el.querySelector(`[data-item="${item}"]`)!.getBoundingClientRect().top,
+      read.item,
+    );
+    expect(Math.abs(top - read.top)).toBeLessThanOrEqual(4);
+  });
+
+  for (const [count, tracked] of [
+    [100, 91],
+    [200, 191],
+  ] as const) {
+    test(`#3399: at ${count} messages, a scroll between a batch's drawing and its correction moves the reader by the scroll alone`, async ({
+      page,
+    }) => {
+      // Opened from another task once the fonts are in, so the batches come after the scroll is set up.
+      await openFixture(page, `scene=main&bot=otto&task=agent:otto:rotate-logs&long=${count}`);
+      const moved = page.evaluate(
+        (item) =>
+          new Promise<{ before: number; scrolled: number }>((resolve) => {
+            const top = () =>
+              document.querySelector(`[data-item="${item}"]`)?.getBoundingClientRect().top;
+            // Read each frame before it is laid out again: the place as last painted.
+            let painted: number | undefined;
+            let frame = requestAnimationFrame(function read() {
+              painted = top() ?? painted;
+              frame = requestAnimationFrame(read);
+            });
+            // A batch's rows are in, its correction not yet run: the reader scrolls up.
+            const observer = new MutationObserver(() => {
+              const element = document.querySelector<HTMLElement>(".transcript");
+              if (!element || element.querySelectorAll("[data-item]").length < 80) return;
+              observer.disconnect();
+              cancelAnimationFrame(frame);
+              const before = element.scrollTop;
+              element.scrollTop -= 750;
+              resolve({ before: painted!, scrolled: before - element.scrollTop });
+            });
+            observer.observe(document.body, { childList: true, subtree: true });
+          }),
+        `long-${tracked}`,
+      );
+      await page.getByTestId("task").filter({ hasText: "Disk almost full" }).click();
+      const { before, scrolled } = await moved;
+      expect(scrolled).toBe(750);
+      await expect(page.getByTestId("transcript-turn")).toHaveCount(count, { timeout: 20_000 });
+      await settle(page);
+      const after = await page
+        .locator(`[data-item="long-${tracked}"]`)
+        .evaluate((el) => el.getBoundingClientRect().top);
+      expect(Math.abs(after - (before + 750))).toBeLessThanOrEqual(1);
+    });
+  }
+
+  test("#3464: a page of earlier history can lay out in sections without moving the line being read", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&long=100&search=on&panel=closed`, "light");
+    await expect(page.getByTestId("transcript-turn")).toHaveCount(100);
+    const transcript = page.getByTestId("transcript");
+    await transcript.evaluate((el) => (el.scrollTop = 100));
+    await settle(page);
+    const place = await transcript.evaluateHandle((el) => {
+      const row = el.querySelector('[data-item="long-3"]')!;
+      return { row, top: row.getBoundingClientRect().top };
+    });
+    await page.evaluate(() => {
+      type Fixture = { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const key = "agent:otto:disk-space";
+        const chat = state.transcripts[key]!;
+        const earlier = chat.items.map((item, index) => ({
+          ...item,
+          id: `older-${index}`,
+          timestamp: item.timestamp === null ? null : item.timestamp - 86_400_000,
+        }));
+        const items = [...earlier, ...chat.items];
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...chat, items } } };
+      });
+    });
+    await expect(page.getByTestId("transcript-turn")).toHaveCount(200);
+    await settle(page);
+    const moved = await place.evaluate(({ row, top }) =>
+      row.isConnected ? Math.abs(row.getBoundingClientRect().top - top) : Infinity,
+    );
+    expect(moved).toBeLessThanOrEqual(4);
+    const sections = transcript.locator('.history-section:has([data-item^="older-"])');
+    expect(await sections.count()).toBeGreaterThan(1);
+  });
+
+  test("#3090: Find reaches its first message as it opens, and Jump to latest goes back to the end", async ({
+    page,
+  }) => {
+    await openFixture(page, LONG, "light");
+    await page.getByTestId("transcript").focus();
+    await page.keyboard.press("ControlOrMeta+F");
+    await page.getByRole("textbox", { name: "Find in conversation" }).fill("(note-1)");
+    await expect(page.getByTestId("find-bar").getByRole("status")).toHaveText("1 of 1");
+    await expect(turn(page, 1)).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await page.getByTestId("jump-latest").click();
+    await expect(turn(page, 1000)).toBeInViewport();
+  });
+
+  test("#3464 F-076: Find lands after a tall reply, including after narrowing the chat", async ({
+    page,
+  }) => {
+    await openFixture(page, LONG + "&search=on&panel=closed&host=mac", "light");
+    await allDrawn(page);
+    // An older reply grows by several screens while the reader is at the end.
+    await page.evaluate(() => {
+      type Fixture = { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const key = "agent:otto:disk-space";
+        const task = state.transcripts[key]!;
+        const items = task.items.slice();
+        items[499] = {
+          ...items[499]!,
+          blocks: [{ kind: "text", text: "The renewal check passed. ".repeat(320) }],
+        };
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...task, items } } };
+      });
+    });
+    await settle(page);
+    await page.getByTestId("transcript").focus();
+    await page.keyboard.press("ControlOrMeta+F");
+    const field = page.getByRole("textbox", { name: "Find in conversation" });
+    await field.fill("certificate for media.local is fine");
+    await expect(page.getByTestId("find-bar").getByRole("status")).toHaveText("1 of 125");
+    const colors = await page.evaluate(() => {
+      const match = CSS.highlights.get("clawtrate-find-current")!.values().next().value as Range;
+      const word = match.startContainer.parentElement!;
+      return ["clawtrate-find", "clawtrate-find-current", "quoting", "quoted"].map(
+        (name) => getComputedStyle(word, `::highlight(${name})`).backgroundColor,
+      );
+    });
+    expect(colors).not.toContain("rgba(0, 0, 0, 0)");
+    expect(colors[0]).not.toBe(colors[1]);
+    for (const width of [1440, 720]) {
+      await page.setViewportSize({ width, height: 900 });
+      await settle(page);
+      for (const note of [501, 900]) {
+        await field.fill(`(note-${note})`);
+        await expect(page.getByTestId("find-bar").getByRole("status")).toHaveText("1 of 1");
+        await settle(page);
+        await expect(turn(page, note)).toBeInViewport();
+      }
+    }
+  });
+
+  test("#3464: entering a long chat with either arrow measures only messages near the view", async ({
+    page,
+  }) => {
+    await openFixture(page, LONG + "&search=on", "light");
+    await allDrawn(page);
+    const transcript = page.getByTestId("transcript");
+    for (const key of ["ArrowDown", "ArrowUp"]) {
+      await transcript.focus();
+      if (key === "ArrowUp") await atTop(page);
+      await settle(page);
+      const reads = await transcript.evaluate((el, key) => {
+        // A read inside each skipped turn would lay out the whole chat on this key.
+        const rect = Element.prototype.getBoundingClientRect;
+        let count = 0;
+        Element.prototype.getBoundingClientRect = function () {
+          if (this.matches(".turn, .msg")) count++;
+          return rect.call(this);
+        };
+        try {
+          el.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+          return count;
+        } finally {
+          Element.prototype.getBoundingClientRect = rect;
+        }
+      }, key);
+      expect(reads).toBeLessThan(40);
+      const focused = transcript.locator(".msg:focus");
+      await expect(focused).toBeInViewport();
+      const index = await focused.evaluate((el) =>
+        Number(el.closest<HTMLElement>("[data-item]")?.dataset.item?.split("-")[1]),
+      );
+      if (key === "ArrowDown") expect(index).toBeGreaterThan(950);
+      else expect(index).toBeLessThan(50);
+    }
+  });
 });

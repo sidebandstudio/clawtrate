@@ -1,0 +1,178 @@
+// A bot that asks before changes waits for the person's yes before a call of one of the engine's
+// own tools that asks does anything. The engine puts up the card itself, as every call of a tool
+// passes here, whichever program made it. A call that would be refused gets no card. A yes is for
+// that one call, exactly as its card said it, and everything is checked again after it.
+import { randomUUID } from "node:crypto";
+import {
+  CARD_TEXT_MAX_CHARS,
+  cardDetails,
+  engineToolPrompt,
+  type RequestOption,
+  runsWithNoCard,
+} from "@clawtrate/agents";
+import { usableTimeZone } from "../situation.ts";
+import type { StateView } from "../types.ts";
+import { DECLINE } from "../turns/commands.ts";
+import { isOffered } from "../wire/frames.ts";
+import { botNamed } from "./message-bot.ts";
+import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
+import { refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
+import { WRITE_TOOL } from "./written.ts";
+
+const ALLOW = "allow_once";
+const OPTIONS: readonly RequestOption[] = [
+  { id: ALLOW, label: "Allow" },
+  { id: DECLINE, label: "Decline" },
+];
+
+/** What a call that ran nothing is told, after the reason. */
+const NOTHING_DONE = "Nothing was done.";
+export const DECLINED = `The person declined this. ${NOTHING_DONE}`;
+export const NOT_ANSWERED = `This call ended before the person answered. ${NOTHING_DONE}`;
+export const STOPPED = `This run was stopped or ended first. ${NOTHING_DONE}`;
+export const CHANGED =
+  "What this would do changed while the person was deciding, so their yes doesn't cover it. " +
+  `${NOTHING_DONE} Ask again if it should still happen.`;
+export const TOO_LONG =
+  "The person has to be able to read all of this before they decide, so it can be at most " +
+  `${CARD_TEXT_MAX_CHARS.toLocaleString("en-US")} characters. ${NOTHING_DONE}`;
+
+/** Its card, or the run it was in, ended with no yes that covers the call: the tool never ran. */
+export class NotAllowed extends ToolRefusal {}
+
+const notAllowed = (why: string): never => {
+  throw new NotAllowed(why);
+};
+
+/**
+ * Whether a call of `tool` waits for a yes when its bot asks. `count`, for a tool of
+ * `OWN_TASK_TOOLS`: how many of their calls the turn has made, this one included. A tool that isn't
+ * listed as free asks.
+ */
+export const asksFirst = (tool: Tool, count?: number): boolean =>
+  tool.ownCard !== true && !runsWithNoCard(tool.name, count);
+
+/**
+ * A card's words for the call, with each name as it is now: the bot a message goes to, the bot
+ * whose effort changes, or the bot's own routine a change is for or task a message goes to; or the
+ * subscription whose sign-in opens.
+ */
+function cardWords(
+  state: StateView,
+  botId: string,
+  tool: string,
+  input: Record<string, unknown>,
+): string {
+  if (tool === "sign_in_agent" && isOffered(input.agent)) {
+    // One the record doesn't have was refused before this.
+    const target = signInFor(state, input.agent, input.subscription);
+    if (target !== undefined) return SIGN_IN_WORDS.card(target.name);
+  }
+  const routine =
+    typeof input.routine_id === "string" ? state.checkIn(input.routine_id) : undefined;
+  const task =
+    tool === WRITE_TOOL && typeof input.task_id === "string"
+      ? state.task(input.task_id)
+      : undefined;
+  const bot =
+    tool === "message_bot"
+      ? botNamed(state.bots(), String(input.bot))
+      : tool === "set_effort"
+        ? state.bot(botId)
+        : undefined;
+  return engineToolPrompt(tool, input, {
+    // The zone the engine runs in, and tells the bot the time in.
+    timeZone: usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone),
+    ...(bot && { botName: bot.name }),
+    ...(routine?.botId === botId && { routineName: routine.name }),
+    ...(task?.botId === botId && { taskTitle: task.title }),
+  });
+}
+
+/**
+ * What the card's words stand for, where the record can change it and leave the words the same: the
+ * bot a name is, as a name can pass to another bot, and how the bot that `make_bot` makes will ask,
+ * as it takes that from its maker. A routine or a task needs none: a call names it by its id.
+ */
+function standsFor(
+  state: StateView,
+  botId: string,
+  tool: string,
+  input: Record<string, unknown>,
+): string | undefined {
+  if (tool === "make_bot") return state.bot(botId)?.permissions;
+  if (tool !== "message_bot" && tool !== "set_bot_model") return undefined;
+  return typeof input.bot === "string" ? botNamed(state.bots(), input.bot)?.id : undefined;
+}
+
+/**
+ * Puts the call to the person and returns once they say yes to it and it may still run; anything
+ * else is a refusal the agent reads, with nothing done. `held` throws why the call can't run for a
+ * reason that isn't the tool's own. The card closes with the call, the turn or a Stop, and an answer
+ * after that is refused. The request names the call's work item when the call came with its ticket.
+ */
+export async function askPerson(
+  tool: Tool,
+  input: Record<string, unknown>,
+  context: ToolContext,
+  held: () => void,
+): Promise<void> {
+  const { record, botId, taskId, signal } = context;
+  const turnId = runningTurn(context);
+  /** Whether the call's run is still going and isn't being stopped. */
+  const runs = () =>
+    context.turnId === turnId &&
+    record.view((state) => {
+      const turn = state.turn(turnId);
+      return (
+        turn?.status === "running" &&
+        !turn.stopRequested &&
+        state.task(taskId)?.archivedAt === null &&
+        state.bot(botId)?.status === "ready"
+      );
+    });
+  /** Checks all that must hold for the call to run, and gives its card's words and their meaning. */
+  const checked = () => {
+    if (signal.aborted || !runs()) return notAllowed(STOPPED);
+    held();
+    const refused = tool.refusal?.(input, context);
+    if (refused !== undefined) return refuse(refused);
+    return record.view((state) => ({
+      prompt: cardWords(state, botId, tool.name, input),
+      meant: standsFor(state, botId, tool.name, input),
+    }));
+  };
+
+  const { prompt, meant } = checked();
+  const details = cardDetails(tool.name, input);
+  if (details?.textCut) return refuse(TOO_LONG);
+  const requestId = `tool-${randomUUID()}`;
+  const request = {
+    turnId,
+    requestId,
+    kind: "approval",
+    prompt,
+    options: [...OPTIONS],
+    status: "open",
+    // Only a call known by its item from its start: a receipt comes with the answer, too late here.
+    ...(context.itemId !== undefined && { itemId: context.itemId }),
+    ...details,
+  };
+  const answer = await context.awaitAnswer(
+    turnId,
+    requestId,
+    () => context.commit("turn.request", request).events.length > 0,
+  );
+  if (answer === undefined) {
+    // Nobody waits for it now: the card closes, so no yes is taken with nothing left to run.
+    if (record.view((state) => state.request(turnId, requestId))?.status === "open")
+      context.commit("turn.request", { ...request, status: "dismissed" });
+    // A Stop can come right after the yes: then the run was stopped, not left without an answer.
+    return notAllowed(runs() ? NOT_ANSWERED : STOPPED);
+  }
+  if (!("optionId" in answer) || answer.optionId !== ALLOW) return notAllowed(DECLINED);
+  const now = checked();
+  // A task a message goes to is the one its id names, whatever its agent calls it meanwhile.
+  const reworded = now.prompt !== prompt && tool.name !== WRITE_TOOL;
+  if (reworded || now.meant !== meant) return notAllowed(CHANGED);
+}

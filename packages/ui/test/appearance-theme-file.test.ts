@@ -11,7 +11,7 @@ import {
   themeFileName,
   themeFileText,
 } from "../src/appearance/theme-file.ts";
-import { THEMES } from "../src/appearance/themes.ts";
+import { THEMES, type Theme } from "../src/appearance/themes.ts";
 
 const OCEAN = THEMES.find((theme) => theme.id === "ocean")!;
 const HEX = /^#[0-9a-f]{6}$/;
@@ -23,7 +23,7 @@ const file = (colors: Record<string, unknown>, more: Record<string, unknown> = {
 const NOT_COLOUR = (key: string) => `${key} in this file isn't a color. Nothing was imported.`;
 const NOT_THEME = "That isn't a Clawtrate theme file.";
 
-describe("a colour from outside", () => {
+describe("F-774: a colour from outside", () => {
   it("is read from plain colour forms only, and written back as #rrggbb", () => {
     expect(colourOf("#ABC")).toBe("#aabbcc");
     expect(colourOf("#112233")).toBe("#112233");
@@ -55,7 +55,7 @@ describe("a colour from outside", () => {
   });
 });
 
-describe("an import", () => {
+describe("F-774: an import", () => {
   it("gives back the theme an export wrote", () => {
     for (const appearance of ["light", "dark"] as const) {
       const read = readThemeFile(themeFileText(OCEAN, appearance));
@@ -150,9 +150,7 @@ describe("an import", () => {
   });
 
   it("cleans a name: control characters out, 48 characters at most, and a missing one named", () => {
-    const read = readThemeFile(
-      file({ background: "#102030" }, { name: "Har\u0000bour‮\n\tnight" }),
-    );
+    const read = readThemeFile(file({ background: "#102030" }, { name: "Har\u0000bour‮\n\tnight" }));
     expect(read.ok && read.name).toBe("Harbournight");
     const long = readThemeFile(file({ background: "#102030" }, { name: "x".repeat(300) }));
     expect(long.ok && long.name).toBe("x".repeat(48));
@@ -164,7 +162,7 @@ describe("an import", () => {
   });
 });
 
-describe("saved themes read back from storage", () => {
+describe("F-774: saved themes read back from storage", () => {
   const good = savedRecord({ ...OCEAN, id: "custom-0123456789abcdef", name: "Harbour" });
 
   it("load as written", () => {
@@ -199,5 +197,133 @@ describe("saved themes read back from storage", () => {
   it("read nothing from storage that isn't a list, and never throw", () => {
     for (const raw of [null, "", "{", "{}", '"x"', "null", JSON.stringify([null, 1, "x"])])
       expect(readSavedThemes(raw)).toEqual([]);
+  });
+});
+
+describe("#3218: optional theme settings", () => {
+  const look = {
+    font: "editorial",
+    density: "airy",
+    shape: "soft",
+    composer: "floating",
+    rail: "outline",
+    finish: "paper",
+    depth: "vivid",
+  } as const;
+  const layout = {
+    frame: "wings",
+    shot: "wide",
+    effect: "pollen",
+    aura: "northern",
+    motion: "slow",
+    emblem: "leaf",
+    heading: "serif",
+    trim: "etched",
+    composer: "light",
+    leftFocus: 0,
+    rightFocus: 100,
+    heightFocus: 50,
+  } as const;
+  const settings = { scene: "harbor", look, layout } as const;
+  // Without Ocean's own snow, which a file leaves out: these are the choices both keep.
+  const { alive: _alive, ...stored } = OCEAN;
+  const theme = { ...stored, id: "custom-0123456789abcdef", ...settings };
+
+  it("shares the same choices across both palettes and keeps them on this device", () => {
+    for (const side of ["dark", "light"] as const) {
+      const text = themeFileText(theme, side);
+      expect(JSON.parse(text)).toMatchObject({ version: 1, appearance: side, ...settings });
+      expect(readThemeFile(text)).toEqual({
+        ok: true,
+        name: theme.name,
+        light: theme.light,
+        dark: theme.dark,
+        extras: false,
+        ...settings,
+      });
+    }
+    expect(readSavedThemes(JSON.stringify([savedRecord(theme)]))).toEqual([
+      { ...theme, saved: true },
+    ]);
+  });
+
+  it("reads every scene on its own and fills in a missing shot", () => {
+    for (const scene of [
+      "cape",
+      "harbor",
+      "alpine",
+      "night",
+      "city",
+      "pines",
+      "isle",
+      "petals",
+      "desert",
+      "aurora",
+      "peaks",
+    ]) {
+      expect(readThemeFile(file({ accent: "#abc" }, { scene }))).toMatchObject({
+        ok: true,
+        scene,
+        extras: false,
+      });
+    }
+    expect(
+      readThemeFile(file({ accent: "#abc" }, { layout: { ...layout, shot: undefined } })),
+    ).toMatchObject({
+      ok: true,
+      layout: { ...layout, shot: "close" },
+      extras: false,
+    });
+  });
+
+  it.each([
+    ["scene", "unknown"],
+    ["scene", null],
+    ["look", []],
+    ["look", { ...look, rail: "other" }],
+    ["look", { ...look, depth: undefined }],
+    ["layout", { ...layout, shot: null }],
+    ["layout", { ...layout, extra: true }],
+    ["layout", { ...layout, motion: "fast" }],
+    ["layout", { ...layout, leftFocus: -1 }],
+    ["layout", { ...layout, rightFocus: 101 }],
+    ["layout", { ...layout, heightFocus: 0.5 }],
+    ["layout", { ...layout, heightFocus: "60" }],
+  ] as const)("drops an unreadable %s on read and refuses it on write (%j)", (key, value) => {
+    const bad = { ...settings, [key]: value };
+    const expected = { ...settings } as Record<string, unknown>;
+    delete expected[key];
+    const read = readThemeFile(file({ background: "#102030" }, bad));
+    const [local] = readSavedThemes(
+      JSON.stringify([{ ...savedRecord(OCEAN), id: theme.id, ...bad }]),
+    );
+    for (const loaded of [read, local]) {
+      expect(loaded).toMatchObject({
+        ...expected,
+        dark: { canvas: loaded === read ? "#102030" : OCEAN.dark.canvas },
+      });
+      expect(loaded).not.toHaveProperty(key);
+    }
+    const invalid = { ...theme, ...bad };
+    expect(() => themeFileText(invalid, "light")).toThrow();
+    expect(() => savedRecord(invalid)).toThrow();
+  });
+
+  it("reads only known look choices and never exports arbitrary fields or pictures", () => {
+    const more = {
+      ...settings,
+      look: { ...look, style: "other" },
+      art: {} as NonNullable<Theme["art"]>,
+      photo: "picture",
+    };
+    const read = readThemeFile(file({ accent: "#abc" }, more));
+    expect(read).toMatchObject(settings);
+    if (!read.ok) throw new Error(read.line);
+    expect(read.look).toEqual(look);
+    const shared = JSON.parse(themeFileText({ ...theme, ...read }, "dark"));
+    expect(shared).not.toHaveProperty("photo");
+    expect(shared).not.toHaveProperty("art");
+    expect(shared.look).toEqual(look);
+    expect(() => savedRecord({ ...theme, ...more })).toThrow();
   });
 });

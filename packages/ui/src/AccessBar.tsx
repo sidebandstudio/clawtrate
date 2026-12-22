@@ -1,4 +1,4 @@
-import { UPGRADE_STOPPED, type ConnectionState, type HostInfo } from "@clawtrate/core";
+import { UPGRADE_STOPPED, type ConnectionState } from "@clawtrate/core";
 import type { ReactNode } from "react";
 import { useCommand } from "./bridge.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
@@ -15,15 +15,7 @@ import { CopyIcon, EyeIcon } from "./icons.tsx";
  * nor "Cancel request", since the gateway has no way to withdraw a request
  * it holds.
  */
-export function AccessBar({
-  bot,
-  connection,
-  info,
-}: {
-  bot: string;
-  connection: ConnectionState;
-  info: HostInfo;
-}) {
+export function AccessBar({ bot, connection }: { bot: string; connection: ConnectionState }) {
   const send = useCommand();
   const ask = () => void send({ type: "requestAccess" }).catch(() => {});
   const upgrade = connection.upgrade;
@@ -31,18 +23,11 @@ export function AccessBar({
   let tone: "danger" | undefined;
   let body: ReactNode;
   let action: ReactNode = null;
-  if (connection.fullPairing && !info.readOnly) {
+  if (connection.fullPairing) {
     // A full pairing the gateway granted less: its limit stands, and nothing asks again (§2).
     body = (
       <>
         <b>OpenClaw granted less than full control.</b> You can follow {bot}'s work here.
-      </>
-    );
-  } else if (info.readOnly) {
-    body = (
-      <>
-        <b>Read-only.</b> You can follow {bot}'s work here. Approvals and questions aren't shown on
-        this connection.
       </>
     );
   } else {
@@ -106,7 +91,13 @@ export function AccessBar({
         );
         break;
       case "idle":
-        body = (
+        // The engine sends a read-only device the requests; the gateway doesn't.
+        body = connection.engine ? (
+          <>
+            <b>Read-only.</b> You can follow {bot}'s work and read its approvals and questions here,
+            but not answer them.
+          </>
+        ) : (
           <>
             <b>Read-only.</b> You can follow {bot}'s work here. Approvals and questions aren't shown
             on this connection.
@@ -124,7 +115,7 @@ export function AccessBar({
   // Asking needs the gateway: while the connection is down the bar only explains. The engine
   // gives a device its access when it is let in, so nothing is asked there.
   if (connection.status !== "connected" || connection.engine) action = null;
-  const pending = !info.readOnly && upgrade.status === "pending";
+  const pending = upgrade.status === "pending";
   return (
     <footer className="composer" data-readonly="true">
       <div className="composer-inner">
@@ -133,7 +124,7 @@ export function AccessBar({
           role="region"
           aria-label="Access"
           data-tone={tone}
-          data-status={info.readOnly ? "pinned" : upgrade.status}
+          data-status={upgrade.status}
           data-testid="access-bar"
         >
           <div className="access-row">

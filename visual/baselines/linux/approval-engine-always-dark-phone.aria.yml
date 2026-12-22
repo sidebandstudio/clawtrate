@@ -1,0 +1,3 @@
+- status:
+  - text: Always allowed. Otto runs df -h /srv without asking.
+  - button "Rules"

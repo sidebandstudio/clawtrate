@@ -2,20 +2,31 @@
 // `POST /register` turns a phone's APNs token into a push address; `POST /` takes the engine's
 // body for an address and sends the alert. It logs fixed lines and statuses alone: never a body, a
 // token or an address.
-import { NOTICE_WORDS } from "@clawtrate/core";
+import { CUT_OFF_NOTICE, NOTICE_WORDS } from "@clawtrate/core";
 import type { Apns } from "./apns.ts";
 import type { ApnsEnvironment, Store } from "./store.ts";
 
-/** Option A's fixed words: the desktop's four sentences, and the routine's own. */
-export const PUSH_WORDS = { ...NOTICE_WORDS, routine: "Finished a routine." } as const;
+/**
+ * Option A's fixed words: the desktop's four sentences, the routine's own, and a run whose machine
+ * disconnected before its end was known, which never says the run failed.
+ */
+export const PUSH_WORDS = {
+  ...NOTICE_WORDS,
+  routine: "Finished a routine.",
+  disconnected: CUT_OFF_NOTICE,
+} as const;
 export type PushKind = keyof typeof PUSH_WORDS;
 
-/** The largest body either route reads. The engine's is at most 2,048 bytes. */
+/** The largest body either route reads. */
 export const MAX_BODY_BYTES = 4096;
 /** The longest id the engine's body may carry, for each of `engineId`, `botId` and `taskId`. */
 export const MAX_ID_CHARS = 256;
-/** The longest brief, sealed and base64url, the engine sends. Its own are under 800. */
-export const MAX_BRIEF_CHARS = 1024;
+// The fixed alert and three fully escaped ids take at most 1,746 of APNs' 4,096 bytes.
+export const MAX_BRIEF_CHARS = 2304;
+/** APNs refuses a larger payload. */
+export const APNS_MAX_BYTES = 4096;
+/** The category whose actions answer an approval on the phone: "Allow" and "Don't allow". */
+export const APPROVAL_CATEGORY = "approval";
 /** The longest address the engine keeps. */
 export const MAX_ADDRESS_CHARS = 512;
 /** An APNs device token, hex. Apple's are 64 characters today and may grow. */
@@ -95,9 +106,10 @@ export function apnsPayload(moment: {
   botId: string;
   taskId: string;
   brief?: string;
+  approval?: { turnId: string; requestId: string };
 }): object {
-  const { kind, engineId, botId, taskId, brief } = moment;
-  return {
+  const { kind, engineId, botId, taskId, brief, approval } = moment;
+  const payload = {
     aps: {
       alert: { title: "Clawtrate", body: PUSH_WORDS[kind] },
       sound: "default",
@@ -110,6 +122,14 @@ export function apnsPayload(moment: {
     kind,
     ...(brief !== undefined && { brief }),
   };
+  if (approval === undefined) return payload;
+  const answerable = {
+    ...payload,
+    aps: { ...payload.aps, category: APPROVAL_CATEGORY },
+    ...approval,
+  };
+  // The brief says what is asked: without room for both, the notification only opens the task.
+  return Buffer.byteLength(JSON.stringify(answerable)) <= APNS_MAX_BYTES ? answerable : payload;
 }
 
 export function createHandler(options: HandlerOptions): Handler {
@@ -144,7 +164,8 @@ export function createHandler(options: HandlerOptions): Handler {
 
   const push = async (request: Request): Promise<Response> => {
     const body = await readJson(request);
-    const { address, kind, engineId, botId, taskId, brief } = body ?? {};
+    const { address, kind, engineId, botId, taskId, brief, turnId, requestId } = body ?? {};
+    const approval = turnId !== undefined || requestId !== undefined;
     if (
       !printable(address, MAX_ADDRESS_CHARS) ||
       typeof kind !== "string" ||
@@ -155,7 +176,11 @@ export function createHandler(options: HandlerOptions): Handler {
       (brief !== undefined &&
         (typeof brief !== "string" ||
           brief.length > MAX_BRIEF_CHARS ||
-          !/^[A-Za-z0-9_-]+$/.test(brief)))
+          !/^[A-Za-z0-9_-]+$/.test(brief))) ||
+      (approval &&
+        (kind !== "approval" ||
+          !printable(turnId, MAX_ID_CHARS) ||
+          !printable(requestId, MAX_ID_CHARS)))
     ) {
       return answer(400);
     }
@@ -171,6 +196,7 @@ export function createHandler(options: HandlerOptions): Handler {
         botId,
         taskId,
         ...(brief !== undefined && { brief }),
+        ...(approval && { approval: { turnId: turnId as string, requestId: requestId as string } }),
       }),
     );
     if (sent.status === 200) return answer(200);

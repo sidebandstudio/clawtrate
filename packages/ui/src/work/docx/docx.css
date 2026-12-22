@@ -1,5 +1,133 @@
-/* A Word document in the reader (F-650): the rendered Markdown view's type and measure (`.md`
-   inside `.reader-preview`), with what a document has beyond it. */
+/* A Word document in the reader (F-650), drawn as its pages: white sheets one under another, each
+   its page's size and margins scaled to the pane's width (DocxView.tsx). Every length on a sheet
+   is points times `--docx-pt`. Text, selection, Find's marks and focus rings share that scale. */
+
+.docx .docx-pages {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-4);
+  padding-block: var(--space-1);
+}
+
+/* White paper with dark type in either theme: the light theme's colours, whatever the app's. */
+.docx .docx-sheet {
+  color-scheme: light;
+  --text: #111213;
+  --text-muted: #55575b;
+  --text-faint: #606266;
+  --border: rgba(17, 18, 19, 0.12);
+  --border-strong: rgba(17, 18, 19, 0.24);
+  --bg-inset: #f0f0ee;
+  --bg-code: rgba(17, 18, 19, 0.06);
+  --bg-hover: rgba(17, 18, 19, 0.05);
+  --bg-selected: rgba(17, 18, 19, 0.08);
+  --button-fill: #ffffff;
+  --button-fill-hover: color-mix(in srgb, #ffffff 92%, #111213);
+  --button-line: rgba(17, 18, 19, 0.16);
+  --accent: #0a6e5c;
+  --accent-strong: #06624f;
+  --accent-soft: rgba(10, 110, 92, 0.1);
+  --accent-line: #0d8f77;
+  --accent-on: #ffffff;
+  --warn: #935600;
+  --warn-line: rgba(147, 86, 0, 0.32);
+  /* A point at the file's one scale: the pane's width over the widest page's, never past its
+     own size, so type is the same size on every sheet. */
+  --docx-pt: min(100cqw / var(--docx-widest), 4px / 3);
+  box-sizing: border-box;
+  flex: none;
+  width: calc(var(--docx-page-width) * var(--docx-pt));
+  min-height: calc(var(--docx-page-height) * var(--docx-pt));
+  border-radius: 2px;
+  background: #ffffff;
+  box-shadow: var(--shadow-raised);
+  color: var(--text);
+  /* Word's own: ten points of a serif, a single line, a tab stop each half inch. */
+  font-family: "Times New Roman", Times, "Liberation Serif", serif;
+  font-size: calc(10 * var(--docx-pt));
+  line-height: 1.15;
+  overflow-wrap: break-word;
+  tab-size: calc(36 * var(--docx-pt));
+}
+
+/* While dragging, fit the entire stack to the new width using the same upper limit as the
+   sheet layout. The outer container measures the available room, the inner one still lays
+   out the text at the width where the drag started. */
+@supports (transform: scale(calc(1px / 1px))) {
+  .shell[data-resizing] .md.docx {
+    container-type: inline-size;
+  }
+
+  .shell[data-resizing] .docx .docx-pages {
+    --docx-limit: calc(var(--docx-widest) * 4px / 3);
+    transform-origin: center top;
+    transform: scale(
+      calc(min(100cqw, var(--docx-limit)) / min(var(--docx-held-width), var(--docx-limit)))
+    );
+  }
+
+  .shell[data-resizing] .docx .docx-sheet {
+    --docx-pt: min(var(--docx-held-width, 100cqw) / var(--docx-widest), 4px / 3);
+  }
+}
+
+/* A sheet that draws a header or a footer: the header from its distance to the page's top, the
+   body, and the footer down at its distance from the bottom, however little the body holds. Each
+   is at least as tall as its margin's room, so the body starts and ends at the margins unless a
+   header or footer is taller, as in Word. */
+.docx .docx-sheet[data-framed] {
+  display: flex;
+  flex-direction: column;
+}
+
+.docx .docx-body {
+  flex: 1 0 auto;
+  min-width: 0;
+}
+
+.docx .docx-footer {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+}
+
+.docx :is(.docx-header, .docx-footer) > * {
+  min-width: 0;
+}
+
+/* The local families a file's fonts are drawn in (`familyOf`); never a font of the file. */
+.docx .docx-serif {
+  font-family: "Times New Roman", Times, "Liberation Serif", serif;
+}
+
+.docx .docx-sans {
+  font-family: Arial, Helvetica, "Liberation Sans", sans-serif;
+}
+
+.docx .docx-mono {
+  font-family: "Courier New", Courier, "Liberation Mono", monospace;
+}
+
+/* Only the file sets a paragraph's room and size: none of the rendered Markdown's. */
+.docx .docx-sheet :is(p, h1, h2, h3, h4, h5, h6, ul, ol, table, .table-wrap) {
+  margin: 0;
+}
+
+.docx .docx-sheet :is(h1, h2, h3, h4, h5, h6) {
+  font-size: inherit;
+  font-weight: bold;
+}
+
+/* A heading in a header or footer, drawn as a paragraph: bold as a heading is. */
+.docx .docx-heading {
+  font-weight: bold;
+}
+
+.docx .docx-sheet li + li {
+  margin-top: 0;
+}
 
 /* Word keeps spaces and tabs as written. */
 .docx .docx-p,
@@ -8,43 +136,31 @@
   white-space: pre-wrap;
 }
 
-.docx .docx-title {
-  margin-top: 0;
-  font-size: var(--text-title-sm);
+/* A control or picture in a line doesn't take the line's first indent. */
+.docx :is(.docx-comment-ref, .docx-picture, .docx-comment) {
+  text-indent: 0;
 }
 
-.docx h1,
-.docx h2 {
-  font-size: var(--text-lg);
-}
-
-.docx h3,
-.docx h4,
-.docx h5,
-.docx h6 {
-  font-size: var(--text-base);
-}
-
-/* A list item shows the number or bullet its document gives it, in its own column. */
+/* A list item shows the number or bullet its document gives it, in its own column: a quarter
+   inch in, its text a half inch in, each level a quarter inch further. */
 .docx .docx-list {
-  padding-left: 0;
+  padding-left: calc(18 * var(--docx-pt));
   list-style: none;
 }
 
 .docx .docx-list .docx-list {
-  margin: 4px 0 0;
-  padding-left: 24px;
+  padding-left: calc(18 * var(--docx-pt));
 }
 
 .docx .docx-list > li {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  column-gap: 8px;
 }
 
 .docx .docx-list > li > .docx-label {
-  min-width: 1.2em;
-  color: var(--text-muted);
+  min-width: calc(18 * var(--docx-pt));
+  padding-right: calc(4 * var(--docx-pt));
+  box-sizing: border-box;
   font-variant-numeric: tabular-nums;
 }
 
@@ -53,37 +169,40 @@
 }
 
 .docx .table-wrap table {
+  width: 100%;
   border-collapse: collapse;
+  font-size: inherit;
 }
 
-.docx :is(td, th) {
-  padding: 6px 10px;
-  border: 1px solid var(--border);
+/* No lines of their own: a table draws only the borders its file gives (DocxView.tsx), as Word
+   does, and none of the rendered Markdown's table look. */
+.docx .docx-sheet .table-wrap :is(td, th) {
+  padding: calc(2 * var(--docx-pt)) calc(5.4 * var(--docx-pt));
+  border: none;
+  color: inherit;
+  font-weight: inherit;
   text-align: left;
   vertical-align: top;
-}
-
-.docx th {
-  background: var(--bg-inset);
 }
 
 .docx :is(td, th) > :last-child {
   margin-bottom: 0;
 }
 
-/* A page break: a quiet rule. */
+/* A page break inside a table's cell or a note, where no sheet ends: a quiet rule. */
 .docx .docx-page {
   height: 0;
-  margin: 20px 0;
+  margin: calc(6 * var(--docx-pt)) 0;
   border: 0;
   border-top: 1px dashed var(--border);
 }
 
+/* A picture sits in its line, as wide as its document gives at the sheet's scale. */
 .docx .docx-picture {
-  display: block;
-  margin: 4px 0;
+  display: inline-block;
+  max-width: 100%;
   overflow: hidden;
-  border-radius: var(--radius-md);
+  vertical-align: bottom;
 }
 
 .docx .docx-picture img {
@@ -97,13 +216,12 @@
   font-size: 0.75em;
 }
 
-/* The notes, after a rule, smaller. */
+/* The notes, at the end of the last sheet after a short rule, smaller. */
 .docx .docx-notes {
-  margin: 20px 0 0;
-  padding: 12px 0 0 20px;
-  border-top: 1px solid var(--border);
-  color: var(--text-muted);
-  font-size: var(--text-sm);
+  margin: calc(12 * var(--docx-pt)) 0 0;
+  padding: calc(6 * var(--docx-pt)) 0 0 calc(18 * var(--docx-pt));
+  border-top: 1px solid var(--border-strong);
+  font-size: 0.8em;
 }
 
 /* The reader uses its own colours in either theme. Numbers aren't part of the

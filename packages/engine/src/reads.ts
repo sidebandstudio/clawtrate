@@ -1,19 +1,31 @@
 import { BOT_COMMANDS_READERS } from "./bots/agent-commands.ts";
+import { LEARNED_READERS } from "./bots/learned.ts";
+import { OWN_SETTING_READERS } from "./bots/own-settings.ts";
+import { BRIEF_READERS } from "./briefs/state.ts";
 import { CHECKIN_READERS } from "./checkins/reads.ts";
+import { readAccess } from "./connections/log.ts";
 import { IMPORT_STARTED_READERS } from "./import/started.ts";
 import { TASK_READERS } from "./tasks/state.ts";
+import { EXCHANGE_READERS } from "./tools/exchange.ts";
 import { TOOL_READERS } from "./tools/record.ts";
 import { SUBSCRIPTION_READERS } from "./subscriptions/record.ts";
 import { TASK_CHANGE_READERS } from "./turns/changes.ts";
+import { WORK_COUNT_READERS } from "./turns/counts.ts";
 import type { Reader } from "./types.ts";
 
 /** Built-in readers, one a read kind. */
 export const READERS: Record<string, Reader> = {
   ...TASK_READERS,
   ...TOOL_READERS,
+  ...EXCHANGE_READERS,
   ...CHECKIN_READERS,
+  "connection.log": readAccess,
+  ...BRIEF_READERS,
   ...TASK_CHANGE_READERS,
   ...BOT_COMMANDS_READERS,
   ...SUBSCRIPTION_READERS,
   ...IMPORT_STARTED_READERS,
+  ...LEARNED_READERS,
+  ...OWN_SETTING_READERS,
+  ...WORK_COUNT_READERS,
 };

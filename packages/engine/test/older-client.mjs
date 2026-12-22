@@ -1,36 +1,103 @@
 // An app's engine client as it was released, run from that release's own sources (copied beside
 // them by older-clients.connected.ts): it says hello as that app did, follows one task, and answers
 // lines on stdin with JSON lines on stdout. Nothing here is the current client's.
-//   look         what the conversation draws: history, the outbox, and each run
+//   askable      the subscriptions the app can ask
+//   ask <json>   the app's answer or refusal, leaving stdin open for another question or Stop
+//   askstop      stop the question on this connection
+//   look         what the conversation draws: history, the outbox, and each run, with whether it is
+//                drawn as stopped by a restart (`restarted`, which offers to send its message again)
 //   stop <run>   the app's Stop of a run
 //   again <id>   the app's Try again of a message; refused by the app itself before anything is
 //                sent, it says so by the release's own refusal (`NOT_TO_RETRY`), not by its words
-//   sent         every frame the app has sent, by `t` and `kind`
+//   limits       the subscription windows on the wire and in the released app
+//   sent         frames the app sent and the codes the engine sent back on refused questions
 //   state        what the app holds of the bots: their ids, the accounts, each bot's tasks, the
 //                agents' rows, and any error its code threw
 //   send <text>  the app's send of a message in the task it follows; answered with its id
 //   details      what its conversation holds that names another task or bot: each call's tool and
 //                whether it is drawn as a Messaged card, each message's linked threads, each
 //                message from another bot with the sender it names, and whether the app lists the
-//                task it follows, and under which bot
+//                task it follows, and under which bot; and the name of each file its messages hand
+//   remove <id> remove a bot from a paired copy of this release
+//   connections  the account flag and grants seen on the wire
+//   connection   the client's connection status, when it next tries, and any error its code threw
+//   tick <ms>    moves the client's own clock on, with `manual` as the fourth argument: then it
+//                dials without waiting to be let in, and every wait it has is on that clock
+//   words        each item its conversation draws: its role and the words of its text blocks, and
+//                any error its code threw
+//   briefs       each bot reply's brief as the app keeps it beside its words (null for none, as an
+//                app from before briefs keeps none), with the paths its bounds cut there
+//   retime <json>  the app's edit of a routine's time, as its editor saves it: `{ id, expr }`, the
+//                routine read whole, its cron schedule given `expr`, and every other field as read;
+//                answered with the save's outcome and the routine as the app read it first
+//   pause <id>   the app's switch turning a routine off, as its list sends it; answered with the
+//                outcome and the routine as the app read it first
+//   cards <words>  each request card the task shows: its words and what it offers, and whether the
+//                words given appear anywhere the app holds
+//   undo <id>    a command newer than this release, sent as its client sends any: Undo on a routine
+//                line; answered with what the app reads of a refusal
+//   decline      Deny on the task's waiting approval card, pressed on a paired copy of this
+//                release, as a phone or another computer; answered with the card's id
+//   search <words>  the app's search of every bot's messages for the words: each hit's message, the
+//                bot it is under and who the app takes to have sent it (its role)
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
 import { createEngineClient, createEngineSession } from "./packages/engine-client/src/index.ts";
 
-const [url, credential, taskId] = process.argv.slice(2);
+const [url, credential, taskId, mode] = process.argv.slice(2);
+// A clock this driver moves only when told, for a client whose waits a test counts.
+let time = 0;
+const timers = new Set();
+const manual = {
+  now: () => time,
+  elapsed: () => time,
+  after(ms, fn) {
+    const timer = { at: time + ms, fn };
+    timers.add(timer);
+    return () => timers.delete(timer);
+  },
+};
+const tick = (ms) => {
+  time += ms;
+  for (;;) {
+    const due = [...timers].filter((timer) => timer.at <= time).sort((a, b) => a.at - b.at)[0];
+    if (due === undefined) return;
+    timers.delete(due);
+    due.fn();
+  }
+};
 const sent = [];
+const refusalKinds = [];
+let reads, asks, offered, grants, windows;
 // What the app's own code threw where nothing caught it: an app that throws shows nothing more.
 const thrown = [];
 process.on("uncaughtException", (error) => thrown.push(String(error)));
 process.on("unhandledRejection", (error) => thrown.push(String(error)));
 const client = createEngineClient({
   credential,
+  ...(mode === "manual" && { clock: manual }),
   open(at) {
     const socket = new WebSocket(at);
+    // Observe the codes on the wire without changing what the released client receives.
+    const questions = new Set();
+    const lists = new Set();
+    socket.on("message", (data) => {
+      const frame = JSON.parse(String(data));
+      if (frame.t === "welcome") offered = frame.connections;
+      if (frame.t === "shell") grants = frame.connections?.[0]?.grants;
+      if (frame.t === "shell")
+        windows = frame.subscriptions.find((row) => row.id === "codex")?.limits?.windows;
+      if (frame.t === "answer" && lists.delete(frame.id) && frame.ok) asks = frame.value.asks;
+      if (frame.t === "answer" && questions.delete(frame.id) && !frame.ok)
+        refusalKinds.push(frame.kind);
+    });
     const send = socket.send.bind(socket);
     socket.send = (data) => {
       const frame = JSON.parse(data);
+      if (frame.kind === "agent.ask") questions.add(frame.id);
+      if (frame.kind === "agent.ask.subscriptions") lists.add(frame.id);
+      if (frame.kind === "connection.understands") reads = frame.payload.agents;
       sent.push({ t: frame.t, ...(frame.kind === undefined ? {} : { kind: frame.kind }) });
       send(data);
     };
@@ -43,24 +110,105 @@ const look = () => {
   const transcript = client.state.transcripts[taskId];
   if (transcript === undefined) return null;
   return {
+    status: transcript.status,
     history: transcript.items.map((item) => item.id),
     outbox: transcript.outbox.map((message) => message.id),
     runs: transcript.runs.map((run) => ({
       id: run.id,
       state: run.state,
       anchor: run.anchorItemId,
+      restarted: run.restarted === true,
     })),
   };
 };
 
-await client.connect({ url });
-await session.apply({ type: "openSession", key: taskId });
+if (mode === "manual") {
+  void client.connect({ url }).catch((error) => thrown.push(String(error)));
+} else {
+  await client.connect({ url });
+  await session.apply({ type: "openSession", key: taskId });
+}
 out({ ready: true });
 for await (const line of createInterface({ input: process.stdin })) {
   const [what, arg] = line.split(" ");
   try {
-    if (what === "look") out({ look: look() });
-    else if (what === "sent") out({ sent });
+    if (what === "remove") {
+      const { code } = await client.call("device.code.create", {});
+      const phone = createEngineClient({
+        pair: { code, name: "Phone" },
+        onPaired() {},
+        open: (at) => new WebSocket(at),
+      });
+      try {
+        const ready = new Promise((resolve) => phone.onShell(resolve));
+        await phone.connect({ url });
+        await ready;
+        await phone.command("bot.remove", { botId: arg });
+        out({ removed: arg });
+      } finally {
+        phone.stop();
+      }
+    } else if (what === "decline" || what === "allow") {
+      const { code } = await client.call("device.code.create", {});
+      const phone = createEngineClient({
+        pair: { code, name: "Phone" },
+        onPaired() {},
+        open: (at) => new WebSocket(at),
+      });
+      try {
+        const ready = new Promise((resolve) => phone.onShell(resolve));
+        await phone.connect({ url });
+        await ready;
+        const held = createEngineSession(phone);
+        await held.apply({ type: "openSession", key: taskId });
+        const waiting = () =>
+          phone.state.transcripts[taskId]?.approvals?.find((card) => card.status === "pending");
+        for (let tries = 0; waiting() === undefined; tries++) {
+          if (tries > 400) throw new Error("No approval card waits on the paired copy.");
+          await new Promise((done) => setTimeout(done, 25));
+        }
+        const card = waiting();
+        await held.apply({
+          type: "resolveApproval",
+          key: taskId,
+          approvalId: card.id,
+          decision: what === "allow" ? "allow-once" : "deny",
+          expiresInDays: null,
+        });
+        out({ [what === "allow" ? "allowed" : "declined"]: card.id, thrown });
+      } finally {
+        phone.stop();
+      }
+    } else if (what === "connection") {
+      const { status, retryAt } = client.state.connection;
+      out({ connection: { status, retryAt: retryAt ?? null, now: time }, thrown });
+    } else if (what === "tick") {
+      tick(Number(arg));
+      out({ ticked: time });
+    } else if (what === "askable") out(await session.apply({ type: "listAskableSubscriptions" }));
+    else if (what === "ask") {
+      const question = JSON.parse(line.slice("ask ".length));
+      void session.apply({ type: "askAgent", ...question }).then(
+        (end) => out(end),
+        (error) => out({ error: String(error) }),
+      );
+    } else if (what === "askstop") {
+      await session.apply({ type: "stopAskingAgent" });
+      out({ done: true });
+    } else if (what === "search") {
+      const found = await session.apply({
+        type: "searchMessages",
+        query: line.slice("search ".length),
+        botId: null,
+      });
+      out({
+        hits: found.hits.map(({ messageId, botId, role }) => ({ messageId, botId, role })),
+        thrown,
+      });
+    } else if (what === "look") out({ look: look() });
+    else if (what === "connections") out({ offered, grants });
+    else if (what === "limits") out({ windows, providers: client.state.usage?.limits.providers });
+    else if (what === "sent") out({ sent, refusalKinds, reads, asks });
     else if (what === "state") {
       const { state } = client;
       out({
@@ -107,6 +255,9 @@ for await (const line of createInterface({ input: process.stdin })) {
             from: each.sourceSessionKey,
           })),
           listedUnder: listedUnder ?? null,
+          files: (transcript?.items ?? []).flatMap((item) =>
+            (item.files ?? []).map((file) => file.name),
+          ),
           thrown,
         },
       });
@@ -127,6 +278,72 @@ for await (const line of createInterface({ input: process.stdin })) {
         attachmentIds: [],
       });
       out({ sent: sentMessage });
+    } else if (what === "words") {
+      const items = client.state.transcripts[taskId]?.items ?? [];
+      const words = items.map((item) => ({
+        role: item.role,
+        text: item.blocks
+          .filter((block) => block.kind === "text")
+          .map((block) => block.text)
+          .join("\n"),
+      }));
+      out({ words, thrown });
+    } else if (what === "briefs") {
+      const items = client.state.transcripts[taskId]?.items ?? [];
+      const briefs = items
+        .filter((item) => item.role === "assistant")
+        .map((item) => ({
+          brief: item.routineBrief ?? null,
+          cut: (item.cut ?? []).filter((path) => path.startsWith("routineBrief")),
+        }));
+      out({ briefs, thrown });
+    } else if (what === "retime") {
+      const { id, expr } = JSON.parse(line.slice("retime ".length));
+      // Read only here: a release from before routines has none of it.
+      const { fieldsOf, gatewayStamp } = await import("@clawtrate/core");
+      const routine = await session.apply({ type: "readRoutine", id });
+      const original = fieldsOf(routine);
+      const edit = { ...original, schedule: { ...original.schedule, expr } };
+      const saved = await session.apply({
+        type: "updateRoutine",
+        id,
+        stamp: gatewayStamp(client.state.connection),
+        original,
+        edit,
+        expected: original,
+      });
+      out({ retimed: saved, read: routine, thrown });
+    } else if (what === "pause") {
+      const { gatewayStamp } = await import("@clawtrate/core");
+      const routine = await session.apply({ type: "readRoutine", id: arg });
+      const paused = await session.apply({
+        type: "setRoutineEnabled",
+        id: arg,
+        enabled: false,
+        listedOn: client.state.routines.listedOn,
+        stamp: gatewayStamp(client.state.connection),
+      });
+      out({ paused, read: routine, thrown });
+    } else if (what === "undo") {
+      await client.command("checkin.line.undo", { messageId: arg });
+      out({ undone: arg });
+    } else if (what === "cards") {
+      const words = line.slice("cards ".length);
+      const transcript = client.state.transcripts[taskId];
+      out({
+        cards: [
+          ...(transcript?.questions ?? []).map((card) => ({
+            words: card.questions[0]?.question ?? null,
+            offers: card.questions[0]?.options.map((option) => option.label) ?? [],
+          })),
+          ...(transcript?.approvals ?? []).map((card) => ({
+            words: card.plugin?.title ?? null,
+            offers: card.allowedDecisions,
+          })),
+        ],
+        held: JSON.stringify(client.state).includes(words),
+        thrown,
+      });
     } else if (what === "stop") {
       await session.apply({ type: "stopRun", key: taskId, runId: arg });
       out({ done: true });

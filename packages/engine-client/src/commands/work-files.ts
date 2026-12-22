@@ -17,9 +17,16 @@ import {
   type TaskFile,
   type WorkspaceEntry,
 } from "@clawtrate/core";
-import type { FolderEntry, FolderFilePiece, TaskChangedFile } from "@clawtrate/engine/wire";
+import {
+  FILE_GONE,
+  FILE_NOT_ALLOWED,
+  type FolderEntry,
+  type FolderFilePiece,
+  type TaskChangedFile,
+} from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import type { EngineClock } from "../clock.ts";
+import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
 
@@ -336,7 +343,18 @@ async function readFile(
   const parts: Uint8Array[] = [];
   let facts: FileFacts | undefined;
   for (let at = 0; ;) {
-    const piece = (await client.read(kind, { ...asked, offset: at })) as FolderFilePiece;
+    let piece: FolderFilePiece;
+    try {
+      piece = (await client.read(kind, { ...asked, offset: at })) as FolderFilePiece;
+    } catch (error) {
+      if (
+        error instanceof EngineRefusal &&
+        (error.reason === FILE_NOT_ALLOWED || error.reason === FILE_GONE)
+      ) {
+        return { status: "failed", message: error.reason, retryable: false };
+      }
+      throw error;
+    }
     hold();
     // Pieces of a file that changed between reads would join into a file that never was.
     if (facts && (piece.size !== facts.size || piece.changedAt !== facts.updatedAt))

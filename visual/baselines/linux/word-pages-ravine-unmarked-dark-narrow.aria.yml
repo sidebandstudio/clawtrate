@@ -1,0 +1,167 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
+    - group "You":
+      - paragraph: Send the fern essay, the creek survey and both copies of the ravine essay.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here they are.
+    - button "fern-essay.docx, Word document, 7.2 KB. Open in the Work pane.": fern-essay.docx Word document · 7.2 KB
+    - button "Save fern-essay.docx": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "creek-survey.docx, Word document, 9.4 KB. Open in the Work pane.": creek-survey.docx Word document · 9.4 KB
+    - button "Save creek-survey.docx": Save
+    - status
+    - button "ravine-essay.docx, Word document, 10 KB. Open in the Work pane.": ravine-essay.docx Word document · 10 KB
+    - button "Save ravine-essay.docx": Save
+    - status
+    - button "ravine-essay-unmarked.docx, Word document, 10 KB. Open in the Work pane.": ravine-essay-unmarked.docx Word document · 10 KB
+    - button "Save ravine-essay-unmarked.docx": Save
+    - status
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Bot settings"
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Details"
+  - tabpanel "Library":
+    - button "Back to this task's files"
+    - heading "ravine-essay-unmarked.docx" [level=3]
+    - button "About ravine-essay-unmarked.docx"
+    - button "Find in this file"
+    - button "Save ravine-essay-unmarked.docx"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 8 of 8
+    - button "Next file" [disabled]
+    - region "ravine-essay-unmarked.docx":
+      - group "Page 1 of 1":
+        - 'heading "What the Ravine Keeps: Water, Soil and Ferns over Three Seasons" [level=1]'
+        - paragraph: Mara Quill
+        - paragraph: "Field Ecology 204: Forest Understory"
+        - paragraph: November 20, 2026
+        - paragraph: "The ravine behind the field station is a narrow fold in the hill, steep on its north side and gentle on its south, with a stream that runs in spring and dries to a string of pools by August. For three seasons our class has counted what grows on its floor, weighed what falls onto it and measured how quickly it gives water back to the air. This essay sets out what those counts show about one group of plants that most visitors walk past without a glance: the ferns that cover the shaded slope from the stream bank to the first outcrop of rock."
+        - paragraph: Ferns are old plants. They spread by spores rather than seeds, they grow from creeping stems that run just under the leaf litter, and they keep a closed canopy of fronds from late May until the first hard frost. Each of those habits matters to the ground beneath them. A creeping stem binds the top few centimetres of soil; a closed canopy breaks the force of rain before it lands; and a frond that dies back in autumn adds its weight to the litter at the very moment the trees above are dropping theirs.
+        - paragraph: We laid out twelve pairs of plots, each pair a fern plot and an open plot no more than four metres apart, so that slope, light and soil were as close to the same as the site allowed. In each plot we set a rain gauge, a soil moisture probe at ten centimetres and a litter tray. We read the gauges and probes after every storm and emptied the trays on the first day of each month. Where a storm came at night, the first reading was taken at seven the next morning, before the sun reached the slope, so that no plot was read after it had begun to dry. Over the three seasons this gave us one hundred and four storm readings for every plot and thirty monthly weights of litter, enough to compare the pairs plot by plot rather than only on average.
+        - paragraph: The first result is the simplest. After a storm of more than ten millimetres, the soil under ferns stayed above field capacity for a day and a half longer than the soil in the open plots beside them. The difference was largest in July, when the open plots dried within a single afternoon, and smallest in April, before the fronds had opened. It held on every one of the twelve pairs, though by very different margins, from a few hours on the lower slope to almost three days near the outcrop.
+        - paragraph: Part of that difference is shade. A fern canopy cuts the light reaching the litter by about two thirds, and with less light the litter stays cooler and loses less water to the air. But shade alone does not explain the pattern, because three of our open plots sit under a gap in the trees that is just as shaded at midday as the fern plots beside them, and those three dried almost as quickly as the sunlit ones. Something else under the ferns was holding the water.
+        - paragraph: That something, the litter trays suggest, is the ferns' own dead fronds. Fern plots collected nearly twice the weight of litter that open plots did between September and November, and the extra weight was almost all fern. Unlike the broad leaves of the maples overhead, which lie flat and shed water, dead fronds settle into a loose, springy mat that holds rain in its folds and lets it seep down slowly. Where we lifted the mat in October, the soil beneath it was dark and wet to the touch even after a dry week.
+        - paragraph: The second result concerns the soil itself. Each spring we measured how much of the top layer moved downslope over the winter, using painted stones set in a line across every plot. On the open plots, a third of the stones had moved by more than a hand's width by April; under the ferns, only one stone in twenty had moved at all. The creeping stems seem to act as a net, and the litter above them as a blanket that keeps the frost from lifting the surface and letting it slide.
+        - paragraph: "The third result is the one we did not expect. In the second summer a long dry spell killed back the ferns on the upper third of the slope, and for the rest of that season those plots behaved like open ground: they dried quickly after rain, collected little litter in the autumn and lost stones over the following winter. What surprised us was how long the change lasted. Even in the third season, after the ferns had begun to return, the upper plots held water for barely half as long as the lower ones. A fern layer, it seems, takes years to build its mat of litter and stems, and far less time to lose it."
+        - paragraph: Taken together, the counts suggest that the ferns on the ravine floor do quiet structural work. They slow the water, keep the soil in place and feed the litter that keeps both going. None of this is visible from the path, and none of it would show in a survey that counted only the trees. But when the ferns go, the ground beneath them changes quickly and recovers slowly, and that is worth knowing for anyone who manages a shaded slope through a run of dry summers.
+  - status
+- status

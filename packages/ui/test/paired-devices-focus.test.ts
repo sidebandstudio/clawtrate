@@ -28,8 +28,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown, options?: { createNodeMock(element: Element): unknown }): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** The bridge the component is given, set by each test. */
 let bridge: ClawtrateBridge;
 vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
@@ -81,7 +79,7 @@ function engine() {
     target: 0,
     hello: 1,
     connectedAt: 1,
-    canAdmin: true,
+    canManage: true,
   };
   const devices = [
     { id: "ipad-1", name: "Kitchen iPad", createdAt: AT, lastSeenAt: AT, connected: true },
@@ -141,7 +139,7 @@ type Engine = ReturnType<typeof engine>;
 const view = (at: Engine) =>
   createElement(PairedDevices, {
     machine: "homelab",
-    canManage: at.connection.canAdmin,
+    canManage: at.connection.canManage,
     connectedOn: `${at.connection.gatewayId} ${at.connection.target} ${at.connection.hello}`,
     announce: (text: string) => at.said.push(text),
   });
@@ -402,7 +400,7 @@ describe("Paired devices: where the keyboard goes after a name field closes (#27
         // Let the answer reach the page's own handling, all inside one drawing.
         for (let n = 0; n < 30; n += 1) await Promise.resolve();
         if (change === "another connection") at.connection.hello += 1;
-        if (change === "the grant lost") at.connection.canAdmin = false;
+        if (change === "the grant lost") at.connection.canManage = false;
         tree!.update(view(at));
       });
       expect(at.said).toEqual(["Renamed to Hall iPad"]);

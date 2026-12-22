@@ -5,6 +5,7 @@
 
 import {
   isDrawnPicture,
+  isShownPictureType,
   pictureTypeOf,
   MAX_CHAT_FILE_BYTES,
   MAX_DRAWN_PAGE_BYTES,
@@ -141,7 +142,7 @@ const WORD_TYPES = new Set([
 ]);
 
 /** A zip starts with its first entry's local header. */
-const looksLikeZip = (bytes: Uint8Array) =>
+export const looksLikeZip = (bytes: Uint8Array) =>
   bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
 
 /** A PDF starts with `%PDF-` within its first kilobyte. */
@@ -196,8 +197,21 @@ export const GENERIC_TYPES = new Set([
 ]);
 
 const PICTURE_NAMES = new Set(["avif", "bmp", "gif", "heic", "heif", "jpeg", "jpg", "png", "webp"]);
+const PREVIEWED_PICTURE_NAMES = new Set(["gif", "jpeg", "jpg", "png", "svg", "webp"]);
 const AUDIO_NAMES = new Set(["aac", "flac", "m4a", "mp3", "oga", "ogg", "opus", "wav", "weba"]);
 const VIDEO_NAMES = new Set(["m4v", "mkv", "mov", "mp4", "ogv", "webm"]);
+
+/**
+ * Whether a file is a picture of a kind this app previews (PNG, JPEG, GIF, WebP or SVG): when one
+ * fails to draw, the pane says so instead of blaming its kind.
+ */
+export function isPreviewedPicture(name: string, mimeType: string | null): boolean {
+  const type = mimeType?.toLowerCase().split(";")[0]!.trim() || null;
+  // `kindOf`, as the pane draws it: the engine serves an `.svg` as `text/plain`.
+  if (kindOf(name, type) === "svg" || isShownPictureType(type)) return true;
+  if (type !== null && !GENERIC_TYPES.has(type)) return false;
+  return PREVIEWED_PICTURE_NAMES.has(extensionOf(name));
+}
 
 /** What the name alone says a file is. */
 function kindOfName(name: string): Kind {
@@ -522,9 +536,17 @@ export const ARTIFACT_WORDS = {
   elsewhere: (host: string) =>
     `This file is at ${host}, outside the gateway. Opening it leaves the app, and it may have changed since it was sent.`,
   noPreview: "There's no preview for this kind of file.",
-  /** Over what Clawtrate reads for a viewer: the size the gateway gave, when it gave one. */
-  tooLarge: (name: string, size: number | null) =>
-    `${name} is ${size === null ? `larger than ${LIMIT}` : formatSize(size)}. Clawtrate opens and saves files a bot hands over up to ${LIMIT}, Clawtrate's limit, so it can't be shown or saved here.`,
+  pictureNotDrawn: "This picture couldn't be drawn.",
+  /**
+   * Over what Clawtrate reads for a viewer: the size the gateway gave, when it gave one. `saves`:
+   * the host saves it by its ids, so Save is offered beside the line.
+   */
+  tooLarge: (name: string, size: number | null, saves = false) => {
+    const sized = `${name} is ${size === null ? `larger than ${LIMIT}` : formatSize(size)}`;
+    return saves
+      ? `${sized}, too big to show here. Save it to open it in another app.`
+      : `${sized}. Clawtrate opens and saves files a bot hands over up to ${LIMIT}, Clawtrate's limit, so it can't be shown or saved here.`;
+  },
   /** Behind a page's "i" in the pane: what is not done with it, and where its links are. */
   html: "Clawtrate draws this page without running its scripts, and its links don't open from here. Source shows their addresses.",
   /** A page whose styles spent the cleaning's work (`MAX_PAGE_CLEAN_WORK`): not drawn. */

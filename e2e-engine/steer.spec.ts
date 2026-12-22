@@ -17,7 +17,7 @@ const transcript = (page: Page) => page.getByTestId("transcript");
 const field = (page: Page) => page.getByTestId("composer-input");
 const shelf = (page: Page) => page.getByTestId("shelf-row");
 const botRow = (page: Page, bot: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}(,|$)`) });
 const said = (page: Page, text: string) => transcript(page).getByText(text, { exact: true });
 /** The person's message of these words, as the transcript shows it. */
 const mine = (page: Page, text: string) =>
@@ -52,7 +52,7 @@ async function newBot(page: Page, bot: string): Promise<void> {
 /** Words typed and sent with Enter, the composer on Steer, once the composer has taken them. */
 async function steer(page: Page, text: string): Promise<void> {
   await field(page).fill(text);
-  await expect(page.getByRole("button", { name: "How to send: Steer" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "How to send: Now" })).toBeVisible();
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
 }
@@ -63,11 +63,11 @@ async function send(page: Page, text: string): Promise<void> {
   await expect(field(page)).toHaveValue("");
 }
 
-/** Turns on Show commands, this device's setting in General: each action is a card of its own. */
+/** Turns on Show commands, this device's setting in Advanced (#3888): each action is a card of its own. */
 async function showCommands(page: Page): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
   const commands = settings.getByRole("switch", { name: "Show commands" });
   await commands.click();
   await expect(commands).toHaveAttribute("aria-checked", "true");
@@ -261,7 +261,8 @@ test("F-097 F-468 F-106: Stop ends a turn whose agent had not yet been given a s
   const text = "Only the notes folder.";
   await steer(page, text);
   await expect(mine(page, text)).toHaveCount(1);
-  await expect(caption(page, text)).toHaveCount(0);
+  // Not given to the agent yet: not part of the reply, and it says so (#3735).
+  await expect(caption(page, text)).toHaveText("Telling it now…");
   await stop.click();
   // The engine has the Stop before the agent's program is up: the turn's state on screen is the
   // engine's own, stopping once its record holds the stop.

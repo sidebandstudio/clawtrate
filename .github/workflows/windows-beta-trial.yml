@@ -1,0 +1,290 @@
+name: Windows beta trial
+
+# The upgrade trial of a Windows beta candidate (docs/development/releases.md, "The Windows upgrade
+# trial"). It takes the installer a Windows beta run built, installed, checked and attested, the
+# predecessor's installer, and staging feeds the release service signed for those exact installers
+# away from GitHub. On disposable GitHub-hosted Windows runners it runs the real installed app
+# through five cases: an idle and a busy upgrade, and a changed installer, a feed whose signature
+# does not cover it and an older version, each refused. The app gets no key, address or switch: the
+# Windows Beta feed's host name leads to a local server through the hosts file, with a throwaway
+# root in the machine's trusted roots. It publishes nothing. Each attempt leaves its own result
+# record, the `windows-beta-trial-result-<attempt>` artifact (apps/desktop/packaging/windows-trial.ts),
+# whose verdict is `passed` only when all five cases passed.
+#
+#   gh workflow run windows-beta-trial.yml -f build-run=<run> -f build-attempt=<attempt> \
+#     -f predecessor=v<version> [-f predecessor-run=<run> -f predecessor-attempt=<attempt>] \
+#     -f feeds="$(node apps/desktop/packaging/windows-trial.ts bundle <signed feeds>)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      build-run:
+        description: The Windows beta run that built the candidate
+        type: string
+        required: true
+      build-attempt:
+        description: That run's attempt whose record names the candidate
+        type: string
+        required: true
+      predecessor:
+        description: The predecessor's tag, such as v0.2.160
+        type: string
+        required: true
+      predecessor-run:
+        description: For a private predecessor, the Windows beta run that built it; empty takes its release's installer
+        type: string
+        default: ""
+      predecessor-attempt:
+        description: That run's attempt whose record names the predecessor
+        type: string
+        default: ""
+      feeds:
+        description: The signed staging feeds, as windows-trial.ts bundle prints them
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+run-name: Windows beta trial from ${{ inputs.predecessor }} (build run ${{ inputs.build-run }})
+
+concurrency:
+  group: windows-beta-trial-${{ inputs.build-run }}
+  cancel-in-progress: false
+
+env:
+  # Only installers this workflow's builds made from main, on GitHub's runners, are tried.
+  SIGNER_WORKFLOW: ${{ github.repository }}/.github/workflows/windows-beta.yml
+  SOURCE_REF: refs/heads/main
+
+jobs:
+  inputs:
+    name: Check the trial's builds and feeds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    outputs:
+      candidate: ${{ steps.candidate.outputs.candidate }}
+      predecessor: ${{ steps.predecessor.outputs.predecessor }}
+      feeds: ${{ steps.feeds.outputs.digests }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+      candidate-sha256: ${{ steps.stage.outputs.candidate }}
+      predecessor-sha256: ${{ steps.stage.outputs.predecessor }}
+      attempt: ${{ steps.upload.outputs.artifact-id && github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Check the inputs before any request names them
+        env:
+          BUILD_RUN: ${{ inputs.build-run }}
+          BUILD_ATTEMPT: ${{ inputs.build-attempt }}
+          PREDECESSOR: ${{ inputs.predecessor }}
+          PREDECESSOR_RUN: ${{ inputs.predecessor-run }}
+          PREDECESSOR_ATTEMPT: ${{ inputs.predecessor-attempt }}
+        run: |
+          for number in "$BUILD_RUN" "$BUILD_ATTEMPT"; do
+            [[ "$number" =~ ^[1-9][0-9]{0,19}$ ]] || { echo "::error::$number is not a run or attempt."; exit 1; }
+          done
+          if [ -n "$PREDECESSOR_RUN$PREDECESSOR_ATTEMPT" ]; then
+            for number in "$PREDECESSOR_RUN" "$PREDECESSOR_ATTEMPT"; do
+              [[ "$number" =~ ^[1-9][0-9]{0,19}$ ]] || { echo "::error::$number is not a run or attempt."; exit 1; }
+            done
+          fi
+          node apps/desktop/packaging/windows-beta.ts tag "$PREDECESSOR"
+      - id: candidate
+        name: Take the candidate from its build run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.build-run }}
+          ATTEMPT: ${{ inputs.build-attempt }}
+        run: |
+          .github/scripts/windows-trial-build.sh "$RUN" "$ATTEMPT" "$RUNNER_TEMP/candidate"
+          node apps/desktop/packaging/windows-trial.ts build "$RUNNER_TEMP/candidate/windows-beta-result.json" "$RUN" "$ATTEMPT"
+      - id: predecessor
+        name: Take the predecessor from its build run or its release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.predecessor }}
+          RUN: ${{ inputs.predecessor-run }}
+          ATTEMPT: ${{ inputs.predecessor-attempt }}
+        run: |
+          version=${TAG#v}
+          name="Clawtrate-$version-win-x64.exe"
+          # A published beta, private build or not.
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+            --jq 'select(.draft == false and .prerelease == true) | .tag_name' | grep -qx "$TAG"
+          dir="$RUNNER_TEMP/predecessor"
+          if [ -n "$RUN" ]; then
+            .github/scripts/windows-trial-build.sh "$RUN" "$ATTEMPT" "$dir"
+            node apps/desktop/packaging/windows-trial.ts build "$dir/windows-beta-result.json" "$RUN" "$ATTEMPT" \
+              | sed -n 's/^version=//p' | grep -qx "$version"
+            source="run $RUN attempt $ATTEMPT"
+          else
+            mkdir -p "$dir"
+            gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$dir" -p "$name"
+            source="release $TAG"
+          fi
+          gh attestation verify "$dir/$name" --repo "$GITHUB_REPOSITORY" --signer-workflow "$SIGNER_WORKFLOW" \
+            --source-ref "$SOURCE_REF" --deny-self-hosted-runners > /dev/null
+          predecessor=$(jq -nc --arg tag "$TAG" --arg version "$version" --arg source "$source" --arg name "$name" \
+            --arg size "$(stat -c %s "$dir/$name")" --arg sha256 "$(sha256sum "$dir/$name" | cut -d' ' -f1)" \
+            '{tag: $tag, version: $version, source: $source, installer: {name: $name, size: ($size | tonumber), sha256: $sha256}}')
+          echo "predecessor=$predecessor" >> "$GITHUB_OUTPUT"
+          echo "PREDECESSOR_EXE=$dir/$name" >> "$GITHUB_ENV"
+          echo "PREDECESSOR_VERSION=$version" >> "$GITHUB_ENV"
+      - id: feeds
+        name: Check the staging feeds against the release keys and these installers
+        env:
+          FEEDS: ${{ inputs.feeds }}
+          CANDIDATE: ${{ steps.candidate.outputs.candidate }}
+        run: |
+          node apps/desktop/packaging/windows-trial.ts unbundle "$RUNNER_TEMP/inputs"
+          candidate="$RUNNER_TEMP/candidate/$(jq -r .installer.name <<< "$CANDIDATE")"
+          node apps/desktop/packaging/windows-trial.ts check "$RUNNER_TEMP/inputs" \
+            --candidate "$candidate" --candidate-version "$(jq -r .version <<< "$CANDIDATE")" \
+            --predecessor "$PREDECESSOR_EXE" --predecessor-version "$PREDECESSOR_VERSION"
+          digests=$(cd "$RUNNER_TEMP/inputs" && for name in candidate changed-installer older-version; do
+            jq -n --arg name "$name" --arg sha256 "$(cat "$name.json" "$name.json.sig" | sha256sum | cut -d' ' -f1)" '{($name): $sha256}'
+          done | jq -sc add)
+          echo "digests=$digests" >> "$GITHUB_OUTPUT"
+      - id: stage
+        name: Put the trial's inputs together
+        env:
+          CANDIDATE: ${{ steps.candidate.outputs.candidate }}
+        run: |
+          dir="$RUNNER_TEMP/inputs"
+          cp "$RUNNER_TEMP/candidate/$(jq -r .installer.name <<< "$CANDIDATE")" "$dir/candidate.exe"
+          cp "$PREDECESSOR_EXE" "$dir/predecessor.exe"
+          jq -n --arg candidate "$(jq -r .version <<< "$CANDIDATE")" --arg predecessor "$PREDECESSOR_VERSION" \
+            '{candidate: $candidate, predecessor: $predecessor}' > "$dir/builds.json"
+          echo "candidate=$(sha256sum "$dir/candidate.exe" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "predecessor=$(sha256sum "$dir/predecessor.exe" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-trial-inputs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/inputs/
+          if-no-files-found: error
+          retention-days: 7
+
+  trial:
+    name: Run the ${{ matrix.case }} case
+    needs: inputs
+    strategy:
+      fail-fast: false
+      matrix:
+        case:
+          - idle-upgrade
+          - busy-upgrade
+          - changed-installer-refused
+          - bad-signature-refused
+          - older-version-refused
+    runs-on: windows-2025
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.inputs.outputs.artifact-id }}
+          path: ${{ runner.temp }}/download
+      - name: Check the inputs are the ones checked
+        shell: bash
+        env:
+          CANDIDATE: ${{ needs.inputs.outputs.candidate-sha256 }}
+          PREDECESSOR: ${{ needs.inputs.outputs.predecessor-sha256 }}
+        run: |
+          dir=$(dirname "$(find "$RUNNER_TEMP/download" -type f -name builds.json)")
+          # From stdin: Git Bash prefixes the hash of a path with backslashes, such as RUNNER_TEMP's.
+          test "$(sha256sum < "$dir/candidate.exe" | cut -d' ' -f1)" = "$CANDIDATE"
+          test "$(sha256sum < "$dir/predecessor.exe" | cut -d' ' -f1)" = "$PREDECESSOR"
+          echo "INPUTS=$(cygpath -w "$dir")" >> "$GITHUB_ENV"
+      - name: Run the case
+        env:
+          CASE: ${{ matrix.case }}
+        run: node e2e-packaged/windows-beta/trial.ts --case "$env:CASE" --inputs "$env:INPUTS" --out "$env:RUNNER_TEMP\trial"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-trial-${{ matrix.case }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trial/${{ matrix.case }}.json
+          if-no-files-found: error
+          retention-days: 90
+
+  record:
+    name: Write the trial's result record
+    needs: [inputs, trial]
+    if: always() && needs.inputs.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # Each attempt lists only the jobs it ran; each case's newest result names its own attempt.
+      - name: Read the run's jobs and each case's result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo '{}' > "$RUNNER_TEMP/jobs.json"
+          for attempt in $(seq 1 "$GITHUB_RUN_ATTEMPT"); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$attempt/jobs?per_page=100" \
+              --jq '[.jobs[] | {name, id, html_url, conclusion}]' > "$RUNNER_TEMP/attempt.json"
+            jq --arg n "$attempt" --slurpfile jobs "$RUNNER_TEMP/attempt.json" '.[$n] = $jobs[0]' \
+              "$RUNNER_TEMP/jobs.json" > "$RUNNER_TEMP/next.json"
+            mv "$RUNNER_TEMP/next.json" "$RUNNER_TEMP/jobs.json"
+          done
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" \
+            --jq '.artifacts[] | select(.name | startswith("windows-trial-")) | {id, name, digest, run: .workflow_run.id}' \
+            | jq -s . > "$RUNNER_TEMP/artifacts.json"
+          mkdir -p "$RUNNER_TEMP/cases"
+          for id in $(jq -r '.[] | select(.name | startswith("windows-trial-inputs-") | not) | .id' "$RUNNER_TEMP/artifacts.json"); do
+            mkdir -p "$RUNNER_TEMP/cases/$id"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$RUNNER_TEMP/cases/$id.zip"
+            test "sha256:$(sha256sum "$RUNNER_TEMP/cases/$id.zip" | cut -d' ' -f1)" = \
+              "$(jq -r --argjson id "$id" '.[] | select(.id == $id) | .digest' "$RUNNER_TEMP/artifacts.json")"
+            unzip -p "$RUNNER_TEMP/cases/$id.zip" '*.json' > "$RUNNER_TEMP/cases/$id/result.json"
+          done
+      - name: Write the record
+        env:
+          CANDIDATE: ${{ needs.inputs.outputs.candidate }}
+          PREDECESSOR: ${{ needs.inputs.outputs.predecessor }}
+          FEED_DIGESTS: ${{ needs.inputs.outputs.feeds }}
+          INPUTS_ATTEMPT: ${{ needs.inputs.outputs.attempt }}
+        run: |
+          JOBS_BY_ATTEMPT=$(cat "$RUNNER_TEMP/jobs.json")
+          ARTIFACT_ROWS=$(cat "$RUNNER_TEMP/artifacts.json")
+          CASES_DIR="$RUNNER_TEMP/cases"
+          export JOBS_BY_ATTEMPT ARTIFACT_ROWS CASES_DIR
+          node apps/desktop/packaging/windows-trial.ts record windows-beta-trial-result.json
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-beta-trial-result-${{ github.run_attempt }}
+          path: windows-beta-trial-result.json
+          if-no-files-found: error
+          retention-days: 90

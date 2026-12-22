@@ -6,20 +6,22 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
-    - button "Machines"
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
-- region "Claude Code · Work":
-  - button "Back to Providers"
-  - heading "Claude Code · Work" [level=3]
+- region "Your Claude plan · Work":
+  - button "Back to Subscriptions"
+  - heading "Your Claude plan · Work" [level=3]
   - button "Name Work"
   - term: Plan
   - definition: Team
@@ -28,7 +30,7 @@
     - switch "New bots start here"
   - term: Bots on it
   - definition: Marlow
-  - text: Marlow moves to Claude Code · Max.
+  - text: Marlow moves to Your Claude plan · Max.
   - button "Remove…"
   - status
 - status

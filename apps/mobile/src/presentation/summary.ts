@@ -5,7 +5,13 @@ import { rowTime } from "../../../../packages/ui/src/format.ts";
 import { isUnread, type SeenMap } from "../../../../packages/ui/src/unread.ts";
 
 export type RunState =
-  "waiting" | "failed" | "blocked" | "done-with-failures" | "working" | "stopped" | "queued";
+  | "waiting"
+  | "failed"
+  | "blocked"
+  | "done-with-failures"
+  | "working"
+  | "stopped"
+  | "queued";
 
 export type BotSummary = {
   /** The task with the latest interaction, or reported activity on older rows. */

@@ -39,7 +39,7 @@ async function machine(page: Page, check: "waiting" | "ended" | null) {
         connection: {
           ...state.connection,
           status: "connecting" as const,
-          canWrite: false,
+          canOperate: false,
           engine: true,
           computer: "studio",
           otherComputer: {
@@ -128,7 +128,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const dialog = prompt(page);
       await expect(dialog).toBeVisible();
       await expect(dialog.getByRole("heading")).toHaveText(TITLE);
-      await expect(dialog).toContainText("Tailscale needs you to verify access to this machine.");
+      await expect(dialog).toContainText("Tailscale needs you to verify access to this computer.");
       await expect(dialog.getByRole("button")).toHaveText(["Later", "Verify with Tailscale"]);
       await expect(page.getByTestId("tailscale-check")).toHaveCount(1);
       await picture(page, `tailscale-check-dark-${size.name}.png`);

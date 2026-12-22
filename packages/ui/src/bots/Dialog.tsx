@@ -7,6 +7,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type RefObject,
@@ -19,6 +20,34 @@ import {
  * shown, so Settings comes first and the first run is never dismissed by it.
  */
 export const DialogsWait = createContext(false);
+
+/** The open dialogs, in the order they opened: the last is the one in use. */
+const opened: HTMLDialogElement[] = [];
+
+/**
+ * Only the dialog in use shows: one it opened over stays open, as it was, out of sight, until it is
+ * the last again (bots.css; a page stays in sight behind the sheets over it).
+ */
+function markUnder() {
+  for (const dialog of opened) {
+    if (dialog === opened.at(-1)) delete dialog.dataset.under;
+    else dialog.dataset.under = "";
+  }
+}
+
+function show(dialog: HTMLDialogElement) {
+  if (!dialog.open) dialog.showModal();
+  if (!opened.includes(dialog)) opened.push(dialog);
+  markUnder();
+  focusInside(dialog);
+}
+
+/** Before it closes, so the one under it can take the keyboard back. */
+function leave(dialog: HTMLDialogElement) {
+  const at = opened.indexOf(dialog);
+  if (at !== -1) opened.splice(at, 1);
+  markUnder();
+}
 
 export function Dialog({
   kind,
@@ -52,10 +81,7 @@ export function Dialog({
     const dialog = ref.current;
     const fallback = fallbackFocus?.current;
     if (!dialog) return;
-    if (!waitsNow.current) {
-      if (!dialog.open) dialog.showModal();
-      focusInside(dialog);
-    }
+    if (!waitsNow.current) show(dialog);
     return () => {
       if (dialog.open) dialog.close();
       requestAnimationFrame(() => {
@@ -65,6 +91,13 @@ export function Dialog({
       });
     };
   }, [opener, fallbackFocus]);
+  // As it goes from the page, not after it: nothing is drawn between it and the one under it.
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    return () => {
+      if (dialog) leave(dialog);
+    };
+  }, []);
   // Out of sight while it waits, and back where it was after; on its first render the effect above
   // has done what is needed.
   useEffect(() => {
@@ -72,11 +105,9 @@ export function Dialog({
     if (!dialog || waitsNow.current === waits) return;
     waitsNow.current = waits;
     if (waits) {
+      leave(dialog);
       if (dialog.open) dialog.close();
-    } else if (!dialog.open) {
-      dialog.showModal();
-      focusInside(dialog);
-    }
+    } else if (!dialog.open) show(dialog);
   }, [waits]);
   return (
     <dialog

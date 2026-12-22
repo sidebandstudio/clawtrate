@@ -13,7 +13,9 @@ import {
   type BudgetPeriod,
   type DateRange,
   type EngineAgent,
+  type GatewayAccount,
   type LimitWindow,
+  type ProviderLimits,
   type TaskContext,
   type UsageCost,
   type UsageFigure,
@@ -21,8 +23,10 @@ import {
   type UsageReport,
   type UsageSources,
   type UsageState,
+  type WorkCounts,
 } from "@clawtrate/core";
-import { clock, ENGINE_AGENT_NAMES } from "../bots/words.ts";
+import { subscriptionGroups, subscriptionName } from "../bots/runs-on-words.ts";
+import { clock, ENGINE_AGENT_NAMES, PLAN_SERVICES } from "../bots/words.ts";
 
 /** A count in full: 1,640,000. */
 export const full = (n: number): string => n.toLocaleString("en-US");
@@ -56,16 +60,27 @@ export function asOf(at: number | null): string {
   return at === null ? "at a time the gateway didn't give" : `as of ${clock(at)}`;
 }
 
+/** When a limit resets: "today at 3:40 PM" or "tomorrow at 9:00 AM" within a day, else "Dec 19". */
+export function resetWhen(resetAt: number, now: number): string {
+  const at = new Date(resetAt);
+  if (resetAt - now < 86_400_000)
+    return `${at.toDateString() === new Date(now).toDateString() ? "today" : "tomorrow"} at ${clock(resetAt)}`;
+  return at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
 /** The text and bar for one provider window. Colour follows the rounded number on screen. */
-export function limitWords(provider: string, window: LimitWindow, updatedAt: number | null) {
+export function limitWords(
+  provider: string,
+  window: LimitWindow,
+  updatedAt: number | null,
+  now: number,
+) {
   const percent = Math.round(window.usedPercent);
   const when = updatedAt === null ? "" : asOf(updatedAt);
   // In the app's words, never the gateway's label ("168h" is weekly).
   const name = limitName(window.label);
   const share = `${percent}% used`;
-  const day = window.resetAt
-    ? new Date(window.resetAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })
-    : null;
+  const day = window.resetAt ? resetWhen(window.resetAt, now) : null;
   return {
     // The gateway's time is said once, by the group's heading; a screen reader hears it on each.
     heading: `${provider} · ${name.title}`,
@@ -98,6 +113,62 @@ export function limitNoteWords(
     ? `${provider} reports ${limit} reached, ${at}.${resetDay ? ` It resets ${resetDay}.` : ""}`
     : `${provider} reports ${Math.round(window.usedPercent)}% of ${limit} used, ${at}. It doesn't say which of your ${provider} accounts.`;
 }
+
+/**
+ * On the engine, the plans Your plan shows: each subscription of an agent that reports limits, by
+ * its one name, with the windows the engine reported for it.
+ */
+export function plansOf(accounts: readonly GatewayAccount[], limits: ProviderLimits | undefined) {
+  return subscriptionGroups(accounts)
+    .flatMap((group) => group.accounts)
+    .filter((account) => !NO_LIMITS.includes(account.provider))
+    .map((account) => ({
+      account,
+      name: subscriptionName(account, accounts),
+      windows: limits?.providers.find((each) => each.account === account.id)?.windows ?? [],
+    }));
+}
+
+/**
+ * A plan's card, from the windows the engine reported for it: the share of the one with the least
+ * left, large, with its bar; when that resets and each other window's share in the grey line. A
+ * window whose reset has passed is left out. Null with none: `noPlanLimits` says so instead.
+ */
+export function planCard(name: string, windows: readonly LimitWindow[], now: number) {
+  const live = windows.filter((each) => each.resetAt === null || each.resetAt > now);
+  if (live.length === 0) return null;
+  const most = live.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
+  const percent = Math.round(most.usedPercent);
+  const parts = [
+    ...(most.resetAt === null ? [] : [`resets ${resetWhen(most.resetAt, now)}`]),
+    ...live
+      .filter((each) => each !== most)
+      .map(
+        (each) =>
+          `${limitName(each.label).word ?? "another"} limit ${Math.round(each.usedPercent)}% used`,
+      ),
+  ];
+  const line = parts.join(" · ");
+  return {
+    percent: `${percent}%`,
+    line: line ? line.charAt(0).toUpperCase() + line.slice(1) : null,
+    width: Math.min(100, most.usedPercent),
+    tone: meterTone(percent, 100),
+    /** The share first, then the rest, as one line where there is no room for a bar. */
+    summary: [`${percent}% used`, ...parts].join(" · "),
+    spoken: `${name}: ${[`${percent}% used`, ...parts].join(", ")}.`,
+  };
+}
+
+/** A plan the engine has no limits for: "Claude hasn't shared this plan's limits yet." */
+export const noPlanLimits = (provider: string): string =>
+  `${PLAN_SERVICES[provider] ?? ENGINE_AGENT_NAMES[provider] ?? provider} hasn't shared this plan's limits yet.`;
+
+/** On the engine, the section Usage stands as: the plans. */
+export const PLAN_SECTION = "Your plan";
+
+/** Under the plans: what else draws on them. */
+export const ROUTINES_SHARE = "Routines run on these plans too, and use the same limits.";
 
 export const LIMITS_LOADING = "Reading the providers' limits…";
 export const LIMITS_ERROR = "Couldn't read the providers' limits from the gateway.";
@@ -464,4 +535,150 @@ export function budgetFailure(op: "set" | "remove", message: string): string {
 /** A meter's tone: a warning's from 80 percent, at 100 percent and past it too, never a stop's. */
 export function meterTone(used: number, limit: number): "warn" | undefined {
   return limit > 0 && Math.floor((used / limit) * 100) >= 80 ? "warn" : undefined;
+}
+
+/**
+ * A limit read longer ago than this is too old to go by: said so, with no figure. So is one whose
+ * shown reset has passed, whichever comes first.
+ */
+export const LIMIT_STALE_MS = 6 * 3_600_000;
+
+/** When a figure was read: "8:22 PM" the same day, else "Dec 18, 8:22 PM". */
+export function readWhen(at: number, now: number): string {
+  const day = new Date(at);
+  return day.toDateString() === new Date(now).toDateString()
+    ? clock(at)
+    : `${day.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${clock(at)}`;
+}
+
+/**
+ * What a plan's card says on the engine: its figures with when they were read, or, with no figure,
+ * why there is none: the computer out of reach, signed out, its program not there, nothing ever
+ * reported, or a reading too old to go by.
+ */
+export type PlanState =
+  | { kind: "shown"; card: NonNullable<ReturnType<typeof planCard>>; read: string | null }
+  | { kind: "offline" | "signed-out" | "not-installed" | "missing" | "stale"; line: string };
+
+export function planState({
+  name,
+  provider,
+  status,
+  windows,
+  online,
+  machine,
+  now,
+}: {
+  name: string;
+  provider: string;
+  /** The account's status: `missing` or `expired` signed out, `not-found` no program. */
+  status: string | null;
+  windows: readonly LimitWindow[];
+  online: boolean;
+  machine: string;
+  now: number;
+}): PlanState {
+  const service = PLAN_SERVICES[provider] ?? ENGINE_AGENT_NAMES[provider] ?? provider;
+  const times = windows.flatMap((each) => (each.readAt === undefined ? [] : [each.readAt]));
+  const last = times.length === 0 ? null : readWhen(Math.max(...times), now);
+  if (!online)
+    return {
+      kind: "offline",
+      line: `Can't reach ${machine}, so no limits are shown now.${last ? ` Last read ${last}.` : ""}`,
+    };
+  if (status === "missing" || status === "expired")
+    return { kind: "signed-out", line: `Signed out of ${service}, so its limits can't be read.` };
+  if (status === "not-found")
+    return {
+      kind: "not-installed",
+      line: `${ENGINE_AGENT_NAMES[provider] ?? service} isn't on ${machine}, so its limits can't be read.`,
+    };
+  if (windows.length === 0) return { kind: "missing", line: noPlanLimits(provider) };
+  const card = planCard(name, windows, now);
+  const live = windows.filter((each) => each.resetAt === null || each.resetAt > now);
+  const oldest = Math.min(...live.map((each) => each.readAt ?? now));
+  // The figure the card leads with is the most used: once its reset has passed, it is no longer
+  // the plan's, and no other window stands in for it. So is a reading older than the limit.
+  const most = windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
+  const reset = card === null || (most.resetAt !== null && most.resetAt <= now);
+  const tooOld = live.filter(
+    (each) => each.readAt !== undefined && now - each.readAt > LIMIT_STALE_MS,
+  );
+  // The reading that makes it stale is the one the line names: the leading window's whose reset
+  // passed, else the oldest of those read too long ago. A fresher window beside it is never it.
+  const cause = reset
+    ? most
+    : tooOld.reduce<LimitWindow | null>(
+        (a, b) => (a === null || (b.readAt ?? 0) < (a.readAt ?? 0) ? b : a),
+        null,
+      );
+  if (card === null || cause !== null) {
+    const read = (cause ?? most).readAt;
+    return {
+      kind: "stale",
+      line: `${read === undefined ? "Its last reading is too old to go by." : `Last read ${readWhen(read, now)}, too long ago to go by.`} It's read again when a bot next runs on this plan.`,
+    };
+  }
+  return {
+    kind: "shown",
+    card,
+    read: live.some((each) => each.readAt !== undefined) ? `Read ${readWhen(oldest, now)}` : null,
+  };
+}
+
+/** The runs counted, apart from the limits: the last week's, from the engine's own record. */
+export const RUNS_HEADING = "Recorded runs";
+export const RUNS_DAYS = 7;
+export const runsTotal = (runs: number): string =>
+  `${full(runs)} ${runs === 1 ? "run" : "runs"} in the last ${RUNS_DAYS} days`;
+export const RUNS_NOTE =
+  "Counted from this computer's own record. A count says how much work ran, never how much of a plan a bot used.";
+export const RUNS_LOADING = "Counting the runs…";
+export const RUNS_NONE = `No runs in the last ${RUNS_DAYS} days.`;
+export const runsFailed = (machine: string): string => `Couldn't count the runs on ${machine}.`;
+export const runsOffline = (machine: string): string =>
+  `Can't reach ${machine}, so the runs can't be counted now.`;
+
+export type RunGrouping = "bot" | "routine" | "source";
+export const RUN_GROUPINGS: Array<[RunGrouping, string]> = [
+  ["bot", "Bot"],
+  ["routine", "Routine"],
+  ["source", "Source"],
+];
+const RUN_SOURCE_NAMES: Record<WorkCounts["rows"][number]["source"], string> = {
+  person: "Your messages",
+  routine: "Routines",
+  bot: "Messages from other bots",
+  other: "Other work",
+};
+
+/** What bots and routines are called; null for one that was removed. */
+export type RunNames = {
+  bot: (id: string) => string | null;
+  routine: (id: string) => string | null;
+};
+
+/** The group a row of runs is in: its bot, its routine (work no routine started together), or its source. */
+export function runGroup(row: WorkCounts["rows"][number], by: RunGrouping, names: RunNames) {
+  if (by === "bot") return { key: row.botId, name: names.bot(row.botId) ?? "A removed bot" };
+  if (by === "source") return { key: row.source, name: RUN_SOURCE_NAMES[row.source] };
+  return row.routineId === null
+    ? { key: "\n none", name: "Not from a routine" }
+    : { key: row.routineId, name: names.routine(row.routineId) ?? "A removed routine" };
+}
+
+/** The counted runs summed by one grouping, the most first. */
+export function groupRuns(
+  rows: WorkCounts["rows"],
+  by: RunGrouping,
+  names: RunNames,
+): { key: string; name: string; runs: number }[] {
+  const groups = new Map<string, { key: string; name: string; runs: number }>();
+  for (const row of rows) {
+    const { key, name } = runGroup(row, by, names);
+    const group = groups.get(key) ?? { key, name, runs: 0 };
+    group.runs += row.runs;
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name));
 }

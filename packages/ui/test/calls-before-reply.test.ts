@@ -36,6 +36,7 @@ const on = vi.hoisted(() => ({ machine: undefined as string | undefined }));
 vi.mock("../src/bridge.tsx", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   useClawtrateState: () => initialState,
+  useClawtrateSelector: (select: (state: unknown) => unknown) => select(initialState),
   useEngineMachine: () => on.machine,
 }));
 

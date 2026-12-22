@@ -6,7 +6,8 @@
 // by a title: docs/research/session-origins.md.
 
 import { isMainSession } from "./channels.ts";
-import { sessionRowKey, type RawRecord } from "./mapping.ts";
+import { sessionRowKey } from "./session-row.ts";
+import type { RawRecord } from "./mapping.ts";
 
 /**
  * `createdVia` values the gateway records for a session another tool opened: an agent run asked

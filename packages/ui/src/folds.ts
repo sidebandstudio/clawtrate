@@ -1,0 +1,51 @@
+// The folds that hold messages out of sight in the chat while keeping them in the document: a
+// completed run's earlier updates, a call's lines under its row, and a run's progress notes under
+// its line or, while it goes on, in its live row's panel. A jump to a message inside one (a search
+// result, a quote's way back, a kept reading place) opens every one around it.
+
+/** The folds that hold messages. */
+export const MESSAGE_FOLDS = ".reply-updates, .call-row-fold, .run-line";
+
+/** A live row's panel while it is closed. */
+export const LIVE_FOLD = ".status-panel[hidden]";
+
+/** Opens a live row's panel by its own control, which keeps the open state. */
+export function openLiveFold(panel: HTMLElement): void {
+  document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(panel.id)}"]`)?.click();
+  // Shown at once, so what it holds can be scrolled to before the control's state is drawn.
+  panel.hidden = false;
+}
+
+/**
+ * Marks a fold a jump has just opened, until the jump's scroll has been seen: the transcript,
+ * which keeps the reader's place as its content grows (`useHoldPlace`), leaves the view to the
+ * jump meanwhile.
+ */
+export const JUMP_OPENED = "data-jump-open";
+
+/** How long a mark waits for a scroll that never comes: the jump's target was already in view. */
+const JUMP_SETTLE_MS = 400;
+
+/** Open every fold that holds messages around `element`, so it is drawn. */
+export function openFoldsAround(element: Element): void {
+  for (let holder = element.parentElement; holder; holder = holder.parentElement) {
+    const fold = holder;
+    if (fold.matches(LIVE_FOLD)) openLiveFold(fold);
+    else if (fold instanceof HTMLDetailsElement && !fold.open && fold.matches(MESSAGE_FOLDS))
+      fold.open = true;
+    else continue;
+    // A run's earlier updates keep how they always opened; any other fold is marked.
+    if (fold.matches(".reply-updates")) continue;
+    fold.setAttribute(JUMP_OPENED, "");
+    // The jump's own scroll reaches the transcript's listeners after this; the transcript's place
+    // keeper sees it first, then the mark goes.
+    const scroller = fold.closest(".transcript");
+    const settle = () => {
+      clearTimeout(timer);
+      scroller?.removeEventListener("scroll", settle);
+      fold.removeAttribute(JUMP_OPENED);
+    };
+    const timer = setTimeout(settle, JUMP_SETTLE_MS);
+    scroller?.addEventListener("scroll", settle, { once: true, passive: true });
+  }
+}

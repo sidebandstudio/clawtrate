@@ -7,7 +7,12 @@ import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement, StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AgentSignInStart, ClawtrateBridge, EngineAgent } from "@clawtrate/core";
+import type {
+  AgentSignInStart,
+  ClawtrateBridge,
+  EngineAgent,
+  GatewayAccount,
+} from "@clawtrate/core";
 import { FIRST_RUN_WORDS as W } from "../src/setup/first-run-words.ts";
 
 type Instance = {
@@ -23,8 +28,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 let bridge: ClawtrateBridge;
 vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
 vi.mock("../src/bots/Dialog.tsx", async () => {
@@ -46,7 +49,7 @@ vi.mock("../src/CommandText.tsx", async () => {
 let opened: string[] = [];
 vi.stubGlobal("window", { open: (url: string) => void opened.push(url) });
 vi.stubGlobal("document", { activeElement: null });
-const { FirstRun } = await import("../src/setup/FirstRun.tsx");
+const { FirstRun, SubscriptionSignIn } = await import("../src/setup/FirstRun.tsx");
 
 const row = (change: Partial<EngineAgent> = {}): EngineAgent => ({
   agent: "codex",
@@ -62,31 +65,49 @@ const row = (change: Partial<EngineAgent> = {}): EngineAgent => ({
   ...change,
 });
 
+/** Codex's own, on its Plus plan, and a named one, Work, as the app lists them. */
+const ACCOUNTS = [
+  { id: "codex:codex", provider: "codex", label: "Default", plan: "plus", subscription: "codex" },
+  { id: "codex:w", provider: "codex", label: "Work", subscription: "w" },
+] as unknown as GatewayAccount[];
+
 /**
  * The page, one Codex row, on another computer (`away`) or here. Each start is answered when the
  * test says; each stop is counted; the bridge's state is the row last given to the page, or the
- * one the host has before the page does.
+ * one the host has before the page does. With `named`, that subscription's own card in place of it.
  */
-function mount(away: boolean, first: EngineAgent, strict = false) {
+function mount(away: boolean, first: EngineAgent, strict = false, named?: GatewayAccount) {
   let latest = first;
   let hello = 1;
   const answers: ((answer: AgentSignInStart) => void)[] = [];
+  const refusals: ((refused: Error) => void)[] = [];
   const calls: string[] = [];
   /** Stops held until the test lets each go, while `holding`. */
   let holding = false;
   const stops: (() => void)[] = [];
   bridge = {
-    getState: () => ({ engineAgents: [latest] }),
+    getState: () => ({ engineAgents: [latest], accounts: { accounts: ACCOUNTS } }),
     invoke: (command: { type: string }) => {
       calls.push(command.type);
       if (command.type === "signInAgent")
-        return new Promise<AgentSignInStart>((resolve) => answers.push(resolve));
+        return new Promise<AgentSignInStart>((resolve, reject) => {
+          answers.push(resolve);
+          refusals.push(reject);
+        });
       if (command.type === "stopAgentSignIn" && holding)
         return new Promise<undefined>((resolve) => stops.push(() => resolve(undefined)));
       return Promise.resolve(undefined);
     },
   } as unknown as ClawtrateBridge;
   const view = () => {
+    if (named !== undefined)
+      return createElement(SubscriptionSignIn, {
+        row: latest,
+        account: named,
+        computer: "Fixture",
+        away,
+        hello,
+      });
     const page = createElement(FirstRun, {
       agents: [latest],
       accounts: [],
@@ -139,6 +160,10 @@ function mount(away: boolean, first: EngineAgent, strict = false) {
     async answer(index: number, answer: AgentSignInStart) {
       await act(async () => answers[index]!(answer));
     },
+    /** The engine refuses the start `index`, in its words. */
+    async refuse(index: number, words: string) {
+      await act(async () => refusals[index]!(new Error(words)));
+    },
     async press(words: string) {
       const button = tree!.root
         .findAllByType("button")
@@ -164,6 +189,13 @@ function mount(away: boolean, first: EngineAgent, strict = false) {
         failed: texts.includes(W.signInDidnt),
         retry: buttons.includes(away ? W.tryAgain : W.signIn),
       };
+    },
+    /** The failed step's line, under its title. */
+    failedLine() {
+      const [step] = (
+        tree!.root as unknown as { findAll(test: (node: Instance) => boolean): Instance[] }
+      ).findAll((node) => node.props.title === W.signInDidnt);
+      return step?.props.line;
     },
     async leave() {
       await act(() => tree!.unmount());
@@ -265,6 +297,65 @@ for (const away of [true, false]) {
       await page.give(row({ lastSignIn: "finished", lastSignInId: "attempt-2", state: "ready" }));
       expect(page.seen().code).toBe(false);
       expect(page.seen().failed).toBe(false);
+    });
+
+    it("#4127: a sign-in refused while another of the agent's is open says whose, in the engine's words", async () => {
+      const page = mount(away, row());
+      pages.push(page);
+      await page.open();
+      await page.press(W.signIn);
+      const line = "Codex is already signing in for Work. Finish that first.";
+      await page.answer(0, { result: "failed", reason: "signing-in", line });
+      expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
+      expect(page.failedLine()).toBe(line);
+      // Only while it is why: the next one's failure, with no words of the engine's, is its own.
+      await page.press(away ? W.tryAgain : W.signIn);
+      await page.answer(1, { result: "failed", reason: "could-not-start" });
+      expect(page.failedLine()).toBe(W.signInDidntLine("Codex"));
+    });
+
+    it("#4119: a sign-in refused while another of the agent's is open names that one as Settings does", async () => {
+      const page = mount(away, row());
+      pages.push(page);
+      await page.open();
+      await page.press(W.signIn);
+      const line = "Codex is already signing in. Finish that first.";
+      await page.answer(0, { result: "failed", reason: "signing-in", line, subscription: "codex" });
+      expect(page.failedLine()).toBe(
+        "Codex is already signing in for Your ChatGPT plan\u00a0·\u00a0Plus. Finish that first.",
+      );
+      // One the app doesn't list: the engine's own words.
+      await page.press(away ? W.tryAgain : W.signIn);
+      await page.answer(1, { result: "failed", reason: "signing-in", line, subscription: "gone" });
+      expect(page.failedLine()).toBe(line);
+    });
+
+    it("#4119: a named subscription's failed sign-in never points inside the program, which signs in the agent's own", async () => {
+      const work = { ...ACCOUNTS[1]!, ownSignIn: "not-signed-in" } as GatewayAccount;
+      const page = mount(away, row(), false, work);
+      pages.push(page);
+      await page.open();
+      await page.press(W.signIn);
+      await page.answer(0, { result: "failed", reason: "could-not-start" });
+      expect(page.failedLine()).toBe(
+        "Try again. If you did finish in the browser, press Check again.",
+      );
+      // The engine's own sentence for it still comes first.
+      await page.press(W.tryAgain);
+      const line = "Codex is already signing in for Side. Finish that first.";
+      await page.answer(1, { result: "failed", reason: "signing-in", line });
+      expect(page.failedLine()).toBe(line);
+    });
+
+    it("#4119: a start the engine refused says the refusal's words", async () => {
+      const page = mount(away, row());
+      pages.push(page);
+      await page.open();
+      await page.press(W.signIn);
+      const words = "Work's folder has moved or changed. Confirm it under Subscriptions.";
+      await page.refuse(0, words);
+      expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
+      expect(page.failedLine()).toBe(words);
     });
 
     it("two failures alike, the second's running coalesced: the second is shown as its own", async () => {

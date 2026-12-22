@@ -1,6 +1,7 @@
-// The engine's lines in a chat on iPhone: what a step on the bot's skills left as it was, in the
-// desktop's words, its path in the code face; a line the phone doesn't draw yet, or a kind this
-// build doesn't know, draws nothing. Every name and path is invented.
+// The engine's lines in a chat on iPhone: what a step on the bot's skills left as it was, and a
+// subscription a bot checked, in the desktop's words, a path in the code face; a line the phone
+// doesn't draw yet, or a kind this build doesn't know, draws nothing. Every name and path is
+// invented.
 
 import {
   emptyActivity,
@@ -22,8 +23,6 @@ vi.mock("../src/theme/index.ts", async (load) => {
   const theme = await load<typeof ThemeModule>();
   return { ...theme, useTheme: () => theme.themeFor("dark") };
 });
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const IN_THE_WAY: Line = {
   kind: "skill-left",
   reason: "in-the-way",
@@ -54,7 +53,55 @@ const UNKNOWN = { kind: "bot-sang", song: "la" } as unknown as Line;
 const whole = (words: ReturnType<typeof shownEngineLine>) =>
   words && words.before + (words.path ?? "") + words.after;
 
+/** The chat rows of Ada's task whose items are `lines`, each by its place, stamps left out. */
+function rowsFor(lines: readonly Line[]) {
+  const task: Task = {
+    key: "agent:ada:beds",
+    botId: "ada",
+    sessionId: null,
+    title: "Beds",
+    preview: null,
+    updatedAt: null,
+    status: "idle",
+    unread: false,
+  };
+  const transcript: Transcript = {
+    ...emptyActivity,
+    linkedRuns: {},
+    interSession: [],
+    mcpTools: {},
+    sessionKey: task.key,
+    status: "ready",
+    items: lines.map((engineLine, at) => ({
+      id: String(at),
+      role: "system" as const,
+      model: null,
+      timestamp: 1,
+      blocks: [],
+      engineLine,
+    })),
+    error: null,
+    hasMore: false,
+    live: null,
+    loadedAt: 1,
+  };
+  return chatRows(task, transcript, "Ada", 0, { connected: true, closed: false }).filter(
+    (row) => row.kind !== "stamp",
+  );
+}
+
 describe("the engine's lines on iPhone", () => {
+  it("#3548: draws a call the bot's rules blocked as one row, in the Mac's plain words", () => {
+    const blocked: Line = {
+      kind: "blocked",
+      what: "using mail's send",
+      rule: "no mcp__mail__send",
+    };
+    expect(whole(shownEngineLine(blocked, "Tutor"))).toBe(
+      "Blocked: using mail's send. Rule: Can't use mail to send.",
+    );
+  });
+
   it("says each skill line in the desktop's words, its path apart", () => {
     expect(shownEngineLine(IN_THE_WAY, "Ada")).toEqual({
       before: 'The skill "beans" isn\'t set up: something at ',
@@ -81,51 +128,80 @@ describe("the engine's lines on iPhone", () => {
   });
 
   it("puts a line in the chat where the engine wrote it, a bot's own with its maker, and leaves out a kind it doesn't know", () => {
-    const task: Task = {
-      key: "agent:ada:beds",
-      botId: "ada",
-      sessionId: null,
-      title: "Beds",
-      preview: null,
-      updatedAt: null,
-      status: "idle",
-      unread: false,
+    expect(rowsFor([IN_THE_WAY, MADE, RENAMED, UNKNOWN, MORE])).toEqual([
+      { kind: "engine-line", id: "0", ...shownEngineLine(IN_THE_WAY, "Ada") },
+      { kind: "bot-line", id: "1", line: MADE, maker: "Ada", makerId: "ada" },
+      { kind: "bot-line", id: "2", line: RENAMED, maker: "Ada", makerId: "ada" },
+      { kind: "engine-line", id: "4", ...shownEngineLine(MORE, "Ada") },
+    ]);
+  });
+
+  it("#4125: draws a subscription a bot checked as a quiet line in the Mac's words, and a bot's move as its own line with Undo", () => {
+    const checked: Line = {
+      kind: "subscription-checked",
+      check: "signed-in",
+      agent: "claude",
+      subscription: null,
+      models: 1,
     };
-    const item = (id: string, engineLine: Line) => ({
-      id,
-      role: "system" as const,
-      model: null,
-      timestamp: 1,
-      blocks: [],
-      engineLine,
-    });
-    const transcript: Transcript = {
-      ...emptyActivity,
-      linkedRuns: {},
-      interSession: [],
-      mcpTools: {},
-      sessionKey: task.key,
-      status: "ready",
-      items: [
-        item("a", IN_THE_WAY),
-        item("b", MADE),
-        item("c", RENAMED),
-        item("d", UNKNOWN),
-        item("e", MORE),
-      ],
-      error: null,
-      hasMore: false,
-      live: null,
-      loadedAt: 1,
-    };
-    const rows = chatRows(task, transcript, "Ada", 0, { connected: true, closed: false }).filter(
-      (row) => row.kind !== "stamp",
+    expect(whole(shownEngineLine(checked, "Ada"))).toBe(
+      "Claude Code is signed in. 1 model available.",
     );
-    expect(rows).toEqual([
-      { kind: "engine-line", id: "a", ...shownEngineLine(IN_THE_WAY, "Ada") },
-      { kind: "bot-line", id: "b", line: MADE, maker: "Ada" },
-      { kind: "bot-line", id: "c", line: RENAMED, maker: "Ada" },
-      { kind: "engine-line", id: "e", ...shownEngineLine(MORE, "Ada") },
+    const read: Line = { ...checked, check: "models", agent: "codex", subscription: "Work" };
+    expect(whole(shownEngineLine({ ...read, models: 0 }, "Ada"))).toBe(
+      "Ada read the models for Codex (Work) again: 0 models listed.",
+    );
+    const side = {
+      agent: "codex",
+      subscriptionId: "codex",
+      subscription: null,
+      modelId: null,
+      model: null,
+      effort: null,
+    };
+    const moved: Line = {
+      kind: "runs-on-changed",
+      botId: "ada",
+      changeId: "c1",
+      bot: "Ada",
+      from: side,
+      to: { ...side, agent: "claude", subscriptionId: "claude", modelId: "opus", model: "Opus" },
+      undone: false,
+    };
+    expect(rowsFor([checked, moved])).toEqual([
+      { kind: "engine-line", id: "0", ...shownEngineLine(checked, "Ada") },
+      { kind: "bot-line", id: "1", line: moved, maker: "Ada", makerId: "ada" },
+    ]);
+  });
+
+  it("#4142: puts a bot's change to its own job, instructions or Ask before changes in the chat as its own line, with its maker", () => {
+    const change = { kind: "bot-setting-changed", botId: "ada", changeId: "c1", undone: false };
+    const job = { ...change, setting: "job", job: "Waters the beds.", jobCut: false } as Line;
+    const instructions = { ...change, changeId: "c2", setting: "instructions" } as Line;
+    const asking = { ...change, changeId: "c3", setting: "asking" } as Line;
+    expect(rowsFor([job, instructions, asking])).toEqual([
+      { kind: "bot-line", id: "0", line: job, maker: "Ada", makerId: "ada" },
+      { kind: "bot-line", id: "1", line: instructions, maker: "Ada", makerId: "ada" },
+      { kind: "bot-line", id: "2", line: asking, maker: "Ada", makerId: "ada" },
+    ]);
+  });
+
+  it("#4277: puts a bot's change to its effort, fast mode or a routine in the chat as its own line, with its maker, and still leaves out a kind it doesn't know", () => {
+    const run = { kind: "run-setting-changed", botId: "ada", changeId: "c1", undone: false };
+    const effort = { ...run, setting: "effort", from: "low", to: "high" } as Line;
+    const fast = { ...run, changeId: "c2", setting: "fast" } as Line;
+    const routine: Line = {
+      kind: "routine-changed",
+      checkInId: "k1",
+      messageId: "m1",
+      name: "Rounds",
+      change: "paused",
+      undone: false,
+    };
+    expect(rowsFor([effort, UNKNOWN, fast, routine])).toEqual([
+      { kind: "bot-line", id: "0", line: effort, maker: "Ada", makerId: "ada" },
+      { kind: "bot-line", id: "2", line: fast, maker: "Ada", makerId: "ada" },
+      { kind: "bot-line", id: "3", line: routine, maker: "Ada", makerId: "ada" },
     ]);
   });
 

@@ -62,7 +62,6 @@ const task = {
 const info: HostInfo = {
   kind: "desktop",
   version: "0.1.0",
-  devGateway: null,
 };
 
 const liveOptions = {
@@ -106,7 +105,7 @@ function replies(transcript: Transcript): string[] {
 function renderConversation(transcript: Transcript): string {
   const state: ClawtrateState = {
     ...initialState,
-    connection: { ...initialState.connection, status: "connected", canWrite: true },
+    connection: { ...initialState.connection, status: "connected", canOperate: true },
     discovery: { status: "ready", error: null, detail: null, partial: false, tasksRead: null },
     bots: [bot],
     tasksByBot: { otto: [task] },
@@ -141,7 +140,6 @@ function renderConversation(transcript: Transcript): string {
           refreshNote: false,
           interactive: true,
           connection: state.connection,
-          info,
           online: true,
           current: true,
           granted: false,

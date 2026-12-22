@@ -1,11 +1,11 @@
-// What the Simulator checks use: the device, the gateway instance and the tools
-// `pnpm mobile:check` gives them (scripts/check.ts), Maestro to drive the app,
-// the dev tool's own guarded runner for OpenClaw commands, a loopback proxy the
-// checks can cut and restore, a gateway that speaks another protocol, and a
-// protected address for the gateway.
+// Simulator controls, Maestro steps and diagnostics for the scripted engine checks.
 
-import { isUtf8 } from "node:buffer";
-import { execFile, execFileSync, spawnSync, type ChildProcess } from "node:child_process";
+import {
+  execFile,
+  spawnSync,
+  type ChildProcess,
+  type ExecFileOptionsWithStringEncoding,
+} from "node:child_process";
 import {
   closeSync,
   copyFileSync,
@@ -21,33 +21,14 @@ import {
   writeFileSync,
   type Dirent,
 } from "node:fs";
-import {
-  request as httpRequest,
-  type ClientRequest,
-  type IncomingMessage,
-  type Server as HttpServer,
-  type ServerResponse,
-} from "node:http";
-import { createServer as createHttpsServer } from "node:https";
-import { createServer, Socket, type Server } from "node:net";
-import { homedir, networkInterfaces, tmpdir } from "node:os";
+import { createServer, type Socket } from "node:net";
+import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { promisify } from "node:util";
-import { WebSocket, WebSocketServer } from "ws";
-import { DESKTOP_OBSERVE_PATH, INBOUND_MEDIA_ROUTE } from "@clawtrate/core";
-import {
-  callGateway,
-  openInstance,
-  openOperator,
-  readDevConnection,
-} from "../../../tools/dev-gateway/src/cli.ts";
-import { parseJsonOutput } from "../../../tools/dev-gateway/src/env.ts";
-import type { OperatorSession } from "../../../tools/dev-gateway/src/operator.ts";
 import { decodePng } from "../../../tools/brand/src/png.ts";
 import { clockTime } from "../../../packages/ui/src/format.ts";
 
 const run = promisify(execFile);
-const REPO = join(import.meta.dirname, "../../..");
 const OUTPUT = join(import.meta.dirname, "../build/maestro");
 
 function need(name: string): string {
@@ -63,16 +44,6 @@ export const env = {
   get bundle() {
     return need("CLAWTRATE_IOS_BUNDLE");
   },
-  get instance() {
-    return need("CLAWTRATE_IOS_INSTANCE");
-  },
-  get gateway() {
-    return need("CLAWTRATE_IOS_GATEWAY");
-  },
-  get token() {
-    return need("CLAWTRATE_IOS_TOKEN");
-  },
-  /** The engine `pnpm mobile:check` started instead of a gateway, for the "on the engine:" checks. */
   get engine() {
     const url = process.env.CLAWTRATE_IOS_ENGINE;
     return url ? { url, credential: need("CLAWTRATE_IOS_ENGINE_CREDENTIAL") } : null;
@@ -139,7 +110,7 @@ export async function steps(
     // flow is run once more, with the runner installed afresh.
     for (let attempt = 1; ; attempt += 1) {
       try {
-        const { stdout } = await run(
+        const { stdout } = await maestroRun(
           need("CLAWTRATE_IOS_MAESTRO"),
           [
             "--device",
@@ -156,7 +127,7 @@ export async function steps(
             timeout: options.timeoutMs ?? 25 * 60_000,
             killSignal: "SIGKILL",
           },
-        );
+        ).done;
         return stdout;
       } catch (error) {
         const { stdout = "", stderr = "" } = error as { stdout?: string; stderr?: string };
@@ -227,26 +198,58 @@ export const see = (selector: Selector | string): Step => ({ assertVisible: sele
 export const notSee = (selector: Selector | string): Step => ({ assertNotVisible: selector });
 export const tap = (selector: Selector | string): Step => ({ tapOn: selector });
 
+/** Put away an open context menu, as a tap outside it does: it has no Cancel. */
+export const closeMenu: Step = tap({ point: "5%,10%" });
+
 /** Open a secondary action from the chat's menu. */
-export const chatAction = (action: Selector | string): Step[] => [
-  tap({ id: "chat-more" }),
-  tap(action),
-];
+/** The chat's More: a system bar item on iPhone and the folded Duo, found by its words. */
+export const chatMore = { text: "More chat actions" };
+
+export const chatAction = (action: Selector | string): Step[] => [tap(chatMore), tap(action)];
 
 export const chatTasks = (): Step[] => chatAction("Other tasks \\(\\d+\\)");
 
-/** Open the bot's task list through its conversation. */
+/**
+ * Open the bot's task list through its conversation. Home's rows move as each bot's latest activity
+ * comes in, after a connect most of all, and Maestro taps where it found a row: a row that moved in
+ * between gives the tap to another bot (#2236). So Home is still before the tap, and the list that
+ * opens must be this bot's.
+ */
 export const openBotTasks = (botId: string): Step[] => [
+  still,
   tap({ id: `bot-${botId}` }),
   ...chatTasks(),
+  waitFor({ id: `bot-tasks-${botId}` }, 20_000),
 ];
 
+/** The system navigation bar's Back on a pushed page, titled with the page beneath. */
+export const navBack = (title?: string): Step =>
+  tap({ id: "BackButton", ...(title === undefined ? {} : { text: title }) });
+
+/**
+ * Home's items in the system navigation bar on iPhone and the folded Duo, which carry no test id.
+ * Settings' words name the connection after it.
+ */
+export const homeBar = {
+  settings: { text: "Settings(?:[.,] .*)?" },
+  search: { text: "Search" },
+  newTask: { text: "New task" },
+} as const;
+/** The system search field's Cancel, which iOS draws as a cross and names Close. */
+export const searchCancel: Selector = { text: "Close" };
+/**
+ * Search's system search field in the navigation bar, found by its words beside its Cancel, which
+ * shows while the field is active: a system view carries no test id. With `text`, the words typed.
+ */
+export const searchField = (text = "Search"): Selector => ({ text, leftOf: searchCancel });
+/** One of Search's scopes, a segment of the system segmented control. */
+export const searchScope = (label: string): Selector => ({
+  text: label,
+  childOf: { id: "search-scopes" },
+});
+
 /** Back from the list, through the bot's conversation, to Home. */
-export const backToBots = (): Step[] => [
-  tap({ id: "back" }),
-  waitFor({ id: "chat-more" }),
-  tap({ id: "back", text: "Back to bots" }),
-];
+export const backToBots = (): Step[] => [navBack(), waitFor(chatMore), navBack("Home")];
 
 export const waitFor = (selector: Selector | string, ms = 60_000): Step => ({
   extendedWaitUntil: { visible: selector, timeout: ms },
@@ -382,7 +385,7 @@ export const scrollTo = (selector: Selector, direction: "UP" | "DOWN", ms = 30_0
 });
 
 /**
- * A bot's row on Home, wholly on screen. On the engine Home leads with Recent, and each bot row
+ * A bot's row on Home, wholly on screen. On the engine Home leads with Recent (on at launch), and each bot row
  * has its line under the name, so a row can sit below the fold: with tasks earlier checks left,
  * and at the largest text size, several swipes down. This scrolls Home down until the row shows,
  * and looks first, so a row already in view takes no swipe. It waits as `waitFor` does, for a row
@@ -471,14 +474,49 @@ export type MaestroChild = Pick<ChildProcess, "kill" | "exitCode" | "signalCode"
 export type MaestroRun = (
   file: string,
   args: string[],
-  options: { maxBuffer: number },
+  options: ExecFileOptionsWithStringEncoding,
 ) => { child: MaestroChild; done: Promise<{ stdout: string; stderr: string }> };
 
-/** `execFile`, whose promise settles once the process has exited and its output has closed. */
+/** Maestro processes this check started that haven't ended yet. */
+let maestroRunning = 0;
+
+/**
+ * `execFile`, whose promise settles once the process has exited and its output has closed. Once
+ * no Maestro process of this check's is running, the runner output each left in the run's own
+ * temp folder is removed (`removeRunnerOutput`), so none is removed while still in use.
+ */
 export const maestroRun: MaestroRun = (file, args, options) => {
-  const running = run(file, args, options);
+  const temp = need("CLAWTRATE_IOS_MAESTRO_TEMP");
+  const path = options.env?.PATH ?? process.env.PATH;
+  maestroRunning += 1;
+  const running = run(file, args, {
+    ...options,
+    env: {
+      ...process.env,
+      ...options.env,
+      PATH: [join(import.meta.dirname, "maestro"), path].filter(Boolean).join(":"),
+    },
+  });
+  running
+    .finally(() => {
+      maestroRunning -= 1;
+      if (maestroRunning === 0) removeRunnerOutput(temp);
+    })
+    // A folder that couldn't be removed now is removed after the next run, or with the temp folder.
+    .catch(() => {});
   return { child: running.child, done: running };
 };
+
+/**
+ * Remove the `maestro_xctestrunner_xcodebuild_output…` folders, about 670 MB each, that Maestro's
+ * iOS runner leaves in `temp` and never removes (#3443). The runner's `xcodebuild` outlives
+ * Maestro and can write its folder again for a minute or so; the next removal takes it.
+ */
+export function removeRunnerOutput(temp: string): void {
+  for (const name of readdirSync(temp))
+    if (name.startsWith("maestro_xctestrunner_xcodebuild_output"))
+      rmSync(join(temp, name), { recursive: true, force: true, maxRetries: 3 });
+}
 
 /** How long a run killed by its signal is waited for, at most, before the read says it didn't end. */
 export const KILLED_MS = 30_000;
@@ -549,6 +587,10 @@ async function hierarchy(
       [
         "--device",
         env.device,
+        // Without its own port, `hierarchy` asks Maestro's default one, where another check's
+        // device may answer, and reads that device's screen. `test` picks a free port itself.
+        "--driver-host-port",
+        need("CLAWTRATE_IOS_HIERARCHY_PORT"),
         "hierarchy",
         attempt === 1 ? "--no-reinstall-driver" : "--reinstall-driver",
       ],
@@ -581,7 +623,7 @@ export type LayoutMap = Map<string, LayoutBox[]>;
 /** Parse Maestro's `hierarchy` output into element bounds plus its raw JSON text. */
 export function parseLayout(
   stdout: string,
-  accessibleText?: string,
+  accessibleText?: string | RegExp,
 ): { boxes: LayoutMap; raw: string } {
   const start = stdout.indexOf("{");
   if (start === -1) {
@@ -594,8 +636,12 @@ export function parseLayout(
   const walk = (node: Node) => {
     const a = node.attributes ?? {};
     const m = BOUNDS.exec(a.bounds ?? "");
-    const key =
-      accessibleText && a.accessibilityText === accessibleText ? accessibleText : a["resource-id"];
+    // A pattern keys what it matches by its own text, as `String(pattern)`.
+    const named =
+      accessibleText instanceof RegExp
+        ? accessibleText.test(a.accessibilityText ?? "")
+        : !!accessibleText && a.accessibilityText === accessibleText;
+    const key = named ? String(accessibleText) : a["resource-id"];
     if (key && m) {
       const list = found.get(key) ?? [];
       list.push({
@@ -613,8 +659,11 @@ export function parseLayout(
   return { boxes: found, raw };
 }
 
-/** Bounds in points, keyed by element id, or by the requested accessible text for system views. */
-export async function layout(accessibleText?: string): Promise<LayoutMap> {
+/**
+ * Bounds in points, keyed by element id, or by the requested accessible text (or pattern) for
+ * system views.
+ */
+export async function layout(accessibleText?: string | RegExp): Promise<LayoutMap> {
   return parseLayout(await hierarchy(), accessibleText).boxes;
 }
 
@@ -670,7 +719,7 @@ export async function waitForLayout<T>(
   pick: (at: LayoutMap) => T | null | undefined,
   options: {
     describe?: (at: LayoutMap) => string;
-    accessibleText?: string;
+    accessibleText?: string | RegExp;
     ms?: number;
     read?: () => Promise<{ boxes: LayoutMap; raw: string }>;
     save?: (name: string, raw: string | null) => { png: string | null; json: string | null };
@@ -906,7 +955,12 @@ function simctlLimit(args: string[]): number {
     // `appLog` reads the unified log back to the session's start, which can be an hour of it.
     case "spawn":
       return args[2] === "log" ? 5 * 60_000 : 60_000;
-    // A read, a setting, a screenshot or a terminate, each answered in seconds.
+    // Appearance took up to 227 s at boot (boot.ts). Both settings hit 60 s mid-test in
+    // run 50449523517. Stay below the five-minute hook limit for the text size reset.
+    case "ui":
+      if (args[3] && (args[2] === "appearance" || args[2] === "content_size")) return 4 * 60_000;
+      return 60_000;
+    // A read, a screenshot or a terminate, each answered in seconds.
     default:
       return 60_000;
   }
@@ -926,7 +980,7 @@ function exited(result: SimctlResult): boolean {
 }
 
 /** A run's output, or an error that names the command and holds what simctl said. */
-/** A message with the test engine's credential taken out, as the gateway's token is from its logs. */
+/** Keep the test engine's credential out of the failure report. */
 function scrubbed(message: string): Error {
   const credential = process.env.CLAWTRATE_IOS_ENGINE_CREDENTIAL;
   return new Error(credential ? message.replaceAll(credential, "[redacted]") : message);
@@ -1061,24 +1115,51 @@ const appSimctl: SimctlRunner = (args, limitMs, input) =>
 let launchedAt = Date.now();
 
 /**
- * Start the app, naming the gateway the check runs as the development gateway
- * (so the pairing screen shows the dev tool's approve command), or on the engine
- * `pnpm mobile:check` started instead: its address and credential go in the app's
- * environment (`SIMCTL_CHILD_`), never in its arguments, which any process can
- * read. With `engine: "joined"` the app gets neither: it is on the engine only by the
- * session it joined with a code. `fresh` first resets the device's Keychain: the
- * app starts with no gateway and a new key.
+ * Whether SpringBoard, as `launchctl print user/<uid>/com.apple.SpringBoard` lists it, listens on
+ * the service that answers each app's notification settings.
  */
-export function launch(
-  options: {
-    fresh?: boolean;
-    args?: string[];
-  } & ({ devGateway: string } | { engine: true | "joined"; push?: string }),
-) {
+export function notificationServiceUp(springBoard: string): boolean {
+  return /"com\.apple\.usernotifications\.usernotificationservice" = \{[^}]*\bactive = 1\b/.test(
+    springBoard,
+  );
+}
+
+const NOTIFICATION_SERVICE_MS = 3 * 60_000;
+
+/**
+ * Wait until iOS can answer the app's notification settings. An iOS 27 Simulator's SpringBoard
+ * often never starts the service that answers them, and then the app's read never returns, so
+ * Settings, which shows what iOS said, has no Notifications row (#2868).
+ */
+function waitForNotificationService() {
+  const user = `user/${process.getuid?.()}/com.apple.SpringBoard`;
+  const springBoard = ["spawn", env.device, "launchctl", "print", user];
+  const until = Date.now() + NOTIFICATION_SERVICE_MS;
+  while (!notificationServiceUp(simctlRead(springBoard))) {
+    if (Date.now() > until)
+      throw new Error(
+        `iOS on this Simulator did not start its notification service in ` +
+          `${NOTIFICATION_SERVICE_MS / 60_000} minutes, so it answers no app's notification ` +
+          `settings (#2868). iOS 27 Simulators often never start it; iOS 26.5 starts it at boot.`,
+      );
+    sleepSync(5_000);
+  }
+}
+
+/** Give an owner launch the engine credentials through the environment only. A
+ * joined device uses its saved session. Recent stays on unless the check opts out. */
+export function launch(options: {
+  engine: true | "joined";
+  push?: string;
+  fresh?: boolean;
+  args?: string[];
+  recent?: false;
+}) {
   quit();
   if (options.fresh) simctl("keychain", env.device, "reset");
+  if (options.push) waitForNotificationService();
   launchedAt = Date.now();
-  const owner = "engine" in options && options.engine === true;
+  const owner = options.engine === true;
   const engine = owner ? env.engine : null;
   if (owner && !engine) throw new Error("No engine was started for this check.");
   launchEnv = engine
@@ -1087,18 +1168,11 @@ export function launch(
         SIMCTL_CHILD_CLAWTRATE_ENGINE_URL: engine.url,
         SIMCTL_CHILD_CLAWTRATE_ENGINE_CREDENTIAL: engine.credential,
         // A stand-in for the notifications' sender, on loopback (`src/host/push.ts`).
-        ...("push" in options && options.push && { SIMCTL_CHILD_CLAWTRATE_PUSH_URL: options.push }),
+        ...(options.push && { SIMCTL_CHILD_CLAWTRATE_PUSH_URL: options.push }),
       }
     : undefined;
   launchArgs = [
-    ...("devGateway" in options
-      ? [
-          "-ClawtrateDevGatewayURL",
-          options.devGateway,
-          "-ClawtrateDevGatewayInstance",
-          env.instance,
-        ]
-      : []),
+    ...(options.recent === false ? [] : ["-clawtrate.homeRecent", "on"]),
     ...(options.args ?? []),
   ];
   simctlOnce(["launch", env.device, env.bundle, ...launchArgs], appSimctl);
@@ -1754,19 +1828,6 @@ export function reduceMotion(on: boolean) {
   );
 }
 
-/** The built app's Info.plist value for a key. */
-export function infoPlist(key: string): string {
-  const result = spawnSync(
-    "plutil",
-    ["-extract", key, "raw", "-o", "-", join(need("CLAWTRATE_IOS_APP"), "Info.plist")],
-    {
-      encoding: "utf8",
-    },
-  );
-  if (result.status !== 0) throw new Error(`Info.plist has no ${key}`);
-  return result.stdout.trim();
-}
-
 /**
  * The newest app-switcher snapshot under `root`. iOS replaces its snapshots as the app leaves the
  * front, so one listed can have gone by the time it is read (#1235): it is skipped.
@@ -1847,15 +1908,16 @@ export function frame(): { width: number; data: Uint8Array; pointsWide: number |
 }
 
 // How `moves` tells motion from stillness (#500). Every creature's working pose loops every
-// WORKING_LOOP_MS and never holds a pose (`AVATAR_MOTIONS`), so a frame looks like the first only
-// when it lands at about the same point of the loop, or its mirror. By Marlow's bob alone, 4 px at
+// WORKING_LOOP_MS, and its typing body never holds a pose (`AVATAR_MOTIONS`), so a frame looks like
+// the first only when it lands at about the same point of the loop, or its mirror. Measured by the
+// bob the typing replaced (#3128), which moved about as far: by Marlow's bob alone, 4 px at
 // the iPhone's 3x, where a quarter pixel changes an edge's pixels by more than MOTION_TOLERANCE,
 // that is about one frame in seven. A frame is a whole-screen screenshot, decoded here. On a hosted
 // runner the first of a look took 8 to 19 s and each one after it 3 to 13 s, so the eight seconds
 // `moves` used to look could compare only one frame with the first.
 
 /** A creature's working pose repeats this often, in milliseconds. */
-export const WORKING_LOOP_MS = 600;
+export const WORKING_LOOP_MS = 2650;
 /** More than this in any channel of any pixel of the region is motion. */
 export const MOTION_TOLERANCE = 24;
 /**
@@ -1865,7 +1927,7 @@ export const MOTION_TOLERANCE = 24;
 export const MOVES_FRAMES = 6;
 /**
  * How long `moves` looks at the least after its first frame before it says still, as it did
- * before: thirteen loops, so a hitch in the app shorter than this isn't taken for a still avatar.
+ * before: three loops, so a hitch in the app shorter than this isn't taken for a still avatar.
  */
 export const MOVES_MIN_MS = 8_000;
 /**
@@ -1971,11 +2033,6 @@ export async function moves(
   return look;
 }
 
-/** A message the gateway adds to a task as the bot's, with no run (`chat.inject`). */
-export async function inject(sessionKey: string, message: string): Promise<void> {
-  await gatewayCall("chat.inject", { sessionKey, message });
-}
-
 /** Close the app, as the person would. */
 export function quit(run: SimctlRunner = xcrunSimctl) {
   const args = ["terminate", env.device, env.bundle];
@@ -1986,105 +2043,9 @@ export function quit(run: SimctlRunner = xcrunSimctl) {
   simctlOutput(args, result, limit);
 }
 
-/** An OpenClaw command on the checks' instance, through the dev tool's guarded runner. */
-export async function openclaw(args: string[]): Promise<string> {
-  const result = await openInstance(env.instance).runner.run(args);
-  if (result.status !== 0)
-    throw new Error(`openclaw ${args.join(" ")} failed:\n${result.stdout}${result.stderr}`);
-  return result.stdout;
-}
-
-export function gatewayCall<T>(method: string, params: unknown): Promise<T> {
-  return callGateway<T>(openInstance(env.instance), method, params);
-}
-
 /**
- * A client of the check's own on the instance, paired with the scopes it names. The
- * OpenClaw command asks for the fewest scopes a method needs, and some requests need admin.
- */
-export function operator(displayName: string, scopes: string[]): Promise<OperatorSession> {
-  return openOperator(openInstance(env.instance), displayName, scopes, []);
-}
-
-/** A folder in the instance's own state for a bot's workspace. */
-export function workspaceFor(name: string): string {
-  return join(openInstance(env.instance).stateDir, "workspaces", name);
-}
-
-/**
- * The checks' gateway's log, as the dev tool keeps it in the instance's run folder (or at `path`):
- * "" when there is none, and null when it can't be read. It never throws: a failure's report
- * goes on without it.
- */
-export function gatewayLog(path?: string): string | null {
-  try {
-    const file = path ?? join(openInstance(env.instance).runDir, "gateway.log");
-    return existsSync(file) ? readFileSync(file, "utf8") : "";
-  } catch {
-    return null;
-  }
-}
-
-/** Save the logs of this run before the dev tool removes them. */
-export function saveDevLogs(
-  instance: string,
-  runId: string,
-  { output = join(OUTPUT, "logs"), ...paths }: { output?: string; runRoot?: string } = {},
-): void {
-  try {
-    const { connectionFile, runDir } = openInstance(instance, paths);
-    const connection = readDevConnection(connectionFile);
-    if (!connection?.token || connection.runId !== runId) return;
-    mkdirSync(output, { recursive: true });
-    for (const name of ["gateway.log", "provider.log"]) {
-      try {
-        const log = readFileSync(join(runDir, name), "utf8");
-        // One check puts the gateway token in a scripted conversation.
-        writeFileSync(join(output, name), log.replaceAll(connection.token, "[redacted]"), {
-          mode: 0o600,
-        });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-          console.warn(`Could not save the development gateway's ${name}.`);
-      }
-    }
-  } catch {
-    console.warn("Could not prepare the development gateway's logs for upload.");
-  }
-}
-
-export type Device = {
-  requestId?: string;
-  deviceId?: string;
-  displayName?: string;
-  scopes?: string[];
-};
-
-export async function devices(): Promise<{ pending: Device[]; paired: Device[] }> {
-  const listed = parseJsonOutput<{ pending?: Device[]; paired?: Device[] }>(
-    await openclaw(["devices", "list", "--json"]),
-  );
-  return { pending: listed.pending ?? [], paired: listed.paired ?? [] };
-}
-
-/** `pnpm dev-gateway <command> --instance <the checks' instance>`. */
-export function devGateway(command: string) {
-  const result = spawnSync(
-    process.execPath,
-    [join(REPO, "tools/dev-gateway/src/cli.ts"), command, "--instance", env.instance],
-    {
-      cwd: REPO,
-      encoding: "utf8",
-    },
-  );
-  if (result.status !== 0)
-    throw new Error(`dev-gateway ${command}: ${result.stdout}${result.stderr}`);
-  return result.stdout;
-}
-
-/**
- * Wait for a condition on the gateway's side, checked every half second. `what` names it in the
- * failure: as a function, by what it says once the time is up.
+ * Check a condition every half second. A function gives the reason for
+ * failure once the time is up.
  */
 export async function until<T>(
   what: string | (() => string),
@@ -2101,672 +2062,18 @@ export async function until<T>(
   }
 }
 
-/**
- * Which side ended a connection through the proxy first: the app, the gateway, or the check's own
- * proxy (`cut`). A side ended it when it sent a close frame or the end of its stream. A socket that
- * failed first says neither, so then it is unknown, and `failed` names the socket. `frame` is the
- * WebSocket close frame that side sent before its end, or null when it ended its socket with none.
- * The frame's code is null when it named none. Its reason is kept only when it is empty or one of
- * `CLOSE_REASONS`, and is null otherwise, so no other words are kept.
- */
-export type ProxiedClose = {
-  by: "app" | "gateway" | "proxy" | "unknown";
-  frame: { code: number | null; reason: string | null } | null;
-  failed?: "app" | "gateway";
-};
-
-/**
- * One connection through the proxy: whether it asked for a WebSocket, whether the gateway answered
- * its `connect` with hello, whether it has closed, when it opened and closed, and which side closed
- * it, once the proxy has seen one end it. What it asked for isn't kept: it could hold a ticket or a
- * session key, and these are printed.
- */
-export type ProxiedConnection = {
-  upgrade: boolean;
-  hello: boolean;
-  closed: boolean;
-  openedAt: number;
-  closedAt: number | null;
-  close?: ProxiedClose;
-};
-
-// The gateway sends hello as one text frame, `{"type":"res",...,"payload":{"type":"hello-ok",...}}`,
-// with compression off (`perMessageDeflate: false`), and a server's frames are not masked.
-const HELLO = Buffer.from('"type":"hello-ok"', "latin1");
-
-/**
- * Whether the gateway's side of a connection has sent hello yet, fed each chunk in order. A frame
- * can split across chunks, so the end of each chunk is kept, no longer than the marker, and searched
- * with the next.
- */
-export function helloWatcher(): (chunk: Buffer) => boolean {
-  let tail = Buffer.alloc(0);
-  let seen = false;
-  return (chunk) => {
-    if (seen) return true;
-    const joined = Buffer.concat([tail, chunk]);
-    seen = joined.includes(HELLO);
-    tail = joined.subarray(Math.max(0, joined.length - (HELLO.length - 1)));
-    return seen;
-  };
-}
-
-/**
- * The most connects Reconnect may abandon before the one that settles. #678's run on a slow hosted
- * runner abandoned two, and three leaves room for a slower one. More is a retry storm.
- */
-const MAX_ABANDONED = 3;
-
-/**
- * Whether the WebSockets opened since Reconnect was tapped are one connection that stayed up (#611).
- * It passes up to three connections that closed without hello, then one that got hello and is
- * still open. A connect that never got hello was abandoned, not dropped: on a slow hosted runner
- * the app can give up on several connects the gateway hasn't answered and open another each time
- * (#611, #1032). Neither of the check's waits bounds how many: Maestro's 180 s wait for the
- * connected dot only limits how long they can go on, and the list is read after a separate wait of
- * up to 120 s for the status strip to go. So the cap does, and a fourth abandoned connect fails.
- * One that got hello and then closed has dropped, and two that each got hello are a drop and a
- * reconnect: both fail, as do a last connection without hello or no longer open, one without
- * hello that is still open, and none.
- */
-export function reconnectedOnce(since: readonly ProxiedConnection[]): boolean {
-  const last = since.at(-1);
-  if (!last?.hello || last.closed) return false;
-  const abandoned = since.slice(0, -1);
-  return abandoned.length <= MAX_ABANDONED && abandoned.every((each) => !each.hello && each.closed);
-}
-
-/**
- * The close reasons a failure's message may quote, each a few fixed words. The app's own come from
- * its core and OpenClaw's client (2026.10.6). The gateway's come from OpenClaw 2026.11.10 for an
- * operator's connection. Any other reason could hold anything, so it isn't shown.
- */
-const CLOSE_REASONS = new Set([
-  // The app's, and OpenClaw's client's.
-  "superseded",
-  "protocol mismatch",
-  "pairing request ended",
-  "awaiting pairing approval",
-  "connect rejected",
-  "connect failed",
-  "connect timeout",
-  "connect challenge timeout",
-  "connect challenge missing nonce",
-  "event sequence gap",
-  "tick timeout",
-  // The gateway's.
-  "gateway starting",
-  "slow consumer",
-  "service restart",
-  "gateway shutting down",
-  "credential-replaced",
-  "credential-expired",
-  "device-removed",
-  "invalid-handshake",
-  "gateway-auth-changed",
-  "gateway-policy-changed",
-]);
-
-/** A close frame's reason as the proxy keeps it: empty or one of `CLOSE_REASONS`, or null. */
-const keptReason = (reason: string): string | null =>
-  reason === "" || CLOSE_REASONS.has(reason) ? reason : null;
-
-/** A close's reason in a failure's message: one of `CLOSE_REASONS`, or that it had none or isn't shown. */
-function reasonWords(reason: string | null): string {
-  if (reason === "") return "no reason";
-  return reason !== null && CLOSE_REASONS.has(reason) ? reason : "reason not shown";
-}
-
-/** Which side closed a connection, and the code and reason of its close frame, in words. */
-function closedBy({ by, frame, failed }: ProxiedClose): string {
-  if (by === "proxy") return "by the check's proxy";
-  if (by === "unknown") return `after an error on the ${failed}'s socket, by which side unknown`;
-  if (!frame) return `by the ${by}, with no close frame`;
-  if (frame.code === null) return `by the ${by}, with no close code`;
-  return `by the ${by}, close code ${frame.code} (${reasonWords(frame.reason)})`;
-}
-
-/**
- * One line per connection, each a WebSocket, with times in ms from `from`, and which side closed it
- * when the proxy saw that (`ProxiedClose`). One still open whose close the proxy has seen begun is closing.
- */
-export function describeConnections(since: readonly ProxiedConnection[], from: number): string {
-  if (since.length === 0) return "no WebSocket opened";
-  return since
-    .map((each, index) => {
-      const by = each.close ? ` ${closedBy(each.close)}` : "";
-      const state = each.closed
-        ? `closed at +${each.closedAt! - from} ms${by}`
-        : `open${by && `, closing${by}`}`;
-      const hello = each.hello ? "hello" : "no hello";
-      return `${index + 1}. WebSocket: ${hello}, opened at +${each.openedAt - from} ms, ${state}`;
-    })
-    .join("\n");
-}
-
-/** A WebSocket close frame: its code, or null when it names none, and its reason as sent. */
-type CloseFrame = { code: number | null; reason: string };
-
 const WEBSOCKET_UPGRADE = /\r\nupgrade:[ \t]*websocket[ \t]*\r\n/i;
-/** The most of an HTTP head the close watcher reads before it stops looking for frames. */
-const HEAD_LIMIT = 16_384;
-const RPC_PREFIX_BYTES = 192;
-
-/** What the gateway's answer to a WebSocket request settles for both sides' frames. */
-export type Upgrade = { accepted: boolean; deflate: boolean };
-
-/** Whether a side may send a frame that starts with these two bytes, given what came before it. */
-function frameAllowed(
-  first: number,
-  second: number,
-  side: "app" | "gateway",
-  { deflate }: Upgrade,
-  inMessage: boolean,
-): boolean {
-  const opcode = first & 0x0f;
-  const last = (first & 0x80) !== 0;
-  const compressed = (first & 0x40) !== 0;
-  // RSV2 and RSV3 have no meaning, and only the app's frames are masked.
-  if ((first & 0x30) !== 0 || (second & 0x80) !== (side === "app" ? 0x80 : 0)) return false;
-  // A control frame (close, ping, pong) is whole, uncompressed and at most 125 bytes.
-  if (opcode >= 0x8) return opcode <= 0xa && last && !compressed && (second & 0x7f) <= 125;
-  // A message starts with a text or binary frame, and goes on only with continuations.
-  if (opcode === 0x0) return inMessage && !compressed;
-  return opcode <= 0x2 && !inMessage && (!compressed || deflate);
-}
-
-/** A close frame's payload read as a close, or null when its receiver would reject it. */
-function closePayload(payload: Buffer): CloseFrame | null {
-  if (payload.length === 0) return { code: null, reason: "" };
-  if (payload.length === 1) return null;
-  const code = payload.readUInt16BE(0);
-  const reserved = code === 1004 || code === 1005 || code === 1006;
-  const sent = (code >= 1000 && code <= 1014 && !reserved) || (code >= 3000 && code <= 4999);
-  const reason = payload.subarray(2);
-  return sent && isUtf8(reason) ? { code, reason: reason.toString("utf8") } : null;
-}
-
-/**
- * The first close frame `side` sends on a connection, fed that side's bytes in order. Frames start
- * after the head that opens a WebSocket: the gateway's 101 answer, which settles `upgrade`, or the
- * app's request, once the gateway has accepted it. Any other head has none. The answer's
- * `Sec-WebSocket-Accept` isn't checked: the checks' gateway is OpenClaw's own, which computes it. The watcher stops for
- * good at the first frame the other side would reject by its framing (`frameAllowed`, or a close
- * payload it can't read): after that, no bytes are known to be a frame. It copies a frame's
- * header, a close frame's payload (at most 125 bytes), and, when tracing RPCs, a short prefix
- * of unfragmented, uncompressed text frames. Null until a close frame is seen.
- */
-export function closeWatcher(
-  side: "app" | "gateway",
-  upgrade: Upgrade,
-  textFrame?: (prefix: string) => void,
-): (chunk: Buffer) => CloseFrame | null {
-  let head: string | null = "";
-  let reading = true;
-  let inMessage = false;
-  let skip = 0;
-  // The frame being read: its header, then a close frame's payload. `want` bytes are read next.
-  const kept = Buffer.alloc(14 + (textFrame ? RPC_PREFIX_BYTES : 125));
-  let have = 0;
-  let want = 2;
-  let found: CloseFrame | null = null;
-
-  /** Whether frames follow this head. The gateway's head says so for the app's side too. */
-  const opens = (text: string): boolean => {
-    if (!WEBSOCKET_UPGRADE.test(text)) return false;
-    if (side === "app") return text.startsWith("GET ");
-    if (!text.startsWith("HTTP/1.1 101 ")) return false;
-    upgrade.accepted = true;
-    upgrade.deflate = /\r\nsec-websocket-extensions:[^\r]*\bpermessage-deflate\b/i.test(text);
-    return true;
-  };
-  /** Go on with the `have` bytes kept, all `want` of them. Whether the frames are still valid. */
-  const step = (): boolean => {
-    const first = kept[0]!;
-    const second = kept[1]!;
-    if (have === 2 && !frameAllowed(first, second, side, upgrade, inMessage)) return false;
-    const short = second & 0x7f;
-    const size = short === 126 ? 4 : short === 127 ? 10 : 2;
-    const header = size + (second & 0x80 ? 4 : 0);
-    if (have < header) {
-      want = header;
-      return true;
-    }
-    const length =
-      size === 4 ? kept.readUInt16BE(2) : size === 10 ? Number(kept.readBigUInt64BE(2)) : short;
-    // Longer than any receiver takes.
-    if (length > Number.MAX_SAFE_INTEGER) return false;
-    const opcode = first & 0x0f;
-    if (opcode === 0x8) {
-      if (have < header + length) {
-        want = header + length;
-        return true;
-      }
-      const payload = Buffer.from(kept.subarray(header, header + length));
-      for (let i = 0; header > size && i < length; i += 1)
-        payload[i] = payload[i]! ^ kept[size + (i % 4)]!;
-      found = closePayload(payload);
-      return false;
-    }
-    if (opcode <= 0x2) inMessage = (first & 0x80) === 0;
-    const wholeText = textFrame && opcode === 0x1 && (first & 0xc0) === 0x80;
-    const prefix = wholeText ? Math.min(length, RPC_PREFIX_BYTES) : 0;
-    if (have < header + prefix) {
-      want = header + prefix;
-      return true;
-    }
-    if (wholeText) {
-      for (let i = 0; header > size && i < prefix; i += 1)
-        kept[header + i] = kept[header + i]! ^ kept[size + (i % 4)]!;
-      textFrame(kept.toString("latin1", header, header + prefix));
-    }
-    skip = length - prefix;
-    have = 0;
-    want = 2;
-    return true;
-  };
-  return (chunk) => {
-    if (!reading) return found;
-    let at = 0;
-    if (head !== null) {
-      const before = head.length;
-      head += chunk.toString("latin1", 0, Math.min(chunk.length, HEAD_LIMIT - before));
-      const end = head.indexOf("\r\n\r\n");
-      if (end < 0) {
-        reading = head.length < HEAD_LIMIT;
-        return null;
-      }
-      reading = opens(head.slice(0, end + 2));
-      at = end + 4 - before;
-      head = null;
-    }
-    while (reading && at < chunk.length) {
-      // The app may send nothing more until the gateway has accepted.
-      if (!upgrade.accepted) {
-        reading = false;
-        break;
-      }
-      const past = Math.min(skip, chunk.length - at);
-      skip -= past;
-      at += past;
-      const taken = Math.min(want - have, chunk.length - at);
-      chunk.copy(kept, have, at, at + taken);
-      have += taken;
-      at += taken;
-      if (have === want) reading = step();
-    }
-    return found;
-  };
-}
-
-// Only RPC names used by these checks. Correlation ids and payloads never leave the observer.
-const TRACED_RPC = new Set([
-  "connect",
-  "agents.create",
-  "agents.files.list",
-  "agents.list",
-  "agents.files.get",
-  "agents.files.set",
-  "agents.update",
-  "chat.history",
-  "chat.send",
-  "config.get",
-  "config.patch",
-  "cron.status",
-  "device.pair.request",
-  "device.token.rotate",
-  "gateway.identity.get",
-  "models.authStatus",
-  "models.list",
-  "question.list",
-  "session.reactions.list",
-  "sessions.create",
-  "sessions.list",
-  "sessions.patch",
-  "sessions.subscribe",
-  "sessions.messages.subscribe",
-  "skills.status",
-  "tools.effective",
-  "users.prefs.get",
-  "users.self",
-  "clawtrate-memory.list",
-]);
-const RPC_REQUEST = /^\{"type":"req","id":"([\w:-]{1,100})","method":"([^"]{1,40})"/;
-const RPC_REPLY = /^\{"type":"res","id":"([\w:-]{1,100})","ok":(true|false)/;
-const RPC_TRACE_LIMIT = 48;
-
-/** A bounded record of which requests and reply headers crossed one Simulator proxy socket. */
-export function gatewayRpcTrace(now = Date.now) {
-  const pending = new Map<string, { method: string; at: number }>();
-  const settled: { method: string; at: number; ms: number; ok: boolean }[] = [];
-  let lastTick: number | null = null;
-  return {
-    request(prefix: string) {
-      const match = RPC_REQUEST.exec(prefix);
-      if (!match || !TRACED_RPC.has(match[2]!)) return;
-      pending.set(match[1]!, { method: match[2]!, at: now() });
-      if (pending.size > RPC_TRACE_LIMIT) pending.delete(pending.keys().next().value!);
-    },
-    reply(prefix: string) {
-      if (prefix.startsWith('{"type":"event","event":"tick"')) lastTick = now();
-      const match = RPC_REPLY.exec(prefix);
-      const request = match && pending.get(match[1]!);
-      if (!match || !request) return;
-      pending.delete(match[1]!);
-      settled.push({ ...request, ms: now() - request.at, ok: match[2] === "true" });
-      if (settled.length > RPC_TRACE_LIMIT) settled.shift();
-    },
-    describe(from: number) {
-      return [
-        lastTick === null
-          ? "No gateway tick seen on this socket."
-          : `Last gateway tick at +${lastTick - from} ms.`,
-        ...settled
-          .slice(-20)
-          .map(
-            ({ method, at, ms, ok }) =>
-              `+${at - from} ms ${method}: ${ok ? "ok" : "error"} reply header after ${ms} ms`,
-          ),
-        ...[...pending.values()].map(
-          ({ at, method }) => `+${at - from} ms ${method}: no reply header after ${now() - at} ms`,
-        ),
-      ];
-    },
-  };
-}
-
-/**
- * The app's records about its connection that a failure's message may show, and the fixed words it
- * shows for each: core's `[core]` lines (`packages/core/src/client.ts`). A number in one isn't shown.
- */
-const CONNECTION_RECORDS: readonly (readonly [RegExp, string])[] = [
-  [/^connection attempt failed: WebSocket error$/, "connection attempt failed: WebSocket error"],
-  [
-    /^connection attempt failed: gateway connect challenge timeout after \d+ms$/,
-    "connection attempt failed: gateway connect challenge timeout",
-  ],
-  [
-    /^Could not reconnect to the gateway; trying again\.$/,
-    "Could not reconnect to the gateway; trying again.",
-  ],
-  [/^event gap: expected \d+, received \d+$/, "event gap"],
-];
-/**
- * How a socket closed, as OpenClaw's client ends a connect or a request it failed: `gateway closed
- * (<code>): <reason>`. The words before it and the code aren't shown.
- */
-const CLOSED_RECORD = /^(?:.*: )?gateway closed \(\d+\): ?(.{0,123})$/;
-/** A record's time in `log show`'s JSON, in the device's zone, which it names. */
-const LOG_TIME = /^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d\.\d{3})\d*([+-]\d\d)(\d\d)$/;
-/** The most of the app's lines about its connection a failure's message holds: the last ones. */
-const CONNECTION_LINES_SHOWN = 20;
-
-/** One record of the app's log (`appLogRecords`): when, and its whole message. Null for any other line. */
-function logRecord(line: string): { at: number; message: string } | null {
-  let record: { timestamp?: unknown; eventMessage?: unknown } | null;
-  try {
-    record = JSON.parse(line) as typeof record;
-  } catch {
-    return null;
-  }
-  const t = LOG_TIME.exec(String(record?.timestamp));
-  const message = record?.eventMessage;
-  if (!t || typeof message !== "string") return null;
-  return { at: Date.parse(`${t[1]}T${t[2]}${t[3]}:${t[4]}`), message };
-}
-
-/**
- * The app's lines about its connection, from its log's records (`appLogRecords`): each whose whole
- * message is one of core's records about connecting (`CONNECTION_RECORDS`), or says how a socket
- * closed (`CLOSED_RECORD`, its reason shown only when it is one of `CLOSE_REASONS`), in fixed words,
- * with when, in ms from `from`. One from before `from` is dropped: the log is read from a whole
- * second, so it can start before the tap. So is every other record, whatever else it says, so no
- * path, token, address, session key or number from a message can be in what is kept.
- */
-export function connectionLines(log: string, from: number): string[] {
-  return log.split("\n").flatMap((line) => {
-    const record = logRecord(line);
-    const said = record && /^\[core\] (.*)$/.exec(record.message)?.[1];
-    if (!said || record.at < from) return [];
-    const closed = CLOSED_RECORD.exec(said);
-    const words = closed
-      ? `gateway closed: ${reasonWords(closed[1]!.trim())}`
-      : CONNECTION_RECORDS.find(([known]) => known.test(said))?.[1];
-    return words ? [`+${record.at - from} ms [core] ${words}`] : [];
-  });
-}
-
-/**
- * What the Settings check's failure says when Reconnect didn't settle (#1145): each connection since
- * the tap at `from` and which side closed it (`describeConnections`), a line for each closed one the
- * proxy saw no side end, and the app's lines about its connection (`connectionLines`, the last
- * `CONNECTION_LINES_SHOWN`) from `log`. The log is given `ms`, and a read that throws or runs past it
- * is noted in a fixed line.
- */
-export async function reconnectFailure(
-  since: readonly ProxiedConnection[],
-  from: number,
-  log: () => string | Promise<string>,
-  ms = 60_000,
-): Promise<string> {
-  const unexplained = since.flatMap((each, index) =>
-    each.closed && !each.close ? [`${index + 1}. the proxy didn't see which side closed it`] : [],
-  );
-  const read = await within(log, ms);
-  const lines = read.ok ? connectionLines(read.value, from) : [];
-  const earlier = lines.length - CONNECTION_LINES_SHOWN;
-  return [
-    describeConnections(since, from),
-    ...unexplained,
-    "The app's lines about its connection since Reconnect was tapped:",
-    ...(!read.ok
-      ? [`(the app's log couldn't be read: it ${read.why})`]
-      : lines.length === 0
-        ? ["(none in the app's log)"]
-        : [
-            ...(earlier > 0 ? [`(and ${earlier} earlier)`] : []),
-            ...lines.slice(-CONNECTION_LINES_SHOWN),
-          ]),
-  ].join("\n");
-}
-
-/**
- * The Settings check's notice on every run (#1145): how many connections opened since Reconnect was
- * tapped, and how many that got hello have closed, so a rising rate of drops shows.
- */
-export function reconnectNotice(since: readonly ProxiedConnection[]): ReportLine {
-  const dropped = since.filter((each) => each.hello && each.closed).length;
-  const count = `${since.length} ${since.length === 1 ? "connection" : "connections"}`;
-  return {
-    message: `Reconnect: ${count} since the tap, ${dropped || "none"} with hello closed`,
-    type: "notice",
-  };
-}
-
-/**
- * Run `flows`, the Settings check's steps from Reconnect's tap at `from` until it has settled, then
- * judge the connections since, as `read` gives them, by `reconnectedOnce`, and return them in words.
- * The records are copied once, before anything is reported, so the rule, the notice and the words
- * are all of the same moment. Pass or fail, the count is noted (`reconnectNotice`). When `flows`
- * fails, so does this, with the flow's message, or when the rule does, and then with what
- * `reconnectFailure` says of the connections and the app's `log`; the flow's error is the cause. A
- * notice that fails never replaces that failure.
- */
-export async function reconnecting(
-  flows: () => Promise<unknown>,
-  read: () => readonly ProxiedConnection[],
-  from: number,
-  log: () => string | Promise<string>,
-  annotate: (message: string, type: ReportLine["type"]) => Promise<unknown>,
-  ms?: number,
-): Promise<string> {
-  let flow: { error: unknown } | undefined;
-  await flows().catch((error: unknown) => (flow = { error }));
-  const since = read().map((each) => ({ ...each }));
-  const error = flow?.error;
-  const what = flow
-    ? error instanceof Error
-      ? error.message
-      : String(error)
-    : reconnectedOnce(since)
-      ? null
-      : "Reconnect did not settle on one connection:";
-  const failure =
-    what === null
-      ? null
-      : new Error(`${what}\n${await reconnectFailure(since, from, log, ms)}`, { cause: error });
-  const count = reconnectNotice(since);
-  try {
-    await annotate(count.message, count.type);
-  } catch (unnoted) {
-    if (!failure) throw unnoted;
-  }
-  if (failure) throw failure;
-  return describeConnections(since, from);
-}
-
-/** A loopback TCP proxy to the gateway, which a check cuts (every socket closed, nothing listening) and restores. */
-export class Proxy {
-  private server: Server | null = null;
-  private readonly sockets = new Set<Socket>();
-  private readonly rpc = new WeakMap<ProxiedConnection, ReturnType<typeof gatewayRpcTrace>>();
-  port = 0;
-  /** Every connection the app opened through the proxy, since it started. */
-  connections = 0;
-  /** Each of those connections, once its request header is in. */
-  readonly requests: ProxiedConnection[] = [];
-  /** The connections not closed yet, which a `cut` closes as the proxy's own. */
-  private readonly live = new Set<ProxiedConnection>();
-  private readonly target: number;
-  constructor(target: number) {
-    this.target = target;
-  }
-
-  async start(): Promise<string> {
-    await this.listen(0);
-    return `ws://127.0.0.1:${this.port}`;
-  }
-
-  private listen(port: number) {
-    const server = createServer((client) => {
-      this.connections += 1;
-      const record: ProxiedConnection = {
-        upgrade: false,
-        hello: false,
-        closed: false,
-        openedAt: Date.now(),
-        closedAt: null,
-      };
-      const trace = gatewayRpcTrace();
-      this.rpc.set(record, trace);
-      // Classified once its whole header is in, which may take more than one chunk.
-      let head = "";
-      const classify = (chunk: Buffer) => {
-        head += chunk.toString("latin1");
-        const end = head.indexOf("\r\n\r\n");
-        if (end < 0 && head.length < 16_384) return;
-        client.off("data", classify);
-        record.upgrade = WEBSOCKET_UPGRADE.test(end < 0 ? head : head.slice(0, end + 2));
-        this.requests.push(record);
-      };
-      client.on("data", classify);
-      this.live.add(record);
-      client.on("close", () => {
-        record.closed = true;
-        record.closedAt = Date.now();
-        this.live.delete(record);
-      });
-      // Which side closed it: the first to send a close frame or end its socket. A socket that
-      // fails before either says neither.
-      const ended = (by: "app" | "gateway", frame: CloseFrame | null = null) => {
-        record.close ??= {
-          by,
-          frame: frame && { code: frame.code, reason: keptReason(frame.reason) },
-        };
-      };
-      const upstream = new Socket();
-      const watch = helloWatcher();
-      const hello = (chunk: Buffer) => {
-        if (!watch(chunk)) return;
-        record.hello = true;
-        upstream.off("data", hello);
-      };
-      upstream.on("data", hello);
-      upstream.connect(this.target, "127.0.0.1");
-      const upgrade: Upgrade = { accepted: false, deflate: false };
-      for (const [socket, by] of [
-        [client, "app"],
-        [upstream, "gateway"],
-      ] as const) {
-        const frames = closeWatcher(by, upgrade, by === "app" ? trace.request : trace.reply);
-        const onFrame = (chunk: Buffer) => {
-          const frame = frames(chunk);
-          if (!frame) return;
-          socket.off("data", onFrame);
-          ended(by, frame);
-        };
-        socket.on("data", onFrame);
-        socket.on("end", () => ended(by));
-        this.sockets.add(socket);
-        socket.on("close", () => this.sockets.delete(socket));
-        socket.on("error", () => {
-          record.close ??= { by: "unknown", frame: null, failed: by };
-          client.destroy();
-          upstream.destroy();
-        });
-      }
-      client.pipe(upstream).pipe(client);
-    });
-    this.server = server;
-    return new Promise<void>((resolve, reject) => {
-      server.once("error", reject);
-      server.listen(port, "127.0.0.1", () => {
-        this.port = (server.address() as { port: number }).port;
-        resolve();
-      });
-    });
-  }
-
-  /** A failure report from the most recent sockets with HTTP upgrades, including replaced ones. */
-  rpcReport(from: number): string {
-    const connections = this.requests.filter((record) => record.upgrade).slice(-3);
-    return [
-      describeConnections(connections, from),
-      ...connections.flatMap((record, index) => [
-        `Socket ${index + 1} RPC traffic`,
-        ...(this.rpc.get(record)?.describe(from) ?? []),
-      ]),
-    ].join("\n");
-  }
-
-  /** The connection drops, and the gateway cannot be reached until `restore`. */
-  async cut() {
-    const server = this.server;
-    this.server = null;
-    for (const record of this.live) record.close ??= { by: "proxy", frame: null };
-    for (const socket of this.sockets) socket.destroy();
-    if (server) await closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
-  }
-
-  async restore() {
-    await this.listen(this.port);
-  }
-
-  async stop() {
-    await this.cut();
-  }
-}
 
 /**
  * A cut proxy's port, listening again so a check can count the app's attempts to connect (#644).
  * Each connection is dropped once its request header is in and nothing is passed on, so the app
- * reaches no gateway, as with nothing listening. `attempts` holds when each request for a
+ * reaches no engine, as with nothing listening. `attempts` holds when each request for a
  * WebSocket came in, in order; the app's other requests to the address are dropped uncounted.
- * `close` frees the port for `Proxy.restore`.
+ * `close` frees the port for `EngineProxy.restore`.
  */
 export async function countAttempts(
   port: number,
-): Promise<{ attempts: number[]; close: () => Promise<void> }> {
+): Promise<{ port: number; attempts: number[]; close: () => Promise<void> }> {
   const attempts: number[] = [];
   const sockets = new Set<Socket>();
   const server = createServer((client) => {
@@ -2788,6 +2095,7 @@ export async function countAttempts(
     server.listen(port, "127.0.0.1", resolve);
   });
   return {
+    port: (server.address() as { port: number }).port,
     attempts,
     close: async () => {
       for (const socket of sockets) socket.destroy();
@@ -2796,34 +2104,15 @@ export async function countAttempts(
   };
 }
 
-/**
- * The longest gap between two of the app's attempts to connect that shows its backoff was reset
- * (#644). The dropped-connection check taps Retry now once the strip says the next attempt is 12 s
- * or more away. That wait was the 16 s or 30 s step of the backoff: core's 1 s doubles up to 30 s
- * (`packages/core/src/client.ts`), and OpenClaw's client draws each wait from there up to a fifth
- * more, so the 8 s step waits 9.6 s at most. Every later wait is the 30 s step, which the client
- * draws from 25 s to 30 s. So, on its own, the app spaces its attempts 25 s or more apart from then
- * on, and two less than 12 s apart can only follow a reset.
- */
+// The engine client doubles its wait from 500 ms to 30 s. Once the strip says
+// 12 s or more, the wait is on the 16 s or 30 s step. Only a reset can then
+// produce two attempts less than 12 s apart (#644).
 const RESET_GAP_MS = 12_000;
 
-/**
- * How long after the tap's steps end Retry now's attempt, and the one after it, may come (#644).
- * The reset backoff's first wait is 1.2 s at most, which leaves Retry now 3.8 s to open its
- * WebSocket, about the 4 s the check gave the strip before. The steps end after the tap, so the
- * time a runner takes for them is added to that, never taken from it.
- */
+// Allow five seconds after the tap's steps finish for both attempts to arrive.
 export const RETRY_AT_ONCE_MS = 5_000;
 
-/**
- * Whether Retry now reset the reconnect backoff at once while the gateway stayed out of reach
- * (#644), from when the app's WebSockets opened (`countAttempts`): two in a row less than
- * `RESET_GAP_MS` apart, the first no earlier than `shown`, a time after the strip said the next
- * attempt was 12 s or more away, and the second by `RETRY_AT_ONCE_MS` after `tapped`, when the
- * tap's steps ended. Attempts before `shown` are left out: the backoff's own first steps are less
- * than 12 s apart. A Retry now that did nothing leaves only the backoff's own attempts, 25 s or more
- * apart, however long the runner takes; one that acts later than that bound fails as well.
- */
+/** Ignore the short waits before the strip showed the long backoff. */
 export function retriedAtOnce(attempts: readonly number[], shown: number, tapped: number): boolean {
   const since = attempts.filter((at) => at >= shown);
   return since.some((at, i) => {
@@ -2847,271 +2136,6 @@ export function attemptsNotice(
     message: `Retry now: the app asked for a WebSocket at ${attempts.map(from).join(", ") || "no time"}, from when the strip said 12 s or more; the tap's steps ended at ${from(tapped)}`,
     type: "notice",
   };
-}
-
-/** One HTTP request the protected address served, as it arrived. */
-export type FrontRequest = {
-  method: string;
-  url: string;
-  authorization: string | undefined;
-  /** How many Authorization fields it carried, before Node keeps only the first. */
-  authorizations: number;
-  cookie: string | undefined;
-  /** When it came, in milliseconds since the front opened. */
-  at: number;
-  /** The status the front answered with, once it answered. */
-  status?: number;
-  /** Milliseconds from its arrival until its answer was sent whole or its connection closed. */
-  ms?: number;
-  /** Whether its answer was sent whole, or its connection closed before that. */
-  ended?: "sent" | "closed";
-  /**
-   * The gateway's side, when the front passed the request on (`passToGateway`): the status its
-   * answer's headers gave, and `ms`, milliseconds from the request's arrival until they came; or
-   * that the connection to it failed, at `ms`. Empty while neither has happened.
-   */
-  gateway?: { status?: number; ms?: number; failed?: true };
-};
-
-/**
- * Keep in `request` the status `res` answered with, and when and how the answer ended: sent
- * whole, or cut off by a closed connection, including one closed before any answer.
- */
-export function trackAnswer(request: FrontRequest, res: ServerResponse, opened: number): void {
-  res.once("finish", () => {
-    request.status = res.statusCode;
-    request.ended = "sent";
-    request.ms = Date.now() - opened - request.at;
-  });
-  res.once("close", () => {
-    if (request.ended) return;
-    if (res.headersSent) request.status = res.statusCode;
-    request.ended = "closed";
-    request.ms = Date.now() - opened - request.at;
-  });
-}
-
-/** Why the front ended a request to the gateway that hadn't answered: the front closed. */
-const FRONT_CLOSED = new Error("The protected front closed.");
-
-/**
- * Pass `req` to the gateway on `gatewayPort`, and its answer back on `res` with a cookie added,
- * keeping the gateway's side in `request.gateway` (`FrontRequest`). The request to the gateway
- * runs on after the app's connection closes, so a late answer is still recorded; once its
- * headers have come, it ends with the app's connection. It is in `upstreams` while it runs, and
- * `endUpstreams` ends what is left there.
- */
-export function passToGateway(
-  request: FrontRequest,
-  req: IncomingMessage,
-  res: ServerResponse,
-  gatewayPort: number,
-  opened: number,
-  upstreams: Set<ClientRequest>,
-): void {
-  const since = () => Date.now() - opened - request.at;
-  const gateway: NonNullable<FrontRequest["gateway"]> = {};
-  request.gateway = gateway;
-  const upstream = httpRequest(
-    {
-      host: "127.0.0.1",
-      port: gatewayPort,
-      method: req.method,
-      path: req.url,
-      headers: req.headers,
-      // A connection of its own, closed with its answer: none is kept in Node's shared pool,
-      // where it would outlive the front.
-      agent: false,
-    },
-    (reply) => {
-      const status = reply.statusCode ?? 502;
-      gateway.status = status;
-      gateway.ms = since();
-      // The app gave up before the gateway answered: there is no one to send the answer to.
-      if (res.destroyed) return void upstream.destroy();
-      res.writeHead(status, {
-        ...reply.headers,
-        "set-cookie": "clawtrate-front=1; Path=/; Secure; HttpOnly",
-      });
-      reply.pipe(res);
-    },
-  );
-  upstreams.add(upstream);
-  upstream.on("close", () => upstreams.delete(upstream));
-  upstream.on("error", (error) => {
-    if (error !== FRONT_CLOSED && gateway.ms === undefined) {
-      gateway.failed = true;
-      gateway.ms = since();
-    }
-    res.destroy();
-  });
-  // An answer the app's connection cut off: the rest of it isn't waited for.
-  res.on("close", () => {
-    if (gateway.ms !== undefined) upstream.destroy();
-  });
-  req.pipe(upstream);
-}
-
-/** End each request to the gateway still running in `upstreams`: the front is closing. */
-export function endUpstreams(upstreams: Set<ClientRequest>): void {
-  for (const upstream of upstreams) upstream.destroy(FRONT_CLOSED);
-  upstreams.clear();
-}
-
-/** The methods the front's log names; any other is `other`. */
-const FRONT_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
-/** F-557's own pictures, the only ones the front's log names. */
-const FRONT_PICTURES = ["shot", "moved"] as const;
-
-/**
- * A request's route by a fixed name: the media route's `ticket` or `media` (its bytes) read, or
- * `elsewhere`, with ` for <picture>` when it read one of F-557's own.
- */
-function frontRoute(target: string): string {
-  let url: URL;
-  try {
-    url = new URL(target, "https://front");
-  } catch {
-    return "elsewhere";
-  }
-  if (url.pathname !== INBOUND_MEDIA_ROUTE) return "elsewhere";
-  const source = url.searchParams.get("source") ?? "";
-  const picture = FRONT_PICTURES.find((name) => source.startsWith(`media://inbound/${name}---`));
-  return `${url.searchParams.get("meta") === "1" ? "ticket" : "media"}${picture ? ` for ${picture}` : ""}`;
-}
-
-/**
- * The subsystem tags of the gateway's log the front prints, as OpenClaw writes them: fixed names
- * of its own. Any other is `other`, since a tag can also name a plugin or a channel.
- */
-const GATEWAY_TAGS = new Set([
-  "gateway",
-  "ws",
-  "admission",
-  "diagnostic",
-  "health",
-  "health-monitor",
-  "heartbeat",
-  "lifecycle",
-  "scheduler",
-  "restart",
-  "shutdown",
-  "plugins",
-  "control-ui",
-  "sessions",
-  "sessions/lifecycle",
-  "sessions/store",
-  "sessions/state-events",
-  "sessions/state-notices",
-  "session-events",
-  "agents/agent-command",
-  "agent/embedded",
-  "auto-reply/agent-turn-timing",
-  "auto-reply/reply-timing",
-  "sqlite/transaction",
-  "state/db",
-  "state/sqlite",
-  "state/worker",
-  "state/agent-db",
-  "infra/sqlite-wal",
-  "diagnostics/process",
-  "process/census",
-]);
-
-/** A line of the gateway's log as OpenClaw writes it: when, then its subsystem's tag. */
-const GATEWAY_LINE =
-  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}(?:Z|[+-]\d{2}:\d{2})) \[([^\]]*)\]/;
-
-/**
- * The gateway log's lines from `from` to `to` (times as `Date.now()` gives them), for a request's
- * line: each by when it was written, from the front's opening `opened` and as a UTC time, and by
- * its subsystem's tag, one of `GATEWAY_TAGS` or `other`. Nothing else of a line is printed: its
- * words can hold a path, a query, a session key or a device's id. A line with no time of its own
- * is left out. Past 40 lines, the first 20 and the last 20.
- */
-export function gatewayLines(log: string, from: number, to: number, opened: number): string[] {
-  const lines = log.split(/\r?\n/).flatMap((line) => {
-    const found = GATEWAY_LINE.exec(line);
-    const time = found ? Date.parse(found[1]!) : NaN;
-    if (!found || !(time >= from && time <= to)) return [];
-    const tag = GATEWAY_TAGS.has(found[2]!) ? found[2]! : "other";
-    const utc = new Date(time).toISOString().slice(11, 23);
-    return [`    +${((time - opened) / 1000).toFixed(1)} s ${utc}Z [${tag}]`];
-  });
-  if (lines.length === 0) return ["  The gateway's log then: (no lines)"];
-  return [
-    "  The gateway's log then:",
-    ...(lines.length <= 40
-      ? lines
-      : [...lines.slice(0, 20), `    (${lines.length - 40} more)`, ...lines.slice(-20)]),
-  ];
-}
-
-/**
- * When the front's requests are described: its opening and `now`, as `Date.now()` gave them, and
- * the gateway's log. With `afterwards`, the requests are as they were at `now` (`Front.snapshot`)
- * and `afterwards` holds them as they are since: an answer the gateway gave later is told apart.
- */
-export type FrontMoment = {
-  opened: number;
-  now: number;
-  /** The gateway's log, or null when it couldn't be read (`gatewayLog`). */
-  gatewayLog: string | null;
-  afterwards?: readonly FrontRequest[];
-};
-
-/**
- * The front's requests, one line each, for a failure's message: when each came, its method, its
- * route by a fixed name and the F-557 picture it read (`frontRoute`), and its answer's status and
- * time. No path or query is ever printed: they are public in CI, a query holds the ticket, and
- * Clawtrate's outgoing media path holds a task's session key. A request passed to the gateway
- * whose answer the app didn't get whole also says when the gateway answered, or that it hadn't
- * by `moment`, and is followed by the gateway log's lines from that time (`gatewayLines`), up to
- * `moment` at most. One the gateway answered only after `moment` says so after that.
- */
-export function describeFrontRequests(
-  requests: readonly FrontRequest[],
-  moment?: FrontMoment,
-): string {
-  if (requests.length === 0) return "(no requests)";
-  return requests
-    .map((request, index) => {
-      const method = FRONT_METHODS.has(request.method) ? request.method : "other";
-      const answer =
-        request.ended === "sent"
-          ? `${request.status} in ${request.ms} ms`
-          : request.ended === "closed"
-            ? `${request.status === undefined ? "no answer" : `${request.status}, cut off`}: closed after ${request.ms} ms`
-            : "no answer yet";
-      const line = `+${(request.at / 1000).toFixed(1)} s ${method} ${frontRoute(request.url)} -> ${answer}`;
-      const gateway = request.gateway;
-      if (!gateway || request.ended === "sent") return line;
-      const waited = moment && moment.now - moment.opened - request.at;
-      const side = gateway.failed
-        ? `the gateway's connection failed after ${gateway.ms} ms`
-        : gateway.status !== undefined
-          ? `the gateway answered ${gateway.status} after ${gateway.ms} ms`
-          : `the gateway hadn't answered ${waited === undefined ? "yet" : `after ${waited} ms`}`;
-      // What the gateway did after `moment`, as a later fact.
-      const later = moment?.afterwards?.[index]?.gateway;
-      const unanswered = !gateway.failed && gateway.status === undefined;
-      const after =
-        !unanswered || later?.ms === undefined
-          ? ""
-          : later.failed
-            ? `; its connection failed after ${later.ms} ms, after the step failed`
-            : `; it answered ${later.status} after ${later.ms} ms, after the step failed`;
-      if (!moment) return `${line}; ${side}`;
-      const from = moment.opened + request.at;
-      const to = from + (gateway.ms ?? moment.now - from);
-      return [
-        `${line}; ${side}${after}`,
-        ...(moment.gatewayLog === null
-          ? ["  The gateway's log then: (it couldn't be read)"]
-          : gatewayLines(moment.gatewayLog, from, to, moment.opened)),
-      ].join("\n");
-    })
-    .join("\n");
 }
 
 /**
@@ -3158,452 +2182,6 @@ export async function within<T>(
   } finally {
     clearTimeout(timer);
   }
-}
-
-/** This Mac's own address on its network, never loopback: en0's, or the first there is. */
-function ownAddress(): string {
-  const found = Object.entries(networkInterfaces()).flatMap(([name, list]) =>
-    (list ?? [])
-      .filter(
-        (each) => each.family === "IPv4" && !each.internal && !each.address.startsWith("169.254."),
-      )
-      .map((each) => ({ name, address: each.address })),
-  );
-  const chosen = found.find((each) => each.name === "en0") ?? found[0];
-  if (!chosen)
-    throw new Error("This Mac has no network address but loopback for a protected address.");
-  return chosen.address;
-}
-
-/** A throwaway CA and a leaf certificate for this Mac's non-loopback address. */
-export function protectedCertificate() {
-  const address = ownAddress();
-  const dir = mkdtempSync(join(tmpdir(), "clawtrate-front-"));
-  const file = (name: string) => join(dir, name);
-  const openssl = (args: string[]) => execFileSync("openssl", args, { stdio: "ignore" });
-  openssl([
-    ...["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-sha256"],
-    ...[
-      "-keyout",
-      file("ca-key.pem"),
-      "-out",
-      file("ca.pem"),
-      "-subj",
-      "/CN=Clawtrate check authority",
-    ],
-    ...["-addext", "basicConstraints=critical,CA:TRUE", "-addext", "keyUsage=critical,keyCertSign"],
-  ]);
-  openssl([
-    ...["req", "-newkey", "rsa:2048", "-nodes", "-sha256", "-subj", `/CN=${address}`],
-    ...["-keyout", file("key.pem"), "-out", file("request.pem")],
-  ]);
-  writeFileSync(
-    file("leaf.cnf"),
-    [
-      `subjectAltName=IP:${address}`,
-      "extendedKeyUsage=serverAuth",
-      "basicConstraints=critical,CA:FALSE",
-      "keyUsage=critical,digitalSignature,keyEncipherment",
-    ].join("\n"),
-  );
-  openssl([
-    ...[
-      "x509",
-      "-req",
-      "-in",
-      file("request.pem"),
-      "-CA",
-      file("ca.pem"),
-      "-CAkey",
-      file("ca-key.pem"),
-    ],
-    ...["-set_serial", String(Date.now()), "-days", "1", "-sha256", "-extfile", file("leaf.cnf")],
-    ...["-out", file("cert.pem")],
-  ]);
-  return {
-    address,
-    ca: file("ca.pem"),
-    server: { key: readFileSync(file("key.pem")), cert: readFileSync(file("cert.pem")) },
-    close: () => rmSync(dir, { recursive: true, force: true }),
-  };
-}
-
-/**
- * A protected address for the checks' gateway (F-557): `wss://<this Mac's network address>:<port>`,
- * which is `wss://` and not loopback, as the product's rule reads an address. It is a TLS front of
- * the check's own, listening on that address alone and taking connections from this Mac alone.
- * Its certificate comes from a throwaway authority that `openssl` makes in a temporary folder, and
- * only the check's own device trusts it (`simctl keychain add-root-cert`); the device goes with the
- * run. A WebSocket is relayed to the gateway. Each other request is recorded and served by the
- * gateway, with a cookie added to the answer, unless `answer` gives one of its own.
- */
-export async function protectedFront(
-  gatewayPort: number,
-  answer: FrontAnswer = () => null,
-  readGatewayLog: () => string | null = gatewayLog,
-  {
-    trust = true,
-    redirectUpgrade,
-    fromPhone,
-    fromGateway,
-  }: {
-    trust?: boolean;
-    redirectUpgrade?: string;
-    fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>;
-    fromGateway?: (frame: RelayFrame) => void;
-  } = {},
-): Promise<Omit<Front, "port"> & { url: string }> {
-  const tls = protectedCertificate();
-  const { address } = tls;
-  if (trust) simctl("keychain", env.device, "add-root-cert", tls.ca);
-  const front = await serveFront(
-    createHttpsServer(tls.server),
-    address,
-    gatewayPort,
-    answer,
-    readGatewayLog,
-    redirectUpgrade,
-    fromPhone,
-    fromGateway,
-  );
-  return {
-    ...front,
-    url: `wss://${address}:${front.port}`,
-    close: async () => {
-      await front.close();
-      tls.close();
-    },
-  };
-}
-
-/** An answer of the check's own for a request to the front, by its address, or null. */
-export type FrontAnswer = (url: URL) => { status: number; headers: Record<string, string> } | null;
-
-/** A front that serves the gateway (`serveFront`). */
-export type Front = {
-  port: number;
-  requests: FrontRequest[];
-  /** Counts and last socket's first closer for the setup check. The payload of a credential is never recorded here. */
-  setupTraffic(): {
-    upgrades: number;
-    bootstrapFrames: number;
-    firstCloser: { side: "phone" | "gateway"; code: number } | null;
-  };
-  desktopObservers(): number;
-  /** Drops the picture streams while the phone stays connected to the gateway. */
-  closeDesktopObservers(): number;
-  /** Drops the connected phones and leaves the front listening for their reconnect. */
-  dropPhones(): number;
-  /** Which requests and replies crossed the most recent WebSockets. */
-  rpcReport(from: number): string;
-  /** The device token the gateway last issued over this address, or null. */
-  issued: () => string | null;
-  /**
-   * The requests as they are now, copied, and the gateway's log as it is now, read at once: what
-   * comes after is kept apart from them.
-   */
-  snapshot: () => FrontSnapshot;
-  /**
-   * The requests, described (`describeFrontRequests`) with lines from the gateway's log: as they
-   * were at `asOf`, with what the gateway did since told apart, or as they are now.
-   */
-  describe: (asOf?: FrontSnapshot) => string;
-  /** Closes the front, and ends each request to the gateway still running. */
-  close: () => Promise<void>;
-};
-
-/** The front's requests, and the gateway's log (or null), as they were `at` (`Date.now()`). */
-export type FrontSnapshot = { at: number; requests: FrontRequest[]; gatewayLog: string | null };
-
-/**
- * The protected front's serving, on `server` at `address` (`protectedFront` gives it TLS): it
- * takes connections from `address` alone, relays a WebSocket to the gateway on `gatewayPort`, and
- * records each other request and passes it to the gateway (`passToGateway`), unless `answer`
- * gives one of its own. `readGatewayLog` reads the gateway's log for a snapshot.
- */
-export async function serveFront(
-  server: HttpServer,
-  address: string,
-  gatewayPort: number,
-  answer: FrontAnswer = () => null,
-  readGatewayLog: () => string | null = () => "",
-  redirectUpgrade?: string,
-  fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>,
-  fromGateway?: (frame: RelayFrame) => void,
-): Promise<Front> {
-  const requests: FrontRequest[] = [];
-  const sockets = new Set<Socket>();
-  const upstreams = new Set<ClientRequest>();
-  const opened = Date.now();
-  server.on("request", (req: IncomingMessage, res: ServerResponse) => {
-    const request: FrontRequest = {
-      method: req.method ?? "",
-      url: req.url ?? "",
-      authorization: req.headers.authorization,
-      authorizations: req.rawHeaders.filter(
-        (field, i) => i % 2 === 0 && field.toLowerCase() === "authorization",
-      ).length,
-      cookie: req.headers.cookie,
-      at: Date.now() - opened,
-    };
-    requests.push(request);
-    trackAnswer(request, res, opened);
-    const own = answer(new URL(req.url ?? "/", `https://${address}`));
-    if (own) return void res.writeHead(own.status, own.headers).end();
-    passToGateway(request, req, res, gatewayPort, opened, upstreams);
-  });
-  // The gateway socket is relayed frame by frame, as `relay` does, to keep the device token the
-  // gateway issues in its `hello-ok`: the token a ticket request must carry.
-  let upgrades = 0;
-  let bootstrapFrames = 0;
-  const issued: string[] = [];
-  const relays = new Set<WebSocket>();
-  const desktop = new Set<WebSocket>();
-  const rpcSockets: {
-    openedAt: number;
-    closedAt: number | null;
-    firstCloser: { side: "phone" | "gateway"; code: number } | null;
-    trace: ReturnType<typeof gatewayRpcTrace>;
-  }[] = [];
-  const phones = new WebSocketServer({ noServer: true });
-  server.on("upgrade", (req, socket: Socket, head: Buffer) => {
-    upgrades += 1;
-    if (redirectUpgrade) {
-      socket.end(`HTTP/1.1 302 Found\r\nLocation: ${redirectUpgrade}\r\nConnection: close\r\n\r\n`);
-      return;
-    }
-    phones.handleUpgrade(req, socket, head, (phone) => {
-      const gateway = new WebSocket(`ws://127.0.0.1:${gatewayPort}${req.url ?? "/"}`);
-      if (req.url?.startsWith(`${DESKTOP_OBSERVE_PATH}?`)) {
-        // No RPC tracing on the binary stream. Its ticket and bytes stay between the sockets.
-        desktop.add(phone);
-        for (const [source, target] of [
-          [phone, gateway],
-          [gateway, phone],
-        ] as const) {
-          relays.add(source);
-          source.on("message", (data, binary) => {
-            if (target.readyState === WebSocket.OPEN) target.send(data, { binary });
-          });
-          source.once("close", (code, reason) => {
-            relays.delete(source);
-            desktop.delete(source);
-            if (code === 1006 || target.readyState === WebSocket.CONNECTING) target.terminate();
-            else target.close(code === 1005 ? undefined : code, reason);
-          });
-          source.on("error", () => target.terminate());
-        }
-        return;
-      }
-      const record: (typeof rpcSockets)[number] = {
-        openedAt: Date.now(),
-        closedAt: null,
-        firstCloser: null,
-        trace: gatewayRpcTrace(),
-      };
-      rpcSockets.push(record);
-      if (rpcSockets.length > 3) rpcSockets.shift();
-      phone.once("close", () => (record.closedAt = Date.now()));
-      const waiting: string[] = [];
-      for (const each of [phone, gateway]) {
-        relays.add(each);
-        each.on("close", () => relays.delete(each));
-      }
-      gateway.on("open", () => {
-        for (const data of waiting.splice(0)) gateway.send(data);
-      });
-      // A frame `fromPhone` holds passes on when its promise settles; later frames don't wait.
-      phone.on("message", async (data) => {
-        const text = String(data);
-        record.trace.request(text);
-        try {
-          const frame = JSON.parse(text) as {
-            params?: { auth?: { bootstrapToken?: unknown } };
-          };
-          if (typeof frame.params?.auth?.bootstrapToken === "string") bootstrapFrames += 1;
-          const reply = await fromPhone?.(frame as RelayFrame);
-          if (reply) {
-            const response = JSON.stringify(reply);
-            record.trace.reply(response);
-            phone.send(response);
-            return;
-          }
-        } catch {
-          // The relay passes through non-JSON messages as before.
-        }
-        if (gateway.readyState === WebSocket.OPEN) gateway.send(text);
-        else waiting.push(text);
-      });
-      gateway.on("message", (data) => {
-        const text = String(data);
-        record.trace.reply(text);
-        try {
-          const frame = JSON.parse(text) as RelayFrame;
-          fromGateway?.(frame);
-          const token = (frame.payload?.auth as { deviceToken?: unknown } | undefined)?.deviceToken;
-          if (typeof token === "string") issued.push(token);
-        } catch {
-          // Not a frame of the gateway's protocol: passed on as it is.
-        }
-        if (phone.readyState === WebSocket.OPEN) phone.send(text);
-      });
-      const closedBy = (side: "phone" | "gateway", code: number) => {
-        record.firstCloser ??= { side, code };
-      };
-      gateway.on("close", (code) => {
-        closedBy("gateway", code);
-        phone.close();
-      });
-      gateway.on("error", () => {
-        closedBy("gateway", 1006);
-        phone.terminate();
-      });
-      phone.on("close", (code) => {
-        closedBy("phone", code);
-        gateway.terminate();
-      });
-      phone.on("error", () => {
-        closedBy("phone", 1006);
-        gateway.terminate();
-      });
-    });
-  });
-  server.on("connection", (socket: Socket) => {
-    if (socket.remoteAddress?.replace(/^::ffff:/, "") !== address) return void socket.destroy();
-    sockets.add(socket);
-    socket.on("close", () => sockets.delete(socket));
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(0, address, () => resolve());
-  });
-  const port = (server.address() as { port: number }).port;
-  const snapshot = (): FrontSnapshot => ({
-    at: Date.now(),
-    requests: structuredClone(requests),
-    gatewayLog: readGatewayLog(),
-  });
-  return {
-    port,
-    requests,
-    setupTraffic: () => ({
-      upgrades,
-      bootstrapFrames,
-      firstCloser: rpcSockets.at(-1)?.firstCloser ?? null,
-    }),
-    desktopObservers: () => desktop.size,
-    closeDesktopObservers: () => {
-      const observers = [...desktop];
-      // Give the simulator a WebSocket close event over the protected connection.
-      for (const phone of observers) phone.close(1011, "Desktop fixture stopped");
-      return observers.length;
-    },
-    dropPhones: () => {
-      const connected = [...phones.clients].filter((phone) => phone.readyState === WebSocket.OPEN);
-      for (const phone of connected) phone.terminate();
-      return connected.length;
-    },
-    rpcReport: (from) =>
-      rpcSockets
-        .flatMap(({ openedAt, closedAt, trace }, index) => [
-          `TLS socket ${index + 1} opened at ${openedAt - from} ms (${closedAt === null ? "open" : `closed at ${closedAt - from} ms`})`,
-          ...trace.describe(from),
-        ])
-        .join("\n"),
-    issued: () => issued.at(-1) ?? null,
-    snapshot,
-    describe: (asOf = snapshot()) =>
-      describeFrontRequests(asOf.requests, {
-        opened,
-        now: asOf.at,
-        gatewayLog: asOf.gatewayLog,
-        afterwards: requests,
-      }),
-    close: async () => {
-      for (const each of relays) each.terminate();
-      for (const socket of sockets) socket.destroy();
-      endUpstreams(upstreams);
-      await closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
-    },
-  };
-}
-
-/** A gateway frame, as far as a relay reads and changes it. */
-export type RelayFrame = {
-  type?: string;
-  id?: string;
-  method?: string;
-  params?: Record<string, unknown>;
-  ok?: boolean;
-  payload?: Record<string, unknown>;
-  error?: unknown;
-};
-
-/**
- * A loopback relay to a gateway. `fromPhone` sees each request the app sends and
- * may answer it itself instead of passing it on; `fromGateway` may change a reply
- * on its way back, knowing the method it answers. `drop` closes the app's
- * sockets, so it connects again.
- */
-export async function relay(
-  upstream: string,
-  hooks: {
-    fromPhone?: (frame: RelayFrame) => RelayFrame | null | Promise<RelayFrame | null>;
-    /** Return false to hold this frame and forward it later, in wire order. */
-    fromGateway?: (
-      frame: RelayFrame,
-      method: string | undefined,
-      forward: () => void,
-    ) => void | false | Promise<void | false>;
-  },
-): Promise<{ url: string; drop: () => void; close: () => Promise<void> }> {
-  const sockets = new Set<WebSocket>();
-  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
-  await new Promise((resolve) => server.once("listening", resolve));
-  server.on("connection", (phone) => {
-    const gateway = new WebSocket(upstream);
-    sockets.add(gateway);
-    const methods = new Map<string, string>();
-    gateway.on("close", () => {
-      sockets.delete(gateway);
-      phone.close();
-    });
-    gateway.on("error", () => phone.close());
-    phone.on("close", () => gateway.terminate());
-    phone.on("error", () => gateway.terminate());
-    phone.on("message", async (data) => {
-      const frame = JSON.parse(String(data)) as RelayFrame;
-      const answer = await hooks.fromPhone?.(frame);
-      if (answer) {
-        if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(answer));
-        return;
-      }
-      if (frame.type === "req" && frame.id && frame.method) methods.set(frame.id, frame.method);
-      if (gateway.readyState === WebSocket.OPEN) gateway.send(String(data));
-      else if (gateway.readyState === WebSocket.CONNECTING)
-        gateway.once("open", () => gateway.send(String(data)));
-    });
-    gateway.on("message", async (data) => {
-      const frame = JSON.parse(String(data)) as RelayFrame;
-      const forward = () => {
-        if (phone.readyState === WebSocket.OPEN) phone.send(JSON.stringify(frame));
-      };
-      const method = frame.id === undefined ? undefined : methods.get(frame.id);
-      if ((await hooks.fromGateway?.(frame, method, forward)) !== false) forward();
-    });
-  });
-  const port = (server.address() as { port: number }).port;
-  return {
-    url: `ws://127.0.0.1:${port}`,
-    drop: () => {
-      for (const phone of server.clients) phone.terminate();
-    },
-    close: () => {
-      for (const phone of server.clients) phone.terminate();
-      for (const socket of sockets) socket.terminate();
-      return closeWithin(new Promise<void>((resolve) => server.close(() => resolve())));
-    },
-  };
 }
 
 /**
@@ -3656,8 +2234,8 @@ export function sharedFolders(): string[] {
   }
 }
 
-/** Keep React Native's JavaScript warnings on this run's Simulator until the token checks read them. */
-export function keepAppWarnings(run: SimctlRunner = xcrunSimctl): void {
+/** Start before launching the app. Only the token check needs JavaScript warnings persisted. */
+export function watchForLogTokens(run: SimctlRunner = xcrunSimctl) {
   simctlOnce(
     [
       "spawn",
@@ -3673,6 +2251,14 @@ export function keepAppWarnings(run: SimctlRunner = xcrunSimctl): void {
     ],
     run,
   );
+  const since = Date.now();
+  return (...tokens: [string, ...string[]]) => {
+    const seconds = Math.ceil((Date.now() - since) / 1000) + 30;
+    const log = appLog(seconds, APP_LOG_TOTAL_MS, run);
+    // Never put the log or a token in a failing test report.
+    if (tokens.some((token) => log.includes(token)))
+      throw new Error("The app logged an engine token.");
+  };
 }
 
 /**
@@ -3718,85 +2304,12 @@ export function appLog(
   );
 }
 
-/** `appLog` as a JSON record a line, each with its time, zone and whole message (`connectionLines`). */
-export const appLogRecords = (sinceSeconds: number, timeoutMs: number) =>
-  appLog(sinceSeconds, timeoutMs, undefined, undefined, undefined, "ndjson");
-
 /**
  * How long a check's whole read of the app's log may take, across its attempts and pauses: as
  * long as one attempt may. A read that hangs to that limit ends there, rather than three such
  * reads spending a quarter of an hour of the job's time.
  */
 export const APP_LOG_TOTAL_MS = 5 * 60_000;
-
-/**
- * `appLog` with `timeoutMs` in all, handing `note` a line on how long the read took and how many
- * attempts it made, whether it gave the log or failed, and how much it gave. The token checks add
- * the line to their result, as the evidence for APP_LOG_TOTAL_MS and the 64 MB a run may print.
- */
-export function timedAppLog(
-  sinceSeconds: number,
-  timeoutMs: number,
-  note: (line: string) => void,
-  run: SimctlRunner = xcrunSimctl,
-  pause?: (ms: number) => void,
-  now: () => number = Date.now,
-): string {
-  const begun = now();
-  let attempts = 0;
-  let bytes: number | null = null;
-  try {
-    const log = appLog(
-      sinceSeconds,
-      timeoutMs,
-      (args, limitMs) => {
-        attempts += 1;
-        return run(args, limitMs);
-      },
-      pause,
-      now,
-    );
-    bytes = Buffer.byteLength(log);
-    return log;
-  } finally {
-    const took = `${((now() - begun) / 1000).toFixed(1)} s of its ${timeoutMs / 1000} s`;
-    const tries = `${attempts} ${attempts === 1 ? "attempt" : "attempts"}`;
-    const mb = 1024 * 1024;
-    const size =
-      bytes === null ? "" : `: ${(bytes / mb).toFixed(1)} MB of its ${RUN_OUTPUT_LIMIT / mb} MB`;
-    note(
-      `The app's log ${bytes === null ? "failed after" : "was read in"} ${took}, in ${tries}${size}.`,
-    );
-  }
-}
-
-/**
- * Core's warning when a socket to the gateway fails before its handshake (`onConnectError`), as
- * the app logs it, at Info as React Native writes every warning. F-001's check causes it at the
- * address nothing listens on: refused, React Native's socket gives its error before its close.
- */
-export const CONNECT_FAILED_WARNING = "[core] connection attempt failed: WebSocket error";
-
-/**
- * Fails unless `log`, a read of the app's log for a token, holds `warning`, which `cause` is
- * expected to have made the app write.
- */
-export function expectWarning(log: string, warning: string, cause: string): void {
-  const message = `[com.facebook.react.log:javascript] ${warning}`;
-  if (
-    log
-      .split("\n")
-      .some((line) => /^\S+ \S+\s+I\s+Clawtrate\[/.test(line) && line.endsWith(message))
-  )
-    return;
-  throw new Error(`The app log is missing the expected Info warning from ${cause}: "${warning}".`);
-}
-
-/** Check the whole log without putting its contents or the token in a failing test report. */
-export function expectNoLogTokens(log: string, ...tokens: string[]): void {
-  if (tokens.some((token) => log.includes(token)))
-    throw new Error("The app logged a gateway token.");
-}
 
 /** One of the device's built-in displays, as CoreDevice reports it, in points. */
 export type Display = {
@@ -3884,15 +2397,6 @@ export function measuredWindows(sinceSeconds: number): MeasuredWindow[] {
     regions: Number(m[6]),
     safe: { top: Number(m[7]), bottom: Number(m[8]), left: Number(m[9]), right: Number(m[10]) },
   }));
-}
-
-/** A loopback port nothing listens on. */
-export async function deadPort(): Promise<number> {
-  const server = createServer();
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const port = (server.address() as { port: number }).port;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  return port;
 }
 
 /**

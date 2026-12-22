@@ -1,6 +1,6 @@
 // The rail's task actions and arrangement, as baselines at every width in both
-// themes: the task menu, rename in place, the Archived group, the delete and
-// Stop and archive confirmations, pins and sections, unread, the waiting rows
+// themes: the task menu, rename in place, the Settled group, the delete and
+// Stop and settle confirmations, pins and sections, unread, the waiting rows
 // and the "+" menu. Each is on the engine (`rail-engine.ts`) but the pins and
 // sections the gateway keeps for its user, which the engine doesn't keep.
 import { test, type Page } from "@playwright/test";
@@ -13,11 +13,11 @@ const OTTO = "bot=otto&task=agent:otto:disk-space";
 const taskRow = (page: Page, title: string) =>
   page.getByTestId("task").filter({ hasText: title }).first();
 
-/** In one pane an unfolded bot shows three tasks: show them all to reach the one named. */
+/** Reveal older tasks beyond the first four rows. */
 async function reach(page: Page, title: string) {
   if (await taskRow(page, title).isVisible()) return;
   await page
-    .getByRole("button", { name: /^Show all/ })
+    .getByRole("button", { name: /^Show \d+ more$/ })
     .first()
     .click();
 }
@@ -78,7 +78,7 @@ export const RAIL_TASK_SCENES: Scene[] = [
         };
         clawtrateFixture.holdRail("regenerateTaskName");
       });
-      await page.getByTestId("new-task-row").click();
+      await page.getByRole("button", { name: "New task with Otto" }).click();
       await expect(page.locator(".title-pill-task")).toHaveText("New task");
       // A phone shows the new task's chat: back to the list.
       await showList(page);
@@ -94,7 +94,7 @@ export const RAIL_TASK_SCENES: Scene[] = [
     query: `scene=rail-synced&${OTTO}`,
     prepare: async (page) => {
       await showList(page);
-      await page.getByRole("button", { name: "Archived" }).first().click();
+      await page.getByRole("button", { name: "Settled" }).first().click();
       await expect(page.getByTestId("archived-task")).toHaveCount(2);
     },
   },
@@ -139,16 +139,16 @@ export const RAIL_TASK_SCENES: Scene[] = [
         });
       });
       await taskMenu(page, "Extra notes");
-      await page.getByRole("menuitem", { name: "Archive" }).click();
+      await page.getByRole("menuitem", { name: "Settle" }).click();
       await expect(taskRow(page, "Extra notes")).toHaveCount(0);
       await expect(
-        page
-          .getByRole("list", { name: "Marlow's tasks" })
-          .getByRole("button", { name: "Archived" }),
+        page.getByRole("list", { name: "Marlow's tasks" }).getByRole("button", { name: "Settled" }),
       ).toHaveAttribute("aria-expanded", "false");
-      // Let the transient 2 s screen-reader announcement clear so the record never races its timer.
+      // The settle's notice, dismissed, and the transient 2 s screen-reader announcement cleared,
+      // so the record never races either timer.
+      await page.getByTestId("rail-notice").getByRole("button", { name: "Dismiss" }).click();
       await expect(
-        page.getByRole("status").filter({ hasText: "Archived Extra notes." }),
+        page.getByRole("status").filter({ hasText: "Settled “Extra notes”" }),
       ).toHaveCount(0);
     },
   },
@@ -170,14 +170,14 @@ export const RAIL_TASK_SCENES: Scene[] = [
     prepare: async (page) => {
       await showList(page);
       await taskMenu(page, "Rotate the logs");
-      await page.getByRole("menuitem", { name: "Stop and archive…" }).click();
+      await page.getByRole("menuitem", { name: "Stop and settle…" }).click();
       await expect(page.getByRole("dialog")).toBeVisible();
     },
   },
   {
     name: "rail-pins-sections",
     rows: "F-014 F-016",
-    query: `scene=rail-synced&${OTTO}`,
+    query: `gateway=on&scene=rail-synced&${OTTO}`,
     gateway: true,
     prepare: showList,
   },
@@ -205,10 +205,11 @@ export const RAIL_TASK_SCENES: Scene[] = [
     prepare: showList,
   },
   {
-    // Every bot, filtered by name or role: the list takes the rail and the tasks step aside.
+    // Every bot, filtered by name or role: the list takes the rail and the tasks step aside. Nine
+    // bots, more than fit, so All N bots is there to press.
     name: "rail-all-bots",
     rows: "F-012",
-    query: `scene=rail-write&${OTTO}`,
+    query: `scene=rail-bots-9&${OTTO}`,
     prepare: async (page) => {
       await showList(page);
       await page.getByRole("button", { name: /^Show all \d+ bots$/ }).click();

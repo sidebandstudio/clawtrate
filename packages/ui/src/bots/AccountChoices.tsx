@@ -2,8 +2,9 @@
 // blocks, subscriptions first, and last, set apart, "Let the gateway choose".
 // One tab stop: the chosen row, or the first when none is; arrows move and
 // choose; Home and End go to the ends; Space or Enter chooses. On the engine
-// there is no gateway to choose, and an account that can't answer says why
-// and can't be chosen.
+// there is no gateway to choose, each plan goes by its one name, the plans that
+// can answer come first and the rest under "Other", and an account that can't
+// answer says why and can't be chosen.
 
 import { labelKey, type AccountsState, type Bot, type GatewayAccount } from "@clawtrate/core";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
@@ -14,6 +15,7 @@ import { CheckIcon, ChevronIcon } from "../icons.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
 import { StateDot } from "./parts.tsx";
 import { KNOWN_PROVIDERS } from "./provider-tiles.ts";
+import { subscriptionName } from "./runs-on-words.ts";
 import {
   accountGroups,
   accountLine,
@@ -21,6 +23,7 @@ import {
   accountParts,
   engineState,
   GATEWAY_CHOICE,
+  planGroups,
   providerName,
   stateWord,
   uncheckedAgent,
@@ -53,11 +56,14 @@ export function AccountTitle({
 
 function AccountText({
   account,
+  title,
   accounts,
   bots,
   now,
 }: {
   account: GatewayAccount;
+  /** Its name in the host's own words; else its provider and label. */
+  title: string | undefined;
   accounts: AccountsState;
   bots: readonly Bot[];
   now: number;
@@ -65,8 +71,8 @@ function AccountText({
   const line = accountLine(account, accounts, bots, now);
   return (
     <span className="b-choice-text">
-      <span className="b-choice-title" title={account.title ?? accountName(account, accounts)}>
-        {account.title ?? <AccountTitle account={account} accounts={accounts} />}
+      <span className="b-choice-title" title={title ?? accountName(account, accounts)}>
+        {title ?? <AccountTitle account={account} accounts={accounts} />}
       </span>
       <span className="b-choice-sub">
         {account.detail ?? (
@@ -115,7 +121,10 @@ export function AccountChoices({
   engine?: { computer: string } | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  const groups = accountGroups(list, keptToo);
+  // Only the engine's accounts carry a title of its own; a gateway's keep their names and groups.
+  const plans =
+    engine !== null && engine !== undefined && list.some((each) => each.title !== undefined);
+  const groups = plans ? planGroups(list, engine.computer) : accountGroups(list, keptToo);
   // Why an account on the engine can't answer; null for one that can, and on a gateway.
   const unready = (account: GatewayAccount) =>
     engine ? engineState(account, engine.computer) : null;
@@ -189,17 +198,19 @@ export function AccountChoices({
       ref={ref}
       onKeyDown={onKey}
       data-testid="account-choices"
+      data-plans={plans ? "" : undefined}
     >
       {groups.map((group) => (
         <div key={group.title}>
-          {group.title !== label && <h4 className="b-group">{group.title}</h4>}
+          {group.title && group.title !== label && <h4 className="b-group">{group.title}</h4>}
           <ul className="b-choices">
             {group.accounts.map((account) => {
               const line = accountLine(account, accounts, bots, now);
               const state = unready(account);
+              const title = plans ? subscriptionName(account, accounts.accounts) : account.title;
               const name = (
-                account.title !== undefined
-                  ? [account.title, sayAlong(account.detail), state]
+                title !== undefined
+                  ? [title, sayAlong(account.detail), state]
                   : [accountName(account, accounts), line.kind, line.state?.word, line.users]
               )
                 .filter(Boolean)
@@ -210,7 +221,13 @@ export function AccountChoices({
                 <li key={account.id}>
                   {radio(
                     account.id,
-                    <AccountText account={account} accounts={accounts} bots={bots} now={now} />,
+                    <AccountText
+                      account={account}
+                      title={title}
+                      accounts={accounts}
+                      bots={bots}
+                      now={now}
+                    />,
                     name,
                     state,
                     agent && <AgentLogo logo={agent} className="b-agent-logo" />,

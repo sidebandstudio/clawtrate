@@ -1,9 +1,17 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import type { Writable } from "node:stream";
 import type { AgentAdapter } from "@clawtrate/agents";
+import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections/accounts.ts";
+import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
-import { createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
-import { linkBotSkills } from "./bots/index.ts";
+import { canAskFirst, createAgentWork, type AgentSetUp, type AgentWork } from "./agents/setup.ts";
+import { isClosedTo } from "./bots/bot.ts";
+import { linkBotSkills, removeHalfMade } from "./bots/index.ts";
+import { readSkills } from "./bots/learned.ts";
+import { settingChange } from "./bots/own-settings.ts";
+import { botCreate } from "./bots/record.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
   botCallers,
@@ -11,21 +19,42 @@ import {
   botReaders,
   checkBots,
   createBotResolver,
+  recheckFolder,
   taskFileReaders,
 } from "./bots/work.ts";
+import { PROFILE_FOLDER, watchMemory } from "./memory/index.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlSocket } from "./control.ts";
-import { openHomeRecord, prepareHome } from "./home.ts";
+import { prepareHome } from "./home.ts";
+import { createServer as createNetServer, type Server as NetServer } from "node:net";
+
+import {
+  clearAttempt,
+  CLOSED_MS,
+  markOpened,
+  openForStart,
+  restoreOwn,
+  retireAtCommit,
+  writeAttempt,
+  type HomeLock,
+  type Opened,
+} from "./record-switch.ts";
+import { ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
+import { ENGINE_VERSION } from "./version.ts";
+import { EXPIRED_LOOK_MS, removeExpired } from "./record-copy.ts";
+import { ACTIVATION_LOOK_MS, mayRunWork } from "./activation.ts";
 import {
   checkImports,
   IMPORT_UNAVAILABLE,
   importEffectHandlers,
   importReaders,
+  retireGatewayGuides,
   type ImportFrom,
 } from "./import/work.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
 import { EngineRecord } from "./record.ts";
+import type { Payload } from "./wire/frames.ts";
 import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { createSituation, type Computer } from "./situation.ts";
@@ -33,13 +62,19 @@ import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server
 import { subscriptionEffectHandlers } from "./subscriptions/home.ts";
 import { subscriptionDeciders } from "./subscriptions/record.ts";
 import { checkMainTasks } from "./tasks/main.ts";
-import { createAsker, type Asker } from "./tasks/asking.ts";
+import { recoverQuestionFolders } from "./tasks/question-folders.ts";
+import { createAsker, type Asker, type AskerOptions } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
-import { TOOLS_RULES } from "./tools/index.ts";
+import { VIEW_UNAVAILABLE_CALLERS } from "./tools/computer-view.ts";
+import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
+import { keepWork, type KeptWork } from "./keep-work.ts";
+import { MOVE_NOT_JOINED, moveLander, ownBots, type OwnBots } from "./move.ts";
+import { createMachineHub, ITS_MACHINE, MOVE_BOTS_MAX, REMOTE_TURNS_OFF } from "./remote.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
+import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
 import {
@@ -56,9 +91,12 @@ import {
   type TurnRunner,
 } from "./turns/runner.ts";
 import type { Command, CommitResult } from "./types.ts";
-import { EngineClosingError, type Worker } from "./worker.ts";
+import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
+import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
+import { DIAL_MS, RECONNECT_MAX_MS } from "./work.ts";
 
 export interface StartEngineOptions {
+  google?: GoogleOptions;
   /** The engine's folder, made when missing. One engine at a time may run in it. */
   home: string;
   /**
@@ -68,6 +106,22 @@ export interface StartEngineOptions {
   runsOnItsOwn?: boolean;
   /** Gives the app that started the engine every scope. */
   ownerSecret: string;
+  /** This engine's version; `ENGINE_VERSION`, but for tests. */
+  version?: string;
+  /**
+   * Where a packaged engine's version folders are: a start that finds its record opened by a newer
+   * version points `current` there at it (`record-switch.ts`).
+   */
+  programRoot?: string;
+  /**
+   * Aborts a start still closed after a migration: its record is put back as it was before, and
+   * the start fails. `serve` gives its own stop.
+   */
+  stop?: AbortSignal;
+  /** How long a start stays closed after a migration (`CLOSED_MS`); for tests. */
+  closedMs?: number;
+  /** Told once the mark is on disk, before the engine opens; for tests. */
+  committed?: () => void;
   host?: string;
   /**
    * Without it, the port the engine kept from an earlier start while a device session or a tunnel
@@ -78,14 +132,18 @@ export interface StartEngineOptions {
   allowedOrigins?: readonly string[];
   /** The adapter for each agent kind a bot can run on. */
   agents: ReadonlyMap<string, AgentAdapter>;
+  /** Only tests opt in while remote turns are off. */
+  remoteTurns?: boolean;
   /** The environment an agent's program is started with: nothing else reaches it. */
   env: Readonly<Record<string, string>>;
   /** Where other products' homes are looked for; without it, importing is not available. */
   importFrom?: ImportFrom;
   clock?: TurnClock;
+  /** A scripted engine can advance a question without moving the rest of its clocks. */
+  questionTimers?: Pick<AskerOptions, "after" | "firstReplyMs" | "longTotalMs">;
   /** The computer the engine runs on, which each bot is told; left out when unknown. */
   computer?: Computer;
-  /** The app's private channel to this Mac. */
+  /** The app or packaged engine’s private channel to this Mac. */
   computerHost?: ComputerHost;
   /**
    * The person's Trash, where a bot deleted for good goes. Without it, or where it has no Trash,
@@ -116,6 +174,20 @@ export interface StartEngineOptions {
    * runs only at a `lan.on` that needs a certificate, never at a start.
    */
   lan?: LanSetUp;
+  /**
+   * This computer's `work` home (`work.ts`), for an engine started for the person at this
+   * computer: once it has joined another engine there, this engine moves its own bots there when a
+   * person asks, on a link it holds only while the move runs (`bots.move`, `keep-work.ts`). Without
+   * it, the shell has no `work` and `bots.move` is refused.
+   */
+  workHome?: string;
+  /**
+   * Starts `clawtrate-engine update` outside the engine's service, for `engine.update.check` and
+   * `engine.update`: given by the program a release package runs. Without it, both answer
+   * `not-packaged`, as that program would for an engine run from anything else. Neither is there
+   * while `IN_APP_UPDATE` is off.
+   */
+  update?: StartUpdate;
   /**
    * The port stays the one from the last start, kept in the record whatever points at it, or
    * `fallback` when none is kept; `free` is asked before listening, and a port it says is held
@@ -153,6 +225,13 @@ export class PortTakenError extends Error {
 export interface Engine {
   port: number;
   engineId: string;
+  /** Set for an engine that holds its record closed: it listens nowhere, and `status` says why. */
+  held?: { why: "failing" | "no-copy" };
+  /**
+   * Its bots as a move to the engine this computer joined takes them, for the `work` that holds
+   * the link there (`startWork`'s `own`); none while it holds its record closed.
+   */
+  own?: OwnBots;
   /** Stops everything it started, the agents' sessions included. Safe to call again. */
   close(): Promise<void>;
 }
@@ -235,6 +314,128 @@ export const logTo =
  */
 const fileNotRemovedToStderr = (): void => logTo(process.stderr)(FILE_NOT_REMOVED_LINE);
 
+/**
+ * A server on `port` that takes each connection and ends it: bound, and closed to every app. A port
+ * held to (`kept`) that another program has fails as `PortTakenError`.
+ */
+async function bindRefusing(host: string, port: number, kept: boolean): Promise<NetServer> {
+  const server = createNetServer((socket) => socket.destroy());
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      reject(kept && error.code === "EADDRINUSE" ? new PortTakenError(port) : error),
+    );
+    server.listen(port, host, resolve);
+  });
+  return server;
+}
+
+/**
+ * The start of an engine with no control socket, as the app's own, that holds its record closed
+ * (`record-switch.ts`): why, by its code, for the app to say and to try again.
+ */
+export class EngineHeldError extends Error {
+  readonly code = "ENGINE_HELD";
+  readonly why: "failing" | "no-copy";
+  readonly failures: number;
+  /** The last failure's reason (`failing`), or why the copy could not be made (`no-copy`). */
+  readonly detail: string;
+  /** For a copy the disk had no room for: the room it needed and the room there was, in bytes. */
+  readonly room: { needed: number; free: number } | undefined;
+  constructor(
+    why: "failing" | "no-copy",
+    failures: number,
+    detail: string,
+    room?: { needed: number; free: number },
+  ) {
+    super(
+      why === "failing"
+        ? `The engine failed to start ${failures} times in a row after changing its record, and put it back as it was.${detail === "" ? "" : ` The last failure: ${detail}`}`
+        : `The engine could not keep a copy of its record before changing it${detail === "" ? "" : ` (${detail})`}, and changed nothing.`,
+    );
+    this.name = "EngineHeldError";
+    this.why = why;
+    this.failures = failures;
+    this.detail = detail;
+    this.room = room;
+  }
+}
+
+const closeServer = (server: NetServer | undefined): Promise<void> =>
+  new Promise((resolve) => (server === undefined ? resolve() : server.close(() => resolve())));
+
+/** Waits `ms` on `clock`; rejects at once when `stop` aborts. */
+function closedFor(clock: TurnClock, ms: number, stop: AbortSignal | undefined): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (stop?.aborted) return reject(new Error("The engine was stopped before it opened."));
+    if (ms <= 0) return resolve();
+    const cancel = clock.after(ms, () => {
+      stop?.removeEventListener("abort", aborted);
+      resolve();
+    });
+    const aborted = (): void => {
+      cancel();
+      reject(new Error("The engine was stopped before it opened."));
+    };
+    stop?.addEventListener("abort", aborted, { once: true });
+  });
+}
+
+const reasonOf = (error: unknown): string =>
+  (error instanceof Error ? error.message : String(error)).slice(0, 500);
+
+/**
+ * An engine that holds its record and stays closed (`record-switch.ts`): its control socket says
+ * why to a status request, and refuses everything else; nothing else starts.
+ */
+async function holdClosed(
+  home: string,
+  held: Extract<Opened, { mode: "held" }>,
+  version: string,
+  options: StartEngineOptions,
+  clock: TurnClock,
+): Promise<Engine> {
+  const engineId = readMeta(held.db, ENGINE_ID) ?? "";
+  let control: ControlSocket | undefined;
+  try {
+    if (options.control !== undefined) {
+      const said = {
+        ok: false as const,
+        reason: "held",
+        why: held.why,
+        version,
+        failures: held.failures,
+        schema: held.schema,
+        reads: SCHEMA_VERSION,
+        detail: held.detail,
+        ...(held.room && { needed: held.room.needed, free: held.room.free }),
+        // Run by its own service: a restart of it, `service install`, tries again.
+        service: options.runsOnItsOwn === true,
+      };
+      control = await startControlSocket(
+        home,
+        { status: () => said },
+        { clock, platform: options.control.platform },
+      );
+    }
+  } catch (error) {
+    held.db.close();
+    held.lock.release();
+    throw error;
+  }
+  let closing: Promise<void> | undefined;
+  return {
+    port: 0,
+    engineId,
+    held: { why: held.why },
+    close: () =>
+      (closing ??= (async () => {
+        await control?.close();
+        held.db.close();
+        held.lock.release();
+      })()),
+  };
+}
+
 /** Starts the engine in `options.home` and resolves once its socket is listening. */
 export async function startEngine(options: StartEngineOptions): Promise<Engine> {
   const { home: folder, ownerSecret, agents, env, importFrom, clock = SYSTEM_CLOCK } = options;
@@ -253,6 +454,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let namer: Namer | undefined;
   let asker: Asker | undefined;
   let worker: Worker | undefined;
+  let accounts: ReturnType<typeof googleAccounts> | undefined;
   let server: EngineServer | undefined;
   let tools: ToolEndpoint | undefined;
   let taskFiles: TaskFiles | undefined;
@@ -262,8 +464,36 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;
   let lan: Lan | undefined;
+  let own: OwnBots | undefined;
+  let ownWork: KeptWork | undefined;
+  // What the control socket says of this start (`ControlEngine`).
+  const start = randomUUID();
+  let running = false;
+  let stopLooking = (): void => {};
+  /** Stops a start held for an update's decision from looking again (`activation.ts`). */
+  let stopWaiting = (): void => {};
+  /** Resolves once this start runs work: turns, effects, check-ins and agent calls wait for it. */
+  let markWorking!: () => void;
+  const working = new Promise<void>((resolve) => (markWorking = resolve));
+  /** A caller that starts agent programs, held until this start runs work. */
+  const heldUntilWorking = <C extends Record<string, (...args: never[]) => Promise<unknown>>>(
+    callers: C,
+  ): C =>
+    Object.fromEntries(
+      Object.entries(callers).map(([kind, call]) => [
+        kind,
+        async (...args: never[]) => (await working, call(...args)),
+      ]),
+    ) as C;
+  // The home's lock, held from the start's first look at the record to its close.
+  let homeLock: HomeLock | undefined;
+  /** A port only suggested, given way to a free one when a closed start found it taken. */
+  let suggested = options.port;
 
   const shutDown = async (): Promise<void> => {
+    running = false;
+    stopLooking();
+    stopWaiting();
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
@@ -275,6 +505,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       // Looks and sign-ins end with the engine; an install runs on to its end.
       const programsClosed = programs?.close();
       // All begin at once, so nothing new starts once the close has begun.
+      const accountsClosed = accounts?.close();
       const serverClosed = server?.close();
       // Every token ends with the engine, and every unfinished upload.
       tools?.close();
@@ -282,6 +513,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       taskFiles?.close();
       tunnel?.close();
       const lanClosed = lan?.close();
+      const workClosed = ownWork?.close();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
       // The work in hand ends with its agent's session; work that would not end is given up on.
@@ -290,8 +522,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const giveUp = new Promise<void>((resolve) => {
         cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve);
       });
+      await accountsClosed;
       await serverClosed;
       await lanClosed;
+      await workClosed;
       await controlClosed;
       await sessionsClosed;
       await programsClosed;
@@ -299,37 +533,161 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       cancel();
     } finally {
       record?.close();
+      homeLock?.release();
     }
   };
 
   try {
-    const { recordPath, botsRoot } = prepareHome(folder);
-    // A subscription's home is never the engine's own folder or inside it.
+    const { botsRoot } = prepareHome(folder);
+    // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
+    // only while its own last look hasn't found it signed in.
     const deciders = {
-      ...subscriptionDeciders({ engineHome: folder }),
+      ...subscriptionDeciders({
+        engineHome: folder,
+        signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
+      }),
+      "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
+      "bot.setting.change": settingChange((agent) => canAskFirst(agents, agent)),
+      // A new grant only for a group this build offers, never on an account being disconnected.
+      "grant.set": grantSet(offeredGroups(options.google), (id) => accounts?.stopping(id) === true),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
-    record = new EngineHomeRecord(openHomeRecord(folder, recordPath), { deciders });
+    const version = options.version ?? ENGINE_VERSION;
+    const opened = openForStart(folder, {
+      version,
+      now: clock.now(),
+      ...(options.programRoot === undefined ? {} : { root: options.programRoot }),
+    });
+    homeLock = opened.lock;
+    if (opened.mode === "held") {
+      // Nobody could ask it why without a control socket, as for the app's own engine: the start
+      // fails with what held it, and the next start, the app's Try again, tries again.
+      if (options.control === undefined) {
+        opened.db.close();
+        homeLock = undefined;
+        opened.lock.release();
+        throw new EngineHeldError(opened.why, opened.failures, opened.detail, opened.room);
+      }
+      return await holdClosed(folder, opened, version, options, clock);
+    }
+    record = new EngineHomeRecord(opened.db, { deciders, botsRoot });
+    // A start that migrated stays closed until it commits: see `record-switch.ts`.
+    const checked = opened.mode === "closed";
+    if (opened.mode === "closed") {
+      const { attempt } = opened;
+      let closedControl: ControlSocket | undefined;
+      let probe: NetServer | undefined;
+      try {
+        // Its start checks first, which change only the record.
+        checkBots({ record, botsRoot, at: clock.now() });
+        checkMainTasks(record, clock.now());
+        checkImports({ record, at: clock.now() });
+        // Its port bound, refusing every connection: a port another program holds fails here.
+        // A port kept or fixed is held to, and one taken fails the start, as the server's own bind
+        // does; one only suggested gives way to a free one, and nothing failed.
+        const keptPort = options.port === undefined ? record.rememberedPort() : undefined;
+        const fixed =
+          keptPort ??
+          (options.fixedPort === undefined
+            ? undefined
+            : (options.port ?? options.fixedPort.fallback));
+        const host = options.host ?? "127.0.0.1";
+        if (fixed !== undefined) probe = await bindRefusing(host, fixed, true);
+        else if (options.port !== undefined) {
+          probe = await bindRefusing(host, options.port, false).catch(() => {
+            suggested = undefined;
+            return bindRefusing(host, 0, false);
+          });
+        }
+        if (options.control !== undefined) {
+          const closed = { ok: false as const, reason: "settling", version, start };
+          closedControl = await startControlSocket(
+            folder,
+            { status: () => ({ ...closed, schema: SCHEMA_VERSION }) },
+            { clock, platform: options.control.platform },
+          );
+        }
+        // Then a few seconds on this one start, before anything opens.
+        await closedFor(clock, options.closedMs ?? CLOSED_MS, options.stop);
+        markOpened(opened.db, SCHEMA_VERSION);
+        options.committed?.();
+      } catch (error) {
+        await closedControl?.close();
+        await closeServer(probe);
+        record.close();
+        record = undefined;
+        // Never opened to apps: the record goes back to as it was before this version migrated it.
+        try {
+          restoreOwn(folder, attempt, SCHEMA_VERSION, clock.now());
+          writeAttempt(folder, { ...attempt, reason: reasonOf(error) });
+        } catch {
+          // Put back by the version it came from, or held at a later start.
+        }
+        throw error;
+      }
+      await closedControl?.close();
+      await closeServer(probe);
+      clearAttempt(folder);
+      retireAtCommit(folder, version, options.programRoot);
+    }
+    // Before any app is let in, and while no call of this process can send: an email the process
+    // that ended left sending had no answer from Gmail recorded, and ends as not confirmed. A card
+    // it left waiting has no call to send it, and closes unanswered.
+    if (record.view((state) => state.sendingMail().length + state.unansweredMail().length > 0))
+      record.commit({
+        id: `mail-restarted:${randomUUID()}`,
+        kind: "mail.restarted",
+        payload: {},
+        at: clock.now(),
+      });
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
-    const resolveBot = createBotResolver({ record, botsRoot, rules });
+    const elsewhereRules = `${ENGINE_RULES}\n${TOOLS_RULES_ELSEWHERE}`;
+    const profile = join(folder, PROFILE_FOLDER);
+    const resolveBot = createBotResolver({ record, botsRoot, rules, elsewhereRules, profile });
+    // Ends with the record: what a turn changed in its bot's memory files is that turn's.
+    watchMemory({ record, botsRoot, profile }, clock.now);
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
-    asker = createAsker({ record, agents, env: { ...env }, now: clock.now });
+    const questionLog = log ?? logTo(process.stderr);
+    await recoverQuestionFolders(folder, questionLog);
+    asker = createAsker({
+      home: folder,
+      log: questionLog,
+      ...options.questionTimers,
+      record,
+      agents,
+      env: { ...env },
+      now: clock.now,
+    });
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
     // one store in the home. A file a sweep can't remove is told to `log`, or with none on standard
     // error, never thrown from the record's listener or an upload's end.
     const files = createFileStore(folder, { log: log ?? fileNotRemovedToStderr });
+    accounts = googleAccounts(record, options.google);
+    const { setUp } = options;
+    // Before the tools: a bot's Subscriptions tools reach the programs as the app's calls do.
+    programs = createAgentWork({
+      record,
+      agents,
+      env: { ...env },
+      cwd: folder,
+      clock,
+      ...(setUp === undefined ? {} : { setUp }),
+    });
     tools = createToolEndpoint({
       record,
+      programs,
       botsRoot,
       home: folder,
       files,
       clock,
+      ...(accounts.use && { google: accounts.use }),
       ...(options.computerHost
         ? { computerHost: options.computerHost }
         : COMPUTER_USE && options.control?.platform === "darwin"
           ? { computerHost: null }
           : {}),
+      ...(options.computer && { computerName: options.computer.host }),
     });
     const held = record;
     uploads = createUploads({
@@ -339,18 +697,68 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       home: folder,
       clock,
     });
-    const { setUp } = options;
-    programs = createAgentWork({
+    const machines =
+      options.remoteTurns === true &&
+      createMachineHub({
+        name: (botId) => held.view((state) => state.bot(botId)?.name),
+        // The bots it is told of (situation.ts), so its cards name no bot it can't message.
+        names: (botId) =>
+          held
+            .shell()
+            .bots.filter(
+              (bot) =>
+                bot.id !== botId && bot.status !== "removed" && !isClosedTo(bot.closedTo, botId),
+            )
+            .map(({ id, name }) => ({ id, name })),
+        // Before the runner, a restart's `turns.recover` starts what waits for it.
+        back: (machineId) => {
+          if (runner === undefined) return;
+          try {
+            // Nothing is written for a link nothing waits for.
+            const waits = held.view((state) =>
+              state
+                .unfinishedTurns()
+                .some((turn) => turn.status === "queued" && turn.worksOn === machineId),
+            );
+            if (!waits) return;
+            held.commit({
+              id: `${REPORT_ID_PREFIX}machine.back:${randomUUID()}`,
+              kind: "machine.back",
+              payload: { machineId },
+              at: clock.now(),
+            });
+          } catch {
+            // The record was closed first: the next start's `turns.recover` starts them.
+          }
+        },
+        land: moveLander({ record, botsRoot, now: clock.now }),
+      });
+    own = ownBots({
       record,
-      agents,
-      env: { ...env },
-      cwd: folder,
-      clock,
-      ...(setUp === undefined ? {} : { setUp }),
+      botsRoot,
+      closeBot: async (botId) => runner?.closeBot(botId),
+      now: clock.now,
     });
-    const kept = options.port === undefined ? record.rememberedPort() : undefined;
+    if (options.workHome !== undefined) {
+      ownWork = keepWork({
+        home: options.workHome,
+        agents,
+        env,
+        own,
+        name: (botId) => held.view((state) => state.bot(botId)?.name),
+        clock,
+        ...(log && { log }),
+      });
+    }
+    /** The name a machine bots work on has now; none once it is gone. */
+    const machineName = (machineId: string): string | undefined =>
+      held
+        .deviceRows()
+        .all()
+        .find((row) => row.id === machineId)?.name;
+    const kept = suggested === undefined ? record.rememberedPort() : undefined;
     const { fixedPort } = options;
-    const port = options.port ?? kept ?? fixedPort?.fallback;
+    const port = suggested ?? kept ?? fixedPort?.fallback;
     if (fixedPort !== undefined && port !== undefined && !(await fixedPort.free(port))) {
       throw new PortTakenError(port);
     }
@@ -388,6 +796,10 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...(log && { log }),
       });
     }
+    const screen =
+      options.control?.platform === "linux" &&
+      !tools.computer &&
+      virtualScreen(env, record, options.computer?.host);
     server = await startEngineServer({
       record,
       ownerSecret,
@@ -396,8 +808,20 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedHosts === undefined ? {} : { allowedHosts: options.allowedHosts }),
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
+      ...(screen && { virtualScreen: true as const }),
+      google: accounts.offered,
+      ...(options.control?.platform === "darwin" &&
+        tools.computer &&
+        (options.computerHost?.preview
+          ? { macComputer: true as const }
+          : options.computerHost?.installation && { macComputer: "access" as const })),
       readers: {
-        ...botReaders({ record, botsRoot }),
+        ...botReaders({
+          record,
+          botsRoot,
+          profile,
+          preview: async (taskId, title) => runner?.preview(taskId, title),
+        }),
         ...taskFileReaders({ record, botsRoot }),
         ...tools.readers(),
         ...(importFrom === undefined
@@ -405,14 +829,41 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           : importReaders({ record, importFrom, engineHome: folder, botsRoot })),
       },
       callers: {
-        ...botCallers({ record, botsRoot }),
+        ...accounts.callers,
+        ...botCallers({ record, botsRoot, profile }),
+        // A host may come without a view, so one that has it, or a virtual screen, takes this over.
+        ...VIEW_UNAVAILABLE_CALLERS,
         ...tools.computer,
+        ...(screen && { "computer.view": screen }),
         ...uploads.callers,
-        ...namer.callers,
-        ...asker.callers,
-        ...programs.callers,
+        ...heldUntilWorking(namer.callers),
+        ...heldUntilWorking(asker.callers),
+        ...heldUntilWorking(programs.callers),
+        // A person here lets a machine bring its own engine's bots, while it is linked.
+        "machine.move.allow": async ({ machineId, bots }: Payload) => {
+          if (!machines) return { refused: REMOTE_TURNS_OFF };
+          if (
+            !Number.isSafeInteger(bots) ||
+            (bots as number) < 1 ||
+            (bots as number) > MOVE_BOTS_MAX
+          ) {
+            return { refused: `Allow from 1 to ${MOVE_BOTS_MAX} bots.` };
+          }
+          return typeof machineId === "string" && machines.allowMoves(machineId, bots as number)
+            ? { value: null }
+            : { refused: "That machine isn't connected." };
+        },
+        "bots.move": async () => ({ refused: MOVE_NOT_JOINED }),
+        // A move drops bots from the record: only on the engine an update ends on.
+        ...(ownWork && heldUntilWorking(ownWork.callers)),
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
+        ...(IN_APP_UPDATE &&
+          updateCallers({
+            record,
+            home: folder,
+            ...(options.update === undefined ? {} : { start: options.update }),
+          })),
       },
       clock,
       live,
@@ -421,7 +872,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       runsOnItsOwn: options.runsOnItsOwn === true,
       ...(tunnel === undefined ? {} : { tunnel }),
       ...(lan === undefined ? {} : { lan }),
+      ...(ownWork && { ownWork }),
       sessionsChanged: settlePort,
+      ...(machines && { machines }),
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
@@ -439,62 +892,119 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const { platform } = options.control;
       control = await startControlSocket(
         folder,
-        { port, engineId: record.engineId, owner },
+        { port, engineId: record.engineId, owner, start, running: () => running, version },
         { clock, platform },
       );
     }
-    // Last, once nothing else can fail: what changes the record and starts agents.
-    checkBots({ record, botsRoot, at: clock.now() });
-    checkMainTasks(record, clock.now());
-    // An import left running by a process that ended has stopped, whether or not this one imports.
-    checkImports({ record, at: clock.now() });
-    const { computer } = options;
-    const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
-    runner = createTurnRunner({
-      record,
-      agents,
-      resolveBot,
-      live,
-      clock,
-      env: { ...env },
-      situation,
-      tools,
-      files: (taskFiles = createTaskFiles(folder, record, files)),
-      replyFiles: createReplyFiles({
+    // Last, once nothing else can fail, and only on the engine an update ends on: what changes the
+    // record and starts agents, a restart's turns put back first (`activation.ts`).
+    const made = { record, namer, tools };
+    const runWork = (): void => {
+      const { record, namer, tools } = made;
+      removeHalfMade(botsRoot);
+      if (!checked) checkBots({ record, botsRoot, at: clock.now() });
+      retireGatewayGuides(record, botsRoot, clock.now());
+      // A copy of the record an update kept, and a record it set aside, go at the date in its name:
+      // looked for now, which catches one whose date came while the engine was off, and once a day.
+      const lookForExpired = (): void => {
+        removeExpired(folder, clock.now());
+        stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
+      };
+      lookForExpired();
+      if (!checked) {
+        checkMainTasks(record, clock.now());
+        // An import left running by a process that ended has stopped, whether or not this one
+        // imports.
+        checkImports({ record, at: clock.now() });
+      }
+      const { computer } = options;
+      const situation = createSituation({ record, botsRoot, clock, ...(computer && { computer }) });
+      runner = createTurnRunner({
         record,
-        botsRoot,
-        files,
-        sweep: () => sweepUnused(held, files),
-      }),
-      skills: { link: (botId) => linkBotSkills(botsRoot, botId) },
-    });
-    const turns = runner;
-    worker = record.startWorker({
-      handlers: {
-        ...runner.handlers,
-        ...namer.handlers,
-        ...retryEffectHandlers(record),
-        ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId), options.trash),
-        ...subscriptionEffectHandlers(folder, {
-          endSignIn: (id) => programs?.endSignInOf(id) ?? Promise.resolve(true),
+        agents,
+        resolveBot,
+        live,
+        clock,
+        env: { ...env },
+        situation,
+        tools,
+        files: (taskFiles = createTaskFiles(folder, record, files)),
+        replyFiles: createReplyFiles({
+          record,
+          botsRoot,
+          files,
+          sweep: () => sweepUnused(held, files),
         }),
-        ...(importFrom === undefined
-          ? {}
-          : importEffectHandlers({
-              record,
-              botsRoot,
-              importFrom,
-              engineHome: folder,
-              now: clock.now,
-            })),
-      },
-      now: clock.now,
-      wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
-      pools: namer.pools,
-    });
-    // The check-ins that come due from now on.
-    scheduler = createCheckInScheduler({ record, clock });
-    scheduler.start();
+        skills: {
+          link: (botId) => linkBotSkills(botsRoot, botId),
+          read: (botId) => readSkills(botsRoot, botId),
+        },
+        ...(machines && { machines, machineName }),
+      });
+      const turns = runner;
+      worker = record.startWorker({
+        wakes: runner.wakes,
+        handlers: {
+          ...runner.handlers,
+          ...namer.handlers,
+          ...retryEffectHandlers(record),
+          ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId), options.trash),
+          ...subscriptionEffectHandlers(folder, {
+            endSignIn: (id) => programs?.endSignInOf(id) ?? Promise.resolve(true),
+          }),
+          ...(importFrom === undefined
+            ? {}
+            : importEffectHandlers({
+                record,
+                botsRoot,
+                importFrom,
+                engineHome: folder,
+                profile,
+                now: clock.now,
+              })),
+        },
+        now: clock.now,
+        wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
+        pools: namer.pools,
+      });
+      // The check-ins that come due from now on.
+      const scheduledFrom = clock.now();
+      scheduler = createCheckInScheduler({
+        record,
+        clock,
+        recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+        ...(machines && {
+          away: (botId) => {
+            // Until a machine has had time to dial again after the home starts (its longest wait
+            // between dials, and the dial), a routine's run waits for it as a message does.
+            if (clock.now() - scheduledFrom < RECONNECT_MAX_MS + DIAL_MS) return undefined;
+            const machine = record.view((state) => state.bot(botId)?.worksOn ?? null);
+            if (machine === null || machines.linked(machine)) return undefined;
+            return machineName(machine) ?? ITS_MACHINE;
+          },
+        }),
+      });
+      scheduler.start();
+      markWorking();
+    };
+    if (mayRunWork(folder, version, options.programRoot)) runWork();
+    else {
+      // Running as the update watching it needs, its health said, but held until it decides.
+      const look = (): void => {
+        stopWaiting = () => {};
+        let may = false;
+        try {
+          may = mayRunWork(folder, version, options.programRoot);
+        } catch {
+          // Looked at again next time.
+        }
+        // Once: a failure here ends the process, and its service starts it again, decided.
+        if (may) return runWork();
+        stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
+      };
+      stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
+    }
+    running = true;
     // No agent program is looked at until a client follows the shell.
   } catch (error) {
     await shutDown();
@@ -505,6 +1015,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   return {
     port: server.port,
     engineId: record.engineId,
+    ...(own && { own }),
     close: () => (closing ??= shutDown()),
   };
 }

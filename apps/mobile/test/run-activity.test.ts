@@ -141,7 +141,7 @@ it("F-662: one completed summary counts calls and keeps the reply, results and r
   t.runs[0] = { ...t.runs[0]!, anchorItemId: items[0]!.id, reportedStartAt: 1_000 };
   const rows = project(t);
   const summary = rows.find((row) => row.kind === "activity");
-  expect(summary?.text).toBe("Failed after 40s · 2 actions · 1 failed");
+  expect(summary?.text).toBe("Couldn't finish after 40s · 2 actions · 1 failed");
   expect(summary?.details.map((row) => row.kind)).toEqual(["action", "action"]);
   expect(rows.filter((row) => row.kind === "activity")).toHaveLength(1);
   expect(rows.map((row) => row.kind)).toEqual(

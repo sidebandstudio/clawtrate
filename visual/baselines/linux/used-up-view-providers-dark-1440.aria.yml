@@ -6,20 +6,22 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
-    - button "Machines"
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
-- region "Claude Code · Max":
-  - button "Back to Providers"
-  - heading "Claude Code · Max" [level=3]
+- region "Your Claude plan · Max":
+  - button "Back to Subscriptions"
+  - heading "Your Claude plan · Max" [level=3]
   - text: Used up until 7:20 PM
   - term: Plan
   - definition: Max

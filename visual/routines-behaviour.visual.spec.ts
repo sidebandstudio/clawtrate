@@ -18,11 +18,11 @@ const rail = (page: Page, bot: string) =>
 const openBot = (page: Page, bot: string) =>
   page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
 
 async function open(page: Page, query = ROUTINES) {
-  await openFixture(page, query, "light");
+  await openFixture(page, `${query}&access=read`, "light");
   await onEngine(page);
   // In one pane the rail is its own screen: back to it from the open conversation.
   const back = page.getByRole("button", { name: "Back to bots" });
@@ -138,7 +138,7 @@ test.describe("1440", () => {
   }) => {
     await open(page, "scene=main&routines=truncated");
     await expect(view(page).getByTestId("routines-omitted")).toContainText(
-      "This Mac has 12 more routines than Clawtrate keeps.",
+      "Studio has 12 more routines than Clawtrate keeps.",
     );
     // Its bot, which the client does not hold, is named by its id.
     const ledger = view(page).getByTestId("routine-row").filter({ hasText: "Ledger export" });
@@ -273,7 +273,7 @@ test.describe("1440", () => {
     );
     // The engine keeps no summary of a run: the run says so.
     await expect(view(page).getByTestId("run-summary")).toHaveText(
-      "This Mac recorded nothing this run returned.",
+      "Studio recorded nothing this run returned.",
     );
   });
 
@@ -470,6 +470,7 @@ test.describe("1440", () => {
   }) => {
     await openFixture(page, ROUTINES, "light");
     await onEngine(page);
+    await page.getByRole("button", { name: "Show 13 more" }).click();
     // Isolated agent routines whose latest run finished in the last 24 hours.
     await expect(rail(page, "Otto")).toHaveCount(2);
     await expect(rail(page, "Otto").filter({ hasText: "Nightly backup check" })).toHaveAttribute(
@@ -491,7 +492,7 @@ test.describe("1440", () => {
       `(store) => ({ ...store, routines: store.routines.map((each) =>
         each.id === "routine-digest" ? { ...each, lastRunAt: Date.now() - 60000 } : each) })`,
     );
-    await expect(rail(page, "Marlow")).toContainText("5:39 PM");
+    await expect(rail(page, "Marlow").locator(".task-time")).toHaveText("1m");
     await expect(when).toHaveText("Marlow · Today 8:00 AM");
   });
 
@@ -543,10 +544,10 @@ test.describe("1440", () => {
     await view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" }).click();
     await view(page).getByTestId("run-row").first().click();
     await expect(view(page).getByTestId("run-not-kept")).toContainText(
-      "This Mac recorded no task for this run, so its conversation can't be shown.",
+      "Studio recorded no task for this run, so its conversation can't be shown.",
     );
     await expect(view(page).getByTestId("run-summary")).toHaveText(
-      "This Mac recorded nothing this run returned.",
+      "Studio recorded nothing this run returned.",
     );
     await expect(view(page).getByTestId("scheduled-message")).toHaveCount(0);
   });
@@ -603,6 +604,7 @@ test.describe("1440", () => {
     await rail(page, "Marlow").click();
     await expect(view(page).getByTestId("scheduled-message")).toContainText("Summarise the notes");
     await openBot(page, "Otto");
+    await page.getByRole("button", { name: "Show 13 more" }).click();
     await rail(page, "Otto").filter({ hasText: "Nightly backup check" }).click();
     await expect(view(page).getByRole("heading", { name: "Nightly backup check" })).toBeVisible();
     await expect(view(page)).toContainText("Loading this run…");
@@ -626,6 +628,7 @@ test.describe("1440", () => {
     await rail(page, "Marlow").click();
     await expect(view(page).getByTestId("scheduled-message")).toBeVisible();
     await openBot(page, "Otto");
+    await page.getByRole("button", { name: "Show 13 more" }).click();
     await rail(page, "Otto").filter({ hasText: "Nightly backup check" }).click();
     const error = view(page).getByTestId("read-error");
     await expect(error).toContainText("Couldn't load this run.");
@@ -846,7 +849,7 @@ test.describe("resizing", () => {
   test("Work docked at 1440 leaves no scrim and no inert rail behind Routines at 800", async ({
     page,
   }) => {
-    await openFixture(page, "scene=main&panel=open", "light");
+    await openFixture(page, "scene=main&routines=on&panel=open", "light");
     await onEngine(page);
     await page.getByRole("button", { name: "Routines", exact: true }).click();
     await page.setViewportSize({ width: 800, height: 700 });

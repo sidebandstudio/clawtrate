@@ -1,0 +1,18 @@
+- region "Updates":
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - group "Update status":
+    - text: Clawtrate 0.1.0 Clawtrate 0.2.0 is available.
+    - button "Download"
+  - text: Update track
+  - radiogroup "Update track":
+    - radio "Stable" [checked]
+    - text: Stable
+    - radio "Beta"
+    - text: Beta
+  - text: Download updates in the background Downloads each newer build as soon as it's found.
+  - switch "Download updates in the background" [checked]
+  - text: Install while this Mac is idle Only when the screen is locked, the Mac has been idle for 10 minutes, and no bot is working or waiting for you.
+  - switch "Install while this Mac is idle" [checked]
+  - group: Build details
+  - status: Clawtrate 0.2.0 is available.

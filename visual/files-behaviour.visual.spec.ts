@@ -2,7 +2,7 @@
 // section 19). Test names carry the parity rows they prove.
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
 import { FILES, filesPanel, listed, openRow, row } from "./files-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -21,11 +21,11 @@ test.describe("the pane's tab bar", () => {
   const bar = (page: Page) => page.getByTestId("work-tabs");
   const tabs = (page: Page) => bar(page).getByRole("tab");
 
-  test("F-152: four tabs that fit the drawer keep their padding, and nothing fades", async ({
+  test("F-152: tabs that fit the drawer keep their padding, and nothing fades", async ({
     page,
   }) => {
-    await openFixture(page, `${FILES}&files=loaded`, "light");
-    await expect(tabs(page)).toHaveText(["Library", "Instructions", "Details", "Computer"]);
+    await openFixture(page, `gateway=on&${FILES}&files=loaded`, "light");
+    await expect(tabs(page)).toHaveText(["Library", "Details", "Computer"]);
     await expect(bar(page)).toHaveAttribute("data-fit", "normal");
     await expect(bar(page)).not.toHaveAttribute("data-clip", /.*/);
     expect(
@@ -38,7 +38,7 @@ test.describe("the pane's tab bar", () => {
   test("F-152: tabs never wrap or shorten; padding narrows first, then the row scrolls with the chosen tab in view and a fade only at a clipped edge", async ({
     page,
   }) => {
-    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=files`, "light");
+    await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&panel=open&tab=files`, "light");
     const heights = async () => tabs(page).evaluateAll((all) => all.map((tab) => tab.clientHeight));
     const before = await heights();
     // A text size at which narrower padding is enough: the first, a quarter pixel at a time, at
@@ -55,7 +55,7 @@ test.describe("the pane's tab bar", () => {
       .first()
       .evaluate((tab) => parseFloat(getComputedStyle(tab).fontSize));
     await expect(bar(page)).toHaveAttribute("data-fit", "normal");
-    for (let size = own + 0.25; size < 24; size += 0.25) {
+    for (let size = own + 0.25; size < 40; size += 0.25) {
       await page.addStyleTag({ content: `.work-panel .tab { font-size: ${size}px; }` });
       await drawn();
       if ((await bar(page).getAttribute("data-fit")) !== "normal") break;
@@ -68,7 +68,7 @@ test.describe("the pane's tab bar", () => {
     ).toBe("7px");
     await expect(bar(page)).not.toHaveAttribute("data-clip", /.*/);
     // Larger still: the row scrolls; the chosen tab, at the start, leaves only the end clipped.
-    await page.addStyleTag({ content: ".work-panel .tab { font-size: 24px; }" });
+    await page.addStyleTag({ content: ".work-panel .tab { font-size: 40px; }" });
     await expect(bar(page)).toHaveAttribute("data-fit", "scroll");
     await expect(bar(page)).toHaveAttribute("data-clip", "end");
     // Every word whole and on one line.
@@ -93,8 +93,8 @@ test.describe("the pane's tab bar", () => {
         return box.left >= row.left - 1 && box.right <= row.right + 1;
       });
     expect(await inView("Computer")).toBe(true);
-    // Left moves back across all four, each kept in view; Home goes to the start.
-    for (const name of ["Details", "Instructions", "Library"]) {
+    // Left moves back across all three, each kept in view; Home goes to the start.
+    for (const name of ["Details", "Library"]) {
       await page.keyboard.press("ArrowLeft");
       await expect(page.getByRole("tab", { name })).toBeFocused();
       expect(await inView(name)).toBe(true);
@@ -134,9 +134,60 @@ test.describe("the Files tab", () => {
     await expect(changed).toHaveText(["usage.png", "disk-2026-11-16.md", "media-box.md"]);
     const read = filesPanel(page).getByRole("list", { name: "Read" }).locator(".file-name");
     await expect(read.first()).toHaveText("transcode.log");
-    await expect(filesPanel(page).locator(".file-row").last()).toContainText("Otto's workspace");
+    await expect(filesPanel(page).locator(".file-row").last()).toHaveAccessibleName(
+      "Otto's workspace, all files, by folder",
+    );
     await expect(row(page, "disk-2026-11-16.md")).toHaveAccessibleName(
       /^disk-2026-11-16\.md, in notes, 293 B, changed .+, changed last run$/,
+    );
+  });
+
+  test("F-771: the Workspace row keeps focus when the task's list arrives", async ({ page }) => {
+    await page.addInitScript(() => {
+      (globalThis as { fileListsHeld?: boolean }).fileListsHeld = true;
+    });
+    await openFixture(page, `${FILES}&files=loaded`, "light");
+    const workspace = filesPanel(page).getByRole("button", {
+      name: "Otto's workspace, all files, by folder",
+    });
+    await expect(filesPanel(page).getByLabel("Loading files")).toBeVisible();
+    await workspace.focus();
+    await page.evaluate(() => {
+      (globalThis as { fileListsHeld?: boolean }).fileListsHeld = false;
+    });
+    await listed(page);
+    await expect(workspace).toBeFocused();
+  });
+
+  test("F-771: Workspace is one row held at the Library's foot: the folder, its word and the chevron, named in full; the lists scroll above it", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 700 });
+    await openFixture(page, `${FILES}&files=loaded`, "light");
+    await listed(page);
+    const foot = filesPanel(page).locator(".files-foot");
+    const workspace = foot.getByRole("button", { name: "Otto's workspace, all files, by folder" });
+    await expect(workspace).toHaveText("Workspace");
+    await expect(foot.getByRole("heading")).toHaveCount(0);
+    await expect(foot.locator(".file-row")).toHaveCount(1);
+    const bottoms = () =>
+      page.evaluate(() => {
+        const pane = document.querySelector(".work-sections")!;
+        const held = document.querySelector(".files-foot")!;
+        return {
+          pane: Math.round(pane.getBoundingClientRect().bottom),
+          foot: Math.round(held.getBoundingClientRect().bottom),
+          scrolls: pane.scrollHeight > pane.clientHeight,
+        };
+      });
+    const before = await bottoms();
+    expect(before.scrolls).toBe(true);
+    expect(before.foot).toBe(before.pane);
+    await page.locator(".work-sections").evaluate((pane) => pane.scrollTo({ top: 120 }));
+    await expect.poll(async () => (await bottoms()).foot).toBe(before.pane);
+    // Last in the keyboard's order, as it was.
+    await expect(filesPanel(page).locator(".file-row").last()).toHaveAccessibleName(
+      "Otto's workspace, all files, by folder",
     );
   });
 
@@ -149,7 +200,9 @@ test.describe("the Files tab", () => {
     await expect(note).toHaveText(
       "7 more of this task's files didn't fit here. Search covers only the files listed above.",
     );
-    await filesPanel(page).getByRole("searchbox", { name: "Search library" }).fill("rotate-0");
+    await filesPanel(page)
+      .getByRole("searchbox", { name: "Search file names and folders" })
+      .fill("rotate-0");
     await expect(
       filesPanel(page).getByRole("list", { name: "Read" }).locator(".file-name"),
     ).toHaveCount(9);
@@ -403,7 +456,7 @@ test.describe("the Files tab", () => {
   test("F-320: a failed preview shows the error and Try again; a successful retry shows the preview", async ({
     page,
   }) => {
-    await openFixture(page, `${FILES}&files=loaded&fileload=failed`, "light");
+    await openFixture(page, `gateway=on&${FILES}&files=loaded&fileload=failed`, "light");
     await listed(page);
     await openRow(page, "media-box.md");
     const failed = page.getByTestId("reader-failed");
@@ -418,7 +471,7 @@ test.describe("the Files tab", () => {
   test("F-449: a file no reader sends shows its facts and the limit it met, and offers no Save", async ({
     page,
   }) => {
-    await openFixture(page, `${FILES}&files=loaded`, "light");
+    await openFixture(page, `gateway=on&${FILES}&files=loaded`, "light");
     await openRow(page, "transcode.log");
     const cannot = page.getByTestId("reader-cannot");
     await expect(cannot.locator("dt")).toHaveText(["Name", "Size", "Modified", "Folder"]);
@@ -444,7 +497,7 @@ test.describe("the Files tab", () => {
   test("F-449: a picture that arrived but this device can't display says so, apart from what can't be fetched, and keeps Save", async ({
     page,
   }) => {
-    await openFixture(page, `${FILES}&files=loaded`, "light");
+    await openFixture(page, `gateway=on&${FILES}&files=loaded`, "light");
     await openRow(page, "scan.heic");
     await expect(page.getByTestId("reader-unrendered")).toHaveText(
       "scan.heic arrived from the gateway, but this device can't display this picture. It is image/heic, 2 KB; Save gives the file as it is.",
@@ -456,7 +509,7 @@ test.describe("the Files tab", () => {
   test("F-449: in a repository-backed task a video says the repository sends only text and pictures", async ({
     page,
   }) => {
-    await openFixture(page, `${FILES}&files=repo`, "light");
+    await openFixture(page, `gateway=on&${FILES}&files=repo`, "light");
     await openRow(page, "cache-walkthrough.mp4");
     await expect(page.getByTestId("reader-cannot")).toContainText(
       "This task works in a repository the gateway keeps. The gateway sends only text and pictures from it, so cache-walkthrough.mp4 can't be played or saved here.",
@@ -549,7 +602,7 @@ test.describe("the Files tab", () => {
   });
 
   test("F-152: the comparison is labelled by what it is compared against", async ({ page }) => {
-    await openFixture(page, `${FILES}&files=loaded&checkout=1`, "light");
+    await openFixture(page, `gateway=on&${FILES}&files=loaded&checkout=1`, "light");
     await openRow(page, "disk-2026-11-16.md");
     await page.getByRole("tab", { name: "Changes" }).click();
     await expect(page.getByTestId("checkout-label")).toHaveText("Compared with main · +10 −0");
@@ -569,7 +622,9 @@ test.describe("the Files tab", () => {
   }) => {
     await openFixture(page, `${FILES}&files=loaded`, "light");
     await listed(page);
-    await filesPanel(page).locator(".file-row", { hasText: "Otto's workspace" }).click();
+    await filesPanel(page)
+      .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+      .click();
     await expect(page.getByRole("heading", { name: "Otto's workspace" })).toBeFocused();
     const names = filesPanel(page).locator(".file-list .file-name");
     await expect(names).toHaveText(["charts", "logs", "notes", "AGENTS.md", "inventory.md"]);
@@ -579,9 +634,9 @@ test.describe("the Files tab", () => {
     await filesPanel(page).locator(".file-row", { hasText: "logs" }).first().click();
     await expect(page.getByRole("heading", { name: "logs" })).toBeFocused();
     await expect(filesPanel(page).locator(".files-path")).toContainText(
-      "300 items · Sorted by modified time among the 250 loaded.",
+      "Sorted by modified time among the 250 loaded.",
     );
-    const more = filesPanel(page).getByRole("button", { name: "Show 50 more · 250 of 300" });
+    const more = filesPanel(page).getByRole("button", { name: "Show more" });
     await more.click();
     await expect(filesPanel(page).locator(".file-list .file-row:not(.files-more)")).toHaveCount(
       300,
@@ -605,7 +660,7 @@ test.describe("the Files tab", () => {
     await expect(row(page, "usage.png")).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: "disk-2026-11-16.md" })).toBeFocused();
+    await expect(page.getByTestId("file-reader").locator(".reader-body")).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(row(page, "disk-2026-11-16.md")).toBeFocused();
     await expect(page.getByTestId("work-panel")).toBeVisible();
@@ -690,7 +745,7 @@ test.describe("from a step to its file, and back", () => {
     await expect(page.locator(".reader-source").getByRole("button")).toHaveCount(0);
   });
 
-  test("F-152: Open file on a write step opens Files on the file's Changes, and focus goes to its name", async ({
+  test("F-152: Open file on a write step opens Files on the file's Changes, and focus goes to its preview", async ({
     page,
   }) => {
     await page.setViewportSize({ width: WIDE.width, height: WIDE.height });
@@ -708,7 +763,7 @@ test.describe("from a step to its file, and back", () => {
       "aria-selected",
       "true",
     );
-    await expect(page.getByRole("heading", { name: "disk-2026-11-16.md" })).toBeFocused();
+    await expect(page.getByTestId("file-reader").locator(".reader-body")).toBeFocused();
     await expect(page.getByRole("tab", { name: "Changes" })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -719,7 +774,8 @@ test.describe("from a step to its file, and back", () => {
     page,
   }) => {
     await page.setViewportSize({ width: DRAWER.width, height: DRAWER.height });
-    await openFixture(page, `${FILES}&files=loaded`, "light");
+    // A step is drawn, and offered from its file, only with Show commands on (#3888).
+    await openFixture(page, `${FILES}&files=loaded&commands=show`, "light");
     await expect(page.getByTestId("work-panel")).toHaveAttribute("role", "dialog");
     await openRow(page, "disk-2026-11-16.md");
     await page.locator(".reader-source").getByRole("button", { name: "Show in chat" }).click();
@@ -731,12 +787,48 @@ test.describe("from a step to its file, and back", () => {
     await expect(page.getByTestId("file-reader")).toContainText("disk-2026-11-16.md");
   });
 
+  test("#3888: turning Show commands off ends the way back to a step's file: ⌘[ doesn't open it, and the step isn't announced", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: DRAWER.width, height: DRAWER.height });
+    await openFixture(page, `${FILES}&files=loaded&commands=show`, "light");
+    await openRow(page, "disk-2026-11-16.md");
+    await page.locator(".reader-source").getByRole("button", { name: "Show in chat" }).click();
+    await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+    const announcer = page.getByTestId("chat-link-announcer");
+    await expect(announcer).toHaveText("Showing the step in the chat");
+    // Show commands off, in Settings › Advanced: the step goes, and with it every way to it.
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+    await settings.getByRole("switch", { name: "Show commands" }).click();
+    await expect(announcer).toHaveText("");
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+    await expect(page.locator('.transcript [data-call="c6"]')).toHaveCount(0);
+    await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+    // ⌘[ in the conversation no longer opens the file the step came from.
+    await page.locator(".transcript").focus();
+    await page.keyboard.press("ControlOrMeta+[");
+    await settle(page);
+    await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+    await expect(announcer).toHaveText("");
+  });
+
   test("F-152: the drawer keeps focus inside it and Escape closes it, even from inside Files", async ({
     page,
   }) => {
     await page.setViewportSize({ width: DRAWER.width, height: DRAWER.height });
     await openFixture(page, `${FILES}&files=loaded`, "light");
     await openRow(page, "media-box.md");
+    // The reader's toolbar and body are drawn once the file's text has come (#3206). Tabbing
+    // before that cycles through fewer controls and stops on the Otto header's "i", whose card
+    // opens on focus and takes the first Escape, as an info card should.
+    const reader = page.getByTestId("file-reader");
+    await expect(
+      reader.getByRole("button", { name: "Copy the text of media-box.md" }),
+    ).toBeVisible();
+    await expect(reader.locator(".reader-body")).toBeVisible();
     for (let i = 0; i < 10; i += 1) {
       await page.keyboard.press("Tab");
       expect(await page.evaluate(() => !!document.activeElement?.closest(".work-panel"))).toBe(
@@ -760,7 +852,7 @@ test.describe("on a phone", () => {
     const box = (await work.boundingBox())!;
     expect(box.width).toBe(PHONE.width);
     await openRow(page, "disk-2026-11-16.md");
-    await expect(page.getByRole("heading", { name: "disk-2026-11-16.md" })).toBeFocused();
+    await expect(page.getByTestId("file-reader").locator(".reader-body")).toBeFocused();
     await page.getByRole("button", { name: "Back to this task's files" }).click();
     await expect(row(page, "disk-2026-11-16.md")).toBeFocused();
     // The rows take touch sizes.

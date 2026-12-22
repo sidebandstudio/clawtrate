@@ -48,11 +48,20 @@ for (const theme of THEMES)
     await expect(page.locator('[data-testid="sheet-cell"] img')).toHaveCount(0);
     for (const family of ["clawling", "shellfolk", "lantern"])
       await expect(page.locator(`svg.creature[data-family="${family}"]`).first()).toBeVisible();
-    // The ring travels round a working creature; the badge sits on the waiting and blocked ones.
+    // A working creature sits at its desk; a waiting one asks; the badge sits on the blocked ones.
     await expect(page.locator('.presence[data-state="working"]')).toHaveCount(
       4 * SHEET_SIZES.length,
     );
-    await expect(page.locator(".presence .glyph")).toHaveCount(2 * 4 * SHEET_SIZES.length);
+    await expect(page.locator('.presence[data-state="working"] [data-part="desk"]')).toHaveCount(
+      4 * SHEET_SIZES.length,
+    );
+    await expect(
+      page.locator('.presence[data-state="waiting"] [data-part="question"]'),
+    ).toHaveCount(4 * SHEET_SIZES.length);
+    await expect(page.locator(".presence .glyph:visible")).toHaveCount(4 * SHEET_SIZES.length);
+    await expect(page.locator('.presence .glyph[data-state="blocked"]:visible')).toHaveCount(
+      4 * SHEET_SIZES.length,
+    );
     const fine = await fineBySize(page);
     expect(fine["18"]!.all).toBeGreaterThan(0);
     expect(fine["18"]!.shown).toBe(0);
@@ -96,19 +105,21 @@ test("with motion reduced, nothing moves and each state holds its still pose", a
         .map((each) => getComputedStyle(each).animationName)
         .filter((name) => name !== "none"),
     );
-  const waving = '[data-state="waiting"] svg[data-family="clawling"] .av-still';
-  // With motion: the creatures play their motions, the waving claw among them.
+  const knocking = '[data-state="waiting"] svg[data-family="clawling"] [data-part="arm"]';
+  // With motion: the creatures play their motions, the knocking claw among them.
   const played = new Set(await animations(page));
   for (const name of [
     "av-blink",
     "av-sway",
-    "av-snap",
-    "av-wave",
+    "av-knock",
+    "av-ask",
+    "av-hello",
     "av-hop",
-    "av-crawl",
+    "av-cheer-left",
+    "av-cheer-right",
+    "av-typing",
     "av-tilt",
-    "av-conduct",
-    "av-ping",
+    "av-antenna",
   ])
     expect(played).toContain(name);
   await moving.close();
@@ -120,12 +131,12 @@ test("with motion reduced, nothing moves and each state holds its still pose", a
   const still = await reduced.newPage();
   await openSheet(still, "dark");
   expect(await animations(still)).toEqual([]);
-  // The waving claw is raised, not left at rest or mid-wave.
+  // The knocking claw is raised, the other at rest, neither mid-knock.
   const raised = await still
-    .locator(waving)
+    .locator(knocking)
     .evaluateAll((arms) => arms.map((arm) => getComputedStyle(arm).rotate));
   expect(raised.length).toBeGreaterThan(0);
-  expect(new Set(raised)).toEqual(new Set(["-54deg"]));
+  expect(new Set(raised)).toEqual(new Set(["none", "-37deg"]));
   await reduced.close();
 });
 
@@ -133,7 +144,7 @@ test("the decorative Connect avatars stay still while the connected gateway load
   page,
 }) => {
   await page.emulateMedia({ reducedMotion: "no-preference" });
-  await openFixture(page, "scene=discovering", "dark");
+  await openFixture(page, "gateway=on&scene=discovering", "dark");
   const ensemble = page.locator(".ensemble");
   await expect(ensemble).toBeVisible();
   await expect(page.locator(".app")).not.toHaveAttribute("data-connection", "lost");
@@ -170,14 +181,18 @@ async function crowd(page: Page) {
   await expect(page.getByTestId("bot")).toHaveCount(35);
 }
 
-/** Running animations inside rail presences, in view and out of it. */
+/**
+ * Running loops inside rail presences, in view and out of it. A laptop set down or put away
+ * plays once wherever it is and stops on its own: held and let go, it would play again.
+ */
 const railMotion = (page: Page) =>
   page.evaluate(() => {
     const count = { onscreen: 0, offscreen: 0 };
     for (const animation of document.getAnimations()) {
-      const target = (animation.effect as KeyframeEffect | null)?.target;
-      const presence = target?.closest(".bot-list .presence");
+      const effect = animation.effect as KeyframeEffect | null;
+      const presence = effect?.target?.closest(".bot-list .presence");
       if (!presence || animation.playState !== "running") continue;
+      if (effect!.getTiming().iterations !== Infinity) continue;
       if (presence.hasAttribute("data-onscreen")) count.onscreen += 1;
       else count.offscreen += 1;
     }
@@ -195,11 +210,15 @@ test("rail creatures move only while in the bot list's view and the page is show
   await expect(last).not.toHaveAttribute("data-onscreen", "");
   await expect.poll(async () => (await railMotion(page)).onscreen).toBeGreaterThan(0);
   expect((await railMotion(page)).offscreen).toBe(0);
-  // A waiting claw out of view holds its still pose, raised.
+  // A waiting claw out of view knocks once all the same, and holds it raised.
   const offscreenClaw = page
-    .locator('.bot-list .presence:not([data-onscreen]) svg[data-state="waiting"] .av-still')
-    .first();
-  expect(await offscreenClaw.evaluate((el) => getComputedStyle(el).rotate)).toBe("-54deg");
+    .locator(
+      '.bot-list .presence:not([data-onscreen]) svg[data-state="waiting"][data-family="clawling"] [data-part="arm"]',
+    )
+    .last();
+  await expect
+    .poll(() => offscreenClaw.evaluate((el) => getComputedStyle(el).rotate))
+    .toBe("-37deg");
   // Scrolled into view, the last row starts moving; the first ones, now out of view, stop.
   await last.scrollIntoViewIfNeeded();
   await expect(last).toHaveAttribute("data-onscreen", "");

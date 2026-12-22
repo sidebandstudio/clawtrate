@@ -6,7 +6,8 @@
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, hold, openFixture, release, settle, SIZES } from "./fixture.ts";
 
-const PIP = "scene=main&bot=pip&panel=open&tab=settings";
+// The gateway's delete, with its workspace folder box (`gateway=on`).
+const PIP = "gateway=on&scene=main&bot=pip&panel=open&tab=settings";
 
 const sentDeletes = (page: Page) =>
   page.evaluate(() =>
@@ -144,7 +145,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       page,
     }) => {
       await openFixture(page, `${PIP}&access=admin`, "dark");
-      await setConnection(page, { engine: true, computer: "this Mac", requestedScopes: [] });
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
       await page.getByRole("button", { name: "Delete bot…" }).click();
       const dialog = page.getByTestId("delete-bot");
       const alert = page.getByRole("alertdialog", { name: "Delete Pip?" });
@@ -218,13 +219,29 @@ test.describe("behaviour", () => {
     // The gateway's own bot, which the app still calls the Main Bot, shown by the switch.
     await openFixture(
       page,
-      "scene=main&bot=main&panel=open&tab=settings&access=admin&gatewaybot=on",
+      "gateway=on&scene=main&bot=main&panel=open&tab=settings&access=admin&gatewaybot=on",
       "light",
     );
     await expect(page.getByTestId("delete-main-note")).toHaveText(
       "main is your Main Bot, so it can't be deleted.",
     );
     await expect(page.getByRole("button", { name: "Delete bot…" })).toHaveCount(0);
+  });
+
+  test("#3889: search and New bot open nothing over Delete bot", async ({ page }) => {
+    const dialog = await openDelete(page, "access=admin");
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press("ControlOrMeta+K");
+    await page.keyboard.press("ControlOrMeta+N");
+    await settle(page);
+    await expect(page.getByRole("dialog", { name: /search/i })).toHaveCount(0);
+    await expect(page.getByTestId("new-bot")).toHaveCount(0);
+    await expect(dialog.first()).toBeVisible();
+    // With the dialog closed, the same access opens New bot: the dialog alone kept it away.
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await page.keyboard.press("ControlOrMeta+N");
+    await expect(page.getByTestId("new-bot")).toBeVisible();
   });
 
   test("F-050: deleting waits for the gateway, then the bot leaves the sidebar and the app lands on the Main Bot", async ({
@@ -521,7 +538,7 @@ test.describe("behaviour", () => {
     await hold(page);
     await dialog.getByRole("button", { name: "Delete Pip" }).click();
     await expect(dialog.getByRole("button", { name: "Deleting Pip…" })).toBeVisible();
-    await setConnection(page, { canAdmin: false });
+    await setConnection(page, { canManage: false });
     // The change is drawn before anything is checked.
     await page.evaluate(
       () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),

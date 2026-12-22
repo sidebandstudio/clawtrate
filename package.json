@@ -8,13 +8,13 @@
   },
   "scripts": {
     "lint": "node tools/lint.ts",
-    "format": "prettier --write .",
+    "format": "oxfmt .",
     "typecheck": "node tools/typecheck.ts",
+    "check:changed": "node tools/check-changed.ts",
     "test": "vitest run",
     "test:older-clients": "vitest run -c vitest.older-clients.config.ts",
     "ci:plan": "node .github/scripts/ci-plan.ts",
     "bounds": "vitest run apps/desktop/test/documented-bounds.test.ts",
-    "e2e": "playwright test",
     "e2e:engine": "playwright test -c playwright.engine.config.ts",
     "engine:build": "pnpm --filter @clawtrate/engine build",
     "engine:package": "node apps/desktop/packaging/engine-package.ts",
@@ -32,7 +32,7 @@
     "release:beta": "node apps/desktop/packaging/release-beta.ts",
     "mobile:build": "node apps/mobile/scripts/build.ts",
     "mobile:check": "node apps/mobile/scripts/check.ts",
-    "dev-gateway": "node tools/dev-gateway/src/cli.ts",
+    "mobile:dev": "node apps/mobile/scripts/dev.ts",
     "brand:icons": "node tools/brand/src/make-icons.ts",
     "brand:strip": "node tools/brand/src/strip-logo.ts",
     "brand:creatures": "node tools/brand/src/make-creatures.ts",
@@ -40,15 +40,12 @@
     "credits:build": "node tools/credits/src/generate.ts"
   },
   "devDependencies": {
-    "@eslint/js": "10.0.1",
     "@playwright/test": "1.65.2",
-    "@types/node": "26.6.11",
-    "eslint": "10.16.0",
-    "eslint-plugin-react-hooks": "7.1.1",
-    "globals": "17.15.0",
-    "prettier": "3.10.2",
+    "@types/node": "26.6.12",
+    "@typescript/native-preview": "7.0.0-dev.20260707.2",
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.74.0",
     "vitest": "5.1.2"
   }
 }

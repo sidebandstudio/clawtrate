@@ -6,7 +6,7 @@ import { readPreference, writePreference } from "./preferences.ts";
 import { CONVERSATION_MIN } from "./rail-width.ts";
 
 /** The default width, and the narrowest (tokens.css `--panel-width`). */
-export const PANEL_DEFAULT = 360;
+export const PANEL_DEFAULT = 392;
 /** What a drawer leaves of the conversation at its left (app.css: `calc(100% - 56px)`). */
 export const DRAWER_GAP = 56;
 /** The widest width kept, whatever the window: a width is shown fitted to the window anyway. */
@@ -100,12 +100,20 @@ export function paneWidthNow(
     : panelWidthShown(kept.panel ?? PANEL_DEFAULT, mainWidth, true);
 }
 
-/** The reading width this device keeps, or null; read as defensively as the pane's own. */
+/** The narrowest the pane was before it widened to `PANEL_DEFAULT`: a width kept from then counts. */
+const PANEL_NARROWEST_EVER = 360;
+
+/**
+ * The reading width this device keeps, or null; read as defensively as the pane's own. One kept
+ * when the pane could be narrower is brought up to its narrowest now, not dropped.
+ */
 export function readReadingWidth(): number | null {
   const stored = readPreference(READING_KEY);
   if (stored === null || !/^\d{3,4}$/.test(stored)) return null;
   const width = Number(stored);
-  return width >= PANEL_DEFAULT && width <= PANEL_WIDEST_KEPT ? width : null;
+  return width >= PANEL_NARROWEST_EVER && width <= PANEL_WIDEST_KEPT
+    ? Math.max(PANEL_DEFAULT, width)
+    : null;
 }
 
 /** Keep a reading width on this device; null goes back to the default, half the room. */

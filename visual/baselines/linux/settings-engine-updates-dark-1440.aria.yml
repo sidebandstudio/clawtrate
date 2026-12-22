@@ -6,12 +6,14 @@
   - navigation "Settings":
     - button "Back to chats"
     - heading "Settings" [level=2]
-    - button "Providers"
-    - button "Usage"
-    - button "Machines"
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "This Mac, running."
@@ -21,6 +23,5 @@
   - heading "Updates" [level=3]
   - heading "Clawtrate on this device" [level=4]
   - group "Update status": "Clawtrate This copy can't check for updates: no update source is set up for it."
-  - button "Credits and licenses"
   - status: "This copy can't check for updates: no update source is set up for it."
 - status

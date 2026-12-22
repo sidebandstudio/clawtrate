@@ -7,7 +7,6 @@
     - listitem:
       - heading "Bots" [level=2]
       - 'button "Sort bots: Recent activity"'
-      - button "Add a bot"
   - status
   - button "Routines"
   - button "studio, not connected."
@@ -16,5 +15,5 @@
 - status:
   - heading "Couldn't connect to studio." [level=2]
   - paragraph: Remove it and add it again with a new setup code.
-- button "Open machine settings"
+- button "Open computer settings"
 - status

@@ -1,0 +1,159 @@
+// The files a person sees as one message, and saving them from its menu (#4313). A bot's message
+// carries one file at most, so a reply with several is several messages of its turn: they are the
+// ones drawn under its bubble, down to the turn's next one. Files with no words above them in
+// their turn are a message of their own. Only what is drawn there counts: a picture as a file, a
+// document each of its formats, an interactive page once, where it is drawn.
+
+import type { ChatFile, ClawtrateBridge, TranscriptItem } from "@clawtrate/core";
+import { hostReadsSave, saveChatFile } from "./BotFiles.tsx";
+import { screenStamp, type ShownStamp } from "./stamp.ts";
+import { interactivePage } from "./work/InteractivePage.tsx";
+import {
+  firstVersion,
+  pageFiles,
+  versionFailed,
+  versionGone,
+  versionsOf,
+} from "./work/page-edits.ts";
+import { pictureFile } from "./work/reader-steps.ts";
+import { placedParts, type ChatDocumentGroup } from "./work/sent-in-chat.ts";
+
+/** The files of one message as the person sees it. */
+export type MessageFiles = {
+  /** The id of the message whose bubble they are under, or of the first item that carried one. */
+  key: string;
+  /** They stand with no words above them in their turn. */
+  alone: boolean;
+  /** In the order drawn, each one the engine kept. */
+  files: ChatFile[];
+  /** The items that carried the first and the last. */
+  first: string;
+  last: string;
+};
+
+/** What of a conversation is drawn, for `messageFiles`. */
+export type DrawnConversation = {
+  /** The documents of several formats, where each opens in the Work pane; null where none does. */
+  documents: ReadonlyMap<ChatFile, ChatDocumentGroup> | null;
+  /** The items not drawn as messages in the conversation. */
+  hidden: ReadonlySet<string>;
+  /** The items a turn's new attempt begins at: what came before them was an earlier one's. */
+  restarts: ReadonlySet<string>;
+};
+
+/** The messages of a conversation that carry files to save, oldest first. */
+export function messageFiles(
+  items: readonly TranscriptItem[],
+  { documents, hidden, restarts }: DrawnConversation,
+): MessageFiles[] {
+  const pages = pageFiles(items);
+  // A page's later version is drawn in place of its first, and saved from there.
+  const drawn = (file: ChatFile) =>
+    file.artifactId !== null &&
+    (!interactivePage(file) || firstVersion(pages, file.artifactId) === file.artifactId);
+  const messages: MessageFiles[] = [];
+  let turn: string | null = null;
+  let current: MessageFiles | null = null;
+  for (const item of items) {
+    if (item.role === "user") turn = null;
+    if (item.role !== "assistant" || hidden.has(item.id)) continue;
+    const its = item.runId ?? item.id;
+    if (its !== turn || restarts.has(item.id)) current = null;
+    turn = its;
+    const start = (key: string, alone: boolean): MessageFiles => {
+      const message = { key, alone, files: [], first: item.id, last: item.id };
+      messages.push(message);
+      return message;
+    };
+    const own = new Map<string, MessageFiles>();
+    for (const block of item.blocks)
+      if (block.kind === "text" && block.text.trim() && block.messageId) {
+        current = start(block.messageId, false);
+        own.set(block.messageId, current);
+      }
+    const files = item.files ?? [];
+    const parts = documents ? placedParts(files, documents) : files.map((file) => ({ file }));
+    for (const file of [
+      ...(item.pictures ?? []).filter((picture) => !picture.lookedAt).map(pictureFile),
+      ...parts.flatMap((part) => ("document" in part ? part.files : [part.file])),
+    ]) {
+      if (!drawn(file)) continue;
+      const message = own.get(file.messageId ?? "") ?? (current ??= start(item.id, true));
+      if (message.files.length === 0) message.first = item.id;
+      message.files.push(file);
+      message.last = item.id;
+    }
+  }
+  return messages.filter((message) => message.files.length > 0);
+}
+
+/** The menu's words for saving `count` files. */
+export const saveFilesWord = (count: number) => (count === 1 ? "Save file" : `Save ${count} files`);
+
+/** Said when one of a message's files is still being saved from an earlier press. */
+export const STILL_SAVING = "This file is already being saved.";
+
+/** How a save of several files ended: `failed` are the names of those that weren't saved. */
+export function savedFilesWords(
+  count: number,
+  failed: readonly string[],
+  verb: "Saved" | "Downloaded",
+): string {
+  if (failed.length === 0) return `${verb} ${count} files`;
+  if (failed.length >= count) return "Couldn't save the files.";
+  const others = failed.length > 1 ? ` and ${failed.length - 1} more` : "";
+  return `${verb} ${count - failed.length} of ${count} files. Couldn't save ${failed[0]}${others}.`;
+}
+
+/**
+ * Save a message's files: one with the save its row has (`saveChatFile`); several into the one
+ * folder the person chooses, by their ids, where the host saves them itself, and otherwise each as
+ * a download. How it ended, in words; null when the person closed the dialog.
+ */
+export async function saveMessageFiles(
+  bridge: ClawtrateBridge,
+  taskKey: string,
+  files: readonly ChatFile[],
+  shown: ShownStamp,
+): Promise<string | null> {
+  const save = (file: ChatFile) => saveChatFile(bridge, taskKey, file, () => {}, shown);
+  if (files.length === 1) {
+    const end = await save(files[0]!);
+    if (end === null) return null;
+    return !end.ok && end.detail ? `${end.announcement} ${end.detail}` : end.announcement;
+  }
+  const all = files.map((file) => file.name);
+  if (hostReadsSave(bridge, true) && bridge.saveHandedFiles) {
+    try {
+      const result = await bridge.saveHandedFiles({
+        taskId: taskKey,
+        fileIds: files.flatMap((file) => file.artifactId ?? []),
+        stamp: await screenStamp(bridge, shown),
+      });
+      if (result.status === "cancelled") return null;
+      if (result.status === "busy") return result.message;
+      const failed = all.filter((_, index) => result.files[index]?.status !== "saved");
+      return savedFilesWords(all.length, failed, "Saved");
+    } catch {
+      return savedFilesWords(all.length, all, "Saved");
+    }
+  }
+  const failed: string[] = [];
+  for (const file of files) if (!(await save(file))?.ok) failed.push(file.name);
+  return savedFilesWords(all.length, failed, bridge.save ? "Saved" : "Downloaded");
+}
+
+/**
+ * A message's files as they are at the press: a page as the version drawn now, the last that
+ * hasn't failed and whose contents are still there.
+ */
+export function filesNow(files: readonly ChatFile[], items: readonly TranscriptItem[]): ChatFile[] {
+  const pages = pageFiles(items);
+  return files.map((file) =>
+    interactivePage(file)
+      ? (versionsOf(pages, file.artifactId!)
+          .filter(({ artifactId }) => !versionFailed(artifactId!) && !versionGone(artifactId!))
+          .at(-1) ?? file)
+      : file,
+  );
+}

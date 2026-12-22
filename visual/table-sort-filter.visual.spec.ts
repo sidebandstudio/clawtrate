@@ -3,6 +3,7 @@
 // only in part with its line, dark at 1440 and phone width and sorted in light; and what each rule
 // keeps. The scenes are apps/desktop/src/fixture/bot-tables.ts and bot-kinds.ts, all made up.
 import { test, type Page } from "@playwright/test";
+import { KINDS_TABLE } from "../apps/desktop/src/fixture/bot-kinds.ts";
 import { TRAIL_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
 import {
   contextFor,
@@ -228,6 +229,67 @@ test.describe("table sort and filter behaviour", () => {
     await expect(filter(page)).toHaveValue("");
     await expect(table(page).locator("th[aria-sort]")).toHaveCount(0);
     expect(await cells(page, 0)).toEqual(fileOrder);
+  });
+
+  test("#1504: the sort and the filter stay through Source and back, until the file is closed", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "trail-log.csv");
+    await heading(page, "km").getByRole("button").click();
+    await heading(page, "km").getByRole("button").click();
+    await filter(page).fill("rock");
+    await expect(count(page)).toHaveText("2 of 12 rows");
+    expect(await cells(page, 0)).toEqual(["L5", "L3"]);
+    const view = (name: string) => reader(page).getByRole("tab", { name, exact: true });
+    await view("Source").click();
+    await expect(table(page)).toHaveCount(0);
+    await view("Preview").click();
+    await expect(filter(page)).toHaveValue("rock");
+    await expect(count(page)).toHaveText("2 of 12 rows");
+    await expect(heading(page, "km")).toHaveAttribute("aria-sort", "descending");
+    expect(await cells(page, 0)).toEqual(["L5", "L3"]);
+    // Taken off, they stay off too.
+    await filter(page).fill("");
+    await heading(page, "km").getByRole("button").click();
+    await view("Source").click();
+    await view("Preview").click();
+    await expect(filter(page)).toHaveValue("");
+    await expect(table(page).locator("th[aria-sort]")).toHaveCount(0);
+    // Closed and opened again, it is as the file is.
+    await filter(page).fill("rock");
+    await view("Source").click();
+    await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
+    await opener(page, "trail-log.csv").click();
+    await view("Preview").click();
+    await expect(filter(page)).toHaveValue("");
+    expect(await cells(page, 0)).toEqual(fileOrder);
+  });
+
+  test("#1504: Save gives the file's own bytes while its table is sorted and filtered", async ({
+    page,
+  }) => {
+    await open(page, "artifact-kinds");
+    // Its lines end in CR LF, and one is inside a cell.
+    await show(page, "loop-stops.csv");
+    await heading(page, "km").getByRole("button").click();
+    await heading(page, "km").getByRole("button").click();
+    await filter(page).fill("lake");
+    await expect(count(page)).toHaveText("2 of 5 rows");
+    await reader(page).getByRole("button", { name: "Save loop-stops.csv" }).click();
+    // The scene's host saves as the desktop app's does: the name and the bytes it was given.
+    const saved = () =>
+      page.evaluate(
+        () =>
+          (
+            window as unknown as {
+              clawtrateFixture: { savedFiles: Array<{ name: string; data: string }> };
+            }
+          ).clawtrateFixture.savedFiles,
+      );
+    await expect
+      .poll(saved)
+      .toEqual([{ name: "loop-stops.csv", data: Buffer.from(KINDS_TABLE).toString("base64") }]);
   });
 
   test("F-631: No rows match offers to clear the filter, which brings every row back", async ({

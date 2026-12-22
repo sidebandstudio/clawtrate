@@ -1,4 +1,4 @@
-// A notification's brief (docs/design/push.md, 3.2 and option B): a few of the bot's own words,
+// A notification's brief (docs/design/push.md, 3.2 and option B): the bot's words,
 // sealed to the phone's key in the Web Push format (RFC 8291, `aes128gcm`), so the sender and
 // Apple carry only ciphertext. No model is asked for it.
 import {
@@ -9,6 +9,12 @@ import {
   randomBytes,
   type ECDH as Ecdh,
 } from "node:crypto";
+import { win32 } from "node:path";
+import type { Nodes } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
+import type { RequestAction } from "../wire/frames.ts";
 import type { StateView, StoredEvent } from "../types.ts";
 import type { PushKind } from "./push.ts";
 
@@ -21,8 +27,9 @@ export interface PushKey {
 }
 
 /** A brief is cut to this many characters, and to this many bytes so the body keeps its bound. */
-export const BRIEF_MAX_CHARS = 120;
-export const BRIEF_MAX_BYTES = 480;
+export const BRIEF_MAX_CHARS = 1500;
+// With 103 bytes of Web Push overhead this fills the sender's 2,304 base64url characters.
+export const BRIEF_MAX_BYTES = 1625;
 /** RFC 8188's record size: one record holds the whole brief. */
 const RECORD_SIZE = 4096;
 
@@ -99,56 +106,97 @@ export function sealBrief(
 const MAX_SOURCE_CHARS = 8192;
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/**
- * Markdown's marks, controls, bidi marks and line breaks out, and runs of space made one: the
- * words as a locked screen should read them.
- */
 function plain(text: string): string {
-  return (
-    text
-      .slice(0, MAX_SOURCE_CHARS)
-      .split("\n")
-      .map((line) => line.replace(/^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+|\d+[.)]\s+)/u, ""))
-      .join(" ")
-      // Stop at the next opener so malformed links cannot rescan the same suffix.
-      .replace(/!?\[([^[\]]*)\]\([^[)]*\)/gu, "$1")
-      .replace(/(\*\*|__|~~|`+)/gu, "")
-      .replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, " ")
-      .replace(/\s+/gu, " ")
-      .trim()
-  );
+  const end =
+    text.length > MAX_SOURCE_CHARS
+      ? graphemes.segment(text).containing(MAX_SOURCE_CHARS)!.index
+      : text.length;
+  const source = text.slice(0, end).replace(/\r\n/g, "\n").replaceAll("\0", " ");
+  const stack: Nodes[] = [];
+  try {
+    stack.push(
+      fromMarkdown(source, {
+        extensions: [gfm()],
+        mdastExtensions: [gfmFromMarkdown()],
+      }),
+    );
+  } catch {
+    // Deeply nested Markdown can exhaust the parser's stack. Keep the fixed alert.
+    return "";
+  }
+  let words = "";
+  let line = 1;
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (node.type === "footnoteDefinition") continue;
+    if (node.type === "text" || node.type === "inlineCode" || node.type === "code") {
+      const start = node.position!.start.line;
+      if (start > line) words += start - line > 1 ? "\n\n" : "\n";
+      words += node.value;
+      line = node.position!.end.line;
+    } else if (node.type === "html" && /^<br\s*\/?>$/i.test(node.value)) {
+      words += "\n";
+    } else if ("children" in node) {
+      if (node.type === "tableCell") words += " ";
+      for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
+    }
+  }
+  const clean = words
+    .replace(/(?!\n)[\p{Cc}\u2028-\u202e\u2066-\u2069]/gu, " ")
+    .split("\n")
+    .map((line) => line.trimEnd())
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return clean && end < text.length ? clean + "…" : clean;
 }
 
-/** Whole characters only, at most BRIEF_MAX_CHARS of them and BRIEF_MAX_BYTES, an ellipsis ending one cut. */
 function cut(text: string): string {
-  const all = [...graphemes.segment(text)].map(({ segment }) => segment);
-  if (all.length <= BRIEF_MAX_CHARS && Buffer.byteLength(text) <= BRIEF_MAX_BYTES) return text;
-  const kept = all.slice(0, BRIEF_MAX_CHARS - 1);
-  while (Buffer.byteLength(`${kept.join("")}…`) > BRIEF_MAX_BYTES) kept.pop();
-  return `${kept.join("").trimEnd()}…`;
+  let bytes = 0;
+  let count = 0;
+  let end = 0;
+  for (const { segment, index } of graphemes.segment(text)) {
+    bytes += Buffer.byteLength(segment);
+    count++;
+    if (bytes > BRIEF_MAX_BYTES || count > BRIEF_MAX_CHARS)
+      return text.slice(0, end).trimEnd() + "…";
+    if (bytes + Buffer.byteLength("…") <= BRIEF_MAX_BYTES && count < BRIEF_MAX_CHARS)
+      end = index + segment.length;
+  }
+  return text;
 }
 
-/** The first sentence of `text`, plain: up to its first `.`, `!`, `?` or `…` before a space or the end. */
-function firstSentence(text: string): string {
-  const words = plain(text);
-  return /^.*?[.!?…](?=\s|$)/u.exec(words)?.[0] ?? words;
+// Prompts, commands, tool labels and reasons can all contain arguments or credentials.
+function approval(action: RequestAction | undefined): string {
+  switch (action?.kind) {
+    case "command":
+      return "Wants to run a command";
+    case "file_change": {
+      const paths = action.paths;
+      if (!paths?.length) return "Wants to change files";
+      if (paths.length > 1) return `Wants to change ${paths.length} files`;
+      const name = win32.basename(paths[0]!);
+      return /^[\p{L}\p{N}_.-]+$/u.test(name) ? `Wants to edit ${name}` : "Wants to edit a file";
+    }
+    case "tool":
+      return "Wants to use a tool";
+    case "access":
+      // Never who it is to or what it says: only its card shows the email.
+      if (action.mail !== undefined) return "Wants to send an email";
+      if (action.computer === "consent") return "Wants to use the Mac it runs on";
+      if (action.computer === "accessibility") return "Needs Accessibility permission";
+      if (action.computer === "recording") return "Needs Screen Recording permission";
+      return "Wants to get more access";
+    default:
+      return "Needs your approval.";
+  }
 }
 
-/**
- * The brief for the moment `event` is, of `kind`: a reply's first sentence for a finished turn, the
- * routine's name before it for a routine's, and a question's first line. None for an approval,
- * whose plain words the app makes from its call, nor for a failure, whose words come from the
- * agent or a provider and can hold anything.
- */
 export function briefOf(event: StoredEvent, state: StateView, kind: PushKind): string | undefined {
   const { payload } = event;
   let text: string | undefined;
-  if (kind === "question" && typeof payload.prompt === "string") {
-    for (const line of payload.prompt.slice(0, MAX_SOURCE_CHARS).split("\n")) {
-      text = plain(line);
-      if (text) break;
-    }
-  }
+  if (kind === "approval") text = approval(payload.action as RequestAction | undefined);
+  if (kind === "question" && typeof payload.prompt === "string") text = plain(payload.prompt);
   if (kind === "finished" || kind === "routine") {
     const turn = typeof payload.turnId === "string" ? state.turn(payload.turnId) : undefined;
     const reply =
@@ -158,11 +206,12 @@ export function briefOf(event: StoredEvent, state: StateView, kind: PushKind): s
         .findLast(
           (each) => each.role === "bot" && each.turnId === turn.id && each.text.trim() !== "",
         );
-    text = reply === undefined ? undefined : firstSentence(reply.text);
+    text = reply === undefined ? undefined : plain(reply.text);
     const checkInId = turn && state.message(turn.messageId)?.checkInId;
     const routine = checkInId == null ? undefined : state.checkIn(checkInId);
-    if (kind === "routine" && routine !== undefined && text !== undefined) {
-      text = `${plain(routine.name)}: ${text}`;
+    if (kind === "routine" && routine !== undefined && text) {
+      const name = plain(routine.name);
+      if (name) text = `${name}: ${text}`;
     }
   }
   return text === undefined || text === "" ? undefined : cut(text);

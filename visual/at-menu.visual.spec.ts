@@ -24,9 +24,16 @@ type Fixture = {
 async function open(
   page: Page,
   titles: string[],
-  options: { fail?: boolean; hold?: boolean; holdMenu?: boolean; foreign?: boolean } = {},
+  options: {
+    fail?: boolean;
+    hold?: boolean;
+    holdMenu?: boolean;
+    foreign?: boolean;
+    gateway?: boolean;
+  } = {},
 ) {
-  await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
+  const gateway = options.gateway ? "gateway=on&" : "";
+  await openFixture(page, `${gateway}scene=composer&${OTTO_DISK}&panel=closed`);
   await page.evaluate(
     ({ titles, fail, hold, holdMenu, foreign }) => {
       const win = window as unknown as {
@@ -236,7 +243,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("a reply from before another engine is not shown; the menu is read again there", async ({
       page,
     }) => {
-      await open(page, [...fillers(10), "Needle-ledger"], { hold: true });
+      await open(page, [...fillers(10), "Needle-ledger"], { hold: true, gateway: true });
       await page.keyboard.type("@Needle");
       // Another engine while the first answer is held: the menu is read again for it.
       await page.evaluate(() =>
@@ -263,7 +270,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("an open / menu whose read is held over another engine: read again there, not left loading", async ({
       page,
     }) => {
-      await open(page, [], { holdMenu: true });
+      await open(page, [], { holdMenu: true, gateway: true });
       await page.keyboard.type("/");
       await expect(menu(page)).toContainText("Loading skills and commands…");
       await anotherEngine(page);
@@ -278,7 +285,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("an @ query too long to ask over another engine: back within the limit, it is asked, not left loading", async ({
       page,
     }) => {
-      await open(page, [], { holdMenu: true });
+      await open(page, [], { holdMenu: true, gateway: true });
       await page.keyboard.type("@");
       await page.keyboard.insertText("x".repeat(257));
       await anotherEngine(page);
@@ -395,7 +402,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("a title with a space over a change of engine: read again there, the first reply not shown", async ({
       page,
     }) => {
-      await open(page, [...fillers(10), "Garden plan"], { hold: true });
+      await open(page, [...fillers(10), "Garden plan"], { hold: true, gateway: true });
       await page.keyboard.type("@Garden pl");
       await anotherEngine(page);
       await expect(menu(page).getByRole("option").first()).toHaveAttribute(

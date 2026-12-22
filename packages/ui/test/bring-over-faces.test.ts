@@ -24,7 +24,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 // No page here: the creatures' keyframes are taken as already on it.
 vi.stubGlobal("document", { getElementById: () => ({}) });
 
@@ -93,8 +92,10 @@ const idle: BringOver = {
   undo: async () => ({ kept: 0, changed: 0 }),
   clear: () => {},
   retry: () => {},
-  startUnsure: false,
-  dismissStartUnsure: () => {},
+  starts: [],
+  prevent: async () => {},
+  closeStart: () => {},
+  retryStart: () => {},
   checkAgain: () => {},
   dismissNotice: () => {},
 };

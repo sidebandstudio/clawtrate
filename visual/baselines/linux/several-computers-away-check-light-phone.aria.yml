@@ -1,0 +1,10 @@
+- status
+- region "box":
+  - button "Back to Computers"
+  - heading "box" [level=3]
+  - text: Over SSH Tailscale needs you to verify access to box. Connecting…
+  - button "Cancel"
+  - button "Verify"
+  - button "Remove Clawtrate from box…"
+  - status: Tailscale needs you to verify access to box.
+- status

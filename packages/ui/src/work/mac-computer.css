@@ -1,3 +1,7 @@
+/* The Computer tab's first row, above the screen when there is one. */
+.computer-place {
+  margin-bottom: var(--space-3);
+}
 .mac-row {
   border: 0;
   cursor: pointer;
@@ -11,6 +15,39 @@
   color: var(--text);
   font-size: var(--text-md);
   font-weight: var(--weight-medium);
+}
+.screen-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.mac-row:has(.screen-name) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  padding: 10px 10px 12px;
+  text-align: left;
+}
+.mac-row:has(.screen-name) .mac-thumbnail {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+.mac-row .screen-name {
+  padding-left: 4px;
+}
+.mac-view header:has(.screen-caption) {
+  grid-template-columns: 40px minmax(0, 1fr) 40px;
+}
+.screen-caption {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 8px;
+}
+.screen-caption > :last-child {
+  color: var(--text-muted);
+  white-space: nowrap;
+  font-size: var(--text-sm);
 }
 .mac-row:hover {
   background: var(--bg-selected);
@@ -91,8 +128,12 @@
   font-weight: var(--weight-medium);
   border-radius: var(--radius-pill);
 }
-.mac-view [aria-pressed="false"]:hover {
+.mac-view [aria-pressed="false"]:enabled:hover {
   color: var(--text);
+}
+.mac-view [aria-pressed="false"]:disabled {
+  color: var(--text-faint);
+  cursor: default;
 }
 .mac-view [aria-pressed="true"] {
   background: var(--bg-inverse);
@@ -104,6 +145,15 @@
   grid-template-rows: minmax(0, 1fr);
   place-items: center;
   background: #000;
+}
+.mac-display img[tabindex="0"] {
+  touch-action: none;
+  user-select: none;
+  cursor: crosshair;
+}
+.mac-display img[tabindex="0"]:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: -2px;
 }
 .mac-view [role="alert"] {
   padding: 8px;

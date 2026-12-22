@@ -1,6 +1,6 @@
-// Archiving a bot's only task besides its main conversation keeps Archived reachable in that bot's
-// tasks before and after a reload, while a bot with no open or archived tasks shows nothing new
-// (#2907). Runs the real Rail and useSelection over a real in-process engine.
+// Settling (the engine's archive) a bot's only task besides its main conversation keeps Settled
+// reachable in that bot's tasks before and after a reload, while a bot with no open or settled
+// tasks shows nothing new (#2907). Runs the real Rail and useSelection over a real in-process engine.
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
 import {
@@ -19,8 +19,8 @@ setUpRailWorld();
 
 const ARCHIVED_TOGGLE = "task task-more archived-toggle";
 
-describe("Rail Archived row after archiving a bot's only task (#2907)", () => {
-  it("keeps Archived in the bot's tasks before and after a reload and restores the task, while a bot with none stays plain", async () => {
+describe("Rail Settled row after settling a bot's only task (#2907)", () => {
+  it("keeps Settled in the bot's tasks before and after a reload and reopens the task, while a bot with none stays plain", async () => {
     storage.clear();
     const { address } = await engine([[{ type: "say", pieces: ["Checked."] }]]);
     const first = await peer(address);
@@ -46,14 +46,14 @@ describe("Rail Archived row after archiving a bot's only task (#2907)", () => {
     expect(taskBlock(tree)!.findAllByProps({ "data-testid": "main-task" })).toHaveLength(1);
     expect(taskBlock(tree)!.findAllByProps({ "data-testid": "archived-group" })).toHaveLength(0);
 
-    // Otto has one task row and Archived (closed).
+    // Otto has one task row and Settled (closed).
     await pressBot(tree, ottoId);
     expect(
       taskBlock(tree)!.findAllByProps({ "data-testid": "task", "data-key": key }),
     ).toHaveLength(1);
     expect(byClass(taskBlock(tree)!, ARCHIVED_TOGGLE)[0]!.props["aria-expanded"]).toBe(false);
 
-    // Archive Otto's only task besides its main chat.
+    // Settle Otto's only task besides its main chat.
     await act(async () => {
       await first.apply({
         type: "archiveTask",
@@ -71,10 +71,14 @@ describe("Rail Archived row after archiving a bot's only task (#2907)", () => {
       "archived task to leave Otto's open rows",
     );
 
-    // Before reload: Otto still shows Archived, closed.
+    // Before reload: Otto still shows Settled, closed, with its count.
     const archivedAfterArchive = byClass(taskBlock(tree)!, ARCHIVED_TOGGLE);
     expect(archivedAfterArchive).toHaveLength(1);
     expect(archivedAfterArchive[0]!.props["aria-expanded"]).toBe(false);
+    await waitUntil(
+      () => textOf(byClass(taskBlock(tree)!, ARCHIVED_TOGGLE)[0]!) === "Settled1",
+      "Settled to count Otto's settled task",
+    );
 
     // Simulate a reload: unmount, clear local state, open a brand-new engine session, remount.
     await act(async () => {
@@ -92,14 +96,14 @@ describe("Rail Archived row after archiving a bot's only task (#2907)", () => {
     await pressBot(tree, pipId);
     expect(taskBlock(tree)!.findAllByProps({ "data-testid": "archived-group" })).toHaveLength(0);
 
-    // Otto shows Archived (closed by default) with no open task rows.
+    // Otto shows Settled (closed by default) with no open task rows.
     await pressBot(tree, ottoId);
     expect(taskBlock(tree)!.findAllByProps({ "data-testid": "task" })).toHaveLength(0);
     const archivedToggle = byClass(taskBlock(tree)!, ARCHIVED_TOGGLE);
     expect(archivedToggle).toHaveLength(1);
     expect(archivedToggle[0]!.props["aria-expanded"]).toBe(false);
 
-    // Open Archived and restore the task.
+    // Open Settled and reopen the task with a press on its row.
     await act(async () => {
       (archivedToggle[0]!.props.onClick as () => void)();
     });
@@ -115,26 +119,10 @@ describe("Rail Archived row after archiving a bot's only task (#2907)", () => {
       "data-key": key,
     })[0]!;
     expect(textOf(archivedRow)).toContain("Check the logs");
+    expect(archivedRow.props["aria-label"]).toBe("Reopen Check the logs");
 
     await act(async () => {
-      (archivedRow.props.onClick as (event: unknown) => void)({
-        preventDefault: () => {},
-        detail: 1,
-        clientX: 100,
-        clientY: 100,
-        currentTarget: {
-          isConnected: false,
-          getBoundingClientRect: () => ({ left: 0, right: 200, top: 0, bottom: 30 }),
-        },
-      });
-    });
-
-    const restoreItem = tree.root
-      .findAllByProps({ role: "menuitem" })
-      .find((item) => textOf(item).includes("Restore"));
-    expect(restoreItem).toBeDefined();
-    await act(async () => {
-      (restoreItem!.props.onClick as () => void)();
+      (archivedRow.props.onClick as () => void)();
     });
 
     await waitUntil(

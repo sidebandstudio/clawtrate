@@ -23,7 +23,9 @@ const wrapLines = (page: Page) => reader(page).getByRole("button", { name: "Wrap
 async function openData(page: Page, theme: "dark" | "light" = "dark", extra = "") {
   await openFixture(page, `${FILES}&files=kinds${extra}`, theme);
   await listed(page);
-  await filesPanel(page).locator(".file-row", { hasText: "Otto's workspace" }).click();
+  await filesPanel(page)
+    .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+    .click();
   await filesPanel(page).locator('[data-row="folder:data"]').click();
   await expect(page.getByRole("heading", { name: "data" })).toBeFocused();
 }
@@ -331,7 +333,7 @@ test.describe("workspace kinds behaviour", () => {
   test("F-637: loading, a failed read and the gateway's limit are as for any file opened from Files", async ({
     page,
   }) => {
-    await openData(page, "dark", "&fileload=failed");
+    await openData(page, "dark", "&gateway=on&fileload=failed");
     // The first opening fails; Try again draws the table.
     await filesPanel(page).locator(".file-row", { hasText: "disk-by-folder.csv" }).click();
     await expect(reader(page).getByTestId("reader-failed")).toContainText(

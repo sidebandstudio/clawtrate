@@ -5,7 +5,7 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } fro
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
-const PANE = `scene=main&${OTTO_DISK}&panel=open&tab=settings`;
+const PANE = `gateway=on&scene=main&${OTTO_DISK}&panel=open&tab=settings`;
 /** The card's one row: its name, the gateway's reason as its grey line, and its state. */
 const REASON = "The gateway says: Not included in tools.allow.";
 const ROW = `Tasks${REASON}Can't start`;

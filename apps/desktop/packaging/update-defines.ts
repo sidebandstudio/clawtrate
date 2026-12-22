@@ -2,17 +2,25 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { TEAM_ID_PATTERN, VERSION_PATTERN } from "../../../packages/engine/src/version.ts";
 import { buildAddressProblem } from "../src/main/update/address.ts";
-import type { EnginePackage, EnginePackageFile } from "../src/main/engine-package.ts";
+import type {
+  EnginePackage,
+  EnginePackageFile,
+  MacEnginePackage,
+} from "../src/main/engine-package.ts";
 
-import { REPOSITORY } from "./beta-files.ts";
+import { REPOSITORY, WINDOWS_BETA_FEED_URL } from "./beta-files.ts";
+import { checkDesktopTrial, MAC_TARGETS, type ComputerProof } from "./computer-proof.ts";
 import { ENGINE_TARGETS } from "./engine-pins.ts";
 import { macSigningRequested, windowsSigningRequested } from "./signing.ts";
 
 export type Env = Record<string, string | undefined>;
 
-export function updateDefines(env: Env, now: Date): Record<string, string> {
+export function updateDefines(env: Env, now: Date, proof?: ComputerProof): Record<string, string> {
+  if (proof) checkDesktopTrial(proof, env);
+  else requireOrdinaryBuild(env);
   function feed(key: string) {
     const address = env[key]?.trim() || null;
     if (address) {
@@ -23,6 +31,11 @@ export function updateDefines(env: Env, now: Date): Record<string, string> {
   }
   const address = feed("CLAWTRATE_UPDATE_FEED_URL");
   const nightly = feed("CLAWTRATE_NIGHTLY_UPDATE_FEED_URL");
+  // With a Stable feed as well, a three-number Windows beta would run on Stable.
+  if (nightly === WINDOWS_BETA_FEED_URL && address)
+    throw new Error(
+      `A Windows beta reads ${WINDOWS_BETA_FEED_URL} alone. Leave CLAWTRATE_UPDATE_FEED_URL unset.`,
+    );
   return {
     __CLAWTRATE_SIGNED_MAC__: JSON.stringify(macSigningRequested(env)),
     __CLAWTRATE_SIGNED_WINDOWS__: JSON.stringify(windowsSigningRequested(env)),
@@ -47,12 +60,15 @@ export const ENGINE_PACKAGE_LIMIT = 256 * 1024 * 1024;
  * version the engine says it runs from source, and with no team it checks none. The package is
  * the staged engine-feed.json that CLAWTRATE_ENGINE_FEED names, as JSON text the main bundle
  * carries whole (src/main/engine-package.ts), or null with none; a feed that is not this release's
- * four tarballs stops the build.
+ * four tarballs stops the build. The private Mac trial checks only the two Darwin packages.
  */
 export function engineDefines(
   env: Env,
   read: (path: string) => string = (path) => readFileSync(path, "utf8"),
+  proof?: ComputerProof,
 ): Record<string, string> {
+  if (proof) checkDesktopTrial(proof, env);
+  else requireOrdinaryBuild(env);
   const version = env.CLAWTRATE_ENGINE_VERSION?.trim() || undefined;
   const team = env.CLAWTRATE_ENGINE_TEAM_ID?.trim() || "";
   if (version !== undefined && !VERSION_PATTERN.test(version))
@@ -60,7 +76,7 @@ export function engineDefines(
   if (team && !TEAM_ID_PATTERN.test(team))
     throw new Error(`CLAWTRATE_ENGINE_TEAM_ID is not a team identifier: ${JSON.stringify(team)}.`);
   const feed = env.CLAWTRATE_ENGINE_FEED?.trim() || undefined;
-  const pkg = feed === undefined ? null : enginePackage(feed, read(feed), version);
+  const pkg = feed === undefined ? null : enginePackage(feed, read(feed), version, proof);
   return {
     ...(version === undefined ? {} : { __CLAWTRATE_ENGINE_VERSION__: JSON.stringify(version) }),
     __CLAWTRATE_ENGINE_TEAM_ID__: JSON.stringify(team),
@@ -69,7 +85,7 @@ export function engineDefines(
 }
 
 /**
- * The package an engine feed describes: its version and, for each of the four targets, the
+ * The package an engine feed describes: its version and, for each required target, the
  * tarball's address on that version's release, its size and its SHA-256. Throws naming the
  * first thing that is not so, or a version other than the build's.
  */
@@ -77,10 +93,25 @@ export function enginePackage(
   path: string,
   text: string,
   version: string | undefined,
-): EnginePackage {
+): EnginePackage;
+export function enginePackage(
+  path: string,
+  text: string,
+  version: string | undefined,
+  proof: ComputerProof | undefined,
+): MacEnginePackage;
+export function enginePackage(
+  path: string,
+  text: string,
+  version: string | undefined,
+  proof?: ComputerProof,
+): MacEnginePackage {
   const refuse = (why: string): never => {
+    if (proof) throw new Error("The private Mac trial has an invalid engine feed.");
     throw new Error(`CLAWTRATE_ENGINE_FEED (${path}) ${why}.`);
   };
+  if (proof && proof.version !== version) refuse("does not match the trial version");
+  if (Buffer.byteLength(text) > ENGINE_FEED_LIMIT) refuse("is too large");
   let feed: { format?: unknown; version?: unknown; files?: unknown };
   try {
     feed = JSON.parse(text) as typeof feed;
@@ -88,20 +119,25 @@ export function enginePackage(
     return refuse("is not JSON");
   }
   if (version === undefined) refuse("needs CLAWTRATE_ENGINE_VERSION");
-  if (feed.format !== 1) refuse("is not format 1");
+  if (feed?.format !== 1) refuse("is not format 1");
   if (feed.version !== version) refuse(`is not for version ${version}`);
   const files = feed.files;
   if (typeof files !== "object" || files === null || Array.isArray(files))
     return refuse("lists no files");
-  const listed = Object.keys(files).sort();
-  if (listed.join() !== [...ENGINE_TARGETS].sort().join())
-    refuse(`must list exactly ${ENGINE_TARGETS.join(", ")}`);
+  const targets = proof ? MAC_TARGETS : ENGINE_TARGETS;
+  if (
+    Object.keys(files).length !== targets.length ||
+    targets.some((target) => !Object.hasOwn(files, target))
+  )
+    refuse(`must list exactly ${targets.join(", ")}`);
   const checked: Partial<Record<(typeof ENGINE_TARGETS)[number], EnginePackageFile>> = {};
-  for (const target of ENGINE_TARGETS) {
+  for (const target of targets) {
     const file = (files as Record<string, { url?: unknown; size?: unknown; sha256?: unknown }>)[
       target
     ]!;
-    const url = `https://github.com/${REPOSITORY}/releases/download/v${version}/clawtrate-engine-${version}-${target}.tar.gz`;
+    const url = proof
+      ? proof.engine[target as keyof ComputerProof["engine"]]
+      : `https://github.com/${REPOSITORY}/releases/download/v${version}/clawtrate-engine-${version}-${target}.tar.gz`;
     if (file?.url !== url) refuse(`must give ${target}'s address as ${url}`);
     if (
       !Number.isSafeInteger(file.size) ||
@@ -113,7 +149,7 @@ export function enginePackage(
       refuse(`must give ${target}'s SHA-256 as 64 lower-case hex digits`);
     checked[target] = { url, size: file.size as number, sha256: file.sha256 as string };
   }
-  return { version: version!, files: checked as EnginePackage["files"] } satisfies EnginePackage;
+  return { version: version!, files: checked as MacEnginePackage["files"] };
 }
 
 /** The commit the build is made from, CLAWTRATE_COMMIT when it is a full one, for support. */

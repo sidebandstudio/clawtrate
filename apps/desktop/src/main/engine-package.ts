@@ -1,5 +1,5 @@
-// The engine package this build's release ships: the four tarballs of the engine on the same
-// GitHub release as the app, by address, size and SHA-256. The build fixes it from the release's
+// The engine package this build ships, by address, size and SHA-256. Releases include all four
+// targets. Private Mac trials include just the two Mac targets. The build fixes it from the
 // staged engine-feed.json (packaging/update-defines.ts, `engineDefines`) as JSON text, which the
 // release checks the built main bundle for; a build given no feed has none. Read it from here:
 // nothing else reads the define.
@@ -15,14 +15,18 @@ export interface EnginePackageFile {
   readonly sha256: string;
 }
 
-/** The release's engine package: its version and each target's tarball. */
-export interface EnginePackage {
+export interface MacEnginePackage {
   readonly version: string;
+  readonly files: Readonly<Record<Extract<EngineTarget, `darwin-${string}`>, EnginePackageFile>>;
+}
+
+/** Every public release must include all four targets. */
+export interface EnginePackage extends MacEnginePackage {
   readonly files: Readonly<Record<EngineTarget, EnginePackageFile>>;
 }
 
 /** This build's engine package, or null for a build given none. */
-export const ENGINE_PACKAGE: EnginePackage | null =
+export const ENGINE_PACKAGE: EnginePackage | MacEnginePackage | null =
   typeof __CLAWTRATE_ENGINE_PACKAGE__ === "string"
-    ? (JSON.parse(__CLAWTRATE_ENGINE_PACKAGE__) as EnginePackage)
+    ? (JSON.parse(__CLAWTRATE_ENGINE_PACKAGE__) as EnginePackage | MacEnginePackage)
     : null;

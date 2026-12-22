@@ -1,0 +1,42 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - button "Advanced"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Your plan":
+  - heading "Your plan" [level=3]
+  - heading "Limits" [level=4]
+  - text: Your ChatGPT plan ChatGPT hasn't shared this plan's limits yet.
+  - paragraph: Routines run on these plans too, and use the same limits.
+  - region "What used your plans Last 7 days":
+    - heading "What used your plans Last 7 days" [level=4]:
+      - button "What used your plans" [expanded]
+      - text: Last 7 days
+    - radiogroup "Group runs by":
+      - radio "Bot" [checked]
+      - radio "Task"
+      - radio "Routine"
+      - radio "Source"
+    - heading "Your ChatGPT plan" [level=5]
+    - text: Pip 13 runs · 1 not reported 62% Otto 10 runs · 1 reported only part 38% Marlow 2 runs Not reported
+    - paragraph:
+      - text: Shares of what your bots used, not of your plan's limit.
+      - button "About What used your plans"
+  - status
+- status

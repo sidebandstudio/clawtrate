@@ -6,17 +6,36 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
+      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
-      - strong: No bots
+      - list "Bot list":
+        - listitem:
+          - button "Marlow's chats" [expanded]
+          - button "Marlow"
+          - button "New task with Marlow"
+          - list "Marlow's tasks":
+            - listitem:
+              - button "Main"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip"
+          - button "New task with Pip"
   - status
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
-  - heading "No bots to show" [level=1]
+  - button "Marlow. Show details.": Marlow
+  - button "Show work panel"
+  - heading "Marlow" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Marlow anything. Bigger work can go in its own task.
+  - button "Attach files"
+  - textbox "Message Marlow"
+  - button "Send" [disabled]
   - status
 - dialog "Undo stopped":
   - heading "Undo stopped" [level=2]

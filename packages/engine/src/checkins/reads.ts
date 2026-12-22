@@ -1,8 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
+import { headSequence, prunedThrough } from "../log.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { afterValues, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
 import type { Payload, Reader } from "../types.ts";
+import { MAX_MESSAGE_COMMAND_ID_CHARS } from "../wire/frames.ts";
 import {
+  REMOVED_KEEP_MS,
   toCheckIn,
   toRun,
   type CheckIn,
@@ -36,6 +39,12 @@ const listed = (checkIn: CheckIn): ShownCheckIn => {
 };
 
 const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
+
+/** A check-in's row as a list gives it, its text cut to a preview. */
+const inList = (row: Record<string, unknown>): ListedCheckIn => {
+  const { text: whole, ...rest } = listed(toCheckIn(row));
+  return { ...rest, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
+};
 
 /** A turn's status as a run tells it: a queued turn is still under way. */
 const STATES: Record<string, RunTurn["state"]> = {
@@ -102,6 +111,21 @@ function withTurns<T extends CheckInRun>(
 }
 
 export const CHECKIN_READERS: Record<string, Reader> = {
+  /** The routine made by this create alone. Missing or refused commands prove nothing. */
+  "checkin.created"(db, payload) {
+    const commandId = text(payload, "commandId");
+    if (!commandId || commandId.length > MAX_MESSAGE_COMMAND_ID_CHARS)
+      return { refused: "Bad read." };
+    const row = db
+      .prepare(
+        "SELECT made_json FROM receipts WHERE command_id = ? AND kind = 'checkin.create' AND status = 'accepted'",
+      )
+      .get(commandId);
+    if (!row) return { value: null };
+    const [id] = JSON.parse(String(row.made_json)) as string[];
+    return { value: id ?? null };
+  },
+
   /**
    * A page of the check-ins, or of one bot's, oldest first, each with its text cut to a preview;
    * `next` is the cursor of the page after, or null.
@@ -112,18 +136,50 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     if (botId === undefined || pages === undefined) return { refused: "Bad read." };
     const rows = db
       .prepare(
-        `SELECT * FROM check_ins WHERE (? IS NULL OR bot_id = ?)
+        `SELECT * FROM check_ins WHERE removed_at IS NULL AND (? IS NULL OR bot_id = ?)
            AND (? IS NULL OR created_at > ? OR (created_at = ? AND id > ?))
          ORDER BY created_at, id LIMIT ?`,
       )
       .all(botId, botId, ...afterValues(pages.after), pages.limit + 1);
-    const checkIns = rows.slice(0, pages.limit).map((row): ListedCheckIn => {
-      const { text: whole, ...rest } = listed(toCheckIn(row));
-      return { ...rest, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
-    });
+    const checkIns = rows.slice(0, pages.limit).map(inList);
     const last = checkIns.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
     return { value: { checkIns, next: more ? { at: last.createdAt, id: last.id } : null } };
+  },
+
+  /**
+   * `list_routines`', never in the scope table: the record's last sequence now, `head`, and with
+   * `after`, the place a list stopped at, and `since`, `head` as it was then, what a page after
+   * that place leaves out: the bot's check-ins made or put back since that sort at or before it, in
+   * the order they came, each with the sequence it came at. Refused once an event since then is no
+   * longer kept.
+   */
+  "checkins.joined"(db, payload) {
+    const botId = text(payload, "botId");
+    const { since = null } = payload;
+    const pages = paging({ after: payload.after ?? null });
+    if (botId === undefined || pages === undefined) return { refused: "Bad read." };
+    const head = headSequence(db);
+    const { after } = pages;
+    if (after === null || since === null) return { value: { head, joined: [] } };
+    if (!Number.isSafeInteger(since) || (since as number) > head) return { refused: "Bad read." };
+    if ((since as number) < prunedThrough(db)) return { refused: "That is no longer kept." };
+    const rows = db
+      .prepare(
+        `SELECT check_ins.*, came.sequence AS came_at FROM (
+           SELECT MAX(sequence) AS sequence, CASE kind
+               WHEN 'checkin.created' THEN json_extract(payload_json, '$.checkIn.id')
+               ELSE json_extract(payload_json, '$.checkInId') END AS id
+           FROM events
+           WHERE sequence > ? AND kind IN ('checkin.created', 'checkin.restored') GROUP BY id
+         ) AS came JOIN check_ins ON check_ins.id = came.id
+         WHERE bot_id = ? AND removed_at IS NULL
+           AND (created_at < ? OR (created_at = ? AND check_ins.id <= ?))
+         ORDER BY came.sequence`,
+      )
+      .all(since as number, botId, after.at, after.at, after.id);
+    const joined = rows.map((row) => ({ at: Number(row.came_at), checkIn: inList(row) }));
+    return { value: { head, joined } };
   },
 
   /** One check-in whole. */
@@ -132,7 +188,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const row =
       checkInId === undefined
         ? undefined
-        : db.prepare("SELECT * FROM check_ins WHERE id = ?").get(checkInId);
+        : db.prepare("SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL").get(checkInId);
     if (row === undefined) return { refused: "That routine does not exist." };
     return { value: listed(toCheckIn(row)) };
   },
@@ -147,12 +203,22 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     const pages = paging(payload);
     if (checkInId === undefined || pages === undefined) return { refused: "Bad read." };
     const { after } = pages;
+    // A deleted routine's runs are kept for Undo, and read as none until it is put back.
+    const removed =
+      db
+        .prepare("SELECT 1 FROM check_ins WHERE id = ? AND removed_at IS NOT NULL")
+        .get(checkInId) !== undefined;
     if (after !== null) {
-      const known = db
-        .prepare("SELECT 1 FROM check_in_runs WHERE id = ? AND check_in_id = ? AND fired_at = ?")
-        .get(after.id, checkInId, after.at);
+      const known = removed
+        ? undefined
+        : db
+            .prepare(
+              "SELECT 1 FROM check_in_runs WHERE id = ? AND check_in_id = ? AND fired_at = ?",
+            )
+            .get(after.id, checkInId, after.at);
       if (known === undefined) return { refused: "That run is not in the routine." };
     }
+    if (removed) return { value: { runs: [], next: null } };
     const rows = db
       .prepare(
         `SELECT * FROM check_in_runs WHERE check_in_id = ?
@@ -180,7 +246,7 @@ export const CHECKIN_READERS: Record<string, Reader> = {
       .prepare(
         `SELECT check_in_runs.*, check_ins.bot_id, check_ins.name FROM check_in_runs
            JOIN check_ins ON check_ins.id = check_in_runs.check_in_id
-         WHERE check_ins.paused_reason IS NOT 'bot-removed'
+         WHERE check_ins.paused_reason IS NOT 'bot-removed' AND check_ins.removed_at IS NULL
            AND (? IS NULL OR check_ins.bot_id = ?)
            AND (? IS NULL OR check_in_runs.fired_at < ?
              OR (check_in_runs.fired_at = ? AND check_in_runs.id < ?))
@@ -198,19 +264,50 @@ export const CHECKIN_READERS: Record<string, Reader> = {
     return { value: { runs, next: more ? { at: last.firedAt, id: last.id } : null } };
   },
 
+  /**
+   * Whether a routine the person deleted is still kept to be put back: its time of deletion and the
+   * time it is purged at. Refused once it is gone, and by an engine that deletes at once.
+   */
+  "checkin.removed"(db, payload) {
+    const checkInId = text(payload, "checkInId");
+    const row =
+      checkInId === undefined
+        ? undefined
+        : db
+            .prepare("SELECT removed_at FROM check_ins WHERE id = ? AND removed_at IS NOT NULL")
+            .get(checkInId);
+    if (row === undefined) return { refused: "That routine can't be put back." };
+    const removedAt = Number(row.removed_at);
+    return { value: { removedAt, purgedAt: removedAt + REMOVED_KEEP_MS } };
+  },
+
+  /** The scheduler's, never in the scope table: the deleted check-ins to purge at `now`. */
+  "checkins.purgeable"(db, payload) {
+    const { now } = payload;
+    if (!Number.isSafeInteger(now)) return { refused: "Bad read." };
+    const rows = db
+      .prepare("SELECT id FROM check_ins WHERE removed_at IS NOT NULL AND removed_at <= ?")
+      .all((now as number) - REMOVED_KEEP_MS);
+    return { value: rows.map((row) => String(row.id)) };
+  },
+
   /** The scheduler's, never in the scope table: the check-ins on whose next run is at or before `now`. */
   "checkins.due"(db, payload) {
     const { now } = payload;
     if (!Number.isSafeInteger(now)) return { refused: "Bad read." };
     const rows = db
       .prepare(
-        `SELECT id, next_run_at FROM check_ins
-         WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ?
+        `SELECT id, bot_id, next_run_at FROM check_ins
+         WHERE enabled = 1 AND next_run_at IS NOT NULL AND next_run_at <= ? AND removed_at IS NULL
          ORDER BY next_run_at, id`,
       )
       .all(now as number);
     return {
-      value: rows.map((row) => ({ id: String(row.id), nextRunAt: Number(row.next_run_at) })),
+      value: rows.map((row) => ({
+        id: String(row.id),
+        botId: String(row.bot_id),
+        nextRunAt: Number(row.next_run_at),
+      })),
     };
   },
 };

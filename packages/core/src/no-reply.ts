@@ -7,7 +7,7 @@
 
 import { handsBack } from "./actions.ts";
 import { compactionItem } from "./mapping.ts";
-import { replyAwaited, type Run } from "./runs.ts";
+import type { Run } from "./runs.ts";
 import { MAX_STEERS_PER_RUN } from "./state-bounds.ts";
 import type { Transcript, TranscriptItem } from "./types.ts";
 
@@ -162,8 +162,9 @@ function textHeld(text: string, items: readonly TranscriptItem[]): boolean {
  * - the run is going, failed, was stopped, or its end is only inferred (`outcomeKnown`);
  * - no read asked after its end held every row of it (`endReadWhole`), or a live end's rows are
  *   not read yet;
- * - no message of the person's is known to have started it (a routine, a check-in, a hand-off,
- *   or a run drawn under a message only by position), or history does not hold that message;
+ * - no message is known to have started it (a brief, the gateway's message from another session,
+ *   or a run drawn under a message only by position), or history does not hold that message; on
+ *   the engine, a routine's message or another bot's started it as the person's does;
  * - a message sent into it is still in the outbox, or the last steer it recorded is not where
  *   history can place it;
  * - it is a steer's own id, which the gateway took into another run;
@@ -182,7 +183,7 @@ export function unansweredMessage(
   >,
 ): string | null {
   if (run.state !== "completed" || !run.outcomeKnown || run.finishedBeforeStop) return null;
-  if (!run.endReadWhole || run.endUnread || replyAwaited(run, transcript.items)) return null;
+  if (!run.endReadWhole || run.endUnread) return null;
   if (run.pendingCards.length > 0 || run.gaveBack) return null;
   if (
     Object.hasOwn(transcript.steerAliases, run.id) ||
@@ -196,8 +197,9 @@ export function unansweredMessage(
     !anchor ||
     anchor.role !== "user" ||
     anchor.brief ||
-    anchor.sender !== undefined ||
-    transcript.interSession.some((message) => message.itemId === anchor.id)
+    // On the engine, a routine's message or another bot's starts a run as the person's does.
+    (anchor.sender === undefined &&
+      transcript.interSession.some((message) => message.itemId === anchor.id))
   )
     return null;
   if (

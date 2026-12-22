@@ -2,7 +2,8 @@
 // the shell as the engine's client folds it: each subscription by its agent and its name or plan,
 // the tightest limit and its reset, amber when signed out or nearly used up, the one new bots start
 // on as the record marks it, where a removed one's bots move, and nothing drawn for what the engine
-// does not say (the account's address, Add, Sign in, Usage).
+// does not say (the account's address, Sign in, Usage). Add a subscription shows only where the
+// engine can start that agent's sign-in.
 import {
   emptyActivity,
   initialState,
@@ -22,10 +23,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { foldUsage } from "../../engine-client/src/fold/usage.ts";
-import { SUBSCRIPTION_NAME_MAX_CHARS } from "../../engine/src/subscriptions/record.ts";
+import { NAME_IN_USE, SUBSCRIPTION_NAME_MAX_CHARS } from "../../engine/src/subscriptions/record.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { RunsOnSheet } from "../src/bots/RunsOnSubscription.tsx";
 import {
+  addRefusedWords,
   botNames,
   botsWord,
   limitLine,
@@ -33,6 +35,7 @@ import {
   movesTo,
   nameProblem,
   namesInLine,
+  providerRowState,
   resetWords,
   RUNS_ON_WORDS,
   signedOutLine,
@@ -71,8 +74,8 @@ const connection: ConnectionState = {
   gatewayId: "gw",
   target: 1,
   connectedAt: 9,
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   engine: true,
   computer: "this Mac",
 };
@@ -197,7 +200,6 @@ const tab = (state: ClawtrateState, bot: Bot) =>
       tasks: [],
       transcripts: {},
       connection,
-      info,
       visible: true,
       announce: () => {},
       task: null,
@@ -217,24 +219,30 @@ describe("a subscription's words", () => {
   it("names it by its agent and its name, the agent's own by its plan, else Default", () => {
     const state = folded();
     const all = state.accounts.accounts;
-    expect(subscriptionName(byId(state, "claude:claude"), all)).toBe("Claude Code\u00a0·\u00a0Max");
-    expect(subscriptionName(byId(state, "claude:work"), all)).toBe("Claude Code\u00a0·\u00a0Work");
-    expect(subscriptionName(byId(state, "codex:codex"), all)).toBe("Codex\u00a0·\u00a0Default");
+    expect(subscriptionName(byId(state, "claude:claude"), all)).toBe(
+      "Your Claude plan\u00a0·\u00a0Max",
+    );
+    expect(subscriptionName(byId(state, "claude:work"), all)).toBe(
+      "Your Claude plan\u00a0·\u00a0Work",
+    );
+    expect(subscriptionName(byId(state, "codex:codex"), all)).toBe(
+      "Your ChatGPT plan\u00a0·\u00a0Default",
+    );
     // A plan this app doesn't know is not shown, nor guessed: Default.
     const odd: GatewayAccount = { ...byId(state, "claude:claude"), plan: "self_serve_x" };
-    expect(subscriptionName(odd, all)).toBe("Claude Code\u00a0·\u00a0Default");
+    expect(subscriptionName(odd, all)).toBe("Your Claude plan\u00a0·\u00a0Default");
     // Its plan's name given to a named one of the same agent: the agent's own is Default.
     const twin: GatewayAccount = { ...byId(state, "claude:work"), label: "Max" };
     expect(subscriptionName(byId(state, "claude:claude"), [...all, twin])).toBe(
-      "Claude Code\u00a0·\u00a0Default",
+      "Your Claude plan\u00a0·\u00a0Default",
     );
-    expect(subscriptionName(twin, [...all, twin])).toBe("Claude Code\u00a0·\u00a0Max");
+    expect(subscriptionName(twin, [...all, twin])).toBe("Your Claude plan\u00a0·\u00a0Max");
   });
 
   it("never breaks a name at its dot: no-break spaces on both sides", () => {
     const state = folded();
     const name = subscriptionName(byId(state, "claude:work"), state.accounts.accounts);
-    expect(name).toBe("Claude Code\u00a0·\u00a0Work");
+    expect(name).toBe("Your Claude plan\u00a0·\u00a0Work");
     expect(name).not.toMatch(/[ \t\n]·|·[ \t\n]/);
   });
 
@@ -328,13 +336,13 @@ describe("a bot's Runs on row", () => {
     const html = tab(folded(), BOTS[0]!);
     const row = /<button[^>]*data-bs="subscription"[\s\S]*?<\/button>/.exec(html)![0];
     expect(row).toContain(
-      'aria-label="Runs on, Claude Code\u00a0·\u00a0Max, 62% left, resets in 2 h 14 min. Open."',
+      'aria-label="Runs on, Your Claude plan\u00a0·\u00a0Max, 62% left, resets in 2 h 14 min. Open."',
     );
     // In this order, so a narrow panel stacks them: "Runs on", what it runs on, then the limit.
     const shown = row.replace(/<span class="agent-tile[^"]*"[^>]*>.*?<\/span>/, "");
     expect(shown).toContain(
       '<span class="b-open-body b-runs-on"><span class="b-row-main"><span>Runs on</span></span>' +
-        '<span class="b-open-value"><span>Claude Code\u00a0·\u00a0Max</span></span>' +
+        '<span class="b-open-value"><span>Your Claude plan\u00a0·\u00a0Max</span></span>' +
         '<small class="b-runs-on-line">62% left, resets in 2 h 14 min</small></span>',
     );
     expect(html).not.toContain('aria-label="Account:');
@@ -347,7 +355,7 @@ describe("a bot's Runs on row", () => {
       '<small class="b-runs-on-line" data-tone="warn">Signed out. Its bot waits.</small>',
     );
     expect(html).toContain(
-      'aria-label="Runs on, Codex\u00a0·\u00a0Default, Signed out. Its bot waits. Open."',
+      'aria-label="Runs on, Your ChatGPT plan\u00a0·\u00a0Default, Signed out. Its bot waits. Open."',
     );
   });
 });
@@ -378,16 +386,16 @@ describe("the sheet a bot moves from", () => {
     const text = rows.map((m) => m[0].replace(/<[^>]+>/g, "|").replace(/\|+/g, "|"));
     // Its name, then its plan unless that is its name, then what is left.
     expect(text).toEqual([
-      "|Max|62% left, resets in 2 h 14 min|",
-      "|Work|Team · 94% left|",
-      "|Default|Signed out. Its bot waits.|",
-      "|Side|Plus · |12% left, resets in 38 min|",
+      "|Your Claude plan\u00a0·\u00a0Max|62% left, resets in 2 h 14 min|",
+      "|Your Claude plan\u00a0·\u00a0Work|Team · 94% left|",
+      "|Your ChatGPT plan\u00a0·\u00a0Default|Signed out. Its bot waits.|",
+      "|Your ChatGPT plan\u00a0·\u00a0Side|Plus · |12% left, resets in 38 min|",
     ]);
     expect(rows[3]![0]).toContain('<span data-tone="warn">12% left, resets in 38 min</span>');
     expect(html).toContain(
       "Otto moves from its next task. A task that's running finishes where it started.",
     );
-    // Adding one is a later piece: no row for it yet.
+    // Adding one is Settings' alone: the sheet has no row for it.
     expect(html).not.toContain("Add a subscription");
   });
 });
@@ -416,18 +424,18 @@ describe("Settings › Providers", () => {
     );
   };
 
-  it("F-477: is titled Providers, a row each subscription with its plan and bots, amber signed out", () => {
+  it("F-477: is titled Subscriptions, a row each plan with its program, plan and bots, signed in as a dot, amber signed out", () => {
     const html = settings();
-    expect(html).toMatch(/<h3 id="b-section-title"[^>]*>Providers<\/h3>/);
-    expect(html).toMatch(/class="b-nav-item"[^>]*>.*?<span>Providers</);
+    expect(html).toMatch(/<h3 id="b-section-title"[^>]*>Subscriptions<\/h3>/);
+    expect(html).toMatch(/class="b-nav-item"[^>]*>.*?<span>Subscriptions</);
     expect(html).not.toMatch(/class="b-nav-item"[^>]*>.*?<span>Accounts</);
     const list = /data-testid="providers"[\s\S]*?<\/ul>/.exec(html)![0];
     const rows = [...list.matchAll(/aria-label="([^"]+)"/g)].map((m) => m[1]);
     expect(rows).toEqual([
-      "Claude Code\u00a0·\u00a0Max, 1 bot · New bots start here. Open.",
-      "Claude Code\u00a0·\u00a0Work, Team · 1 bot. Open.",
-      "Codex\u00a0·\u00a0Default, Signed out. Its bot waits. Open.",
-      "Codex\u00a0·\u00a0Side, Plus · No bots yet · New bots start here. Open.",
+      "Your Claude plan\u00a0·\u00a0Max, Claude Code · 1 bot · New bots start here, Signed in. Open.",
+      "Your Claude plan\u00a0·\u00a0Work, Claude Code · Team · 1 bot. Open.",
+      "Your ChatGPT plan\u00a0·\u00a0Default, Signed out. Its bot waits. Open.",
+      "Your ChatGPT plan\u00a0·\u00a0Side, Codex · Plus · No bots yet · New bots start here. Open.",
     ]);
     expect(list).toContain('<span data-tone="warn">Signed out. Its bot waits.</span>');
   });
@@ -451,7 +459,7 @@ describe("Settings › Providers", () => {
       }),
     );
     expect(html).toContain(
-      'aria-label="Claude Code\u00a0·\u00a0Default, 1 bot · New bots start here. Open."',
+      'aria-label="Your Claude plan\u00a0·\u00a0Default, Claude Code · 1 bot · New bots start here, Signed in. Open."',
     );
   });
 
@@ -528,7 +536,7 @@ describe("Settings › Providers", () => {
   it("offers Sign in on the signed-out row alone, first run's, to a connection that may", () => {
     // Codex's own is signed out; the rest are not.
     expect(signIns(providersOf(codexOut()))).toEqual([null, null, "filled", null]);
-    const html = providersOf(codexOut(), { ...connection, canAdmin: false });
+    const html = providersOf(codexOut(), { ...connection, canManage: false });
     expect(html).toContain("Signed out. Its bot waits.");
     expect(signIns(html)).toEqual([null, null, null, null]);
   });
@@ -558,6 +566,133 @@ describe("Settings › Providers", () => {
     expect(signIns(providersOf(none))).toEqual([null, null, null, null]);
     const otherOnly = { ...codexOut(), engineAgents: agentRows([["claude", "ready"]]) };
     expect(signIns(providersOf(otherOnly))).toEqual([null, null, null, null]);
+  });
+
+  it("#4119: a named one signed out has Sign in on its row, and its page opens on its sign-in, until it is signed in", () => {
+    const owner = { ...connection, scopes: ["read", "operate", "manage", "owner"] };
+    /**
+     * Codex's "Side" as its own look found it, Codex's own signed in, and both agents' sign-ins
+     * startable unless said.
+     */
+    const side = (change: Partial<GatewayAccount>, canSignIn = true) => {
+      const state = folded();
+      const accounts = state.accounts.accounts.map((each) =>
+        each.id === "codex:side"
+          ? { ...each, ...change }
+          : each.id === "codex:codex"
+            ? { ...each, status: "ok" as const }
+            : each,
+      );
+      const rows = agentRows([
+        ["claude", "ready"],
+        ["codex", "ready"],
+      ]).map((each) => (each.agent === "codex" ? { ...each, canSignIn } : each));
+      return { ...state, accounts: { ...state.accounts, accounts }, engineAgents: rows };
+    };
+    const pageOf = (state: ClawtrateState, on: ConnectionState = owner) =>
+      draw(
+        state,
+        createElement(Settings, {
+          connection: on,
+          info,
+          accounts: state.accounts,
+          bots: BOTS,
+          waitingMessages: "",
+          initialSection: "accounts",
+          initialAccount: "codex:side",
+          updateReading: {} as never,
+          onClose: () => {},
+        }),
+      );
+    const card = 'data-testid="subscription-sign-in"';
+    const out = side({ ownSignIn: "not-signed-in" });
+    // Its row's Sign in opens its page, where the card is, first and alone.
+    expect(signIns(providersOf(out, owner))).toEqual([null, null, null, "filled"]);
+    const html = pageOf(out);
+    expect(html).toMatch(
+      /data-testid="subscription"[^>]*>\s*<div[^>]*data-testid="subscription-sign-in"/,
+    );
+    expect(html).toContain("Sign in with the account for Side.");
+    expect(html).toContain("Codex opens its sign-in page in your browser.");
+    // On another computer, by code, as first run signs in there.
+    expect(pageOf(out, { ...owner, scopes: ["read", "operate", "manage"] })).toContain(
+      "Sign in with a code on OpenAI's page.",
+    );
+    // Not checked yet: on its page, not on its row.
+    const unchecked = side({ ownSignIn: "unchecked" });
+    expect(signIns(providersOf(unchecked, owner))).toEqual([null, null, null, null]);
+    expect(pageOf(unchecked)).toContain(card);
+    // Signed in, its folder moved, its agent's sign-in the engine can't start, or a connection
+    // that may not: no card and no Sign in.
+    for (const [state, on] of [
+      [side({ ownSignIn: "ready" }), owner],
+      [side({ ownSignIn: "not-signed-in", homeChanged: true }), owner],
+      [side({ ownSignIn: "not-signed-in" }, false), owner],
+      [out, { ...owner, canManage: false }],
+    ] as const) {
+      expect(pageOf(state, on)).not.toContain(card);
+      expect(signIns(providersOf(state, on))).toEqual([null, null, null, null]);
+    }
+  });
+
+  it("#4119: one added and never signed in says so in grey, until a bot waits on it; one signed in once says Signed out", () => {
+    const state = folded();
+    const side = byId(state, "codex:side");
+    const said = (change: Partial<GatewayAccount>, bots = 0) => {
+      const { line, warn } = providerRowState({ ...side, ...change }, [], bots, "this Mac", NOW);
+      return [line, warn];
+    };
+    const never = { neverSignedIn: true } as const;
+    expect(said({ ...never, ownSignIn: "not-signed-in" })).toEqual(["Not signed in yet.", false]);
+    expect(said({ ...never, ownSignIn: "unchecked" })).toEqual(["Not signed in yet.", false]);
+    expect(said({ ...never, ownSignIn: "not-signed-in" }, 1)).toEqual([
+      "Not signed in yet · 1 bot",
+      true,
+    ]);
+    expect(said({ ownSignIn: "not-signed-in" })).toEqual(["Signed out", true]);
+    expect(said({ ...never, ownSignIn: "ready" })[0]).not.toContain("Not signed in");
+    // A sign-in it can't reach, or a moved folder, isn't known to be missing.
+    const unreachable = { ownSignIn: "not-signed-in", ownSignedOutBecause: "unreachable" } as const;
+    expect(said({ ...never, ...unreachable })[0]).toBe("Clawtrate can’t reach this sign-in.");
+    expect(said({ ...never, homeChanged: true })[0]).toBe(RUNS_ON_WORDS.homeChanged);
+  });
+
+  it("#4119: offers Add a subscription only where the engine can start Claude Code's or Codex's sign-in", () => {
+    const add = 'data-page="add-subscription"';
+    const html = providersOf(codexOut());
+    expect(html).toContain(add);
+    expect(html).toContain(">Add a subscription<");
+    // A Windows engine starts no sign-in: its rows say so.
+    const windows = {
+      ...folded(),
+      engineAgents: agentRows([
+        ["claude", "ready"],
+        ["codex", "ready"],
+      ]).map((each) => ({ ...each, canSignIn: false })),
+    };
+    expect(providersOf(windows)).not.toContain(add);
+    // Neither program is on the computer; or only an agent that runs on its default alone.
+    const missing = {
+      ...folded(),
+      engineAgents: agentRows([
+        ["claude", "not-found"],
+        ["codex", "not-found"],
+        ["opencode", "ready"],
+      ]),
+    };
+    expect(providersOf(missing)).not.toContain(add);
+    // One that may not change subscriptions is offered nothing.
+    expect(providersOf(codexOut(), { ...connection, canManage: false })).not.toContain(add);
+  });
+
+  it("#4119: an Add refused for a name in use says whose it is; any other refusal is the engine's own words", () => {
+    const said = (refusal: string, listed = ["Home", "Work"]) =>
+      addRefusedWords(refusal, "Claude plan", " work ", listed);
+    expect(said(NAME_IN_USE)).toBe("You already have a Claude plan called Work.");
+    // Not on the list yet: only the engine knows it.
+    expect(said(NAME_IN_USE, ["Home"])).toBe(NAME_IN_USE);
+    const other = "The subscription's folder couldn't be made.";
+    expect(said(other)).toBe(other);
   });
 
   it("draws nothing the engine doesn't give yet", () => {
@@ -603,9 +738,11 @@ describe("where new bots start, and where a removed one's bots move", () => {
         onClose: () => {},
       }),
     );
-    expect(html).toContain('aria-label="Claude Code\u00a0·\u00a0Max, 1 bot. Open."');
     expect(html).toContain(
-      'aria-label="Claude Code\u00a0·\u00a0Work, Team · 1 bot · New bots start here. Open."',
+      'aria-label="Your Claude plan\u00a0·\u00a0Max, Claude Code · 1 bot, Signed in. Open."',
+    );
+    expect(html).toContain(
+      'aria-label="Your Claude plan\u00a0·\u00a0Work, Claude Code · Team · 1 bot · New bots start here. Open."',
     );
   });
 
@@ -631,7 +768,10 @@ describe("where new bots start, and where a removed one's bots move", () => {
       }),
     );
     expect(accounts.accounts.find((each) => each.id === "claude:claude")?.startsHere).toBe(true);
-    expect(html).toContain('aria-label="Claude Code\u00a0·\u00a0Max, 1 bot. Open."');
+    // Its agent's only one: its plan's name alone, the program and its plan in the line.
+    expect(html).toContain(
+      'aria-label="Your Claude plan, Claude Code · Max · 1 bot, Signed in. Open."',
+    );
     expect(html).not.toContain(RUNS_ON_WORDS.startsHere);
   });
 
@@ -641,11 +781,11 @@ describe("where new bots start, and where a removed one's bots move", () => {
     const to = movesTo(work, state.accounts.accounts)!;
     expect(to.id).toBe("claude:claude");
     expect(RUNS_ON_WORDS.movesTo(["Juniper"], subscriptionName(to, state.accounts.accounts))).toBe(
-      "Juniper moves to Claude Code\u00a0·\u00a0Max.",
+      "Juniper moves to Your Claude plan\u00a0·\u00a0Max.",
     );
     expect(
       RUNS_ON_WORDS.movesTo(["Juniper", "Otto"], subscriptionName(to, state.accounts.accounts)),
-    ).toBe("Juniper and Otto move to Claude Code\u00a0·\u00a0Max.");
+    ).toBe("Juniper and Otto move to Your Claude plan\u00a0·\u00a0Max.");
   });
 
   it("joins the last two names with and, no comma before it; Bots on it stays a list", () => {
@@ -658,13 +798,19 @@ describe("where new bots start, and where a removed one's bots move", () => {
     expect(botNames(["Juniper", "Otto"])).toBe("Juniper, Otto");
   });
 
+  it("#4119: the removal question names the machine the folder is on, not this computer", () => {
+    expect(RUNS_ON_WORDS.keepsFolders("Ben's Mac")).toBe(
+      "Clawtrate keeps folders that may contain your files. Sign-in data may stay on Ben's Mac.",
+    );
+  });
+
   it("asks once before removing, in its own words", () => {
     expect(RUNS_ON_WORDS.removeAsk).toBe("Remove…");
-    expect(RUNS_ON_WORDS.removeTitle("Claude Code\u00a0·\u00a0Work")).toBe(
-      "Remove Claude Code\u00a0·\u00a0Work?",
+    expect(RUNS_ON_WORDS.removeTitle("Your Claude plan\u00a0·\u00a0Work")).toBe(
+      "Remove Your Claude plan\u00a0·\u00a0Work?",
     );
-    expect(RUNS_ON_WORDS.keepsFolders).toBe(
-      "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this machine.",
+    expect(RUNS_ON_WORDS.keepsFolders("this computer")).toBe(
+      "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this computer.",
     );
     // What became of the folder, one line an outcome, on the machine named: none says signed out.
     const said = Object.fromEntries(
@@ -740,7 +886,7 @@ describe("a subscription whose folder moved or changed", () => {
   it("says so in its row, amber, with one Confirm, only where the record says so", () => {
     const html = settings(changed(true));
     expect(html).toContain(
-      'aria-label="Claude Code\u00a0·\u00a0Work, Its folder has moved or changed. Open."',
+      'aria-label="Your Claude plan\u00a0·\u00a0Work, Its folder has moved or changed. Open."',
     );
     expect(html).toContain('<span data-tone="warn">Its folder has moved or changed.</span>');
     expect(confirms(html)).toBe(1);
@@ -756,7 +902,7 @@ describe("a subscription whose folder moved or changed", () => {
   });
 
   const line =
-    "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
+    "Work's folder has moved or changed, so this didn't run. Confirm it under Subscriptions.";
   /** Juniper's chat with one run that failed as `error` says. */
   const failedCard = (state: ClawtrateState, error: Run["error"]) => {
     const run = {
@@ -1088,15 +1234,15 @@ describe("a bot whose subscription is used up", () => {
     const html = card(recordWith({ work: UNTIL }));
     // The card's own words for the time, in the runner's zone, whatever day that makes it.
     expect(title(html)).toBe(
-      `Claude Code\u00a0·\u00a0Work is used up until ${untilWords(UNTIL, NOW)}.`,
+      `Your Claude plan\u00a0·\u00a0Work is used up until ${untilWords(UNTIL, NOW)}.`,
     );
-    expect(buttons(html)).toEqual(["Move to Claude Code\u00a0·\u00a0Max"]);
+    expect(buttons(html)).toEqual(["Move to Your Claude plan\u00a0·\u00a0Max"]);
   });
 
   it("after the move: where the bot runs now, and the not-run card's Try again", () => {
     const state = recordWith({ work: UNTIL });
     const html = card(state, { to: "claude:claude" });
-    expect(title(html)).toBe("Juniper now runs on Claude Code\u00a0·\u00a0Max.");
+    expect(title(html)).toBe("Juniper now runs on Your Claude plan\u00a0·\u00a0Max.");
     expect(buttons(html)).toEqual(["Try again"]);
     // The not-run card has no Try again for it: none here either.
     expect(buttons(card(state, { to: "claude:claude", retryOf: null }))).toEqual([]);
@@ -1104,8 +1250,8 @@ describe("a bot whose subscription is used up", () => {
 
   it("with no reset time: used up for now, the same button rule", () => {
     const html = card(recordWith({ work: null }), { run: failed("usage-limit") });
-    expect(title(html)).toBe("Claude Code\u00a0·\u00a0Work is used up for now.");
-    expect(buttons(html)).toEqual(["Move to Claude Code\u00a0·\u00a0Max"]);
+    expect(title(html)).toBe("Your Claude plan\u00a0·\u00a0Work is used up for now.");
+    expect(buttons(html)).toEqual(["Move to Your Claude plan\u00a0·\u00a0Max"]);
   });
 
   it("off the connection, no Move to and no Try again", () => {
@@ -1118,7 +1264,7 @@ describe("a bot whose subscription is used up", () => {
   it("no other of the agent's, or a connection that can't move a bot: the line alone", () => {
     expect(buttons(card(recordWith({ work: UNTIL, claude: UNTIL + MIN })))).toEqual([]);
     expect(
-      buttons(card(recordWith({ work: UNTIL }), { on: { ...connection, canAdmin: false } })),
+      buttons(card(recordWith({ work: UNTIL }), { on: { ...connection, canManage: false } })),
     ).toEqual([]);
   });
 
@@ -1129,7 +1275,7 @@ describe("a bot whose subscription is used up", () => {
         to: "claude:claude",
         run: failed("usage-limit", UNTIL, "claude"),
       });
-    const toWork = ["Move to Claude Code\u00a0·\u00a0Work"];
+    const toWork = ["Move to Your Claude plan\u00a0·\u00a0Work"];
     expect(buttons(max())).toEqual(toWork);
     for (const state of ["ready", "unchecked", "unknown"] as const)
       expect(buttons(max({ work: { state } }))).toEqual(toWork);
@@ -1140,14 +1286,14 @@ describe("a bot whose subscription is used up", () => {
     for (const state of ["not-signed-in", "not-found"] as const) {
       const html = max({ work: { state } });
       expect(title(html)).toBe(
-        `Claude Code\u00a0·\u00a0Max is used up until ${untilWords(UNTIL, NOW)}.`,
+        `Your Claude plan\u00a0·\u00a0Max is used up until ${untilWords(UNTIL, NOW)}.`,
       );
       expect(buttons(html)).toEqual([]);
-      expect(view(html)).toEqual([["claude:claude", "View in Providers"]]);
+      expect(view(html)).toEqual([["claude:claude", "View in Subscriptions"]]);
     }
   });
 
-  /** The card's View in Providers: the subscription it opens, and its name. */
+  /** The card's View in Subscriptions: the subscription it opens, and its name. */
   const view = (html: string) =>
     [
       ...html.matchAll(
@@ -1155,18 +1301,18 @@ describe("a bot whose subscription is used up", () => {
       ),
     ].map((each) => [each[1], each[2]]);
 
-  it("while it says used up: View in Providers, for the subscription the turn's record names", () => {
+  it("while it says used up: View in Subscriptions, for the subscription the turn's record names", () => {
     const state = recordWith({ work: UNTIL });
-    expect(view(card(state))).toEqual([["claude:work", "View in Providers"]]);
+    expect(view(card(state))).toEqual([["claude:work", "View in Subscriptions"]]);
     expect(view(card(recordWith({ work: null }), { run: failed("usage-limit") }))).toEqual([
-      ["claude:work", "View in Providers"],
+      ["claude:work", "View in Subscriptions"],
     ]);
     // A way there, not a write: on a connection that can't write, or away, it stays.
-    expect(view(card(state, { on: { ...connection, canAdmin: false } }))).toHaveLength(1);
+    expect(view(card(state, { on: { ...connection, canManage: false } }))).toHaveLength(1);
     expect(view(card(state, { on: { ...connection, status: "disconnected" } }))).toHaveLength(1);
   });
 
-  it("once moved, or with no subscription recorded, no View in Providers", () => {
+  it("once moved, or with no subscription recorded, no View in Subscriptions", () => {
     const state = recordWith({ work: UNTIL });
     expect(view(card(state, { to: "claude:claude" }))).toEqual([]);
     const { subscription: _, ...unnamed } = failed("usage-limit", UNTIL).error!;
@@ -1257,17 +1403,20 @@ describe("the agent's own and a named one of the same name (#2631)", () => {
     it(`the agent's own used up, Work named ${JSON.stringify(name)}: the own one is Default everywhere`, () => {
       const state = named(name, "claude:claude");
       const card = text(usedUpCard(state, "otto", "claude:claude"));
-      expect(card).toContain(`|Claude Code\u00a0·\u00a0Default is used up until ${at}.|`);
-      expect(card).toContain(`|Move to Claude Code\u00a0·\u00a0${name}|`);
+      expect(card).toContain(`|Your Claude plan\u00a0·\u00a0Default is used up until ${at}.|`);
+      expect(card).toContain(`|Move to Your Claude plan\u00a0·\u00a0${name}|`);
       const after = text(usedUpCard(state, "otto", "claude:claude", "claude:work"));
-      expect(after).toContain(`|Otto now runs on Claude Code\u00a0·\u00a0${name}.|`);
+      expect(after).toContain(`|Otto now runs on Your Claude plan\u00a0·\u00a0${name}.|`);
       expect(tab(state, BOTS[0]!)).toMatch(
-        /aria-label="Runs on, Claude Code\u00a0·\u00a0Default[,.]/,
+        /aria-label="Runs on, Your Claude plan\u00a0·\u00a0Default[,.]/,
       );
-      expect(sheetNames(state, "otto")).toEqual(["Default", name]);
+      expect(sheetNames(state, "otto")).toEqual([
+        `Your Claude plan\u00a0·\u00a0Default`,
+        `Your Claude plan\u00a0·\u00a0${name}`,
+      ]);
       expect(providerNames(state)).toEqual([
-        "Claude Code\u00a0·\u00a0Default",
-        `Claude Code\u00a0·\u00a0${name}`,
+        "Your Claude plan\u00a0·\u00a0Default",
+        `Your Claude plan\u00a0·\u00a0${name}`,
       ]);
     });
   }
@@ -1275,15 +1424,20 @@ describe("the agent's own and a named one of the same name (#2631)", () => {
   it("Work named Max used up, the agent's own free: Move to Default, and the confirmation says so", () => {
     const state = named("Max", "claude:work");
     const card = text(usedUpCard(state, "juniper", "claude:work"));
-    expect(card).toContain(`|Claude Code\u00a0·\u00a0Max is used up until ${at}.|`);
-    expect(card).toContain("|Move to Claude Code\u00a0·\u00a0Default|");
+    expect(card).toContain(`|Your Claude plan\u00a0·\u00a0Max is used up until ${at}.|`);
+    expect(card).toContain("|Move to Your Claude plan\u00a0·\u00a0Default|");
     const after = text(usedUpCard(state, "juniper", "claude:work", "claude:claude"));
-    expect(after).toContain("|Juniper now runs on Claude Code\u00a0·\u00a0Default.|");
-    expect(tab(state, BOTS[1]!)).toMatch(/aria-label="Runs on, Claude Code\u00a0·\u00a0Max[,.]/);
-    expect(sheetNames(state, "juniper")).toEqual(["Default", "Max"]);
+    expect(after).toContain("|Juniper now runs on Your Claude plan\u00a0·\u00a0Default.|");
+    expect(tab(state, BOTS[1]!)).toMatch(
+      /aria-label="Runs on, Your Claude plan\u00a0·\u00a0Max[,.]/,
+    );
+    expect(sheetNames(state, "juniper")).toEqual([
+      "Your Claude plan\u00a0·\u00a0Default",
+      "Your Claude plan\u00a0·\u00a0Max",
+    ]);
     expect(providerNames(state)).toEqual([
-      "Claude Code\u00a0·\u00a0Default",
-      "Claude Code\u00a0·\u00a0Max",
+      "Your Claude plan\u00a0·\u00a0Default",
+      "Your Claude plan\u00a0·\u00a0Max",
     ]);
   });
 });

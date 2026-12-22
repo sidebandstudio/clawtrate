@@ -162,7 +162,8 @@
     linear-gradient(#000 0 0);
 }
 
-.presence[data-state="working"]::before {
+/* A creature at work sits at its laptop (avatar.ts); only a bot's own picture keeps the ring. */
+.presence[data-kind="image"][data-state="working"]::before {
   opacity: 1;
   animation: orbit var(--loop-work) linear infinite;
 }
@@ -179,6 +180,11 @@
   top: -3px;
   right: -3px;
   box-shadow: 0 0 0 2px var(--presence-surface, var(--bg));
+}
+
+/* A waiting creature asks with its own question, where the badge would cover it. */
+.presence:has([data-part="question"]) > .glyph[data-state="waiting"] {
+  display: none;
 }
 
 /* The status line ----------------------------------------------------------- */
@@ -302,6 +308,355 @@ div.status-line:hover {
   animation: fold-out var(--dur-base) var(--ease-out) both;
 }
 
+/* The tool row: the live line while a Clawtrate tool with no row of its own runs (StatusLine.tsx).
+   The mark stands where the bot was, its baton conducting above a small ripple, and a narrow light
+   crosses the words every three seconds. Transform and opacity only; still under reduced motion. */
+.status-line[data-tool] {
+  --tool-core: var(--accent-line);
+  --tool-light: light-dark(color-mix(in srgb, var(--accent) 55%, var(--text)), var(--accent));
+  --tool-mix: light-dark(
+    color-mix(in srgb, var(--chart-1) 40%, var(--text)),
+    color-mix(in srgb, var(--chart-1) 75%, var(--text))
+  );
+  --tool-wash: color-mix(in srgb, var(--accent-line) 15%, transparent);
+  gap: 8px;
+  padding-right: 6px;
+}
+
+.status-line[data-tool] > .clawtrate-mark {
+  flex: none;
+  width: 26px;
+  height: 24px;
+  margin-top: -1px;
+  color: var(--tool-core);
+  isolation: isolate;
+}
+
+.status-line[data-tool] > .clawtrate-mark > .claw {
+  position: absolute;
+  top: 1px;
+  left: 2px;
+  width: 21px;
+  height: 21px;
+}
+
+.status-line[data-tool] > .clawtrate-mark .baton {
+  fill: var(--text);
+  transform-origin: 65px 79px;
+  animation: tool-wave 3s cubic-bezier(0.46, 0, 0.39, 1) infinite;
+}
+
+/* A soft light behind the mark that breathes with the baton. */
+.status-line[data-tool] > .clawtrate-mark::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: calc(50% - 28px);
+  top: calc(50% - 22.5px);
+  width: 56px;
+  height: 45px;
+  pointer-events: none;
+  background: radial-gradient(ellipse, var(--tool-wash) 0, transparent 69%);
+  animation: tool-breathe 3s ease-in-out infinite;
+}
+
+.status-line[data-tool] > .clawtrate-mark > .tide {
+  position: absolute;
+  left: 3px;
+  bottom: -2px;
+  width: 19px;
+  height: 4px;
+  overflow: hidden;
+  opacity: 0.8;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 18%, #000 83%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 18%, #000 83%, transparent 100%);
+}
+
+.status-line[data-tool] > .clawtrate-mark > .tide path {
+  animation: tool-ripple 2.7s linear infinite;
+}
+
+.status-words {
+  position: relative;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  padding-bottom: 3px;
+  margin-bottom: -3px;
+  font-size: 14.5px;
+  font-weight: 470;
+  letter-spacing: -0.12px;
+  isolation: isolate;
+  animation: phrase-in var(--dur-base) var(--ease-out) both;
+}
+
+.status-line[data-tool] .status-words > .status-phrase {
+  display: block;
+  font-size: inherit;
+  background: none;
+  color: color-mix(in srgb, var(--text-muted) 65%, var(--tool-light));
+  -webkit-text-fill-color: currentColor;
+  animation: none;
+}
+
+/* The light: a copy of the words in the light's colours, seen through a band that moves across
+   while the copy moves back, so the letters stay put and only the band travels. */
+.status-sweep {
+  position: absolute;
+  inset: 0 0 3px;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-mask-image: linear-gradient(
+    103deg,
+    transparent 5%,
+    #0008 29%,
+    #000 45%,
+    #000 58%,
+    transparent 94%
+  );
+  mask-image: linear-gradient(
+    103deg,
+    transparent 5%,
+    #0008 29%,
+    #000 45%,
+    #000 58%,
+    transparent 94%
+  );
+  animation: tool-slide 3s cubic-bezier(0.4, 0.12, 0.32, 1) infinite;
+}
+
+.status-sweep > span {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: transparent;
+  background-image: linear-gradient(
+    100deg,
+    var(--tool-light) 0%,
+    var(--tool-core) 24%,
+    var(--text) 47%,
+    var(--tool-mix) 77%,
+    var(--tool-light) 97%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: tool-counter 3s cubic-bezier(0.4, 0.12, 0.32, 1) infinite;
+}
+
+/* Its short reflection under the words, following the light. */
+.status-words::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 100%;
+  height: 4px;
+  pointer-events: none;
+  opacity: 0;
+  background:
+    radial-gradient(
+      ellipse 27% 19% at 49% 51%,
+      var(--text) 0%,
+      var(--tool-light) 15%,
+      var(--tool-core) 44%,
+      transparent 94%
+    ),
+    radial-gradient(ellipse 27% 49%, var(--tool-wash), transparent 96%);
+  animation:
+    tool-slide 3s cubic-bezier(0.4, 0.12, 0.32, 1) infinite,
+    tool-reflect 3s ease-in-out infinite;
+}
+
+/* The run's actions, from the second, and its time, in one quiet pill. */
+.status-meter {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  height: 25px;
+  margin-left: 6px;
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--tool-core) 5%, var(--bg-hover));
+  color: var(--text-muted);
+}
+
+.status-meter > .status-actions,
+.status-meter > .status-elapsed {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+  color: inherit;
+}
+
+/* Pointed at, the row keeps no fill of its own; its pill lights instead. */
+.status-line[data-tool]:hover {
+  background: transparent;
+}
+
+button.status-line[data-tool]:hover > .status-meter {
+  background: var(--bg-selected);
+  color: var(--text);
+}
+
+.status-meter > i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--tool-core);
+  opacity: 0.9;
+}
+
+/* In a run that called a Clawtrate tool the line opens in place to the run's actions: a chevron
+   at its end points down and turns up as it opens (transform alone), and the panel rises in. */
+.status-chevron {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-left: -2px;
+  color: var(--text-faint);
+  transform: rotate(90deg);
+  transition: transform var(--dur-base) var(--ease-out);
+}
+
+.status-meter > .status-chevron {
+  color: inherit;
+}
+
+.status-line[aria-expanded="true"] .status-chevron {
+  transform: rotate(-90deg);
+}
+
+.status-panel {
+  max-width: 640px;
+  margin: 2px 0 0 36px;
+  animation: panel-in var(--dur-base) var(--ease-out) both;
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* A narrow column: the pill goes under the words once it carries the count. */
+@container cards (max-width: 392px) {
+  .status-line[data-tool]:has(.status-actions) {
+    display: grid;
+    grid-template-columns: 26px minmax(0, 1fr);
+    gap: 5px 7px;
+  }
+
+  .status-line[data-tool] .status-words {
+    font-size: var(--text-md);
+  }
+
+  .status-line[data-tool]:has(.status-actions) > .status-meter {
+    grid-column: 2;
+    justify-self: start;
+    gap: 5px;
+    margin: 0;
+    padding: 0 8px;
+  }
+
+  .status-line[data-tool] .status-meter > :is(.status-actions, .status-elapsed) {
+    font-size: var(--text-xs);
+  }
+}
+
+@keyframes tool-wave {
+  0%,
+  100% {
+    transform: rotate(-7deg);
+  }
+  46% {
+    transform: rotate(10deg);
+  }
+  78% {
+    transform: rotate(-9deg);
+  }
+}
+
+@keyframes tool-ripple {
+  from {
+    transform: translateX(-12px);
+  }
+  to {
+    transform: translateX(12px);
+  }
+}
+
+@keyframes tool-breathe {
+  0%,
+  100% {
+    transform: scale(0.83);
+    opacity: 0.55;
+  }
+  40% {
+    transform: scale(1.14);
+    opacity: 0.97;
+  }
+}
+
+@keyframes tool-slide {
+  from {
+    transform: translateX(-80%);
+  }
+  to {
+    transform: translateX(80%);
+  }
+}
+
+@keyframes tool-counter {
+  from {
+    transform: translateX(80%);
+  }
+  to {
+    transform: translateX(-80%);
+  }
+}
+
+@keyframes tool-reflect {
+  0%,
+  7%,
+  88%,
+  100% {
+    opacity: 0;
+  }
+  33% {
+    opacity: 0.9;
+  }
+  62% {
+    opacity: 0.68;
+  }
+}
+
+/* Reduced motion: the mark and the words hold still, with no light, ripple or reflection. The
+   shell's own rule already stops every animation (app.css). */
+@media (prefers-reduced-motion: reduce) {
+  .status-line[data-tool] > .clawtrate-mark::before,
+  .status-line[data-tool] > .clawtrate-mark > .tide,
+  .status-sweep,
+  .status-words::after {
+    display: none;
+  }
+}
+
+[data-motion="reduce"] .status-line[data-tool] > .clawtrate-mark::before,
+[data-motion="reduce"] .status-line[data-tool] > .clawtrate-mark > .tide,
+[data-motion="reduce"] .status-sweep,
+[data-motion="reduce"] .status-words::after {
+  display: none;
+}
+
 /* Streaming text and captions ---------------------------------------------- */
 
 /* Whole replies (`whole-reply.ts`): while a reply is written, three dots in its place; when it is
@@ -321,6 +676,8 @@ div.status-line:hover {
   height: 7px;
   border-radius: 50%;
   background: var(--text-muted);
+  /* A slow pulse, so a long reply doesn't look stuck; reduced motion keeps the still shades. */
+  animation: breathe var(--loop-think) var(--ease-in-out) infinite;
 }
 
 .reply-writing > i:nth-child(1) {
@@ -329,6 +686,11 @@ div.status-line:hover {
 
 .reply-writing > i:nth-child(2) {
   opacity: 0.75;
+  animation-delay: 200ms;
+}
+
+.reply-writing > i:nth-child(3) {
+  animation-delay: 400ms;
 }
 
 [data-arrived] .bubble {
@@ -489,9 +851,8 @@ div.status-line:hover {
   margin-top: 10px;
 }
 
-/* Details/Raw wraps with a partner so it never drops alone onto a line: Copy request ID when the run
-   has one, since a button with no fill never stands alone on a card, and Get help otherwise. The
-   pair needs 198 px of the 200 px column at 320, so it never wraps inside itself either. */
+/* Details/Raw wraps with Get help so it never drops alone onto a line. The pair fits the 200 px
+   column at 320, so it never wraps inside itself either. */
 .turn-error-actions-group {
   display: flex;
   flex-wrap: nowrap;
@@ -648,6 +1009,146 @@ div.status-line:hover {
   font-size: var(--text-sm);
   white-space: nowrap;
   color: var(--text-muted);
+}
+
+.composer-row[hidden] {
+  display: none;
+}
+
+/* Dictate: the bar stands in for the row, and the pill's edge turns the colour of a microphone
+   that is on. Only the level moves, by transform; under reduced motion it is still. */
+.composer-box[data-dictating],
+.composer-box[data-dictating]:focus-within {
+  box-shadow:
+    inset 0 0 0 1px var(--danger-line),
+    0 0 0 3px var(--danger-soft);
+}
+
+/* Dictate and Discard: a bare glyph beside the filled Send and Done, as the row's other controls. */
+.composer-box .icon-button[data-variant="quiet"] {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.composer-box .icon-button[data-variant="quiet"]:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.dictation {
+  align-items: center;
+  min-height: 34px;
+}
+
+.dictation-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 6px;
+  font-size: var(--text-base);
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.dictation-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+  opacity: 0.7;
+}
+
+/* The words heard so far, on one line from the start; once they are longer, the latest stay in
+   view (the bar scrolls them to their end) and the start fades under the edge. */
+.dictation-words {
+  flex: 1;
+  min-width: 0;
+  padding-left: 4px;
+  overflow: hidden;
+  font-size: var(--text-base);
+  white-space: nowrap;
+  color: var(--text);
+}
+
+.dictation-words[data-overflow] {
+  mask-image: linear-gradient(to right, transparent, #000 24px);
+}
+
+.dictation-level {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  width: 158px;
+  height: 22px;
+  overflow: hidden;
+}
+
+.dictation-level > span {
+  flex: none;
+  width: 2px;
+  height: 22px;
+  border-radius: 1px;
+  background: var(--text-muted);
+  transform-origin: center;
+}
+
+.dictation-time {
+  flex: none;
+  min-width: 34px;
+  padding: 0 2px;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  color: var(--text-muted);
+}
+
+/* A narrow composer keeps the state, the level, the time and Done; the words wait for the box. */
+@container main (max-width: 560px) {
+  .dictation-words {
+    visibility: hidden;
+  }
+
+  .dictation-level {
+    width: 86px;
+  }
+}
+
+/* Above the bar while it is up: where the words go, and that nothing is sent. It fades in, by
+   opacity alone; under reduced motion it is simply there. */
+.dictation-local {
+  margin: 0;
+  padding: 2px 8px 6px;
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  color: var(--text-muted);
+  animation: dictation-local-in 160ms var(--ease-out);
+}
+
+@keyframes dictation-local-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dictation-local {
+    animation: none;
+  }
+}
+
+/* The line under the pill after a dictation that couldn't go on. */
+.dictation-line {
+  margin: 8px 0 0;
+  padding: 0 12px;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.dictation-line .link-button {
+  font-size: inherit;
 }
 
 /* The shelf above the pill. */
@@ -1166,7 +1667,8 @@ div.status-line:hover {
 }
 
 /* Jump to latest, with the states a run needs. */
-.jump-latest {
+.jump-latest,
+.way-back {
   max-width: min(380px, calc(100% - 32px));
   color: var(--text);
   --presence-surface: var(--bg-raised);
@@ -1184,11 +1686,31 @@ div.status-line:hover {
   inset: -3px;
 }
 
-.jump-latest > span:not(.presence, .glyph) {
+.jump-latest > span:not(.presence, .glyph),
+.way-back > span {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* In the band the transcript keeps clear at its top, just under the header; under the status
+   strip or a call's, while one is there. */
+.way-back {
+  top: calc(var(--header-height) - 2px);
+  bottom: auto;
+}
+
+.way-back .icon {
+  flex: none;
+}
+
+.conversation[data-strip="true"] .way-back {
+  top: calc(var(--header-height) + var(--strip-band));
+}
+
+.transcript-wrap:has(> .call-top) > .way-back {
+  top: calc(var(--call-top) + var(--call-height) + 8px);
 }
 
 .jump-latest[data-state="needs-you"] {
@@ -1210,7 +1732,8 @@ div.status-line:hover {
   font-size: var(--text-base);
 }
 
-[data-input="touch"] .jump-latest {
+[data-input="touch"] .jump-latest,
+[data-input="touch"] .way-back {
   height: 44px;
 }
 
@@ -1588,14 +2111,30 @@ div.status-line:hover {
   margin-top: var(--space-4);
 }
 
+/* A message's actions: their sizes, which a byline also keeps room for at its row's end (brief.css),
+   at its widest, with react, reply and more. */
+:root {
+  --msg-action-size: 28px;
+  --msg-actions-gap: 2px;
+  --msg-actions-pad: 2px;
+  --msg-actions-width: calc(
+    3 * var(--msg-action-size) + 2 * var(--msg-actions-gap) + 2 * var(--msg-actions-pad)
+  );
+}
+
+/* Far enough apart that each button's 44 px area is its own, with 2 px between them. */
+:root[data-input="touch"] {
+  --msg-actions-gap: 18px;
+}
+
 .msg-actions {
   position: absolute;
   top: 0;
   left: 0;
   z-index: 3;
   display: flex;
-  gap: 2px;
-  padding: 2px;
+  gap: var(--msg-actions-gap);
+  padding: var(--msg-actions-pad);
   border-radius: var(--radius-pill);
   background: var(--bg-raised);
   box-shadow: var(--shadow-raised);
@@ -1606,6 +2145,7 @@ div.status-line:hover {
 
 /* data-hover: a mouse, or a pen above the screen, is over the message (Messages.tsx). */
 .msg-unit[data-hover] > .msg-actions,
+.files-message[data-hover] > .msg-actions,
 .msg-actions:focus-within,
 .msg-actions[data-open="true"] {
   opacity: 1;
@@ -1613,15 +2153,22 @@ div.status-line:hover {
 }
 
 /* A finger held on a message opens its actions, not a text selection or the system's callout. */
-.msg-unit[data-touching] {
+.msg-unit[data-touching],
+.files-message[data-touching] {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
 }
 
+/* Nor the browser's own highlight on the file, which is drawn over the open menu, and also once the
+   finger has lifted. */
+.files-message {
+  -webkit-tap-highlight-color: transparent;
+}
+
 .msg-actions .icon-button {
-  width: 28px;
-  height: 28px;
+  width: var(--msg-action-size);
+  height: var(--msg-action-size);
   color: var(--text-muted);
 }
 
@@ -1637,7 +2184,7 @@ div.status-line:hover {
   z-index: 4;
 }
 
-.msg-actions[data-side="user"] .msg-actions-menu {
+.msg-actions:is([data-side="user"], [data-side="files"]) .msg-actions-menu {
   right: 0;
   left: auto;
 }
@@ -1768,6 +2315,10 @@ button.reaction {
   min-height: 0;
   padding: 4px 16px 16px;
   overflow-y: auto;
+  /* The thread scrolls on its own: past its edges, the chat under it stays put. */
+  overscroll-behavior: contain;
+  /* As in the transcript, the place is held in code (useHoldPlace), not corrected twice. */
+  overflow-anchor: none;
 }
 
 .thread-msg {
@@ -1857,11 +2408,6 @@ button.reaction {
 [data-input="touch"] .msg-actions .icon-button,
 [data-input="touch"] .reaction {
   position: relative;
-}
-
-/* Far enough apart that each button's 44 px area is its own, with 2 px between them. */
-[data-input="touch"] .msg-actions {
-  gap: 18px;
 }
 
 /* A pill's 44 px area reaches 10 px past its top and bottom: a wrapped row starts 2 px past it,
@@ -1998,9 +2544,10 @@ button.reaction {
   font-size: 0.92em;
 }
 
-/* On the engine, a bot's own line in its task (a bot it made, its own rename): a note in place. */
-.engine-note {
-  margin-block: 4px;
+/* On the engine, a bot's own line in its task (a bot it made, its own rename): a note in place. Two
+   in a row keep a gap. `.c-composer-note` in usage.css comes later and has no margin of its own. */
+.c-composer-note.engine-note {
+  margin-block: 6px;
 }
 
 .made-line .name-line-words {
@@ -2016,6 +2563,52 @@ button.reaction {
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
+}
+
+/* On the engine, what a bot's update of a memory changed (#3736): what it reads now, plain, over
+   what it no longer reads, struck through and quiet; one grey line; Undo at the right. */
+.memory-receipt .name-line-words {
+  display: grid;
+  gap: 4px;
+}
+
+.memory-receipt-title,
+.memory-receipt-values,
+.memory-receipt-values dd {
+  margin: 0;
+}
+
+.memory-receipt-values {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+
+.memory-receipt-values > div:not([data-old]) {
+  font-weight: 600;
+}
+
+.memory-receipt-values > div[data-old] {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Who saved what it was, and when, under that text: quiet, and no control. */
+.memory-receipt-values .memory-receipt-saved {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  font-weight: 400;
+}
+
+.memory-receipt-line {
+  color: var(--text-muted);
+}
+
+/* Under the same words in another form: what changed instead, as quiet as who saved it. */
+.memory-receipt-differs {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
 }
 
 .composer-menu-note {
@@ -2391,6 +2984,54 @@ button.reaction {
   color: var(--text-muted);
 }
 
+/* The sites a bot's reply links (#4314), under it: small cards on the file card's own surface,
+   each one link named by its site. */
+.link-sites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 2px;
+}
+
+.link-site {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(100%, 420px);
+  min-height: 34px;
+  padding: 6px 12px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+  color: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  text-decoration: none;
+}
+
+.link-site:hover {
+  background: var(--bg-hover);
+}
+
+.link-site > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.link-site > bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+[data-input="touch"] .link-site {
+  min-height: var(--tap-min);
+}
+
+/* A reaction's 44 px area reaches 10 px up, so the cards above it keep clear of that. */
+[data-input="touch"] .link-sites {
+  margin-bottom: 8px;
+}
+
 .bot-file-text {
   display: flex;
   flex: 1;
@@ -2483,6 +3124,7 @@ button.reaction {
 }
 
 /* A page or code a bot handed over, under its file's row (#1370). */
+.bot-files .bot-file:has(+ .handed-page),
 .handed {
   width: min(100%, 640px);
 }
@@ -2490,11 +3132,17 @@ button.reaction {
 /* A page's frame: a fixed, modest height with its own scroll. The page is drawn on white, as
    pages expect, in either theme. */
 .handed-stage {
-  height: 320px;
+  height: 448px;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
   background: var(--bg-inset);
+}
+
+@container main (max-width: 560px) {
+  .handed-stage {
+    height: 480px;
+  }
 }
 
 .page-frame {
@@ -2615,4 +3263,140 @@ button.reaction {
 .fresh-start > small {
   font-size: inherit;
   color: var(--text-faint);
+}
+
+.quote-action {
+  position: absolute;
+  z-index: 5;
+  max-width: calc(100% - 8px);
+}
+
+.quote-back {
+  align-self: flex-start;
+  margin: 6px 16px 10px;
+}
+
+.transcript-wrap:has(.quote-back) .jump-latest {
+  bottom: 54px;
+}
+
+.quote-action > .button,
+.quote-box {
+  box-shadow: var(--shadow-pop);
+}
+
+.quote-box {
+  width: 320px;
+  max-width: 100%;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+}
+
+.quote-box textarea,
+.quoted-passage textarea {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  font: inherit;
+  font-size: var(--text-base);
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.quote-box textarea:focus,
+.quoted-passage textarea:focus {
+  outline: 2px solid var(--accent-line);
+}
+
+.quote-buttons,
+.quote-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.quote-buttons {
+  justify-content: flex-end;
+  margin-top: 10px;
+}
+
+.transcript::highlight(quoting),
+.transcript::highlight(quoted),
+:where([data-host="web"]) .transcript ::highlight(quoting),
+:where([data-host="web"]) .transcript ::highlight(quoted) {
+  background: color-mix(in srgb, var(--accent-line) 34%, transparent);
+}
+
+.composer-quotes:has(.quoted-passage) {
+  max-height: 30vh;
+  overflow-y: auto;
+}
+
+.quoted-passage {
+  min-width: 0;
+  flex-basis: 100%;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.chips .quoted-passage {
+  padding-left: 8px;
+  border-left: 2px solid var(--accent-line);
+}
+
+.quote-row .unfold {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text);
+}
+
+.quote-row .unfold b {
+  flex: none;
+  max-width: 45%;
+  text-align: left;
+}
+
+.quote-row .unfold span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+}
+
+.quoted-passage p {
+  margin: 3px 0;
+}
+
+.sent-quotes .quoted-passage > button {
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 0;
+  box-shadow: inset 3px 0 var(--accent-line);
+  background: var(--bg-selected);
+  font: inherit;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.sent-quotes .quoted-passage b {
+  display: block;
+  font-size: var(--text-xs);
+}
+
+.sent-quotes .quoted-passage p {
+  padding: 3px 10px;
+  font-size: var(--text-base);
 }

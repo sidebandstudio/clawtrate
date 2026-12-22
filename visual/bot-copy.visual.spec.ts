@@ -127,7 +127,7 @@ test.describe("behaviour", () => {
   }) => {
     await openFixture(page, "scene=main&access=admin", "dark");
     await onEngine(page);
-    const row = page.getByTestId("bot-list").getByRole("button", { name: /^Pip\b/ });
+    const row = page.getByTestId("bot-list").getByRole("button", { name: /^Pip(,|$)/ });
     await row.click({ button: "right" });
     await page.getByRole("menuitem", { name: "Duplicate…" }).click();
     const dialog = page.getByTestId("duplicate-bot");

@@ -125,6 +125,42 @@ describe("turns", () => {
     expect(record.eventsAfter(0, { taskId }).length).toBeLessThan(40);
   });
 
+  it("#4389: a thought sent piece by piece is stored at most every two seconds while it goes on, and whole once it ends", async () => {
+    const pieces = Array.from({ length: 50 }, (_, index) => `step ${index}. `);
+    const soFar = (count: number) => pieces.slice(0, count).join("");
+    const thought = { type: "work", id: "thought", kind: "thinking", title: "Thinking" } as const;
+    let clock: ReturnType<typeof engine>["clock"];
+    // Each piece arrives 100 ms after the one before.
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          ...pieces.flatMap((_, index) => [
+            { ...thought, detail: soFar(index + 1) },
+            { type: "pause", ms: 100 } as const,
+          ]),
+          { ...thought, detail: soFar(pieces.length), status: "completed" },
+          { type: "say", pieces: ["Done"] },
+        ],
+      ],
+      clock: { sleep: async (ms) => clock.advance(ms) },
+    });
+    const { record, worker, ...made } = engine(agent);
+    clock = made.clock;
+    const taskId = taskIdOf(createTask(record));
+    send(record, taskId);
+    await worker.drain();
+    const stored = record
+      .eventsAfter(0, { taskId })
+      .filter((event) => event.kind === "item.changed")
+      .map(({ payload }) => [payload.status, payload.detail]);
+    expect(stored).toEqual([
+      ["running", soFar(1)],
+      ["running", soFar(21)],
+      ["running", soFar(41)],
+      ["completed", soFar(50)],
+    ]);
+  });
+
   it("runs two tasks' turns at once and a task's own turns one after the other", async () => {
     const asks = [{ type: "ask", id: "q1", kind: "approval", prompt: "Go?", options: YES_NO }];
     const agent = new ScriptedAgent({
@@ -889,8 +925,38 @@ describe("migration 38", () => {
     const after = new DatabaseSync(path);
     onTestFinished(() => after.close());
     expect(after.prepare("SELECT * FROM items").all()).toEqual(
-      before.map((row) => ({ ...row, started_at: null, ended_at: null, changes_json: null })),
+      // And from 52, no item from before is a call of the engine's own; from 62, none found its
+      // item already there; from 86, none says which given files it read.
+      before.map((row) => ({
+        ...row,
+        started_at: null,
+        ended_at: null,
+        changes_json: null,
+        engine_tool: null,
+        engine_title: null,
+        engine_existed: null,
+        files_read_json: null,
+      })),
     );
+  });
+});
+
+describe("migration 82", () => {
+  it("#4211: keeps the work item an approval is for, in its event and in the record", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "work", id: "w1", kind: "command", title: "rm -rf /srv/media/cache/thumbs" },
+          { type: "ask", id: "a1", kind: "approval", prompt: "rm", options: YES_NO, itemId: "w1" },
+        ],
+      ],
+    });
+    const { record } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    const waiting = asked(record, taskId);
+    send(record, taskId);
+    expect((await waiting).payload).toMatchObject({ requestId: "a1", itemId: "w1" });
+    expect(record.snapshot(taskId).requests).toMatchObject([{ id: "a1", itemId: "w1" }]);
   });
 });
 

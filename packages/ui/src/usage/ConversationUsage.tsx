@@ -5,8 +5,8 @@
 // refused. A system notification waits for the notifications design.
 
 import { BUDGET_WARN_PERCENT, LIMIT_NOTE_PERCENT, type Bot } from "@clawtrate/core";
-import { useState } from "react";
-import { useClawtrateState } from "../bridge.tsx";
+import { memo, useState } from "react";
+import { shallowEqual, useClawtrateSelector } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
 import { requestUsagePage } from "./navigation.ts";
 import { useNow } from "./parts.tsx";
@@ -14,10 +14,10 @@ import { asOf, budgetOf, limitNoteWords, reachedLine, stillClosed, warnedLine } 
 import "./usage.css";
 
 /** Between 80 and 100 percent of the bot's budget: one grey line at the end of its open task (F-396). */
-export function BudgetLine({ bot }: { bot: Bot }) {
-  const state = useClawtrateState();
+export const BudgetLine = memo(function BudgetLine({ bot }: { bot: Bot }) {
+  const usage = useClawtrateSelector((state) => state.usage);
   const now = useNow();
-  const own = budgetOf(state.usage, bot.id, now);
+  const own = budgetOf(usage, bot.id, now);
   const count = own?.count;
   if (!own || own.percent === null || !count || count.used === null) return null;
   if (own.percent < BUDGET_WARN_PERCENT || own.percent >= 100) return null;
@@ -26,7 +26,7 @@ export function BudgetLine({ bot }: { bot: Bot }) {
       {warnedLine(bot.name, own.budget, { ...count, used: count.used }, own.percent)}
     </p>
   );
-}
+});
 
 const day = (at: number) =>
   new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -35,15 +35,17 @@ const day = (at: number) =>
 const providerOf = (bot: Bot) => (bot.model?.includes("/") ? bot.model.split("/")[0]! : null);
 
 /** Notes above the composer: the budget reached, and a provider's reported limit near or reached. */
-export function UsageNotes({ bot, canSet }: { bot: Bot; canSet: boolean }) {
-  const state = useClawtrateState();
+export const UsageNotes = memo(function UsageNotes({ bot }: { bot: Bot }) {
+  const { usage, bindings } = useClawtrateSelector(
+    (state) => ({ usage: state.usage, bindings: state.accounts.bindings }),
+    shallowEqual,
+  );
   const now = useNow();
   // Each closed note's window and the figure it was closed at.
   const [closed, setClosed] = useState<ReadonlyMap<string, number>>(new Map());
-  const own = budgetOf(state.usage, bot.id, now);
-  const provider =
-    state.accounts.bindings.find((each) => each.botId === bot.id)?.provider ?? providerOf(bot);
-  const limits = state.usage?.limits;
+  const own = budgetOf(usage, bot.id, now);
+  const provider = bindings.find((each) => each.botId === bot.id)?.provider ?? providerOf(bot);
+  const limits = usage?.limits;
   const near =
     provider && limits?.status === "ok"
       ? limits.providers
@@ -107,19 +109,17 @@ export function UsageNotes({ bot, canSet }: { bot: Bot; canSet: boolean }) {
       {reached && (
         <div className="c-composer-note" role="status" data-testid="budget-reached-note">
           <p>{reachedLine(bot.name, own.budget)}</p>
-          {canSet && (
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              data-testid="raise-from-composer"
-              onClick={() => requestUsagePage(bot.id, true)}
-            >
-              Raise budget
-            </button>
-          )}
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            data-testid="raise-from-composer"
+            onClick={() => requestUsagePage(bot.id, true)}
+          >
+            Raise budget
+          </button>
         </div>
       )}
     </div>
   );
-}
+});

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { pageCalls } from "./calls/record.ts";
 import { readMeta, writeMeta } from "./schema.ts";
 import { stateView, toMessages } from "./state.ts";
 import {
@@ -33,6 +34,10 @@ export const toEvent = (row: Record<string, unknown>): StoredEvent => ({
   payload: JSON.parse(String(row.payload_json)) as StoredEvent["payload"],
 });
 
+/** The last sequence whose events were pruned: any after it is still kept. */
+export const prunedThrough = (db: DatabaseSync): number =>
+  Number(readMeta(db, PRUNED_THROUGH) ?? 0);
+
 /** The last sequence ever given out, including events since pruned. */
 export function headSequence(db: DatabaseSync): number {
   const row = db.prepare("SELECT seq FROM sqlite_sequence WHERE name = 'events'").get();
@@ -60,7 +65,17 @@ export function eventsAfter(
   return rows.map(toEvent);
 }
 
-type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlier">;
+type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlier" | "calls">;
+
+/** The same visibility rule for a page and the continuation of a single message. */
+const GIVEN = "AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)";
+
+export function givenMessage(db: DatabaseSync, taskId: string, id: string): Message | undefined {
+  const row = db
+    .prepare(`SELECT * FROM messages WHERE task_id = ? AND id = ? ${GIVEN}`)
+    .get(taskId, id);
+  return row === undefined ? undefined : toMessages(db, [row])[0];
+}
 
 /**
  * The newest `limit` messages of the task before the message at ordinal `before` (or the newest of
@@ -77,7 +92,7 @@ export function opening(db: DatabaseSync, taskId: string): Message | undefined {
   const row = db
     .prepare(
       `SELECT * FROM messages WHERE task_id = ? AND role <> 'system'
-         AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)
+         ${GIVEN}
          AND ordinal > COALESCE((SELECT max(ordinal) FROM messages WHERE task_id = ?
            AND json_extract(line_json, '$.kind') = 'fresh-start'), -9007199254740991)
        ORDER BY ordinal LIMIT 1`,
@@ -94,7 +109,7 @@ export function page(
   const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false, given = false } = options;
   // With `given`, only what a bot's agent program was given: no message of a person's (sent here,
   // not imported) that has no handover mark.
-  const ungiven = given ? "AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)" : "";
+  const ungiven = given ? GIVEN : "";
   const rows = db
     .prepare(
       `SELECT * FROM messages WHERE task_id = ? AND ordinal < ? ${ungiven}
@@ -118,13 +133,41 @@ export function page(
     db
       .prepare(`${rows} WHERE turn_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`)
       .all(JSON.stringify(turns.map((turn) => turn.id)));
+  const earlier = rows.length > limit;
   return {
     messages,
     turns,
     items: ofTurns(ITEMS).map(toItem),
     requests: ofTurns("SELECT * FROM requests").map(toRequest),
-    earlier: rows.length > limit,
+    earlier,
+    // A bot's agent reads no calls: only what is served.
+    calls: given ? [] : callsAmong(db, taskId, messages, { before, earlier, atWork }),
   };
+}
+
+/**
+ * The calls a page of `messages` shows: those its messages were said in, those started from its
+ * first message (from the task's start on its first page) up to the message it stops before, and
+ * with `atWork` the call on.
+ */
+function callsAmong(
+  db: DatabaseSync,
+  taskId: string,
+  messages: readonly Message[],
+  page: { before: number; earlier: boolean; atWork: boolean },
+) {
+  const said = [...new Set(messages.flatMap((message) => (message.call ? [message.call.id] : [])))];
+  const from = page.earlier ? (messages[0]?.createdAt ?? 0) : Number.MIN_SAFE_INTEGER;
+  const next =
+    page.before === Number.MAX_SAFE_INTEGER
+      ? undefined
+      : db
+          .prepare(
+            "SELECT created_at FROM messages WHERE task_id = ? AND ordinal >= ? ORDER BY ordinal LIMIT 1",
+          )
+          .get(taskId, page.before);
+  const to = next === undefined ? Number.MAX_SAFE_INTEGER : Number(next.created_at);
+  return pageCalls(db, taskId, { said, from, to, live: page.atWork });
 }
 
 /**
@@ -141,15 +184,24 @@ export function snapshot(db: DatabaseSync, taskId: string, limit?: number): Snap
           items: itemsOf(db, taskId),
           requests: requestsOf(db, taskId),
           earlier: false,
+          calls: pageCalls(db, taskId, {
+            said: [],
+            from: Number.MIN_SAFE_INTEGER,
+            to: Number.MAX_SAFE_INTEGER,
+            live: true,
+          }),
         }
       : page(db, taskId, { limit, atWork: true });
   return { sequence: headSequence(db), task: view.task(taskId), ...rest };
 }
 
-/** The events since the cursor when they are few and still kept, else a snapshot. */
+/**
+ * The events since the cursor when they are few and still kept, else a snapshot. A task that is gone
+ * is a snapshot too: a bot's purge takes its tasks without an event that names each.
+ */
 export function follow(db: DatabaseSync, cursor: FollowCursor): FollowResult {
-  const prunedThrough = Number(readMeta(db, PRUNED_THROUGH) ?? 0);
-  if (cursor.after < prunedThrough || cursor.after > headSequence(db)) {
+  const gone = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(cursor.taskId) === undefined;
+  if (gone || cursor.after < prunedThrough(db) || cursor.after > headSequence(db)) {
     return { mode: "snapshot", snapshot: snapshot(db, cursor.taskId, cursor.limit) };
   }
   const gap = db
@@ -180,7 +232,7 @@ export function prune(db: DatabaseSync, now: number): number {
     .get(now - EVENT_RETENTION_MS);
   const through =
     keep?.sequence === null || keep === undefined ? headSequence(db) : Number(keep.sequence) - 1;
-  if (through <= Number(readMeta(db, PRUNED_THROUGH) ?? 0)) return 0;
+  if (through <= prunedThrough(db)) return 0;
   writeMeta(db, PRUNED_THROUGH, through);
   return Number(db.prepare("DELETE FROM events WHERE sequence <= ?").run(through).changes);
 }

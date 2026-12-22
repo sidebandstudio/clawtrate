@@ -10,14 +10,19 @@ const codes = {
   "/": "Slash",
 };
 
-export type MenuShortcut = { key: string; code: string; metaKey: boolean; ctrlKey: boolean };
+export type MenuShortcut = {
+  key: string;
+  code: string;
+  metaKey: boolean;
+  ctrlKey: boolean;
+  shiftKey?: true;
+};
 
 export function isMenuShortcut(input: Pick<Input, "key" | "meta" | "control" | "shift" | "alt">) {
   return (
     (input.meta || input.control) &&
-    !input.shift &&
     !input.alt &&
-    Object.hasOwn(codes, input.key.toUpperCase())
+    (input.shift ? input.key.toUpperCase() === "Y" : Object.hasOwn(codes, input.key.toUpperCase()))
   );
 }
 
@@ -26,6 +31,8 @@ export function applicationMenu(
   packaged: boolean,
   run: (shortcut: MenuShortcut) => void,
   openExternally: (url: string) => void,
+  /** Edit › Undo, and Cmd/Ctrl+Z: the window runs the Undo it offers, else its own text undo. */
+  undo: () => void = () => {},
 ): Item[] {
   const mac = platform === "darwin";
   const shortcut = (label: string, key: keyof typeof codes): Item => ({
@@ -55,7 +62,8 @@ export function applicationMenu(
     });
   }
   const edit: Item[] = [
-    { role: "undo" },
+    // Not the undo role: the window decides first, so the key runs Clawtrate's Undo once (#3355).
+    { id: "undo", label: "Undo", accelerator: "CmdOrCtrl+Z", click: undo },
     { role: "redo" },
     separator,
     { role: "cut" },
@@ -69,6 +77,11 @@ export function applicationMenu(
     separator,
     shortcut("Find", "F"),
     shortcut("Search…", "K"),
+    {
+      label: "Change Theme…",
+      accelerator: "CmdOrCtrl+Shift+Y",
+      click: () => run({ key: "Y", code: "KeyY", metaKey: mac, ctrlKey: !mac, shiftKey: true }),
+    },
   );
   if (mac)
     edit.push(separator, {

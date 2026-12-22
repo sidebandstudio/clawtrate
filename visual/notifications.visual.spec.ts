@@ -4,6 +4,7 @@
 // Details. The fixture's host is a stand-in: no system notification is shown, and one
 // can't be pictured here.
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { onEngine } from "./bots-helpers.ts";
 import {
   contextFor,
@@ -29,7 +30,8 @@ type Stand = {
     botId: string;
     taskKey: string;
     sessionId: string;
-    card: null;
+    card: "question" | "approval" | null;
+    requestId?: string;
   }): void;
 };
 const stand = (page: Page) =>
@@ -161,6 +163,97 @@ test.describe("what the host is told and what a notification opens", () => {
     await expect(page.locator(".title-pill").first()).toContainText("Heat pump vs. gas furnace");
     await expect.poll(async () => (await stand(page))?.shownBot).toBe("clawtrate-main-bot");
   });
+
+  test("F-207: of two cards waiting in a task, a notification focuses the one it named, and one already answered none", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=run-waiting&${OTTO_DISK}&panel=closed&notify=on`);
+    const disk = "agent:otto:disk-space";
+    // An older question waits beside the approval: Review would go to it first.
+    const approvalId = await page.evaluate((key) => {
+      const fixture = (
+        window as unknown as {
+          clawtrateFixture: {
+            getState(): ClawtrateState;
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+          };
+        }
+      ).clawtrateFixture;
+      const approval = fixture.getState().transcripts[key]!.approvals[0]!;
+      fixture.setState((state) => {
+        const transcript = state.transcripts[key]!;
+        return {
+          ...state,
+          transcripts: {
+            ...state.transcripts,
+            [key]: {
+              ...transcript,
+              questions: [
+                {
+                  id: "question-old",
+                  runId: "run-live",
+                  status: "pending",
+                  questions: [
+                    {
+                      id: "which",
+                      header: "Which",
+                      question: "Which disk first?",
+                      options: [
+                        { index: 0, label: "The media disk", description: null, value: null },
+                      ],
+                      optionsOmitted: 0,
+                      multiSelect: false,
+                      allowsOther: true,
+                    },
+                  ],
+                  createdAt: (approval.createdAt ?? Date.now()) - 60_000,
+                  expiresAt: null,
+                  answers: null,
+                  submitting: false,
+                  error: null,
+                  raw: null,
+                  ordinary: true,
+                  sent: null,
+                  settledBy: [],
+                },
+              ],
+            },
+          },
+        };
+      });
+      return approval.id;
+    }, disk);
+    await expect(page.locator('.transcript .card.request[data-pending="true"]')).toHaveCount(2);
+    const gateway = (await gatewayOf(page))!;
+    const session = await sessionOf(page, "otto", disk);
+    const choose = (requestId: string) =>
+      page.evaluate(
+        ([gatewayId, taskKey, sessionId, id]) =>
+          (window as unknown as { clawtrateNotifications: Stand }).clawtrateNotifications.choose({
+            gatewayId: gatewayId!,
+            botId: "otto",
+            taskKey: taskKey!,
+            sessionId: sessionId!,
+            card: "approval",
+            requestId: id!,
+          }),
+        [gateway, disk, session, requestId],
+      );
+    const approvalFocused = page.locator('[data-testid="approval-card"]:focus-within');
+    const questionFocused = page.locator('[data-testid="question-card"]:focus-within');
+
+    await choose(approvalId);
+    await expect(approvalFocused).toHaveCount(1);
+    await expect(questionFocused).toHaveCount(0);
+
+    // A request answered meanwhile: the task opens, and no other card takes focus in its place.
+    await page.getByTestId("transcript").focus();
+    await choose("turn-gone:call-gone");
+    await settle(page);
+    await expect(page.getByTestId("transcript")).toBeFocused();
+    await expect(questionFocused).toHaveCount(0);
+    await expect(approvalFocused).toHaveCount(0);
+  });
 });
 
 test.describe("1440 dark", () => {
@@ -206,7 +299,12 @@ const kept = (page: Page) =>
     (
       window as unknown as {
         clawtrateNotifications: {
-          get(): Promise<{ quiet: unknown; tasks: { taskKey: string; on: boolean }[] }>;
+          get(): Promise<{
+            enabled: boolean;
+            off: string[];
+            quiet: unknown;
+            tasks: { taskKey: string; on: boolean }[];
+          }>;
         };
       }
     ).clawtrateNotifications.get(),
@@ -317,6 +415,100 @@ test.describe("quiet hours", () => {
   test("F-203: the web preview has no quiet hours", async ({ page }) => {
     const settings = await conversationSettings(page, null);
     await expect(settings.getByTestId("quiet-hours")).toHaveCount(0);
+  });
+});
+
+test.describe("notifications on this Mac", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("F-788: on by default above quiet hours; off keeps quiet hours, bot and task values and shows them disabled", async ({
+    page,
+  }) => {
+    const settings = await conversationSettings(page, "quiet");
+    const mac = settings.getByRole("switch", { name: "Notifications on this Mac" });
+    const quiet = settings.getByRole("switch", { name: "Quiet hours" });
+    const from = settings.getByLabel("From", { exact: true });
+    const to = settings.getByLabel("To", { exact: true });
+    await expect(mac).toHaveAttribute("aria-checked", "true");
+    await expect(mac).toHaveAccessibleDescription(
+      "Turns off system notifications here without changing your bots, tasks or quiet hours. Unread marks stay. Kept on this device.",
+    );
+    await expect(quiet).toHaveAttribute("aria-checked", "true");
+    await expect(quiet).toBeEnabled();
+    await expect(from).toBeEnabled();
+    await expect(to).toBeEnabled();
+    // Turn off via keyboard.
+    await mac.focus();
+    await page.keyboard.press("Space");
+    await expect(mac).toHaveAttribute("aria-checked", "false");
+    await expect(settings.getByTestId("b-announcer")).toHaveText("Notifications off on this Mac");
+    await expect.poll(async () => (await kept(page)).enabled).toBe(false);
+    // Quiet hours keeps its checked value and times, disabled with one grey line.
+    await expect(quiet).toHaveAttribute("aria-checked", "true");
+    await expect(quiet).toBeDisabled();
+    await expect(from).toBeDisabled();
+    await expect(to).toBeDisabled();
+    await expect(settings.getByText("Notifications are off on this Mac.")).toBeVisible();
+    // Turn back on: quiet hours is active again with its saved times.
+    await mac.focus();
+    await page.keyboard.press("Enter");
+    await expect(mac).toHaveAttribute("aria-checked", "true");
+    await expect(settings.getByTestId("b-announcer")).toHaveText("Notifications on for this Mac");
+    await expect(quiet).toHaveAttribute("aria-checked", "true");
+    await expect(quiet).toBeEnabled();
+    await expect(from).toBeEnabled();
+    await expect(to).toBeEnabled();
+  });
+
+  test("F-788: a failed toggle puts Notifications on this Mac back and says so; absent in web preview", async ({
+    page,
+  }) => {
+    const settings = await conversationSettings(page, "failing");
+    const mac = settings.getByRole("switch", { name: "Notifications on this Mac" });
+    await mac.click();
+    await expect(settings.getByRole("alert")).toHaveText("Couldn't keep this on this device.");
+    await expect(mac).toHaveAttribute("aria-checked", "true");
+    const web = await conversationSettings(page, null);
+    await expect(web.getByTestId("device-notifications")).toHaveCount(0);
+  });
+
+  test("F-788: while off on this Mac, a bot's switch and a task's choice keep their values and show disabled", async ({
+    page,
+  }) => {
+    await openFixture(page, `${PANE}&notify=bot-off`);
+    const botToggle = page.getByRole("switch", { name: "Notifications" });
+    await expect(botToggle).toHaveAttribute("aria-checked", "false");
+    await expect(botToggle).toBeEnabled();
+    // Turn off Notifications on this Mac via the host stand-in.
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateNotifications: { setEnabled(on: boolean): Promise<unknown> };
+        }
+      ).clawtrateNotifications.setEnabled(false),
+    );
+    await expect(botToggle).toHaveAttribute("aria-checked", "false");
+    await expect(botToggle).toBeDisabled();
+    await expect(
+      page.getByTestId("bot-notifications").getByText("Notifications are off on this Mac."),
+    ).toBeVisible();
+    // Task details keeps its choice, disabled with the grey line.
+    await openFixture(page, `${DETAILS}&notify=task-off`);
+    const taskSelect = page.getByTestId("task-notify-select");
+    await expect(taskSelect).toHaveAccessibleName("Notifications: Off");
+    await expect(taskSelect).toBeEnabled();
+    await page.evaluate(() =>
+      (
+        window as unknown as {
+          clawtrateNotifications: { setEnabled(on: boolean): Promise<unknown> };
+        }
+      ).clawtrateNotifications.setEnabled(false),
+    );
+    await expect(taskSelect).toHaveAccessibleName("Notifications: Off");
+    await expect(taskSelect).toBeDisabled();
+    await expect(page.getByTestId("task-notify-off")).toHaveText(
+      "Notifications are off on this Mac.",
+    );
   });
 });
 
@@ -815,20 +1007,28 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`quiet hours and a task's own setting, dark ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    for (const [name, notify] of [
-      ["off", "on"],
-      ["on", "quiet"],
-    ] as const)
-      test(`F-203: quiet hours ${name} in Settings, ${size.name}`, async ({ page }) => {
-        const settings = await conversationSettings(page, notify);
-        const row = settings.getByTestId("quiet-hours");
-        await expect(row.getByRole("switch", { name: "Quiet hours" })).toHaveAttribute(
-          "aria-checked",
-          name === "on" ? "true" : "false",
-        );
-        await row.scrollIntoViewIfNeeded();
-        await picture(page, `quiet-hours-${name}-dark-${size.name}.png`);
-      });
+    test(`F-203: quiet hours on in Settings, ${size.name}`, async ({ page }) => {
+      const settings = await conversationSettings(page, "quiet");
+      const row = settings.getByTestId("quiet-hours");
+      await expect(row.getByRole("switch", { name: "Quiet hours" })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+      await row.scrollIntoViewIfNeeded();
+      await picture(page, `quiet-hours-on-dark-${size.name}.png`);
+    });
+
+    test(`F-788: Notifications on this Mac off in Settings › General, ${size.name}`, async ({
+      page,
+    }) => {
+      const settings = await conversationSettings(page, "quiet");
+      const mac = settings.getByRole("switch", { name: "Notifications on this Mac" });
+      await mac.click();
+      await expect(mac).toHaveAttribute("aria-checked", "false");
+      await expect(settings.getByRole("switch", { name: "Quiet hours" })).toBeDisabled();
+      await settings.getByTestId("quiet-hours").scrollIntoViewIfNeeded();
+      await picture(page, `notifications-mac-off-dark-${size.name}.png`);
+    });
 
     for (const [name, notify, shown] of [
       ["bot", "on", "Otto's own (On)"],

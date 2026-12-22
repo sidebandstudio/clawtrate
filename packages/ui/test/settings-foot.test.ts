@@ -18,13 +18,13 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { useOpenClawPages } from "../src/bots/OpenClawSection.tsx";
 import { saveLine, settingValueWords } from "../src/bots/SettingsFoot.tsx";
 
-const info: HostInfo = { kind: "desktop", version: "test", devGateway: null, fullControl: true };
+const info: HostInfo = { kind: "desktop", version: "test" };
 const admin: ConnectionState = {
   ...initialState.connection,
   status: "connected",
   scopes: ["operator.read", "operator.write", "operator.admin"],
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   serverVersion: "2026.11.12",
 };
 
@@ -130,7 +130,7 @@ describe("F-620: Settings › OpenClaw's foot", () => {
   });
 
   it("without admin access, Save and restart and the choices can't be pressed", () => {
-    const read = { ...admin, canAdmin: false, scopes: ["operator.read"] };
+    const read = { ...admin, canManage: false, scopes: ["operator.read"] };
     const html = render(
       {
         gatewayId: "gateway-a",

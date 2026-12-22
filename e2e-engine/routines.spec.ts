@@ -247,6 +247,86 @@ test("live: another viewer's delete takes the row away, and an open page says it
   expect(await readBack(open.id)).toBeNull();
 });
 
+test("a pause and a delete are said with Undo, and Undo puts each back: the deleted routine comes back with its runs", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Burnet");
+  const made = await seedRoutine(url(), { botId, name: "Burnet log", schedule: HOURLY });
+  await runNow(made.id);
+  await expect.poll(async () => (await runsOf(made.id)).runs.length).toBe(1);
+  await openRoutines(page);
+  const notice = view(page).getByTestId("rail-notice");
+  // Paused from its switch; Undo turns it on again, on the engine.
+  await row(page, made.name).getByRole("switch").click();
+  await expect(notice).toContainText("Paused “Burnet log”");
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log”");
+  await expect.poll(async () => (await readBack(made.id))?.enabled).toBe(true);
+  // Deleted from its row's menu at once, with no confirmation: the engine keeps it, so Undo is
+  // offered and puts it back.
+  await row(page, made.name).locator(".r-row-main").click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
+  await expect(page.getByTestId("routine-delete")).toHaveCount(0);
+  await expect(row(page, made.name)).toHaveCount(0);
+  expect(await readBack(made.id)).toBeNull();
+  await expect(notice).toContainText("Deleted “Burnet log”");
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log”");
+  await expect(row(page, made.name)).toBeVisible();
+  expect(await readBack(made.id)).toMatchObject({ name: made.name, enabled: true });
+  expect((await runsOf(made.id)).runs).toHaveLength(1);
+});
+
+test("a pause's Undo leaves the routine paused once another viewer resumed and paused it again", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Hollowmere");
+  const made = await seedRoutine(url(), { botId, name: "Hollowmere hour", schedule: HOURLY });
+  await openRoutines(page);
+  const notice = view(page).getByTestId("rail-notice");
+  const toggle = row(page, made.name).getByRole("switch");
+  await toggle.click();
+  await expect(notice).toContainText("Paused “Hollowmere hour”");
+  // Another viewer resumes it, then pauses it again: the same state, but that viewer's pause.
+  expect((await act("setRoutineEnabled", { id: made.id, enabled: true })).status).toBe("saved");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  expect((await act("setRoutineEnabled", { id: made.id, enabled: false })).status).toBe("saved");
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(
+    notice.getByText("Couldn't resume: it changed meanwhile.", { exact: true }),
+  ).toBeVisible();
+  expect((await readBack(made.id))?.enabled).toBe(false);
+  await expect(toggle).toHaveAttribute("aria-checked", "false");
+});
+
+test("a delete's Undo can't put back another viewer's delete, once that viewer put it back and deleted it again", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Bramblefen");
+  const made = await seedRoutine(url(), { botId, name: "Bramblefen hour", schedule: HOURLY });
+  await openRoutines(page);
+  const notice = view(page).getByTestId("rail-notice");
+  await row(page, made.name).locator(".r-row-main").click({ button: "right" });
+  await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
+  await expect(notice).toContainText("Deleted “Bramblefen hour”");
+  // Another viewer puts it back, then deletes it again.
+  const other = await seedCommand<{ status: string }>(url(), (stamp, state) => ({
+    type: "restoreRoutine",
+    id: made.id,
+    listedOn: state.connection.hello,
+    stamp,
+  }));
+  expect(other.status).toBe("restored");
+  await expect(row(page, made.name)).toBeVisible();
+  expect((await act("removeRoutine", { id: made.id })).status).toBe("removed");
+  await expect(row(page, made.name)).toHaveCount(0);
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(notice).toContainText("Couldn't put back “Bramblefen hour”: it changed meanwhile.");
+  expect(await readBack(made.id)).toBeNull();
+  await expect(row(page, made.name)).toHaveCount(0);
+});
+
 test("F-024: a routine fires on the engine's own schedule: its run and its bot show working until the turn ends, and the run stays in its history", async ({
   page,
 }) => {
@@ -311,11 +391,12 @@ test("F-193: a routine's latest run and the bot's tasks share the sidebar cap in
   await botRow(page, "Woad").click();
   // Its main conversation is one of the rows, as Main.
   const tasks = tasksOf(page, "Woad").locator('[data-testid="task"], [data-testid="main-task"]');
-  await expect(tasks).toHaveCount(6);
+  await expect(tasks).toHaveCount(4);
   await expect(tasks.filter({ hasText: made.name })).toHaveCount(0);
   await runNow(made.id);
-  await expect(tasks.first()).toContainText(made.name);
-  await expect(tasks).toHaveCount(6);
+  await expect(tasks.first()).toHaveAccessibleName("Main");
+  await expect(tasks.nth(1)).toContainText(made.name);
+  await expect(tasks).toHaveCount(4);
 });
 
 test("F-190 F-193: a run opens its conversation as the run sent it, from the routine's page and from the rail", async ({

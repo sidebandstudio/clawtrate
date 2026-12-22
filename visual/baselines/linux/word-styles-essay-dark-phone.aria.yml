@@ -1,0 +1,123 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
+    - group "You":
+      - paragraph: Send the moss essay, the work list, the readings tables and the crew rota.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here they are.
+    - button "moss-essay.docx, Word document, 6.6 KB. Open in the Work pane.": moss-essay.docx Word document · 6.6 KB
+    - button "Save moss-essay.docx": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "work-list.docx, Word document, 6 KB. Open in the Work pane.": work-list.docx Word document · 6 KB
+    - button "Save work-list.docx": Save
+    - status
+    - button "readings-tables.docx, Word document, 11 KB. Open in the Work pane.": readings-tables.docx Word document · 11 KB
+    - button "Save readings-tables.docx": Save
+    - status
+    - button "crew-rota.docx, Word document, 5.9 KB. Open in the Work pane.": crew-rota.docx Word document · 5.9 KB
+    - button "Save crew-rota.docx": Save
+    - status
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Bot settings"
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Details"
+  - tabpanel "Library":
+    - button "Back to this task's files"
+    - heading "moss-essay.docx" [level=3]
+    - button "About moss-essay.docx"
+    - button "Outline"
+    - button "Find in this file"
+    - button "Save moss-essay.docx"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 5 of 8
+    - button "Next file"
+    - region "moss-essay.docx":
+      - group "Page 1 of 1":
+        - heading "Moss on the North Wall" [level=1]:
+          - strong: Moss on the North Wall
+        - paragraph:
+          - emphasis: A season of counts on the old field station
+        - paragraph:
+          - text: Moss grows where little else will. On the station's north wall it covers
+          - strong: forty square metres
+          - text: of stone that the sun never reaches, and it has done so,
+          - emphasis: as far as anyone remembers
+          - text: ", since the wall was built."
+        - heading "What the counts show" [level=2]:
+          - strong:
+            - emphasis: What the counts show
+        - paragraph:
+          - text: Each month we counted the cushions in four squares marked on the wall. The counts rose through the wet months and fell back only a little in the dry ones, which is
+          - emphasis: not
+          - text: what we expected.
+        - paragraph:
+          - emphasis: A wall that stays damp is a wall that stays green. The moss does not mind the cold; it minds the sun.
+        - paragraph:
+          - strong: The crew's lead note, bold by its style.
+        - paragraph: The same note in a style based on it that turns bold off.
+  - status
+- status

@@ -9,6 +9,7 @@ import {
   nextRuns,
   openingDraft,
   problems,
+  nextRunLine,
   schedulePreview,
   shortestGap,
   usualZone,
@@ -418,6 +419,33 @@ describe("F-196: a new routine's time zone", () => {
     expect(multiTimeCron).toContain("Next: Wed Nov 18, 4:00 PM");
     expect(multiTimeCron).toContain("then Thu Nov 19 8:00 AM, 4:00 PM.");
   });
+
+  it("F-353: the schedule's line names its next run in short: the day and the time", () => {
+    // Read in this device's own zone, whichever it is.
+    const here = viewerZone();
+    const start = zonedTime(2026, 11, 18, 10, 0, here);
+    const line = (over: Partial<Draft>, at = start) =>
+      nextRunLine(draft(over), at, "this Mac").text;
+    expect(line({ when: "weekdays", time: "08:00", tz: here })).toBe(
+      "Next run · Thu Nov 19 at 8:00 AM",
+    );
+    expect(line({ when: "every", count: "15", unit: "minutes" })).toBe(
+      "Next run · Wed Nov 18 at 10:15 AM",
+    );
+    expect(line({ cron: "0 8,16 * * *", tz: here }, zonedTime(2026, 11, 18, 15, 0, here))).toBe(
+      "Next run · Wed Nov 18 at 4:00 PM",
+    );
+    expect(line({ when: "once", date: "2026-11-20", time: "09:30" })).toBe(
+      "Next run · Fri Nov 20 at 9:30 AM",
+    );
+    // Kept in another zone: the time here beside it.
+    const away = here === "Asia/Tokyo" ? "Pacific/Honolulu" : "Asia/Tokyo";
+    expect(line({ when: "daily", time: "08:00", tz: away })).toMatch(
+      /^Next run · \w{3} \w{3} \d{1,2} at 8:00 AM \(\d{1,2}:\d{2}\s[AP]M your time\)$/u,
+    );
+    // With no next run, what it does in words.
+    expect(line({ when: "once", date: "2026-11-01", time: "09:00" })).toMatch(/^Runs once\b/u);
+  });
 });
 
 describe("the form's Repeats, to and from the engine's schedules", () => {
@@ -492,21 +520,30 @@ describe("the form's Repeats, to and from the engine's schedules", () => {
   });
 
   it("fills the form from a template, in the bot's usual zone, and makes nothing", () => {
-    const [morning, reading] = ROUTINE_TEMPLATES;
+    const [reading] = ROUTINE_TEMPLATES;
     const usual = [routine({ botId: "otto" })];
-    const filled = templateDraft(morning!, "otto", usual, NOW);
+    const filled = templateDraft(reading!, "otto", usual, NOW);
     expect(filled).toMatchObject({
       botId: "otto",
-      name: "Morning briefing",
-      when: "weekdays",
-      time: "08:00",
+      name: "Reading roundup",
+      text: "Find this week's best writing on what I'm working on. List five pieces, with a line on why each is worth reading.",
+      when: "weekly",
+      time: "17:00",
       tz: NY,
       from: null,
     });
-    expect(fieldsOfDraft(filled).schedule.expr).toBe("0 8 * * 1-5");
-    expect(fieldsOfDraft(templateDraft(reading!, "otto", usual, NOW)).schedule.expr).toBe(
-      "0 17 * * 3",
-    );
+    expect(fieldsOfDraft(filled).schedule.expr).toBe("0 17 * * 3");
+    expect(problems(filled, NOW)).toEqual({});
+  });
+
+  it("#3563: the Weekly tidy-up template asks the bot to merge, forget into its archive and tighten its skills, weekly on Sunday evening", () => {
+    const tidy = ROUTINE_TEMPLATES.find((template) => template.title === "Weekly tidy-up")!;
+    const filled = templateDraft(tidy, "otto", [routine({ botId: "otto" })], NOW);
+    expect(filled).toMatchObject({ botId: "otto", name: "Weekly tidy-up", when: "weekly" });
+    expect(filled.text).toMatch(/Merge memories/);
+    expect(filled.text).toMatch(/Forget .* archive/);
+    expect(filled.text).toMatch(/tighten your skills/);
+    expect(fieldsOfDraft(filled).schedule.expr).toBe("0 18 * * 0");
     expect(problems(filled, NOW)).toEqual({});
   });
 });

@@ -6,105 +6,94 @@
     - radio "System"
     - radio "Light" [checked]
     - radio "Dark"
+  - text: Drop a picture for a local wallpaper.
+  - button "Attach image"
+  - switch "Extended theme"
   - heading "Themes" [level=4]
+  - button "Import theme"
   - button "Add theme"
   - list "Themes":
     - listitem:
-      - button "Clawtrate" [pressed]
-      - button "Clawtrate, light" [pressed]
-      - button "Clawtrate, dark"
+      - button "Use Clawtrate" [pressed]: Clawtrate
       - button "Options for Clawtrate"
     - listitem:
-      - button "Iris"
-      - button "Iris, light"
-      - button "Iris, dark"
+      - button "Use Sundown": Sundown
+      - button "Options for Sundown"
+    - listitem:
+      - button "Use Iris": Iris
       - button "Options for Iris"
     - listitem:
-      - button "Ocean"
-      - button "Ocean, light"
-      - button "Ocean, dark"
+      - button "Use Ocean": Ocean
       - button "Options for Ocean"
     - listitem:
-      - button "Grove"
-      - button "Grove, light"
-      - button "Grove, dark"
+      - button "Use Grove": Grove
       - button "Options for Grove"
     - listitem:
-      - button "Ember"
-      - button "Ember, light"
-      - button "Ember, dark"
+      - button "Use Ember": Ember
       - button "Options for Ember"
     - listitem:
-      - button "Blossom"
-      - button "Blossom, light"
-      - button "Blossom, dark"
+      - button "Use Downtown": Downtown
+      - button "Options for Downtown"
+    - listitem:
+      - button "Use Blossom": Blossom
       - button "Options for Blossom"
     - listitem:
-      - button "Moonrise"
-      - button "Moonrise, light"
-      - button "Moonrise, dark"
+      - button "Use Moonrise": Moonrise
       - button "Options for Moonrise"
     - listitem:
-      - button "Lagoon"
-      - button "Lagoon, light"
-      - button "Lagoon, dark"
+      - button "Use Lagoon": Lagoon
       - button "Options for Lagoon"
     - listitem:
-      - button "Solstice"
-      - button "Solstice, light"
-      - button "Solstice, dark"
+      - button "Use Solstice": Solstice
       - button "Options for Solstice"
     - listitem:
-      - button "Graphite"
-      - button "Graphite, light"
-      - button "Graphite, dark"
+      - button "Use Graphite": Graphite
       - button "Options for Graphite"
     - listitem:
-      - button "Orchid"
-      - button "Orchid, light"
-      - button "Orchid, dark"
+      - button "Use Orchid": Orchid
       - button "Options for Orchid"
     - listitem:
-      - button "Afterglow"
-      - button "Afterglow, light"
-      - button "Afterglow, dark"
+      - button "Use Afterglow": Afterglow
       - button "Options for Afterglow"
-  - text: Your messages
+  - heading "Your messages" [level=4]
   - radiogroup "Your messages":
     - radio "Accent" [checked]
     - radio "Neutral"
-  - dialog "Add theme":
+  - heading "Sidebar pictures" [level=4]
+  - radiogroup "Sidebar pictures":
+    - radio "Small"
+    - radio "Medium" [checked]
+    - radio "Large"
+  - status
+- dialog "Add theme":
+  - banner:
     - heading "Add theme" [level=2]
+    - paragraph: Your new theme · Light
+    - button "Inspect"
+    - button "Minimize"
     - button "Close"
-    - group "Add theme using":
-      - button "Custom colors" [pressed]
-      - button "Import JSON"
-    - text: Theme name
-    - textbox "Theme name":
-      - /placeholder: My theme
-    - group "Appearance to edit":
-      - button "Light" [pressed]
-      - button "Dark"
-    - text: Background
-    - textbox "Background color": "#ffffff"
-    - code: "#ffffff"
-    - text: Sidebar
-    - textbox "Sidebar color": "#f6f6f5"
-    - code: "#f6f6f5"
-    - text: Accent
-    - textbox "Accent color": "#0a6e5c"
-    - code: "#0a6e5c"
-    - text: Your messages
-    - textbox "Your messages color": "#0a6e5c"
-    - code: "#0a6e5c"
-    - text: Text
-    - textbox "Text color": "#111213"
-    - code: "#111213"
-    - text: Secondary
-    - textbox "Secondary color": "#29ddbd"
-    - code: "#29ddbd"
-    - paragraph: Clawtrate adjusts contrast to keep text readable.
+  - text: Theme name
+  - textbox "Theme name":
+    - /placeholder: My theme
+  - group "Appearance to edit":
+    - button "Light" [pressed]
+    - button "Dark"
+  - radiogroup "Color controls":
+    - radio "Simple" [checked]
+    - radio "Advanced"
+  - button "Show where Background is used": Background
+  - textbox "Background color": "#ffffff"
+  - code: "#ffffff"
+  - button "Show where Accent is used": Accent
+  - textbox "Accent color": "#0a6e5c"
+  - code: "#0a6e5c"
+  - paragraph: "Worked out from these:"
+  - text: Cards and menus Muted text Your messages
+  - paragraph: 2 more colors are set in Advanced.
+  - contentinfo:
+    - paragraph:
+      - text: Text stays readable.
+      - button "About Text stays readable"
     - button "Cancel"
     - button "Save theme"
-  - status
 - status

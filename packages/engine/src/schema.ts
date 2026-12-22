@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 
 /** Numbered in order; a migration never changes once released. */
-const MIGRATIONS: { version: number; sql: string }[] = [
+export const MIGRATIONS: { version: number; sql: string }[] = [
   {
     version: 1,
     sql: `
@@ -920,11 +920,602 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE tasks ADD COLUMN can_use_mac INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 50,
+    // What a refusal is about, when a client acts on it, so a repeat answers with it too. Null on
+    // every receipt from before, which answers with its sentence alone, as it did.
+    sql: "ALTER TABLE receipts ADD COLUMN refused_kind TEXT;",
+  },
+  { version: 51, sql: "ALTER TABLE messages ADD COLUMN quotes_json TEXT;" },
+  {
+    version: 52,
+    // A call of the engine's own tool, as its handler took it: the tool, and the title of the
+    // record it acted on then. Null on every item before, on any other call, and on an import.
+    sql: `
+      ALTER TABLE items ADD COLUMN engine_tool TEXT;
+      ALTER TABLE items ADD COLUMN engine_title TEXT;
+      `,
+  },
+  {
+    version: 53,
+    // Each attempt to start a turn's work, so a start finds after any restart whether the turn's
+    // input never went to its agent, went, or was taken. `phase`: `queued` (put back by a restart,
+    // not begun), `claimed` (begun, its input not yet given), `sending` (written, flushed, before
+    // the input goes), `accepted` (the agent answered on it), `ended`. `recovered_at` is set on an
+    // attempt a restart put back. The first attempt's `started_at` is when the turn's time limit
+    // counts from; `subscription_id`, `model` and `folder` (a digest of its path, never the path)
+    // are what it began on.
+    sql: `
+      CREATE TABLE turn_attempts (
+        turn_id TEXT NOT NULL REFERENCES turns(id) ON DELETE CASCADE,
+        generation INTEGER NOT NULL,
+        phase TEXT NOT NULL,
+        recovered_at INTEGER,
+        started_at INTEGER,
+        subscription_id TEXT,
+        model TEXT,
+        folder TEXT,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (turn_id, generation)
+      );
+    `,
+  },
+  {
+    version: 54,
+    // `removed_at`: a routine the person deleted, kept with its runs for an hour so Undo can put it
+    // back; then purged. Null on every routine that is not deleted. `change_id`: the id of its last
+    // pause, resume, delete or put-back, so an Undo undoes only the change it was made for; null
+    // until the first.
+    sql: `
+      ALTER TABLE check_ins ADD COLUMN removed_at INTEGER;
+      ALTER TABLE check_ins ADD COLUMN change_id TEXT;
+    `,
+  },
+  {
+    version: 55,
+    // What a restart did to a turn it found at work (`TurnRecovery` in `wire/frames.ts`), as JSON:
+    // kept on the turn's own row, so it outlives the events that told it. Null on every turn
+    // before, and on one no restart found at work. An approval the restart closed is marked 1 on
+    // its own row (`closedByRestart`); null on every other.
+    sql: `
+      ALTER TABLE turns ADD COLUMN recovery_json TEXT;
+      ALTER TABLE requests ADD COLUMN closed_by_restart INTEGER;
+    `,
+  },
+  {
+    version: 56,
+    // A call with a task's bot (`calls/record.ts`): never a sound, only what the call was.
+    // `started_by` is the device that started it, null for the owner's own app; `ended` is null
+    // while it is on, then `hung-up` or `disconnected`. One call on a task at a time. A message
+    // said in a call, or a reply to its words, names it (`messages.call_id`); null on every other.
+    sql: `
+      CREATE TABLE calls (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        bot_id TEXT NOT NULL,
+        started_by TEXT,
+        started_at INTEGER NOT NULL,
+        ended_at INTEGER,
+        ended TEXT CHECK (ended IN ('hung-up', 'disconnected')),
+        incomplete INTEGER NOT NULL DEFAULT 0,
+        subject TEXT,
+        speech TEXT NOT NULL,
+        voice TEXT,
+        pace REAL NOT NULL,
+        feedback TEXT CHECK (feedback IN ('good', 'bad'))
+      );
+      CREATE INDEX calls_by_task ON calls (task_id, started_at);
+      CREATE UNIQUE INDEX calls_on_by_task ON calls (task_id) WHERE ended IS NULL;
+      ALTER TABLE messages ADD COLUMN call_id TEXT;
+    `,
+  },
+  {
+    version: 57,
+    // A routine's purpose: `brief`, a routine marked to write the person a brief, with what it may
+    // read (`reads_json`) and where it is to go (`deliver_json`), as JSON: stored choices only. All
+    // three null on every routine before, and on any routine that is not a brief.
+    sql: `
+      ALTER TABLE check_ins ADD COLUMN purpose TEXT;
+      ALTER TABLE check_ins ADD COLUMN reads_json TEXT;
+      ALTER TABLE check_ins ADD COLUMN deliver_json TEXT;
+    `,
+  },
+  {
+    version: 58,
+    // How much of a bot's reply spoken on a call the person heard before its playback was cut
+    // (`call.heard`), in UTF-16 units of its text; null on every other message.
+    sql: "ALTER TABLE messages ADD COLUMN heard_up_to INTEGER;",
+  },
+  {
+    version: 59,
+    // A brief routine's reply that `publish_brief` wrote keeps its structure beside its text, as
+    // JSON: sections, rows, checked sources and the read summary. Null on every other message.
+    // And what each brief routine's run was handed as its turn started: the ids of its sources and
+    // the counts, never their words. A row's sources are only ids its run was handed.
+    sql: `
+      ALTER TABLE messages ADD COLUMN brief_json TEXT;
+      CREATE TABLE brief_handoffs (
+        turn_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        check_in_id TEXT NOT NULL,
+        sources_json TEXT NOT NULL,
+        read_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      CREATE INDEX brief_handoffs_by_task ON brief_handoffs (task_id);
+    `,
+  },
+  {
+    version: 60,
+    // Whether the person's profile goes into a bot's turns: on for every bot. And who saved each
+    // item of a memory file and when, with the hash the file had when the engine last looked
+    // (`memory/rows.ts`): a source of null is an item from before anyone recorded one.
+    sql: `
+      ALTER TABLE bots ADD COLUMN uses_profile INTEGER NOT NULL DEFAULT 1;
+      CREATE TABLE memory_items (
+        file TEXT NOT NULL,
+        text TEXT NOT NULL,
+        source_json TEXT,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (file, text)
+      );
+      CREATE TABLE memory_files (file TEXT PRIMARY KEY, hash TEXT NOT NULL);
+    `,
+  },
+  {
+    version: 61,
+    // A bot's rules as a person set them with `bot.update`, as JSON; null when it has none. Kept
+    // here alone, never in its `bot.json`, which its agent can write.
+    sql: "ALTER TABLE bots ADD COLUMN rules_json TEXT;",
+  },
+  {
+    version: 62,
+    // A call of the engine's own tool that found what it was to make already there (`remember`).
+    sql: `ALTER TABLE items ADD COLUMN engine_existed INTEGER;`,
+  },
+  {
+    version: 63,
+    // A turn the bot handed a brief itself (`start_brief`), with no routine behind it: its
+    // hand-off's `check_in_id` is null, and `time_zone` is the zone its day is told in, which a
+    // routine's run takes from its routine (null there). Every hand-off before is a routine's.
+    sql: `
+      CREATE TABLE brief_handoffs_next (
+        turn_id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL,
+        check_in_id TEXT,
+        time_zone TEXT,
+        sources_json TEXT NOT NULL,
+        read_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+      INSERT INTO brief_handoffs_next
+        (turn_id, task_id, check_in_id, sources_json, read_json, created_at)
+        SELECT turn_id, task_id, check_in_id, sources_json, read_json, created_at
+        FROM brief_handoffs;
+      DROP TABLE brief_handoffs;
+      ALTER TABLE brief_handoffs_next RENAME TO brief_handoffs;
+      CREATE INDEX brief_handoffs_by_task ON brief_handoffs (task_id);
+    `,
+  },
+  {
+    version: 64,
+    // Each skill a bot made or changed in a turn (`bots/learned.ts`), with the hash its file had
+    // then and, for a changed one, its earlier text, which Undo puts back.
+    sql: `
+      CREATE TABLE skill_changes (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        turn_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        path TEXT NOT NULL,
+        change TEXT NOT NULL,
+        hash TEXT NOT NULL,
+        before_text TEXT,
+        changed_at INTEGER NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX skill_changes_by_task ON skill_changes (task_id);
+    `,
+  },
+  {
+    version: 65,
+    // The tools a session of the bot's agent program last said it has, with that agent, as JSON
+    // `{ agent, tools }`; null before any said.
+    sql: "ALTER TABLE bots ADD COLUMN tools_json TEXT;",
+  },
+  {
+    version: 66,
+    // Missing grants are off. The access log outlives a bot, within its retention limits.
+    sql: `
+      ALTER TABLE receipts ADD COLUMN connection_hash TEXT;
+      ALTER TABLE bots ADD COLUMN bot_sequence INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE bots ADD COLUMN grant_since INTEGER NOT NULL DEFAULT 0;
+      CREATE TABLE connections (
+        connected_by TEXT NOT NULL,
+        reported INTEGER NOT NULL,
+        revision INTEGER NOT NULL,
+        id TEXT PRIMARY KEY,
+        provider TEXT NOT NULL CHECK (provider = 'google'),
+        address TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        state TEXT NOT NULL CHECK (state IN ('connected', 'disconnected', 'needs-reconnect')),
+        scopes_json TEXT NOT NULL,
+        connected_at INTEGER NOT NULL
+      );
+      CREATE TABLE connection_grants (
+        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change')),
+        mode TEXT NOT NULL CHECK (mode IN ('allow', 'ask')),
+        CHECK (mode = 'ask' OR capability NOT IN ('send', 'calendar-change')),
+        PRIMARY KEY (connection_id, bot_id, capability)
+      );
+      CREATE INDEX grants_by_bot ON connection_grants (bot_id, connection_id);
+      CREATE TABLE connection_log (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+        bot_id TEXT NOT NULL,
+        bot_sequence INTEGER NOT NULL,
+        agent TEXT NOT NULL,
+        removed_by TEXT,
+        capability TEXT NOT NULL CHECK (capability IN ('read', 'draft', 'send', 'calendar-read', 'calendar-change', 'bot.remove')),
+        outcome TEXT NOT NULL CHECK (outcome IN ('pending', 'ok', 'blocked', 'asked', 'denied', 'failed')),
+        occurred_at INTEGER NOT NULL,
+        item_count INTEGER NOT NULL CHECK (item_count >= 0),
+        item_ids_json TEXT NOT NULL
+      );
+      CREATE INDEX connection_log_by_time ON connection_log (occurred_at);
+      CREATE INDEX connection_log_by_account ON connection_log (connection_id, id);
+    `,
+  },
+  {
+    version: 67,
+    // 1 on a bot's whole message that is a progress note on the way to its turn's answer
+    // (`TaskAnswer`); null on every other message, and on every message before.
+    sql: "ALTER TABLE messages ADD COLUMN progress INTEGER;",
+  },
+  {
+    version: 68,
+    // The actions a person answered "Always allow" for, as JSON; null when there are none. Kept
+    // here alone, as its rules are.
+    sql: "ALTER TABLE bots ADD COLUMN allowed_json TEXT;",
+  },
+  {
+    version: 69,
+    sql: `
+      ALTER TABLE connections ADD COLUMN scope_loss_json TEXT NOT NULL DEFAULT '[]';
+      ALTER TABLE connections ADD COLUMN subject_key TEXT;
+      CREATE UNIQUE INDEX connections_by_subject ON connections(subject_key);
+    `,
+  },
+  {
+    version: 70,
+    // Keep line_json empty for missed runs. A reader that sees an unfamiliar line hides its text.
+    sql: "ALTER TABLE messages ADD COLUMN missed_run_json TEXT;",
+  },
+  {
+    version: 71,
+    // Allow busy as in 35. Dropping turns now cascades to its attempts even with deferred keys.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE attempts_old AS SELECT * FROM turn_attempts;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'home-changed', 'auth-required',
+          'choice-needed', 'busy', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER,
+        stop_reason TEXT CHECK (stop_reason IN ('limit')),
+        failure_detail TEXT,
+        subscription_id TEXT,
+        failure_choice TEXT,
+        works_on TEXT,
+        recovery_json TEXT
+      );
+      INSERT INTO turns SELECT * FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+      INSERT INTO turn_attempts SELECT * FROM attempts_old;
+      DROP TABLE attempts_old;
+    `,
+  },
+  {
+    version: 72,
+    // The sequence of the `grant.changed` that set each grant. A bot's use of it is current only
+    // when it was set after the bot's last relevant change. A grant from before carries 0.
+    sql: "ALTER TABLE connection_grants ADD COLUMN since INTEGER NOT NULL DEFAULT 0;",
+  },
+  {
+    version: 73,
+    // The line a make says once its bot's creation settles: that it was made, or that it could
+    // not be. A make from before has its line already.
+    sql: "ALTER TABLE bot_makes ADD COLUMN line_json TEXT;",
+  },
+  {
+    version: 74,
+    // When a person marked the task unread, apart from the engine's own mark for a reply nobody saw.
+    sql: "ALTER TABLE tasks ADD COLUMN marked_unread_at INTEGER;",
+  },
+  {
+    version: 75,
+    // A task started from another keeps the tasks above it in that chain of starts, each with its
+    // bot, nearest first, as they were when it started: what another bot asked it from stays its
+    // own once a task above is deleted. A routine a bot scheduled keeps the task it was scheduled
+    // in and the chain above that, for its runs. NULL or empty: started by no task. A record from
+    // before kept no chains, and none is made up for it, by depth alone: a task at the top (depth
+    // 0) keeps none, any task below it is unknown. A routine follows the task it was scheduled in:
+    // an empty chain under one at the top, unknown under any other or with that task gone.
+    sql: `
+      ALTER TABLE tasks ADD COLUMN chain_json TEXT;
+      ALTER TABLE check_ins ADD COLUMN chain_json TEXT;
+      UPDATE tasks SET chain_json = '[{"unknown":true}]' WHERE chain_depth > 0;
+      UPDATE check_ins SET chain_json = CASE
+          WHEN (SELECT chain_depth FROM tasks WHERE tasks.id = check_ins.started_by_task) = 0
+          THEN '[]' ELSE '[{"unknown":true}]' END
+        WHERE started_by_task IS NOT NULL;
+    `,
+  },
+  {
+    version: 76,
+    // The files a person gave a bot to use (#3857), by name, with the hash and size of what they
+    // gave: of what is in its references/, only a file of a given name that still matches is
+    // theirs. Anything else put there, by the bot or anyone, is no reference. `removed_at`: the
+    // person took it back; the row stays so the bot is still told it has none, and neither counts,
+    // holds its name nor shows.
+    sql: `
+      CREATE TABLE bot_references (
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        added_at INTEGER NOT NULL,
+        hash TEXT NOT NULL,
+        size INTEGER NOT NULL,
+        removed_at INTEGER,
+        PRIMARY KEY (bot_id, name)
+      );
+    `,
+  },
+  {
+    version: 77,
+    // Each of a bot's own settings changed from its chat (`bots/own-settings.ts`): what it was
+    // before, which Undo puts back, and what the change left (a file's hash, or `ask` or `full`).
+    // And for each bot, a count of the changes to its job and instructions and their Undo, which
+    // tells the apps to read them again.
+    sql: `
+      CREATE TABLE setting_changes (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        setting TEXT NOT NULL CHECK (setting IN ('job', 'instructions', 'asking')),
+        before_text TEXT,
+        after TEXT NOT NULL,
+        changed_at INTEGER NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX setting_changes_by_task ON setting_changes (task_id);
+      ALTER TABLE bots ADD COLUMN instructions_rev INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 78,
+    // What a bot's own change to a routine replaced, with that change's id, so the Undo on its line
+    // can put it back. A routine changed before has none, and its changes had no line.
+    sql: "ALTER TABLE check_ins ADD COLUMN undo_json TEXT;",
+  },
+  {
+    version: 79,
+    // A turn cut off by its machine's disconnect fails as `machine-away`, and a routine whose bot's
+    // machine isn't connected is skipped as `skipped-away`: the three tables are made again with
+    // those allowed, as in 71 and 45.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE attempts_old AS SELECT * FROM turn_attempts;
+      CREATE TABLE turns_old AS SELECT * FROM turns;
+      DROP TABLE turns;
+      CREATE TABLE turns (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks (id),
+        message_id TEXT NOT NULL,
+        status TEXT NOT NULL
+          CHECK (status IN ('queued', 'running', 'finished', 'stopped', 'failed')),
+        can_steer INTEGER NOT NULL DEFAULT 0,
+        stop_requested INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        started_at INTEGER,
+        ended_at INTEGER,
+        failure_kind TEXT CHECK (failure_kind IN ('usage-limit', 'not-found', 'not-signed-in',
+          'process-ended', 'engine-restarted', 'model-refused', 'home-changed', 'auth-required',
+          'choice-needed', 'busy', 'machine-away', 'other')),
+        failure_message TEXT,
+        resets_at INTEGER,
+        stop_reason TEXT CHECK (stop_reason IN ('limit')),
+        failure_detail TEXT,
+        subscription_id TEXT,
+        failure_choice TEXT,
+        works_on TEXT,
+        recovery_json TEXT
+      );
+      INSERT INTO turns SELECT * FROM turns_old;
+      DROP TABLE turns_old;
+      CREATE INDEX turns_by_task ON turns (task_id, status);
+      INSERT INTO turn_attempts SELECT * FROM attempts_old;
+      DROP TABLE attempts_old;
+      CREATE TABLE check_ins_v79 (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL,
+        schedule_json TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ('new-task', 'one-task')),
+        task_id TEXT,
+        enabled INTEGER NOT NULL,
+        paused_reason TEXT CHECK (paused_reason IN ('person', 'imported', 'bot-removed')),
+        next_run_at INTEGER,
+        last_run_at INTEGER,
+        last_status TEXT CHECK (last_status IN ('sent', 'skipped-missed', 'skipped-busy',
+          'skipped-too-soon', 'skipped-no-subscription', 'skipped-away', 'failed')),
+        last_error TEXT,
+        made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),
+        source_id TEXT UNIQUE,
+        created_at INTEGER NOT NULL,
+        started_by_task TEXT,
+        chain_depth INTEGER NOT NULL DEFAULT 0,
+        removed_at INTEGER,
+        change_id TEXT,
+        purpose TEXT,
+        reads_json TEXT,
+        deliver_json TEXT,
+        chain_json TEXT,
+        undo_json TEXT
+      );
+      INSERT INTO check_ins_v79 SELECT * FROM check_ins;
+      CREATE TABLE check_in_runs_v79 (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL REFERENCES check_ins_v79 (id),
+        slot INTEGER NOT NULL,
+        fired_at INTEGER NOT NULL,
+        task_id TEXT,
+        turn_id TEXT,
+        status TEXT NOT NULL CHECK (status IN ('sent', 'skipped-missed', 'skipped-busy',
+          'skipped-too-soon', 'skipped-no-subscription', 'skipped-away', 'failed')),
+        reason TEXT
+      );
+      INSERT INTO check_in_runs_v79 SELECT * FROM check_in_runs;
+      DROP TABLE check_in_runs;
+      DROP TABLE check_ins;
+      ALTER TABLE check_ins_v79 RENAME TO check_ins;
+      ALTER TABLE check_in_runs_v79 RENAME TO check_in_runs;
+      CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
+      CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
+    `,
+  },
+  {
+    version: 80,
+    // The owner identifies a particular pairing. Neither its name nor its scopes identify it.
+    sql: `
+      ALTER TABLE devices ADD COLUMN owner_device INTEGER NOT NULL DEFAULT 0
+        CHECK (owner_device IN (0, 1));
+    `,
+  },
+  {
+    version: 81,
+    // After local access ends, only an explicit retry can use the saved sign-in for revocation.
+    sql: `
+      ALTER TABLE connections ADD COLUMN revoke_pending INTEGER NOT NULL DEFAULT 0
+        CHECK (revoke_pending IN (0, 1));
+    `,
+  },
+  {
+    version: 82,
+    // The agent's work item an approval is for, by the id its item carries, when the agent named
+    // it (`AgentRequest.itemId`). Null on every request before, and on any whose agent named none.
+    sql: "ALTER TABLE requests ADD COLUMN item_id TEXT;",
+  },
+  {
+    version: 83,
+    // What each run used, as its program reported it (`turns/usage.ts`), and each conversation's
+    // running total after its last run, all null for one that only began. A run that ended before
+    // this counts nowhere: `usage_counted_from` is when the counting began.
+    sql: `
+      CREATE TABLE turn_usage (
+        turn_id TEXT PRIMARY KEY,
+        part INTEGER NOT NULL CHECK (part IN (0, 1)),
+        tokens_read INTEGER,
+        tokens_reread INTEGER,
+        tokens_written INTEGER,
+        cost REAL,
+        cost_unit TEXT
+      );
+      CREATE TABLE conversation_usage (
+        task_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        tokens_read INTEGER,
+        tokens_reread INTEGER,
+        tokens_written INTEGER,
+        cost REAL,
+        cost_unit TEXT,
+        PRIMARY KEY (task_id, conversation_id)
+      );
+      INSERT OR REPLACE INTO meta (key, value)
+        VALUES ('usage_counted_from', CAST(unixepoch() * 1000 AS TEXT));
+    `,
+  },
+  {
+    version: 84,
+    // Whether a file given to a bot came with an imported bot. No earlier row says: those read as
+    // given by the owner, as they did.
+    sql: `
+      ALTER TABLE bot_references ADD COLUMN imported INTEGER NOT NULL DEFAULT 0
+        CHECK (imported IN (0, 1));
+    `,
+  },
+  {
+    version: 85,
+    // Who a message or a routine is from, and what they were allowed then (`turns/speaker.ts`).
+    // Null where nothing was recorded, as for every row from before.
+    sql: `
+      ALTER TABLE messages ADD COLUMN person_id TEXT;
+      ALTER TABLE messages ADD COLUMN allowed TEXT CHECK (allowed IN ('owner', 'manage', 'operate'));
+      ALTER TABLE check_ins ADD COLUMN person_id TEXT;
+      ALTER TABLE check_ins ADD COLUMN allowed TEXT CHECK (allowed IN ('owner', 'manage', 'operate'));
+    `,
+  },
+  {
+    // The files a person gave the bot that an item read (#3867), as a JSON list of
+    // `ReferenceRead`; NULL for an item that read none, or one kept before.
+    version: 86,
+    sql: `ALTER TABLE items ADD COLUMN files_read_json TEXT;`,
+  },
+  {
+    version: 87,
+    // A bot this engine dropped in a move whose home hasn't yet confirmed it arrived (`move.ts`).
+    // No earlier row says: no released build moved a bot.
+    sql: `
+      ALTER TABLE bots ADD COLUMN arrival_unconfirmed INTEGER NOT NULL DEFAULT 0
+        CHECK (arrival_unconfirmed IN (0, 1));
+    `,
+  },
+  {
+    version: 88,
+    // A bot a machine's move made arrive here: that machine sends nothing more of it, wherever it
+    // works since (`move.ts`). No earlier row says: no released build moved a bot.
+    sql: `ALTER TABLE bots ADD COLUMN arrived INTEGER NOT NULL DEFAULT 0 CHECK (arrived IN (0, 1));`,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
 
+/**
+ * Brings an empty record to schema `version` exactly, through the real migrations as an engine
+ * whose last migration is `version` makes it: for checks of a record from before.
+ */
+export function migrateTo(db: DatabaseSync, version: number): void {
+  transaction(db, () => {
+    db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
+    for (const migration of MIGRATIONS) {
+      if (migration.version > version) break;
+      db.exec(migration.sql);
+      writeMeta(db, "schema_version", migration.version);
+    }
+  });
+}
+
 export const ENGINE_ID = "engine_id";
+/** When this record began to keep what its runs use, an engine time (migration 83). */
+export const USAGE_COUNTED_FROM = "usage_counted_from";
 
 export class RecordTooNewError extends Error {
   readonly found: number;
@@ -972,16 +1563,42 @@ function storedVersion(db: DatabaseSync): number {
 }
 
 /**
+ * On macOS `fsync` leaves a write in the drive's cache, where a power cut loses it, and Node has no
+ * `F_FULLFSYNC`. With these on, SQLite asks the drive to store each commit, checkpoint and
+ * `VACUUM INTO` of the connection (#4286, #4368). Every connection to a record turns them on before
+ * its first statement: the last one to close folds the write-ahead file into the record. It adds
+ * about 4 ms a commit, and a streaming reply is written at most once each `STREAM_WRITE_MS`. The
+ * unit tests, which need no power cut's safety, turn them off with `CLAWTRATE_TEST_NO_FULLFSYNC`:
+ * their many records flushing at once took 30 ms a commit.
+ */
+export function flushToDrive(db: DatabaseSync): void {
+  if (process.platform === "darwin" && process.env.CLAWTRATE_TEST_NO_FULLFSYNC !== "1") {
+    db.exec("PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON");
+  }
+}
+
+/**
  * Opens or creates the database at `path` and brings its schema up to date. `exclusive` keeps it
  * locked for as long as it is open: no other connection, in this process or another, can open it
  * meanwhile, and the system lets the lock go when the process ends, however it ends.
  */
-export function openDatabase(path: string, options: { exclusive?: boolean } = {}): DatabaseSync {
-  const { exclusive = false } = options;
+export function openDatabase(
+  path: string,
+  options: {
+    exclusive?: boolean;
+    /**
+     * Called before the migrations of a record that has some schema and needs them, with what it
+     * has; what it throws leaves the record unmigrated.
+     */
+    beforeMigrating?: (db: DatabaseSync, found: number) => void;
+  } = {},
+): DatabaseSync {
+  const { exclusive = false, beforeMigrating } = options;
   // Held, a lock is never let go of, so there is nothing to wait for.
   const timeout = exclusive ? 0 : 5000;
   const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout });
   try {
+    flushToDrive(db);
     // Before the first read: from it on, the locks taken are kept. The write below takes them all.
     if (exclusive) db.exec("PRAGMA locking_mode = EXCLUSIVE");
     // Checked before anything is written, so a newer database is left exactly as it was.
@@ -992,6 +1609,7 @@ export function openDatabase(path: string, options: { exclusive?: boolean } = {}
     // or instructions) cannot be read from the file's bytes. Not FAST: it leaves the freelist pages,
     // where a long text's overflow pages go, as they were.
     db.exec("PRAGMA secure_delete = ON");
+    if (found > 0 && found < SCHEMA_VERSION) beforeMigrating?.(db, found);
     transaction(db, () => {
       db.exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)");
       // Read again inside the write lock: another process may have migrated meanwhile.

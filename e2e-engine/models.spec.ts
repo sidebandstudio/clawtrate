@@ -13,6 +13,7 @@ import type { AgentModel } from "../packages/agents/src/index.ts";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { HELLO, startModelEngine, type ModelEngine } from "./model-engine.ts";
 import { command, seedBot } from "./seed.ts";
+import { openBotSettings } from "./bot-settings-page.ts";
 
 const GPT6: AgentModel = {
   id: "gpt-6",
@@ -106,7 +107,7 @@ const tasksOf = async (botId: string) =>
   (await tasksNow(botId)).filter((each) => each.isMain !== true).map((each) => each.key);
 
 const botRow = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
 
 /**
  * Presses Refresh in the open Model menu, waiting out each answer, until one says `line`: the
@@ -143,7 +144,7 @@ test("F-588: New bot's Model menu lists the program's models by name; Refresh sa
   const menu = page.getByRole("menu", { name: "Model" });
   const rows = menu.getByRole("menuitemradio");
   await expect(rows).toHaveCount(3);
-  await expect(rows.nth(0)).toHaveAccessibleName(/^Codex's default\b/);
+  await expect(rows.nth(0)).toHaveAccessibleName(/^Codex picks\b/);
   await expect(rows.nth(1)).toHaveAccessibleName(/^GPT-6\b/);
   await expect(rows.nth(2)).toHaveAccessibleName(/^GPT-6 mini\b/);
 
@@ -174,7 +175,7 @@ test("F-042 F-043: a bot's effort is one of its model's levels, chosen in its se
     await botRow(page, "Juniper").click();
     if (!(await page.getByTestId("work-panel").isVisible()))
       await page.keyboard.press("ControlOrMeta+\\");
-    await page.getByRole("button", { name: "Bot settings" }).click();
+    await openBotSettings(page);
     const settings = page.getByTestId("bot-settings");
     await expect(settings).toBeVisible();
     return settings;
@@ -191,15 +192,17 @@ test("F-042 F-043: a bot's effort is one of its model's levels, chosen in its se
 
   const effort = settings.getByTestId("effort-select");
   await effort.click();
-  const levels = page.getByRole("menu", { name: "Effort" }).getByRole("menuitemradio");
+  const levels = page.getByRole("menu", { name: "How hard it thinks" }).getByRole("menuitemradio");
   await expect(levels).toHaveText([/^Low/, /^Medium/, /^High/]);
   await levels.filter({ hasText: /^High/ }).click();
-  await expect(effort).toHaveAccessibleName("Effort: High");
+  await expect(effort).toHaveAccessibleName("How hard it thinks: High");
   await expect.poll(() => keptBot("Juniper")?.effort).toBe("high");
 
   settings = await settingsOf();
   await expect(settings.getByTestId("model-select")).toHaveAccessibleName("Model: GPT-6");
-  await expect(settings.getByTestId("effort-select")).toHaveAccessibleName("Effort: High");
+  await expect(settings.getByTestId("effort-select")).toHaveAccessibleName(
+    "How hard it thinks: High",
+  );
 });
 
 /** Bracken's id, and the keys of the tasks the checks below make, each check's own. */
@@ -223,9 +226,7 @@ async function turn(page: Page, text: string) {
 /** A new task of Bracken's from the rail's New menu, open with its Details; its key. */
 async function newTask(page: Page): Promise<string> {
   await botRow(page, "Bracken").click();
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Bracken /);
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: "New task with Bracken", exact: true }).click();
   await expect(page.getByTestId("composer-input")).toBeFocused();
   await turn(page, "Say hello");
   const current = page
@@ -261,16 +262,18 @@ test("F-045 F-044: a task's model and effort change from its next turn, a change
   const model = page.getByTestId("task-model-select");
   const effort = page.getByTestId("task-effort-select");
   await expect(model).toHaveAccessibleName("Model: GPT-6");
-  await expect(effort).toHaveAccessibleName("Effort: Bracken's own");
+  await expect(effort).toHaveAccessibleName("How hard it thinks: Bracken's own");
 
   // Between turns: the effort goes to the engine at once, with its line.
   await expect(effort).toBeEnabled();
   await effort.click();
   await page
-    .getByRole("menu", { name: "Effort" })
+    .getByRole("menu", { name: "How hard it thinks" })
     .getByRole("menuitemradio", { name: /^High/ })
     .click();
-  await expect(changeLines(page)).toHaveText(["Effort changed to High · from the next turn"]);
+  await expect(changeLines(page)).toHaveText([
+    "How hard it thinks changed to High · from the next turn",
+  ]);
   await expect.poll(async () => (await taskNow(bracken, firstTask))?.effort).toBe("high");
 
   // During a turn: the engine takes the change at once, by design, and the turn under way keeps
@@ -286,7 +289,7 @@ test("F-045 F-044: a task's model and effort change from its next turn, a change
     .getByRole("menuitemradio", { name: /^GPT-6 mini\b/ })
     .click();
   await expect(changeLines(page)).toHaveText([
-    "Effort changed to High · from the next turn",
+    "How hard it thinks changed to High · from the next turn",
     "Model changed to GPT-6 mini · from the next turn",
   ]);
   await expect(model).toHaveAccessibleName("Model: GPT-6 mini");

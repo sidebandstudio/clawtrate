@@ -362,13 +362,11 @@ describe("#1743: what the offer shows, in the conversation's line", () => {
     expect(html).toContain(">Ask Pip to set up</button>");
   });
 
-  it("F-627: no Ask where it can't be sent: offline, without write access, on a read-only host", () => {
-    const at = (canWrite: boolean, status: ConnectionState["status"]) => ({ canWrite, status });
-    expect(canAsk(at(true, "connected"), false)).toBe(true);
-    expect(canAsk(at(true, "connected"), undefined)).toBe(true);
-    expect(canAsk(at(false, "connected"), false)).toBe(false);
-    expect(canAsk(at(true, "reconnecting"), false)).toBe(false);
-    expect(canAsk(at(true, "connected"), true)).toBe(false);
+  it("F-627: no Ask where it can't be sent: offline, or without write access", () => {
+    const at = (canOperate: boolean, status: ConnectionState["status"]) => ({ canOperate, status });
+    expect(canAsk(at(true, "connected"))).toBe(true);
+    expect(canAsk(at(false, "connected"))).toBe(false);
+    expect(canAsk(at(true, "reconnecting"))).toBe(false);
     const html = draw("offered", false);
     expect(html).not.toContain("Ask Pip");
     expect(html).toContain("Not now");

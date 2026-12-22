@@ -57,12 +57,24 @@ function toRequest(request: IncomingMessage): Request {
   });
 }
 
+const LOOPBACK_PEERS = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+/**
+ * Who a request is from, for the registration limits. Behind the TLS proxy on the same machine,
+ * every peer is that proxy, so the phone is the last entry the proxy put in `X-Forwarded-For`
+ * (anything before it is what the phone itself sent). A peer that isn't on loopback, or a request
+ * with no such header, is its own client.
+ */
+export function clientOf(peer: string, forwardedFor: string | string[] | undefined): string {
+  if (!LOOPBACK_PEERS.has(peer)) return peer;
+  const header = Array.isArray(forwardedFor) ? forwardedFor.join(",") : forwardedFor;
+  return header?.split(",").at(-1)?.trim() || peer;
+}
+
 /** Serves `handler` on loopback at `port` (0 for any free one). */
 export function serve(handler: Handler, port: number): Promise<RunningSender> {
   const server = createServer((request, response) => {
-    // shortcut: the peer's address is the client; behind a proxy every phone shares one. Read the
-    // proxy's header once hosting is decided.
-    const client = request.socket.remoteAddress ?? "";
+    const client = clientOf(request.socket.remoteAddress ?? "", request.headers["x-forwarded-for"]);
     // Both routes take only POST. Answered here, before a `Request` is built: it throws on methods
     // `node:http` still passes on, such as TRACE, and a throw here would stop the process.
     if (request.method !== "POST") {

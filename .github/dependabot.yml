@@ -10,13 +10,8 @@ updates:
       default-days: 7
     open-pull-requests-limit: 5
     ignore:
-      # Pinned to the gateway version the project tests against (docs/decisions.md, "Versions").
-      # They move only together with that version, by hand.
-      - dependency-name: "openclaw"
+      # Kept pinned for packages/engine/test/older-clients.connected.ts compatibility checks.
       - dependency-name: "@openclaw/*"
-      # The gateway's own cron parser, at the version the pinned OpenClaw runs (test/croner-gateway.test.ts).
-      # It moves only together with the gateway version, by hand.
-      - dependency-name: "croner"
     groups:
       production:
         dependency-type: production

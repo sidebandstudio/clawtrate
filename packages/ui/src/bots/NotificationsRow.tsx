@@ -18,9 +18,14 @@ import { WarnIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
   clockText,
+  DEVICE_NOTIFY_LINE,
+  DEVICE_NOTIFY_NOTE,
   listenTaskSaves,
   NOT_KEPT,
+  notificationsDeviceAnnouncement,
+  notificationsDeviceLabel,
   notificationsNote,
+  notificationsOffLine,
   parseClockText,
   pendingTaskChoice,
   QUIET_HOURS_NOTE,
@@ -44,25 +49,41 @@ export function NotificationsSwitch({
   error: string | null;
   onToggle: (on: boolean) => void;
 }) {
+  const deviceOff = !snapshot.enabled;
   const on = !snapshot.off.includes(botId);
-  const systemOff = snapshot.system === "off";
+  const systemOff = !deviceOff && snapshot.system === "off";
   return (
     <>
       {/* One row that carries the card's name: no label above it (rule 14). */}
-      <div className="facts b-notify b-solo" data-testid="bot-notifications">
-        <div>
-          <span className="b-notify-name">
-            <span id="bot-notify-label">Notifications</span>
-            {systemOff && <WarnIcon className="b-notify-warn" data-testid="system-notify-off" />}
-            <InfoTip id="bot-notify-note" about="Notifications" />
-          </span>
+      <div
+        className="facts b-notify b-solo"
+        data-testid="bot-notifications"
+        data-inactive={deviceOff ? "true" : undefined}
+      >
+        <div className={deviceOff ? "b-row" : undefined}>
+          {deviceOff ? (
+            <span className="b-row-main">
+              <span className="b-notify-name">
+                <span id="bot-notify-label">Notifications</span>
+                <InfoTip id="bot-notify-note" about="Notifications" />
+              </span>
+              <small id="bot-notify-off">{notificationsOffLine(snapshot.platform)}</small>
+            </span>
+          ) : (
+            <span className="b-notify-name">
+              <span id="bot-notify-label">Notifications</span>
+              {systemOff && <WarnIcon className="b-notify-warn" data-testid="system-notify-off" />}
+              <InfoTip id="bot-notify-note" about="Notifications" />
+            </span>
+          )}
           <button
             type="button"
             className="b-switch"
             role="switch"
             aria-checked={on}
             aria-labelledby="bot-notify-label"
-            aria-describedby="bot-notify-note"
+            aria-describedby={deviceOff ? "bot-notify-off bot-notify-note" : "bot-notify-note"}
+            disabled={deviceOff}
             onClick={() => onToggle(!on)}
           />
         </div>
@@ -111,19 +132,39 @@ export function NotificationsRow({
 }
 
 /**
- * Quiet hours (F-203, F-368), in Settings › General, under Notifications: off by default; turned on, a start and
- * an end time, 22:00 to 08:00 until changed. Each change is kept at once; one that isn't kept
- * puts the row back and says so.
+ * Notifications on this device and quiet hours (F-203, F-368, F-788), in Settings › General, under
+ * Notifications. Each change is kept at once; one that isn't kept puts the row back and says so.
  */
 export function QuietHoursRow({ announce }: { announce: (text: string) => void }) {
   const host = useBridge().notifications;
   const snapshot = useNotificationsSnapshot(host);
+  const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
   const [pending, setPending] = useState<QuietHours | null>(null);
   const [failed, setFailed] = useState(false);
   // Only the newest change puts the row back or clears what it shows.
+  const enabledChanges = useRef(0);
   const changes = useRef(0);
   if (!host || !snapshot) return null;
+  const enabled = pendingEnabled ?? snapshot.enabled;
   const quiet = pending ?? snapshot.quiet;
+  const deviceLabel = notificationsDeviceLabel(snapshot.platform);
+  const saveEnabled = (next: boolean) => {
+    const n = ++enabledChanges.current;
+    setFailed(false);
+    setPendingEnabled(next);
+    void host.setEnabled(next).then(
+      () => {
+        if (n !== enabledChanges.current) return;
+        setPendingEnabled(null);
+        announce(notificationsDeviceAnnouncement(snapshot.platform, next));
+      },
+      () => {
+        if (n !== enabledChanges.current) return;
+        setPendingEnabled(null);
+        setFailed(true);
+      },
+    );
+  };
   const save = (next: QuietHours, said?: string) => {
     const n = ++changes.current;
     setFailed(false);
@@ -148,6 +189,7 @@ export function QuietHoursRow({ announce }: { announce: (text: string) => void }
         className="input"
         type="time"
         value={clockText(quiet[which])}
+        disabled={!enabled}
         data-testid={`quiet-hours-${which}`}
         onChange={(event) => {
           const next = parseClockText(event.target.value);
@@ -161,16 +203,42 @@ export function QuietHoursRow({ announce }: { announce: (text: string) => void }
     <>
       <h4 className="b-group">Notifications</h4>
       <div className="facts settings-card" data-testid="quiet-hours">
-        <div className="b-row">
+        <div className="b-row" data-testid="device-notifications">
+          <span className="b-row-main">
+            <span className="b-notify-name">
+              <span id="device-notify-label">{deviceLabel}</span>
+              {enabled && snapshot.system === "off" && (
+                <WarnIcon className="b-notify-warn" data-testid="system-notify-off" />
+              )}
+              <InfoTip id="device-notify-note" about={deviceLabel} />
+            </span>
+            <small>{DEVICE_NOTIFY_LINE}</small>
+          </span>
+          <button
+            type="button"
+            className="b-switch"
+            role="switch"
+            aria-checked={enabled}
+            aria-labelledby="device-notify-label"
+            aria-describedby="device-notify-note"
+            data-testid="device-notify-switch"
+            onClick={() => saveEnabled(!enabled)}
+          />
+        </div>
+        <InfoCard id="device-notify-note">
+          {notificationsNote({ ...snapshot, enabled }, DEVICE_NOTIFY_NOTE)}
+        </InfoCard>
+        <div className="b-row" data-inactive={enabled ? undefined : "true"}>
           <span className="b-row-main">
             <span className="b-notify-name">
               <span id="quiet-hours-label">Quiet hours</span>
-              {snapshot.system === "off" && (
-                <WarnIcon className="b-notify-warn" data-testid="system-notify-off" />
-              )}
               <InfoTip id="quiet-hours-note" about="Quiet hours" />
             </span>
-            <small>No notifications on this device between two times.</small>
+            <small>
+              {enabled
+                ? "No notifications on this device between two times."
+                : notificationsOffLine(snapshot.platform)}
+            </small>
           </span>
           <button
             type="button"
@@ -179,15 +247,23 @@ export function QuietHoursRow({ announce }: { announce: (text: string) => void }
             aria-checked={quiet.on}
             aria-labelledby="quiet-hours-label"
             aria-describedby="quiet-hours-note"
+            disabled={!enabled}
             data-testid="quiet-hours-switch"
             onClick={() =>
               save({ ...quiet, on: !quiet.on }, quiet.on ? "Quiet hours off" : "Quiet hours on")
             }
           />
         </div>
-        <InfoCard id="quiet-hours-note">{notificationsNote(snapshot, QUIET_HOURS_NOTE)}</InfoCard>
+        <InfoCard id="quiet-hours-note">
+          {notificationsNote({ ...snapshot, enabled }, QUIET_HOURS_NOTE)}
+        </InfoCard>
         {quiet.on && (
-          <div className="quiet-hours-times" role="group" aria-labelledby="quiet-hours-label">
+          <div
+            className="quiet-hours-times"
+            data-inactive={enabled ? undefined : "true"}
+            role="group"
+            aria-labelledby="quiet-hours-label"
+          >
             {time("from", "From")}
             {time("to", "To")}
           </div>
@@ -243,6 +319,7 @@ export function TaskNotificationsRow({
     });
   }, [host, shown, announce, bot.name]);
   if (!host || !snapshot) return null;
+  const deviceOff = !snapshot.enabled;
   const saved = target ? taskNotifyChoice(snapshot, target) : "bot";
   const choice = (target && pendingTaskChoice(host, target)) ?? saved;
   const botWord = `${bot.name}'s own (${snapshot.off.includes(bot.id) ? "Off" : "On"})`;
@@ -265,7 +342,11 @@ export function TaskNotificationsRow({
         <InfoTip id="task-notify-info" about="this task's notifications" />
       </h3>
       <InfoCard id="task-notify-info">{TASK_NOTIFY_NOTE}</InfoCard>
-      <div className="b-pair" data-testid="task-notifications">
+      <div
+        className="b-pair"
+        data-testid="task-notifications"
+        data-inactive={deviceOff ? "true" : undefined}
+      >
         <Select
           label="Notifications"
           value={choice}
@@ -274,7 +355,7 @@ export function TaskNotificationsRow({
             { value: "on", label: "On" },
             { value: "off", label: "Off" },
           ]}
-          disabled={target === null}
+          disabled={target === null || deviceOff}
           testId="task-notify-select"
           labelShown={false}
           onChoose={(value) => {
@@ -282,10 +363,16 @@ export function TaskNotificationsRow({
           }}
         />
       </div>
-      {error?.task === shown && (
+      {error?.task === shown ? (
         <p className="b-hint" data-tone="danger" data-testid="task-notify-line" role="alert">
           {error.text}
         </p>
+      ) : (
+        deviceOff && (
+          <p className="b-hint" data-testid="task-notify-off">
+            {notificationsOffLine(snapshot.platform)}
+          </p>
+        )
       )}
     </>
   );

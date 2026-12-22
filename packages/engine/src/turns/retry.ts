@@ -152,7 +152,13 @@ export const cancelRetriesForMove = (state: StateView, botId: string, subscripti
 
 /** The failed turn's retry queued now: a new turn of the same message, nothing else of it. */
 function queueRetry(state: StateView, retry: Retry, newId: () => string): Decided {
-  const queued = queueTurn(retry.taskId, retry.messageId, newId, state.given(retry.messageId));
+  const queued = queueTurn(
+    state,
+    retry.taskId,
+    retry.messageId,
+    newId,
+    state.given(retry.messageId),
+  );
   const retryTurnId = String(queued.events[0]?.payload.turnId);
   // Its own turn says it is a retry, and of which failed turn, from its first event.
   const events = queued.events.map((event) => ({
@@ -226,7 +232,10 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
     if (turn === undefined || bot === undefined) {
       return { events: [cancelled(retry, "gone")], effects: [] };
     }
-    if (state.bot(bot)?.subscription !== retry.subscriptionId) {
+    // The same subscription's name on another machine, or at home after its machine went, is
+    // another sign-in: the retry runs only where the failed turn ran.
+    const bound = state.bot(bot);
+    if (bound?.subscription !== retry.subscriptionId || bound.worksOn !== (turn.worksOn ?? null)) {
       return { events: [cancelled(retry, "moved")], effects: [] };
     }
     if (!folderHolds(state, retry)) return { events: [cancelled(retry, "folder")], effects: [] };

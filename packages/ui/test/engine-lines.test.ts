@@ -3,10 +3,10 @@
 import { readFileSync } from "node:fs";
 import type { EngineLine } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { engineLineWords } from "../src/engine-lines.ts";
+import { engineLineWords, runsOnUndoWords, settingJobWords } from "../src/engine-lines.ts";
 
 const said = (line: EngineLine, working = false) => {
-  const words = engineLineWords(line, "Ada", working);
+  const words = engineLineWords(line, "Ada", working, "ada");
   return words && `${words.before}${words.path === null ? "" : `[${words.path}]`}${words.after}`;
 };
 
@@ -58,6 +58,197 @@ describe("the words of the engine's lines", () => {
     expect(said({ ...renamed, undone: true })).toBe("Back to Ada.");
   });
 
+  it("#3190: says the bot can't use Clawtrate's tools, naming the program and what to change", () => {
+    expect(said({ kind: "tools-shadowed", agent: "claude" })).toBe(
+      "Ada can't use Clawtrate's tools: Claude Code has another tool server named “clawtrate”. " +
+        "Rename or remove that server in Claude Code's settings.",
+    );
+    expect(said({ kind: "tools-shadowed", agent: "codex" })).toBe(
+      "Ada can't use Clawtrate's tools: Codex has another tool server named “clawtrate”. " +
+        "Rename or remove that server in Codex's settings.",
+    );
+    // A program it can't name gives no line.
+    expect(said({ kind: "tools-shadowed", agent: "kiro" } as unknown as EngineLine)).toBeNull();
+  });
+
+  it("#4093: says a bot's move to another model, its Undo, and a subscription it checked", () => {
+    const side = {
+      agent: "codex",
+      subscriptionId: "codex",
+      subscription: null,
+      modelId: null,
+      model: null,
+      effort: null,
+    } as const;
+    const moved = {
+      kind: "runs-on-changed",
+      botId: "ada",
+      changeId: "c1",
+      bot: "Ada",
+      from: side,
+      to: {
+        ...side,
+        agent: "claude",
+        subscriptionId: "work",
+        subscription: "Work",
+        modelId: "opus",
+        model: "Opus",
+      },
+      undone: false,
+    } as const;
+    expect(said(moved)).toBe("Ada moved itself to Opus on Claude Code (Work).");
+    expect(engineLineWords(moved, "Bo", false, "bo")?.before).toBe(
+      "Bo moved Ada to Opus on Claude Code (Work).",
+    );
+    expect(said(moved, true)).toBe("Putting back Codex…");
+    expect(said({ ...moved, undone: true })).toBe("Ada moved back to Codex.");
+    expect(engineLineWords({ ...moved, undone: true }, "Bo", false, "bo")?.before).toBe(
+      "Bo moved Ada back to Codex.",
+    );
+    expect(runsOnUndoWords(moved)).toBe("Undo: back to Codex");
+    // Where a model was chosen, Undo and the undone line name it.
+    const chosen = { ...moved, from: { ...side, modelId: "gpt-5", model: "GPT-5" } };
+    expect(runsOnUndoWords(chosen)).toBe("Undo: back to GPT-5 on Codex");
+    expect(said({ ...chosen, undone: true })).toBe("Ada moved back to GPT-5 on Codex.");
+    const checked = {
+      kind: "subscription-checked",
+      check: "signed-in",
+      agent: "claude",
+      subscription: null,
+      models: 1,
+    } as const;
+    // The person signed in, not the bot: the line names only the subscription.
+    expect(said(checked)).toBe("Claude Code is signed in. 1 model available.");
+    expect(said({ ...checked, agent: "codex", models: 5 })).toBe(
+      "Codex is signed in. 5 models available.",
+    );
+    expect(said({ ...checked, models: 0 })).toBe("Claude Code is signed in.");
+    expect(
+      said({ ...checked, check: "models", agent: "codex", subscription: "Work", models: 0 }),
+    ).toBe("Ada read the models for Codex (Work) again: 0 models listed.");
+  });
+
+  it("#4093: a bot's move says who moved whom by the bots' ids, so a rename since changes nothing", () => {
+    const side = {
+      agent: "codex",
+      subscriptionId: "codex",
+      subscription: null,
+      modelId: null,
+      model: null,
+      effort: null,
+    } as const;
+    // Ada moved herself, and has been renamed Nova since: the line still keeps "Ada".
+    const moved = {
+      kind: "runs-on-changed",
+      botId: "ada",
+      changeId: "c1",
+      bot: "Ada",
+      from: side,
+      to: { ...side, agent: "claude", subscriptionId: "claude", modelId: "opus", model: "Opus" },
+      undone: false,
+    } as const;
+    const words = (line: EngineLine, bot: string, botId?: string) =>
+      engineLineWords(line, bot, false, botId)?.before;
+    expect(words(moved, "Nova", "ada")).toBe("Nova moved itself to Opus on Claude Code.");
+    expect(words({ ...moved, undone: true }, "Nova", "ada")).toBe("Nova moved back to Codex.");
+    // Another bot that took the old name is another bot.
+    expect(words(moved, "Ada", "ada-2")).toBe("Ada moved Ada to Opus on Claude Code.");
+    expect(words({ ...moved, undone: true }, "Ada", "ada-2")).toBe("Ada moved Ada back to Codex.");
+    // Without the task's bot's id, the line has no words rather than a guess.
+    expect(words(moved, "Nova")).toBeUndefined();
+  });
+
+  it("#4119: says a bot added a named subscription, while Undo removes it, and once it is removed", () => {
+    const added = {
+      kind: "subscription-added",
+      subscriptionId: "s1",
+      addId: "a1",
+      agent: "codex",
+      name: "Work",
+      undone: false,
+    } as const;
+    expect(said(added)).toBe("Ada added your ChatGPT plan\u00a0·\u00a0Work.");
+    expect(said(added, true)).toBe("Removing your ChatGPT plan\u00a0·\u00a0Work…");
+    expect(said({ ...added, undone: true })).toBe(
+      "Your ChatGPT plan\u00a0·\u00a0Work was removed.",
+    );
+    expect(said({ ...added, agent: "claude" })).toBe(
+      "Ada added your Claude plan\u00a0·\u00a0Work.",
+    );
+  });
+
+  it("#4094: says a bot changed its own job or instructions or turned on Ask before changes, while Undo runs, and once undone", () => {
+    const change = { kind: "bot-setting-changed", botId: "ada", changeId: "c1", undone: false };
+    const job = { ...change, setting: "job", job: "Plans hikes.", jobCut: false };
+    const instructions = { ...change, setting: "instructions" };
+    const on = { ...change, setting: "asking" };
+    const lines = [job, instructions, on] as EngineLine[];
+    expect(lines.map((line) => said(line))).toEqual([
+      "Ada changed its job.",
+      "Ada changed its instructions.",
+      "Ada turned on Ask before changes.",
+    ]);
+    expect(lines.map((line) => said(line, true))).toEqual([
+      "Putting back Ada's earlier job…",
+      "Putting back Ada's earlier instructions…",
+      "Turning Ask before changes off…",
+    ]);
+    expect(lines.map((line) => said({ ...line, undone: true } as EngineLine))).toEqual([
+      "Ada's earlier job is back.",
+      "Ada's earlier instructions are back.",
+      "Ask before changes is off again.",
+    ]);
+    const cut = { ...job, job: "Plans hikes", jobCut: true } as const;
+    expect(settingJobWords(job as Extract<EngineLine, { kind: "bot-setting-changed" }>)).toBe(
+      "“Plans hikes.”",
+    );
+    expect(settingJobWords(cut as Extract<EngineLine, { kind: "bot-setting-changed" }>)).toBe(
+      "“Plans hikes…”",
+    );
+    expect(
+      settingJobWords(instructions as Extract<EngineLine, { kind: "bot-setting-changed" }>),
+    ).toBeNull();
+  });
+
+  it("#3873: says a bot changed how hard it thinks or turned off fast mode, while Undo runs, and once undone, in the effort menu's names", () => {
+    const change = { kind: "run-setting-changed", botId: "pip", changeId: "c1", undone: false };
+    const effort = { ...change, setting: "effort", from: "medium", to: "high" };
+    const fast = { ...change, setting: "fast" };
+    const lines = [effort, fast] as EngineLine[];
+    const words = (line: EngineLine, working = false) =>
+      engineLineWords(line, "Pip", working)?.before;
+    expect(lines.map((line) => words(line))).toEqual([
+      "Pip changed how hard it thinks from Medium to High.",
+      "Pip turned off fast mode.",
+    ]);
+    expect(lines.map((line) => words(line, true))).toEqual([
+      "Putting back how hard Pip thinks…",
+      "Turning fast mode back on…",
+    ]);
+    expect(lines.map((line) => words({ ...line, undone: true } as EngineLine))).toEqual([
+      "Pip thinks at Medium again.",
+      "Fast mode is on again.",
+    ]);
+    // A level the engine lists by its own id is named as the effort menu names it.
+    expect(words({ ...effort, from: "xhigh", to: "low" } as EngineLine)).toBe(
+      "Pip changed how hard it thinks from Xhigh to Low.",
+    );
+  });
+
+  it("#4240: an undone change of how hard a bot thinks names the level that applies since, or none where its model offers none", () => {
+    const line = {
+      kind: "run-setting-changed",
+      botId: "pip",
+      changeId: "c1",
+      setting: "effort",
+      to: "high",
+      undone: true,
+    };
+    const words = (each: object) => engineLineWords(each as EngineLine, "Pip")?.before;
+    expect(words({ ...line, from: "low" })).toBe("Pip thinks at Low again.");
+    expect(words(line)).toBe("How hard Pip thinks is back as it was.");
+  });
+
   it("gives nothing for a kind it doesn't know", () => {
     expect(engineLineWords({ kind: "made-up" } as unknown as EngineLine, "Ada")).toBeNull();
   });
@@ -65,7 +256,15 @@ describe("the words of the engine's lines", () => {
   it("is plain enough for the phone: no React, no DOM, no declare fields", () => {
     const source = readFileSync(new URL("../src/engine-lines.ts", import.meta.url), "utf8");
     const imports = source.match(/^import .*$/gm) ?? [];
-    expect(imports).toEqual(['import type { EngineLine } from "@clawtrate/core";']);
+    expect(imports).toEqual([
+      'import type { EngineLine, RunsOnSide } from "@clawtrate/core";',
+      'import { blockedWords } from "./bots/rule-words.ts";',
+      'import { ENGINE_AGENT_NAMES, levelWord, namedSubscription, planInSentence } from "./bots/words.ts";',
+    ]);
     expect(source).not.toMatch(/\b(document|window|declare)\b/);
+    for (const file of ["../src/bots/rule-words.ts", "../src/bots/words.ts"]) {
+      const words = readFileSync(new URL(file, import.meta.url), "utf8");
+      expect(words, file).not.toMatch(/\b(document|window|declare|react)\b/);
+    }
   });
 });

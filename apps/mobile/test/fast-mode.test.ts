@@ -9,7 +9,7 @@ import {
   type Task,
 } from "@clawtrate/core";
 import { createElement, useState, useSyncExternalStore, type ReactElement } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
 import { task as listedTask } from "./fixtures/run-model.ts";
 import { deferred } from "./fixtures/waits.ts";
@@ -17,6 +17,7 @@ import { ProfileFastMode } from "../src/components/ProfileFastMode.tsx";
 import { modelChanges } from "../src/presentation/task-model.ts";
 import { TaskModel } from "../src/screens/TaskModel.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { modifierOf } from "./expo-ui-modifiers.ts";
 
 const { announce, useRuntime } = vi.hoisted(() => ({ announce: vi.fn(), useRuntime: vi.fn() }));
 vi.mock("react-native", () => ({
@@ -29,8 +30,6 @@ vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
 }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const bot: Bot = {
   id: "otto",
   name: "Otto",
@@ -67,8 +66,8 @@ function stateFor(row: Task, admin = true) {
       ...initialState.connection,
       ...shown,
       status: "connected" as const,
-      canWrite: true,
-      canAdmin: admin,
+      canOperate: true,
+      canManage: admin,
     },
     discovery: { ...initialState.discovery, botsRead: shown, tasksRead: shown },
     bots: [bot],
@@ -85,6 +84,11 @@ async function render(element: ReactElement) {
 const hosts = (id: string) =>
   view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
 const host = (id: string) => hosts(id)[0]!;
+/** A system toggle's state: on, and held. */
+const switched = (node: ReactTestInstance) => ({
+  on: node.props.isOn,
+  off: modifierOf(node.props, "disabled"),
+});
 const notRedacted = (text: string) => text;
 
 async function taskView(row: Task, supportsFast = true, own: FastMode | null = null) {
@@ -124,7 +128,7 @@ async function taskView(row: Task, supportsFast = true, own: FastMode | null = n
 it("F-045: sends each task choice once, shows it while saving, and speaks and records the read", async () => {
   const { confirm, send, runtime } = await taskView(off);
   const toggle = () => host("task-fast-mode");
-  expect(toggle().props.value).toBe(false);
+  expect(toggle().props.isOn).toBe(false);
   // The cost is said under every fast switch, the task's too.
   expect(host("task-fast-mode-line").children).toEqual([FAST_MODE_COST]);
 
@@ -132,12 +136,12 @@ it("F-045: sends each task choice once, shows it while saving, and speaks and re
     const answer = deferred();
     const patch = { fastMode: on };
     send.mockReturnValueOnce(answer.promise);
-    const press = toggle().props.onValueChange;
+    const press = toggle().props.onIsOnChange;
     await act(async () => {
       press(on);
       press(!on);
     });
-    expect(toggle().props).toMatchObject({ value: on, disabled: true });
+    expect(switched(toggle())).toEqual({ on, off: true });
     expect(send).toHaveBeenLastCalledWith({
       type: "setTaskModel",
       task: target,
@@ -146,9 +150,9 @@ it("F-045: sends each task choice once, shows it while saving, and speaks and re
       connectedAt: shown.connectedAt,
     });
     await act(async () => answer.resolve({ at: 24, previousEffort: null, patch }));
-    expect(toggle().props.disabled).toBe(true);
+    expect(switched(toggle()).off).toBe(true);
     await act(async () => confirm(on));
-    expect(toggle().props).toMatchObject({ value: on, disabled: false });
+    expect(switched(toggle())).toEqual({ on, off: false });
     expect(host("task-fast-mode-line").children).toEqual([`Set for this task. ${FAST_MODE_COST}`]);
     const words = on ? "Fast mode on" : "Fast mode off";
     expect(announce).toHaveBeenLastCalledWith(`${words} for this task`, { queue: true });
@@ -178,8 +182,8 @@ it("F-045: shows the source read from the gateway and restores the value after a
     `Auto · from Otto's settings. ${FAST_MODE_COST}`,
   ]);
   send.mockRejectedValueOnce(new Error("The gateway refused the change."));
-  await act(async () => host("task-fast-mode").props.onValueChange(false));
-  expect(host("task-fast-mode").props).toMatchObject({ value: true, disabled: false });
+  await act(async () => host("task-fast-mode").props.onIsOnChange(false));
+  expect(switched(host("task-fast-mode"))).toEqual({ on: true, off: false });
   expect(host("task-fast-mode-line").children).toEqual([
     "Couldn't change fast mode: The gateway refused the change.",
   ]);
@@ -267,6 +271,6 @@ it("#2264: a press that raced a change to a model with no fast mode says so in t
   await act(async () => host("bot-fast-mode").props.onValueChange(true));
   expect(hosts("bot-fast-mode")).toHaveLength(0);
   expect(host("bot-fast-mode-refused").children).toEqual([
-    "Garden Large doesn't offer fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
+    "Garden Large: no fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
   ]);
 });

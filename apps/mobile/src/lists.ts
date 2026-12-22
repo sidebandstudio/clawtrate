@@ -36,6 +36,14 @@ import {
 import { isUnread, unreadSeenOf, type SeenMap } from "../../../packages/ui/src/unread.ts";
 import { sortTasksPinnedFirst } from "../../../packages/ui/src/task-menu.ts";
 import { listedThreads } from "../../../packages/ui/src/thread-links.ts";
+import { railTaskTitle } from "../../../packages/ui/src/rail-task-title.ts";
+import { foldNeedsYou } from "../../../packages/ui/src/needs-you/fold.ts";
+import {
+  macAsk,
+  needsYouWords,
+  type NeedsYouRow,
+} from "../../../packages/ui/src/needs-you/words.ts";
+import { allowedOn } from "../../../packages/ui/src/format.ts";
 
 export type BotRow = {
   bot: Bot;
@@ -300,6 +308,10 @@ export type WorkRow = {
   question?: string | null;
   /** A waiting approval's call, shown under its plain words. */
   call?: string;
+  /** What answering the request the engine says the task waits on changes. */
+  change?: string;
+  /** The id of a request answered or closed since Home listed it: the row is quiet. */
+  settled?: string;
 };
 
 export function homeWork(
@@ -310,6 +322,7 @@ export function homeWork(
   const needs: WorkRow[] = [];
   const all: WorkRow[] = [];
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
+  const on = allowedOn(state.connection);
   const marks = unreadSeenOnPhone(state, seen);
   for (const bot of state.bots) {
     const key = `new:${bot.id}`;
@@ -357,7 +370,8 @@ export function homeWork(
         ...(transcript?.approvals ?? [])
           .filter((card) => card.status === "pending")
           .map((card) => {
-            const prompt = card.plugin?.title ?? "";
+            const title = card.plugin?.title ?? "";
+            const prompt = card.action?.computer === "consent" ? macAsk(title, on) : title;
             const headline = card.action ? approvalHeadline(card.action, prompt) : null;
             return {
               card: card.id,
@@ -371,11 +385,14 @@ export function homeWork(
       const first = cards[0];
       const request = { ...row };
       delete request.draft;
+      const { asking } = task;
+      const asked = asking && needsYouWords(askedRow(bot, task, asking), false, on);
       if (!first && (row.badge === "Question" || row.badge === "Approval")) {
         needs.push({
           ...request,
-          preview: task.preview ?? "",
-          at: task.waitingSince ?? task.updatedAt ?? 0,
+          preview: asked?.decision || (task.preview ?? ""),
+          at: asking?.createdAt ?? task.waitingSince ?? task.updatedAt ?? 0,
+          ...(asked?.change && { change: asked.change }),
         });
       } else if (first) {
         row.badge ??= first.badge;
@@ -384,6 +401,7 @@ export function homeWork(
             ...request,
             ...card,
             question: card.badge === "Question" ? card.card : null,
+            ...(asked?.change && card.card === asking?.requestId && { change: asked.change }),
           });
       }
     }
@@ -401,6 +419,52 @@ export function homeWork(
     )
     .slice(0, 3);
   return { needs, recent, all };
+}
+
+const askedRow = (bot: Bot, task: Task, asking: NonNullable<Task["asking"]>): NeedsYouRow => ({
+  asking,
+  botId: bot.id,
+  botName: bot.name,
+  taskKey: task.key,
+  taskTitle: railTaskTitle(task),
+});
+
+/**
+ * Home's Needs you: the open rows, then those no longer waiting whose task is still listed, folded
+ * as the Mac's rail folds them, open approvals first and never folded away.
+ */
+export function needsList(
+  state: Pick<ClawtrateState, "bots" | "tasksByBot" | "connection">,
+  needs: readonly WorkRow[],
+  settled: readonly NeedsYouRow[],
+  unfolded: boolean,
+) {
+  const rows = [
+    ...needs.map((row) => ({
+      row,
+      settled: false,
+      asking: { kind: row.badge === "Approval" ? ("approval" as const) : ("question" as const) },
+    })),
+    ...settled.flatMap((each) => {
+      const bot = state.bots.find((one) => one.id === each.botId);
+      const task = state.tasksByBot[each.botId]?.find((one) => one.key === each.taskKey);
+      if (!bot || !task) return [];
+      const row: WorkRow = {
+        bot,
+        key: task.key,
+        task,
+        title: task.isMain ? bot.name : task.title,
+        preview: needsYouWords(each, true, allowedOn(state.connection)).decision,
+        badge: null,
+        unread: false,
+        at: each.asking.createdAt,
+        settled: each.asking.requestId,
+      };
+      return [{ row, settled: true, asking: each.asking }];
+    }),
+  ];
+  const { shown, hidden, folds } = foldNeedsYou(rows, unfolded);
+  return { shown: shown.map((each) => each.row), hidden, folds };
 }
 
 export function newTaskBots(state: ClawtrateState, pins: Bot[], last: string | null) {

@@ -1,19 +1,42 @@
 // A bot's own line in its task on the engine: one it made ("Otto made Pip.", its job in grey, Open
-// and Undo) or its own rename ("Disk Bot renamed itself to Otto.", "Undo: back to Disk Bot"), as
-// the desktop's `MadeLine` and `OwnRenameLine` draw them. The words and when each part shows are
-// the shared ones (`engineLineWords`, `line-words.ts`); the look is `EngineLine`'s quiet centred
-// line, its buttons wrapped under it. A line is part of the task's record: no Close.
+// and Undo), its own rename ("Disk Bot renamed itself to Otto.", "Undo: back to Disk Bot"), as
+// the desktop's `MadeLine` and `OwnRenameLine` draw them, a skill it learned ("Learned a skill:
+// tide-table", Undo), drawn as a finished run's row is, as the desktop's `SkillLine`, or its move
+// of a bot to another model ("Otto moved Pip to Opus on Claude Code.", "Undo: back to Codex"), as
+// the desktop's `RunsOnLine`, its change to its own job, instructions or Ask before changes
+// ("Otto changed its job.", the new job in grey, Undo) or to its effort or fast mode ("Otto turned
+// off fast mode.", Undo), as the desktop's `SettingLine`, or its change to a routine ("Otto paused
+// the routine “Rounds”.", Undo), as the desktop's `RoutineLine`. The words and when each part shows
+// are the shared ones (`engine-lines.ts`, `line-words.ts`); the look is `EngineLine`'s quiet
+// centred line, its buttons wrapped under it. A line is part of the task's record: no Close.
 
-import { botMainConversationKey, gatewayStamp } from "@clawtrate/core";
-import { useContext, useState, type ReactNode } from "react";
+import {
+  botMainConversationKey,
+  gatewayStamp,
+  refusedUndoBlocked,
+  refusedUndoUnfinished,
+} from "@clawtrate/core";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { engineLineWords } from "../../../../packages/ui/src/engine-lines.ts";
+import {
+  engineLineWords,
+  routineLineWords,
+  runSettingLineWords,
+  runsOnLineWords,
+  runsOnUndoWords,
+  settingJobWords,
+  settingLineWords,
+  skillLineWords,
+} from "../../../../packages/ui/src/engine-lines.ts";
 import {
   canChangeBots,
+  lastRoutineLine,
   madeJobWords,
   madeLineShows,
   OPEN,
   renameLineShows,
+  routineLineShows,
+  skillLineShows,
   UNDO,
   undoBackWords,
   undoRefusedWords,
@@ -27,33 +50,67 @@ import {
 import type { BotOwnLine } from "../presentation/engine-lines.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
-import { S } from "../theme/index.ts";
+import { S, TOUCH } from "../theme/index.ts";
 import { Button, Txt } from "./ui.tsx";
 
 /** This view's Undo of one line: which line, and what it came to. */
 type Pressed = LineUndo & { id: string };
 
-/** A bot's made or rename line; `maker` is the task's bot's name. */
-export function BotLine({ line, maker }: { line: BotOwnLine; maker: string }) {
+/** A bot's own line; `maker` is the task's bot's name, and `makerId` its id. */
+export function BotLine({
+  line,
+  maker,
+  makerId,
+}: {
+  line: BotOwnLine;
+  maker: string;
+  makerId: string;
+}) {
   const { client, send, redact } = useRuntime();
   const state = useClawtrateState();
   const links = useContext(ThreadLinksContext);
   const [pressed, setPressed] = useState<Pressed | null>(null);
-  const id = line.kind === "bot-made" ? line.makeId : line.renameId;
+  const routine = line.kind === "routine-changed";
+  const now = useMinuteClock(routine && line.until !== undefined);
+  const id =
+    line.kind === "bot-made"
+      ? line.makeId
+      : line.kind === "bot-renamed"
+        ? line.renameId
+        : line.kind === "routine-changed"
+          ? line.messageId
+          : line.changeId;
   const mine = pressed?.id === id ? pressed : null;
   // The phone has no read-only host of its own: the connection says it all.
-  const canChange = canChangeBots(state.connection, false);
+  const canChange = canChangeBots(state.connection);
   const undo = () => {
     setPressed({ id, refused: null });
     const stamp = gatewayStamp(state.connection);
     void send(
       line.kind === "bot-made"
         ? { type: "undoNewBot", run: line.makeId, stamp }
-        : { type: "undoBotName", botId: line.botId, run: line.renameId, from: line.from, stamp },
+        : line.kind === "bot-renamed"
+          ? { type: "undoBotName", botId: line.botId, run: line.renameId, from: line.from, stamp }
+          : line.kind === "skill-learned"
+            ? { type: "undoLearnedSkill", botId: line.botId, changeId: line.changeId, stamp }
+            : line.kind === "runs-on-changed"
+              ? { type: "undoRunsOn", botId: line.botId, changeId: line.changeId, stamp }
+              : line.kind === "bot-setting-changed"
+                ? { type: "undoBotSetting", botId: line.botId, changeId: line.changeId, stamp }
+                : line.kind === "run-setting-changed"
+                  ? { type: "undoRunSetting", botId: line.botId, changeId: line.changeId, stamp }
+                  : { type: "undoRoutineChange", messageId: line.messageId, stamp },
     ).then(
-      () => setPressed(null),
+      // A routine's Undo stays under way until its line says it is undone, as the desktop's does.
+      () => !routine && setPressed(null),
       (error: unknown) =>
-        setPressed({ id, refused: error instanceof Error ? error.message : String(error) }),
+        setPressed({
+          id,
+          refused: error instanceof Error ? error.message : String(error),
+          // Pressing it again may work: once what is in a routine's way is deleted, or as it is.
+          again: routine ? refusedUndoBlocked(error) : refusedUndoUnfinished(error),
+          at: Date.now(),
+        }),
     );
   };
   if (line.kind === "bot-made") {
@@ -102,6 +159,122 @@ export function BotLine({ line, maker }: { line: BotOwnLine; maker: string }) {
       </Frame>
     );
   }
+  if (line.kind === "skill-learned") {
+    const shows = skillLineShows(line, mine, canChange);
+    const words = skillLineWords(line, shows.undoing);
+    return (
+      <View
+        testID="skill-line"
+        style={{
+          minHeight: TOUCH.taskRow,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: S["space-2"],
+          paddingHorizontal: 14,
+        }}
+      >
+        <Txt
+          testID="bot-line-words"
+          accessibilityRole="text"
+          accessibilityLiveRegion="polite"
+          size={S["text-sm"]}
+          color="text-muted"
+          style={{ flexShrink: 1 }}
+        >
+          {redact(shows.refused === null ? words : `${words} ${undoRefusedWords(shows.refused)}`)}
+        </Txt>
+        {shows.undo && (
+          <Button
+            testID="skill-line-undo"
+            label={UNDO}
+            spoken={redact(`${UNDO}: ${words}`)}
+            small
+            onPress={undo}
+          />
+        )}
+      </View>
+    );
+  }
+  if (line.kind === "runs-on-changed") {
+    const shows = skillLineShows(line, mine, canChange);
+    return (
+      <Frame
+        words={runsOnLineWords(line, { id: makerId, name: maker }, shows.undoing)}
+        refused={shows.refused}
+        redact={redact}
+      >
+        {shows.undo && (
+          <Buttons>
+            <Button
+              testID="runs-on-line-undo"
+              label={redact(runsOnUndoWords(line))}
+              small
+              onPress={undo}
+            />
+          </Buttons>
+        )}
+      </Frame>
+    );
+  }
+  if (line.kind === "routine-changed") {
+    const shows = routineLineShows(
+      line,
+      mine,
+      now,
+      canChange,
+      lastRoutineLine(state.transcripts, line),
+    );
+    return (
+      <Frame
+        words={routineLineWords(line, maker, shows.undoing)}
+        refused={shows.refused}
+        redact={redact}
+      >
+        {shows.undo && (
+          <Buttons>
+            <Button
+              testID="routine-line-undo"
+              label={UNDO}
+              spoken={redact(`${UNDO}: ${routineLineWords(line, maker)}`)}
+              small
+              onPress={undo}
+            />
+          </Buttons>
+        )}
+      </Frame>
+    );
+  }
+  if (line.kind === "bot-setting-changed" || line.kind === "run-setting-changed") {
+    const shows = skillLineShows(line, mine, canChange);
+    const words =
+      line.kind === "run-setting-changed"
+        ? runSettingLineWords(line, maker, shows.undoing)
+        : settingLineWords(line, maker, shows.undoing);
+    const job =
+      line.kind === "run-setting-changed" || line.undone || shows.undoing
+        ? null
+        : settingJobWords(line);
+    return (
+      <Frame words={words} refused={shows.refused} redact={redact}>
+        {job !== null && (
+          <Txt testID="made-line-job" size={S["text-sm"]} color="text-faint" style={centred}>
+            {redact(job)}
+          </Txt>
+        )}
+        {shows.undo && (
+          <Buttons>
+            <Button
+              testID="setting-line-undo"
+              label={UNDO}
+              spoken={redact(`${UNDO}: ${words}`)}
+              small
+              onPress={undo}
+            />
+          </Buttons>
+        )}
+      </Frame>
+    );
+  }
   const shows = renameLineShows(line, mine, state.bots, canChange);
   return (
     <Frame
@@ -124,6 +297,17 @@ export function BotLine({ line, maker }: { line: BotOwnLine; maker: string }) {
 }
 
 const centred = { textAlign: "center" } as const;
+
+/** The time, a minute at a time while `on`: a removed routine's Undo goes at its line's `until`. */
+function useMinuteClock(on: boolean): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [on]);
+  return now;
+}
 
 /** The line's sentence, read whole, then what a refused Undo said, then its parts. */
 function Frame({

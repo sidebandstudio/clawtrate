@@ -1,5 +1,5 @@
 // A bot's question in a task's chat (conversation.md section 13): the desktop's card at touch
-// size. Pending, it has the question, Dismiss, the options lettered A to D with their grey second
+// size. Pending, it has the question, Dismiss, the options lettered from A with their grey second
 // lines, and "Type your own answer"; one question with one answer is answered by tapping an
 // option or sending a typed answer, and several answers or several questions by "Send answer"
 // or "Send answers" at the foot, with how far the answers are. A choice shows at once and stays
@@ -31,10 +31,10 @@ import {
   type QuestionItem,
   type Run,
 } from "@clawtrate/core";
+import * as Haptics from "expo-haptics";
 import { useEffect, useRef, useSyncExternalStore, type ComponentRef, type ReactNode } from "react";
 import { Pressable, TextInput, View } from "react-native";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
-import { LETTERS } from "../../../../packages/ui/src/cards/model.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import {
   answersAtOnce,
   answersOf,
@@ -221,7 +221,7 @@ export function LateQuestionCard({
 export function AskedLine({ row, connection }: { row: AskedRow; connection: ConnectionState }) {
   const { redact } = useRuntime();
   const question = redact(row.question);
-  const writes = canWrite(connection);
+  const writes = canOperate(connection);
   return (
     <RequestFrame testID="question-asked">
       <View
@@ -423,7 +423,7 @@ function Pending({
   const readOnly =
     defaulted ||
     (source.kind === "late"
-      ? !canWrite(connection) || source.sessionId === null
+      ? !canOperate(connection) || source.sessionId === null
       : readsOnly(connection.status === "connected", connection.canAnswer));
   const busy = submitting || entry.sending;
   const line = defaulted
@@ -473,7 +473,11 @@ function Pending({
     }
     questions.update(key, (now) => ({ ...now, waiting: false, sending: true, refused: null }));
     void send(command).then(
-      () => questions.update(key, (now) => ({ ...now, sending: false })),
+      () => {
+        questions.update(key, (now) => ({ ...now, sending: false }));
+        if (attempt.kind === "answer" || (attempt.kind === "late" && attempt.choice !== "skip"))
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      },
       (error: unknown) =>
         questions.update(key, (now) => ({
           ...now,
@@ -611,7 +615,8 @@ function Pending({
               style={{ borderRadius: S["radius-md"], backgroundColor: c.bg, overflow: "hidden" }}
             >
               {item.options.map((option, index) => {
-                const letter = LETTERS[index] ?? "";
+                // Agents offer more than four: a Claude Code question adds Decline, Codex's Skip.
+                const letter = String.fromCharCode(65 + index);
                 const chosen = draft.picked.includes(index);
                 return (
                   <Pressable
@@ -730,7 +735,7 @@ function Pending({
       })}
       {readOnly &&
         !defaulted &&
-        (!late && canWrite(connection) ? (
+        (!late && canOperate(connection) ? (
           <Access connection={connection} need="answer" testID="question-access" />
         ) : (
           <Txt testID="question-read-only" size={S["text-sm"]} color="text-muted">

@@ -3,7 +3,7 @@
 import { realpathSync } from "node:fs";
 import type { AgentLook } from "@clawtrate/agents";
 import { initialState, type ClawtrateState, type Transcript } from "@clawtrate/core";
-import type { Shell, ShellAgent, ShellSubscription } from "@clawtrate/engine/wire";
+import type { Shell, ShellAgent, ShellBot, ShellSubscription } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
@@ -226,6 +226,53 @@ describe("accounts' words on the engine", () => {
   });
 });
 
+it("F-775: refreshes accounts when only a named subscription's model list changes", () => {
+  const shell = (modelsAt: number) =>
+    shellOf(
+      [subscription("codex", { id: "work", isDefault: false, modelsListed: true, modelsAt })],
+      [agentRow("codex")],
+    );
+  const before = shell(10);
+  const first = foldAccounts(welcomedOn(MAC), before, READ, 10);
+  expect(foldAccounts(first, before, READ, 11, before.subscriptions)).toBe(first);
+  const after = foldAccounts(first, shell(12), READ, 12, before.subscriptions);
+  expect(after.accounts.readAt).toBe(12);
+  expect(after.accounts.models).toBe(first.accounts.models);
+});
+
+it("#4279: a bot's binding says the levels its model offers now, by its own subscription's list first", () => {
+  const model = (id: string, efforts: string[], isDefault = false) => ({
+    ...{ id, name: id, isDefault, efforts },
+    ...{ defaultEffort: null, fast: false },
+  });
+  const levels = (
+    bot: Partial<ShellBot>,
+    agents: ShellAgent[],
+    own: Partial<ShellSubscription> = {},
+  ) => {
+    const work = subscription("codex", { id: "work", isDefault: false, ...own });
+    const shell = shellOf([subscription("codex"), work], agents);
+    const row = { id: "ada", name: "Ada", status: "ready", agent: "codex", effort: null };
+    const given = { ...row, subscription: "codex", model: "big", ...bot };
+    shell.bots = [given as unknown as (typeof shell.bots)[number]];
+    return foldAccounts(welcomedOn(MAC), shell, READ, 10).accounts.bindings[0]?.levels;
+  };
+  const listed = agentRow("codex", {
+    modelsListed: true,
+    models: [model("big", ["low", "high"]), model("small", ["low"], true)],
+  });
+  expect(levels({}, [listed])).toEqual(["low", "high"]);
+  // With none chosen, the list's default; a model the list doesn't have offers none.
+  expect(levels({ model: null }, [listed])).toEqual(["low"]);
+  expect(levels({ model: "gone" }, [listed])).toEqual([]);
+  // A named subscription's own list, and its agent's while it has none.
+  const own = { modelsListed: true, models: [model("big", ["max"])] };
+  expect(levels({ subscription: "work" }, [listed], own)).toEqual(["max"]);
+  expect(levels({ subscription: "work" }, [listed])).toEqual(["low", "high"]);
+  // An agent the engine says nothing of.
+  expect(levels({}, [])).toBeUndefined();
+});
+
 describe("accounts on the engine", () => {
   it("lists each default subscription as an account with the agent's default model", async () => {
     const { address } = await engine([]);
@@ -244,20 +291,20 @@ describe("accounts on the engine", () => {
       ["kiro:kiro", "kiro", "ok"],
     ]);
     expect(accounts.models).toEqual([
-      expect.objectContaining({ provider: "codex", id: DEFAULT_MODEL, name: "Codex's default" }),
+      expect.objectContaining({ provider: "codex", id: DEFAULT_MODEL, name: "Codex picks" }),
       expect.objectContaining({
         provider: "claude",
         id: DEFAULT_MODEL,
-        name: "Claude Code's default",
+        name: "Claude Code picks",
       }),
       expect.objectContaining({
         provider: "opencode",
         id: DEFAULT_MODEL,
-        name: "OpenCode's default",
+        name: "OpenCode picks",
       }),
-      expect.objectContaining({ provider: "kiro", id: DEFAULT_MODEL, name: "Kiro's default" }),
+      expect.objectContaining({ provider: "kiro", id: DEFAULT_MODEL, name: "Kiro picks" }),
     ]);
-    expect(defaultModelName("claude")).toBe("Claude Code's default");
+    expect(defaultModelName("claude")).toBe("Claude Code picks");
   });
 
   it("makes a bot on an added subscription as New bot sends it, with no model, and it answers", async () => {

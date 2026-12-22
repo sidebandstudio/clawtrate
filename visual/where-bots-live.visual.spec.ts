@@ -138,8 +138,6 @@ const machineRun = (page: Page, value: MachineRun) =>
  */
 async function open(page: Page, found: unknown[] = FOUND, theme?: Theme, before?: GatewayBefore) {
   await openFixture(page, FIRST, theme);
-  await page.getByTestId("new-bot").waitFor();
-  await page.keyboard.press("Escape");
   await expect(page.getByTestId("new-bot")).toHaveCount(0);
   await page.evaluate((found) => {
     const host = window as unknown as {
@@ -154,7 +152,7 @@ async function open(page: Page, found: unknown[] = FOUND, theme?: Theme, before?
     host.machineCalls = [];
     const answers: Record<string, unknown> = {
       machinesFound: found,
-      machineAdd: undefined,
+      machineAdd: { state: "started" },
       machineUse: undefined,
     };
     host.clawtrateFixture.invoke = (command) => {
@@ -191,9 +189,9 @@ const calls = (page: Page) =>
 
 /** Another machine ›, then a name in the field. */
 async function addSheet(page: Page, name = "homelab") {
-  await page.getByRole("button", { name: /^Another machine/ }).click();
+  await page.getByRole("button", { name: /^Another computer/ }).click();
   const sheet = page.getByTestId("add-machine");
-  await expect(sheet.getByRole("heading", { name: "Add a machine" })).toBeVisible();
+  await expect(sheet.getByRole("heading", { name: "Add a computer" })).toBeVisible();
   await sheet.getByRole("textbox").fill(name);
   return sheet;
 }
@@ -275,7 +273,7 @@ const STOPS: [string, Record<string, unknown>, string][] = [
   [
     "no-package",
     { reach: REACHED, look: LOOKED, install: { state: "no-package" } },
-    "This build of Clawtrate can't set up other machines.",
+    "This build of Clawtrate can't set up other computers.",
   ],
   [
     "keep-running-failed",
@@ -406,7 +404,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
         await expect(shown.getByText("Clawtrate can't run bots on Windows yet.")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use gamebox" })).toHaveCount(0);
-        await expect(shown.getByRole("button", { name: /^Another machine/ })).toBeVisible();
+        await expect(shown.getByRole("button", { name: /^Another computer/ })).toBeVisible();
         // Each machine's own button goes on, so the page has no Start that could never turn on.
         await expect(shown.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
         // Rule 8: Skip for now, alone, is the page's lesser choice, centred under the card.
@@ -425,7 +423,7 @@ for (const theme of ["dark", "light"] as const) {
         const shown = await open(page, [], theme);
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
         // Another machine stays offered when nothing was found, and listing dialled nothing.
-        await expect(shown.getByRole("button", { name: /^Another machine/ })).toBeVisible();
+        await expect(shown.getByRole("button", { name: /^Another computer/ })).toBeVisible();
         expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
         await picture(page, name("none"));
       });
@@ -472,7 +470,11 @@ for (const theme of ["dark", "light"] as const) {
         test(`2: step ${n} of 4 running`, async ({ page }) => {
           await open(page, FOUND, theme);
           await page.getByRole("button", { name: "Use studio" }).click();
-          expect(await calls(page)).toContainEqual({ type: "machineAdd", name: "studio" });
+          expect(await calls(page)).toContainEqual({
+            type: "machineAdd",
+            name: "studio",
+            by: expect.any(String),
+          });
           await machineRun(page, run("studio", step, "running", results));
           const shown = page.getByTestId("machine-run");
           await expect(shown.getByText(`Step ${n} of 4`)).toBeVisible();
@@ -488,7 +490,7 @@ for (const theme of ["dark", "light"] as const) {
         await added(page, "sam@server.example.com");
         expect(
           (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
-        ).toEqual([{ type: "machineAdd", name: "sam@server.example.com" }]);
+        ).toEqual([{ type: "machineAdd", name: "sam@server.example.com", by: expect.any(String) }]);
       });
 
       test("F-698: 5: a host not known yet, its command to run once, and Try again", async ({
@@ -511,8 +513,8 @@ for (const theme of ["dark", "light"] as const) {
         expect(
           (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
         ).toEqual([
-          { type: "machineAdd", name: "homelab" },
-          { type: "machineAdd", name: "homelab" },
+          { type: "machineAdd", name: "homelab", by: expect.any(String) },
+          { type: "machineAdd", name: "homelab", by: expect.any(String) },
         ]);
       });
 
@@ -645,7 +647,7 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
     // Nothing is sent to stop studio, and nothing for mac-mini the host wouldn't start.
     expect(await calls(page)).toEqual([
       { type: "machinesFound" },
-      { type: "machineAdd", name: "studio" },
+      { type: "machineAdd", name: "studio", by: expect.any(String) },
     ]);
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("where-bots-live")).toBeVisible();
@@ -667,9 +669,9 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
     expect(
       (await calls(page)).filter((call) => (call as { type: string }).type === "machineAdd"),
     ).toEqual([
-      { type: "machineAdd", name: "studio" },
-      { type: "machineAdd", name: "studio" },
-      { type: "machineAdd", name: "mac-mini" },
+      { type: "machineAdd", name: "studio", by: expect.any(String) },
+      { type: "machineAdd", name: "studio", by: expect.any(String) },
+      { type: "machineAdd", name: "mac-mini", by: expect.any(String) },
     ]);
   });
 
@@ -970,17 +972,33 @@ test.describe("Where your bots live, with Settings opened over it, dark, at 1440
     await expect(sheet).toBeHidden();
     await expect(page.locator("dialog[open]")).toHaveCount(0);
     await settings
-      .getByRole("button", { name: /^Machines/ })
+      .getByRole("button", { name: /^Computers/ })
       .first()
       .click();
     const title = page.getByTestId("settings").locator("#b-section-title");
-    await expect(title).toHaveText("Machines");
+    await expect(title).toHaveText("Computers");
     await expect(title).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(settings).toHaveCount(0);
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole("textbox")).toHaveValue("homelab");
     await expect(page.locator("dialog[open]")).toHaveCount(dialogs);
+  });
+
+  test("#4446: a setup code's sheet hides Add a computer, and the page stays behind it", async ({
+    page,
+  }) => {
+    const shown = await open(page);
+    const sheet = await addSheet(page, "homelab");
+    await sheet.getByRole("button", { name: /^Have a setup code/ }).click();
+    const code = page.getByTestId("other-computer");
+    await expect(code).toBeVisible();
+    await expect(sheet).toBeHidden();
+    await expect(shown.getByRole("heading", { name: "Welcome to Clawtrate" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(code).toHaveCount(0);
+    await expect(sheet.getByRole("textbox")).toHaveValue("homelab");
+    await expect(sheet.getByRole("button", { name: /^Have a setup code/ })).toBeFocused();
   });
 
   test("F-033: Cmd/Ctrl+K opens search over Settings while the first run waits behind it", async ({

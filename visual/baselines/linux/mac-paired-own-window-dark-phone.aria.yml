@@ -1,0 +1,8 @@
+- dialog "Studio Mac":
+  - banner:
+    - button "Back"
+    - group "Control":
+      - button "Watching"
+      - button "Take control" [pressed]
+  - img "Mac desktop"
+  - alert: Clawtrate can’t be used through the screen. Use it on this device.

@@ -1,7 +1,8 @@
 // The job's row in a bot's Settings after a save is refused because the job changed elsewhere
 // (#2514, F-627): the refusal is told in its own words even as the desktop's IPC prefixes it, the
-// row reads the job again, and opens no field until that read is back. Mounted through the real
-// component on a stand-in bridge. Every name is made up.
+// row reads the job again, and opens no field until that read is back. Also the row's Change
+// button's name, which keeps a job's own final period (#4164). Mounted through the real component
+// on a stand-in bridge. Every name is made up.
 import { JOB_CHANGED, type ClawtrateBridge } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
@@ -19,8 +20,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown, options?: { createNodeMock(): unknown }): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 let bridge: ClawtrateBridge;
 vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
 const { JobRow } = await import("../src/bots/JobRow.tsx");
@@ -49,7 +48,7 @@ const text = (node: Instance): string =>
     .join("");
 const changeButton = () =>
   tree!.root.findAll(
-    (node) => node.props["data-bs-job"] === "" && node.props.onClick !== undefined,
+    (node) => node.props["data-bs-job"] !== undefined && node.props.onClick !== undefined,
   );
 const input = () => tree!.root.findAll((node) => node.props["aria-label"] === "What Pip is for")[0];
 const key = (name: string) => ({
@@ -88,12 +87,11 @@ describe("F-627: a job saved over one changed elsewhere, on the desktop", () => 
           bot: BOT,
           connection: {
             status: "connected",
-            canAdmin: true,
+            canManage: true,
             connectedAt: 1,
             engine: true,
           } as never,
           onPersonality,
-          info: { readOnly: false } as never,
           visible: true,
           announce: () => {},
         }),
@@ -129,5 +127,39 @@ describe("F-627: a job saved over one changed elsewhere, on the desktop", () => 
     expect(changeButton()).toHaveLength(0);
     await act(async () => release());
     expect(changeButton().map(text)).toEqual(["Brisk and exact."]);
+  });
+});
+
+describe("#4164: the job's Change button, on the desktop", () => {
+  it.each([
+    { kind: "a job that ends in one", job: "Waters the beds.", name: "Waters the beds. Change" },
+    { kind: "a job with none", job: "Waters the beds", name: "Waters the beds. Change" },
+    { kind: "a job that ends in a question", job: "Why wilt?", name: "Why wilt? Change" },
+    { kind: "no job", job: null, name: "Not set yet. Change" },
+  ])("#4164: its name has one period before Change for $kind", async ({ job, name }) => {
+    bridge = {
+      invoke: async (command: { type: string }) => {
+        if (command.type === "readBotJob") return { job, stamp: STAMP };
+        throw new Error(command.type);
+      },
+    } as unknown as ClawtrateBridge;
+    await act(async () => {
+      tree = create(
+        createElement(JobRow, {
+          bot: BOT,
+          connection: {
+            status: "connected",
+            canManage: true,
+            connectedAt: 1,
+            engine: true,
+          } as never,
+          visible: true,
+          announce: () => {},
+        }),
+      );
+    });
+    expect(changeButton().map((node) => node.props["aria-label"])).toEqual([
+      `What it's for: ${name}`,
+    ]);
   });
 });

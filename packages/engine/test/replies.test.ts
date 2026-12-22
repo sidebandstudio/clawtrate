@@ -3,9 +3,16 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { EVENT_RETENTION_MS, type EngineRecord } from "../src/index.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import { NOT_IN_TASK } from "../src/turns/commands.ts";
-import { REPLY_PREVIEW_CHARS } from "../src/wire/frames.ts";
+import {
+  MAX_MESSAGE_QUOTES,
+  MAX_QUOTE_CHARS,
+  QUOTE_COMMENT_TOO_LONG,
+  QUOTE_TOO_MANY,
+  REPLY_PREVIEW_CHARS,
+} from "../src/wire/frames.ts";
 import {
   BEFORE_HANDOFFS,
+  BEFORE_QUOTES,
   BEFORE_REPLIES,
   createTask,
   recordPath,
@@ -30,6 +37,119 @@ function answered(record: EngineRecord, answer = "Done", canSteer = false) {
   run(record, "turn.message", { turnId, messageId: "answer-1", text: answer, whole: true });
   return { taskId, turnId, asked: String(sent?.messageId), answer: "answer-1" };
 }
+
+describe("passages quoted from a reply", () => {
+  it("F-778 keeps a quote-only steer in the event, snapshot and history", () => {
+    const record = testRecord();
+    const { taskId, answer } = answered(record, "again again", true);
+    const quotes = [{ messageId: answer, at: 6, text: "again", comment: "Keep it" }];
+    const sent = run(record, "message.send", { taskId, text: "", quotes });
+    const kept = [{ ...quotes[0], from: "Bot", cut: false }];
+    expect(sent.events[0]?.payload).toMatchObject({ text: "", status: "steered", quotes: kept });
+    expect(record.snapshot(taskId).messages.at(-1)?.quotes).toEqual(kept);
+    const next = reply(record, taskId, answer);
+    expect(
+      record.readers()["task.history"]?.({ taskId, before: next.events[0]?.payload.messageId }),
+    ).toMatchObject({ value: { messages: [{}, {}, { quotes: kept }] } });
+  });
+
+  it("F-778 accepts rendered Markdown and code, but refuses invented words and hidden link targets", () => {
+    const record = testRecord();
+    const { taskId, answer } = answered(
+      record,
+      "Read   **this** [page](https://example.invalid).\n\n```\na  = 1\nb = 2\n```",
+    );
+    const send = (at: number, text: string) =>
+      run(record, "message.send", {
+        taskId,
+        quotes: [{ messageId: answer, at, text, comment: "" }],
+      });
+    expect(send(0, "Read this page").receipt.error).toBeNull();
+    expect(send(16, "a  = 1\nb = 2").receipt.error).toBeNull();
+    expect(send(0, "Read another page").events).toEqual([]);
+    expect(send(5, "https://example.invalid").events).toEqual([]);
+    expect(send(1, "Read this page").events).toEqual([]);
+  });
+
+  it("F-778 refuses a quoted command before it reaches the agent", () => {
+    const record = testRecord();
+    const { taskId, answer } = answered(record);
+    run(record, "bot.commands.report", {
+      botId: "bot-1",
+      agent: "codex",
+      subscription: "codex",
+      commands: [{ name: "review", kind: "command", description: "Review changes" }],
+    });
+    const quotes = [{ messageId: answer, at: 0, text: "Done", comment: "" }];
+    expect(run(record, "message.send", { taskId, text: "/review changes", quotes }).events).toEqual(
+      [],
+    );
+    expect(
+      run(record, "message.send", { taskId, text: "/notes/file", quotes }).receipt.error,
+    ).toBeNull();
+  });
+
+  it("F-780 leaves a quoted message waiting unless the editor can restore its quotes", () => {
+    const record = testRecord();
+    const { taskId, answer } = answered(record);
+    const quotes = [{ messageId: answer, at: 0, text: "Done", comment: "Keep it" }];
+    const messageId = run(record, "message.send", { taskId, quotes }).receipt.made[0];
+    expect(run(record, "queued.take-back", { messageId }).events).toEqual([]);
+    expect(record.snapshot(taskId).messages.at(-1)?.quotes).toMatchObject(quotes);
+    expect(
+      run(record, "queued.take-back", { messageId, replyQuotes: true }).receipt.error,
+    ).toBeNull();
+    expect(record.snapshot(taskId).messages.at(-1)?.id).toBe(answer);
+  });
+
+  it("refuses a person's message, a different task, invalid places and overlong comments or lists", () => {
+    const record = testRecord();
+    const { taskId, asked, answer } = answered(record);
+    const other = taskIdOf(createTask(record, "create-2"));
+    const quote = { messageId: answer, at: 0, text: "Done", comment: "" };
+    for (const quotes of [
+      [{ ...quote, messageId: asked }],
+      [{ ...quote, at: -1 }],
+      [{ ...quote, at: 0.5 }],
+      [{ ...quote, text: " " }],
+      null,
+    ]) {
+      expect(run(record, "message.send", { taskId, text: "Keep", quotes }).events).toEqual([]);
+    }
+    const tooMany = Array(MAX_MESSAGE_QUOTES + 1).fill(quote);
+    const tooLong = [{ ...quote, comment: "x".repeat(MAX_QUOTE_CHARS + 1) }];
+    expect(run(record, "message.send", { taskId, quotes: tooMany }).receipt.error).toBe(
+      QUOTE_TOO_MANY,
+    );
+    expect(run(record, "message.send", { taskId, quotes: tooLong }).receipt.error).toBe(
+      QUOTE_COMMENT_TOO_LONG,
+    );
+    expect(
+      run(record, "message.send", { taskId: other, text: "Keep", quotes: [quote] }).events,
+    ).toEqual([]);
+  });
+
+  it("opens schema 50 and cuts long passages without splitting a character", () => {
+    const path = recordPath();
+    const before = testRecord(path);
+    const text = "a".repeat(MAX_QUOTE_CHARS - 1) + "\u{1f600}";
+    const { taskId, answer } = answered(before, text);
+    before.close();
+    const db = new DatabaseSync(path);
+    db.exec(`${BEFORE_QUOTES} UPDATE meta SET value = '50' WHERE key = 'schema_version';`);
+    db.close();
+    const after = testRecord(path);
+    expect(after.snapshot(taskId).messages[1]?.quotes).toBeUndefined();
+    run(after, "message.send", {
+      taskId,
+      text: "",
+      quotes: [{ messageId: answer, at: 0, text, comment: "" }],
+    });
+    expect(after.snapshot(taskId).messages.at(-1)?.quotes).toMatchObject([
+      { text: "a".repeat(MAX_QUOTE_CHARS - 1), cut: true },
+    ]);
+  });
+});
 
 describe("a reply in a thread", () => {
   it("keeps the message it answers, its words and who wrote it, in the event, the snapshot and history", () => {

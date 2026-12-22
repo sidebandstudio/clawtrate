@@ -50,15 +50,17 @@ export async function answerMachineCommand<C extends MachineCommand>(
   openExternal: (link: string) => Promise<void>,
 ): Promise<BridgeResultFor<C>> {
   type Answer = BridgeResultFor<C>;
-  // Refused, as a value of the command's own kind.
+  // Refused, as a value of the command's own kind: a removal may have been done all the same.
   const refused = () =>
     (command.type === "machinesFound"
       ? []
-      : command.type === "machineRemove"
-        ? { state: "remove-failed", at: "no-answer" }
+      : command.type === "machineRemove" || command.type === "machineForget"
+        ? { state: "unconfirmed" }
         : command.type === "machinePhoneRemove"
           ? { kind: "failed" }
-          : undefined) as Answer;
+          : command.type === "machineConnectAgain" || command.type === "machineAdd"
+            ? { state: "stopped" }
+            : undefined) as Answer;
   if (machines === null || machines.closed || !caller()) return refused();
   try {
     switch (command.type) {
@@ -68,22 +70,26 @@ export async function answerMachineCommand<C extends MachineCommand>(
           from: [...found.from],
         })) as Answer;
       case "machineAdd":
-        return machines.add(command.name) as Answer;
+        return machines.add(command.name, command.by) as Answer;
       case "machineConnectAgain":
-        return machines.connectAgain() as Answer;
+        return (
+          command.cancel
+            ? machines.cancelConnectAgain(command.homeId)
+            : machines.connectAgain(command.homeId, command.by)
+        ) as Answer;
       case "machineRemove":
-        return (await machines.remove()) as Answer;
+        return (await machines.remove(command.homeId)) as Answer;
       case "machineForget":
-        return (await machines.forgetHere()) as Answer;
+        return (await machines.forgetHere(command.homeId)) as Answer;
       case "machinePhoneRemove":
         return (await machines.phoneRemove(command.deviceId)) as Answer;
       case "machineVerify": {
-        const link = machines.checkLink();
+        const link = machines.checkLink(command.homeId);
         if (link !== null && isTailscaleCheckLink(link)) await openExternal(link);
         return undefined as Answer;
       }
       default:
-        return (await machines.useMachine(command.computer)) as Answer;
+        return (await machines.useMachine(command.computer, command.homeId)) as Answer;
     }
   } catch {
     // Nothing of the error: its words may be a machine's.

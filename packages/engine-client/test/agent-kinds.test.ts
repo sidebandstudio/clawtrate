@@ -238,6 +238,17 @@ describe("a turn the agent refused for one model choice", () => {
     });
   });
 
+  it("#4332: keeps the program's own words beside the engine's line for a conversation too long", () => {
+    const line = "This conversation is too long for Codex to go on.";
+    const said = "Codex ran out of room in the model's context window.";
+    expect(ended({ failureKind: "other", failureMessage: line, failureDetail: said })).toEqual({
+      message: line,
+      kind: "other",
+      detail: said,
+      subscription: "codex",
+    });
+  });
+
   it("keeps an untyped refusal's words, for that turn and subscription, with no choice", () => {
     expect(
       ended({

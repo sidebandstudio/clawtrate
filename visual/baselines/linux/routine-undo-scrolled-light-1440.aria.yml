@@ -1,0 +1,152 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 12 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- main "Routines":
+  - button "Back to conversation"
+  - heading "Routines" [level=1]
+  - button "New routine"
+  - status:
+    - text: Resumed “Inbox tidy-up”
+    - button "Undo"
+    - button "Dismiss notice"
+  - group "Routine views":
+    - button "Schedule" [pressed]
+    - button "Calendar"
+    - button "History"
+  - combobox "Bots":
+    - option "All bots" [selected]
+    - option "main"
+    - option "Juniper"
+    - option "Marlow"
+    - option "Otto"
+    - option "Pip"
+    - option "Quartermaster of the Family Calendar and Errands"
+  - region "Today":
+    - heading "Today" [level=2]
+    - text: Nov 16
+    - list:
+      - listitem:
+        - button "Disk space watch, Otto, Every 30 minutes, next run today 5:52 PM, last today, skipped":
+          - time: 5:52 PM
+          - text: Disk space watch Otto · Every 30 minutes
+        - switch "Disk space watch runs on schedule" [checked]
+        - button "More for Disk space watch"
+      - listitem:
+        - button "Stretch break, Juniper, Every 2 hours, next run today 6:20 PM, last today, done":
+          - time: 6:20 PM
+          - text: Stretch break Juniper · Every 2 hours
+        - switch "Stretch break runs on schedule" [checked]
+        - button "More for Stretch break"
+  - region "Tomorrow":
+    - heading "Tomorrow" [level=2]
+    - text: Nov 17
+    - list:
+      - listitem:
+        - button "Nightly backup check, Otto, Every day, next run tomorrow 3:30 AM, last today, failed":
+          - time: 3:30 AM
+          - text: Nightly backup check Otto · Every day · Last run failed
+        - switch "Nightly backup check runs on schedule" [checked]
+        - button "More for Nightly backup check"
+      - listitem:
+        - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, last today, done":
+          - time: 8:00 AM
+          - text: Morning digest Marlow · Weekdays
+        - switch "Morning digest runs on schedule" [checked]
+        - button "More for Morning digest"
+      - listitem:
+        - button "Inbox tidy-up, Pip, Fridays, next run tomorrow 5:40 PM, last nov 10, done":
+          - time: 5:40 PM
+          - text: Inbox tidy-up Pip · Fridays
+        - switch "Inbox tidy-up runs on schedule" [checked]
+        - button "More for Inbox tidy-up"
+  - region "Wed, Nov 18":
+    - heading "Wed, Nov 18" [level=2]
+    - list:
+      - listitem:
+        - button "Send the draft to Sam, Marlow, Once, Nov 18, 2026, next run Wed 9:00 AM, no runs yet":
+          - time: 9:00 AM
+          - text: Send the draft to Sam Marlow · Once, Nov 18, 2026
+        - switch "Send the draft to Sam runs on schedule" [checked]
+        - button "More for Send the draft to Sam"
+  - region "Sun, Nov 22":
+    - heading "Sun, Nov 22" [level=2]
+    - list:
+      - listitem:
+        - button "Plan the week, Pip, Sundays, next run Sun 12:00 PM, last nov 13, done":
+          - time: 12:00 PM
+          - text: Plan the week Pip · Sundays
+        - switch "Plan the week runs on schedule" [checked]
+        - button "More for Plan the week"
+  - region "Tue, Dec 1":
+    - heading "Tue, Dec 1" [level=2]
+    - list:
+      - listitem:
+        - button "Certificate renewal, Otto, Custom schedule, next run Dec 1 3:00 AM, last oct 29, done":
+          - time: 3:00 AM
+          - text: Certificate renewal Otto · Custom schedule
+        - switch "Certificate renewal runs on schedule" [checked]
+        - button "More for Certificate renewal"
+  - region "Start from a template":
+    - heading "Start from a template" [level=2]
+    - button "Use the Reading roundup template":
+      - strong: Reading roundup
+      - text: This week's best writing on your work.
+    - button "Use the Weekly tidy-up template":
+      - strong: Weekly tidy-up
+      - text: Your bot cleans up its memory and skills.
+  - paragraph: Routines on this Mac run only while Clawtrate is open.
+  - status: Resumed “Inbox tidy-up”
+- status

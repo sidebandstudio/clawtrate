@@ -105,7 +105,19 @@ export function dismissPress(card: Pick<Question, "id" | "questions">, key: stri
  */
 const keptDrafts = new Map<string, Drafts>();
 
-export function QuestionCardView({ card, domId }: { card: Question; domId: string }) {
+export function QuestionCardView({
+  card,
+  domId,
+  answerOnly = false,
+}: {
+  card: Question;
+  domId: string;
+  /**
+   * Drawn away from its task, where it is only answered (a brief): no ×, Esc is left to what holds
+   * it, and it is not one of the conversation's own waiting cards.
+   */
+  answerOnly?: boolean;
+}) {
   const env = useCardEnv();
   const raw = useRawDisclosure();
   const name = env.bot?.name ?? "The bot";
@@ -214,7 +226,16 @@ export function QuestionCardView({ card, domId }: { card: Question; domId: strin
     );
   }
 
-  return <PendingQuestion card={card} domId={domId} name={name} raw={raw} track={track} />;
+  return (
+    <PendingQuestion
+      card={card}
+      domId={domId}
+      name={name}
+      raw={raw}
+      track={track}
+      answerOnly={answerOnly}
+    />
+  );
 }
 
 function PendingQuestion({
@@ -223,12 +244,14 @@ function PendingQuestion({
   name,
   raw,
   track,
+  answerOnly,
 }: {
   card: Question;
   domId: string;
   name: string;
   raw: ReturnType<typeof useRawDisclosure>;
   track: { onFocus: () => void; onBlur: (event: React.FocusEvent) => void };
+  answerOnly: boolean;
 }) {
   const env = useCardEnv();
   const bridge = useBridge();
@@ -316,8 +339,15 @@ function PendingQuestion({
   };
 
   // ⌘↵ anywhere in the card sends when the answers are complete, including from a typed field.
-  // Escape clears a typed draft first, and dismisses on the next press.
+  // Escape clears a typed draft first, and dismisses on the next press; answered only, it is left
+  // to what holds the card.
   const onCardKey = (event: KeyboardEvent) => {
+    // A key an input method takes (ending or cancelling a composition) is its own, not the card's
+    // nor what holds it: a brief's answer would close on its Escape.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) {
+      event.stopPropagation();
+      return;
+    }
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       event.stopPropagation();
@@ -325,17 +355,19 @@ function PendingQuestion({
       return;
     }
     if (event.key === "Escape" && !readOnly) {
-      event.stopPropagation();
       const target = event.target as HTMLElement;
       const field = target.closest<HTMLElement>("[data-question]");
       const id = field?.dataset.question;
       if (target instanceof HTMLTextAreaElement && id && draftFor(id).own !== "") {
+        event.stopPropagation();
         type(
           items.find((item) => item.id === id)!,
           "",
         );
         return;
       }
+      if (answerOnly) return;
+      event.stopPropagation();
       dismiss();
     }
   };
@@ -345,7 +377,7 @@ function PendingQuestion({
       className="card request"
       data-kind="question"
       data-state="pending"
-      data-pending="true"
+      data-pending={answerOnly ? undefined : "true"}
       id={domId}
       tabIndex={-1}
       role="region"
@@ -357,7 +389,7 @@ function PendingQuestion({
     >
       <header className="request-head">
         <h2 className="request-title">{pendingTitle(items, name)}</h2>
-        {!readOnly && (
+        {!readOnly && !answerOnly && (
           <button
             type="button"
             className="icon-button"
@@ -433,6 +465,8 @@ function PendingQuestion({
                     if (
                       instant &&
                       event.key === "Enter" &&
+                      !event.nativeEvent.isComposing &&
+                      event.keyCode !== 229 &&
                       !event.shiftKey &&
                       !event.metaKey &&
                       !event.ctrlKey &&

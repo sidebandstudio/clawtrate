@@ -1,7 +1,12 @@
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { expect, it, vi } from "vitest";
-import { ClockRow, ScreenContent, ScreenFrame } from "../src/components/ScreenFrame.tsx";
+import {
+  ClockRow,
+  ScreenContent,
+  ScreenFrame,
+  useSidePaneIndicators,
+} from "../src/components/ScreenFrame.tsx";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
 
@@ -10,8 +15,6 @@ vi.mock("react-native-safe-area-context", () => ({
   SafeAreaListener: "SafeAreaListener",
   SafeAreaView: "SafeAreaView",
 }));
-
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const duo: WindowShape = {
   width: 466,
@@ -203,5 +206,37 @@ it.each([
   );
   expect(heading.props.style).toBeUndefined();
   expect(centred.props.style).toBeUndefined();
+  await act(async () => screen.unmount());
+});
+
+it("#3491: a list beside the chat keeps its scroll bar at the pane's edge, clear of the window's foot only when it reaches it", async () => {
+  const seen: Array<ReturnType<typeof useSidePaneIndicators>> = [];
+  const Probe = ({
+    besideChat,
+    reachesBottom,
+  }: {
+    besideChat: boolean;
+    reachesBottom: boolean;
+  }) => {
+    seen.push(useSidePaneIndicators(besideChat, reachesBottom));
+    return null;
+  };
+  let screen!: ReactTestRenderer;
+  await act(async () => {
+    screen = create(
+      createElement(
+        VerticalBarHost.Provider,
+        { value: { shape: duo, insets: duo.safeArea, BarView: () => null } },
+        createElement(Probe, { besideChat: true, reachesBottom: true }),
+        createElement(Probe, { besideChat: true, reachesBottom: false }),
+        createElement(Probe, { besideChat: false, reachesBottom: true }),
+      ),
+    );
+  });
+  expect(seen).toEqual([
+    { automaticallyAdjustsScrollIndicatorInsets: false, scrollIndicatorInsets: { bottom: 8 } },
+    { automaticallyAdjustsScrollIndicatorInsets: false, scrollIndicatorInsets: { bottom: 0 } },
+    {},
+  ]);
   await act(async () => screen.unmount());
 });

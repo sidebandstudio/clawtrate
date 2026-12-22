@@ -1,0 +1,237 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Sat, Nov 14 5:40 PM
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
+    - text: Today 5:22 PM
+    - group "You":
+      - paragraph: Send the loop as a table, the plan, the map and the recordings.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here they are.
+    - button "loop-stops.csv, CSV, 219 B. Open in the Work pane.": loop-stops.csv CSV · 219 B
+    - button "Save loop-stops.csv": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "plan.json, JSON, 315 B. Open in the Work pane.": plan.json JSON · 315 B
+    - button "Save plan.json": Save
+    - status
+    - text: Loading plan.json…
+    - button "draft-plan.json, JSON, 82 B. Open in the Work pane.": draft-plan.json JSON · 82 B
+    - button "Save draft-plan.json": Save
+    - status
+    - text: "{ \"route\": \"Ridge loop\", \"km\": 12.4, \"legs\": [ { \"from\": \"Lake car park\""
+    - button "Copy the text of draft-plan.json": Copy
+    - button "Open draft-plan.json in the Work pane": Open in the pane
+    - button "nested.json, JSON, 148 B. Open in the Work pane.": nested.json JSON · 148 B
+    - button "Save nested.json": Save
+    - status
+    - text: "[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[\"bottom\"]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]"
+    - button "Copy the text of nested.json": Copy
+    - button "Open nested.json in the Work pane": Open in the pane
+    - button "loop-map.svg, Picture, 910 B. Open in the Work pane.": loop-map.svg Picture · 910 B
+    - button "Save loop-map.svg": Save
+    - status
+    - text: "<?xml version=\"1.0\" encoding=\"UTF-8\"?> <?xml-stylesheet href=\"https://styles.example/outside.css\"?> <svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 320 200\" width=\"320\" height=\"200\"> <style>@import url(\"https://styles.example/import.css\"); .path { fill: none; stroke: #e8d9a8; stroke-width: 5; stroke-linecap: round; }</style> <script>document.title = \"ran\"; new Image().src = \"https://pictures.example/ran.png\";</script> <rect width=\"320\" height=\"200\" fill=\"#1f4e45\"/> <ellipse cx=\"70\" cy=\"150\" rx=\"46\" ry=\"22\" fill=\"#3e8fb0\"/> <path class=\"path\" d=\"M70 150 C 110 90, 150 60, 200 50 S 280 90, 250 150 S 120 180, 70 150\"/> <circle cx=\"200\" cy=\"50\" r=\"9\" fill=\"#f3f0e6\" onload=\"document.title = 'ran'\"/> <image href=\"https://pictures.example/outside.png\" x=\"0\" y=\"0\" width=\"1\" height=\"1\"/> <text x=\"210\" y=\"40\" fill=\"#f3f0e6\" font-family=\"sans-serif\" font-size=\"14\">Ridge top</text> </svg>"
+    - button "Copy the text of loop-map.svg": Copy
+    - button "Open loop-map.svg in the Work pane": Open in the pane
+    - button "trail-tone.wav, Recording, 12 KB. Open in the Work pane.": trail-tone.wav Recording · 12 KB
+    - button "Save trail-tone.wav": Save
+    - status
+    - button "ridge-clip.webm, Video, 2.1 KB. Open in the Work pane.": ridge-clip.webm Video · 2.1 KB
+    - button "Save ridge-clip.webm": Save
+    - status
+    - button "readings.csv, CSV, 96 KB. Open in the Work pane.": readings.csv CSV · 96 KB
+    - button "Save readings.csv": Save
+    - status
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Bot settings"
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Details"
+  - tabpanel "Library":
+    - text: Checked 5:36 PM
+    - button "Refresh the file list"
+    - searchbox "Search file names and folders"
+    - button "Filter and sort"
+    - heading "Today" [level=3]
+    - list "Today":
+      - listitem:
+        - button "readings.csv, sent 5:22 PM, CSV · 96 KB": readings.csv 5:22 PM CSV · 96 KB
+        - button "Pin readings.csv"
+      - listitem:
+        - button "ridge-clip.webm, sent 5:22 PM, Video · 2.1 KB": ridge-clip.webm 5:22 PM Video · 2.1 KB
+        - button "Pin ridge-clip.webm"
+      - listitem:
+        - button "trail-tone.wav, sent 5:22 PM, Recording · 12 KB": trail-tone.wav 5:22 PM Recording · 12 KB
+        - button "Pin trail-tone.wav"
+      - listitem:
+        - button "loop-map.svg, sent 5:22 PM, Picture · 910 B": loop-map.svg 5:22 PM Picture · 910 B
+        - button "Pin loop-map.svg"
+      - listitem:
+        - button "nested.json, sent 5:22 PM, JSON · 148 B": nested.json 5:22 PM JSON · 148 B
+        - button "Pin nested.json"
+      - listitem:
+        - button "draft-plan.json, sent 5:22 PM, JSON · 82 B": draft-plan.json 5:22 PM JSON · 82 B
+        - button "Pin draft-plan.json"
+      - listitem:
+        - button "plan.json, sent 5:22 PM, JSON · 315 B": plan.json 5:22 PM JSON · 315 B
+        - button "Pin plan.json"
+      - listitem:
+        - button "loop-stops.csv, sent 5:22 PM, CSV · 219 B": loop-stops.csv 5:22 PM CSV · 219 B
+        - button "Pin loop-stops.csv"
+    - button "5 earlier files"
+    - heading "Changed in this task" [level=3]
+    - list "Changed in this task":
+      - listitem:
+        - button "usage.png, in charts, 169 KB, changed 5:37 PM": usage.png 5:37 PM charts · 169 KB
+        - button "Pin usage.png"
+      - listitem:
+        - button "disk-2026-11-16.md, in notes, 293 B, changed 5:36 PM, changed last run":
+          - text: disk-2026- 11-16.md 5:36 PM notes · 293 B
+          - strong: · Changed last run
+        - button "Pin disk-2026-11-16.md"
+      - listitem:
+        - button "media-box.md, in notes, 34 B, changed Yesterday": media-box.md Yesterday notes · 34 B
+        - button "Pin media-box.md"
+    - heading "Read" [level=3]
+    - list "Read":
+      - listitem:
+        - button "transcode.log, in logs, 3.4 MB, changed 5:29 PM": transcode.log 5:29 PM logs · 3.4 MB
+        - button "Pin transcode.log"
+      - listitem:
+        - button "cache-walkthrough.mp4, in notes, 14 MB, changed 5:10 PM": cache-walkthr ough.mp4 5:10 PM notes · 14 MB
+        - button "Pin cache-walkthrough.mp4"
+      - listitem:
+        - button "voice-memo.wav, in notes, 7.9 KB, changed 5:00 PM": voice-memo.wav 5:00 PM notes · 7.9 KB
+        - button "Pin voice-memo.wav"
+      - listitem:
+        - button "rack-clip.webm, in notes, 736 B, changed 4:55 PM": rack-clip.webm 4:55 PM notes · 736 B
+        - button "Pin rack-clip.webm"
+      - listitem:
+        - button "scan.heic, in charts, 2 KB, changed 4:50 PM": scan.heic 4:50 PM charts · 2 KB
+        - button "Pin scan.heic"
+      - listitem:
+        - button "receipts.pdf, in notes, 47 KB, changed Sat": receipts.pdf Sat notes · 47 KB
+        - button "Pin receipts.pdf"
+      - listitem:
+        - button "AGENTS.md, 189 B, changed Fri": AGENTS.md Fri 189 B
+        - button "Pin AGENTS.md"
+      - listitem:
+        - button "inventory.md, 235 B, changed Nov 9": inventory.md Nov 9 235 B
+        - button "Pin inventory.md"
+    - list:
+      - listitem:
+        - button "Otto's workspace, all files, by folder": Workspace
+  - status
+- status

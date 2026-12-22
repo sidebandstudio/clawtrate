@@ -1,8 +1,8 @@
-// A bot made in New bot with no name takes one in the chat (F-552). The
-// history is written in the gateway's own shapes, as a development gateway
-// recorded `#take-name`: the bot reads its IDENTITY.md and edits the
-// `- Name:` line. The line is the state the engine publishes then
-// (`botNames`), with the record of changes it read (`botNameRecord`):
+// A bot made in New bot with no name takes one in the chat (F-552), as only a
+// gateway judges it: each scene opens on the gateway. The history is written in
+// the gateway's own shapes, as a development gateway recorded `#take-name`: the
+// bot reads its IDENTITY.md and edits the `- Name:` line. The line is the state
+// the engine publishes then (`botNames`), with the record of changes it read (`botNameRecord`):
 // `bot-name` renamed as the person's own ask, `bot-name-own` renamed by the
 // bot after reading a file, `bot-name-file` a restored change from an earlier
 // build, `bot-name-no-write` a turn that leaves the name alone, `bot-name-undone` put back, and in
@@ -321,10 +321,10 @@ export function botNameScene(
       ? {
           ...base.connection,
           scopes: [...ADMIN_SCOPES],
-          canWrite: true,
+          canOperate: true,
           canAnswer: true,
           canApprove: true,
-          canAdmin: true,
+          canManage: true,
         }
       : base.connection,
     bots: [

@@ -11,10 +11,12 @@ import {
 } from "@clawtrate/core";
 import { createElement, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import * as Haptics from "expo-haptics";
 import { afterEach, expect, it, vi } from "vitest";
 import { modelChanges, taskModelSummary } from "../src/presentation/task-model.ts";
 import { TaskModel } from "../src/screens/TaskModel.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { modifierOf } from "./expo-ui-modifiers.ts";
 
 const { useRuntime } = vi.hoisted(() => ({ useRuntime: vi.fn() }));
 vi.mock("react-native", () => ({
@@ -27,8 +29,6 @@ vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
 }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime }));
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const bot: Bot = {
   id: "ada",
   name: "Ada",
@@ -44,7 +44,7 @@ const MODELS: CatalogModel[] = [
   {
     provider: "codex",
     id: "default",
-    name: "Codex's default",
+    name: "Codex picks",
     available: true,
     ...efforts,
     supportsFast: true,
@@ -90,23 +90,23 @@ afterEach(async () => {
   view = undefined;
 });
 
-async function picker(task: Task, engine = true) {
+async function picker(task: Task, engine = true, models = MODELS) {
   const store = createStore({
     ...initialState,
     connection: {
       ...initialState.connection,
       ...read,
       status: "connected" as const,
-      canWrite: true,
+      canOperate: true,
       ...(engine && { engine: true as const }),
     },
     discovery: { ...initialState.discovery, botsRead: read, tasksRead: read },
-    accounts: { ...initialState.accounts, models: MODELS },
+    accounts: { ...initialState.accounts, models },
     bots: [bot],
     tasksByBot: { [bot.id]: [task] },
   });
   const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
-    if (command.type === "listTaskModels") return { status: "ready", models: MODELS };
+    if (command.type === "listTaskModels") return { status: "ready", models };
     if (command.type === "setTaskModel")
       return { at: 5, patch: command.patch, previousEffort: null };
     throw new Error(`unexpected ${command.type}`);
@@ -141,22 +141,26 @@ const byId = (id: string) =>
 const textOf = (node: ReactTestInstance): string =>
   node.children.map((each) => (typeof each === "string" ? each : textOf(each))).join("");
 const words = () => textOf(view!.root);
-const choices = () => byId("task-model-choice").map((each) => each.props.accessibilityLabel);
+const sections = () =>
+  view!.root.findAllByType("Section" as never).map((each) => each.props.title as unknown);
+const label = (node: ReactTestInstance) => modifierOf(node.props, "accessibilityLabel");
+const checked = (node: ReactTestInstance) =>
+  ((modifierOf(node.props, "accessibilityAddTraits") as string[] | undefined) ?? []).includes(
+    "isSelected",
+  );
+const choices = () => byId("task-model-choice").map(label);
 
-it("lists the agent's models by name, its default first with what it runs today", async () => {
+it("#3775: lists the agent's models by name, Codex picks first with what it runs today, and How hard it thinks", async () => {
   await picker(own);
-  expect(choices()).toEqual([
-    "Codex's default, Garden Large today",
-    "Garden Large",
-    "Garden Small",
-  ]);
+  expect(sections()).toContain("How hard it thinks");
+  expect(choices()).toEqual(["Codex picks, Garden Large today", "Garden Large", "Garden Small"]);
   expect(words()).not.toContain("garden-");
-  // The default row is checked, and no other row says "default".
-  expect(byId("task-model-choice")[0]!.props.accessibilityState.checked).toBe(true);
-  expect(words().match(/default/g)).toHaveLength(1);
+  // The default row is checked, and no other row says "picks".
+  expect(byId("task-model-choice").map(checked)).toEqual([true, false, false]);
+  expect(words().match(/ picks/g)).toHaveLength(1);
   // Its efforts, and the button back to the bot's own by the bot's name.
   expect(byId("task-effort-choice").map((each) => textOf(each))).toEqual(["Low", "Medium", "High"]);
-  expect(byId("task-model-inherit")[0]!.props.accessibilityLabel).toBe("Use Ada's own");
+  expect(byId("task-model-inherit")[0]!.props.label).toBe("Use Ada's own");
 });
 
 it("saves a model alone, by its name, and the bot's own model as the bot's choice again", async () => {
@@ -181,24 +185,74 @@ it("saves a model alone, by its name, and the bot's own model as the bot's choic
 
 it("shows no Effort and no fast switch for a model that reports neither", async () => {
   await picker(small);
-  expect(byId("task-model-choice")[2]!.props.accessibilityState.checked).toBe(true);
+  expect(byId("task-model-choice").map(checked)).toEqual([false, false, true]);
   expect(byId("task-effort-choice")).toHaveLength(0);
-  expect(words()).not.toContain("Effort");
+  expect(words()).not.toContain("How hard it thinks");
+  expect(sections()).not.toContain("How hard it thinks");
   expect(byId("task-fast-mode")).toHaveLength(0);
 });
 
 it("keeps a gateway's words: its ids, its provider and Not offered", async () => {
   await picker(small, false);
   expect(choices()).toEqual(["default", "garden-large", "garden-small"]);
-  expect(words()).toContain("Codex");
+  expect(sections()).toEqual(["Codex", "How hard it thinks", undefined]);
   expect(words()).toContain("Not offered");
 });
 
 it("names the Model row's model on the engine, with the task's own effort", () => {
-  expect(taskModelSummary(own, "Ada", undefined, MODELS)).toBe("Codex's default");
+  expect(taskModelSummary(own, "Ada", undefined, MODELS)).toBe("Codex picks");
   expect(taskModelSummary({ ...small, effort: "medium" }, "Ada", undefined, MODELS)).toBe(
     "Garden Small · Medium",
   );
   // On a gateway the bot's own takes the bot's name.
   expect(taskModelSummary({}, "Ada")).toBe("Ada's own");
+});
+
+it("#3451: a task's models and efforts are rows of the system's grouped list, the checkmark on the one set; a choice sends its patch and a save holds every row", async () => {
+  const off = { ...MODELS[2]!, id: "garden-tiny", name: "Garden Tiny", available: false };
+  const { send } = await picker({ ...own, effort: "low" }, true, [...MODELS, off]);
+  const list = view!.root.findByType("List" as never);
+  expect(modifierOf(list.props, "listStyle")).toBe("insetGrouped");
+  expect(modifierOf(list.props, "tint")).toBe(themeFor("dark").c.accent);
+  expect(modifierOf(list.props, "background")).toBe(themeFor("dark").c.bg);
+  expect(choices()).toEqual([
+    "Codex picks, Garden Large today",
+    "Garden Large",
+    "Garden Small",
+    "Garden Tiny, Not available",
+  ]);
+  const marks = (id: string) =>
+    byId(id).map((row) => row.findAllByType("Image" as never).map((each) => each.props.systemName));
+  expect(marks("task-model-choice")).toEqual([["checkmark"], [], [], []]);
+  expect(sections()).toEqual([undefined, "How hard it thinks", undefined, undefined]);
+  expect(byId("task-effort-choice").map(label)).toEqual(["Low", "Medium", "High"]);
+  expect(byId("task-effort-choice").map(checked)).toEqual([true, false, false]);
+  expect(marks("task-effort-choice")).toEqual([["checkmark"], [], []]);
+  const held = (node: ReactTestInstance) => modifierOf(node.props, "disabled");
+  expect(byId("task-model-choice").map(held)).toEqual([false, false, false, true]);
+  expect(held(byId("task-model-inherit")[0]!)).toBe(false);
+
+  // A choice gives the system's selection tap and sends its level; until it is answered every
+  // row is held.
+  const answer = Promise.withResolvers<unknown>();
+  send.mockImplementationOnce(() => answer.promise);
+  const taps = vi.mocked(Haptics.selectionAsync).mock.calls.length;
+  await act(async () => byId("task-effort-choice")[2]!.props.onPress({ nativeEvent: {} }));
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ type: "setTaskModel", patch: { thinkingLevel: "high" } }),
+  );
+  expect(vi.mocked(Haptics.selectionAsync).mock.calls.length).toBe(taps + 1);
+  expect(textOf(byId("task-model-saving")[0]!)).toBe("Saving…");
+  expect([...byId("task-model-choice"), ...byId("task-effort-choice")].map(held)).toEqual(
+    Array(7).fill(true),
+  );
+  expect(held(byId("task-model-inherit")[0]!)).toBe(true);
+  await act(async () =>
+    answer.resolve({ at: 5, patch: { thinkingLevel: "high" }, previousEffort: "low" }),
+  );
+});
+
+it("#3451: the bot's own model and effort leave Use Ada's own held", async () => {
+  await picker(own);
+  expect(modifierOf(byId("task-model-inherit")[0]!.props, "disabled")).toBe(true);
 });

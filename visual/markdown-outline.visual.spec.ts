@@ -433,9 +433,9 @@ test.describe("markdown outline behaviour", () => {
   test("F-632: choosing a heading closes the list, scrolls it to the top of the reader at once and focuses it", async ({
     page,
   }) => {
-    // The pane at 360 px, as one dragged narrow: the report is long enough there for any heading
+    // The pane at 392 px, as one dragged narrow: the report is long enough there for any heading
     // to reach the top.
-    await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "360"));
+    await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "392"));
     await open(page);
     await show(page, "garden-plan.md", "markdown");
     await openList(page);
@@ -638,7 +638,8 @@ test.describe("markdown outline behaviour", () => {
   test("F-632: there is no Outline for one heading, Source, code, a table, a picture or a PDF", async ({
     page,
   }) => {
-    await open(page);
+    // A picture handed over as a file is a gateway's: the engine draws one in the conversation.
+    await openFixture(page, `gateway=on&scene=artifact-outline&${OTTO_DISK}&panel=closed`, "dark");
     await show(page, "garden-plan.md", "markdown");
     await expect(control(page)).toBeVisible();
     await reader(page).getByRole("tab", { name: "Source" }).click();

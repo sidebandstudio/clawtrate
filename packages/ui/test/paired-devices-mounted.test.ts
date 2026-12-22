@@ -26,8 +26,6 @@ const { create, act } = createRequire(import.meta.url)(
   create(element: unknown): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 /** The bridge the component is given, set by each test. */
 let bridge: ClawtrateBridge;
 vi.mock("../src/bridge.tsx", () => ({ useBridge: () => bridge }));
@@ -66,7 +64,7 @@ function engine() {
     target: 0,
     hello: 1,
     connectedAt: 1,
-    canAdmin: true,
+    canManage: true,
   };
   const log: (string | [string, unknown])[] = [];
   const said: string[] = [];
@@ -132,7 +130,7 @@ type Engine = ReturnType<typeof engine>;
 const view = (at: Engine, machine = "homelab") =>
   createElement(PairedDevices, {
     machine,
-    canManage: at.connection.canAdmin,
+    canManage: at.connection.canManage,
     connectedOn: `${at.connection.gatewayId} ${at.connection.target} ${at.connection.hello}`,
     announce: (text: string) => at.said.push(text),
   });
@@ -289,7 +287,7 @@ describe("a press belongs to the list it was made on", () => {
       const at = engine();
       await mount(at);
       await openRemove("phone-1");
-      if (change === "manage") at.connection.canAdmin = false;
+      if (change === "manage") at.connection.canManage = false;
       else at.connection.target++;
       await rerender(at);
       expect(all("device-remove-confirm")).toHaveLength(0);

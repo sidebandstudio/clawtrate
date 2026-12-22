@@ -3,7 +3,7 @@
 // checks use a scripted agent given one. Whatever the program is, the question's session offers no
 // tool server and no client capability, and a tool call or a request it begins fails the question
 // and ends the program. Nothing here runs a program or a model.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ProgramLaunch } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { COPILOT } from "../../src/acp/copilot.ts";
@@ -57,7 +57,7 @@ const input = {
 /** The question's prompt once it is sent. */
 const prompted = (acp: ScriptedAcp) => acp.next("session/prompt");
 
-describe("which agents that speak ACP can be asked", () => {
+describe("F-777: which agents that speak ACP can be asked", () => {
   it("none of OpenCode, Kiro or GitHub Copilot: none is held to no tools by its own settings", () => {
     for (const agent of [OPENCODE, KIRO, COPILOT]) {
       expect(agent.ask).toBeUndefined();
@@ -70,7 +70,7 @@ describe("which agents that speak ACP can be asked", () => {
   });
 });
 
-describe("a question of an agent that speaks ACP", () => {
+describe("F-777: a question of an agent that speaks ACP", () => {
   it("is one prompt on the chosen model, with no tools, then the conversation removed and the program ended", async () => {
     const { asking, acp, launches } = adapter();
     const asked = asking.askOnce!(input);
@@ -107,6 +107,62 @@ describe("a question of an agent that speaks ACP", () => {
     await expect(asked).resolves.toEqual({ answer: '{"accent":"#d08a2c"}' });
     await expect.poll(() => acp.sentOf("session/delete")).toHaveLength(1);
     await expect.poll(() => acp.stops).toBeGreaterThan(0);
+  });
+
+  it.each(["agent_thought_chunk", "agent_message_chunk"])(
+    "F-787: reports the first %s once and discards thinking",
+    async (sessionUpdate) => {
+      const { asking, acp } = adapter();
+      const first = vi.fn();
+      const started = vi.fn();
+      expect(asking.reportsFirstOutput).toBe(true);
+      const asked = asking.askOnce!({ ...input, onProgramStart: started, onFirstOutput: first });
+      const prompt = await prompted(acp);
+      expect(started).toHaveBeenCalledTimes(1);
+      acp.say("");
+      expect(first).not.toHaveBeenCalled();
+      acp.update({ sessionUpdate, content: { type: "text", text: "First" } });
+      await expect.poll(() => first.mock.calls.length).toBe(1);
+      acp.update({
+        sessionUpdate: "agent_thought_chunk",
+        content: { type: "text", text: "x".repeat(100_000) },
+      });
+      acp.say("Amber.");
+      prompt.answer({ stopReason: "end_turn" });
+      expect(await asked).toEqual({
+        answer: sessionUpdate === "agent_message_chunk" ? "First\n\nAmber." : "Amber.",
+      });
+      expect(first).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("F-787: drops a partial answer when the program exits before ending the turn", async () => {
+    const { asking, acp } = adapter();
+    const asked = asking.askOnce!(input);
+    await prompted(acp);
+    acp.say("Partial");
+    acp.exit({ status: "success" });
+    expect(await asked).toEqual({ failure: { kind: "incomplete" } });
+  });
+
+  it("F-787: refuses a reply too large to keep", async () => {
+    const { asking, acp } = adapter();
+    const asked = asking.askOnce!(input);
+    const prompt = await prompted(acp);
+    acp.say("x".repeat(100_000));
+    prompt.answer({ stopReason: "end_turn" });
+    expect(await asked).toEqual({ failure: { kind: "answer_too_long" } });
+  });
+
+  it("F-787: stops the program even while it is opening the conversation", async () => {
+    const { asking, acp } = adapter();
+    acp.on("session/new", undefined);
+    const stop = new AbortController();
+    const asked = asking.askOnce!({ ...input, signal: stop.signal });
+    await acp.next("session/new");
+    stop.abort();
+    await expect(asked).rejects.toThrow("was stopped");
+    expect(acp.stops).toBe(1);
   });
 
   it("fails at the first tool call the agent begins, ends the program, and keeps nothing it said", async () => {
@@ -159,9 +215,12 @@ describe("a question of an agent that speaks ACP", () => {
   });
 
   it("is ended at its deadline and by its signal, and ends the program", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
     const late = adapter();
     const lateAsk = late.asking.askOnce!({ ...input, deadlineMs: 20 });
     await prompted(late.acp);
+    vi.advanceTimersByTime(20);
     await expect(lateAsk).rejects.toThrow("in time");
     expect(late.acp.stops).toBeGreaterThan(0);
 
@@ -179,6 +238,15 @@ describe("a question of an agent that speaks ACP", () => {
     acp.on("session/new", (call: Call) => call.fail(ACP_ERRORS.authRequired, "sign in"));
     const { asking } = adapter(HELD, acp);
     await expect(asking.askOnce!(input)).resolves.toEqual({ failure: { kind: "not_signed_in" } });
+  });
+
+  it("F-787: recognises the agent's own request limit only from the prompt response", async () => {
+    const { asking, acp } = adapter();
+    const asked = asking.askOnce!(input);
+    const prompt = await prompted(acp);
+    acp.say("A partial answer");
+    prompt.answer({ stopReason: "max_turn_requests" });
+    await expect(asked).resolves.toEqual({ failure: { kind: "program_limit" } });
   });
 
   it("never carries what the program said in an error", async () => {

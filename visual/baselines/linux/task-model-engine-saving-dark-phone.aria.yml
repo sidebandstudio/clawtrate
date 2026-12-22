@@ -11,12 +11,12 @@
       - paragraph: Rotate the logs on every machine in the rack before the disks fill up again.
     - group "Otto":
       - paragraph: Rotating logs on rack-2
-    - group "Otto, thinking.": Thinking
+    - 'group "Otto, thinking: Writing."': Writing
     - status
   - button "Attach files"
   - textbox "Message Otto"
   - button "Stop Otto"
-  - button "Request a steer" [disabled]
+  - button "Tell it now" [disabled]
   - status
 - button "Close work panel"
 - dialog "Work":
@@ -27,7 +27,6 @@
   - paragraph: home server operations
   - tablist "Work":
     - tab "Library"
-    - tab "Instructions"
     - tab "Details" [selected]
   - tabpanel "Details":
     - paragraph: Rotate the logs on every machine in the rack before the disks fill up again
@@ -35,7 +34,7 @@
       - text: Model
       - button "About this task's model"
     - 'button "Model: dev-1" [disabled]': dev-1
-    - 'button "Effort: High" [disabled]': Effort High
+    - 'button "How hard it thinks: High" [disabled]': How hard it thinks High
     - paragraph: Saving…
     - term: Last activity
     - definition: Today 5:39 PM

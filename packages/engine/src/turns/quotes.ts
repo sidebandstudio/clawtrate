@@ -1,0 +1,126 @@
+import type { Nodes } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
+import type { Message, Payload, StateView, Task } from "../types.ts";
+import {
+  MAX_MESSAGE_QUOTES,
+  MAX_QUOTE_CHARS,
+  type MessageQuote,
+  QUOTE_COMMENT_TOO_LONG,
+  QUOTE_TOO_MANY,
+} from "../wire/frames.ts";
+
+// Offsets count the displayed words, with one break between blocks. A link's
+// destination and Markdown delimiters cannot be quoted as the bot's words.
+function replyWords(markdown: string): string {
+  const root = fromMarkdown(markdown, {
+    extensions: [gfm()],
+    mdastExtensions: [gfmFromMarkdown()],
+  });
+  const stack: Nodes[] = [root];
+  let words = "";
+  while (stack.length) {
+    const node = stack.pop()!;
+    switch (node.type) {
+      case "footnoteDefinition":
+        continue;
+      case "paragraph":
+      case "heading":
+      case "tableCell":
+      case "code":
+        if (words && !words.endsWith("\n")) words += "\n";
+        if (node.type === "code") words += node.value;
+        break;
+      case "break":
+        words += "\n";
+        break;
+      case "html":
+        if (/^<br\s*\/?>$/i.test(node.value)) words += "\n";
+        break;
+      case "text":
+      case "inlineCode": {
+        const text = node.value.replace(/[ \t\r\n]+/g, " ");
+        words += !words || /[ \n]$/.test(words) ? text.replace(/^ /, "") : text;
+        break;
+      }
+    }
+    if ("children" in node)
+      for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
+  }
+  return words;
+}
+
+export function messageQuotes(
+  state: StateView,
+  task: Task,
+  value: unknown,
+): MessageQuote[] | string {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > MAX_MESSAGE_QUOTES) return QUOTE_TOO_MANY;
+  const from = state.bot(task.botId)?.name ?? "Bot";
+  const quotes: MessageQuote[] = [];
+  const replies = new Map<string, string>();
+  for (const entry of value as unknown[]) {
+    if (!entry || typeof entry !== "object") return "That quote is incomplete.";
+    const { messageId, at, text, comment, cut } = entry as Payload;
+    const source = typeof messageId === "string" ? state.message(messageId) : undefined;
+    if (source?.role !== "bot" || source.taskId !== task.id)
+      return "Quote a bot's reply in this task.";
+    if (
+      typeof at !== "number" ||
+      !Number.isSafeInteger(at) ||
+      at < 0 ||
+      typeof text !== "string" ||
+      !text.trim() ||
+      typeof comment !== "string"
+    )
+      return "That quote is incomplete.";
+    if (comment.length > MAX_QUOTE_CHARS) return QUOTE_COMMENT_TOO_LONG;
+    const passage = text.slice(0, MAX_QUOTE_CHARS).replace(/[\ud800-\udbff]$/, "");
+    let shown = replies.get(source.id);
+    if (shown === undefined) {
+      shown = replyWords(source.text);
+      replies.set(source.id, shown);
+    }
+    if (!passage.trim() || !shown.startsWith(passage, at))
+      return "That passage doesn't match the reply.";
+    quotes.push({
+      messageId: source.id,
+      at,
+      text: passage,
+      comment,
+      from,
+      cut: cut === true || passage.length < text.length,
+    });
+  }
+  return quotes;
+}
+
+export function withQuotes(text: string, quotes: Message["quotes"]): string {
+  if (!quotes) return text;
+  const parts = quotes.flatMap(({ from, text, comment }) => [
+    "> Quoting " + from + ":\n> " + text.replaceAll("\n", "\n> "),
+    comment,
+  ]);
+  return [...parts, text].filter(Boolean).join("\n\n");
+}
+
+/**
+ * A person's message that replies to a page this task's bot published begins, as its bot is given
+ * it, by naming that page and its id (#3866): the person's edits to a page travel as a reply to it,
+ * and the bot gives the id as `render_page`'s `revises`.
+ */
+export function withRepliedPage(state: StateView, message: Message, text: string): string {
+  const id = message.replyTo?.messageId;
+  const replied = id === undefined ? undefined : state.message(id);
+  const page = replied?.role === "bot" ? replied.file : null;
+  if (!page || page.type !== "application/vnd.clawtrate.page" || replied!.taskId !== message.taskId)
+    return text;
+  const name = page.name
+    .replace(/\.html?$/i, "")
+    .replace(/[\s"]+/g, " ")
+    .trim();
+  const line = `> Replying to your page "${name}" (id ${page.id})`;
+  return text ? `${line}\n\n${text}` : line;
+}

@@ -8,7 +8,7 @@ import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { openCodeQuestions, OPENCODE } from "../../src/acp/opencode.ts";
 import { flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
-async function turn() {
+async function turn(beforeActing = () => {}) {
   const acp = new ScriptedAcp();
   const adapter = new AcpAdapter({
     agent: OPENCODE,
@@ -17,6 +17,7 @@ async function turn() {
     clock: new ManualClock(),
   });
   const session = await adapter.openSession({
+    beforeActing,
     cwd: "/work",
     instructions: "",
     env: {},
@@ -38,6 +39,21 @@ const PERMISSION = {
 };
 
 describe("a permission request", () => {
+  it("#2531: ACP sends no approval after switch-off", async () => {
+    let off = false;
+    const { acp, session } = await turn(() => {
+      if (off) throw new Error("Off");
+    });
+    void acp.ask("session/request_permission", PERMISSION, 7);
+    await flush();
+    off = true;
+    await expect(
+      session.respond({ requestId: "acp:7", answer: { optionId: "once" } }),
+    ).rejects.toThrow("Off");
+    expect(acp.answered(7)).toBe(false);
+    await session.close();
+  });
+
   it("shows the call with the agent's own options and sends the person's choice", async () => {
     const { acp, session, heard } = await turn();
     const answered = acp.ask("session/request_permission", PERMISSION, 7);
@@ -54,6 +70,7 @@ describe("a permission request", () => {
           { id: "reject", label: "Reject" },
         ],
         status: "open",
+        itemId: "t1:tool:c1",
       },
     ]);
     expect(acp.answered(7)).toBe(false);
@@ -64,6 +81,27 @@ describe("a permission request", () => {
       result: { outcome: { outcome: "selected", optionId: "once" } },
     });
     expect(heard.of("request").at(-1)).toMatchObject({ status: "answered" });
+  });
+
+  it("#4259 #4455: names the tool call it waits to run by that call's work item, and no item when it names no call", async () => {
+    const { acp, heard } = await turn();
+    acp.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "c1",
+      title: "Run rm -rf build",
+      kind: "execute",
+      status: "pending",
+    });
+    void acp.ask("session/request_permission", PERMISSION, 7);
+    const { toolCallId: _, ...unnamed } = PERMISSION.toolCall;
+    void acp.ask("session/request_permission", { ...PERMISSION, toolCall: unnamed }, 8);
+    await flush();
+    const [call] = heard.of("work_item");
+    expect(call).toMatchObject({ kind: "command", status: "running" });
+    const [named, other] = heard.of("request");
+    expect(named).toMatchObject({ id: "acp:7", itemId: call!.id });
+    expect(other).toMatchObject({ id: "acp:8" });
+    expect(other).not.toHaveProperty("itemId");
   });
 
   it("refused: the call fails, the turn goes on and finishes", async () => {

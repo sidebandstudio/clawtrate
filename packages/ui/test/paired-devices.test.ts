@@ -107,8 +107,8 @@ describe("where Paired devices is drawn", () => {
     gatewayUrl: "ws://127.0.0.1:1/ws",
     gatewayId: "gw",
     connectedAt: 100,
-    canWrite: true,
-    canAdmin: true,
+    canOperate: true,
+    canManage: true,
     engine: true,
     computer: "this Mac",
   };
@@ -142,7 +142,13 @@ describe("where Paired devices is drawn", () => {
           other: connection.otherComputer ?? null,
           onDetails: null,
           onRemove: () => {},
+          onConnectAgain: () => {},
+          onInstall: () => {},
+          onTurnedAway: () => {},
+          onGone: () => {},
           onClose: () => {},
+          phoneAsk: 0,
+          onPhoneAsked: () => {},
         }),
       }),
     ).replaceAll("&#x27;", "'");
@@ -161,7 +167,7 @@ describe("where Paired devices is drawn", () => {
   });
 
   it("without manage there: says where it can be done, with nothing to press", () => {
-    const html = page(onBox({ canAdmin: false }));
+    const html = page(onBox({ canManage: false }));
     expect(html).toContain('data-testid="paired-devices-not-allowed"');
     expect(html).toContain(
       "This device doesn't have permission to view, rename or remove paired devices on homelab.",

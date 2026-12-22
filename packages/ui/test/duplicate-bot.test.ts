@@ -32,14 +32,13 @@ const plan = (rows: CopyRow[]): CopyPlan => ({
 });
 
 describe("F-048 who may duplicate", () => {
-  it("F-048 a connection without admin, a read-only host or no connection is shown the reason, never offered", () => {
-    const connected = { status: "connected" as const, canAdmin: true };
-    expect(copyOffer(connected, {})).toBe("ready");
-    expect(copyUnavailable("Pip", copyOffer(connected, {}))).toBeNull();
-    expect(copyOffer({ ...connected, canAdmin: false }, {})).toBe("needs-admin");
-    expect(copyOffer(connected, { readOnly: true })).toBe("needs-admin");
+  it("F-048 a connection without admin or no connection is shown the reason, never offered", () => {
+    const connected = { status: "connected" as const, canManage: true };
+    expect(copyOffer(connected)).toBe("ready");
+    expect(copyUnavailable("Pip", copyOffer(connected))).toBeNull();
+    expect(copyOffer({ ...connected, canManage: false })).toBe("needs-admin");
     expect(copyUnavailable("Pip", "needs-admin")).toBe("Duplicating Pip needs admin access.");
-    expect(copyOffer({ status: "disconnected", canAdmin: true }, {})).toBe("offline");
+    expect(copyOffer({ status: "disconnected", canManage: true })).toBe("offline");
     expect(copyUnavailable("Pip", "offline")).toBe(
       "Not connected to the gateway. Duplicating Pip needs the connection.",
     );

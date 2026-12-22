@@ -494,7 +494,7 @@ describe("the access line for answering", () => {
   const connection = (extra: Partial<ConnectionState> = {}): ConnectionState => ({
     ...initialState.connection,
     status: "connected",
-    canWrite: true,
+    canOperate: true,
     canAnswer: false,
     ...extra,
   });
@@ -534,9 +534,9 @@ describe("the access line for answering", () => {
   });
 
   it("approved, and connected again having asked for answering without it, may ask again", () => {
-    const approved = (requestedScopes: string[]) =>
+    const approved = (gatewayRequestedScopes: string[]) =>
       connection({
-        requestedScopes,
+        gatewayRequestedScopes,
         upgrade: { ...initialState.connection.upgrade, status: "approved" },
       });
     expect(phoneAccess(approved(["operator.read", "operator.write"]), "answer")).toBe("approved");

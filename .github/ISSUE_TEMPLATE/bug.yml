@@ -18,8 +18,8 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. pnpm dev-gateway start
-        2. Open the web preview and send #steps to Juniper
+        1. Open Clawtrate (or run pnpm preview:web)
+        2. Create a bot or open a task
         3. ...
   - type: dropdown
     id: where
@@ -36,13 +36,13 @@ body:
   - type: input
     id: version
     attributes:
-      label: Clawtrate commit
-      description: The output of `git rev-parse --short HEAD` in your checkout.
+      label: Clawtrate version or commit
+      description: The commit from Settings -> Updates -> Build details, or `git rev-parse --short HEAD`.
   - type: input
-    id: openclaw
+    id: agent
     attributes:
-      label: OpenClaw version
-      description: The output of `openclaw --version`.
+      label: Agent program
+      description: Optional. Claude Code or Codex version, if relevant.
   - type: textarea
     id: evidence
     attributes:

@@ -19,7 +19,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { canWrite } from "../src/access.ts";
+import { canOperate } from "../src/access.ts";
 import { messageRefusal, refusalFor, size } from "../src/Composer.tsx";
 import { stoppedWithLines } from "../src/LiveTurn.tsx";
 import { handoffLines, handoffWords } from "../src/live.ts";
@@ -31,6 +31,8 @@ import {
   duration,
   elapsed,
   endingOf,
+  folderExplains,
+  folderWords,
   outgoingBubbles,
   sendName,
   shelfMessages,
@@ -132,6 +134,24 @@ describe("the status line", () => {
     expect(view.startedAt).toBe(NOW - 42_000);
   });
 
+  it("#3080: while reply text arrives the line says Writing, and Thinking again once the reply is whole", () => {
+    const writing = run({ text: "The backup fin", textComplete: false });
+    expect(statusLineFor(writing, transcript([writing]), live)).toMatchObject({
+      state: "thinking",
+      phrase: "Writing",
+      tone: "live",
+    });
+    const whole = run({ text: "The backup finished.", textComplete: true });
+    expect(statusLineFor(whole, transcript([whole]), live).phrase).toBe("Thinking");
+    // A running action still names the action.
+    const reading = run({
+      text: "First a look.",
+      textComplete: false,
+      steps: [step("read", { path: "a.log" })],
+    });
+    expect(statusLineFor(reading, transcript([reading]), live).phrase).toBe("Reading a.log");
+  });
+
   it("F-082: a running step's title is the phrase; a reasoning step or none is Thinking", () => {
     const reading = run({
       steps: [step("read", { path: "/var/log/backup/backup-2026-11-15.log" })],
@@ -152,6 +172,28 @@ describe("the status line", () => {
     // A tool the app has no kind for gets the general card's words, never the gateway's title.
     expect(phrase("coder__send", {}, { title: "Coder Send" })).toBe("Using coder send");
     expect(phrase("web_search", { query: "heat pump" })).toBe('Searching the web for "heat pump"');
+  });
+
+  it.each([true, false])("uses the engine tool's running label with quiet mode %s", (quiet) => {
+    const view = (name: string, engine = true, engineTool?: string) => {
+      const active = run({ steps: [step(name, {}, engineTool ? { engineTool } : {})] });
+      return statusLineFor(active, transcript([active]), { ...live, engine, quiet });
+    };
+    expect(view("clawtrate: read_task", true, "read_task")).toMatchObject({
+      phrase: "Reading a task",
+      ownTool: true,
+    });
+    expect(view("mcp__clawtrate__read_task", true, "read_task").phrase).toBe("Reading a task");
+    expect(view("clawtrate: future_tool", true, "future_tool").phrase).toBe("Using a tool");
+    expect(view("mcp__other__read_task").ownTool).toBeUndefined();
+    expect(view("mcp__other__read_task").phrase).toBe(
+      quiet ? "Using tools" : "Using mcp other read task",
+    );
+    // The engine's spelling alone, with no record of the call, is any other tool.
+    expect(view("mcp__clawtrate__read_task").ownTool).toBeUndefined();
+    expect(view("clawtrate: read_task", false, "read_task").phrase).toBe(
+      quiet ? "Using tools" : "Using clawtrate: read task",
+    );
   });
 
   it("F-082: overlapping calls: the latest to start, then the earliest still running", () => {
@@ -262,9 +304,9 @@ describe("the composer during a run", () => {
   it("F-097 F-096: while a run is running, Stop is offered beside Send and plain Enter steers", () => {
     const active = run();
     const view = composerFor(transcript([active]), otto);
-    expect(view).toMatchObject({ placeholder: "Message Otto", mode: "steer", modeWord: "Steer" });
+    expect(view).toMatchObject({ placeholder: "Message Otto", mode: "steer", modeWord: "Now" });
     expect(view.stoppable?.id).toBe("run-1");
-    expect(sendName(view.mode)).toBe("Request a steer");
+    expect(sendName(view.mode)).toBe("Tell it now");
   });
 
   it("F-097: a held steer released as a run of its own is offered Stop before its first event", () => {
@@ -277,10 +319,25 @@ describe("the composer during a run", () => {
     expect(view.stoppable?.id).toBe("steer-1");
   });
 
-  it("F-061: Queue after this turn, once chosen, is what plain Enter does for the rest of the run", () => {
+  it("F-061: Send when it's done, once chosen, is what plain Enter does for the rest of the run", () => {
     const view = composerFor(transcript([run()]), { ...otto, chosen: "queue" });
-    expect(view).toMatchObject({ mode: "queue", modeWord: "Queue" });
-    expect(sendName(view.mode)).toBe("Queue after this turn");
+    expect(view).toMatchObject({ mode: "queue", modeWord: "After" });
+    expect(sendName(view.mode)).toBe("Send when it's done");
+  });
+
+  it("#3774: the mode word and the menu say when the bot reads the message: Now, After or Wait", () => {
+    const working = composerFor(transcript([run()]), otto);
+    const after = composerFor(transcript([run()]), { ...otto, chosen: "queue" });
+    const asking = run({
+      state: "waiting",
+      pendingCards: [{ id: "q-1", kind: "question", since: NOW }],
+    });
+    const waiting = composerFor(transcript([asking], { questions: [question()] }), otto);
+    expect([working, after, waiting].map((view) => [view.modeWord, sendName(view.mode)])).toEqual([
+      ["Now", "Tell it now"],
+      ["After", "Send when it's done"],
+      ["Wait", "Wait for my answer"],
+    ]);
   });
 
   it("F-468: a steer while only an approval is pending joins the run; a question holds every message", () => {
@@ -300,8 +357,107 @@ describe("the composer during a run", () => {
       ...otto,
       chosen: "queue",
     });
-    expect(held).toMatchObject({ mode: "hold", modeWord: "Hold", menu: "hold" });
-    expect(sendName(held.mode)).toBe("Hold until you answer");
+    expect(held).toMatchObject({ mode: "hold", modeWord: "Wait", menu: "hold" });
+    expect(sendName(held.mode)).toBe("Wait for my answer");
+  });
+
+  it("#3735: only an explicit Queue for this question overrides Send answer", () => {
+    const typed = {
+      ...question(),
+      questions: [
+        {
+          id: "trail",
+          header: "",
+          question: "Which trail?",
+          options: [],
+          optionsOmitted: 0,
+          multiSelect: false,
+          allowsOther: true,
+        },
+      ],
+    };
+    const asking = (steerable: boolean) =>
+      transcript(
+        [
+          run({
+            state: "waiting",
+            steerable,
+            pendingCards: [{ id: typed.id, kind: "question", since: NOW }],
+          }),
+        ],
+        { questions: [typed] },
+      );
+    const engine = { ...otto, engine: true, canAnswer: true, chosen: "queue" as const };
+    const selected = { ...engine, queueFor: typed.id };
+    const answer = { mode: "hold", modeWord: "Answer", answers: typed };
+    expect(composerFor(asking(false), engine)).toMatchObject(answer);
+    expect(composerFor(asking(false), selected)).toMatchObject({
+      placeholder: "Queue a message for Otto",
+      mode: "queue",
+      modeWord: "After",
+      menu: "hold",
+    });
+    expect(composerFor(asking(false), { ...engine, wordsOnly: false })).toMatchObject({
+      mode: "hold",
+      answers: null,
+      queueQuestion: typed.id,
+    });
+    expect(composerFor(asking(false), { ...selected, wordsOnly: false })).toMatchObject({
+      mode: "queue",
+      modeWord: "After",
+      answers: null,
+    });
+    expect(composerFor(asking(false), { ...engine, queueFor: "previous" })).toMatchObject(answer);
+    expect(composerFor(asking(true), { ...selected, chosen: "steer" })).toMatchObject(answer);
+  });
+
+  it("#3746: an open question that takes typed text is answered from the box; one that takes none says to pick", () => {
+    const engine = { ...otto, engine: true, canAnswer: true };
+    const asking = run({
+      state: "waiting",
+      pendingCards: [{ id: "q-1", kind: "question", since: NOW }],
+    });
+    const item = (allowsOther: boolean) => ({
+      id: "trail",
+      header: "",
+      question: "Which trail?",
+      options: [{ index: 0, label: "Lake loop", description: null, value: null }],
+      optionsOmitted: 0,
+      multiSelect: false,
+      allowsOther,
+    });
+    const typed = { ...question(), questions: [item(true)] };
+    const view = composerFor(transcript([asking], { questions: [typed] }), engine);
+    expect(view).toMatchObject({
+      placeholder: "Type your answer, or pick one above",
+      mode: "hold",
+      modeWord: "Answer",
+      answers: typed,
+    });
+    // With a file, a quote or a chip it is a message, held as before.
+    expect(
+      composerFor(transcript([asking], { questions: [typed] }), { ...engine, wordsOnly: false }),
+    ).toMatchObject({
+      placeholder: "Type your answer, or pick one above",
+      modeWord: "Wait",
+      answers: null,
+    });
+    const picked = { ...question(), questions: [item(false)] };
+    expect(composerFor(transcript([asking], { questions: [picked] }), engine)).toMatchObject({
+      placeholder: "Pick an answer above",
+      mode: "hold",
+      modeWord: "Wait",
+      answers: null,
+    });
+    const readOnly = composerFor(transcript([asking], { questions: [typed] }), {
+      ...engine,
+      canAnswer: false,
+    });
+    expect(readOnly).toMatchObject({
+      placeholder: "Answer above, or message Otto",
+      modeWord: "Wait",
+      answers: null,
+    });
   });
 
   it("F-468: an engine question left open after its run ends never holds a later message", () => {
@@ -407,10 +563,42 @@ describe("how a run ends", () => {
     });
     expect([engine.title, engine.reason]).toEqual([
       "Otto's turn reached the time limit",
-      "Clawtrate stopped it at the turn time limit in Settings. Send a message to pick up where it left off.",
+      "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off.",
     ]);
     const gateway = turnErrorOf(stopped, ending, transcript([stopped]), "task", "Otto");
     expect(gateway.title).toBe("Otto's turn reached its 10 minute limit");
+  });
+
+  it("#3828: only a busy engine failure names the agent and leads with Try again", () => {
+    const message = "Claude Code is busy right now";
+    const card = (kind: string | null) => {
+      const failed = run({
+        state: "failed",
+        anchorKeyed: true,
+        error: { message, kind, detail: "Overloaded" },
+      });
+      const ending = { kind: "failed", reason: message } as const;
+      return turnErrorOf(failed, ending, transcript([failed]), "task", "Otto", { engine: true });
+    };
+    expect(card("busy")).toMatchObject({
+      title: message,
+      reason: "Try again in a moment.",
+      details: "Overloaded",
+      retryLeads: true,
+    });
+    expect(card(null).title).toBe("Otto couldn't finish this turn");
+  });
+
+  it("#3774: Try again leads a failed card unless its kind asks for a change first", () => {
+    const leads = (kind: string) => {
+      const failed = run({ state: "failed", error: { message: "It failed.", kind } });
+      const ending = { kind: "failed", reason: "It failed." } as const;
+      return turnErrorOf(failed, ending, transcript([failed]), "task", "Otto", { engine: true })
+        .retryLeads;
+    };
+    expect(
+      ["other", "process-ended", "model-refused", "not-signed-in", "choice-needed"].map(leads),
+    ).toEqual([true, true, false, false, false]);
   });
 
   it("F-102: a failed run carries the gateway's reason", () => {
@@ -435,34 +623,34 @@ describe("the access tier", () => {
 
   it("F-456: the read tier may not write; the granted interactive scopes may, and a lost connection keeps the tier held", () => {
     expect(
-      canWrite(connection({ scopes: [...READ_SCOPES], requestedScopes: [...READ_SCOPES] })),
+      canOperate(
+        connection({ scopes: [...READ_SCOPES], gatewayRequestedScopes: [...READ_SCOPES] }),
+      ),
     ).toBe(false);
     expect(
-      canWrite(
+      canOperate(
         connection({
           scopes: [...INTERACTIVE_SCOPES],
-          requestedScopes: [...INTERACTIVE_SCOPES],
-          canWrite: true,
+          gatewayRequestedScopes: [...INTERACTIVE_SCOPES],
+          canOperate: true,
         }),
       ),
     ).toBe(true);
     // Approving and answering never stand in for writing.
     expect(
-      canWrite(
+      canOperate(
         connection({
           scopes: ["operator.read", "operator.approvals"],
           canApprove: true,
-          canWrite: false,
+          canOperate: false,
         }),
       ),
     ).toBe(false);
     expect(
-      canWrite(connection({ status: "reconnecting", requestedScopes: [...INTERACTIVE_SCOPES] })),
+      canOperate(
+        connection({ status: "reconnecting", gatewayRequestedScopes: [...INTERACTIVE_SCOPES] }),
+      ),
     ).toBe(true);
-    // A host pinned to the read tier never writes.
-    expect(
-      canWrite(connection({ scopes: [...INTERACTIVE_SCOPES], canWrite: true }), { readOnly: true }),
-    ).toBe(false);
   });
 });
 
@@ -535,7 +723,7 @@ describe("F-468: what the transition tables leave on screen", () => {
         run({ state: "waiting", pendingCards: [{ id: "a-1", kind: "approval", since: NOW }] }),
       ]),
       (t) => {
-        expect(composerFor(t, otto)).toMatchObject({ mode: "steer", modeWord: "Steer" });
+        expect(composerFor(t, otto)).toMatchObject({ mode: "steer", modeWord: "Now" });
         expect(statusLineFor(currentRun(t)!, t, live)).toMatchObject({
           phrase: "Waiting for you",
         });
@@ -551,7 +739,7 @@ describe("F-468: what the transition tables leave on screen", () => {
         },
       ),
       (t) => {
-        expect(composerFor(t, otto)).toMatchObject({ mode: "hold", modeWord: "Hold" });
+        expect(composerFor(t, otto)).toMatchObject({ mode: "hold", modeWord: "Wait" });
         expect(shelfMessages(t).map((m) => [m.text, m.status])).toEqual([
           ["first", "held"],
           ["second", "held"],
@@ -954,5 +1142,27 @@ describe("#592: once the connection is up, nothing says offline, whatever the lo
       expect(line.phrase).toBe("Reconnecting. Last seen thinking");
     }
     expect(liveFlags(up, "none", null)).toEqual({ connected: true, current: true });
+  });
+});
+
+describe("F-762 a missing folder's refusal", () => {
+  it("is the card's own sentence, as the engine says it and across the desktop's IPC", () => {
+    const words = folderWords({ name: "Otto", missingFolder: "/Volumes/Work/otto" });
+    const sentence = "Otto's folder is missing. Put it back at /Volumes/Work/otto, or remove Otto.";
+    expect(folderExplains(words, sentence)).toBe(true);
+    expect(
+      folderExplains(words, `Error invoking remote method 'clawtrate:command': Error: ${sentence}`),
+    ).toBe(true);
+    expect(
+      folderExplains(words, `Error invoking remote method 'clawtrate:command': ${sentence}`),
+    ).toBe(true);
+    expect(folderExplains(words, `Not connected. ${sentence}`)).toBe(false);
+    expect(
+      folderExplains(
+        words,
+        "Error invoking remote method 'clawtrate:command': Error: Not connected",
+      ),
+    ).toBe(false);
+    expect(folderExplains(folderWords({ name: "Otto" }), sentence)).toBe(false);
   });
 });

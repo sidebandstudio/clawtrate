@@ -1,0 +1,366 @@
+// A bot's rules on iPhone, in a system grouped form: what the engine stops the bot from doing,
+// whether each holds, what it does without asking, what can be added, and the only files it may
+// change. The words are the Mac's (`packages/ui/src/bots/rule-words.ts`).
+import type { AllowedAction, Bot, BotRulesChange, WorkspaceEntry } from "@clawtrate/core";
+import {
+  Button as UIButton,
+  Form,
+  HStack,
+  Host,
+  Image as UIImage,
+  Section,
+  Spacer,
+  SwipeActions,
+  Text as UIText,
+  VStack,
+} from "@expo/ui/swift-ui";
+import {
+  accessibilityHidden,
+  accessibilityHint,
+  accessibilityLabel,
+  background,
+  buttonStyle,
+  contentShape,
+  disabled,
+  font,
+  foregroundStyle,
+  frame,
+  listRowBackground,
+  scrollContentBackground,
+  shapes,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
+import { useEffect, useState } from "react";
+import { AccessibilityInfo } from "react-native";
+import {
+  ALLOWED_LABEL,
+  allowedLead,
+  allowedRow,
+  ONLY_FILES_LABEL,
+  ONLY_FILES_LINE,
+  RULES_APART,
+  ruleChoices,
+  ruleRows,
+  rulesLead,
+  toolsLater,
+  withOnlyFiles,
+  withRule,
+  type RuleTone,
+} from "../../../../packages/ui/src/bots/rule-words.ts";
+import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { refusalWords } from "../presentation/composer.ts";
+import { useRuntime } from "../runtime.ts";
+import { useTheme } from "../theme/index.ts";
+import { dotColor } from "./ui.tsx";
+
+const DOTS = { ok: "connected", warn: "connecting", bad: "error" } as const;
+
+type Tone = "text" | "text-muted" | "danger" | "warn";
+
+function Words({
+  children,
+  color = "text",
+  sub = false,
+  testID,
+}: {
+  children: string;
+  color?: Tone;
+  sub?: boolean;
+  testID?: string;
+}) {
+  const { c } = useTheme();
+  return (
+    <UIText
+      {...(testID ? { testID } : {})}
+      modifiers={[font({ textStyle: sub ? "subheadline" : "body" }), foregroundStyle(c[color])]}
+    >
+      {children}
+    </UIText>
+  );
+}
+
+const hintColor = (tone: RuleTone): Tone => (tone === "bad" ? "danger" : "warn");
+
+export function ProfileRules({
+  bot,
+  agent,
+  name,
+  shown,
+}: {
+  bot: Bot;
+  /** The bot's agent program (`claude`, `codex`), for its statuses' words. */
+  agent: string | null;
+  name: string;
+  shown: ShownStamp | null;
+}) {
+  const { client, send, redactExcerpt } = useRuntime();
+  const { c, scheme } = useTheme();
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string>();
+  const [whyShown, setWhyShown] = useState<string | null>(null);
+  // shortcut: the folder's first page at its top level only; a deeper path waits for a tree picker.
+  const [entries, setEntries] = useState<readonly WorkspaceEntry[]>([]);
+  const [picked, setPicked] = useState<readonly string[] | null>(null);
+  useEffect(() => {
+    let live = true;
+    send({ type: "listWorkspace", botId: bot.id, path: "", offset: 0 }).then(
+      (page) => live && setEntries(page.entries),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [send, bot.id]);
+
+  const change = (
+    command:
+      | { type: "setBotRules"; rules: BotRulesChange | null }
+      | { type: "removeAllowedAction"; action: AllowedAction },
+    said: string,
+  ) => {
+    const now = client.store.get();
+    if (!shown || !now.connection.canManage) return;
+    setBusy(true);
+    setFailure(undefined);
+    send({ ...command, botId: bot.id, stamp: editStamp(now, shown) })
+      .then(() => {
+        setPicked(null);
+        AccessibilityInfo.announceForAccessibility(said);
+      })
+      .catch((error: unknown) => setFailure(refusalWords(error, redactExcerpt)))
+      .finally(() => setBusy(false));
+  };
+  const write = (rules: BotRulesChange | null, said: string) =>
+    change({ type: "setBotRules", rules }, said);
+
+  const rows = ruleRows(bot.rules, agent, name);
+  const files = picked ?? bot.rules?.writeOnly ?? [];
+  const limited = bot.rules?.writeOnly !== undefined;
+  const off = disabled(!shown || busy);
+  const surface = listRowBackground(c["bg-bubble"]);
+  return (
+    <Host style={{ flex: 1 }} colorScheme={scheme}>
+      <Form
+        testID="profile-rules"
+        modifiers={[scrollContentBackground("hidden"), background(c.bg), tint(c.accent)]}
+      >
+        <Section
+          footer={<Words color="text-muted" sub>{`${rulesLead(name)} ${RULES_APART}`}</Words>}
+          modifiers={[surface]}
+        >
+          {rows.length === 0 ? (
+            <Words color="text-muted" testID="profile-rules-none">
+              {`No rules. ${name} works as it always has.`}
+            </Words>
+          ) : (
+            rows.map((row) => {
+              const spoken = [row.title, row.detail, row.statusWord].join(", ");
+              const why = whyShown === row.key ? row.hint : null;
+              const lines = (
+                <HStack
+                  spacing={12}
+                  {...(row.hint === null ? { testID: `profile-rule-${row.key}` } : {})}
+                  modifiers={[
+                    frame({ maxWidth: Infinity, alignment: "leading" }),
+                    contentShape(shapes.rectangle()),
+                  ]}
+                >
+                  <VStack alignment="leading" spacing={2}>
+                    <Words>{row.title}</Words>
+                    <Words color="text-muted" sub>
+                      {row.detail}
+                    </Words>
+                    {why !== null && (
+                      <Words color={hintColor(row.tone)} sub>
+                        {why}
+                      </Words>
+                    )}
+                  </VStack>
+                  <Spacer />
+                  <UIImage
+                    systemName="circle.fill"
+                    size={8}
+                    color={dotColor(c, DOTS[row.tone])}
+                    modifiers={[accessibilityHidden()]}
+                  />
+                  <Words color="text-muted" sub>
+                    {row.statusWord}
+                  </Words>
+                  {row.hint !== null && <UIImage systemName="info.circle" color={c.accent} />}
+                </HStack>
+              );
+              return (
+                <SwipeActions key={row.key} modifiers={[surface]}>
+                  {/* A swipe row splits its content's label up; a button's stays whole. */}
+                  {row.hint === null ? (
+                    lines
+                  ) : (
+                    <UIButton
+                      testID={`profile-rule-${row.key}`}
+                      onPress={() => setWhyShown(why !== null ? null : row.key)}
+                      modifiers={[
+                        buttonStyle("plain"),
+                        accessibilityLabel(why !== null ? `${spoken}, ${why}` : spoken),
+                        accessibilityHint(why !== null ? "Hides why" : "Shows why"),
+                      ]}
+                    >
+                      {lines}
+                    </UIButton>
+                  )}
+                  <SwipeActions.Actions edge="trailing" allowsFullSwipe={false}>
+                    <UIButton
+                      label="Remove"
+                      systemImage="trash"
+                      role="destructive"
+                      onPress={() => write(row.without, "Rule removed")}
+                    />
+                  </SwipeActions.Actions>
+                </SwipeActions>
+              );
+            })
+          )}
+        </Section>
+        {bot.allowed !== undefined ? (
+          <Section
+            title={ALLOWED_LABEL}
+            footer={
+              <Words color="text-muted" sub>
+                {allowedLead(name)}
+              </Words>
+            }
+            modifiers={[surface]}
+          >
+            {bot.allowed.map((action, index) => {
+              const row = allowedRow(action);
+              return (
+                <SwipeActions key={`${action.kind}:${row.detail}`} modifiers={[surface]}>
+                  <VStack
+                    testID={`profile-allowed-${index}`}
+                    alignment="leading"
+                    spacing={2}
+                    modifiers={[frame({ maxWidth: Infinity, alignment: "leading" })]}
+                  >
+                    <Words>{row.title}</Words>
+                    <UIText
+                      modifiers={[
+                        font({ textStyle: "subheadline", design: "monospaced" }),
+                        foregroundStyle(c["text-muted"]),
+                      ]}
+                    >
+                      {redactExcerpt(row.detail)}
+                    </UIText>
+                  </VStack>
+                  <SwipeActions.Actions edge="trailing" allowsFullSwipe={false}>
+                    <UIButton
+                      label="Remove"
+                      systemImage="trash"
+                      role="destructive"
+                      onPress={() =>
+                        change(
+                          { type: "removeAllowedAction", action },
+                          `${name} asks again next time`,
+                        )
+                      }
+                    />
+                  </SwipeActions.Actions>
+                </SwipeActions>
+              );
+            })}
+          </Section>
+        ) : null}
+        <Section
+          title="Add a rule"
+          {...(bot.tools === undefined
+            ? {
+                footer: (
+                  <Words color="text-muted" sub>
+                    {toolsLater(name)}
+                  </Words>
+                ),
+              }
+            : {})}
+          modifiers={[surface]}
+        >
+          {ruleChoices(bot).map((choice) => (
+            <UIButton
+              key={choice.pattern}
+              testID={`profile-rule-add-${choice.pattern}`}
+              onPress={() => write(withRule(bot.rules, choice.pattern), "Rule added")}
+              modifiers={[off, accessibilityLabel(`Add ${choice.title}, ${choice.detail}`)]}
+            >
+              <HStack spacing={12}>
+                <UIImage systemName="plus.circle.fill" color={c.accent} />
+                <VStack alignment="leading" spacing={2}>
+                  <Words>{choice.title}</Words>
+                  <Words color="text-muted" sub>
+                    {choice.detail}
+                  </Words>
+                </VStack>
+                <Spacer />
+              </HStack>
+            </UIButton>
+          ))}
+        </Section>
+        <Section
+          title={ONLY_FILES_LABEL}
+          footer={
+            <Words color="text-muted" sub>
+              {ONLY_FILES_LINE}
+            </Words>
+          }
+          modifiers={[surface]}
+        >
+          {entries.map((entry) => {
+            const chosen = files.includes(entry.path);
+            const label = entry.kind === "directory" ? `${entry.name}/` : entry.name;
+            return (
+              <UIButton
+                key={entry.path}
+                testID={`profile-rule-file-${entry.path}`}
+                onPress={() =>
+                  setPicked(
+                    chosen ? files.filter((each) => each !== entry.path) : [...files, entry.path],
+                  )
+                }
+                modifiers={[off, accessibilityLabel(chosen ? `${label}, chosen` : label)]}
+              >
+                <HStack>
+                  <Words>{label}</Words>
+                  <Spacer />
+                  {chosen ? <UIImage systemName="checkmark" color={c.accent} /> : null}
+                </HStack>
+              </UIButton>
+            );
+          })}
+          <UIButton
+            testID="profile-rules-files-save"
+            label={limited ? "Save files" : `Use ${ONLY_FILES_LABEL}`}
+            onPress={() => write(withOnlyFiles(bot.rules, files), "Files saved")}
+            modifiers={[disabled(!shown || busy || (limited && picked === null))]}
+          />
+          {limited ? (
+            <UIButton
+              testID="profile-rules-files-any"
+              label="Allow any file"
+              role="destructive"
+              onPress={() =>
+                write(
+                  rows.find((row) => row.key === "write-only")?.without ?? null,
+                  "Any file allowed",
+                )
+              }
+              modifiers={[off]}
+            />
+          ) : null}
+        </Section>
+        {failure ? (
+          <Section modifiers={[listRowBackground(c["danger-soft"])]}>
+            <Words color="danger" testID="profile-rules-failure">
+              {failure}
+            </Words>
+          </Section>
+        ) : null}
+      </Form>
+    </Host>
+  );
+}

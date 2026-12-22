@@ -1,0 +1,172 @@
+name: Engine real update
+
+# The engine's real update check (docs/development/releases.md, "Check that the engine updates
+# itself from the app"). On GitHub-hosted Macs that are discarded afterwards, each with its own user
+# and so its own `dev.clawtrate.engine`, the previous release's engine is installed as a service,
+# given a bot and a task, and updated to the release just published through the two calls a paired
+# app makes (check.ts): once idle, and once with "Update now" while a turn runs on a stand-in agent.
+# It passes only when the engine comes back on the new version with its record readable and its
+# service never unloaded. A previous release with the calls switched off (the one before the first
+# with them on) is skipped, and says so.
+#
+# It runs when a release is published, and by hand:
+#
+#   gh workflow run engine-real-update.yml [-f previous=<version>] [-f candidate=<version>] [-f stand_in=true]
+#
+# A pull request that changes this workflow or its check runs it against the two newest releases,
+# with the commands the calls run standing in for calls those releases don't have.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      previous:
+        description: The published release installed first (empty takes the one before the candidate)
+        type: string
+        default: ""
+      candidate:
+        description: The release it updates to (empty takes the newest)
+        type: string
+        default: ""
+      stand_in:
+        description: Stand in the commands the calls run for an engine that has the calls off
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/engine-real-update.yml
+      - e2e-packaged/engine-real-update/**
+
+permissions:
+  contents: read
+
+run-name: Engine real update ${{ inputs.previous || 'previous' }} to ${{ inputs.candidate || github.event.release.tag_name || 'latest' }}
+
+jobs:
+  versions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      previous: ${{ steps.pick.outputs.previous }}
+      candidate: ${{ steps.pick.outputs.candidate }}
+      stand_in: ${{ steps.pick.outputs.stand_in }}
+    steps:
+      - id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ inputs.previous }}
+          CANDIDATE: ${{ inputs.candidate || github.event.release.tag_name }}
+          STAND_IN: ${{ inputs.stand_in == true || github.event_name == 'pull_request' }}
+        run: |
+          # Published releases, newest first.
+          released=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --limit 50 --json tagName --jq '.[].tagName' | sed 's/^v//')
+          candidate=${CANDIDATE#v}
+          candidate=${candidate:-$(printf '%s\n' "$released" | sed -n 1p)}
+          # The release published just before the candidate.
+          previous=${PREVIOUS:-$(printf '%s\n' "$released" | awk -v c="$candidate" 'found { print; exit } $0 == c { found = 1 }')}
+          for version in "$previous" "$candidate"; do
+            case "$version" in *[!0-9A-Za-z.-]* | '') echo "not a version: '$version'"; exit 1 ;; esac
+          done
+          echo "previous $previous, candidate $candidate, stand-in $STAND_IN"
+          {
+            echo "previous=$previous"
+            echo "candidate=$candidate"
+            echo "stand_in=$STAND_IN"
+          } >> "$GITHUB_OUTPUT"
+
+  update:
+    needs: versions
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [idle, busy]
+    runs-on: macos-15
+    timeout-minutes: 45
+    # Each round's artifact by its ID: a round run again uploads another of the same name, and the
+    # summary reads the one this attempt made, never one by name.
+    outputs:
+      idle: ${{ steps.artifact.outputs.idle }}
+      busy: ${{ steps.artifact.outputs.busy }}
+    env:
+      PREVIOUS: ${{ needs.versions.outputs.previous }}
+      CANDIDATE: ${{ needs.versions.outputs.candidate }}
+      STAND_IN: ${{ needs.versions.outputs.stand_in }}
+      ROUND: ${{ matrix.round }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - run: sw_vers && uname -m && id -u && echo "OUT=$RUNNER_TEMP/engine-real-update" >> "$GITHUB_ENV"
+      - name: Run the engine's real update check
+        run: |
+          args=(--previous "$PREVIOUS" --candidate "$CANDIDATE" --round "$ROUND" --out "$OUT")
+          if [ "$STAND_IN" = "true" ]; then args+=(--stand-in); fi
+          node e2e-packaged/engine-real-update/check.ts "${args[@]}"
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          mkdir -p "$OUT"
+          launchctl print "gui/$(id -u)/dev.clawtrate.engine" > "$OUT/launchctl.txt" 2>&1 || true
+          cp "$HOME/Library/LaunchAgents/dev.clawtrate.engine.plist" "$OUT/" 2>/dev/null || true
+          ls -la "$HOME/.clawtrate-engine/program" > "$OUT/program.txt" 2>&1 || true
+          find "$HOME/.clawtrate-engine" -maxdepth 1 -name '*.log' -exec cp {} "$OUT/" \; 2>/dev/null || true
+          cat "$OUT/$ROUND.json" || true
+      - if: always()
+        id: upload
+        uses: actions/upload-artifact@v7
+        with:
+          name: engine-real-update-${{ matrix.round }}
+          if-no-files-found: error
+          path: ${{ runner.temp }}/engine-real-update/
+          retention-days: 7
+      - if: always()
+        id: artifact
+        env:
+          ID: ${{ steps.upload.outputs.artifact-id }}
+        run: echo "$ROUND=$ID" >> "$GITHUB_OUTPUT"
+
+  # One answer for the run: each round's verdict. It fails when a round failed or left no result.
+  summary:
+    needs: [versions, update]
+    if: always() && needs.versions.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      # By the IDs the round jobs gave, never by name: a round run again leaves the first attempt's
+      # artifact of the same name beside its own.
+      - id: ids
+        env:
+          IDLE: ${{ needs.update.outputs.idle }}
+          BUSY: ${{ needs.update.outputs.busy }}
+        run: |
+          ids=$(printf '%s\n' "$IDLE" "$BUSY" | grep -E '^[0-9]+$' | paste -sd, -)
+          echo "idle $IDLE, busy $BUSY: downloading '$ids'"
+          echo "ids=$ids" >> "$GITHUB_OUTPUT"
+      # A round with no ID left no result, and the summary counts it failed.
+      - if: steps.ids.outputs.ids != ''
+        uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ steps.ids.outputs.ids }}
+          path: results
+      - name: Summarize
+        env:
+          PREVIOUS: ${{ needs.versions.outputs.previous }}
+          CANDIDATE: ${{ needs.versions.outputs.candidate }}
+        run: node e2e-packaged/engine-real-update/summary.ts results
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: engine-real-update-summary
+          path: engine-real-update-summary.json
+          if-no-files-found: error
+          retention-days: 30

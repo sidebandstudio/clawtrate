@@ -6,12 +6,12 @@
 // Connect, sign-ins, lock, Clear order and View more are no longer in New bot or a bot's settings.
 import type { ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 import { expect, test, type Page } from "@playwright/test";
-import { onEngine } from "./bots-helpers.ts";
+import { holdFrames, onEngine, releaseFrames } from "./bots-helpers.ts";
 import { contextFor, NOW, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
-const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
+const ADMIN = `gateway=on&scene=main&${OTTO_DISK}&access=admin`;
 
 test.use(contextFor(WIDE, "light"));
 
@@ -24,28 +24,6 @@ const sent = (page: Page) =>
     ).clawtrateFixture.sent.map((each) => ({ ...each })),
   );
 
-type Frames = { releaseFrames: () => void };
-/** Animation frames asked for from now wait until `releaseFrames`: a slow frame, made certain. */
-const holdFrames = (page: Page) =>
-  page.evaluate(() => {
-    const real = window.requestAnimationFrame.bind(window);
-    const held: FrameRequestCallback[] = [];
-    window.requestAnimationFrame = (callback) => (held.push(callback), 0);
-    (window as unknown as Frames).releaseFrames = () => {
-      window.requestAnimationFrame = real;
-      for (const callback of held.splice(0)) real(callback);
-    };
-  });
-/** Runs the held callbacks and waits until they have run. */
-const releaseFrames = (page: Page) =>
-  page.evaluate(
-    () =>
-      new Promise<void>((done) => {
-        (window as unknown as Frames).releaseFrames();
-        requestAnimationFrame(() => done());
-      }),
-  );
-
 test("F-034: the bots' + adds a bot, as ⌘N does, and New task is the open bot's tasks' own; New bot opens on its name, and Escape gives focus back to +", async ({
   page,
 }) => {
@@ -53,7 +31,10 @@ test("F-034: the bots' + adds a bot, as ⌘N does, and New task is the open bot'
   const plus = page.getByTestId("plus");
   await expect(plus).toHaveCount(1);
   await expect(plus).toHaveAccessibleName("Add a bot");
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", "New task for Otto (⌥T)");
+  await expect(page.getByRole("button", { name: "New task with Otto" })).toHaveAttribute(
+    "title",
+    "New task with Otto",
+  );
   await plus.click();
   await expect(newBot(page)).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
@@ -82,7 +63,9 @@ test("F-034 F-035: the picker's groups are radio groups of one tab stop; arrows 
   await openFixture(page, ADMIN, "light");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("Viral");
-  // The job comes next after the name; the picture after it.
+  // The job picker and its editable text come between the name and the picture.
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("combobox", { name: "Choose a job" })).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("textbox", { name: "What is it for?" })).toBeFocused();
   await page.keyboard.type("Keeps my notes in order.");
@@ -168,7 +151,7 @@ test("F-472: Create writes the bot on the account chosen, with its model and eff
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
-  await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: Codex's default");
+  await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: Codex picks");
   // A model with no levels offers no effort: Model takes the row.
   await page.getByTestId("model-select").click();
   await page.getByRole("menuitemradio", { name: "GPT B" }).click();
@@ -186,7 +169,7 @@ test("F-472: Create writes the bot on the account chosen, with its model and eff
   // The picture was left as it was: none is sent, and the bot's id chooses its Clawling.
   expect(create!.avatar).toBeNull();
   await expect(
-    page.getByTestId("bot-list").getByRole("button", { name: /^Viral\b/ }),
+    page.getByTestId("bot-list").getByRole("button", { name: /^Viral(,|$)/ }),
   ).toBeVisible();
 });
 
@@ -195,7 +178,8 @@ for (const first of ["pairing", "interactive"] as const) {
     await page.clock.install({ time: NOW });
     await openFixture(
       page,
-      `scene=main&${OTTO_DISK}&access=read&admin=grant&pairing=grant`,
+      // Access grants are a gateway's pairing: the engine pairs a device once, with its tier.
+      `gateway=on&scene=main&${OTTO_DISK}&access=read&admin=grant&pairing=grant`,
       "light",
     );
     await page.clock.pauseAt(new Date(NOW.getTime() + 60_000));
@@ -230,7 +214,7 @@ for (const first of ["pairing", "interactive"] as const) {
 test("F-476: below admin there are no labels: accounts are told apart by their ids; nothing that would do nothing is offered", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&access=read`, "light");
+  await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&access=read`, "light");
   // On the read tier there is no "+".
   await expect(page.getByTestId("plus")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+n");
@@ -431,7 +415,7 @@ test("F-533: New bot takes a model id typed in, says only that it was typed in, 
   await expect(field).toHaveCount(0);
   await expect(newBot(page)).toBeVisible();
   await expect(select).toBeFocused();
-  await expect(select).toHaveAccessibleName("Model: Codex's default");
+  await expect(select).toHaveAccessibleName("Model: Codex picks");
   // The provider's own prefix is dropped.
   await typeModel(page, "codex/gpt-9-preview");
   await expect(select).toHaveAccessibleName("Model: gpt-9-preview");
@@ -473,7 +457,7 @@ test("F-533: what was typed for one provider goes when another provider's accoun
   await page.getByRole("radio", { name: /^Your Claude plan/ }).click();
   await expect(field).toHaveCount(0);
   await expect(page.getByRole("alert")).toHaveCount(0);
-  await expect(page.getByTestId("model-plain")).toHaveText("Claude Code's default");
+  await expect(page.getByTestId("model-plain")).toHaveText("Claude Code picks");
   await page.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
   await page.getByTestId("model-select").click();
   await page.getByRole("menuitem", { name: "Use another model…" }).click();
@@ -623,12 +607,18 @@ for (const size of [WIDE, PHONE]) {
 test("a read-only connection shows a bot's settings with every value, and changes nothing", async ({
   page,
 }) => {
-  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=read`, "light");
+  await openFixture(
+    page,
+    `gateway=on&scene=main&${OTTO_DISK}&panel=open&tab=settings&access=read`,
+    "light",
+  );
   await onEngine(page, { listed: true });
   const settings = page.getByTestId("bot-settings");
-  await expect(settings.getByRole("button", { name: /^Runs on, Codex\b/ })).toBeVisible();
+  await expect(
+    settings.getByRole("button", { name: /^Runs on, Your ChatGPT plan\b/ }),
+  ).toBeVisible();
   await expect(page.getByTestId("model-select")).toBeDisabled();
-  await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: Codex's default");
+  await expect(page.getByTestId("model-select")).toHaveAccessibleName("Model: Codex picks");
   await expect(page.getByTestId("effort-select")).toBeDisabled();
   await expect(page.getByTestId("bot-ask-first-switch")).toBeDisabled();
   await expect(settings.getByRole("button", { name: "Change account" })).toHaveCount(0);
@@ -639,12 +629,12 @@ test("a read-only connection shows a bot's settings with every value, and change
 test("F-480: Change model settled as the person moves to another bot leaves focus with them, not on that bot's model", async ({
   page,
 }) => {
-  await openFixture(page, `scene=not-run-api-key&${OTTO_DISK}&access=admin`, "light");
+  await openFixture(page, `gateway=on&scene=not-run-api-key&${OTTO_DISK}&access=admin`, "light");
   await holdFrames(page);
   await page.getByTestId("turn-error").getByRole("button", { name: "Change model" }).click();
   const model = page.getByTestId("model-select");
   await expect(model).toBeEnabled();
-  const pip = page.getByTestId("bot-list").getByRole("button", { name: /^Pip\b/ });
+  const pip = page.getByTestId("bot-list").getByRole("button", { name: /^Pip(,|$)/ });
   await pip.click();
   await expect(page.getByTestId("bot-settings")).toContainText("Pip");
   await releaseFrames(page);

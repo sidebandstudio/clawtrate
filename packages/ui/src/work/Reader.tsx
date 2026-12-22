@@ -1,6 +1,7 @@
 // The reader (work-pane.md, sections 6 to 9): a file's name, its facts, its
 // views, and every state the gateway's limits produce, each with its reason.
 
+import { backOf, useFocusAfterLoss } from "./open-focus.ts";
 import { useReading } from "./reading.ts";
 import {
   toBase64,
@@ -18,13 +19,13 @@ import {
   type TaskFileList,
   type Transcript,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { ARTIFACT_WORDS, typeWords } from "./artifact.ts";
+import { ARTIFACT_WORDS, contentDigest, isPreviewedPicture, typeWords } from "./artifact.ts";
 import { collect, isShown, type Shown, type Unshown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
@@ -41,7 +42,11 @@ import {
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
-import { drawnKind, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
+import { drawnKind, drawnPdf, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
+import { ArtifactBodyView } from "./ArtifactReader.tsx";
+import { ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
+import { headPdfControls, reopenedZoom, zoomAfter, zoomKey, type Zoom } from "./pdf-view.ts";
+import { keepZoom, keptZoom } from "./read-places.ts";
 
 /** Where the file is read from. */
 /**
@@ -114,7 +119,8 @@ export function Reader({
   focusStep: string | null;
   backLabel: string;
   onBack: () => void;
-  onShowInChat: (stepId: string) => void;
+  /** Null while the chat draws no steps, with Show commands off (#3888). */
+  onShowInChat: ((stepId: string) => void) | null;
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
 }) {
@@ -123,6 +129,8 @@ export function Reader({
   const engine = bridge.getState().connection.engine === true;
   const listed = list?.files.find((file) => file.path === source.path);
   const name = source.name ?? (engine ? listed?.name : undefined) ?? nameOf(source.path);
+  /** The file's name in the head, which names its preview: "<name>, region". */
+  const nameId = `reader-name-${useId()}`;
   // On the engine a changed file outside the bot's folder is never read.
   const outside = engine && source.kind === "task" && source.folder === null;
   const [shown, setShown] = useState<Shown | null>(null);
@@ -138,6 +146,8 @@ export function Reader({
   }, [shown]);
   const generation = useRef(0);
   const bodyRef = useRef<HTMLDivElement>(null);
+  // A preview that goes while it has focus (a PDF that fails after it was drawn): focus to Back.
+  useFocusAfterLoss(bodyRef, () => backOf(headingRef.current));
 
   /** Read the file again; `then` hears whether its bytes changed. */
   // The reader is keyed by its file: the source it was opened with is the one it reads.
@@ -277,6 +287,17 @@ export function Reader({
 
   const kind = shown?.kind ?? null;
   const drawn = useMemo(() => drawnKind(name, shown), [name, shown]);
+  // A PDF the reader sent whole is drawn by the viewer a handed-over PDF is, until it can't be:
+  // then it is the file nothing here draws, with Save, as before.
+  const pdf = useMemo(() => drawnPdf(name, held), [name, held]);
+  const [undrawnPdf, setUndrawnPdf] = useState<typeof pdf>(null);
+  const pdfShown = pdf !== null && undrawnPdf !== pdf ? pdf : null;
+  // Its zoom: Fit width until the person chooses another, and the scale it draws at; its page
+  // field and zoom in the head when the viewer is wide enough, else in the bar under its pages.
+  const [zoom, setZoom] = useState<Zoom>("fit");
+  const [scale, setScale] = useState(1);
+  const [pdfPlace, setPdfPlace] = useState<"head" | "row">("head");
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   // Why a Markdown file shows only its source: nested past the bound, or not parsed.
   const markdownWhy = markdown && "why" in markdown ? markdown.why : null;
   const views: View[] = [];
@@ -285,22 +306,59 @@ export function Reader({
     views.push("source");
     if (changes.length > 0 || checkout) views.push("changes");
   }
-  // Where it was read last in this session, and in which view (F-634).
+  // Where it was read last in this session, and in which view (F-634). A PDF's content is its
+  // digest, as a handed-over PDF's is: its page and zoom are kept for that content only.
+  const where = useFileWhere(bridge, source);
+  const pdfVersion = useMemo(() => (pdfShown ? contentDigest(pdfShown.data) : null), [pdfShown]);
   const [view, setView] = useReadPlace(
-    useFileWhere(bridge, source),
+    where,
     null,
     initialView,
-    shown?.hash ?? null,
+    shown?.hash ?? pdfVersion,
     bodyRef,
   );
+  // A PDF reopens at the zoom it was read at, for the same content, as a handed-over one does:
+  // set as its content arrives, in the same render, so no page is drawn at another zoom first.
+  const [zoomOf, setZoomOf] = useState<string | null>(null);
+  if (where && pdfVersion !== null && zoomOf !== pdfVersion) {
+    const reopened = reopenedZoom(keptZoom(where, pdfVersion));
+    setZoomOf(pdfVersion);
+    setZoom(reopened);
+    if (reopened !== "fit") setScale(reopened);
+  }
+  useEffect(() => {
+    if (!where || pdfVersion === null || zoomOf !== pdfVersion) return;
+    keepZoom(where, pdfVersion, { kind: "pdf", zoom });
+  }, [where, pdfVersion, zoomOf, zoom]);
   const current: View | null = view && views.includes(view) ? view : (views[0] ?? null);
   const tools = useReaderTools({
     scope: kindScope(drawn, shown, current, name),
+    pdf: pdfShown !== null,
     view: current ?? "",
-    drawn: shown,
+    drawn: pdfShown ?? shown,
     bodyRef,
     headingRef,
   });
+  const pdfOpen = tools.pdf?.open ?? null;
+  const pdfField = tools.pdf?.fieldRef ?? null;
+  const pdfClose = tools.pdf?.onClose ?? null;
+  const pdfZoom = useMemo<PdfZoom>(
+    () => ({
+      zoom,
+      onZoom: setZoom,
+      onScale: setScale,
+      slot,
+      find:
+        pdfOpen !== null && pdfField && pdfClose
+          ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
+          : null,
+      onPlace: setPdfPlace,
+      // The page it was read at, for the same content.
+      place: where && pdfVersion !== null ? { where, version: pdfVersion } : null,
+    }),
+    [zoom, slot, pdfOpen, pdfField, pdfClose, where, pdfVersion],
+  );
+  const pdfControls = pdfShown ? headPdfControls(pdfPlace) : [];
 
   const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
   // A Markdown file's clean form for Copy, built off the page's thread once it is open.
@@ -337,7 +395,21 @@ export function Reader({
   };
 
   return (
-    <div className="reader" data-testid="file-reader" onKeyDown={(event) => tools.onKeyDown(event)}>
+    <div
+      className="reader"
+      data-testid="file-reader"
+      onKeyDown={(event) => {
+        // A PDF's zoom keys, from anywhere in the reader, as for a PDF handed over: ⌘ or Ctrl with
+        // +, - and 0.
+        const key = pdfShown ? zoomKey(event) : null;
+        if (key) {
+          event.preventDefault();
+          setZoom((now) => zoomAfter(now, scale, key));
+          return;
+        }
+        tools.onKeyDown(event);
+      }}
+    >
       <div className="files-head">
         <button
           type="button"
@@ -349,9 +421,11 @@ export function Reader({
         >
           <BackIcon />
         </button>
-        <h3 tabIndex={-1} ref={headingRef} title={name}>
+        <h3 id={nameId} tabIndex={-1} ref={headingRef} title={name}>
           {name}
         </h3>
+        {pdfControls.includes("page") && <span className="pdf-where-slot" ref={setSlot} />}
+        {pdfControls.includes("zoom") && <ZoomGroup zoom={pdfZoom} scale={scale} />}
         {tools.button}
         {bytes && (
           <button
@@ -444,7 +518,7 @@ export function Reader({
       )}
       {tools.bar}
       <Outcome
-        outcome={outcome}
+        outcome={pdfShown ? null : outcome}
         name={name}
         bot={bot}
         loadedAt={loadedAt}
@@ -478,12 +552,34 @@ export function Reader({
           <div className="skeleton-row" />
         </div>
       )}
+      {pdfShown && (
+        <div
+          className="reader-body"
+          ref={bodyRef}
+          tabIndex={0}
+          role="region"
+          aria-labelledby={nameId}
+        >
+          {/* Keyed by its content: a new version of the file, read while it is open, is a new viewer
+              that keeps its place for that version, as a file opened afresh does. */}
+          <ArtifactBodyView
+            key={pdfVersion}
+            phase={pdfShown}
+            name={name}
+            view="preview"
+            wrap={false}
+            onCannotDraw={() => setUndrawnPdf(pdfShown)}
+            pdfZoom={pdfZoom}
+          />
+        </div>
+      )}
       {shown && (
         <div
           className="reader-body"
           ref={bodyRef}
           tabIndex={0}
-          aria-label={`${name}, ${current === "changes" ? "changes" : current === "preview" ? "preview" : "content"}`}
+          role="region"
+          aria-labelledby={nameId}
         >
           {current === "changes" && source.kind === "task" ? (
             <ChangesView
@@ -539,7 +635,7 @@ function SourceLine({
 }: {
   step: FileSource | null;
   bot: string;
-  onShowInChat: (stepId: string) => void;
+  onShowInChat: ((stepId: string) => void) | null;
 }) {
   if (!step)
     return (
@@ -561,14 +657,16 @@ function SourceLine({
         {verb} by {bot}
         {step.at ? ` at ${clockTime(step.at)}` : ""}
       </span>
-      <button
-        type="button"
-        className="button"
-        data-size="sm"
-        onClick={() => onShowInChat(step.stepId)}
-      >
-        Show in chat
-      </button>
+      {onShowInChat && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          onClick={() => onShowInChat(step.stepId)}
+        >
+          Show in chat
+        </button>
+      )}
     </p>
   );
 }
@@ -594,7 +692,7 @@ function Outcome({
   hasContent: boolean;
   onRetry: () => void;
   sourceStep: FileSource | null;
-  onShowInChat: (stepId: string) => void;
+  onShowInChat: ((stepId: string) => void) | null;
   facts: {
     name: string;
     path: string;
@@ -614,11 +712,13 @@ function Outcome({
     return (
       <div className="files-alert" role="alert" data-testid="reader-failed">
         <span>
-          Couldn't open {name}. {outcome.message}
+          {ARTIFACT_WORDS.failed(name)} {outcome.message}
         </span>
-        <button type="button" className="button" onClick={onRetry}>
-          Try again
-        </button>
+        {outcome.retryable !== false && (
+          <button type="button" className="button" onClick={onRetry}>
+            Try again
+          </button>
+        )}
       </div>
     );
   }
@@ -638,7 +738,9 @@ function Outcome({
       <FactsBlock facts={facts ?? outcome.facts} folder={folder} />
       <p className="reader-why">
         {onSave
-          ? ARTIFACT_WORDS.noPreview
+          ? isPreviewedPicture(name, (facts ?? outcome.facts).mimeType)
+            ? ARTIFACT_WORDS.pictureNotDrawn
+            : ARTIFACT_WORDS.noPreview
           : engine
             ? engineLimitSentence(name, outcome.limit)
             : limitSentence(name, outcome.limit, bot)}
@@ -650,7 +752,7 @@ function Outcome({
           </button>
         </p>
       )}
-      {sourceStep && (
+      {sourceStep && onShowInChat && (
         <p className="reader-why">
           <button
             type="button"
@@ -747,11 +849,13 @@ function MediaView({ shown, name, from }: { shown: Shown; name: string; from: st
   if (broken)
     return (
       <p className="reader-why" data-testid="reader-unrendered">
-        {`${name} arrived from ${from}, but this device can't ${
-          shown.kind === "image"
-            ? "display this picture"
-            : `play this ${shown.kind === "audio" ? "recording" : "video"}`
-        }. It is ${shown.mimeType}, ${formatSize(shown.bytes)}; Save gives the file as it is.`}
+        {shown.kind === "image" && isPreviewedPicture(name, shown.mimeType)
+          ? ARTIFACT_WORDS.pictureNotDrawn
+          : `${name} arrived from ${from}, but this device can't ${
+              shown.kind === "image"
+                ? "display this picture"
+                : `play this ${shown.kind === "audio" ? "recording" : "video"}`
+            }. It is ${shown.mimeType}, ${formatSize(shown.bytes)}; Save gives the file as it is.`}
       </p>
     );
   const fail = () => setBroken(true);
@@ -861,7 +965,7 @@ function ChangesView({
   changes: FileSource[];
   checkout: boolean;
   focusStep: string | null;
-  onShowInChat: (stepId: string) => void;
+  onShowInChat: ((stepId: string) => void) | null;
   now: number;
 }) {
   const [steps, setSteps] = useState<StepChange[]>(() =>
@@ -960,14 +1064,16 @@ function ChangesView({
                       +{counts.added} −{counts.removed}
                     </span>
                   )}
-                  <button
-                    type="button"
-                    className="button"
-                    data-size="sm"
-                    onClick={() => onShowInChat(change.source.stepId)}
-                  >
-                    Show in chat
-                  </button>
+                  {onShowInChat && (
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      onClick={() => onShowInChat(change.source.stepId)}
+                    >
+                      Show in chat
+                    </button>
+                  )}
                 </p>
                 {change.source.created && <p className="change-note">Created in this task</p>}
                 {change.state === "loading" && <div className="skeleton-row" aria-busy="true" />}

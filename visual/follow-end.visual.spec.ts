@@ -140,6 +140,36 @@ for (const theme of THEMES) {
       });
     }
 
+    test("#3402: a scroll up of a pixel or more stops following, however near the end", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`, theme);
+      const transcript = page.getByTestId("transcript");
+      for (const px of [1, 12, 48, 95, 96, 97]) {
+        await transcript.evaluate((element) => (element.scrollTop = element.scrollHeight));
+        await atEnd(page);
+        const top = await transcript.evaluate((element, px) => {
+          element.scrollTop -= px;
+          return element.scrollTop;
+        }, px);
+        await settle(page);
+        const tops = (await afterGrowth(page, 109)).frames.map((frame) => frame.top);
+        expect(tops, `scrolled up ${px} px, the reader's place frame by frame`).toEqual(
+          tops.map(() => top),
+        );
+      }
+      // Rounding at the end is not the reader's: the end is still followed.
+      await transcript.evaluate((element) => (element.scrollTop = element.scrollHeight));
+      await atEnd(page);
+      await transcript.evaluate((element) => (element.scrollTop -= 0.4));
+      await settle(page);
+      const shorts = (await afterGrowth(page, 109)).afterResize.map(({ short }) => short);
+      expect(
+        shorts.every((short) => short <= 1),
+        `px short of the end, frame by frame: ${shorts}`,
+      ).toBe(true);
+    });
+
     // CodeRabbit's case on #222: the held line stops following, the reader comes
     // back to the end, then scrolls up. Nothing left from the earlier following
     // interval may take that scroll for the browser's and pull the reader back.
@@ -195,3 +225,40 @@ for (const theme of THEMES) {
     });
   });
 }
+
+// Content above a reader reading back grows in the same turn as their scroll: the place holds the
+// growth and the scroll moves it, each once (#269).
+test.describe("growth above and a scroll together", () => {
+  test.use(contextFor(PHONE));
+
+  const CASES = [
+    { name: "content above grows 120 px and the reader scrolls up 32 px", grow: 120, scroll: -32 },
+    { name: "content above grows 120 px", grow: 120, scroll: 0 },
+    { name: "the reader scrolls up 32 px", grow: 0, scroll: -32 },
+  ];
+  for (const { name, grow, scroll } of CASES) {
+    test(`#3399: ${name}: the offset changes by ${grow + scroll} px`, async ({ page }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&long=100&panel=closed`);
+      await expect(page.getByTestId("transcript-turn")).toHaveCount(100, { timeout: 20_000 });
+      const transcript = page.getByTestId("transcript");
+      await transcript.evaluate((element) => (element.scrollTop -= 1500));
+      await settle(page);
+      const moved = await transcript.evaluate(
+        (element, { grow, scroll }) =>
+          new Promise<number>((resolve) => {
+            const before = element.scrollTop;
+            const first = element.querySelector<HTMLElement>("[data-item]")!;
+            first.style.paddingBottom = `${grow}px`;
+            element.scrollTop += scroll;
+            let frames = 0;
+            requestAnimationFrame(function wait() {
+              if (++frames < 8) requestAnimationFrame(wait);
+              else resolve(element.scrollTop - before);
+            });
+          }),
+        { grow, scroll },
+      );
+      expect(Math.abs(moved - (grow + scroll))).toBeLessThanOrEqual(1);
+    });
+  }
+});

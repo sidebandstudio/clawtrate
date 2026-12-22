@@ -1,0 +1,341 @@
+/* The theme panel (#3384): a raised card over whatever is on screen, above Settings and below the
+   search palette and the app's dialogs. It moves only by transform and opacity; under reduced
+   motion it only cross-fades. */
+
+.theme-panel {
+  position: fixed;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-lg);
+  background: var(--bg-raised);
+  box-shadow:
+    var(--shadow-pop),
+    inset 0 0 0 1px var(--border);
+  color: var(--text);
+  overflow: hidden;
+  /* It minimizes toward its pill, which rests at the title band's right end. */
+  transform-origin: top right;
+  animation: tp-in var(--dur-base) var(--ease-out);
+}
+
+.theme-panel,
+.tp-pill {
+  --tp-fade: opacity var(--dur-base) var(--ease-out), visibility 0s linear var(--tp-hide-after, 0s);
+  transition:
+    var(--tp-fade),
+    transform var(--dur-base) var(--ease-out);
+}
+
+@keyframes tp-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* Minimized: it shrinks a little toward its pill and fades, still painting its draft. */
+.theme-panel[data-minimized],
+.tp-pill[inert] {
+  --tp-hide-after: var(--dur-base);
+  opacity: 0;
+  transform: var(--tp-shrink, scale(0.96));
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Following the pointer: no easing, and nothing selected on the way. */
+.theme-panel[data-moving] {
+  transition: none;
+  user-select: none;
+}
+
+.tp-form {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.tp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 10px 10px 16px;
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+  touch-action: none;
+}
+
+.theme-panel[data-moving="move"] .tp-head {
+  cursor: grabbing;
+}
+
+.tp-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.tp-title h2 {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-strong);
+}
+
+.tp-title p {
+  margin: 2px 0 0;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tp-tools {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  cursor: default;
+}
+
+.tp-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.tp-foot {
+  padding: 10px 12px 12px 16px;
+  border-top: 1px solid var(--border);
+}
+
+.tp-foot > :is(.ap-dim, .ap-error) {
+  margin-bottom: 8px;
+  overflow-wrap: anywhere;
+}
+
+.tp-foot-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tp-readable {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.tp-foot .info-tip-card {
+  margin-top: 8px;
+}
+
+/* The corner a pointer resizes it from. */
+.tp-grip {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(
+    135deg,
+    transparent 55%,
+    var(--border-strong) 55%,
+    var(--border-strong) 62%,
+    transparent 62%,
+    transparent 74%,
+    var(--border-strong) 74%,
+    var(--border-strong) 81%,
+    transparent 81%
+  );
+}
+
+/* Minimized, the theme's pearl and name rest at the right of the title band. Pressing the pill
+   never drags the window. */
+.tp-pill {
+  position: fixed;
+  top: 6px;
+  right: 16px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  max-width: min(320px, calc(100vw - 32px));
+  padding: 2px 12px 2px 3px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--bg-raised);
+  box-shadow:
+    var(--shadow-pop),
+    inset 0 0 0 1px var(--border);
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--text);
+  cursor: pointer;
+  transform-origin: top right;
+  -webkit-app-region: no-drag;
+}
+
+.tp-pill > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tp-pill .ap-pearl {
+  flex: none;
+  width: 22px;
+  height: 22px;
+}
+
+/* The narrow Windows row hides its other children. Keep the pill displayed even before the
+   resize reaches React, or the browser drops focus as the pill moves above the composer. */
+:root[data-host="desktop"][data-platform="win32"] .titlebar > .tp-pill {
+  display: flex;
+}
+
+/* In the Windows row the caption buttons can be at either end or absent. The row already keeps
+   their space. Let a long name give way to the update button and keep the focus ring inside. */
+.titlebar > .tp-pill:not([data-sheet]) {
+  position: static;
+  order: 1;
+  min-width: 0;
+  margin-left: auto;
+  margin-right: 4px;
+  height: min(28px, var(--titlebar-height) - 8px);
+  line-height: 1;
+}
+
+.titlebar > .tp-pill:not([data-sheet]) .ap-pearl {
+  width: min(22px, var(--titlebar-height) - 14px);
+  height: min(22px, var(--titlebar-height) - 14px);
+}
+
+.tp-pill:focus-visible {
+  outline: 2px solid var(--accent-line);
+  outline-offset: 2px;
+}
+
+/* The app's own field look on the panel, in both themes: the Settings fields' fill and the message
+   box's edge, so each field shows where it is before it is focused. */
+.theme-panel .ap-name .input,
+.theme-panel .ap-fields label > span {
+  background: var(--bg-inset);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.theme-panel .ap-name .input:focus,
+.theme-panel .ap-fields label > span:focus-within {
+  box-shadow:
+    inset 0 0 0 1px var(--accent-line),
+    0 0 0 3px var(--accent-soft);
+}
+
+.theme-panel .ap-fields input[type="color"]:focus-visible {
+  outline: none;
+}
+
+/* While the pill rests above the composer at phone width, the transcript and Settings get its
+   height as extra room at their foot, so nothing stays under it. */
+:root[data-theme-pill-room] .transcript-inner::after {
+  content: "";
+  display: block;
+  height: var(--theme-pill-room);
+}
+
+/* Keep the scrolling gallery entirely above the pill, including when a row is half in view. */
+:root[data-theme-pill-room] :is(.settings-pane, .b-settings-page) {
+  padding-bottom: calc(var(--theme-pill-room) + 8px);
+}
+
+/* At phone width: a sheet along the bottom, its pill on the centre line. */
+.theme-panel[data-sheet] {
+  left: 0;
+  right: 0;
+  bottom: 0;
+  /* As tall as what it holds, never past this much of the screen: the app stays in view above. */
+  max-height: 58vh;
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  transform-origin: bottom center;
+  animation-name: tp-up;
+}
+
+@keyframes tp-up {
+  from {
+    transform: translateY(24px);
+    opacity: 0;
+  }
+}
+
+.theme-panel[data-sheet] .tp-head {
+  position: relative;
+  padding-top: 18px;
+  cursor: default;
+}
+
+.tp-handle {
+  position: absolute;
+  top: 6px;
+  left: 50%;
+  width: 36px;
+  height: 4px;
+  margin-left: -18px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+
+.theme-panel[data-sheet] .tp-body {
+  padding-block: 8px;
+  gap: 8px;
+}
+
+.theme-panel[data-sheet] .ap-fields {
+  row-gap: 8px;
+}
+
+/* At phone width the pill rests on the centre line just above the composer (`bottom` is set from
+   where the composer is), never inside it. */
+.tp-pill[data-sheet] {
+  top: auto;
+  right: auto;
+  bottom: 16px;
+  left: 50%;
+  height: 36px;
+  translate: -50% 0;
+  transform-origin: bottom center;
+}
+
+/* The app normally disables every transition under reduced motion. Keep just the cross-fade.
+   Visibility switches after the outgoing surface fades, immediately on the incoming one. */
+@media (prefers-reduced-motion: reduce) {
+  .theme-panel,
+  .tp-pill {
+    --tp-shrink: none;
+    transition: var(--tp-fade) !important;
+  }
+}
+
+:root[data-motion="reduce"] :is(.theme-panel, .tp-pill) {
+  --tp-shrink: none;
+  transition: var(--tp-fade) !important;
+}
+
+/* An import: the line for a side made from the other, and code to judge its colors by. */
+.tp-made {
+  margin: 0;
+}
+
+.tp-sample > .reply-code {
+  margin: 0;
+}

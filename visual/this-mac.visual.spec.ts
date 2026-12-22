@@ -58,6 +58,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await openFixture(page, FIRST_BOT, "dark");
       // The first bot, as first-bot.visual.spec.ts makes it: an account chosen, then Create.
       await onEngine(page);
+      await page.getByRole("button", { name: "Get started" }).click();
       const made = page.getByTestId("new-bot");
       await made.getByRole("radio", { name: /^Your ChatGPT plan/ }).click();
       await made.getByRole("button", { name: "Create bot" }).click();

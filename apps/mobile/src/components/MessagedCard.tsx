@@ -318,8 +318,9 @@ export function MessagedCard({
             {view.who && (
               <>
                 <Avatar bot={view.who} size={20} />
+                {/* A no-break space keeps the avatar on the line with the start of the name. */}
                 <Txt size={TOUCH.bodyText} weight="medium">
-                  {` ${view.who.name}`}
+                  {`\u00a0${view.who.name}`}
                 </Txt>
               </>
             )}
@@ -403,6 +404,8 @@ export function MessagedCard({
               </Txt>
               {back.error !== null && (
                 <CodeBlock
+                  taskKey={taskKey}
+                  viewKey={viewKey}
                   testID="messaged-error"
                   label={RAW_WORDS.error}
                   text={back.error}
@@ -447,7 +450,7 @@ export function MessagedCard({
               </Txt>
             </Pressable>
           </View>
-          {shown && <RawPanel raw={shown} />}
+          {shown && <RawPanel taskKey={taskKey} viewKey={viewKey} raw={shown} />}
         </View>
       )}
     </View>

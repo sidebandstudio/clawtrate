@@ -145,6 +145,27 @@ async function snapshot(peer: Peer, taskId: string): Promise<Frame> {
 const people = (frame: Frame) =>
   (frame.messages as Frame[]).filter((each) => each.role === "person");
 
+it("F-778 gives the agent each passage and comment once, in selection order before the person's words", async () => {
+  const { port, given } = await engine({ turns: [[{ type: "say", pieces: ["Got\n\nit"] }], SAY] });
+  const peer = await owner(port);
+  const { taskId } = await botAndTask(peer);
+  await command(peer, "message.send", { taskId, text: "Start" });
+  await vi.waitFor(async () =>
+    expect(((await snapshot(peer, taskId)).messages as Frame[])[1]?.role).toBe("bot"),
+  );
+  const messageId = ((await snapshot(peer, taskId)).messages as Frame[])[1]!.id;
+  const quotes = [
+    { messageId, at: 4, text: "it", comment: "Slow down" },
+    { messageId, at: 0, text: "Got\nit", comment: "Keep both" },
+  ];
+  await command(peer, "message.send", { taskId, text: "Thanks", quotes });
+  await vi.waitFor(() =>
+    expect(given[1]?.text).toBe(
+      "> Quoting Ada:\n> it\n\nSlow down\n\n> Quoting Ada:\n> Got\n> it\n\nKeep both\n\nThanks",
+    ),
+  );
+});
+
 describe("a message that links tasks", () => {
   it("links one task or several, in the snapshot and a follower's events, and tells the agent", async () => {
     const { port, given } = await engine();

@@ -53,8 +53,8 @@ export const map = (max: number, key: number, value: Bound): Bound => ({
   value,
 });
 
-/** Fields of `T` excluding the `cut` marker, each with its bound. */
-type FieldBounds<T> = { [K in Exclude<keyof T, "cut">]-?: Bound };
+/** Each field of `T` with its bound. */
+type FieldBounds<T> = { [K in keyof T]-?: Bound };
 
 /**
  * An object bound that names every field of `T`. A field added to `T`
@@ -71,7 +71,7 @@ export function object<T>() {
 
 /** Like `object`, for a type that records what was cut beneath it in `cut`. */
 export function flagged<T extends { cut?: string[] }>() {
-  return (fields: FieldBounds<T>): Bound => ({
+  return (fields: FieldBounds<Omit<T, "cut">>): Bound => ({
     kind: "object",
     fields: { ...(fields as Record<string, Bound>), cut: CUT_PATHS },
     flags: true,
@@ -103,6 +103,19 @@ export function jsonTextLength(value: string): number {
   let length = 2;
   for (let i = 0; i < value.length; i += 1) length += escapedLength(value.charCodeAt(i), value, i);
   return length;
+}
+
+/** Whether `jsonTextLength(value) <= max`, avoiding character scans when length bounds settle it. */
+function textFits(value: string, max: number): boolean {
+  // Each UTF-16 code unit escapes to at most 6 JSON characters (\uXXXX) and at least 1, plus 2 quotes.
+  if (value.length * 6 + 2 <= max) return true;
+  if (value.length + 2 > max) return false;
+  let length = 2;
+  for (let i = 0; i < value.length; i += 1) {
+    length += escapedLength(value.charCodeAt(i), value, i);
+    if (length > max) return false;
+  }
+  return true;
 }
 
 function escapedLength(code: number, value: string, index: number): number {
@@ -183,19 +196,25 @@ export const digestKey = (digest: Digest): string =>
  * long id is the same short value wherever it is kept and looked up.
  */
 export function capId(value: string, max: number): string {
-  return jsonTextLength(value) <= max ? value : `#${digestKey(digestOf(value))}`;
+  return textFits(value, max) ? value : `#${digestKey(digestOf(value))}`;
 }
 
 // Enforcing -------------------------------------------------------------------------
 
 type Pools = Map<string, number>;
+type PoolUsage = readonly (readonly [string, number])[];
+type CacheEntry = { bound: Bound; usage: PoolUsage | null };
 
-/** Objects already known to satisfy a bound, so unchanged state is not walked again. */
-const bounded = new WeakMap<object, Bound>();
-const draws = new WeakMap<Bound, ReadonlySet<string>>();
+/**
+ * Objects, lists and maps already known to satisfy a bound, with their exact pool consumption,
+ * so unchanged state is not walked again even inside pooled containers.
+ */
+const bounded = new WeakMap<object, CacheEntry>();
+const draws = new WeakMap<Bound, readonly string[]>();
+const NO_POOLS: readonly string[] = [];
 
 /** The pools a bound's lists draw on that it does not declare itself. */
-function drawsOn(bound: Bound): ReadonlySet<string> {
+function drawsOn(bound: Bound): readonly string[] {
   const known = draws.get(bound);
   if (known) return known;
   const out = new Set<string>();
@@ -220,12 +239,66 @@ function drawsOn(bound: Bound): ReadonlySet<string> {
     default:
       break;
   }
-  draws.set(bound, out);
-  return out;
+  const list = out.size === 0 ? NO_POOLS : [...out];
+  draws.set(bound, list);
+  return list;
 }
 
-const drawsFrom = (bound: Bound, pools: Pools) =>
-  pools.size > 0 && [...drawsOn(bound)].some((name) => pools.has(name));
+/** Reuse a cached container when its bound matches and every pool it draws on still fits. */
+function reuseCached(value: object, bound: Bound, pools: Pools): boolean {
+  const entry = bounded.get(value);
+  if (entry === undefined || entry.bound !== bound) return false;
+  const { usage } = entry;
+  if (usage === null) return true;
+  for (let i = 0; i < usage.length; i += 1) {
+    const [name, used] = usage[i]!;
+    const left = pools.get(name);
+    if (left !== undefined && left < used) return false;
+  }
+  for (let i = 0; i < usage.length; i += 1) {
+    const [name, used] = usage[i]!;
+    const left = pools.get(name);
+    if (left !== undefined) pools.set(name, left - used);
+  }
+  return true;
+}
+
+const EMPTY_BEFORE: readonly (readonly [string, number])[] = [];
+
+/** Snapshot pool levels before walking `bound`, or null if any required pool is untracked. */
+function capturePools(bound: Bound, pools: Pools): readonly (readonly [string, number])[] | null {
+  const needed = drawsOn(bound);
+  if (needed.length === 0) return EMPTY_BEFORE;
+  const before: [string, number][] = [];
+  for (let i = 0; i < needed.length; i += 1) {
+    const name = needed[i]!;
+    const left = pools.get(name);
+    if (left === undefined) return null;
+    before.push([name, left]);
+  }
+  return before;
+}
+
+/** Record a container as valid for `bound` along with the exact pool counts it consumed. */
+function remember(
+  result: object,
+  bound: Bound,
+  pools: Pools,
+  before: readonly (readonly [string, number])[] | null,
+): void {
+  if (before === null) return;
+  if (before.length === 0) {
+    bounded.set(result, { bound, usage: null });
+    return;
+  }
+  let usage: [string, number][] | null = null;
+  for (let i = 0; i < before.length; i += 1) {
+    const [name, start] = before[i]!;
+    const used = start - (pools.get(name) ?? start);
+    if (used > 0) (usage ??= []).push([name, used]);
+  }
+  bounded.set(result, { bound, usage });
+}
 /** Unknown keys remembered at most; past it, more are not kept. */
 export const MAX_UNKNOWN_KEYS = 64;
 /**
@@ -250,19 +323,19 @@ function walk(bound: Bound, value: unknown, path: string, pools: Pools, cuts: st
     case "text": {
       if (typeof value !== "string")
         return walk({ kind: "json", max: bound.max }, value, path, pools, cuts);
-      if (jsonTextLength(value) <= bound.max) return value;
+      if (textFits(value, bound.max)) return value;
       cuts.push(path);
       return cutText(value, bound.max);
     }
     case "id": {
       if (typeof value !== "string") return wrongShape(value, bound.max, path, cuts);
-      if (jsonTextLength(value) <= bound.max) return value;
+      if (textFits(value, bound.max)) return value;
       cuts.push(path);
       return capId(value, bound.max);
     }
     case "scalar": {
       if (typeof value !== "string") return wrongShape(value, bound.max, path, cuts);
-      if (jsonTextLength(value) <= bound.max) return value;
+      if (textFits(value, bound.max)) return value;
       cuts.push(path);
       return cutText(value, bound.max);
     }
@@ -273,6 +346,8 @@ function walk(bound: Bound, value: unknown, path: string, pools: Pools, cuts: st
     }
     case "list": {
       if (!Array.isArray(value)) return dropped(path, cuts);
+      if (reuseCached(value, bound, pools)) return value;
+      const before = capturePools(bound, pools);
       const scope = bound.pools ? new Map([...pools, ...Object.entries(bound.pools)]) : pools;
       let items = value;
       if (items.length > bound.max) {
@@ -280,46 +355,75 @@ function walk(bound: Bound, value: unknown, path: string, pools: Pools, cuts: st
         items = items.slice(-bound.max);
       }
       // Newest first, so a shared pool keeps the newest items.
-      const out: unknown[] = [];
-      let changed = items !== value;
+      let out: unknown[] | null = items !== value ? [] : null;
       for (let i = items.length - 1; i >= 0; i -= 1) {
         if (bound.pool) {
           const left = scope.get(bound.pool) ?? 0;
           if (left <= 0) {
             cuts.push(`${path}[${i + 1}<]`);
-            changed = true;
+            if (out === null) {
+              out = [];
+              for (let j = items.length - 1; j > i; j -= 1) out.push(items[j]);
+            }
             break;
           }
           scope.set(bound.pool, left - 1);
         }
         const next = walk(bound.item, items[i], `${path}[${i}]`, scope, cuts);
-        if (next !== items[i]) changed = true;
-        out.push(next);
+        if (out !== null) {
+          out.push(next);
+        } else if (next !== items[i]) {
+          out = [];
+          for (let j = items.length - 1; j > i; j -= 1) out.push(items[j]);
+          out.push(next);
+        }
       }
-      return changed ? out.reverse() : value;
+      const result = out !== null ? out.reverse() : value;
+      remember(result, bound, pools, before);
+      return result;
     }
     case "map": {
       if (typeof value !== "object" || Array.isArray(value)) return dropped(path, cuts);
-      const entries = Object.entries(value as Record<string, unknown>);
-      let changed = false;
-      let kept = entries;
-      if (entries.length > bound.max) {
-        cuts.push(`${path}{${entries.length - bound.max}<}`);
-        kept = entries.slice(-bound.max);
-        changed = true;
+      if (reuseCached(value as object, bound, pools)) return value;
+      const before = capturePools(bound, pools);
+      const record = value as Record<string, unknown>;
+      const keys = Object.keys(record);
+      let start = 0;
+      let out: Record<string, unknown> | null = null;
+      if (keys.length > bound.max) {
+        start = keys.length - bound.max;
+        cuts.push(`${path}{${start}<}`);
+        out = {};
       }
-      const out: Record<string, unknown> = {};
-      for (const [key, entry] of kept) {
-        if (jsonTextLength(key) > bound.key) {
+      for (let i = start; i < keys.length; i += 1) {
+        const key = keys[i]!;
+        const entry = record[key];
+        if (!textFits(key, bound.key)) {
           cuts.push(`${path}{key}`);
-          changed = true;
+          if (out === null) {
+            out = {};
+            for (let j = start; j < i; j += 1) {
+              const prevKey = keys[j]!;
+              out[prevKey] = record[prevKey];
+            }
+          }
           continue;
         }
         const next = walk(bound.value, entry, `${path}.${key.slice(0, 32)}`, pools, cuts);
-        if (next !== entry) changed = true;
-        out[key] = next;
+        if (out !== null) {
+          out[key] = next;
+        } else if (next !== entry) {
+          out = {};
+          for (let j = start; j < i; j += 1) {
+            const prevKey = keys[j]!;
+            out[prevKey] = record[prevKey];
+          }
+          out[key] = next;
+        }
       }
-      return changed ? out : value;
+      const result = out !== null ? out : value;
+      remember(result as object, bound, pools, before);
+      return result;
     }
     case "union": {
       if (typeof value !== "object" || Array.isArray(value)) return dropped(path, cuts);
@@ -333,24 +437,39 @@ function walk(bound: Bound, value: unknown, path: string, pools: Pools, cuts: st
     }
     case "object": {
       if (typeof value !== "object" || Array.isArray(value)) return dropped(path, cuts);
-      const known = bounded.get(value as object);
-      const pooled = drawsFrom(bound, pools);
-      if (known === bound && !pooled) return value;
+      if (reuseCached(value as object, bound, pools)) return value;
+      const before = capturePools(bound, pools);
       const record = value as Record<string, unknown>;
       const own: string[] = bound.flags ? [] : cuts;
-      const out: Record<string, unknown> = {};
-      let changed = false;
-      for (const key of Object.keys(record)) {
+      const keys = Object.keys(record);
+      let out: Record<string, unknown> | null = null;
+      const materialize = (upTo: number): Record<string, unknown> => {
+        if (out !== null) return out;
+        const copy: Record<string, unknown> = {};
+        for (let j = 0; j < upTo; j += 1) {
+          const prevKey = keys[j]!;
+          if (prevKey === "cut" && bound.flags) continue;
+          if (bound.fields[prevKey]) copy[prevKey] = record[prevKey];
+        }
+        out = copy;
+        return copy;
+      };
+      for (let i = 0; i < keys.length; i += 1) {
+        const key = keys[i]!;
         if (key === "cut" && bound.flags) continue;
         const field = bound.fields[key];
         if (!field) {
           if (unknownKeys.size < MAX_UNKNOWN_KEYS) unknownKeys.add(key.slice(0, 96));
-          changed = true;
+          materialize(i);
           continue;
         }
-        const next = walk(field, record[key], path ? `${path}.${key}` : key, pools, own);
-        if (next !== record[key]) changed = true;
-        out[key] = next;
+        const entry = record[key];
+        const next = walk(field, entry, path ? `${path}.${key}` : key, pools, own);
+        if (out !== null) {
+          (out as Record<string, unknown>)[key] = next;
+        } else if (next !== entry) {
+          materialize(i)[key] = next;
+        }
       }
       if (bound.flags) {
         const previous: unknown[] = Array.isArray(record.cut) ? record.cut : [];
@@ -363,14 +482,18 @@ function walk(bound: Bound, value: unknown, path: string, pools: Pools, cuts: st
           const merged = [...new Set([...kept, ...fresh])]
             .map((each) => cutText(each, MAX_CUT_PATH_CHARS))
             .slice(-MAX_CUT_PATHS);
-          if (merged.length !== previous.length || merged.some((each, i) => each !== previous[i]))
-            changed = true;
-          out.cut = merged;
+          if (
+            out !== null ||
+            merged.length !== previous.length ||
+            merged.some((each, i) => each !== previous[i])
+          ) {
+            materialize(keys.length).cut = merged;
+          }
         }
         if (fresh.length > 0 && path) cuts.push(path);
       }
-      const result = changed ? out : value;
-      if (!pooled) bounded.set(result as object, bound);
+      const result = out !== null ? out : value;
+      remember(result as object, bound, pools, before);
       return result;
     }
   }

@@ -1,6 +1,6 @@
 // A chat on the engine that was writable, while its connection comes back (#2569): the composer
 // stays with its draft. The person sends again once the same engine is back and this chat has
-// caught up. Keeping the composer never widens what the connection may do (`canWrite`).
+// caught up. Keeping the composer never widens what the connection may do (`canOperate`).
 
 import type { ConnectionState, Transcript } from "@clawtrate/core";
 import { OTHER_WORDS } from "./OtherComputer.tsx";
@@ -38,7 +38,7 @@ export function confirmedNow(
  * - back and writable, until this chat's catch-up on the new connection has come, when it was
  *   confirmed on an earlier connection (another `target` or `hello`, whatever the clocks say), and
  *   always while it is explicitly `behind`.
- * Never on a gateway, a read-only host, a kept view's wait (`syncHold`), another engine, or a task
+ * Never on a gateway, a kept view's wait (`syncHold`), another engine, or a task
  * not confirmed: a task first opened on this connection is as before.
  */
 export function reconnectHold(at: {
@@ -46,13 +46,12 @@ export function reconnectHold(at: {
     ConnectionState,
     "engine" | "status" | "gatewayId" | "saved" | "connectedAt" | "error" | "target" | "hello"
   >;
-  readOnly: boolean;
   interactive: boolean;
   confirmed: Confirmed | null | undefined;
   transcript: Pick<Transcript, "status" | "loadedAt" | "behind"> | undefined;
 }): string | null {
   const { connection, confirmed } = at;
-  if (connection.engine !== true || connection.saved !== undefined || at.readOnly) return null;
+  if (connection.engine !== true || connection.saved !== undefined) return null;
   if (!confirmed || connection.gatewayId !== confirmed.engineId) return null;
   if (connection.status !== "connected")
     return connection.status === "error" || connection.error ? null : OTHER_WORDS.away;

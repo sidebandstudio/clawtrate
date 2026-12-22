@@ -105,6 +105,8 @@ test.describe("a file dragged over the conversation", () => {
     await fire(page, "dragleave", TRANSCRIPT, null);
     await expect(target(page)).toHaveCount(0);
     await hover(page);
+    // Escape is heard only once the target is drawn, as a person sees it before pressing.
+    await expect(target(page)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(target(page)).toHaveCount(0);
     await expect(chips(page)).toHaveCount(0);
@@ -123,7 +125,7 @@ test.describe("a file dragged over the conversation", () => {
     page,
   }) => {
     await open(page);
-    const large = { name: "large.bin", type: "application/octet-stream", bytes: 21 * 1024 * 1024 };
+    const large = { name: "large.bin", type: "application/octet-stream", bytes: 33 * 1024 * 1024 };
     await holdFiles(page, [large]);
     await hover(page);
     await fire(page, "drop", TRANSCRIPT);

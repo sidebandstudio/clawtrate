@@ -8,8 +8,17 @@
   },
   "exports": {
     ".": "./src/index.ts",
+    "./control": "./src/control-client.ts",
+    "./computer": "./src/computer.ts",
+    "./desktop-transfer": "./src/desktop-transfer.ts",
+    "./update-keys": "./src/update-keys.ts",
+    "./mac": "./src/mac/index.ts",
     "./wire": "./src/wire/frames.ts",
-    "./version": "./src/version.ts"
+    "./schedule-words": "./src/checkins/schedule-words.ts",
+    "./version": "./src/version.ts",
+    "./memory-items": "./src/memory/items.ts",
+    "./skill-file": "./src/bots/skill-file.ts",
+    "./file-not-removed": "./src/tools/file-not-removed.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json",
@@ -22,6 +31,9 @@
     "@modelcontextprotocol/sdk": "1.32.2",
     "croner": "10.0.1",
     "linkedom": "0.18.15",
+    "mdast-util-from-markdown": "2.1.0",
+    "mdast-util-gfm": "3.1.0",
+    "micromark-extension-gfm": "3.0.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sucrase": "3.35.1",
@@ -29,8 +41,9 @@
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/mdast": "4.0.4",
+    "@types/node": "26.6.12",
     "@types/ws": "8.18.2",
-    "vite": "8.4.1"
+    "vite": "8.4.2"
   }
 }

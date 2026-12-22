@@ -10,7 +10,7 @@ import { contextFor, expect, openFixture, OTTO_DISK, SIZES } from "./fixture.ts"
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 
-const NO_JOB = "scene=main&access=admin&nojob=1";
+const NO_JOB = "gateway=on&scene=main&access=admin&nojob=1";
 const MARLOW = "bot=marlow&task=agent:marlow:main";
 const PIP = "bot=pip&task=agent:pip:main";
 
@@ -43,7 +43,7 @@ const REQUESTS: Request[] = [
   },
   {
     name: "Change model",
-    scene: "scene=not-run-api-key&access=admin",
+    scene: "gateway=on&scene=not-run-api-key&access=admin",
     bot: "Otto",
     task: "agent:otto:disk-space",
     at: OTTO_DISK,
@@ -57,7 +57,7 @@ const REQUESTS: Request[] = [
   },
   {
     name: "Change account",
-    scene: "scene=not-run-api-key&access=admin",
+    scene: "gateway=on&scene=not-run-api-key&access=admin",
     bot: "Otto",
     task: "agent:otto:disk-space",
     at: OTTO_DISK,
@@ -73,7 +73,7 @@ const REQUESTS: Request[] = [
   },
   {
     name: "Connect an account",
-    scene: "scene=not-run-no-account&access=admin",
+    scene: "gateway=on&scene=not-run-no-account&access=admin",
     bot: "Otto",
     task: "agent:otto:disk-space",
     at: OTTO_DISK,
@@ -118,7 +118,7 @@ const START: Start[] = [
       await expect(page.getByTestId("bot-settings")).toContainText("Pip");
       await page
         .getByTestId("bot-list")
-        .getByRole("button", { name: new RegExp(`^${r.bot}\\b`) })
+        .getByRole("button", { name: new RegExp(`^${r.bot}(,|$)`) })
         .click();
       if (r.task) await page.locator(`[data-testid="task"][data-key="${r.task}"]`).click();
     },

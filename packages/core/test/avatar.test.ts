@@ -31,7 +31,7 @@ import {
   type AvatarChoice,
   type AvatarShape,
 } from "../src/avatar.ts";
-import { fittedBox, sceneOutline, sceneReach } from "./avatar-bounds.ts";
+import { fittedBox, sceneBox, sceneOutline, sceneReach } from "./avatar-bounds.ts";
 import { readPicture as readPicture300 } from "./avatar-reader-300.ts";
 
 /** Every choice there is: each family with every combination of its parts, in every colour. */
@@ -61,6 +61,14 @@ function shapes(choice: AvatarChoice, state: (typeof AVATAR_STATES)[number]): Av
 }
 
 const part = (list: AvatarShape[], name: string) => list.filter((each) => each.part === name);
+
+/** The scene's body, which carries the whole-body motion on the grid. */
+const bodyOf = (scene: ReturnType<typeof avatarScene>) =>
+  scene.root.children.find((each) => each.part === "creature") as AvatarShape & { kind: "group" };
+
+/** What the creature has beside it on the grid: its laptop, a question, sparks. */
+const besideOf = (scene: ReturnType<typeof avatarScene>) =>
+  scene.root.children.filter((each) => each.part !== "creature");
 
 /** A real 2×2 PNG: its IHDR, IDAT and IEND chunks. */
 const PNG =
@@ -227,12 +235,13 @@ describe("every family, part and state", () => {
       for (const state of AVATAR_STATES) {
         const where = `${encodeAvatarChoice(choice)} ${state}`;
         const scene = avatarScene(choice, state, avatarVariation("atlas"));
-        if (scene.root.kind !== "group" || scene.root.children.length <= 3)
+        const drawn = bodyOf(scene).children[0];
+        if (drawn?.kind !== "group" || drawn.children.length <= 3)
           problems.push(`${where}: no creature`);
         for (const each of shapes(choice, state)) {
           if (each.motion && !AVATAR_MOTIONS[each.motion])
             problems.push(`${where}: motion ${each.motion}`);
-          if (each.kind === "path" && !/^M[-\d.]+ [-\d.]+[MLQCSHVZ\d .-]*$/.test(each.d))
+          if (each.kind === "path" && !/^M[-\d.]+ [-\d.]+[MLQCSHVZA\d .-]*$/.test(each.d))
             problems.push(`${where}: path ${each.d}`);
           if (each.kind === "circle" && (each.cx < -6 || each.cx > 46 || each.r <= 0))
             problems.push(`${where}: circle ${each.cx} ${each.r}`);
@@ -244,14 +253,15 @@ describe("every family, part and state", () => {
     expect(problems).toEqual([]);
   });
 
-  it("each motion loops from where it starts; the ping starts again only once it has faded out", () => {
+  it("each motion loops from where it starts", () => {
     for (const [name, motion] of Object.entries(AVATAR_MOTIONS)) {
       const first = motion.frames[0]!;
       const last = motion.frames.at(-1)!;
       expect(first.at).toBe(0);
       expect(last.at).toBe(1);
-      if (name === "ping") expect(last.opacity).toBe(0);
-      else expect({ ...last, at: 0 }).toEqual(first);
+      // A motion that plays once holds its end instead (the tiny desk, below).
+      if (motion.once) continue;
+      expect({ ...last, at: 0 }, name).toEqual(first);
     }
   });
 
@@ -300,7 +310,7 @@ describe("a creature drawn large with no round crop sits on the centre line", ()
     const scene = avatarScene(fiddler, "working", variation);
     expect(avatarScene(fiddler, "working", variation, {})).toEqual(scene);
     expect(avatarScene(fiddler, "working", variation, { centred: false })).toEqual(scene);
-    expect(scene).toMatchObject({ fit: 0.808, shift: [-3.284, -2.467] });
+    expect(scene).toMatchObject({ fit: 0.753, shift: [-2.842, -0.517] });
     expect("overhang" in scene).toBe(false);
   });
 
@@ -309,15 +319,44 @@ describe("a creature drawn large with no round crop sits on the centre line", ()
       for (const state of AVATAR_STATES) {
         const scene = avatarScene({ ...fiddler, color }, state, variation);
         const centred = avatarScene({ ...fiddler, color }, state, variation, { centred: true });
-        expect(centred).toEqual({
-          ...scene,
+        // The same creature and the same things beside it; only where the fit puts it moves.
+        const parts = (each: typeof scene) => {
+          const [body, ...beside] = each.root.children as [AvatarShape & { kind: "group" }];
+          const { transform: _t, origin: _o, ...rest } = body;
+          const drawn = rest.children[0] as AvatarShape & { kind: "group" };
+          return { ...each, root: null, body: { ...rest, children: drawn.children }, beside };
+        };
+        expect(parts(centred)).toEqual({
+          ...parts(scene),
           shift: [0, scene.shift[1]],
           overhang: -scene.shift[0],
         });
       }
-    // Kept its size, the fiddler's big claw reaches past the square when it is blocked.
-    const blocked = avatarScene(fiddler, "blocked", variation, { centred: true });
-    expect(fittedBox(sceneOutline(blocked), blocked.fit, blocked.shift).right).toBeGreaterThan(40);
+    // Kept its size, the fiddler's big claw moves out by the sideways shift it no longer takes.
+    const right = (centred: boolean) => {
+      const blocked = avatarScene(fiddler, "blocked", variation, { centred });
+      return fittedBox(sceneOutline(blocked), blocked.fit, blocked.shift).right;
+    };
+    expect(right(true) - right(false)).toBeCloseTo(
+      -avatarScene(fiddler, "blocked", variation).shift[0],
+      2,
+    );
+  });
+
+  it("#2761: measuring all poses directly keeps every edge of the full outline", () => {
+    const choices = everyChoice();
+    for (const family of AVATAR_FAMILIES) {
+      const choice = choices.find((item) => item.family === family && item.color === "black")!;
+      for (const state of AVATAR_STATES) {
+        const scene = avatarScene(
+          { ...choice, head: "party", face: "shades", neck: "bowtie" },
+          state,
+          variation,
+          { centred: true },
+        );
+        expect(sceneBox(scene)).toEqual(fittedBox(sceneOutline(scene), scene.fit, scene.shift));
+      }
+    }
   });
 
   it("every part, in every state and pose its motions reach, stays inside the widened drawing", () => {
@@ -341,7 +380,7 @@ describe("a creature drawn large with no round crop sits on the centre line", ()
             for (const state of AVATAR_STATES) {
               const scene = avatarScene(each, state, variation, { centred: true });
               const overhang = scene.overhang ?? NaN;
-              const box = fittedBox(sceneOutline(scene), scene.fit, scene.shift);
+              const box = sceneBox(scene);
               if (
                 !(box.left >= -overhang && box.right <= 40 + overhang) ||
                 !(box.top >= 0 && box.bottom <= 40)
@@ -371,64 +410,291 @@ describe("each family acts out each state as the issue says", () => {
     eyes: "two",
     color: "sky",
   };
-  const root = (choice: AvatarChoice, state: (typeof AVATAR_STATES)[number]) =>
-    avatarScene(choice, state, avatarVariation("atlas")).root;
+  const body = (choice: AvatarChoice, state: (typeof AVATAR_STATES)[number]) =>
+    bodyOf(avatarScene(choice, state, avatarVariation("atlas")));
 
-  it("Clawlings: blink at rest, lean and look up, snap, wave, droop, raise both claws with the ball", () => {
+  it("Clawlings: blink at rest, lean and look up, tap at the keys, knock, droop, cheer with the ball", () => {
     expect(part(shapes(clawling, "idle"), "lid").every((lid) => lid.motion === "blink")).toBe(true);
     expect(part(shapes(clawling, "idle"), "arm").map((arm) => arm.rotate ?? 0)).toEqual([0, 0]);
-    expect(root(clawling, "thinking").motion).toBe("sway");
+    expect(body(clawling, "thinking").motion).toBe("sway");
     expect(
       part(shapes(clawling, "thinking"), "pupil").every((p) => p.kind === "circle" && p.cy < 0),
     ).toBe(true);
+    // The claws hold still at the desk: the arms tap.
     expect(part(shapes(clawling, "working"), "claw").map((claw) => claw.motion)).toEqual([
-      "snap",
-      "snap",
+      undefined,
+      undefined,
     ]);
-    const waving = part(shapes(clawling, "waiting"), "arm");
-    expect(waving.map((arm) => arm.motion ?? null)).toEqual([null, "wave"]);
-    expect(waving[1]!.still).toBeLessThan(-30);
+    const knocking = part(shapes(clawling, "waiting"), "arm");
+    expect(knocking.map((arm) => arm.motion ?? null)).toEqual([null, "knock"]);
+    expect(knocking[1]!.rotate).toBe(AVATAR_MOTIONS.knock.frames.at(-1)!.rotate);
     expect(part(shapes(clawling, "blocked"), "arm").map((arm) => arm.rotate)).toEqual([-62, 62]);
     expect(avatarScene(clawling, "blocked", avatarVariation("atlas")).muted).toBe(true);
-    expect(part(shapes(clawling, "done"), "arm").map((arm) => arm.rotate)).toEqual([42, -42]);
+    const cheering = part(shapes(clawling, "done"), "arm");
+    expect(cheering.map((arm) => arm.motion)).toEqual(["cheer-left", "cheer-right"]);
+    expect(cheering.map((arm) => arm.rotate)).toEqual(
+      cheering.map((arm) => AVATAR_MOTIONS[arm.motion!].frames.at(-1)!.rotate),
+    );
     expect(part(shapes(clawling, "done"), "ball")).toHaveLength(1);
     expect(part(shapes(clawling, "idle"), "ball")).toHaveLength(0);
-    expect(root(clawling, "done").motion).toBe("hop");
+    expect(body(clawling, "done").motion).toBe("hop");
   });
 
-  it("Shellfolk: tilt its head, crawl, stretch up, hide with only its eyes out, pop out", () => {
+  it("Shellfolk: tilt its head, lean in to type, ask, hide with only its eyes out, hop", () => {
     expect(part(shapes(shellfolk, "thinking"), "neck")[0]!.motion).toBe("tilt");
-    expect(root(shellfolk, "thinking").motion).toBeUndefined();
-    expect(root(shellfolk, "working").motion).toBe("crawl");
-    expect(root(shellfolk, "waiting").motion).toBe("lean");
+    expect(body(shellfolk, "thinking").motion).toBeUndefined();
+    expect(part(shapes(shellfolk, "working"), "neck")[0]!.motion).toBe("neck-lean");
+    expect(body(shellfolk, "waiting").motion).toBe("ask");
     const hidden = shapes(shellfolk, "blocked");
     expect(part(hidden, "foot")).toHaveLength(0);
     expect(part(hidden, "head")).toHaveLength(0);
     expect(part(hidden, "opening")).toHaveLength(1);
     expect(part(hidden, "eye")).toHaveLength(2);
-    expect(root(shellfolk, "done").motion).toBe("hop");
+    expect(body(shellfolk, "done").motion).toBe("hop");
   });
 
-  it("Lanterns: hold the lure still, sway and watch it, conduct, light it, let it droop and dim, bounce", () => {
+  it("Lanterns: hold the lure still, sway and watch it, tap it while typing, ask, let it droop and dim, hop", () => {
     expect(part(shapes(lantern, "idle"), "lure")[0]!.motion).toBeUndefined();
     expect(part(shapes(lantern, "thinking"), "lure")[0]!.motion).toBe("lure-sway");
     expect(
       part(shapes(lantern, "thinking"), "pupil").every((p) => p.kind === "circle" && p.cx > 0.5),
     ).toBe(true);
-    expect(part(shapes(lantern, "working"), "lure")[0]!.motion).toBe("conduct");
-    expect(part(shapes(lantern, "waiting"), "ping")[0]!.motion).toBe("ping");
+    expect(part(shapes(lantern, "working"), "lure")[0]!.motion).toBe("antenna");
+    expect(body(lantern, "waiting").motion).toBe("ask");
     const blocked = shapes(lantern, "blocked");
     expect(part(blocked, "lure")[0]!.rotate).toBe(-58);
     expect(part(blocked, "ball")[0]!.fill).not.toBe(part(shapes(lantern, "idle"), "ball")[0]!.fill);
-    expect(root(lantern, "done").motion).toBe("hop");
+    expect(body(lantern, "done").motion).toBe("hop");
   });
 
   it("drops only fine detail at small sizes, never what says the state", () => {
     for (const choice of [clawling, shellfolk, lantern])
       for (const state of AVATAR_STATES)
         for (const each of shapes(choice, state))
-          if (each.fine) expect(["mouth", "glint", "pattern"]).toContain(each.part);
+          if (each.fine)
+            expect(["mouth", "glint", "pattern", "shine", "keystroke", "sparks"]).toContain(
+              each.part,
+            );
   });
+});
+
+describe("the body moves on the grid, and what is beside it keeps its own size (#3128)", () => {
+  const variation = avatarVariation("atlas");
+  const bare = everyChoice().filter((c) => c.color === "blue" || c.color === "black");
+
+  it("undoes the fit, moves the body about a point on the grid, then fits the creature again", () => {
+    for (const choice of bare)
+      for (const state of AVATAR_STATES) {
+        const scene = avatarScene(choice, state, variation);
+        const [dx, dy] = scene.shift;
+        const fit = (x: number, y: number) => [
+          20 + dx + scene.fit * (x - 20),
+          20 + dy + scene.fit * (y - 20),
+        ];
+        const body = bodyOf(scene);
+        expect(scene.root.children[0]).toBe(body);
+        const refit = body.children[0]!;
+        expect(body.children).toHaveLength(1);
+        // Undone and done again, the creature lands where its fit puts it, up a little at the desk.
+        const lift =
+          state === "working" ? { clawling: 1, shellfolk: 1, lantern: 5 }[choice.family] : 0;
+        const m = (text: string) => {
+          const [, tx, ty, k, ux, uy] = text
+            .match(
+              /translate\(([-\d.]+) ([-\d.]+)\) scale\(([-\d.]+)\) translate\(([-\d.]+) ([-\d.]+)\)/,
+            )!
+            .map(Number) as number[];
+          return (x: number, y: number) => [tx! + k! * (x + ux!), ty! + k! * (y + uy!)];
+        };
+        const unfit = m(scene.root.transform!);
+        const there = m(refit.transform!)(10, 30);
+        const back = unfit(there[0]!, there[1]!);
+        const [gx, gy] = fit(10, 30);
+        expect(Math.abs(there[0]! - gx!)).toBeLessThan(1e-3);
+        expect(Math.abs(there[1]! - (gy! - lift))).toBeLessThan(1e-3);
+        expect(Math.abs(back[0]! - 10)).toBeLessThan(1e-3);
+        expect(Math.abs(back[1]! - (30 - lift / scene.fit))).toBeLessThan(1e-3);
+      }
+  });
+
+  it("puts each state's own things beside the body, and nothing else", () => {
+    for (const choice of bare)
+      for (const state of AVATAR_STATES) {
+        const beside = besideOf(avatarScene(choice, state, variation)).map((each) => each.part);
+        expect(beside).toEqual(
+          state === "working"
+            ? ["desk"]
+            : state === "waiting"
+              ? ["question"]
+              : state === "done"
+                ? ["sparks"]
+                : [],
+        );
+        const after = besideOf(avatarScene(choice, state, variation, { from: "working" }));
+        expect(after.map((each) => each.part)).toEqual(
+          state === "working" ? ["desk"] : ["desk", ...beside],
+        );
+      }
+  });
+});
+
+describe("a working bot sits at a tiny desk (#3128)", () => {
+  const variation = avatarVariation("atlas");
+  const bare = everyChoice().filter((c) => c.color === "blue" || c.color === "black");
+  const all = (shape: AvatarShape) => {
+    const out: AvatarShape[] = [];
+    walk(shape, (each) => out.push(each));
+    return out;
+  };
+  const deskOf = (scene: ReturnType<typeof avatarScene>) => part(besideOf(scene), "desk");
+
+  it("sets a laptop down in front of every working creature as it types, lit by its screen", () => {
+    const problems: string[] = [];
+    for (const choice of bare) {
+      const where = encodeAvatarChoice(choice);
+      const scene = avatarScene(choice, "working", variation);
+      if (bodyOf(scene).motion !== "typing") problems.push(`${where}: no typing body`);
+      const [desk] = deskOf(scene);
+      if (desk?.motion !== "set-down") problems.push(`${where}: not set down`);
+      const shapes = all(desk!);
+      const motions = (name: string) => part(shapes, name).map((each) => each.motion);
+      if (motions("lid")[0] !== "hinge") problems.push(`${where}: lid not opened`);
+      const light = part(shapes, "screen-light")[0];
+      if (light?.motion !== "screen-glow" || light.gradient?.id !== "light")
+        problems.push(`${where}: no light`);
+      const marks = part(shapes, "keystroke")[0];
+      if (
+        marks?.kind !== "group" ||
+        !marks.fine ||
+        marks.children.some((m) => m.motion !== "clack")
+      )
+        problems.push(`${where}: keystroke marks`);
+    }
+    expect(problems).toEqual([]);
+  });
+
+  it("types with each family's own parts: arms tap, a neck leans, a lure sways, eyes read", () => {
+    const working = (choice: AvatarChoice) => all(avatarScene(choice, "working", variation).root);
+    for (const choice of bare) {
+      const shapes = working(choice);
+      expect(part(shapes, "pupil").every((p) => p.motion === "reading")).toBe(true);
+      if (choice.family === "clawling")
+        expect(part(shapes, "arm").map((arm) => arm.motion)).toEqual([
+          "patter-left",
+          "patter-right",
+        ]);
+      if (choice.family === "shellfolk")
+        expect(part(shapes, "neck").map((neck) => neck.motion)).toEqual(["neck-lean"]);
+      if (choice.family === "lantern")
+        expect(part(shapes, "lure").map((lure) => lure.motion)).toEqual(["antenna"]);
+    }
+  });
+
+  it("starts each bot's loop at its own point, every part of one bot together", () => {
+    const loop = AVATAR_MOTIONS.typing.duration;
+    const start = (id: string) => {
+      const scene = avatarScene(defaultAvatar(id), "working", avatarVariation(id));
+      const shapes = all(scene.root);
+      const body = bodyOf(scene).delay!;
+      expect(body).toBeLessThanOrEqual(0);
+      expect(body).toBeGreaterThan(-loop);
+      // The right claw a beat ahead of the left, the second mark a beat after the first.
+      expect(part(shapes, "arm").map((arm) => arm.delay)).toEqual([body, body - 190]);
+      expect(part(shapes, "screen-light")[0]!.delay).toBe(body);
+      const marks = part(shapes, "keystroke")[0]!;
+      expect(marks.kind === "group" && marks.children.map((m) => m.delay)).toEqual([
+        body,
+        body + 230,
+      ]);
+      return body;
+    };
+    expect(new Set(["Otto", "Pip", "Ada", "Lark", "Fern"].map(start)).size).toBeGreaterThan(2);
+  });
+
+  it("holds a still pose without motion: laptop open, hands on the keys, eyes on the screen, no marks", () => {
+    for (const choice of bare) {
+      const scene = avatarScene(choice, "working", variation);
+      const shapes = all(scene.root);
+      const desk = all(deskOf(scene)[0]!);
+      for (const each of [desk[0]!, ...part(desk, "lid")]) {
+        expect(each.opacity).toBeUndefined();
+        expect(each.rotate).toBeUndefined();
+      }
+      const marks = part(desk, "keystroke")[0] as AvatarShape & { kind: "group" };
+      expect(marks.children.every((mark) => mark.opacity === 0)).toBe(true);
+      expect(part(shapes, "pupil").every((p) => p.kind === "circle" && p.cy > 0)).toBe(true);
+      for (const arm of part(shapes, "arm"))
+        expect(arm.rotate).toBe(AVATAR_MOTIONS[arm.motion!].frames[0]!.rotate);
+    }
+  });
+
+  it("sets down and opens once, and shuts and puts the laptop away once as working ends, then the next pose starts", () => {
+    for (const name of ["set-down", "hinge", "stow", "shut"] as const)
+      expect(AVATAR_MOTIONS[name].once).toBe(true);
+    expect(AVATAR_MOTIONS["set-down"].frames.at(-1)).toMatchObject({ at: 1, scale: 1 });
+    expect(AVATAR_MOTIONS.hinge.frames.at(-1)).toMatchObject({ at: 1, scale: [1, 1] });
+    expect(AVATAR_MOTIONS.stow.frames.at(-1)!.opacity).toBe(0);
+    expect(AVATAR_MOTIONS.shut.frames.at(-1)!.scale).toEqual([1, 0.08]);
+    for (const choice of bare)
+      for (const state of AVATAR_STATES) {
+        if (state === "working") continue;
+        const after = avatarScene(choice, state, variation, { from: "working" });
+        const desk = all(deskOf(after)[0]!);
+        // Gone once put away, which is also what reduced motion shows.
+        expect([desk[0]!.motion, desk[0]!.opacity]).toEqual(["stow", 0]);
+        expect(part(desk, "lid")[0]!.motion).toBe("shut");
+        expect(part(desk, "screen-light").length + part(desk, "keystroke").length).toBe(0);
+        const body = bodyOf(after);
+        if (body.motion) expect(body.delay).toBe(110);
+        expect(deskOf(avatarScene(choice, state, variation, { from: "thinking" }))).toEqual([]);
+      }
+  });
+
+  it("gives every bot the same laptop in the same place, whatever its fit", () => {
+    const desks = new Set(
+      bare.map((choice) => JSON.stringify(deskOf(avatarScene(choice, "working", variation)))),
+    );
+    expect(desks.size).toBe(1);
+  });
+});
+
+describe("a bot that needs you asks, and a bot that is done hops (#3128)", () => {
+  const variation = avatarVariation("atlas");
+  const bare = everyChoice().filter((c) => c.color === "blue" || c.color === "black");
+
+  it("asks once and holds: a question pops up from its tail and stays, and the eyes look at it", () => {
+    for (const name of ["ask", "knock", "hello"] as const)
+      expect(AVATAR_MOTIONS[name].once).toBe(true);
+    for (const choice of bare) {
+      const scene = avatarScene(choice, "waiting", variation);
+      const [question] = part(besideOf(scene), "question");
+      // Up with reduced motion too: its still pose is the end of its pop.
+      expect(question).toMatchObject({ motion: "hello", delay: 110 });
+      expect(question!.opacity).toBeUndefined();
+      expect(question!.fine).toBeUndefined();
+      const look = choice.family === "lantern" ? -1 : 1;
+      for (const pupil of part(all(scene.root), "pupil"))
+        expect(pupil.kind === "circle" && Math.sign(pupil.cx)).toBe(look);
+    }
+  });
+
+  it("hops once and settles, with sparks that burst once and are gone", () => {
+    for (const name of ["hop", "tip", "cheer-left", "cheer-right", "spark"] as const)
+      expect(AVATAR_MOTIONS[name].once).toBe(true);
+    for (const choice of bare) {
+      const scene = avatarScene(choice, "done", variation);
+      expect(bodyOf(scene).motion).toBe("hop");
+      const [sparks] = part(besideOf(scene), "sparks");
+      // Hidden with reduced motion, and below the size where they would read as noise.
+      expect(sparks).toMatchObject({ motion: "spark", delay: 200, opacity: 0, fine: true });
+    }
+  });
+
+  function all(shape: AvatarShape) {
+    const out: AvatarShape[] = [];
+    walk(shape, (each) => out.push(each));
+    return out;
+  }
 });
 
 describe("the palette guard", () => {
@@ -441,10 +707,15 @@ describe("the palette guard", () => {
     for (const hex of Object.values(AVATAR_COLORS)) expect(isGuardedColor(hex)).toBe(false);
     const paints = new Set<string>();
     for (const choice of everyChoice())
-      for (const state of AVATAR_STATES)
-        for (const each of shapes(choice, state))
+      for (const state of AVATAR_STATES) {
+        const { root } = avatarScene(choice, state, avatarVariation("atlas"));
+        // The amber question beside a waiting bot is not the creature.
+        const children = root.children.filter((each) => each.part !== "question");
+        walk({ ...root, children }, (each) => {
           for (const paint of [each.fill, each.stroke])
             if (paint?.startsWith("#")) paints.add(paint);
+        });
+      }
     expect(paints.size).toBeGreaterThan(8);
     expect([...paints].filter(isGuardedColor)).toEqual([]);
   });

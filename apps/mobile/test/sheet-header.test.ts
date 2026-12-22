@@ -18,8 +18,6 @@ vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
 }));
 
-(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-
 const folded = (edge: "left" | "right"): WindowShape => ({
   width: 466,
   height: 678,

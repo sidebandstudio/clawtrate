@@ -26,7 +26,7 @@ function connection(change: Partial<ConnectionState> = {}, gateway = false): Con
     connectedAt: 200,
     target: 1,
     hello: 2,
-    canWrite: true,
+    canOperate: true,
     ...change,
   };
 }
@@ -43,7 +43,6 @@ const before: Confirmed = { engineId: ENGINE, target: 1, hello: 1 };
 const hold = (change: Partial<Parameters<typeof reconnectHold>[0]> = {}) =>
   reconnectHold({
     connection: connection({ status: "reconnecting" }),
-    readOnly: false,
     interactive: false,
     confirmed: before,
     transcript: ready(),
@@ -128,8 +127,7 @@ describe("F-287: Send while its engine connection comes back", () => {
     ).toBeNull();
   });
 
-  it("leaves a read-only host, an error and a refusal to their own screens", () => {
-    expect(hold({ readOnly: true })).toBeNull();
+  it("leaves an error and a refusal to their own screens", () => {
     for (const code of [
       "DEVICE_SESSION_ENDED",
       "PROTOCOL_MISMATCH",
@@ -189,7 +187,6 @@ describe("F-287: the window's confirmations, task by task", () => {
     expect(
       reconnectHold({
         connection: back,
-        readOnly: false,
         interactive: true,
         confirmed: map.get("a"),
         transcript: ready({ behind: true }),

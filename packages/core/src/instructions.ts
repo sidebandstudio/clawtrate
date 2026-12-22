@@ -6,16 +6,33 @@
 // person's text: it is only ever drawn as text, and one past `MAX_INSTRUCTION_EDIT_BYTES` is shown, not
 // offered for editing, so no save can cut it. Nothing is kept here.
 
-import { sha256Hex, utf8Bytes } from "./bytes.ts";
 import { utf8Length } from "./encoding.ts";
 import { findSection } from "./guides.ts";
 import { asRecord } from "./mapping.ts";
-import { INSTRUCTION_FILES, type InstructionFile } from "./bot-profile.ts";
+import { type InstructionFile } from "./bot-profile.ts";
 
 /** A file longer than this is shown cut, and not offered for editing. */
 export const MAX_INSTRUCTION_EDIT_BYTES = 64 * 1024;
 /** How much of a file too long to edit is shown. */
 export const INSTRUCTION_PREVIEW_CHARS = 4_000;
+
+const SHORTEN_STEPS: ReadonlyArray<readonly [number, string]> = [
+  [0.05, "Shorten them a little."],
+  [0.14, "Shorten them by about a tenth."],
+  [0.26, "Shorten them by about a fifth."],
+  [0.42, "Shorten them by about a third."],
+  [0.58, "Shorten them by about half."],
+];
+
+/**
+ * Plain words for instructions that exceed their save limit: no byte count, and a share worked out
+ * from the real sizes.
+ */
+export function instructionsTooLong(bytes: number, limit: number): string {
+  const cut = limit > 0 && bytes > limit ? (bytes - limit) / bytes : 0;
+  const how = SHORTEN_STEPS.find(([upTo]) => cut <= upTo)?.[1] ?? "Shorten them by more than half.";
+  return `These instructions are too long to save. ${how}`;
+}
 
 /** One instruction file as read, with the part the person edits apart from Clawtrate's own. */
 export type InstructionRead = {
@@ -41,8 +58,6 @@ export type InstructionWrite =
   | { outcome: "changed"; file: InstructionRead }
   /** No answer, or a read afterwards that failed: nothing is known. */
   | { outcome: "unknown"; error: string };
-
-type Request = (method: string, params: unknown) => Promise<unknown>;
 
 const isHash = (value: unknown): value is string =>
   typeof value === "string" && /^[a-f0-9]{64}$/i.test(value);
@@ -117,18 +132,6 @@ export function instructionOf(
   };
 }
 
-/** Both files of a bot, read now. */
-export async function readInstructions(
-  request: Request,
-  botId: string,
-): Promise<InstructionRead[]> {
-  return Promise.all(
-    INSTRUCTION_FILES.map(async (name) =>
-      instructionOf(await request("agents.files.get", { agentId: botId, name }), botId, name),
-    ),
-  );
-}
-
 /**
  * The whole file a save sends: Clawtrate's section as it was read, then the person's text. A
  * section whose end marker has no line break after it gets one and a blank line, in its own kind
@@ -141,75 +144,4 @@ export function instructionContent(read: Pick<InstructionRead, "guide">, text: s
   if (splitGuide("AGENTS.md", joined).guide.startsWith(read.guide)) return joined;
   const eol = read.guide.includes("\r\n") ? "\r\n" : "\n";
   return read.guide + eol + eol + text;
-}
-
-/** Whether a refusal is the gateway's "changed since it was read" (both versions' words). */
-const changedSince = (error: unknown) =>
-  error instanceof Error && /changed since it was read/i.test(error.message);
-
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
-/**
- * Save one file: `content` held to `expectedHash` (null: to the file's absence), then read back.
- * A refusal for a changed file answers what the gateway has now; any other refusal throws in the
- * gateway's words, with nothing written; a lost answer reads the file to see which it was.
- * `sameConnection` is checked as each request leaves and as each answer comes: it throws once the
- * connection is not the one the page's bot list was read on (`sent` once the save went), so
- * nothing more is sent and no answer after a change is taken as this one's.
- */
-export async function writeInstruction(
-  request: Request,
-  botId: string,
-  name: InstructionFile,
-  content: string,
-  expectedHash: string | null,
-  options: {
-    certainRefusal: (error: unknown) => boolean;
-    now: () => number;
-    sameConnection: (sent: boolean) => void;
-  },
-): Promise<InstructionWrite> {
-  if (!INSTRUCTION_FILES.includes(name)) throw new Error("Unknown instruction file.");
-  if (utf8Length(content) > MAX_INSTRUCTION_EDIT_BYTES)
-    throw new Error("This is too long to save from here.");
-  const sent = sha256Hex(utf8Bytes(content));
-  const readNow = async () => {
-    options.sameConnection(true);
-    const answer = await request("agents.files.get", { agentId: botId, name });
-    options.sameConnection(true);
-    return instructionOf(answer, botId, name);
-  };
-  options.sameConnection(false);
-  try {
-    await request("agents.files.set", {
-      agentId: botId,
-      name,
-      content,
-      ...(expectedHash === null ? { expectedMissing: true } : { expectedHash }),
-    });
-  } catch (error) {
-    if (changedSince(error)) {
-      try {
-        return { outcome: "changed", file: await readNow() };
-      } catch (read) {
-        return { outcome: "unknown", error: errorText(read) };
-      }
-    }
-    if (options.certainRefusal(error)) throw error;
-    // The answer was lost: the file as it is now says whether the save landed.
-  }
-  // An answer that came after a change of connection isn't this save's: it isn't known whether it
-  // landed, and nothing more is sent.
-  options.sameConnection(true);
-  try {
-    const file = await readNow();
-    if (file.hash === sent) return { outcome: "written", file, at: options.now() };
-    // As it was before: the save didn't land, and nothing says why.
-    if (file.hash === expectedHash || (expectedHash === null && file.missing))
-      return { outcome: "unknown", error: "The gateway didn't confirm the save." };
-    // Another writer's version, or the save didn't land: shown as the gateway has it.
-    return { outcome: "changed", file };
-  } catch (error) {
-    return { outcome: "unknown", error: errorText(error) };
-  }
 }

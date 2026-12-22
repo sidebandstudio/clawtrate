@@ -50,15 +50,49 @@ const SYSTEM_PLACE: Record<NotificationsSnapshot["platform"], string> = {
   other: "in your system's settings",
 };
 
-/** What the "i" beside a bot's Notifications switch says; beside quiet hours, `kept` is theirs. */
+/** This computer, as the notifications rows name it. */
+const DEVICE_NAME: Record<NotificationsSnapshot["platform"], string> = {
+  darwin: "this Mac",
+  win32: "this PC",
+  other: "this device",
+};
+
+/** The label of the device-wide notifications switch in Settings › General. */
+export function notificationsDeviceLabel(platform: NotificationsSnapshot["platform"]): string {
+  return `Notifications on ${DEVICE_NAME[platform]}`;
+}
+
+/** The announcement when the device-wide switch changes. */
+export function notificationsDeviceAnnouncement(
+  platform: NotificationsSnapshot["platform"],
+  on: boolean,
+): string {
+  return on
+    ? `Notifications on for ${DEVICE_NAME[platform]}`
+    : `Notifications off on ${DEVICE_NAME[platform]}`;
+}
+
+/** The grey line shown on quiet hours, bot switches and task choices while the device switch is off. */
+export function notificationsOffLine(platform: NotificationsSnapshot["platform"]): string {
+  return `Notifications are off on ${DEVICE_NAME[platform]}.`;
+}
+
+/** What the "i" beside a bot's Notifications switch says; beside quiet hours or the device switch, `kept` is theirs. */
 export function notificationsNote(
-  snapshot: Pick<NotificationsSnapshot, "system" | "platform">,
+  snapshot: Pick<NotificationsSnapshot, "system" | "platform"> & { enabled?: boolean },
   kept = "Kept on this device.",
 ) {
-  return snapshot.system === "off"
+  return snapshot.enabled !== false && snapshot.system === "off"
     ? `Your system has notifications off for Clawtrate. Turn them on ${SYSTEM_PLACE[snapshot.platform]}. ${kept}`
     : kept;
 }
+
+/** The grey line under "Notifications on this Mac". */
+export const DEVICE_NOTIFY_LINE = "System alerts for every bot and task.";
+
+/** What the "i" beside "Notifications on this Mac" says. */
+export const DEVICE_NOTIFY_NOTE =
+  "Turns off system notifications here without changing your bots, tasks or quiet hours. Unread marks stay. Kept on this device.";
 
 /** What the "i" beside quiet hours says. */
 export const QUIET_HOURS_NOTE =
@@ -236,16 +270,19 @@ export function noticeOpening(
   return task && task.sessionId === target.sessionId ? target : null;
 }
 
-// The task whose waiting card a chosen notification brings into view once it is open, once.
-let cardArrival: string | null = null;
+/** The task whose waiting card a chosen notification brings into view, and on the engine that card's id. */
+export type CardArrival = { taskKey: string; requestId?: string };
 
-export function arriveAtCard(taskKey: string): void {
-  cardArrival = taskKey;
+let cardArrival: CardArrival | null = null;
+
+export function arriveAtCard(taskKey: string, requestId?: string): void {
+  cardArrival = requestId === undefined ? { taskKey } : { taskKey, requestId };
 }
 
-/** Whether a chosen notification asked for `taskKey`'s waiting card: true once. */
-export function takeCardArrival(taskKey: string): boolean {
-  if (cardArrival !== taskKey) return false;
+/** What a chosen notification asked of `taskKey`'s waiting card: once, else null. */
+export function takeCardArrival(taskKey: string): CardArrival | null {
+  if (cardArrival?.taskKey !== taskKey) return null;
+  const taken = cardArrival;
   cardArrival = null;
-  return true;
+  return taken;
 }

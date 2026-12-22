@@ -26,7 +26,11 @@ const STATES = [
 
 /** The failed message's Get help, and its panel. */
 async function openHelp(page: Page, scene: string, theme: (typeof THEMES)[number]) {
-  await openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed&access=admin`, theme);
+  await openFixture(
+    page,
+    `gateway=on&scene=${scene}&${OTTO_DISK}&panel=closed&access=admin`,
+    theme,
+  );
   await page.getByTestId("turn-error").getByRole("button", { name: "Get help" }).click();
   const panel = page.getByTestId("get-help-panel");
   await expect(panel.getByRole("heading", { name: "Get help" })).toBeVisible();
@@ -133,7 +137,7 @@ test.describe("from a failed routine run", () => {
     }) => {
       await openFixture(
         page,
-        `scene=main&${OTTO_DISK}&routines=on&access=admin&lock=none&catalog=latepicker&panel=closed`,
+        `gateway=on&scene=main&${OTTO_DISK}&routines=on&access=admin&lock=none&catalog=latepicker&panel=closed`,
         "dark",
       );
       await page.evaluate(
@@ -177,7 +181,7 @@ test.describe("from a failed routine run", () => {
       // Another bot selected, then Routines, the routine and its failed run.
       await page
         .getByTestId("bot-list")
-        .getByRole("button", { name: /^Pip\b/ })
+        .getByRole("button", { name: /^Pip(,|$)/ })
         .click();
       await page.getByRole("button", { name: "Routines", exact: true }).click();
       const view = page.getByTestId("routines-view");

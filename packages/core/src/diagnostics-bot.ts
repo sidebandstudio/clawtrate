@@ -12,8 +12,8 @@ import {
   type BotBinding,
   type GatewayAccount,
 } from "./accounts.ts";
-import { gatewayWords, type HelpCheck, type HelpFix } from "./diagnostics.ts";
-import { asRecord } from "./mapping.ts";
+import { gatewayWords } from "./diagnostic-words.ts";
+import type { HelpCheck, HelpFix } from "./diagnostics.ts";
 import type { NotRunKind } from "./not-run.ts";
 import type { FailureReason } from "./runs.ts";
 
@@ -562,32 +562,6 @@ export type DesktopFacts = {
   /** True when Help was opened from a machine's wrapped refusal, so `node.list` alone can't say yes. */
   fromNode?: boolean;
 };
-
-/** `node.list` and `computer.status` as they settled, read into `DesktopFacts`. */
-export function readDesktopFacts(
-  nodes: PromiseSettledResult<unknown>,
-  status: PromiseSettledResult<unknown>,
-): DesktopFacts {
-  const rows = nodes.status === "fulfilled" ? asRecord(nodes.value)?.nodes : undefined;
-  const able = Array.isArray(rows)
-    ? rows.map(asRecord).filter((row) => {
-        const commands = Array.isArray(row?.commands) ? row.commands : [];
-        return commands.includes("computer.act") && commands.includes("screen.snapshot");
-      })
-    : null;
-  const own = status.status === "fulfilled" ? asRecord(status.value) : null;
-  return {
-    nodes: able && {
-      connected: able.filter((row) => row?.connected === true).length,
-      away: able.filter((row) => row?.connected !== true && row?.paired === true).length,
-    },
-    own: own && {
-      configured: own.configured === true,
-      available: own.available === true,
-      error: typeof own.error === "string" && own.error ? own.error : null,
-    },
-  };
-}
 
 /** Check 17: whether the gateway has something that can see and control a computer's screen. */
 export function desktopCheck(facts: DesktopFacts, secrets: readonly string[] = []): HelpCheck {

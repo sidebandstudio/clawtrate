@@ -12,11 +12,22 @@ import {
   type AvatarChoice,
   type AvatarMotionName,
   type AvatarShape,
+  type AvatarState,
   type AvatarVariation,
 } from "@clawtrate/core";
 import { memo, useEffect, useId, useMemo, useState, type ReactNode, type Ref } from "react";
 import { Easing, View } from "react-native";
-import Svg, { Circle, ClipPath, Defs, Ellipse, G, Path, Rect } from "react-native-svg";
+import Svg, {
+  Circle,
+  ClipPath,
+  Defs,
+  Ellipse,
+  G,
+  LinearGradient,
+  Path,
+  Rect,
+  Stop,
+} from "react-native-svg";
 import {
   avatarElement,
   avatarFrame,
@@ -27,7 +38,7 @@ import {
 } from "../presentation/avatar.ts";
 import { useInFront, useReduceMotion } from "./motion.ts";
 import { AvatarBlink, AvatarMotion } from "./AvatarMotion.tsx";
-import { avatarLayers } from "../presentation/avatar-motion.ts";
+import { avatarBody, avatarLayers } from "../presentation/avatar-motion.ts";
 
 type ShapeProps = {
   shape: AvatarShape;
@@ -71,7 +82,7 @@ function MotionElement({
   useEffect(() => {
     const start = Date.now();
     let request = 0;
-    let timer = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     let previous = avatarFrame(motion, 0, delay, ease);
     const tick = () => {
       const elapsed = Date.now() - start;
@@ -83,13 +94,14 @@ function MotionElement({
       // A held pose (most of a blink's loop) waits on a timer, so an idle
       // creature does not wake the JavaScript thread on every screen frame.
       const hold = avatarHold(motion, elapsed, delay);
+      if (hold === Infinity) return;
       if (hold > 32) timer = setTimeout(tick, hold);
       else request = requestAnimationFrame(tick);
     };
     request = requestAnimationFrame(tick);
     return () => {
       cancelAnimationFrame(request);
-      clearTimeout(timer);
+      if (timer !== undefined) clearTimeout(timer);
     };
   }, [motion, ease, delay]);
   return <SvgElement element={avatarElement(shape, options, frame)}>{children}</SvgElement>;
@@ -103,14 +115,29 @@ const ShapeElement = memo(function ShapeElement({ shape, options, closedEyes }: 
     lid ? AVATAR_MOTIONS[shape.motion!].frames[2] : undefined,
   );
   if (!element) return null;
+  const paint = shape.gradient && (
+    <Defs>
+      <LinearGradient
+        id={`${options.clipId}-${shape.gradient.id}`}
+        x1={shape.gradient.x1}
+        y1={shape.gradient.y1}
+        x2={shape.gradient.x2}
+        y2={shape.gradient.y2}
+      >
+        {shape.gradient.stops.map(([offset, color, opacity]) => (
+          <Stop key={offset} offset={offset} stopColor={color} stopOpacity={opacity} />
+        ))}
+      </LinearGradient>
+    </Defs>
+  );
   const children =
     shape.kind === "group"
       ? shape.children.map((child, index) => (
           <ShapeElement key={index} shape={child} options={options} closedEyes={closedEyes} />
         ))
       : undefined;
-  if (options.moving && shape.motion) {
-    return (
+  const drawn =
+    options.moving && shape.motion ? (
       <MotionElement
         key={`${shape.motion}:${shape.delay ?? 0}`}
         motion={shape.motion}
@@ -119,9 +146,17 @@ const ShapeElement = memo(function ShapeElement({ shape, options, closedEyes }: 
       >
         {children}
       </MotionElement>
+    ) : (
+      <SvgElement element={element}>{children}</SvgElement>
     );
-  }
-  return <SvgElement element={element}>{children}</SvgElement>;
+  return paint ? (
+    <>
+      {paint}
+      {drawn}
+    </>
+  ) : (
+    drawn
+  );
 });
 
 /** A fitted creature from the shared avatar scene, drawn on its 40-unit grid. */
@@ -148,9 +183,16 @@ export function Creature({
   const clipId = `av${useId().replace(/[^a-zA-Z0-9]/g, "")}`;
   const front = useInFront(animate);
   const reduce = useReduceMotion(front);
+  const pose = avatarPose(state);
+  // The pose before this one: leaving working, the laptop is put away as the next pose starts.
+  const [shown, setShown] = useState<{ pose: AvatarState; from: AvatarState | null }>({
+    pose,
+    from: null,
+  });
+  if (shown.pose !== pose) setShown({ pose, from: shown.pose });
   const scene = useMemo(
-    () => avatarScene(choice, avatarPose(state), variation, { centred }),
-    [choice, state, variation, centred],
+    () => avatarScene(choice, pose, variation, { centred, from: shown.from }),
+    [choice, pose, variation, centred, shown.from],
   );
   const moving = front && !reduce && !native;
   const options = useMemo(
@@ -210,14 +252,15 @@ export function Creature({
       picture
     );
   if (!body) return layered;
-  const [x, y] = scene.root.origin ?? [20, 20];
-  const origin: [number, number, number] = [
-    (20 + (x - 20) * scene.fit + scene.shift[0]) * unit,
-    (20 + (y - 20) * scene.fit + scene.shift[1]) * unit,
-    0,
-  ];
+  // The body moves on the grid, so its origin and steps are in grid units.
+  const [x, y] = avatarBody(scene).origin ?? [20, 20];
   return (
-    <AvatarMotion name={body} unit={unit * scene.fit} origin={origin} repeat>
+    <AvatarMotion
+      name={body}
+      unit={unit}
+      origin={[x * unit, y * unit, 0]}
+      repeat={!AVATAR_MOTIONS[body].once}
+    >
       {layered}
     </AvatarMotion>
   );

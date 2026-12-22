@@ -4,11 +4,27 @@
 // components (DocxView.tsx); no markup, attribute or address from the file is ever drawn as such.
 //
 // What it reads: the main part (`word/document.xml`, or whatever `_rels/.rels` names), its
-// relationships, styles (for headings and list styles), numbering, footnotes and endnotes, and the
-// pictures inside the file, as PNG, JPEG, GIF or WebP only, at most `MAX_PICTURE_BYTES` each. What
-// it never loads or runs: a picture or link kept outside the file, an embedded object, a macro, a
-// field's code (only the result the file stored is shown), an embedded font. Tracked changes are
-// read as accepted. What a document has that this can't show is named once (`left`).
+// relationships, styles (for headings and list styles), numbering, footnotes and endnotes, the
+// headers and footers its sections use, its settings (only whether even pages have their own), and
+// the pictures inside the file, as PNG, JPEG, GIF or WebP only, at most `MAX_PICTURE_BYTES` each.
+// What it never loads or runs: a picture or link kept outside the file, an embedded object, a
+// macro, a field's code (only the result the file stored is shown; in a header or footer a page
+// number's or count's code is matched against `PAGE` and `NUMPAGES`, never run, so the sheet's own
+// number and the count of sheets can stand in), an
+// embedded font. Tracked changes are read as accepted. What a document has that this can't show is
+// named once (`left`).
+//
+// Each header and footer part is read once, into the same kinds as the body, and each section says
+// which part each of its pages draws (`SectionFrames`): the first page's own (`w:titlePg`), even
+// pages' own (`w:evenAndOddHeaders`), the default for the rest. A kind a section doesn't give is
+// the section before's, as in Word.
+//
+// How it is laid out, as bounded numbers and named choices only: each paragraph's alignment, line
+// spacing, indents, space before and after, size and family of type (`Look`), each run's own size
+// and family, and each section's page size and margins (`PageLayout`). A font's name is read only
+// to choose serif, sans or mono (`familyOf`); no font is ever loaded from the file. Where Word last
+// broke the body's pages (`w:lastRenderedPageBreak`), a page starts too; a paragraph a page splits
+// is two blocks, `continues` and `continued`. Nothing is measured.
 
 import {
   MAX_DOCX_BLOCKS,
@@ -23,6 +39,9 @@ import { child, elements, parseXml, xmlText, type XmlNode } from "./xml.ts";
 import { Comments, type CommentRef } from "./comments.ts";
 import { openZip, type Zip } from "./zip.ts";
 
+/** The local family a font of the file is drawn in: never the file's own font. */
+export type Family = "serif" | "sans" | "mono";
+
 export type Marks = {
   bold?: true;
   italic?: true;
@@ -31,6 +50,43 @@ export type Marks = {
   sup?: true;
   sub?: true;
   highlight?: true;
+  /** The run's own size in points, where it sets one. */
+  size?: number;
+  /** The run's own family, where it sets one. */
+  family?: Family;
+};
+
+/**
+ * How a paragraph is set, as its file and its styles say; only what they set is here. Lengths are
+ * in points. `first` is the first line's indent, negative for a hanging one. A line is a multiple
+ * of a single line, or exact or at least a number of points.
+ */
+export type Look = {
+  align?: "start" | "center" | "end" | "justify";
+  line?: { rule: "multiple" | "exact" | "atLeast"; value: number };
+  before?: number;
+  after?: number;
+  start?: number;
+  end?: number;
+  first?: number;
+  size?: number;
+  family?: Family;
+};
+
+/**
+ * A paragraph's look, and where a page splits it: `continues` on the part before a new page,
+ * `continued` on the part after one. Only what is so is here.
+ */
+export type Split = { look?: Look; continues?: true; continued?: true };
+
+/** A section's page: its size and margins, in points. */
+export type PageLayout = {
+  width: number;
+  height: number;
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
 };
 
 export type Inline =
@@ -40,20 +96,48 @@ export type Inline =
   /** `href` only for an address outside the file that is `http:`, `https:` or `mailto:`. */
   | { kind: "link"; href: string | null; content: Inline[] }
   | { kind: "picture"; picture: number; alt: string; width: number | null }
-  | { kind: "note"; number: number };
+  | { kind: "note"; number: number }
+  /**
+   * A header's or footer's page number (`page`) or count of pages (`pages`): the sheet's own and
+   * the count of sheets where the sheets are known, else `text`, the result the file stored.
+   */
+  | { kind: "page-field"; field: PageField; text: string; marks: Marks };
 
-export type ListItem = { label: string; content: Inline[]; lists: ListBlock[] };
+/** The fields a header or footer draws from its sheets: its page's number, the count of pages. */
+export type PageField = "page" | "pages";
+
+/**
+ * Where a list item sits, in points from the margin: its text at `start`, its number `hanging`
+ * points before it. As its numbering's level gives it, or the paragraph's own indent over that.
+ */
+export type ListIndent = { start: number; hanging: number };
+export type ListItem = {
+  label: string;
+  content: Inline[];
+  lists: ListBlock[];
+  indent?: ListIndent;
+} & Split;
 export type ListBlock = { kind: "list"; ordered: boolean; items: ListItem[] };
-export type Cell = { span: number; blocks: Block[] };
+
+/** A border's line, as one of the kinds drawn, and its width in points. */
+export type Border = { line: "solid" | "double" | "dashed" | "dotted" | "none"; width: number };
+export type Side = "top" | "bottom" | "left" | "right";
+/** A table's borders: its outside edges, and the lines between its rows and its columns. */
+export type TableBorders = Partial<Record<Side | "insideH" | "insideV", Border>>;
+/** A cell's own borders, over its table's. */
+export type Cell = { span: number; blocks: Block[]; borders?: Partial<Record<Side, Border>> };
 export type Row = { header: boolean; cells: Cell[] };
 
 export type Block =
-  /** `title` for the document's Title style: drawn larger than its first level of headings. */
-  | { kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; content: Inline[]; title?: true }
-  | { kind: "paragraph"; content: Inline[] }
+  /** `title` for the document's Title style. */
+  | ({ kind: "heading"; level: 1 | 2 | 3 | 4 | 5 | 6; content: Inline[]; title?: true } & Split)
+  /** An empty `content`: an empty paragraph, drawn as one blank line. */
+  | ({ kind: "paragraph"; content: Inline[] } & Split)
   | ListBlock
-  | { kind: "table"; rows: Row[] }
-  | { kind: "page" };
+  /** `borders` only where the table or its style gives any; a table with none draws none. */
+  | { kind: "table"; rows: Row[]; borders?: TableBorders }
+  /** A new page; what follows it is on a page of `sections[section]`. */
+  | { kind: "page"; section: number };
 
 /** What a document has that the preview doesn't show, each named once over the text. */
 export type Left =
@@ -72,6 +156,21 @@ export type Left =
 
 export type DocxPicture = { type: string; bytes: Uint8Array };
 
+/** Which part a section's pages draw, by its number in `DocxDocument.parts`; none where absent. */
+export type Frames = { default?: number; first?: number; even?: number };
+
+/**
+ * A section's header and footer: how far each sits from its page's top and bottom edge, in points,
+ * which part each kind of page draws, and whether its first page draws its own (`w:titlePg`).
+ */
+export type SectionFrames = {
+  header: number;
+  footer: number;
+  headers: Frames;
+  footers: Frames;
+  titlePage?: true;
+};
+
 export type DocxDocument = {
   blocks: Block[];
   notes: Array<{ number: number; blocks: Block[] }>;
@@ -81,6 +180,16 @@ export type DocxDocument = {
   left: Left[];
   /** Past a bound (`MAX_DOCX_BLOCKS` and the rest): what is drawn is the document's first part. */
   cut: boolean;
+  /** Each section's page, in order; the first page is the first section's. Never empty. */
+  sections: PageLayout[];
+  /**
+   * Each section's header and footer, by the same index as `sections`, and the parts they draw;
+   * absent when no section draws one.
+   */
+  frames?: SectionFrames[];
+  parts?: Block[][];
+  /** Even pages draw their own header and footer (`w:evenAndOddHeaders`). */
+  evenAndOdd?: true;
 };
 
 /** A document that can't be read at all. */
@@ -94,8 +203,67 @@ type Style = {
   num: { id: string; level: number } | null;
   /** Whether a paragraph in it starts a page; null where the style doesn't say. */
   pageBefore: boolean | null;
+  /** Its paragraph and run settings, read when a paragraph or run in it is. */
+  pPr: XmlNode | undefined;
+  rPr: XmlNode | undefined;
+  /** A table style's own borders, read once with the styles; its base's are merged per table. */
+  borders: TableBorders;
 };
-type Level = { format: string; text: string; start: number };
+type Level = { format: string; text: string; start: number; indent?: ListIndent };
+
+/** Bold and italic as a style or a run sets them: on, off, or, where absent, as before. */
+type Emphasis = { bold?: boolean; italic?: boolean };
+
+/** `rPr`'s bold and italic over `into`: each one it sets, on or off, replaces the one before. */
+function setEmphasis(into: Emphasis, rPr: XmlNode | undefined) {
+  const bold = child(rPr, "w:b");
+  if (bold) into.bold = isOn(bold);
+  const italic = child(rPr, "w:i");
+  if (italic) into.italic = isOn(italic);
+}
+
+/** Each line kind a file may give, as the one drawn; a map, so no other name finds anything. */
+const LINES = new Map<string, Border["line"]>([
+  ["none", "none"],
+  ["nil", "none"],
+  ["single", "solid"],
+  ["thick", "solid"],
+  ["double", "double"],
+  ["triple", "double"],
+  ["thinThickSmallGap", "double"],
+  ["thickThinSmallGap", "double"],
+  ["dotted", "dotted"],
+  ["dashed", "dashed"],
+  ["dashSmallGap", "dashed"],
+  ["dotDash", "dashed"],
+  ["dotDotDash", "dashed"],
+]);
+
+/** A border of the file: its kind (solid for one not named here), its width within 12 points. */
+function borderOf(node: XmlNode | undefined): Border | undefined {
+  if (!node) return undefined;
+  const line = LINES.get(node.attrs["w:val"] ?? "") ?? "solid";
+  if (line === "none") return { line, width: 0 };
+  // Eighths of a point, at most 96 (12 points); half a point where it gives none.
+  const eighths = intIn(node.attrs["w:sz"], 0, 96);
+  return { line, width: eighths === null ? 0.5 : eighths / 8 };
+}
+
+/** Each border `borders` gives over `into`, by side: `start` and `end` as `left` and `right`. */
+function setBorders(into: TableBorders, borders: XmlNode | undefined) {
+  if (!borders) return;
+  for (const [side, names] of [
+    ["top", ["w:top"]],
+    ["bottom", ["w:bottom"]],
+    ["left", ["w:left", "w:start"]],
+    ["right", ["w:right", "w:end"]],
+    ["insideH", ["w:insideH"]],
+    ["insideV", ["w:insideV"]],
+  ] as const) {
+    const border = borderOf(names.map((name) => child(borders, name)).find(Boolean));
+    if (border) into[side] = border;
+  }
+}
 
 /** The last segment of a relationship's type: `image`, `styles`, `hyperlink`… */
 const relKind = (type: string) => type.slice(type.lastIndexOf("/") + 1);
@@ -223,6 +391,154 @@ const MAX_LIST_START = 32_767;
 /** The widest a picture is drawn from the size its document gives, in CSS pixels. */
 const MAX_PICTURE_WIDTH = 4_096;
 
+/** The most a length of the file is, in twentieths of a point: Word's largest page side, 22 in. */
+const MAX_TWIPS = 31_680;
+
+/** A length of the file in twentieths of a point, as points; null outside `min` to `max`. */
+function points(value: string | undefined, min: number, max = MAX_TWIPS): number | null {
+  const twips = intIn(value, min, max);
+  return twips === null ? null : twips / 20;
+}
+
+/** Each alignment a file may give, as the one drawn; a map, so no other name finds anything. */
+const ALIGN = new Map<string, NonNullable<Look["align"]>>([
+  ["left", "start"],
+  ["start", "start"],
+  ["center", "center"],
+  ["right", "end"],
+  ["end", "end"],
+  ["both", "justify"],
+  ["distribute", "justify"],
+  ["thaiDistribute", "justify"],
+  ["lowKashida", "justify"],
+  ["mediumKashida", "justify"],
+  ["highKashida", "justify"],
+]);
+
+/** `pPr`'s alignment, spacing and indents over `look`: each one it sets replaces the one before. */
+function setParagraph(look: Look, pPr: XmlNode | undefined) {
+  if (!pPr) return;
+  const align = ALIGN.get(child(pPr, "w:jc")?.attrs["w:val"] ?? "");
+  if (align) look.align = align;
+  const spacing = child(pPr, "w:spacing");
+  if (spacing) {
+    const before = points(spacing.attrs["w:before"], 0);
+    if (before !== null) look.before = before;
+    const after = points(spacing.attrs["w:after"], 0);
+    if (after !== null) look.after = after;
+    const rule = spacing.attrs["w:lineRule"] ?? "auto";
+    const line = intIn(spacing.attrs["w:line"], 1, MAX_TWIPS);
+    // A multiple is counted in 240ths of a line, an exact or least height in twips.
+    if (line !== null && rule === "auto") look.line = { rule: "multiple", value: line / 240 };
+    else if (line !== null && (rule === "exact" || rule === "atLeast"))
+      look.line = { rule, value: line / 20 };
+  }
+  const ind = child(pPr, "w:ind");
+  if (ind) setIndents(look, ind);
+}
+
+function setIndents(look: Look, ind: XmlNode) {
+  const start = points(ind.attrs["w:start"] ?? ind.attrs["w:left"], -MAX_TWIPS);
+  if (start !== null) look.start = start;
+  const end = points(ind.attrs["w:end"] ?? ind.attrs["w:right"], -MAX_TWIPS);
+  if (end !== null) look.end = end;
+  // A hanging indent wins over a first line's, as in Word.
+  const hanging = points(ind.attrs["w:hanging"], 0);
+  const first = points(ind.attrs["w:firstLine"], 0);
+  if (hanging !== null) look.first = hanging === 0 ? 0 : -hanging;
+  else if (first !== null) look.first = first;
+}
+
+/** The theme's two fonts, as the families they are drawn in. */
+type ThemeFamilies = { major: Family | null; minor: Family | null };
+
+/** What every paragraph's look starts from: the document's defaults, its default style, its theme. */
+type Looks = {
+  pPr: XmlNode | undefined;
+  rPr: XmlNode | undefined;
+  style: string | null;
+  theme: ThemeFamilies;
+};
+
+/** `rPr`'s size and family over `look`, when it sets them. */
+function setRun(
+  look: { size?: number; family?: Family },
+  rPr: XmlNode | undefined,
+  theme: ThemeFamilies,
+) {
+  if (!rPr) return;
+  // Half-points, from 1 to 1638 points.
+  const half = intIn(child(rPr, "w:sz")?.attrs["w:val"], 2, 3276);
+  if (half !== null) look.size = half / 2;
+  const fonts = child(rPr, "w:rFonts");
+  if (fonts) {
+    const themed = fonts.attrs["w:asciiTheme"] ?? fonts.attrs["w:hAnsiTheme"];
+    const named = fonts.attrs["w:ascii"] ?? fonts.attrs["w:hAnsi"];
+    const family = themed
+      ? themed.startsWith("major")
+        ? theme.major
+        : themed.startsWith("minor")
+          ? theme.minor
+          : null
+      : named !== undefined
+        ? familyOf(named)
+        : null;
+    if (family) look.family = family;
+  }
+}
+
+const MONO =
+  /mono|code|courier|consol|menlo|monaco|lucida console|typewriter|andale|inconsolata|fixedsys/;
+const SANS =
+  /sans|arial|helvetica|calibri|aptos|verdana|tahoma|segoe|trebuchet|gothic|futura|roboto|\blato\b|montserrat|\binter\b|avenir|candara|corbel|ubuntu|poppins|nunito|raleway|frutiger|myriad|univers|optima|geneva|grotesk|grotesque|oswald|lucida grande|system-ui|sf pro|san francisco/;
+
+/**
+ * The local family a font of the file is drawn in: mono or sans for a font known as one, serif for
+ * every other, known or not. Only this choice is kept; the name is never drawn or loaded.
+ */
+export function familyOf(name: string): Family {
+  const lower = name.slice(0, 64).toLowerCase();
+  if (MONO.test(lower)) return "mono";
+  // A serif by name ("Noto Serif", "Roboto Slab"), but not "Sans Serif".
+  if (lower.includes("slab") || (lower.includes("serif") && !lower.includes("sans")))
+    return "serif";
+  if (SANS.test(lower)) return "sans";
+  return "serif";
+}
+
+/** A US Letter page with inch margins: Word's, where a section doesn't say. */
+const LETTER: PageLayout = { width: 612, height: 792, top: 72, right: 72, bottom: 72, left: 72 };
+
+/** A section's page, from its `sectPr`: Letter for what it doesn't give, or gives out of bounds. */
+export function layoutOf(sectPr: XmlNode | undefined): PageLayout {
+  const size = child(sectPr, "w:pgSz");
+  const width = points(size?.attrs["w:w"], 1440) ?? LETTER.width;
+  const height = points(size?.attrs["w:h"], 1440) ?? LETTER.height;
+  const margins = child(sectPr, "w:pgMar");
+  // A negative top or bottom margin is one text may not move past: the same room.
+  const margin = (name: string, fallback: number) => {
+    const at = points(margins?.attrs[name], -MAX_TWIPS);
+    return at === null ? fallback : Math.abs(at);
+  };
+  let [top, right, bottom, left] = [
+    margin("w:top", LETTER.top),
+    margin("w:right", LETTER.right),
+    margin("w:bottom", LETTER.bottom),
+    margin("w:left", LETTER.left),
+  ];
+  // Margins that leave less than an inch of the page are not drawn as given.
+  if (left + right > width - 72) [left, right] = [Math.min(72, width / 8), Math.min(72, width / 8)];
+  if (top + bottom > height - 72)
+    [top, bottom] = [Math.min(72, height / 8), Math.min(72, height / 8)];
+  return { width, height, top, right, bottom, left };
+}
+
+/** Whether a section starts on a new page; one that runs on (`continuous`, `nextColumn`) doesn't. */
+const startsPage = (sectPr: XmlNode | undefined) => {
+  const type = child(sectPr, "w:type")?.attrs["w:val"];
+  return type !== "continuous" && type !== "nextColumn";
+};
+
 /** A list number in its level's format; a number no count gives is written as digits. */
 export function formatNumber(n: number, format: string): string {
   if (!Number.isSafeInteger(n) || n < 0) return String(n);
@@ -262,15 +578,45 @@ class Builder {
   pictureTargets: string[] = [];
   noteOrder: Array<{ kind: "footnote" | "endnote"; id: string }> = [];
   private noteNumbers = new Map<string, number>();
-  private fields: Array<"code" | "result"> = [];
+  /**
+   * Open fields, innermost last: in their code or their result, the marks of the run they begin
+   * in, and a page field's result.
+   */
+  private fields: Array<{ state: "code" | "result"; code: string; marks: Marks; page?: true }> = [];
   private inCode = 0;
+  /** Reading a header or footer: a page number's or count's field is matched there. */
+  private inFrame = false;
+  /** The page field whose stored result is being read. */
+  private pageField: Extract<Inline, { kind: "page-field" }> | null = null;
   private counters = new Map<string, Array<number | undefined>>();
+  /** Reading the body's own blocks: not a table's, a note's or a comment's. */
+  inBody = false;
+  /** Each section's settings that ended in the body so far, in order. */
+  readonly sectPrs: XmlNode[] = [];
+  /** The new page each section ended in the body gives, by the section it starts. */
+  readonly sectionPages = new Map<Block, number>();
+  /** Nothing drawn yet since the document's start or its last new page. */
+  private pageTop = true;
+  /** The new page a section ended in the body gives, while nothing has come after it. */
+  private topSection: Block | null = null;
+  /**
+   * A paragraph's own new page that came where only a section's had just begun, by the page it
+   * stands in for: one of the two is kept, as the section starts a page or runs on (`read`).
+   */
+  readonly standIns = new Map<Block, Block>();
+  /** The pieces of a paragraph that start where Word last broke a page. */
+  private readonly rendered = new Set<Inline[]>();
+  /** The bold and italic the paragraph being read sets for its runs, from its styles. */
+  private emphasis: Emphasis = {};
+  /** The paragraph before, in the same body, cell or note: for contextual spacing. */
+  private previous: { style: string; look: Look; contextual: boolean } | null = null;
 
   private part: string;
   private rels: Map<string, Rel>;
   private readonly styles: Map<string, Style>;
   private readonly levels: (numId: string) => Level[] | null;
   private readonly starts: (numId: string, level: number) => number | null;
+  private readonly look: Looks;
 
   constructor(
     part: string,
@@ -278,18 +624,35 @@ class Builder {
     styles: Map<string, Style>,
     levels: (numId: string) => Level[] | null,
     starts: (numId: string, level: number) => number | null,
+    look: Looks,
   ) {
     this.part = part;
     this.rels = rels;
     this.styles = styles;
     this.levels = levels;
     this.starts = starts;
+    this.look = look;
   }
 
   /** From now on, pictures and links are looked up in `part`'s own relationships. */
   readPart(part: string, rels: Map<string, Rel>) {
     this.part = part;
     this.rels = rels;
+    this.previous = null;
+  }
+
+  /** A header's or footer's blocks, from its part, with no field left open from another part. */
+  frame(root: XmlNode, part: string, rels: Map<string, Rel>): Block[] {
+    this.readPart(part, rels);
+    this.fields = [];
+    this.inCode = 0;
+    this.inFrame = true;
+    try {
+      return this.blocksOf(root, 1);
+    } finally {
+      this.inFrame = false;
+      this.pageField = null;
+    }
   }
 
   /** Room for one more block; the one whose text met a bound still shows its first part. */
@@ -314,6 +677,9 @@ class Builder {
     const add = (block: Block) => {
       out.push(block);
       list = null;
+      this.pageTop = block.kind === "page";
+      // A section's page added again by the content control around its paragraph is still it.
+      this.topSection = this.sectionPages.has(block) ? block : null;
     };
     for (const node of elements(container)) {
       if (this.cut) break;
@@ -326,16 +692,37 @@ class Builder {
           for (const piece of this.paragraph(node)) {
             if (piece.kind === "item") {
               if (!this.block()) break;
-              const item: ListItem = { label: piece.label, content: piece.content, lists: [] };
+              const item: ListItem = {
+                label: piece.label,
+                content: piece.content,
+                lists: [],
+                ...(piece.look ? { look: piece.look } : {}),
+                ...(piece.indent ? { indent: piece.indent } : {}),
+                // Only an item's first part is an item: it may run on to the next page.
+                ...(piece.continues ? { continues: true as const } : {}),
+              };
               if (!list || list.numId !== piece.numId) {
                 const block: ListBlock = { kind: "list", ordered: piece.ordered, items: [] };
                 out.push(block);
                 list = { block, numId: piece.numId };
               }
               place(list.block, piece.level, item, piece.ordered);
+              this.pageTop = false;
+              this.topSection = null;
             } else if (piece.kind === "empty") {
               // An empty paragraph is room in Word; it ends no list.
             } else if (this.block()) add(piece);
+          }
+          // The body's section ends with this paragraph: the next starts a page unless it runs on.
+          const sectPr = this.inBody ? child(child(node, "w:pPr"), "w:sectPr") : undefined;
+          if (sectPr && !this.cut) {
+            this.sectPrs.push(sectPr);
+            const page: Block = { kind: "page", section: this.sectPrs.length };
+            if (this.block()) {
+              add(page);
+              this.sectionPages.set(page, this.sectPrs.length);
+              this.topSection = page;
+            }
           }
           break;
         }
@@ -374,6 +761,28 @@ class Builder {
   }
 
   private table(node: XmlNode, depth: number): Block {
+    // A table's cells are not the body: a section never ends in one.
+    const inBody = this.inBody;
+    this.inBody = false;
+    // A cell's paragraphs are neighbours of each other only.
+    this.previous = null;
+    try {
+      const table = this.rows(node, depth);
+      // Its borders: its style's, base first, then its own, where any gives one. Each style's own
+      // were read once, with the styles.
+      const tblPr = child(node, "w:tblPr");
+      const borders: TableBorders = {};
+      for (const style of this.style(child(tblPr, "w:tblStyle")?.attrs["w:val"]).reverse())
+        Object.assign(borders, style.borders);
+      setBorders(borders, child(tblPr, "w:tblBorders"));
+      return Object.keys(borders).length ? { ...table, borders } : table;
+    } finally {
+      this.inBody = inBody;
+      this.previous = null;
+    }
+  }
+
+  private rows(node: XmlNode, depth: number): Extract<Block, { kind: "table" }> {
     const rows: Row[] = [];
     // Rows and cells wrapped past the bound aren't read: those before them are, then it is cut.
     const trs: XmlNode[] = [];
@@ -403,7 +812,17 @@ class Builder {
         const merge = child(pr, "w:vMerge");
         // A cell merged into the one above it shows nothing of its own.
         const continued = merge !== undefined && merge.attrs["w:val"] !== "restart";
-        cells.push({ span, blocks: continued ? [] : this.blocksOf(tc, depth) });
+        this.previous = null;
+        const own: TableBorders = {};
+        setBorders(own, child(pr, "w:tcBorders"));
+        const { insideH: _h, insideV: _v, ...borders } = own;
+        void _h;
+        void _v;
+        cells.push({
+          span,
+          blocks: continued ? [] : this.blocksOf(tc, depth),
+          ...(Object.keys(borders).length ? { borders } : {}),
+        });
       }
       rows.push({ header, cells });
       if (!wholeRow) this.cut = true;
@@ -427,17 +846,48 @@ class Builder {
   private paragraph(p: XmlNode): Array<
     | Block
     | { kind: "empty" }
-    | {
+    | ({
         kind: "item";
         numId: string;
         level: number;
         label: string;
         ordered: boolean;
         content: Inline[];
-      }
+        indent?: ListIndent;
+      } & Split)
   > {
     const pPr = child(p, "w:pPr");
-    const chain = this.style(child(pPr, "w:pStyle")?.attrs["w:val"]);
+    const styleId = child(pPr, "w:pStyle")?.attrs["w:val"];
+    const chain = this.style(styleId);
+    // Set as the file sets it: its defaults, then its style's (the document's default style where
+    // it names none), base first, then its own.
+    const look: Look = {};
+    setParagraph(look, this.look.pPr);
+    setRun(look, this.look.rPr, this.look.theme);
+    const looks = styleId === undefined ? this.style(this.look.style ?? undefined) : chain;
+    const emphasis: Emphasis = {};
+    setEmphasis(emphasis, this.look.rPr);
+    for (const style of [...looks].reverse()) {
+      setParagraph(look, style.pPr);
+      setRun(look, style.rPr, this.look.theme);
+      setEmphasis(emphasis, style.rPr);
+    }
+    this.emphasis = emphasis;
+    setParagraph(look, pPr);
+    // Contextual spacing: no space between it and a neighbour of its own style, on its side.
+    const toggle =
+      child(pPr, "w:contextualSpacing") ??
+      looks.map((style) => child(style.pPr, "w:contextualSpacing")).find(Boolean) ??
+      child(this.look.pPr, "w:contextualSpacing");
+    const contextual = isOn(toggle);
+    const style = styleId ?? this.look.style ?? "";
+    const previous = this.previous;
+    if (previous?.style === style) {
+      if (previous.contextual) delete previous.look.after;
+      if (contextual) delete look.before;
+    }
+    this.previous = { style, look, contextual };
+    const set = Object.keys(look).length ? { look } : {};
     let heading: number | null = null;
     let title = false;
     for (const style of chain) {
@@ -474,25 +924,64 @@ class Builder {
     const before = direct
       ? isOn(direct)
       : (chain.find((style) => style.pageBefore !== null)?.pageBefore ?? false);
-    if (before && this.blocks > 0) out.push({ kind: "page" });
+    // A page this paragraph starts: not again where a page has just begun. Where only a section's
+    // page has, it stands in for that one, which is left out if the section runs on.
+    let top = this.pageTop;
+    let section = this.topSection;
+    const startPage = (always: boolean) => {
+      const page: Block = { kind: "page", section: this.sectPrs.length };
+      if (always || !top) out.push(page);
+      else if (section) {
+        out.push(page);
+        this.standIns.set(page, section);
+      } else return;
+      top = true;
+      section = null;
+    };
+    if (before && this.blocks > 0) startPage(false);
+    const filled = pieces.map((content) =>
+      content.some((each) => each.kind !== "text" || each.text.trim() !== ""),
+    );
+    // An empty paragraph is a blank line, at the size its paragraph mark gives. Its look is the
+    // paragraph's own, so the next paragraph's contextual spacing still reaches it.
+    if (pieces.length === 1 && !filled[0]) {
+      setRun(look, child(pPr, "w:rPr"), this.look.theme);
+      out.push({ kind: "paragraph", content: [], ...(Object.keys(look).length ? { look } : {}) });
+      return out;
+    }
+    // The first and last parts with words: the number and the paragraph's ends belong to them.
+    const first = filled.indexOf(true);
+    const last = filled.lastIndexOf(true);
     pieces.forEach((content, index) => {
-      if (index > 0) out.push({ kind: "page" });
-      const has = content.some((each) => each.kind !== "text" || each.text.trim() !== "");
-      if (!has) {
+      // A page break always starts a page; where Word broke a page that has just begun (after a
+      // break, a section, a paragraph set to start one), no other.
+      if (index > 0) startPage(!this.rendered.has(content));
+      if (!filled[index]) {
         out.push({ kind: "empty" });
         return;
       }
+      top = false;
+      section = null;
+      // A part of a paragraph a page splits: before the new page, after it, or both.
+      const split = {
+        ...set,
+        ...(index < last ? { continues: true as const } : {}),
+        ...(index > first ? { continued: true as const } : {}),
+      };
       if (heading !== null) {
         const level = Math.min(6, heading) as 1 | 2 | 3 | 4 | 5 | 6;
         const prefix: Inline[] =
-          label?.text && index === 0 ? [{ kind: "text", text: `${label.text} `, marks: {} }] : [];
+          label?.text && index === first
+            ? [{ kind: "text", text: `${label.text} `, marks: {} }]
+            : [];
         out.push({
           kind: "heading",
           level,
           content: [...prefix, ...content],
           ...(title ? { title: true as const } : {}),
+          ...split,
         });
-      } else if (num && label && index === 0)
+      } else if (num && label && index === first)
         out.push({
           kind: "item",
           numId: num.id,
@@ -500,14 +989,37 @@ class Builder {
           label: label.text,
           ordered: label.ordered,
           content,
+          ...split,
+          ...this.indentOf(pPr, look, label.indent),
         });
-      else out.push({ kind: "paragraph", content });
+      else out.push({ kind: "paragraph", content, ...split });
     });
     return out;
   }
 
+  /**
+   * A list item's indent: the paragraph's own, where it sets one, over its numbering level's; none
+   * where neither does, and the item sits as a list's always has.
+   */
+  private indentOf(
+    pPr: XmlNode | undefined,
+    look: Look,
+    level: ListIndent | undefined,
+  ): { indent?: ListIndent } {
+    const ind = child(pPr, "w:ind");
+    if (!ind) return level ? { indent: level } : {};
+    // The level supplies each omitted value, even when the paragraph style also sets it.
+    const position: Look = level ? { start: level.start, first: -level.hanging } : look;
+    if (level) setIndents(position, ind);
+    if (position.start === undefined) return {};
+    return { indent: { start: position.start, hanging: Math.max(0, -(position.first ?? 0)) } };
+  }
+
   /** The number a list item shows, counted as Word counts it, and whether its list is ordered. */
-  private label(numId: string, level: number): { text: string; ordered: boolean } | null {
+  private label(
+    numId: string,
+    level: number,
+  ): { text: string; ordered: boolean; indent?: ListIndent } | null {
     const levels = this.levels(numId);
     if (!levels) return null;
     const counts = this.counters.get(numId) ?? [];
@@ -516,13 +1028,14 @@ class Builder {
     counts[level] = (counts[level] ?? startOf(level) - 1) + 1;
     for (let deeper = level + 1; deeper < 9; deeper += 1) counts[deeper] = undefined;
     const own = levels[level] ?? { format: "decimal", text: `%${level + 1}.`, start: 1 };
-    if (own.format === "bullet") return { text: BULLETS[level % 3]!, ordered: false };
-    if (own.format === "none") return { text: "", ordered: false };
+    const indent = own.indent ? { indent: own.indent } : {};
+    if (own.format === "bullet") return { text: BULLETS[level % 3]!, ordered: false, ...indent };
+    if (own.format === "none") return { text: "", ordered: false, ...indent };
     const text = own.text.replace(/%([1-9])/g, (_, which: string) => {
       const at = Number(which) - 1;
       return formatNumber(counts[at] ?? startOf(at), levels[at]?.format ?? "decimal");
     });
-    return { text, ordered: true };
+    return { text, ordered: true, ...indent };
   }
 
   /** `text`, counted against the document's characters: its first part when it meets the bound. */
@@ -544,6 +1057,12 @@ class Builder {
       this.cut = true;
     }
     this.chars += shown.length;
+    if (this.pageField) {
+      // The number is drawn as its stored result's first words are.
+      if (this.pageField.text === "") this.pageField.marks = marks;
+      this.pageField.text += shown;
+      return;
+    }
     const here = pieces[pieces.length - 1]!;
     const last = here[here.length - 1];
     // Runs of the same marks are one run of text.
@@ -569,14 +1088,19 @@ class Builder {
           const href = rel?.external ? safeHref(rel.target) : null;
           const inner: Inline[][] = [[]];
           this.inlines(each, marks, inner);
-          const content = inner.flat();
           // A comment opens from a button. Never put that control inside a link.
-          pieces[pieces.length - 1]!.push({
-            kind: "link",
-            href: content.some((piece) => piece.kind === "comment" || piece.kind === "link")
-              ? null
-              : href,
-            content,
+          const safe = !inner
+            .flat()
+            .some((piece) => piece.kind === "comment" || piece.kind === "link");
+          // A link a page splits is a link on each part, as its paragraph is.
+          inner.forEach((content, at) => {
+            if (at > 0) {
+              const next: Inline[] = [];
+              if (this.rendered.has(content)) this.rendered.add(next);
+              pieces.push(next);
+            }
+            if (content.length)
+              pieces[pieces.length - 1]!.push({ kind: "link", href: safe ? href : null, content });
           });
           break;
         }
@@ -594,7 +1118,23 @@ class Builder {
           if (content) this.inlines(content, marks, pieces);
           break;
         }
-        case "w:fldSimple":
+        case "w:fldSimple": {
+          // Inside another field's code it is part of that field's instruction: nothing of it shows.
+          const field = this.framePageField(each.attrs["w:instr"] ?? "");
+          if (field) {
+            const first = child(each, "w:r");
+            this.pageField = {
+              kind: "page-field",
+              field,
+              text: "",
+              marks: first ? this.runMarks(first) : {},
+            };
+            pieces[pieces.length - 1]!.push(this.pageField);
+          }
+          this.inlines(each, marks, pieces);
+          if (field) this.pageField = null;
+          break;
+        }
         case "w:smartTag":
         case "w:customXml":
         case "w:dir":
@@ -619,11 +1159,42 @@ class Builder {
   }
 
   private run(r: XmlNode, pieces: Inline[][]) {
-    const rPr = child(r, "w:rPr");
     // Hidden text is hidden in Word too.
-    if (isOn(child(rPr, "w:vanish"))) return;
-    const marks = marksOf(rPr);
-    this.runContent(r, marks, pieces);
+    if (isOn(child(child(r, "w:rPr"), "w:vanish"))) return;
+    this.runContent(r, this.runMarks(r), pieces);
+  }
+
+  /**
+   * A run's marks, with its size and family: its character style's, base first, then its own. Its
+   * bold and italic: its paragraph's styles', then its character style's, then its own.
+   */
+  private runMarks(r: XmlNode): Marks {
+    const rPr = child(r, "w:rPr");
+    const own: { size?: number; family?: Family } = {};
+    const emphasis: Emphasis = { ...this.emphasis };
+    for (const style of this.style(child(rPr, "w:rStyle")?.attrs["w:val"]).reverse()) {
+      setRun(own, style.rPr, this.look.theme);
+      setEmphasis(emphasis, style.rPr);
+    }
+    setRun(own, rPr, this.look.theme);
+    setEmphasis(emphasis, rPr);
+    const { bold: _bold, italic: _italic, ...marks } = marksOf(rPr);
+    void _bold;
+    void _italic;
+    return {
+      ...marks,
+      ...(emphasis.bold ? { bold: true as const } : {}),
+      ...(emphasis.italic ? { italic: true as const } : {}),
+      ...own,
+    };
+  }
+
+  /**
+   * The page field a header's or footer's field of `code` is, where it shows: never inside another
+   * field's code, whose instruction it is part of, nor inside another page field's result.
+   */
+  private framePageField(code: string): PageField | null {
+    return this.inFrame && this.inCode === 0 && !this.pageField ? pageFieldOf(code) : null;
   }
 
   private runContent(r: XmlNode, marks: Marks, pieces: Inline[][]) {
@@ -633,19 +1204,42 @@ class Builder {
       if (each.name === "w:fldChar") {
         const type = each.attrs["w:fldCharType"];
         // Open fields kept as a stack, with a count of those still in their code: no search.
+        const open = this.fields.at(-1);
         if (type === "begin") {
-          this.fields.push("code");
+          this.fields.push({ state: "code", code: "", marks });
           this.inCode += 1;
-        } else if (type === "separate" && this.fields.at(-1) === "code") {
-          this.fields[this.fields.length - 1] = "result";
+        } else if (type === "separate" && open?.state === "code") {
+          open.state = "result";
           this.inCode -= 1;
-        } else if (type === "end" && this.fields.length) {
-          if (this.fields.pop() === "code") this.inCode -= 1;
+          // A header's or footer's page number or count: its stored result is kept to stand in
+          // where the sheets aren't known.
+          const field = this.framePageField(open.code);
+          if (field) {
+            open.page = true;
+            this.pageField = { kind: "page-field", field, text: "", marks };
+            here().push(this.pageField);
+          }
+        } else if (type === "end" && open) {
+          this.fields.pop();
+          if (open.state === "code") {
+            this.inCode -= 1;
+            // One written with no result of its own (no separator): a page field with nothing
+            // stored, which still shows the sheet's number or count where those are known.
+            const field = this.framePageField(open.code);
+            if (field) here().push({ kind: "page-field", field, text: "", marks: open.marks });
+          }
+          if (open.page) this.pageField = null;
         }
         continue;
       }
-      // A field's code is never read, let alone run: only the result the file stored shows.
-      if (this.inCode > 0) continue;
+      // A field's code is never run, and read only in a header or footer, a few characters of it,
+      // to know a page number or count. Only the result the file stored shows.
+      if (this.inCode > 0) {
+        const open = this.fields.at(-1);
+        if (each.name === "w:instrText" && this.inFrame && open?.state === "code")
+          open.code = (open.code + textOf(each)).slice(0, MAX_FIELD_CODE);
+        continue;
+      }
       switch (each.name) {
         case "w:t":
           this.text(textOf(each), marks, pieces);
@@ -655,6 +1249,14 @@ class Builder {
           break;
         case "w:noBreakHyphen":
           this.text("‑", marks, pieces);
+          break;
+        // Where Word last broke the page: a new page in the body's own text, nowhere else.
+        case "w:lastRenderedPageBreak":
+          if (this.inBody) {
+            const next: Inline[] = [];
+            this.rendered.add(next);
+            pieces.push(next);
+          }
           break;
         case "w:br":
           if (each.attrs["w:type"] === "page") pieces.push([]);
@@ -751,6 +1353,18 @@ class Builder {
   }
 }
 
+/** The most of a field's code read: enough to tell a page field from every other field. */
+const MAX_FIELD_CODE = 64;
+
+/**
+ * The page field a field's code is: a page number's (`PAGE`, `PAGE \* Arabic`, never `PAGEREF`)
+ * or the count of pages' (`NUMPAGES`); null for every other, which shows its stored result.
+ */
+function pageFieldOf(code: string): PageField | null {
+  const name = /^\s*(PAGE|NUMPAGES)(?:\s|\\|$)/i.exec(code)?.[1]?.toUpperCase();
+  return name === "PAGE" ? "page" : name === "NUMPAGES" ? "pages" : null;
+}
+
 const sameMarks = (a: Marks, b: Marks) =>
   a.bold === b.bold &&
   a.italic === b.italic &&
@@ -758,7 +1372,9 @@ const sameMarks = (a: Marks, b: Marks) =>
   a.strike === b.strike &&
   a.sup === b.sup &&
   a.sub === b.sub &&
-  a.highlight === b.highlight;
+  a.highlight === b.highlight &&
+  a.size === b.size &&
+  a.family === b.family;
 
 const textOf = (node: XmlNode): string =>
   node.children.map((each) => (typeof each === "string" ? each : "")).join("");
@@ -828,12 +1444,22 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
   };
 
   const styles = new Map<string, Style>();
-  for (const style of elements((await load("styles")) ?? emptyNode, "w:style")) {
+  const styleRoot = (await load("styles")) ?? emptyNode;
+  let defaultStyle: string | null = null;
+  for (const style of elements(styleRoot, "w:style")) {
+    const isDefault = ["1", "true", "on"].includes(style.attrs["w:default"] ?? "");
+    if (style.attrs["w:type"] === "paragraph" && isDefault)
+      defaultStyle ??= style.attrs["w:styleId"] ?? null;
     const pPr = child(style, "w:pPr");
     const numPr = child(pPr, "w:numPr");
     const outline = child(pPr, "w:outlineLvl")?.attrs["w:val"];
     const pageBefore = child(pPr, "w:pageBreakBefore");
+    const borders: TableBorders = {};
+    setBorders(borders, child(child(style, "w:tblPr"), "w:tblBorders"));
     styles.set(style.attrs["w:styleId"] ?? "", {
+      pPr,
+      rPr: child(style, "w:rPr"),
+      borders,
       pageBefore: pageBefore ? isOn(pageBefore) : null,
       name: child(style, "w:name")?.attrs["w:val"] ?? "",
       basedOn: child(style, "w:basedOn")?.attrs["w:val"] ?? null,
@@ -858,6 +1484,7 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
         format: child(lvl, "w:numFmt")?.attrs["w:val"] ?? "decimal",
         text: (child(lvl, "w:lvlText")?.attrs["w:val"] ?? "").slice(0, 40),
         start: intIn(child(lvl, "w:start")?.attrs["w:val"] ?? "1", 0, MAX_LIST_START) ?? 1,
+        ...levelIndent(child(child(lvl, "w:pPr"), "w:ind")),
       };
     }
     abstracts.set(abstract.attrs["w:abstractNumId"] ?? "", levels);
@@ -875,15 +1502,33 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     nums.set(num.attrs["w:numId"] ?? "", { levels, starts });
   }
 
+  const defaults = child(styleRoot, "w:docDefaults");
   const builder = new Builder(
     part,
     rels,
     styles,
     (numId) => nums.get(numId)?.levels ?? null,
     (numId, level) => nums.get(numId)?.starts.get(level) ?? null,
+    {
+      pPr: child(child(defaults, "w:pPrDefault"), "w:pPr"),
+      rPr: child(child(defaults, "w:rPrDefault"), "w:rPr"),
+      style: defaultStyle,
+      theme: themeFamilies(await load("theme").catch(() => null)),
+    },
   );
-  const blocks = builder.blocksOf(body, 0);
+  builder.inBody = true;
+  const walked = builder.blocksOf(body, 0);
+  builder.inBody = false;
   builder.comments.finish();
+  // The last section's settings are the body's own. A section that runs on gives no new page.
+  const sectPrs = [...builder.sectPrs, child(body, "w:sectPr")];
+  const starts = (page: Block) => startsPage(sectPrs[builder.sectionPages.get(page) ?? -1]);
+  const blocks = walked.filter((block) => {
+    if (builder.sectionPages.has(block)) return starts(block);
+    // A paragraph's own page where a section's had begun: kept only if the section runs on.
+    const standsFor = builder.standIns.get(block);
+    return standsFor === undefined || !starts(standsFor);
+  });
 
   // Notes, numbered in the order the text first refers to them. Each note part has relationships
   // of its own: a note's pictures and links are looked up there, never in the main part's.
@@ -907,6 +1552,12 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     }
   }
   notes.sort((a, b) => a.number - b.number);
+
+  const sections = sectPrs.map(layoutOf);
+  const { frames, parts } = await framesOf(zip, part, rels, sectPrs, sections, builder);
+  // A missing, invalid or oversized optional part must not hide the document itself.
+  const settings = await load("settings").catch(() => null);
+  const evenAndOdd = isOn(child(settings ?? undefined, "w:evenAndOddHeaders"));
 
   // The pictures inside the file, each only as a type a picture is drawn as, within its bound.
   const pictures: DocxDocument["pictures"] = [];
@@ -947,7 +1598,118 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     pictures,
     left: LEFT_ORDER.filter((each) => builder.left.has(each)),
     cut: builder.cut,
+    sections,
+    ...(parts.length
+      ? { frames, parts, ...(evenAndOdd ? { evenAndOdd: true as const } : {}) }
+      : {}),
   };
+}
+
+/** Where a header or footer sits from its page's edge, in points, when a section doesn't say. */
+const FRAME_DISTANCE = 36;
+
+/** The kinds of page a header or footer is for; a map, so no other name finds anything. */
+const FRAME_KINDS = new Map<string, keyof Frames>([
+  ["default", "default"],
+  ["first", "first"],
+  ["even", "even"],
+]);
+
+/**
+ * Each section's headers and footers, and the parts they draw, each part read once, in the same
+ * kinds as the body. A kind of page a section names no part for draws the section before's; one
+ * it names a part for draws that part, or nothing where the part shows nothing, is kept outside
+ * the file or can't be read.
+ */
+async function framesOf(
+  zip: Zip,
+  main: string,
+  rels: Map<string, Rel>,
+  sectPrs: Array<XmlNode | undefined>,
+  sections: PageLayout[],
+  builder: Builder,
+): Promise<{ frames: SectionFrames[]; parts: Block[][] }> {
+  const parts: Block[][] = [];
+  const numbers = new Map<string, number | null>();
+  const partFor = async (id: string | undefined): Promise<number | null> => {
+    const rel = rels.get(id ?? "");
+    if (!rel || rel.external) return null;
+    const name = resolveTarget(main, rel.target);
+    let number = numbers.get(name);
+    if (number === undefined) {
+      number = null;
+      const root = builder.cut ? null : await partOf(zip, name).catch(() => null);
+      if (root && shows(root)) {
+        const own = await relsOf(zip, name).catch(() => new Map<string, Rel>());
+        const blocks = builder.frame(root, name, own);
+        if (blocks.length) number = parts.push(blocks) - 1;
+      }
+      numbers.set(name, number);
+    }
+    return number;
+  };
+  const frames: SectionFrames[] = [];
+  let headers: Frames = {};
+  let footers: Frames = {};
+  for (const [index, sectPr] of sectPrs.entries()) {
+    headers = { ...headers };
+    footers = { ...footers };
+    for (const [into, reference] of [
+      [headers, "w:headerReference"],
+      [footers, "w:footerReference"],
+    ] as const)
+      for (const each of sectPr ? elements(sectPr, reference) : []) {
+        const kind = FRAME_KINDS.get(each.attrs["w:type"] ?? "default");
+        if (!kind) continue;
+        const number = await partFor(each.attrs["r:id"]);
+        if (number === null) delete into[kind];
+        else into[kind] = number;
+      }
+    const margins = child(sectPr, "w:pgMar");
+    const half = sections[index]!.height / 2;
+    const distance = (name: string) => {
+      const at = points(margins?.attrs[name], 0);
+      return at === null || at > half ? FRAME_DISTANCE : at;
+    };
+    frames.push({
+      header: distance("w:header"),
+      footer: distance("w:footer"),
+      headers,
+      footers,
+      ...(isOn(child(sectPr, "w:titlePg")) ? { titlePage: true as const } : {}),
+    });
+  }
+  return { frames, parts };
+}
+
+/** What a header or footer draws when it has any: words, a picture, a field (a page number). */
+const SHOWS = new Set(["w:drawing", "w:pict", "w:object", "w:fldSimple", "w:fldChar", "w:sym"]);
+
+/** Whether a header's or footer's part draws anything at all. */
+function shows(node: XmlNode): boolean {
+  for (const each of elements(node)) {
+    if (SHOWS.has(each.name)) return true;
+    if (each.name === "w:t" && textOf(each).trim() !== "") return true;
+    if (shows(each)) return true;
+  }
+  return false;
+}
+
+/** A numbering level's indent: its text's start and its number's hanging, where it gives a start. */
+function levelIndent(ind: XmlNode | undefined): { indent?: ListIndent } {
+  const start = points(ind?.attrs["w:start"] ?? ind?.attrs["w:left"], -MAX_TWIPS);
+  if (start === null) return {};
+  return { indent: { start, hanging: points(ind?.attrs["w:hanging"], 0) ?? 0 } };
+}
+
+/** The families of a theme's heading (major) and body (minor) fonts, from its Latin typefaces. */
+function themeFamilies(theme: XmlNode | null): ThemeFamilies {
+  const scheme = child(child(theme ?? undefined, "a:themeElements"), "a:fontScheme");
+  const family = (name: string) => {
+    const typeface = child(child(scheme, name), "a:latin")?.attrs.typeface;
+    return typeface ? familyOf(typeface) : null;
+  };
+  return { major: family("a:majorFont"), minor: family("a:minorFont") };
 }
 
 const emptyNode: XmlNode = { name: "", attrs: {}, children: [] };

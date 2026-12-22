@@ -32,13 +32,8 @@ import {
   type ArtifactRequest,
 } from "../src/work/ArtifactReader.tsx";
 import { ARTIFACT_WORDS, bodyOf, languageOf, metaLine, typeWords } from "../src/work/artifact.ts";
-import {
-  colourLines,
-  highlightLines,
-  linesOf,
-  MAX_HIGHLIGHT_CHARS,
-  type Node,
-} from "../src/work/highlight.ts";
+import { linesOf, MAX_HIGHLIGHT_CHARS } from "../src/work/code-lines.ts";
+import { colourLines, highlightLines, type Node } from "../src/work/highlight.ts";
 import { WorkLinksContext, type WorkLinks } from "../src/work/links.tsx";
 import { shownLevels, type Level } from "../src/work/FilesTab.tsx";
 import { PdfPageList } from "../src/work/PdfPages.tsx";
@@ -177,6 +172,18 @@ describe("F-307: the pane's words for each state", () => {
     );
     expect(large).not.toContain("Save reviews-draft.pdf");
     expect(large).not.toContain("pdf-pages");
+    // A host that saves it by its ids offers Save, and the line says to save it.
+    const saved = renderToStaticMarkup(
+      createElement(ArtifactView, {
+        ...viewProps({ status: "too-large", size: 9_437_184 }, { ...pdf, sizeBytes: 9_437_184 }),
+        savesByIds: true,
+      }),
+    );
+    expect(words(saved)).toContain(
+      "reviews-draft.pdf is 9 MB, too big to show here. Save it to open it in another app.",
+    );
+    expect(saved).not.toContain("so it can't be shown or saved here");
+    expect(saved).toContain('aria-label="Save reviews-draft.pdf"');
 
     const notGiven = view({ status: "not-handed-over" });
     expect(words(notGiven)).toContain(
@@ -187,6 +194,14 @@ describe("F-307: the pane's words for each state", () => {
     const none = view(contentPhase(zip, "application/zip", bytes("PK\u0003\u0004")), zip);
     expect(words(none)).toContain("There's no preview for this kind of file. Save");
     expect(words(none)).toContain("Name trail-photos.zip Type ZIP archive Size 861 B");
+
+    const badPng = file("broken.png", "application/octet-stream");
+    const broken = view(
+      contentPhase(badPng, "application/octet-stream", new Uint8Array([0x00, 0xff, 0x10, 0x20])),
+      badPng,
+    );
+    expect(words(broken)).toContain("This picture couldn't be drawn. Save");
+    expect(words(broken)).not.toContain("There's no preview for this kind of file.");
   });
 
   it('F-307 #1370: the head names the file on one line, its facts behind an "i", one Show in chat, and the whole-window button', () => {

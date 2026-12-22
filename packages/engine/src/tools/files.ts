@@ -17,20 +17,16 @@ import {
 import { join } from "node:path";
 import type { DirectRequest } from "../bots/work.ts";
 import type { EngineRecord } from "../record.ts";
+import { FILE_GONE } from "../wire/frames.ts";
+import { FILE_NOT_REMOVED_LINE } from "./file-not-removed.ts";
 import { servedType } from "./send-file.ts";
+
+export { FILE_NOT_REMOVED_LINE };
 
 /** A `task.file` read answers at most this many bytes of the file. */
 export const TASK_FILE_CHUNK_BYTES = 512 * 1024;
 
 const STORED = /^[0-9a-f]{64}$/;
-
-/**
- * What a sweep tells the engine's log when a file no task holds can't be removed for a reason other
- * than another program holding it open on Windows: never the file's name or path, nor the
- * system's words. The file stays, and each later sweep tries it again.
- */
-export const FILE_NOT_REMOVED_LINE =
-  "A file no task needs any more could not be removed; the engine tries again later.";
 
 export interface FileStore {
   /** Stores the bytes, kept from `sweep` until `release`; returns their hash. */
@@ -201,7 +197,14 @@ export function taskFileReader(record: EngineRecord, store: FileStore): DirectRe
     if (row === null) return { refused: "That file is not in the task." };
     const size = Number(row.size);
     const from = Math.min(offset as number, size);
-    const bytes = store.read(String(row.hash), from, Math.min(TASK_FILE_CHUNK_BYTES, size - from));
+    let bytes: Uint8Array;
+    try {
+      bytes = store.read(String(row.hash), from, Math.min(TASK_FILE_CHUNK_BYTES, size - from));
+    } catch (error) {
+      // Its bytes are no longer in the store: the file is gone, and says so (#3864).
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return { refused: FILE_GONE };
+      throw error;
+    }
     return {
       value: {
         name: row.name,

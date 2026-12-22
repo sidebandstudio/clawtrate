@@ -174,6 +174,8 @@ export async function startCodexDeviceSignIn(
     url: given.url,
     code: given.code,
     ended,
+    // Its own listener: `end` stops the one that reads what Codex says.
+    exited: new Promise((resolve) => void process.transport.onExit(() => resolve())),
     stop: () =>
       (stopping ??= (async () => {
         if (pending) {

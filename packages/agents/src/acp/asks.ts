@@ -7,6 +7,7 @@ import type { RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { cleanText } from "../text.ts";
 import { isRecord, text, type PermissionOption } from "./protocol.ts";
 import type { RpcId } from "./rpc.ts";
+import { toolItemId } from "./updates.ts";
 
 /** The longest prompt a card shows. */
 export const ASK_PROMPT_MAX_CHARS = 400;
@@ -29,6 +30,8 @@ export interface AcpAsk {
   reply(answers: readonly RequestAnswer[]): unknown;
   /** The agent's reply when the turn stops or ends before the person answered. */
   readonly cancelled: unknown;
+  /** The agent's id for the tool call it waits to run, when it names one. */
+  readonly toolCallId?: string;
 }
 
 /** One question of an agent's own form, with the value each option sends. */
@@ -96,9 +99,15 @@ export function permissionAsk(
     if (optionId === undefined || optionId === "") return [];
     return [{ optionId, name: shown(option.name, ASK_LABEL_MAX_CHARS, optionId) }];
   });
+  const callId = text(call.toolCallId);
+  const named = callId ? { toolCallId: callId } : {};
   if (options.length === 0)
-    return unreadable(call.title, fallback, PERMISSION_CANCELLED, PERMISSION_CANCELLED);
+    return {
+      ...unreadable(call.title, fallback, PERMISSION_CANCELLED, PERMISSION_CANCELLED),
+      ...named,
+    };
   return {
+    ...named,
     parts: [
       {
         kind: "approval",
@@ -167,6 +176,8 @@ export class OpenAsks {
       prompt: part.prompt,
       options: part.options,
       status: "open",
+      // The tool call's own work item, as the turn's updates show it: it waits, not works.
+      ...(ask.toolCallId === undefined ? {} : { itemId: toolItemId(turnId, ask.toolCallId) }),
     }));
     const asked: Asked = { rpcId, ask, turnId, answers: events.map(() => undefined), events };
     for (const event of events) this.#byEvent.set(event.id, asked);

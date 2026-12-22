@@ -143,7 +143,7 @@ describe("F-551: the thinking under the status line shows only with Show thinkin
         expect(view.phrase, `quiet ${quiet}, thinking ${thinking}`).toBe("Thinking");
         expect(view.thought, `quiet ${quiet}, thinking ${thinking}`).toBe(thinking ? text : null);
       }
-    // The phrase follows Show commands alone: the running card's words, or the kind of work.
+    // The phrase follows Show commands alone: a shell run is running commands, or the kind of work.
     const acting = run({ steps: [thinking(text), command] });
     for (const thinking of [false, true]) {
       expect(
@@ -151,7 +151,7 @@ describe("F-551: the thinking under the status line shows only with Show thinkin
       ).toBe("Using the computer");
       expect(
         statusLineFor(acting, transcript([acting]), { ...live, quiet: false, thinking }).phrase,
-      ).toBe(statusLineFor(acting, transcript([acting]), live).phrase);
+      ).toBe("Running commands");
     }
   });
 });

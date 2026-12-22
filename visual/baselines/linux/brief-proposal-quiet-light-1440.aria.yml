@@ -1,0 +1,11 @@
+- article "Evening brief":
+  - text: Marlow · Monday, Nov 16 · 5:38 PM
+  - heading "Evening brief" [level=2]
+  - paragraph:
+    - text: Read nothing.
+    - button "About what it read"
+  - region "Needs you":
+    - heading "Needs you" [level=3]
+    - paragraph: Nothing needs you.
+  - paragraph: "Marlow sends this brief weekdays at 8:00 AM New York. Next: Tomorrow."
+  - button "Edit"

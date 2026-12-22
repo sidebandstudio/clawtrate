@@ -12,17 +12,24 @@ import { createTask, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, sequences, serve, type Frame } from "./socket.ts";
 
 describe("the engine's server", () => {
-  it("says which computer it runs on in its welcome, when it was told", async () => {
+  it("#3616: the owner welcome offers account grants and names the computer when known", async () => {
     const computer = { host: "studio", os: "Testix 1.2", arch: "riscv64" };
     const told = await serve(testRecord(), { computer });
     const peer = await connect(told.port);
     peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
-    expect(await peer.next()).toMatchObject({ t: "welcome", computer });
+    expect(await peer.next()).toMatchObject({ t: "welcome", computer, connections: true });
 
     const untold = await serve(testRecord());
     const other = await connect(untold.port);
     other.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
     expect(await other.next()).not.toHaveProperty("computer");
+  });
+
+  it("#3866: the welcome says a bot is given the page edits are for and can name the one it revises", async () => {
+    const { port } = await serve(testRecord());
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await peer.next()).toMatchObject({ t: "welcome", pageRevisions: true });
   });
 
   it("refuses a first frame that is not hello, another protocol and a wrong secret, then closes", async () => {
@@ -85,6 +92,7 @@ describe("the engine's server", () => {
       committed: true,
       sequence: 1,
       made: ["id-1"],
+      at: expect.any(Number),
     });
     peer.send(create);
     expect(await peer.next()).toEqual({ ...first, committed: false });

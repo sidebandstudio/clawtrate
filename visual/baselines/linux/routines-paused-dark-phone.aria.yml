@@ -3,6 +3,10 @@
   - button "Back to bots"
   - heading "Routines" [level=1]
   - button "New routine"
+  - status:
+    - text: Paused “Morning digest”
+    - button "Undo"
+    - button "Dismiss notice"
   - group "Routine views":
     - button "Schedule" [pressed]
     - button "Calendar"
@@ -85,15 +89,12 @@
         - button "More for Morning digest"
   - region "Start from a template":
     - heading "Start from a template" [level=2]
-    - button "Use the Morning briefing template":
-      - strong: Morning briefing
-      - text: A plan for the day ahead.
     - button "Use the Reading roundup template":
       - strong: Reading roundup
-      - text: Highlights from saved articles.
-    - button "Use the Weekly review template":
-      - strong: Weekly review
-      - text: What changed and what’s next.
+      - text: This week's best writing on your work.
+    - button "Use the Weekly tidy-up template":
+      - strong: Weekly tidy-up
+      - text: Your bot cleans up its memory and skills.
   - paragraph: Routines on this Mac run only while Clawtrate is open.
-  - status: Paused Morning digest
+  - status: Paused “Morning digest”
 - status

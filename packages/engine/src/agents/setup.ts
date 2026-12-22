@@ -28,7 +28,12 @@ import {
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
-import { checkHome, homeChangedLine } from "../subscriptions/record.ts";
+import {
+  checkHome,
+  homeChangedLine,
+  signingInLine,
+  type Subscription,
+} from "../subscriptions/record.ts";
 import type { TurnClock } from "../turns/runner.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import {
@@ -373,7 +378,41 @@ export type SignInAnswer =
         | "not-supported"
         | "no-address"
         | "device-off";
+      /**
+       * With `signing-in`, when the one under way is for another of the agent's subscriptions: the
+       * sentence that says which. An app from before shows a sign-in that didn't finish.
+       */
+      line?: string;
+      /** With that `line`: the id of the subscription the one under way is for, for the app to name. */
+      subscription?: string;
     };
+
+/**
+ * What became of a sign-in, for whoever waits here for its end (`signInUntilEnded`). It never goes
+ * on the wire, where `SignInEnd` stays as it is, and it holds nothing the program showed.
+ * `stopped`: a person's Stop, or the end of what asked for it. `not-finished`: its program ended
+ * with no one signed in, which a closed page and a refused one both are. `needs-code`: the agent's
+ * page can't sign this engine in, only a code can.
+ */
+export type SignInOutcome =
+  | "signed-in"
+  | "already"
+  | "stopped"
+  | "timed-out"
+  | "not-finished"
+  | "could-not-start"
+  | "not-found"
+  | "needs-code"
+  | "not-supported";
+
+/** What an end kept for the row says to whoever waits, when nothing more is known. */
+const OUTCOME_OF: Readonly<Record<SignInEnd, SignInOutcome>> = {
+  finished: "signed-in",
+  expired: "timed-out",
+  "not-finished": "not-finished",
+  "code-refused": "not-finished",
+  failed: "not-finished",
+};
 
 /** A subscription's look: its program's state, its own models as kept, and its sign-in's. */
 export interface SubscriptionLook extends Pick<ShellAgent, "models" | "modelsListed" | "modelsAt"> {
@@ -416,6 +455,12 @@ export interface AgentWork {
     agent: BotAgent;
     isDefault: boolean;
   }): SubscriptionSignIn | undefined;
+  /**
+   * Whether the last finished look of a named subscription, given as the record has it, found it
+   * signed in. It reads nothing from the record, so a write can ask it while it decides, where
+   * `signInOf` can't be called.
+   */
+  foundSignedIn(subscription: Subscription): boolean;
   /** `listener` is called when what `list` shows has changed; the function returned stops it. */
   subscribe(listener: () => void): () => void;
   /** Looks at each agent's default subscription. */
@@ -434,10 +479,27 @@ export interface AgentWork {
   close(): Promise<void>;
   /**
    * Ends the sign-in the engine started for subscription `id`, if one runs, and waits up to
-   * `SIGN_IN_END_WAIT_MS` for its program to end: true once it has, or when none ran; false when it
-   * had not by then. Nothing is looked at after. For a subscription being removed.
+   * `SIGN_IN_END_WAIT_MS` for its program to exit, also when that sign-in was ended before this:
+   * true once it has, or when none runs; false when it had not by then. A sign-in with Codex's code
+   * that ended before Codex gave the code is not waited for. Nothing is looked at after. For a
+   * subscription being removed.
    */
   endSignInOf(id: string): Promise<boolean>;
+  /**
+   * Ends every sign-in the device sessions `ids` started, as their own stop does, for sessions that
+   * have ended. Once its program has exited, its subscription is looked at again.
+   */
+  endSignInsBy(ids: readonly string[]): void;
+  /**
+   * The sign-in `agent.sign-in` starts for the subscription `id` (an agent's own has the agent's
+   * id), waited for until it has really ended. One already under way for it, whoever started it, is
+   * waited for instead of a second; while one of the agent's others runs, or the program of an
+   * ended one is still exiting, `line` says which, and a refused one (its folder moved or changed,
+   * the subscription gone) gives the refusal as `line`.
+   * Aborting `signal` ends the sign-in this call started, also while it is still starting; for one
+   * it only waits for, it ends the wait alone.
+   */
+  signInUntilEnded(id: string, signal: AbortSignal): Promise<SignInOutcome | { line: string }>;
 }
 
 /** What is looked at: a subscription's program, on its home when it has one. */
@@ -503,12 +565,33 @@ interface SignIn {
    * Set once its program has started: only then does it show, and only then is its end kept.
    * `exited` settles once it has ended, the device way with how.
    */
-  child: { readonly exited: Promise<unknown>; end(): Promise<void> } | undefined;
+  child:
+    | {
+        readonly exited: Promise<unknown>;
+        end(): Promise<void>;
+        /** The device way: its program's own exit, which comes after `exited`. */
+        readonly gone?: Promise<void>;
+      }
+    | undefined;
   away?: Away;
   over: boolean;
   cancel: (() => void)[];
   /** Ends every wait of it at once. */
   stop: () => void;
+  /** Settles once, with what became of it, for `signInUntilEnded`; the first `tell` counts. */
+  readonly ended: Promise<SignInOutcome | { line: string }>;
+  readonly tell: (outcome: SignInOutcome | { line: string }) => void;
+}
+
+/**
+ * The program of a sign-in that is over, while it may still run; none for one with Codex's code
+ * that ended before Codex gave the code.
+ */
+interface Leaving {
+  /** Settles once it has exited. */
+  readonly exited: Promise<unknown>;
+  /** Then once no look from before that runs: such a look can't say how it left things. */
+  readonly clear: Promise<void>;
 }
 
 /**
@@ -615,6 +698,13 @@ const starterOf = (caller: Caller | undefined): string | null => caller?.deviceI
  */
 const ASK_FIRST_UNCHECKED: readonly string[] = ["copilot"];
 
+/** Whether the engine can hold a bot on `agent` to ask before changes. */
+export const canAskFirst = (agents: ReadonlyMap<string, AgentAdapter>, agent: unknown): boolean =>
+  typeof agent === "string" &&
+  // A stand-in with no capabilities says nothing of its own asks.
+  agents.get(agent)?.capabilities?.().ownPermissions !== true &&
+  !ASK_FIRST_UNCHECKED.includes(agent);
+
 export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const { record, agents, env, cwd, clock, setUp } = options;
   const platform = setUp?.platform ?? process.platform;
@@ -683,10 +773,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     // Once: a check that finds the change retires it as it records it, and the caller after.
     if (signIn.over) return;
     signIn.over = true;
+    signIn.tell("not-finished");
     signIn.stop();
     for (const cancel of signIn.cancel) cancel();
     signIn.cancel = [];
     if (signIns.get(target.id) === signIn) signIns.delete(target.id);
+    leave(target, signIn);
     void signIn.child?.end();
     changed();
   };
@@ -728,6 +820,35 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   /** Installs whose installer has started: only they show `installing`. */
   const installersRunning = new Set<BotAgent>();
   const signIns = new Map<string, SignIn>();
+  /** By subscription, its last sign-in to end, until that one's program has exited. */
+  const leaving = new Map<string, Leaving>();
+  const leave = (target: Target, { child }: SignIn): void => {
+    if (child === undefined) return;
+    const exited = child.gone ?? child.exited;
+    const clear = exited
+      .then(() => looks.get(lookKey(target)))
+      .then(() => {
+        if (leaving.get(target.id) === left) leaving.delete(target.id);
+      });
+    const left: Leaving = { exited, clear };
+    leaving.set(target.id, left);
+  };
+  /** Whether `done` settles before `SIGN_IN_END_WAIT_MS` is up. */
+  const inTime = async (done: Promise<unknown>): Promise<boolean> => {
+    let cancel = (): void => {};
+    const late = new Promise<false>((resolve) => {
+      cancel = clock.after(SIGN_IN_END_WAIT_MS, () => resolve(false));
+    });
+    const settled = await Promise.race([done.then(() => true), late]);
+    cancel();
+    return settled;
+  };
+  /** Why another sign-in is refused while the one for `target` runs or its program still exits. */
+  const heldLine = ({ agent, id, home }: Target): string =>
+    signingInLine(
+      agent,
+      home === undefined ? undefined : record.view((state) => state.subscription(id)?.name),
+    );
   /** How each subscription's last sign-in ended, with the folder it was of (null for a default). */
   const lastSignIns = new Map<string, { end: SignInEnd; identity: string | null; id: string }>();
   const listeners = new Set<() => void>();
@@ -782,10 +903,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
         ...storedModels(agent),
         lookedAt: seen?.lookedAt ?? null,
-        // A stand-in with no capabilities says nothing of its own asks.
-        canAskFirst:
-          agents.get(agent)?.capabilities?.().ownPermissions !== true &&
-          !ASK_FIRST_UNCHECKED.includes(agent),
+        canAskFirst: canAskFirst(agents, agent),
         // Only a kind whose line the engine runs; a person-run line is shown, never run here.
         canInstall: canInstallHere && known && installedBy(agent) === "engine",
         canSignIn: canSignInHere && canSignIn && known,
@@ -816,12 +934,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const seen = subscription.isDefault ? defaults.get(subscription.agent) : namedSeen(key);
     // A default look that did not finish keeps the last finished one's state; with none, unchecked.
     const state = seen?.state ?? "unchecked";
+    const lastSignIn = lastOf(key);
     return {
       state,
       ...(seen?.plan === undefined ? {} : { plan: seen.plan }),
       ...(seen?.signedOutBecause === undefined ? {} : { signedOutBecause: seen.signedOutBecause }),
       signingIn: activeOf(key)?.child !== undefined,
-      lastSignIn: lastOf(key),
+      lastSignIn,
+      // Its mark, with the end it is of: none without one, as for a folder no longer there.
+      ...(lastSignIn === null ? {} : { lastSignInId: lastSignIns.get(key)?.id ?? null }),
     };
   };
 
@@ -844,6 +965,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           namedSeen(id)?.identity,
           activeOf(id)?.child !== undefined,
           lastOf(id),
+          lastSignIns.get(id)?.id,
         ]),
     ]);
   let lastShown = shown();
@@ -1162,11 +1284,19 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   /**
    * Ends the sign-in: its timers, then its program by its own handle; looks once more unless a look
-   * ended it. Its end is kept only when a program was started.
+   * ended it. Its end is kept only when a program was started. `outcome` tells whoever waits for it
+   * more than the row's `end` can say.
    */
-  const endSignIn = (target: Target, signIn: SignIn, end: SignInEnd, looked: boolean): void => {
+  const endSignIn = (
+    target: Target,
+    signIn: SignIn,
+    end: SignInEnd,
+    looked: boolean,
+    outcome: SignInOutcome = OUTCOME_OF[end],
+  ): void => {
     if (signIn.over) return;
     signIn.over = true;
+    signIn.tell(outcome);
     signIn.stop();
     for (const cancel of signIn.cancel) cancel();
     signIn.cancel = [];
@@ -1176,6 +1306,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       lastSignIns.set(target.id, { end, identity: target.identity ?? null, id: signIn.id });
     }
     changed();
+    leave(target, signIn);
     void signIn.child?.end().then(() => {
       // Never a look of a folder other than the one it signed in.
       if (!looked && !closed && !replaced(target)) void look(target);
@@ -1201,7 +1332,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   ): void => {
     signIn.cancel.push(
       signIn.away === undefined
-        ? clock.after(SIGN_IN_DEADLINE_MS, () => endSignIn(target, signIn, "not-finished", false))
+        ? clock.after(SIGN_IN_DEADLINE_MS, () =>
+            endSignIn(target, signIn, "not-finished", false, "timed-out"),
+          )
         : clock.after(AWAY_SIGN_IN_LIMIT_MS, () => endSignIn(target, signIn, "expired", false)),
     );
     const next = (): void => {
@@ -1268,14 +1401,37 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   /**
    * A sign-in of `target`; with `by`, an away one, which belongs to that device session (or, null,
-   * to the owner) from the start.
+   * to the owner) from the start. `byPage`: none is started where the page would sign the person in
+   * and leave this engine out, as the look says; Settings offers the way with a code there.
    */
-  const signIn = async (target: Target, by?: string | null): Promise<SignInAnswer> => {
+  const signIn = async (
+    target: Target,
+    by?: string | null,
+    byPage = false,
+  ): Promise<SignInAnswer> => {
     // One of a folder replaced since is retired first: it holds nothing of the folder now there.
     const held = signIns.get(target.id);
     if (held !== undefined && stale(held.target)) dropStale(held.target, held);
     if (signIns.has(target.id)) return { result: "failed", reason: "signing-in" };
+    // One page of an agent at a time, whichever subscription it is for: with two open, a person can
+    // sign the wrong account in to one.
+    for (const other of [...signIns.values()]) {
+      if (other.target.agent !== target.agent) continue;
+      if (stale(other.target)) {
+        dropStale(other.target, other);
+        continue;
+      }
+      return {
+        result: "failed",
+        reason: "signing-in",
+        line: heldLine(other.target),
+        subscription: other.target.id,
+      };
+    }
     // Held from now, before any wait: a second call finds it. It shows once its program starts.
+    const { promise: ended, resolve: tell } = Promise.withResolvers<
+      SignInOutcome | { line: string }
+    >();
     const going: SignIn = {
       id: randomUUID(),
       target,
@@ -1283,6 +1439,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       over: false,
       cancel: [],
       stop: () => {},
+      ended,
+      tell,
     };
     if (by !== undefined) {
       const way = agents.get(target.agent)?.deviceSignIn === undefined ? "paste" : "device";
@@ -1290,10 +1448,26 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     }
     const stopped = new Promise<"stopped">((resolve) => (going.stop = () => resolve("stopped")));
     signIns.set(target.id, going);
-    const release = (): void => {
+    const release = (outcome: SignInOutcome | { line: string } = "could-not-start"): void => {
       going.over = true;
+      tell(outcome);
       if (signIns.get(target.id) === going) signIns.delete(target.id);
     };
+    // The program of the one before may still be exiting: this one waits for that, never for long.
+    const before = leaving.get(target.id);
+    if (before !== undefined) {
+      const left = await inTime(Promise.race([before.clear, stopped]));
+      if (going.over || closed) return { result: "failed", reason: "could-not-start" };
+      if (!left) {
+        release({ line: heldLine(target) });
+        return { result: "failed", reason: "signing-in" };
+      }
+      // Its folder replaced while it waited: nothing is looked at or started on the one now there.
+      if (stale(target)) {
+        release();
+        return { result: "failed", reason: "could-not-start" };
+      }
+    }
     // Started only when a look just before, that finished, says the program is there and not
     // signed in, or there with nothing said of its sign-in.
     const looked = await Promise.race([look(target), stopped]);
@@ -1301,11 +1475,16 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return { result: "failed", reason: "could-not-start" };
     const startable = looked.state === "not-signed-in" || looked.state === "unknown";
     if (!looked.finished || !startable) {
-      release();
+      const there = looked.state === "ready" ? "already" : "not-found";
+      release(looked.finished ? there : "could-not-start");
       if (!looked.finished) return { result: "failed", reason: "could-not-start" };
       return looked.state === "ready"
         ? { result: "already" }
         : { result: "failed", reason: "not-found" };
+    }
+    if (byPage && looked.signedOutBecause === "unreachable") {
+      release("needs-code");
+      return { result: "failed", reason: "could-not-start" };
     }
     // Checked again once the look is in: nothing is started on a folder other than the one asked.
     if (stale(target)) {
@@ -1327,7 +1506,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       return { result: "failed", reason: "could-not-start" };
     }
     if (launch === undefined) {
-      release();
+      release("not-found");
       return { result: "failed", reason: "not-found" };
     }
     if (away) return pasteSignIn(target, going, launch, release);
@@ -1425,7 +1604,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       dropStale(target, going);
       return { result: "failed", reason: "could-not-start" };
     }
-    going.child = { exited: device.ended, end: () => device.stop() };
+    going.child = { exited: device.ended, end: () => device.stop(), gone: device.exited };
     const expiresAt = clock.now() + AWAY_SIGN_IN_LIMIT_MS;
     changed();
     waitForSignIn(target, going, going.child);
@@ -1462,21 +1641,71 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
 
   const notAvailable = { refused: "This engine does not set agents up." };
 
+  /** A sign-in on this computer: the agent's own page, opened by its own program (`agent.sign-in`). */
+  const signInHere = async (
+    payload: Record<string, unknown>,
+    byPage = false,
+  ): Promise<{ value: SignInAnswer } | { refused: string }> => {
+    if (closed) return CLOSING;
+    if (setUp === undefined) return notAvailable;
+    if (payload.away !== undefined) return AWAY_ELSEWHERE;
+    const target = signInTarget(payload);
+    if (typeof target === "string") return { refused: target };
+    // A sign-in the person runs in a terminal of their own is never started here.
+    if (signedInBy(target.agent) !== "engine")
+      return { value: { result: "failed", reason: "not-supported" } };
+    if (agents.get(target.agent)?.signInLaunch === undefined) return notAvailable;
+    if (!canSignInHere) return { value: { result: "failed", reason: "not-supported" } };
+    const answer = await signIn(target, undefined, byPage);
+    return closed ? CLOSING : { value: answer };
+  };
+
+  const signInUntilEnded: AgentWork["signInUntilEnded"] = async (id, signal) => {
+    const cut = new Promise<"stopped">((resolve) => {
+      if (signal.aborted) resolve("stopped");
+      else signal.addEventListener("abort", () => resolve("stopped"), { once: true });
+    });
+    if (closed || signal.aborted) return "stopped";
+    const going = activeOf(id);
+    if (going !== undefined) return Promise.race([going.ended, cut]);
+    const answering = signInHere({ subscription: id }, true);
+    // `signIn` holds its place before its first wait, so this is the one just asked for.
+    const mine = signIns.get(id);
+    if (mine === undefined) {
+      const answer = await answering;
+      // Refused (its folder moved or changed, the subscription gone): the refusal's own sentence.
+      if ("refused" in answer) return { line: answer.refused };
+      const line = answer.value.result === "failed" ? answer.value.line : undefined;
+      return line === undefined ? "not-supported" : { line };
+    }
+    void cut.then(() => endSignIn(mine.target, mine, "not-finished", false, "stopped"));
+    return Promise.race([mine.ended, answering.then(() => mine.ended)]);
+  };
+
   return {
     list,
     signInOf,
+    signInUntilEnded,
+    foundSignedIn({ id, homeChanged, homeIdentity }) {
+      const seen = named.get(id);
+      return seen?.state === "ready" && !homeChanged && seen.identity === homeIdentity;
+    },
     async endSignInOf(id) {
       const going = signIns.get(id);
-      if (going === undefined) return true;
-      endSignIn(going.target, going, "not-finished", true);
-      if (going.child === undefined) return true;
-      let cancel = (): void => {};
-      const late = new Promise<false>((resolve) => {
-        cancel = clock.after(SIGN_IN_END_WAIT_MS, () => resolve(false));
-      });
-      const ended = await Promise.race([going.child.exited.then(() => true), late]);
-      cancel();
-      return ended;
+      if (going !== undefined) endSignIn(going.target, going, "not-finished", true, "stopped");
+      const left = leaving.get(id);
+      return left === undefined || inTime(left.exited);
+    },
+    endSignInsBy(ids) {
+      for (const going of signIns.values()) {
+        const { target, away } = going;
+        if (going.over || typeof away?.by !== "string" || !ids.includes(away.by)) continue;
+        endSignIn(target, going, "not-finished", true);
+        if (going.child === undefined) continue;
+        void leaving.get(target.id)!.clear.then(() => {
+          if (!closed && !replaced(target)) void look(target);
+        });
+      }
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -1558,20 +1787,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const answer = await installing;
         return closed ? CLOSING : { value: answer };
       },
-      async "agent.sign-in"(payload) {
-        if (closed) return CLOSING;
-        if (setUp === undefined) return notAvailable;
-        if (payload.away !== undefined) return AWAY_ELSEWHERE;
-        const target = signInTarget(payload);
-        if (typeof target === "string") return { refused: target };
-        // A sign-in the person runs in a terminal of their own is never started here.
-        if (signedInBy(target.agent) !== "engine")
-          return { value: { result: "failed", reason: "not-supported" } };
-        if (agents.get(target.agent)?.signInLaunch === undefined) return notAvailable;
-        if (!canSignInHere) return { value: { result: "failed", reason: "not-supported" } };
-        const answer = await signIn(target);
-        return closed ? CLOSING : { value: answer };
-      },
+      "agent.sign-in": (payload) => signInHere(payload),
       async "agent.sign-in.stop"(payload) {
         if (closed) return CLOSING;
         if (setUp === undefined) return notAvailable;
@@ -1579,7 +1795,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (typeof target === "string") return { refused: target };
         const going = activeOf(target.id);
         if (going === undefined) return { value: { result: "none" } };
-        endSignIn(target, going, "not-finished", false);
+        endSignIn(target, going, "not-finished", false, "stopped");
         return { value: { result: "stopped" } };
       },
       // A sign-in for a person at another computer: nothing opens here, and what the person needs
@@ -1587,6 +1803,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       async "agent.sign-in.away"(payload, _signal, caller) {
         if (closed) return CLOSING;
         if (setUp === undefined) return notAvailable;
+        if (caller?.removed?.()) return NOT_YOURS;
         const target = signInTarget(payload);
         if (typeof target === "string") return { refused: target };
         if (signedInBy(target.agent) !== "engine")
@@ -1624,7 +1841,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (going === undefined) return { value: { result: "none" } };
         const by = starterOf(caller);
         if (going.away === undefined || (by !== null && going.away.by !== by)) return NOT_YOURS;
-        endSignIn(target, going, "not-finished", false);
+        endSignIn(target, going, "not-finished", false, "stopped");
         return { value: { result: "stopped" } };
       },
     },
@@ -1635,6 +1852,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       unwatchFolders();
       const ending = [...signIns.values()].map((going) => {
         going.over = true;
+        going.tell("stopped");
         going.stop();
         for (const cancel of going.cancel) cancel();
         going.cancel = [];

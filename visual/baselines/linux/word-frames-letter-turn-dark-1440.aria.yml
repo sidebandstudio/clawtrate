@@ -1,0 +1,183 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
+    - group "You":
+      - paragraph: Send the essay with its running head, the autumn letter, the booklet and the notice.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here they are.
+    - button "ravine-essay-headed.docx, Word document, 12 KB. Open in the Work pane.": ravine-essay-headed.docx Word document · 12 KB
+    - button "Save ravine-essay-headed.docx": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "ravine-essay-headed-unmarked.docx, Word document, 12 KB. Open in the Work pane.": ravine-essay-headed-unmarked.docx Word document · 12 KB
+    - button "Save ravine-essay-headed-unmarked.docx": Save
+    - status
+    - button "ravine-essay-counted.docx, Word document, 12 KB. Open in the Work pane.": ravine-essay-counted.docx Word document · 12 KB
+    - button "Save ravine-essay-counted.docx": Save
+    - status
+    - button "autumn-letter.docx, Word document, 10 KB. Open in the Work pane.": autumn-letter.docx Word document · 10 KB
+    - button "Save autumn-letter.docx": Save
+    - status
+    - button "ridge-booklet.docx, Word document, 9.1 KB. Open in the Work pane.": ridge-booklet.docx Word document · 9.1 KB
+    - button "Save ridge-booklet.docx": Save
+    - status
+    - button "crew-notice.docx, Word document, 14 KB. Open in the Work pane.": crew-notice.docx Word document · 14 KB
+    - button "Save crew-notice.docx": Save
+    - status
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- complementary "Work":
+  - separator "Work pane width"
+  - button "Bot settings"
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Details"
+  - tabpanel "Library":
+    - button "Back to this task's files"
+    - heading "autumn-letter.docx" [level=3]
+    - button "About autumn-letter.docx"
+    - button "Outline"
+    - button "Find in this file"
+    - button "Save autumn-letter.docx"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 8 of 10
+    - button "Next file"
+    - region "autumn-letter.docx":
+      - group "Page 1 of 3":
+        - paragraph: Alder Creek Volunteers
+        - paragraph: Mill Lane Field Station · Alder Creek
+        - paragraph: 3 December 2026
+        - paragraph: To every member of the survey crew,
+        - paragraph: Thank you for a good summer on the creek. Between June and September you took two hundred and twelve readings at the three sites, labelled every bottle at the bank, and kept the day sheets dry through two storms. This letter sets out what the autumn survey asks of you, when it runs, and what to bring.
+        - paragraph: The autumn survey repeats the summer's readings at the footbridge, the orchard bend and the culvert, and adds a fourth site where the storm drain joins the creek below the ridge road. The road crew has agreed to show us where the drain begins.
+        - paragraph: A volunteer group of the Alder Creek watershed · alder-creek.example
+      - group "Page 2 of 3":
+        - paragraph: Autumn survey letter, page 2
+        - heading "When it runs" [level=1]
+        - paragraph: The survey runs over the first two weekends of October. Each crew takes one morning at one site and reads it at nine, as in the summer, so that the two seasons can be compared reading by reading.
+        - paragraph: If a storm of more than ten millimetres comes during the week before, the culvert crew reads its site again on the Monday after. A message goes round the evening before if that is needed.
+        - heading "What to bring" [level=1]
+        - paragraph: Waders, gloves, a flask of water, the clipboard from the field station and a pencil, not a pen. Bottles, labels and the probe are in the station's cold store, in the crate marked for your site.
+        - paragraph: Page 2 of 3
+      - group "Page 3 of 3":
+        - paragraph: Autumn survey letter, page 3
+        - heading "After the survey" [level=1]
+        - paragraph: Bring the samples back to the station the same morning and leave the day sheet in the tray by the freezer. The results go out with the winter letter, with the summer's beside them.
+        - paragraph: With thanks from the survey leads,
+        - paragraph: The Alder Creek Volunteers
+        - paragraph: Page 3 of 3
+  - status
+- status

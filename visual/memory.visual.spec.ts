@@ -1,119 +1,354 @@
 import { test, type Page } from "@playwright/test";
-// A bot's memory on the engine. The fixture's memory is made up.
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
-import { onEngine } from "./routines-helpers.ts";
+// A bot's memory on the engine: About you, what the bot remembers and each conversation's notes,
+// each item with who saved it and when, edited, forgotten and added from the page, the bot's
+// "Uses your profile" switch, and Forget on a "Remembered" row in the chat. The fixture's memory
+// is made up (apps/desktop/src/fixture/memory.ts).
+import type { ClawtrateState, Transcript } from "../packages/core/src/index.ts";
+import type { Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
+import type { TaskRecord } from "../packages/engine-client/src/fold/record.ts";
+import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { onEngine, TASK, type Fixture } from "./link-chips-helpers.ts";
 
-const PIP = "bot=pip&task=agent:pip:week";
+const PROFILE_ITEM = "Accepted a summer internship in Lisbon, starting in June.";
+const BOT_ITEM = "Keep the media box disk under 80% full.";
+const OLD_ITEM = "Run the checks before opening a pull request.";
 
-async function openMemory(page: Page, bot: string, access: "read" | "admin") {
-  await openFixture(page, `scene=main&${bot}&panel=open&tab=settings&access=${access}`);
+async function openSettings(page: Page, access: "read" | "admin", usesProfile = true) {
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=open&tab=settings&access=${access}`);
   await onEngine(page);
-  await page.getByRole("button", { name: "Memory", exact: true }).click();
-  return page.getByTestId("memory-page");
+  // Otto's record keeps the switch; a `setBotUsesProfile` the fixture takes is its record's.
+  await page.evaluate((usesProfile) => {
+    const fixture = (window as unknown as { clawtrateFixture: Fixture })
+      .clawtrateFixture as Fixture & {
+      invoke(command: { type: string; on?: boolean }): Promise<unknown>;
+    };
+    const record = (on: boolean) =>
+      fixture.setState((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, usesProfile: on } : bot)),
+      }));
+    record(usesProfile);
+    const invoke = fixture.invoke.bind(fixture);
+    fixture.invoke = async (command) => {
+      if (command.type !== "setBotUsesProfile") return invoke(command);
+      record(command.on!);
+    };
+  }, usesProfile);
 }
+
+async function openMemory(page: Page, access: "read" | "admin" = "admin", usesProfile = true) {
+  await openSettings(page, access, usesProfile);
+  await page.getByRole("button", { name: "Memory", exact: true }).click();
+  const memory = page.getByTestId("memory-page");
+  await expect(memory.getByText(OLD_ITEM)).toBeVisible();
+  return memory;
+}
+
+const group = (page: Page, name: string) =>
+  page
+    .getByTestId("memory-page")
+    .locator("section")
+    .filter({
+      has: page.getByRole("heading", { name, exact: true }),
+    });
 
 for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
   test.describe(size.name, () => {
     test.use(contextFor(size));
 
-    test("F-211: a bot's memory is what it knows about you and what it remembers", async ({
+    test("F-211: a bot's memory is About you, what it remembers and each conversation's notes, each with who saved it and when", async ({
       page,
     }) => {
-      const memory = await openMemory(page, OTTO_DISK, "admin");
-      await expect(
-        memory.getByRole("heading", { name: "What Otto knows about you" }),
-      ).toBeVisible();
-      await expect(memory.getByRole("heading", { name: "What Otto remembers" })).toBeVisible();
-      await expect(memory.getByText("Run the checks before opening a pull request.")).toBeVisible();
+      const memory = await openMemory(page);
+      const headings = memory.getByRole("heading", { level: 4 });
+      await expect(headings).toHaveText(["About you", "Otto remembers", "This conversation"]);
+      await expect(memory.getByText("Shared with every bot that uses your profile.")).toBeVisible();
+      const about = group(page, "About you")
+        .getByRole("listitem")
+        .filter({ hasText: PROFILE_ITEM });
+      await expect(about.locator("small")).toHaveText("Pip in Plan the week · 3:10 PM");
+      const own = group(page, "Otto remembers").getByRole("listitem");
+      await expect(own.filter({ hasText: OLD_ITEM }).locator("small")).toHaveText(/^Earlier · /);
+      await expect(own.filter({ hasText: BOT_ITEM }).locator("small")).toHaveText(
+        "Otto in Disk almost full on the media box · 5:36 PM",
+      );
+      const notes = group(page, "This conversation");
+      await expect(notes.getByRole("heading", { level: 5 })).toHaveText([
+        "Disk almost full on the media box",
+        "Weekly backup check",
+      ]);
       await expect(memory.getByText(/\.md\b/)).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`memory-items-${size.name}.png`);
     });
 
-    test("F-211: a file holding only its template shows nothing saved yet", async ({ page }) => {
-      const memory = await openMemory(page, PIP, "admin");
-      await expect(memory.getByText("Nothing saved yet.")).toHaveCount(2);
-      await expect(memory.getByText(/User Model|directive/)).toHaveCount(0);
+    test("F-211: a file the engine couldn't read says so in its own group, and the others stay usable", async ({
+      page,
+    }) => {
+      await openSettings(page, "admin");
+      // The engine lists Otto's MEMORY.md as unread, too large, and the other files' items.
+      await page.evaluate(() => {
+        type Listed = { items: Array<{ file: string }>; unread: unknown[] };
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & {
+          invoke(command: { type: string }): Promise<unknown>;
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type !== "listMemoryItems") return answer;
+          const { items } = answer as Listed;
+          return {
+            items: items.filter((item) => item.file !== "MEMORY.md"),
+            unread: [{ scope: "bot", file: "MEMORY.md", reason: "The file is too large." }],
+          };
+        };
+      });
+      await page.getByRole("button", { name: "Memory", exact: true }).click();
+      const memory = page.getByTestId("memory-page");
+      const remembers = group(page, "Otto remembers");
+      await expect(remembers.getByRole("alert")).toHaveText(
+        "Couldn't read this. The file is too large. Try again",
+      );
+      await expect(remembers.getByText("Nothing saved yet.")).toHaveCount(0);
+      await expect(memory.getByRole("alert")).toHaveCount(1);
+      await expect(group(page, "About you").getByText(PROFILE_ITEM)).toBeVisible();
+      await expect(group(page, "This conversation").getByRole("listitem")).toHaveCount(2);
       await settle(page);
-      await expect(page).toHaveScreenshot(`memory-empty-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`memory-unread-${size.name}.png`);
     });
 
     test("F-211: a connection that only reads sees the items and no controls", async ({ page }) => {
-      const memory = await openMemory(page, OTTO_DISK, "read");
-      await expect(memory.getByText("Run the checks before opening a pull request.")).toBeVisible();
-      await expect(memory.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+      const memory = await openMemory(page, "read");
+      await expect(memory.getByText(PROFILE_ITEM)).toBeVisible();
+      await expect(memory.getByRole("button", { name: /^(Edit|Forget)$/ })).toHaveCount(0);
       await expect(memory.getByRole("button", { name: /^Add/ })).toHaveCount(0);
-      await expect(memory.getByRole("button", { name: /access/ })).toHaveCount(0);
       await settle(page);
       await expect(page).toHaveScreenshot(`memory-read-${size.name}.png`);
     });
 
-    test("F-212: an admin can edit a stored memory item", async ({ page }) => {
-      const memory = await openMemory(page, OTTO_DISK, "admin");
-      const original = "Run the checks before opening a pull request.";
-      await memory
+    test("F-212: an item is edited in place, and then saved as yours", async ({ page }) => {
+      const memory = await openMemory(page);
+      await group(page, "Otto remembers")
         .getByRole("listitem")
-        .filter({ hasText: original })
+        .filter({ hasText: OLD_ITEM })
         .getByRole("button", { name: "Edit", exact: true })
         .click();
       const editor = memory.getByLabel("Memory text");
-      await expect(editor).toHaveValue(original);
+      await expect(editor).toHaveValue(OLD_ITEM);
       await expect(editor).toBeFocused();
       await settle(page);
       await expect(page).toHaveScreenshot(`memory-edit-${size.name}.png`);
-      await editor.fill("Run the checks before merging a pull request.");
+      const revised = "Run the checks before merging a pull request.";
+      await editor.fill(revised);
+      await memory.getByRole("button", { name: "Save memory" }).click();
+      const item = memory.getByRole("listitem").filter({ hasText: revised });
+      await expect(item.locator("small")).toHaveText("You · 5:40 PM");
+      await expect(memory.getByText(OLD_ITEM, { exact: true })).toHaveCount(0);
+    });
+
+    test("F-375: Forget takes an item away at once, and Undo puts it back", async ({ page }) => {
+      const memory = await openMemory(page);
+      await group(page, "About you")
+        .getByRole("listitem")
+        .filter({ hasText: PROFILE_ITEM })
+        .getByRole("button", { name: "Forget", exact: true })
+        .click();
+      await expect(page.getByRole("alertdialog")).toHaveCount(0);
+      await expect(memory.getByRole("listitem").filter({ hasText: PROFILE_ITEM })).toHaveCount(0);
+      await expect(memory.getByText(`Forgot “${PROFILE_ITEM}”`)).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-forgot-${size.name}.png`);
+      await memory.getByRole("button", { name: "Undo" }).click();
+      await expect(
+        group(page, "About you").getByRole("listitem").filter({ hasText: PROFILE_ITEM }),
+      ).toBeVisible();
+    });
+
+    test("F-377 F-454: adds to About you and to what the bot remembers", async ({ page }) => {
+      const memory = await openMemory(page);
+      await memory.getByRole("button", { name: "Add something about you" }).click();
+      const editor = memory.getByLabel("Memory text");
+      await expect(editor).toBeFocused();
+      await editor.fill("Moving to a new flat in May.");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-add-${size.name}.png`);
       await memory.getByRole("button", { name: "Save memory" }).click();
       await expect(
-        memory.getByText("Run the checks before merging a pull request.", { exact: true }),
-      ).toBeVisible();
+        group(page, "About you").getByRole("listitem").filter({ hasText: "Moving to a new flat" }),
+      ).toContainText("You · 5:40 PM");
+      await memory.getByRole("button", { name: "Add something Otto remembers" }).click();
+      await memory.getByLabel("Memory text").fill("The archive drive is the blue one.");
+      await memory.getByRole("button", { name: "Save memory" }).click();
       await expect(
-        memory.getByText("Keep meeting notes in Markdown.", { exact: true }),
+        group(page, "Otto remembers").getByRole("listitem").filter({ hasText: "blue one" }),
       ).toBeVisible();
+    });
+
+    test("#3546: Uses your profile is a switch beside Memory, and off it hides About you", async ({
+      page,
+    }) => {
+      await openSettings(page, "admin");
+      const profile = page.getByTestId("bot-uses-profile");
+      await expect(profile.getByRole("switch", { name: "Uses your profile" })).toBeChecked();
+      await expect(profile).toContainText("Otto gets what you've shared in About you.");
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-profile-on-${size.name}.png`);
+      await profile.getByRole("switch", { name: "Uses your profile" }).click();
+      await expect(profile.getByRole("switch", { name: "Uses your profile" })).not.toBeChecked();
+      await page.getByRole("button", { name: "Memory", exact: true }).click();
+      const memory = page.getByTestId("memory-page");
+      await expect(memory.getByText(OLD_ITEM)).toBeVisible();
+      await expect(
+        memory.getByText("Otto doesn't use your profile, so About you isn't shown here."),
+      ).toBeVisible();
+      await expect(memory.getByRole("heading", { name: "About you" })).toHaveCount(0);
+      await expect(memory.getByText(PROFILE_ITEM)).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-profile-off-${size.name}.png`);
     });
   });
 }
 
-test("F-211: replacing the engine at the same address closes its note and reloads memory", async ({
-  page,
-}) => {
-  const memory = await openMemory(page, OTTO_DISK, "admin");
-  const note = memory.getByRole("button", { name: /^Saved / });
-  await note.click();
-  const text = memory.getByText("Discuss the next release at the weekly meeting.");
-  await expect(text).toBeVisible();
+const AT = NOW.getTime();
 
-  await page.evaluate(() => {
-    const { clawtrateFixture } = window as unknown as {
-      clawtrateFixture: { setState(change: (state: { connection: object }) => unknown): void };
-    };
-    clawtrateFixture.setState((state) => ({
-      ...state,
-      connection: { ...state.connection, gatewayId: "replacement-gateway" },
-    }));
+/** Otto's turn on its disk task: it remembered one new thing and found one already there. */
+function remembered(): TaskRecord {
+  const turn: Turn = {
+    id: "turn-1",
+    taskId: TASK,
+    messageId: "asked",
+    status: "finished",
+    canSteer: false,
+    stopRequested: false,
+    createdAt: AT - 60_000,
+    startedAt: AT - 59_000,
+    endedAt: AT - 50_000,
+    failureKind: null,
+    failureMessage: null,
+    resetsAt: null,
+    stopReason: null,
+    handed: true,
+  };
+  const call = (id: string, title: string, ordinal: number, existed = false): WorkItem => ({
+    id,
+    turnId: turn.id,
+    taskId: TASK,
+    kind: "tool_call",
+    status: "completed",
+    title: "clawtrate: remember",
+    detail: `Remembered in your memory: ${title}`,
+    ordinal,
+    engineTool: "remember",
+    engineTitle: title,
+    ...(existed ? { existed: true as const } : {}),
   });
-  await expect(text).toHaveCount(0);
-  await expect(note).toBeVisible();
-  const listReads = await page.evaluate(() => {
-    const { clawtrateFixture } = window as unknown as {
-      clawtrateFixture: { sent: Array<{ type: string }> };
-    };
-    return clawtrateFixture.sent.filter((command) => command.type === "listMemory").length;
+  const message = (id: string, role: "person" | "bot", text: string, ordinal: number) => ({
+    id,
+    taskId: TASK,
+    role,
+    text,
+    status: "whole" as const,
+    turnId: role === "bot" ? turn.id : null,
+    fromBot: null,
+    commandId: null,
+    file: null,
+    files: [],
+    links: [],
+    checkInId: null,
+    line: null,
+    reactions: [],
+    createdAt: AT - 60_000 + ordinal,
+    ordinal,
+    ...(role === "bot" ? { callsBefore: 2 } : {}),
   });
-  expect(listReads).toBeGreaterThan(1);
-});
+  return {
+    sequence: 5,
+    task: { botId: "otto" } as TaskRecord["task"],
+    messages: [
+      message("asked", "person", "Keep the disk under 80% from now on.", 1),
+      message("replied", "bot", "Noted. I'll keep it under 80%.", 2),
+    ],
+    turns: [turn],
+    items: [call("new", BOT_ITEM, 1), call("again", OLD_ITEM, 2, true)],
+    requests: [],
+    earlier: false,
+    live: {},
+  };
+}
 
-test.describe("empty memory", () => {
-  test.use(
-    contextFor(
-      SIZES.find((size) => size.name === "1440")!,
-      "dark",
-    ),
+/** Otto's disk task as the engine folds `remembered()`, with Show commands as `commands` says. */
+async function onRemembered(page: Page, commands = "") {
+  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin${commands}`);
+  await onEngine(page);
+  const folded = transcriptOf(TASK, remembered(), AT);
+  await page.evaluate(
+    ({ task, folded }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state: ClawtrateState) => ({
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [task]: {
+            ...state.transcripts[task]!,
+            ...folded,
+            sessionKey: task,
+            runsOn: state.connection.computer,
+          } as Transcript,
+        },
+      }));
+    },
+    { task: TASK, folded },
   );
-  test("an empty part is one card row: nothing saved yet, and its Add", async ({ page }) => {
-    const memory = await openMemory(page, PIP, "admin");
-    const empty = memory.locator(".m-empty");
-    await expect(empty).toHaveCount(2);
-    await expect(empty.first()).toContainText("Nothing saved yet.");
-    await expect(empty.first().getByRole("button", { name: /^Add/ })).toBeVisible();
+  return page.getByTestId("transcript");
+}
+
+for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
+  test.describe(`Remembered rows at ${size.name}`, () => {
+    test.use(contextFor(size));
+    test("#3546 #3888: with Show commands off, a Remembered line of its own offers Forget while its item is there; an Already remembered row has no line", async ({
+      page,
+    }) => {
+      const transcript = await onRemembered(page);
+      await expect(transcript.getByTestId("run-line")).toHaveCount(0);
+      const line = transcript.getByTestId("memory-line");
+      await expect(line).toHaveCount(1);
+      await expect(line.locator(":scope > summary")).toHaveAccessibleName(
+        `Remembered “${BOT_ITEM}”`,
+      );
+      await expect(transcript.getByText(`Already remembered “${OLD_ITEM}”`)).toHaveCount(0);
+      await line.locator(":scope > summary").click();
+      const forget = line.getByRole("button", { name: `Forget “${BOT_ITEM}”` });
+      await expect(forget).toBeVisible();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-remembered-row-${size.name}.png`);
+      await forget.click();
+      await expect(line.getByRole("status")).toHaveText(`Forgot “${BOT_ITEM}”.`);
+      const sent = await page.evaluate(
+        () => (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent,
+      );
+      expect(sent).toContainEqual(
+        expect.objectContaining({ type: "changeMemoryItem", botId: "otto", text: null }),
+      );
+    });
+
+    test("#3888: with Show commands on, a Remembered row shows once, in the run's line, with its Forget", async ({
+      page,
+    }) => {
+      const transcript = await onRemembered(page, "&commands=show");
+      await transcript.locator("details.run-line[data-fold] > summary").click();
+      await expect(transcript.getByTestId("memory-line")).toHaveCount(0);
+      await expect(transcript.getByText(`Remembered “${BOT_ITEM}”`)).toHaveCount(1);
+      const row = (id: string) => transcript.locator(`[data-call="${id}"]`);
+      await expect(row("new")).toHaveCount(1);
+      await expect(row("again").locator("summary")).toContainText(
+        `Already remembered “${OLD_ITEM}”`,
+      );
+      await row("again").locator("summary").click();
+      await expect(row("again").getByRole("button", { name: /^Forget/ })).toHaveCount(0);
+      await row("new").locator("summary").click();
+      await expect(transcript.getByRole("button", { name: `Forget “${BOT_ITEM}”` })).toHaveCount(1);
+    });
   });
-});
+}

@@ -17,7 +17,7 @@ export const LINK_BATCH = 200;
 export const LINK_GROUPS_AT_ONCE = 2;
 
 /** Why a read of the groups stopped without an answer. */
-export const FOREIGN_ANSWER = "An answer came for another machine.";
+export const FOREIGN_ANSWER = "An answer came for another computer.";
 
 /**
  * A group answered for another engine than the one asked: the menu says only that it couldn't load

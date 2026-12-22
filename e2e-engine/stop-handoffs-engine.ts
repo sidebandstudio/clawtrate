@@ -61,9 +61,11 @@ const PAUSE_MS: Record<HoldName, number> = { run: 1, stubborn: 2, source: 3, pas
 
 const say = (words: string): ScriptStep => ({ type: "say", pieces: [words] });
 const pause = (hold: HoldName): ScriptStep => ({ type: "pause", ms: PAUSE_MS[hold] });
+let made = 0;
+/** A call with an id of its own, as a program gives each of a task's calls. */
 const tool = (id: string, name: string, input: Record<string, unknown>): ScriptStep => ({
   type: "tool",
-  id,
+  id: `${id}-${++made}`,
   tool: name,
   input,
 });
@@ -97,7 +99,8 @@ export function handoffScript(text: string): ScriptStep[] {
         });
       }
       const task = /^start a task about (.+)$/.exec(words);
-      if (task !== null) return tool(`start-${index}`, "start_task", { message: task[1]! });
+      if (task !== null)
+        return tool(`start-${index}`, "start_task", { handoff: "background", message: task[1]! });
       if (words === "keep working") return pause("source");
       if (words === "keep working past a Stop") return pause("past");
       const reply = /^reply (.+)$/.exec(words);
@@ -310,9 +313,9 @@ export async function startStopEngine() {
       waiting: (name: HoldName) => holds.get(PAUSE_MS[name])?.waiting ?? 0,
       /** Lets every pause waiting on the hold go on; a later pause waits again. */
       letGo,
-      /** A ready bot named `name`, made as New bot makes one; its id. */
+      /** A ready bot named `name` that works without asking; its id. */
       async bot(name: string) {
-        const id = await seedBot(url, name);
+        const id = await seedBot(url, name, "full");
         await expect
           .poll(() => wire.shell()?.bots.find((bot) => bot.id === id)?.status)
           .toBe("ready");
@@ -443,7 +446,7 @@ export async function openMain(page: Page, e: StopEngine, bot: string) {
   await page.goto(e.url);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
   // The bot opens where it was left; Main in its tasks is its main conversation.
   await page

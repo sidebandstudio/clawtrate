@@ -18,12 +18,12 @@ const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 
 const bot = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 /** A bot's row or pinned picture's place in its list, which moves to make room. */
 const item = (page: Page, name: string) =>
   page
-    .locator(".bot-group, .pin-grid > li")
-    .filter({ has: page.getByRole("button", { name: new RegExp(`^${name}\\b`) }) });
+    .locator(".bot-group")
+    .filter({ has: page.getByRole("button", { name: new RegExp(`^${name}(,|$)`) }) });
 /** How far a row stands from its place while another is dragged: the room it makes. */
 const room = (row: Locator) =>
   row.evaluate((element) => {
@@ -36,9 +36,8 @@ const madeRoom = (page: Page) =>
     .locator("[data-drag-item]:not([data-dragged])")
     .evaluateAll((rows) => rows.filter((row) => (row as HTMLElement).style.transform).length);
 const listOrder = (page: Page) =>
-  page.locator(".rail-roster > .bot-group > .bot .bot-name").allTextContents();
-const pinOrder = (page: Page) =>
-  page.locator(".pin-grid .pin .pin-name > span:first-child").allTextContents();
+  page.locator(".rail-roster > .bot-group > .bot-head > .bot .bot-name").allTextContents();
+const pinOrder = (page: Page) => page.locator(".pinned-bots .bot-name").allTextContents();
 const sort = (page: Page) => page.getByRole("button", { name: /^Sort bots/ });
 /** What the rail last said to a screen reader. */
 const said = (page: Page) => page.locator(".rail > p.visually-hidden[role='status']");
@@ -333,11 +332,11 @@ test.describe("your order, desktop", () => {
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&pins=otto,pip,marlow`);
-    const pin = (name: string) => page.locator(".pin-grid .pin", { hasText: name });
+    const pin = (name: string) => page.locator(".pinned-bots .bot", { hasText: name });
     await expect.poll(() => pinOrder(page)).toEqual(["Otto", "Pip", "Marlow"]);
-    await dragTo(page, pin("Marlow"), pin("Otto"), "left", false);
-    // Otto and Pip step aside to the right.
-    await expect.poll(async () => (await room(item(page, "Otto"))).x).toBeGreaterThan(20);
+    await dragTo(page, pin("Marlow"), pin("Otto"), "top", false);
+    // Otto and Pip step down.
+    await expect.poll(async () => (await room(item(page, "Otto"))).y).toBeGreaterThan(20);
     await page.mouse.up();
     await expect.poll(() => pinOrder(page)).toEqual(["Marlow", "Otto", "Pip"]);
     await expect(said(page)).toHaveText("Marlow, 1 of 3");
@@ -381,7 +380,7 @@ test.describe("your order, desktop", () => {
   test("F-624: on a gateway that keeps the arrangement, the order goes there with the arrangement's own change", async ({
     page,
   }) => {
-    await openFixture(page, `scene=rail-write&${OTTO_DISK}`);
+    await openFixture(page, `gateway=on&scene=rail-write&${OTTO_DISK}`);
     const from = await page.evaluate(
       () =>
         (window as unknown as { clawtrateFixture: { sent: unknown[] } }).clawtrateFixture.sent
@@ -420,7 +419,7 @@ test.describe("your order and the bots this device leaves out", () => {
   test("F-624: a pinned move, with the gateway's own bot pinned and not listed on this device, leaves it pinned and in its place in what is written", async ({
     page,
   }) => {
-    await openFixture(page, `scene=rail-synced&${OTTO_DISK}`);
+    await openFixture(page, `gateway=on&scene=rail-synced&${OTTO_DISK}`);
     // The gateway's arrangement pins its own bot first; this device doesn't list that bot.
     await page.evaluate(() =>
       (
@@ -438,7 +437,7 @@ test.describe("your order and the bots this device leaves out", () => {
       })),
     );
     await expect.poll(() => pinOrder(page)).toEqual(["Otto", "Pip"]);
-    await page.locator(".pin-grid .pin", { hasText: "Pip" }).click({ button: "right" });
+    await page.locator(".pinned-bots .bot", { hasText: "Pip" }).click({ button: "right" });
     await page.getByRole("menuitem", { name: "Move up" }).click();
     await expect.poll(() => pinOrder(page)).toEqual(["Pip", "Otto"]);
     const written = await page.evaluate(

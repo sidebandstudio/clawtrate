@@ -1,0 +1,144 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - group "You":
+      - paragraph: What's left in the garden club budget? Show it with and without the deposit.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here is the budget. The switch counts the deposit the hall owes.
+    - group "Garden club budget":
+      - text: Garden club budget
+      - status
+      - button "Save Garden club budget.html"
+      - button "Done marking" [pressed]
+      - button "Restart page"
+      - button "Expand page"
+      - iframe
+      - img "Edit 1, The heading “Garden club budget”": "1"
+      - img "Edit 2, The figure “$190 Spent Tools and soil”": "2"
+      - img "Edit 3, The row “Club funds $250”": "3"
+      - img "Edit 4, The heading “Garden club budget”": "4"
+      - img "Edit 5, The figure “$190 Spent Tools and soil”": "5"
+      - img "Edit 6, The row “Club funds $250”": "6"
+      - img "Edit 7, The heading “Garden club budget”": "7"
+      - img "Edit 8, The figure “$190 Spent Tools and soil”": "8"
+      - img "Edit 9, The row “Club funds $250”": "9"
+      - img "Edit 10, The heading “Garden club budget”": "10"
+      - img "Edit 11, The figure “$190 Spent Tools and soil”": "11"
+      - img "Edit 12, The row “Club funds $250”": "12"
+      - status
+      - button "Apply 12 edits"
+      - region "Pending edits · 12":
+        - heading "Pending edits · 12" [level=3]
+        - status: This page has 12 edits, the most it can hold. Remove one to add another.
+        - list:
+          - listitem:
+            - text: The heading “Garden club budget” Shorter words here, 1.
+            - button "Remove edit 1"
+          - listitem:
+            - text: The figure “$190 Spent Tools and soil” Shorter words here, 2.
+            - button "Remove edit 2"
+          - listitem:
+            - text: The row “Club funds $250” Shorter words here, 3.
+            - button "Remove edit 3"
+          - listitem:
+            - text: The heading “Garden club budget” Shorter words here, 4.
+            - button "Remove edit 4"
+          - listitem:
+            - text: The figure “$190 Spent Tools and soil” Shorter words here, 5.
+            - button "Remove edit 5"
+          - listitem:
+            - text: The row “Club funds $250” Shorter words here, 6.
+            - button "Remove edit 6"
+          - listitem:
+            - text: The heading “Garden club budget” Shorter words here, 7.
+            - button "Remove edit 7"
+          - listitem:
+            - text: The figure “$190 Spent Tools and soil” Shorter words here, 8.
+            - button "Remove edit 8"
+          - listitem:
+            - text: The row “Club funds $250” Shorter words here, 9.
+            - button "Remove edit 9"
+          - listitem:
+            - text: The heading “Garden club budget” Shorter words here, 10.
+            - button "Remove edit 10"
+          - listitem:
+            - text: The figure “$190 Spent Tools and soil” Shorter words here, 11.
+            - button "Remove edit 11"
+          - listitem:
+            - text: The row “Club funds $250” Shorter words here, 12.
+            - button "Remove edit 12"
+        - button "Remove all"
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status

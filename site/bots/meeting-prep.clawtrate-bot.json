@@ -1,0 +1,8 @@
+{
+  "format": "clawtrate.bot",
+  "formatVersion": 1,
+  "bot": {
+    "name": "Meeting prep",
+    "job": "Prepare me for a meeting using the invitation and notes I share. Start with the decision we need to make, then give me a short agenda, open questions and any commitments from last time. Point to the source for each commitment. Ask for missing details and leave the calendar unchanged."
+  }
+}

@@ -14,7 +14,7 @@ const runRows = (page: Page, bot: string) =>
 const openBot = (page: Page, bot: string) =>
   page
     .getByTestId("bot-list")
-    .getByRole("button", { name: new RegExp(`^${bot}\\b`) })
+    .getByRole("button", { name: new RegExp(`^${bot}(,|$)`) })
     .click();
 
 test.use(contextFor(SIZES[0]!));
@@ -31,12 +31,14 @@ const showOthers = (page: Page, on: boolean) =>
 test("F-563: a routine's runs are not rows in its bot's tasks until Show sessions from other tools is on, which lists them at once, except a failed one; Routines opens them either way", async ({
   page,
 }) => {
-  await openFixture(page, "scene=main&routines=on", "light");
+  await openFixture(page, "scene=main&routines=on&access=read", "light");
   await expect(page.getByTestId("bot").first()).toBeVisible();
   // Otto's and Marlow's routines ran in the last day. By default the rail lists only a run that
   // failed, which the person needs to know about, and it opens that run.
+  await page.getByRole("button", { name: "Show 12 more" }).click();
   await expect(runRows(page, "Otto")).toHaveCount(1);
   await expect(runRows(page, "Otto")).toHaveAttribute("data-state", "failed");
+  await expect(runRows(page, "Otto").locator(".task-time")).toHaveText("14h");
   await expect(runRows(page, "Otto")).toHaveAccessibleName(
     "Nightly backup check, routine run, failed",
   );
@@ -64,12 +66,12 @@ test("F-563: a routine's runs are not rows in its bot's tasks until Show session
   await expect(runRows(page, "Marlow")).toHaveCount(1);
 });
 
-test("F-563: the Archived group lists another tool's archived session once the switch is on, and leaves it out again when off", async ({
+test("F-563: the Settled group lists another tool's settled session once the switch is on, and leaves it out again when off", async ({
   page,
 }) => {
   await openFixture(page, "scene=rail-write&bot=otto", "light");
-  await page.getByRole("button", { name: "Archived" }).click();
-  const archived = page.getByRole("list", { name: "Otto's archived tasks" });
+  await page.getByRole("button", { name: "Settled" }).click();
+  const archived = page.getByRole("list", { name: "Otto's settled tasks" });
   await expect(archived.getByTestId("archived-task")).toHaveCount(2);
   // The open group reads the list again when the switch changes.
   await showOthers(page, true);
@@ -104,7 +106,7 @@ test("F-563: a message found in a task the list doesn't hold opens in its own co
   const { palette, hit } = await searchHit(page, "transcode", "Old transcode settings");
   await hit.click();
   await expect(palette).toHaveCount(0);
-  await expect(page.locator(".turn[data-search-focus]")).toContainText(
+  await expect(page.locator(".transcript [data-found]")).toContainText(
     "The transcode settings from last year are in the old notes folder.",
   );
 });
@@ -131,7 +133,7 @@ test("F-563: a message found before its task left the list still opens in its ow
   });
   await hit.click();
   await expect(palette).toHaveCount(0);
-  await expect(page.locator(".turn[data-search-focus]")).toContainText(
+  await expect(page.locator(".transcript [data-found]")).toContainText(
     "Yes, clear the transcode cache.",
   );
 });

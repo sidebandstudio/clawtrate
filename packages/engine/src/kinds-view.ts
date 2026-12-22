@@ -6,13 +6,20 @@
 // subscriptions, its agent rows, its place among the offered agents, its bots or those bots' tasks.
 // The bot runs on, untouched; only what that app is shown changes. A kind the engine adds later is
 // left out the same way, with no change here.
-import type { ShellAgent, ShellBot, ShellSubscription, ShellTask } from "./wire/frames.ts";
+import type {
+  ShellAgent,
+  ShellBot,
+  ShellConnection,
+  ShellSubscription,
+  ShellTask,
+} from "./wire/frames.ts";
 
 /** What of the shell carries an agent kind, directly or through its bot. */
 interface KindsCarried {
   bots: ShellBot[];
   tasks: ShellTask[];
   subscriptions: ShellSubscription[];
+  connections?: ShellConnection[];
   agents?: ShellAgent[];
   offered?: string[];
 }
@@ -30,6 +37,12 @@ export function shellForKinds<T extends KindsCarried>(shell: T, kinds: ReadonlyS
   return {
     ...shell,
     bots: shell.bots.filter((bot) => !left.has(bot.id)),
+    ...(shell.connections && {
+      connections: shell.connections.map((account) => ({
+        ...account,
+        grants: account.grants.filter((grant) => !left.has(grant.botId)),
+      })),
+    }),
     tasks: shell.tasks.filter((task) => !left.has(task.botId)),
     subscriptions: shell.subscriptions.filter((each) => reads(each.agent)),
     ...(shell.agents === undefined
@@ -45,10 +58,15 @@ export function shellForKinds<T extends KindsCarried>(shell: T, kinds: ReadonlyS
  */
 const LISTS: Readonly<Record<string, { list: string; by: "agent" | "botId" | "subscription" }>> = {
   "agents.look": { list: "agents", by: "agent" },
+  "connection.log": { list: "entries", by: "agent" },
   "messages.search": { list: "hits", by: "botId" },
   "checkins.list": { list: "checkIns", by: "botId" },
   // Every routine's runs, each with its routine's bot.
   "checkins.runs": { list: "runs", by: "botId" },
+  // The runs counted by bot, routine and source, each row with its bot.
+  "work.counts": { list: "rows", by: "botId" },
+  // Get help's programs, each by its agent.
+  "help.check": { list: "agents", by: "agent" },
   // Which subscriptions can answer a question: only those of a kind the app reads.
   "agent.ask.subscriptions": { list: "subscriptions", by: "subscription" },
 };
@@ -83,6 +101,11 @@ export function answerForKinds(
       const agent = typeof item === "string" ? agents.get(item) : undefined;
       return agent !== undefined && kinds.has(agent);
     });
+    const asks = (value as Record<string, unknown>).asks;
+    if (asks && typeof asks === "object") {
+      const visible = Object.entries(asks).filter(([agent]) => kinds.has(agent));
+      return { ...value, [listed.list]: kept, asks: Object.fromEntries(visible) };
+    }
     return kept.length === items.length ? value : { ...value, [listed.list]: kept };
   }
   const gone = listed.by === "botId" ? left() : undefined;

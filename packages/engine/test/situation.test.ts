@@ -25,6 +25,7 @@ import {
   type SituationFacts,
   TOOLS_RULES,
 } from "../src/index.ts";
+import { CODEX_DECLINED_TEXT, LEARN_TEXT, SKILL_TEXT } from "../src/situation.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
 const FACTS: SituationFacts = {
@@ -85,6 +86,32 @@ describe("the text a bot's session starts with", () => {
     }
   });
 
+  it("#4168: tells a Codex bot in ask, and no other, what a call declined without a word may mean", () => {
+    expect(CODEX_DECLINED_TEXT).toBe(
+      "A call to a clawtrate tool that is declined without a word from Clawtrate may have been " +
+        "refused before anyone was asked, so don't say the person declined it.",
+    );
+    const codex = buildSituation({ ...FACTS, permissions: "ask", agent: "codex" });
+    expect(count(codex, CODEX_DECLINED_TEXT)).toBe(1);
+    expect(codex.indexOf(CODEX_DECLINED_TEXT)).toBeLessThan(codex.indexOf(ENGINE_RULES));
+    const claude = buildSituation({ ...FACTS, permissions: "ask", agent: "claude" });
+    expect(claude).toContain(ASKS_FIRST_TEXT);
+    expect(claude).not.toContain(CODEX_DECLINED_TEXT);
+    // In full nothing is declined.
+    const full = buildSituation({ ...FACTS, permissions: "full-access", agent: "codex" });
+    expect(full).not.toContain(CODEX_DECLINED_TEXT);
+  });
+
+  it("#3559: tells a bot to save what it learns, and to write skills only where it may", () => {
+    const text = buildSituation(FACTS);
+    expect(count(text, LEARN_TEXT)).toBe(1);
+    expect(count(text, SKILL_TEXT)).toBe(1);
+    expect(text.indexOf(SKILL_TEXT)).toBeLessThan(text.indexOf(ENGINE_RULES));
+    const held = buildSituation({ ...FACTS, writesSkills: false });
+    expect(held).toContain(LEARN_TEXT);
+    expect(held).not.toContain("skills/<name>");
+  });
+
   it("leaves out what it does not know, and says so in one line when the bot is alone", () => {
     const { computer: _computer, tools: _tools, ...rest } = FACTS;
     const text = buildSituation({
@@ -95,7 +122,7 @@ describe("the text a bot's session starts with", () => {
     expect(text).not.toContain("This computer");
     expect(text).toContain('started by the check-in "Daily"');
     expect(lines(text)).toContain("There are no other bots here.");
-    expect(text).not.toContain("The other bots here");
+    expect(text).not.toContain("Other bots you can ask");
     expect(text.endsWith(ENGINE_RULES)).toBe(true);
   });
 
@@ -264,9 +291,11 @@ describe("the text a bot's session starts with", () => {
       tools: TOOLS_RULES,
       imported: { taskId: "0f8e2a52-9c1d-4b7e-8a3f-5d6c7b8a9e01" },
       permissions: "ask",
+      agent: "codex",
     });
     expect(full).toContain("with read_task, task id");
     expect(full).toContain(ASKS_FIRST_TEXT);
+    expect(full).toContain(CODEX_DECLINED_TEXT);
     // The tools text has its own size.
     const text = full.slice(0, -`\n${TOOLS_RULES}`.length);
     expect(Buffer.byteLength(text)).toBeLessThan(SITUATION_MAX_BYTES);
@@ -291,7 +320,7 @@ describe("the note at each turn", () => {
       "Your name is Ada.",
       'This task is "Plan".',
       "This is your main conversation.",
-      "The other bots here:",
+      "Other bots you can ask. For a question in one's job, ask that bot with message_bot and wait for its answer:",
       "- Bo: Keeps the calendar.",
     ]);
     const changed = buildTurnNote({
@@ -552,7 +581,10 @@ describe("a bot through the engine", () => {
     const [first, second] = e.agent.opened.map((each) => each.instructions ?? "");
     expect(e.agent.opened.map((each) => each.permissionMode)).toEqual(["ask", "full-access"]);
     expect(count(first ?? "", ASKS_FIRST_TEXT)).toBe(1);
+    // These bots run on Codex.
+    expect(count(first ?? "", CODEX_DECLINED_TEXT)).toBe(1);
     expect(second).not.toContain("asks-first");
+    expect(second).not.toContain(CODEX_DECLINED_TEXT);
   });
 
   it("tells a rename once, at the next turn, in the session it already has", async () => {

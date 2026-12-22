@@ -106,6 +106,8 @@ function statesOf(cards: SelectedCards | undefined): string {
  */
 export function isCardCall(step: Step): boolean {
   if (step.kind !== "tool" || !step.toolName) return false;
+  // The engine's message to another bot draws from what the step keeps of the record.
+  if (step.messaged) return false;
   // A task start is not read whole: its card draws from what the step keeps of the call and its
   // result, and its Raw view reads the payload only when opened.
   return step.toolName === BOT_MESSAGE_TOOL || step.toolName.includes("__");
@@ -181,12 +183,16 @@ export function useCards(
   const settledRaw = useCallback(
     (stepId: string): boolean => {
       const step = steps.find((each) => each.id === stepId);
-      if (!step || step.raw || step.status === "running" || step.status === "waiting") return true;
+      if (!step || step.raw || step.messaged) return true;
+      if (step.status === "running" || step.status === "waiting") return true;
       const known = reads.get(stepId);
       return known !== undefined && known.status !== "loading";
     },
     [steps, reads],
   );
 
-  return { selected, rawState, settledRaw, rawOf };
+  return useMemo(
+    () => ({ selected, rawState, settledRaw, rawOf }),
+    [selected, rawState, settledRaw, rawOf],
+  );
 }

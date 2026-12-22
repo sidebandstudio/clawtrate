@@ -2,10 +2,16 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { CodexAdapter, type AgentEvent, type RequestEvent } from "../../src/index.ts";
+import {
+  CodexAdapter,
+  parseRecording,
+  type AgentEvent,
+  type RequestEvent,
+} from "../../src/index.ts";
 import { CODEX_HOME_VARIABLE, TOOL_SERVER_TOKEN_VARIABLE } from "../../src/codex/launch.ts";
 import { OWN_SETTING_WARNING } from "../../src/codex/notifications.ts";
 import { FILES_ARE_YOURS } from "../../src/files.ts";
+import { loadRecording, readRecording } from "../recordings.ts";
 import { HEADERS, pictureCases } from "../pictures.ts";
 import { closed, ended, normalize, openAtTurnEnd, playCodex, recordedText } from "./replay.ts";
 
@@ -15,6 +21,51 @@ const asked = (event: AgentEvent): event is RequestEvent =>
   event.type === "request" && event.status === "open";
 
 describe("the Codex adapter", () => {
+  it.each([
+    ["simple", "initialize", "thread/start"],
+    ["resume_gone", "initialize", "thread/resume"],
+    ["resume_gone", "thread/resume", "thread/start"],
+  ] as const)(
+    "#2531: %s sends no %s follow-up (%s) after leaving",
+    async (scenario, hold, method) => {
+      const play = playCodex(scenario, { holdAt: [hold] });
+      let left = false;
+      const opening = play.open({
+        ...(scenario === "simple"
+          ? {}
+          : { resumeSessionId: "019a0000-0000-7000-8000-00000000dead" }),
+        beforeActing: () => {
+          if (left) throw new Error("Left");
+        },
+      });
+      await play.player.reached(hold);
+      left = true;
+      play.player.release(hold);
+      await expect(opening).rejects.toThrow("Left");
+      expect(play.sent.some((frame) => frame.method === method)).toBe(false);
+      expect(play.stops()).toBe(1);
+    },
+  );
+
+  it("#2531: Codex sends no approval after switch-off", async () => {
+    const play = playCodex("tool_call_read_only_on_request");
+    let off = false;
+    const session = await play.open({
+      permissionMode: "ask",
+      beforeActing: () => {
+        if (off) throw new Error("Off");
+      },
+    });
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    const request = (await play.events.until(asked)) as RequestEvent;
+    off = true;
+    await expect(
+      session.respond({ requestId: request.id, answer: { optionId: "accept" } }),
+    ).rejects.toThrow("Off");
+    expect(play.sent.some((frame) => "result" in frame)).toBe(false);
+    await session.close();
+  });
+
   it("plays a simple turn and reports Codex's own session id", async () => {
     const play = playCodex("simple");
     const session = await play.open({ instructions: "Answer briefly." });
@@ -39,6 +90,7 @@ describe("the Codex adapter", () => {
     expect(play.events.of("message").at(-1)).toMatchObject({
       text: "fixture simple ok",
       streaming: false,
+      phase: "final_answer",
     });
     await play.events.until(closed);
     play.player.finish();
@@ -112,9 +164,11 @@ describe("the Codex adapter", () => {
     const session = await play.open();
     await session.startTurn(turn(recordedText(play.recording, "turn/start")));
     await play.player.reached("turn/started");
-    await session.interruptTurn();
+    // Settled only once Codex took it.
+    const stopping = session.interruptTurn();
     expect(play.sent.map((frame) => frame.method)).not.toContain("turn/interrupt");
     play.player.release("turn/started");
+    await stopping;
     expect(await play.events.until(ended)).toMatchObject({ outcome: "stopped" });
     expect(play.sent.at(-1)?.method).toBe("turn/interrupt");
     // What the comparison left out, as this adapter sent it: the default mode's policies.
@@ -124,6 +178,33 @@ describe("the Codex adapter", () => {
     });
     await play.events.until(closed);
     play.player.finish();
+  });
+
+  it("#2531: says so when Codex refuses a stop asked before the turn started", async () => {
+    const [before] = readRecording("turn_interrupt/codex_transcript.ndjson").split(
+      '{"id":7,"result":{}}',
+    );
+    // Codex goes on with the turn: nothing after its refusal says the turn ended.
+    const refused = `${before}{"id":7,"error":{"code":-32600,"message":"no turn to interrupt"}}}\n`;
+    const withoutPolicy = (frame: unknown) => {
+      const copy = normalize(frame) as { method?: string; params?: Record<string, unknown> };
+      if (copy.method === "turn/start") {
+        delete copy.params!.approvalPolicy;
+        delete copy.params!.sandboxPolicy;
+      }
+      return copy;
+    };
+    const play = playCodex(parseRecording(refused), {
+      holdAt: ["turn/started"],
+      normalize: withoutPolicy,
+    });
+    const session = await play.open();
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    await play.player.reached("turn/started");
+    const stopping = session.interruptTurn();
+    const failed = expect(stopping).rejects.toThrow();
+    play.player.release("turn/started");
+    await failed;
   });
 
   it("steers a running turn", async () => {
@@ -310,6 +391,88 @@ describe("the Codex adapter", () => {
     ]);
   });
 
+  it("#3609: Codex quotas keep distinct windows both at open and during a turn", async () => {
+    const original = loadRecording("limits_at_open/codex_transcript.ndjson");
+    const limitId = "other-quota";
+    const update = (usedPercent: number) => ({
+      type: "emit_inbound" as const,
+      frame: {
+        method: "account/rateLimits/updated",
+        params: {
+          rateLimits: {
+            limitId,
+            limitName: "Private label",
+            primary: { usedPercent, windowDurationMins: 300, resetsAt: 1790308000 },
+            secondary: null,
+            planType: null,
+          },
+        },
+      },
+    });
+    let updates = 0;
+    const entries = original.entries.flatMap((each) => {
+      if (each.type !== "emit_inbound" || each.label !== "account/rateLimits/updated")
+        return [each];
+      return ++updates <= 2 ? [each, update(5 * updates)] : [each];
+    });
+    const play = playCodex({ ...original, entries });
+    const session = await play.open();
+    await session.startTurn(turn("Say hi."));
+    await play.events.until(ended);
+    await play.events.until(closed);
+    play.player.finish();
+    const reports = play.events.of("limits").map((event) => event.limits);
+    expect(reports).toHaveLength(3);
+    const opening = reports[0]!.windows;
+    expect(opening).toHaveLength(3);
+    expect(opening).toContainEqual(expect.objectContaining({ id: "primary", usedPercent: 20 }));
+    expect(opening).toContainEqual(expect.objectContaining({ id: "secondary", usedPercent: 40 }));
+    const other = opening.find((window) => window.usedPercent === 5)!;
+    expect(other.id).toMatch(/^[a-z0-9_]{1,64}$/);
+    expect(other.id).not.toBe("primary");
+    expect(other.id).not.toBe("secondary");
+    expect(reports[1]?.windows).toMatchObject([{ id: "primary", usedPercent: 30 }]);
+    expect(reports[2]?.windows).toMatchObject([{ id: other.id, usedPercent: 10 }]);
+    expect(JSON.stringify(reports)).not.toContain(limitId);
+    expect(JSON.stringify(reports)).not.toContain("Private label");
+  });
+
+  it("#3891: a usage limit keeps its reset time when another quota reports after it", async () => {
+    const original = loadRecording("usage_limit/codex_transcript.ndjson");
+    const other = {
+      type: "emit_inbound" as const,
+      frame: {
+        method: "account/rateLimits/updated",
+        params: {
+          rateLimits: {
+            limitId: "other-quota",
+            limitName: null,
+            normalModelSlug: null,
+            primary: { usedPercent: 5, windowDurationMins: 300, resetsAt: 1790308000 },
+            secondary: null,
+            credits: null,
+            individualLimit: null,
+            spendControlReached: null,
+            planType: null,
+            rateLimitReachedType: null,
+          },
+        },
+      },
+    };
+    const entries = original.entries.flatMap((each) =>
+      each.type === "emit_inbound" && each.label === "account/rateLimits/updated"
+        ? [each, other]
+        : [each],
+    );
+    const play = playCodex({ ...original, entries });
+    const session = await play.open();
+    await session.startTurn(turn("Summarise the notes."));
+    expect(await play.events.until(ended)).toMatchObject({
+      outcome: "failed",
+      failure: { kind: "usage_limit", resetsAt: new Date(1790310000 * 1000).toISOString() },
+    });
+  });
+
   it("gives limits sent while opening to its listener, then each update as sent, none empty", async () => {
     // Hand-made: the first update arrives before the conversation is started.
     const play = playCodex("limits_at_open");
@@ -364,6 +527,10 @@ describe("the Codex adapter", () => {
     });
     expect(warnings).toHaveLength(2);
     expect(warnings[0]?.startsWith(OWN_SETTING_WARNING)).toBe(true);
+    // #3548: each tool server of this conversation, once, as a rule names it.
+    expect(play.events.of("tools")).toEqual([
+      { type: "tools", tools: ["mcp__clawtrate", "mcp__docs"] },
+    ]);
   });
 
   it("starts Codex with its home set to the session's, on top of the environment as given", async () => {
@@ -413,6 +580,9 @@ describe("the Codex adapter", () => {
         'mcp_servers.clawtrate.url="http://127.0.0.1:4100/mcp"',
         "-c",
         `mcp_servers.clawtrate.bearer_token_env_var="${TOOL_SERVER_TOKEN_VARIABLE}"`,
+        // #4255: a call that waits for a person outlasts Codex's own limit of five minutes.
+        "-c",
+        "mcp_servers.clawtrate.tool_timeout_sec=86400",
         "-c",
         `shell_environment_policy.set.${TOOL_SERVER_TOKEN_VARIABLE}=""`,
         // Asking: every approval of a tool call comes as an elicitation naming its server.
@@ -422,6 +592,18 @@ describe("the Codex adapter", () => {
       cwd: "<workspace>",
       env: { PATH: "/usr/bin", [TOOL_SERVER_TOKEN_VARIABLE]: token },
     });
+  });
+
+  it("#4211: an approval names the command it waits on, by its item's id", async () => {
+    const play = playCodex("process_ended");
+    const session = await play.open({ permissionMode: "ask" });
+    await session.startTurn(turn("Check the tool server answers."));
+    const request = (await play.events.until(asked)) as RequestEvent;
+    const [command] = play.events.of("work_item");
+    expect(command).toMatchObject({ kind: "command", status: "running" });
+    expect(request.itemId).toBe(command!.id);
+    await play.events.until(closed);
+    play.player.finish();
   });
 
   it("stops the turn and the process when the session closes mid-turn", async () => {
@@ -443,6 +625,30 @@ describe("the Codex adapter", () => {
     expect(play.stops()).toBe(1);
   });
 
+  it("#2531: lists no tool servers, and starts nothing, for a session that may not act", async () => {
+    const started: unknown[] = [];
+    const adapter = new CodexAdapter({
+      version: "1.2.3",
+      startProgram: (call) => {
+        started.push(call);
+        return { ended: Promise.resolve({ code: 0, stdout: "[]" }), stop: () => {} };
+      },
+      start: () => expect.fail("started"),
+    });
+    const opening = adapter.openSession({
+      cwd: "/",
+      instructions: "",
+      env: {},
+      // A rule about a tool server has Codex's list read before its program starts.
+      rules: { deny: ["mcp__github"] },
+      beforeActing: () => {
+        throw new Error("Not here now.");
+      },
+    });
+    await expect(opening).rejects.toThrow("Not here now.");
+    expect(started).toEqual([]);
+  });
+
   it("offers only the permission modes Codex enforces", async () => {
     const adapter = new CodexAdapter({ version: "1.2.3", start: () => expect.fail("started") });
     expect(adapter.capabilities()).toEqual({
@@ -450,6 +656,7 @@ describe("the Codex adapter", () => {
       canResumeAfterRestart: true,
       permissionModes: ["read-only", "ask", "full-access"],
       hasSpeedOption: true,
+      engineReceipts: true,
     });
     await expect(
       adapter.openSession({ cwd: "/", instructions: "", env: {}, permissionMode: "auto-edit" }),

@@ -5,7 +5,10 @@
 // connection. Once refused or turned off, it clears it. Settings shows what iOS says (4.2), read
 // again each time the app comes to the foreground. In a build with briefs, "Show what bots say",
 // kept on this phone and off until turned on, gives the engine this install's key with the
-// address, and the names the extension titles a notification with (option B).
+// address, and the names the extension titles a notification with (option B). The kinds and bots
+// switched off are kept on this phone and sent with the address; a set replaces what the engine
+// kept, so each one sends them all. The kinds go only to an engine whose welcome says `pushKinds`:
+// an older one refuses the whole set for a key it doesn't know, and the phone would get nothing.
 
 import { createStore, type Store } from "@clawtrate/core";
 import type { EngineClient } from "@clawtrate/engine-client";
@@ -13,6 +16,15 @@ import type { Permission, PushHost } from "./host/push.ts";
 import type { ReadsStore } from "./reads.ts";
 
 const SHOW_WORDS = "clawtrate.push.words";
+const CHOICES = "clawtrate.push.choices";
+
+/** The engine's kinds of notification (`PushKind`). */
+export type PushKind = "finished" | "question" | "approval" | "failed" | "routine";
+
+/** What this phone switched off: every kind and every bot is on until then. */
+export type PushChoices = { offKinds: readonly PushKind[]; off: readonly string[] };
+
+const NONE_OFF: PushChoices = { offKinds: [], off: [] };
 
 export type Push = {
   /** The engine let this phone in again: it hears what iOS says now. */
@@ -30,19 +42,40 @@ export type Push = {
   permission: Store<Permission | null>;
   /** "Show what bots say": null in a build without briefs. */
   showWords: { on: Store<boolean>; set(on: boolean): void } | null;
+  choices: Store<PushChoices>;
+  setKind(kind: PushKind, on: boolean): void;
+  setBot(botId: string, on: boolean): void;
 };
 
+const keptChoices = (json: string | null): PushChoices => {
+  try {
+    const { offKinds, off } = JSON.parse(json ?? "") as PushChoices;
+    return Array.isArray(offKinds) && Array.isArray(off) ? { offKinds, off } : NONE_OFF;
+  } catch {
+    return NONE_OFF;
+  }
+};
+
+const turned = <T>(list: readonly T[], item: T, on: boolean) =>
+  on ? list.filter((each) => each !== item) : list.includes(item) ? list : [...list, item];
+
+// The extension has one key on this phone. Turning previews off on one machine
+// must keep a reconnect on another from registering a fresh key.
+const previewSettings = new WeakMap<PushHost, Store<boolean>>();
+
 export function createPush(
-  { sender, system, briefs }: PushHost,
-  engine: Pick<EngineClient, "call" | "store">,
+  host: PushHost,
+  engine: Pick<EngineClient, "call" | "store" | "onShell">,
   kept: Pick<ReadsStore, "get" | "set">,
+  engineId?: string,
 ): Push {
+  const { sender, system, briefs } = host;
+  const choicesKey = engineId ? `${CHOICES}.${engineId}` : CHOICES;
   // shortcut: registers once per launch and keeps the address in memory; keep it across launches
   // once the sender replaces a known address's token (design 2.3).
   let address: Promise<string> | null = null;
   const register = async () => {
     const registration = await system.registration();
-    if (registration === null) throw new Error("No APNs environment to register for.");
     const response = await fetch(`${sender.replace(/\/$/, "")}/register`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -60,17 +93,23 @@ export function createPush(
       throw error;
     }));
   const permission = createStore<Permission | null>(null);
-  const words = createStore(briefs !== null && kept.get(SHOW_WORDS) === "on");
+  const words =
+    previewSettings.get(host) ?? createStore(briefs !== null && kept.get(SHOW_WORDS) === "on");
+  previewSettings.set(host, words);
+  const choices = createStore(keptChoices(kept.get(choicesKey)));
   const tell = async (answer: Permission) => {
     if (answer === "granted") {
       const registered = await addressNow();
       const key = briefs && words.get() ? await briefs.key() : null;
+      const { offKinds, off } = choices.get();
       // Turned off while registering: the clear that followed stands, and so does the address
       // without its key.
       if (permission.get() === "granted")
         await engine.call("device.push.set", {
           address: registered,
           ...(key && words.get() && { key }),
+          ...(offKinds.length > 0 && engine.store.get().connection.pushKinds && { offKinds }),
+          ...(off.length > 0 && { off }),
         });
     }
     if (answer === "denied") await engine.call("device.push.clear", {});
@@ -91,6 +130,21 @@ export function createPush(
   };
   engine.store.subscribe(writeNames);
   writeNames();
+  const keep = (next: PushChoices) => {
+    choices.set(next);
+    kept.set(choicesKey, JSON.stringify(next));
+  };
+  const choose = (next: PushChoices) => {
+    keep(next);
+    quietly(permission.get() === "granted" ? tell("granted") : Promise.resolve());
+  };
+  // A shell lists every bot the engine has: a bot switched off and since deleted is let go.
+  engine.onShell(() => {
+    const { offKinds, off } = choices.get();
+    const bots = new Set(engine.store.get().bots.map(({ id }) => id));
+    const left = off.filter((id) => bots.has(id));
+    if (left.length < off.length) keep({ offKinds, off: left });
+  });
   const read = (answer: Permission) => (permission.set(answer), answer);
   const now = () => system.permission().then(read);
   const ask = () => system.ask().then(read).then(tell);
@@ -99,6 +153,10 @@ export function createPush(
   quietly(now());
   return {
     permission,
+    choices,
+    setKind: (kind, on) =>
+      choose({ ...choices.get(), offKinds: turned(choices.get().offKinds, kind, on) }),
+    setBot: (botId, on) => choose({ ...choices.get(), off: turned(choices.get().off, botId, on) }),
     showWords: briefs && {
       on: words,
       set: (on) => {

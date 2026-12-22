@@ -1,0 +1,185 @@
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { createBot } from "../src/bots/index.ts";
+import {
+  NO_REMOVED_SKILL,
+  SKILL_DESCRIPTION_REFUSED,
+  SKILL_NAME_REFUSED,
+  skillBackTaken,
+  skillTaken,
+} from "../src/bots/skill-edits.ts";
+import { botCallers, botReaders } from "../src/bots/work.ts";
+import { CALL_SCOPES } from "../src/wire/scopes.ts";
+import { testRecord } from "./helpers.ts";
+
+/** The test record's ready bot `bot-1`, its folder, and its skill calls and reads. */
+function setUp() {
+  const botsRoot = join(tempDir("skill-edits-"), "bots");
+  mkdirSync(botsRoot);
+  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex" });
+  const record = testRecord();
+  const calls = botCallers({ record, botsRoot });
+  const reads = botReaders({ record, botsRoot });
+  const call = (kind: string, payload: Record<string, unknown>) =>
+    calls[kind]!({ botId: "bot-1", ...payload });
+  const read = (kind: string, payload: Record<string, unknown>) =>
+    (reads[kind] as (payload: Record<string, unknown>) => unknown)({ botId: "bot-1", ...payload });
+  const report = (names: string[]) =>
+    record.commit({
+      id: `report-${names.join(",")}`,
+      kind: "bot.commands.report",
+      payload: {
+        botId: "bot-1",
+        agent: "codex",
+        subscription: "codex",
+        commands: names.map((name) => ({ name, kind: "skill" })),
+      },
+      at: 1000,
+    });
+  const commandsRev = () => record.view((state) => state.bot("bot-1")?.commandsRev);
+  return { botsRoot, folder: join(botsRoot, "bot-1"), record, call, read, report, commandsRev };
+}
+
+const TIDE = { name: "tide-table", description: "Read the harbour's tide table", text: "Steps." };
+
+describe("a bot's own skills, changed from its settings", () => {
+  it("#3651: Add makes skills/<name>/SKILL.md with its name and description, linked where the agents' programs look", () => {
+    const { folder, call, read } = setUp();
+    expect(call("bot.skill.add", TIDE)).toEqual({ value: {} });
+    const file = readFileSync(join(folder, "skills/tide-table/SKILL.md"), "utf8");
+    expect(file).toBe(
+      '---\nname: tide-table\ndescription: "Read the harbour\'s tide table"\n---\n\nSteps.\n',
+    );
+    expect(existsSync(join(folder, ".claude/skills/tide-table/SKILL.md"))).toBe(true);
+    expect(existsSync(join(folder, ".agents/skills/tide-table/SKILL.md"))).toBe(true);
+    // Read before its agent has reported it, with what a save is held to.
+    expect(read("bot.skill", { name: "tide-table" })).toEqual({
+      value: {
+        name: "tide-table",
+        description: "Read the harbour's tide table",
+        text: file,
+        hash: expect.any(String),
+        file: "skills/tide-table/SKILL.md",
+      },
+    });
+  });
+
+  it("#3651: Add refuses a name not plain, a name taken in any case or by the agent, and a description of more than one line", () => {
+    const { folder, call, report } = setUp();
+    for (const name of ["", "../x", ".hidden", "a/b", "con"]) {
+      expect(call("bot.skill.add", { ...TIDE, name })).toEqual({ refused: SKILL_NAME_REFUSED });
+    }
+    for (const description of ["", "  ", "One.\nTwo.", "x".repeat(1025)]) {
+      expect(call("bot.skill.add", { ...TIDE, description })).toEqual({
+        refused: SKILL_DESCRIPTION_REFUSED,
+      });
+    }
+    call("bot.skill.add", TIDE);
+    expect(call("bot.skill.add", { ...TIDE, name: "Tide-Table" })).toEqual({
+      refused: skillTaken("Tide-Table"),
+    });
+    // One its agent wrote where its program looks, and one its agent reported.
+    mkdirSync(join(folder, ".claude/skills/notes"), { recursive: true });
+    writeFileSync(join(folder, ".claude/skills/notes/SKILL.md"), "Notes.\n");
+    expect(call("bot.skill.add", { ...TIDE, name: "notes" })).toEqual({
+      refused: skillTaken("notes"),
+    });
+    report(["weather"]);
+    expect(call("bot.skill.add", { ...TIDE, name: "weather" })).toEqual({
+      refused: skillTaken("weather"),
+    });
+    expect(readdirSync(join(folder, "skills"))).toEqual(["tide-table"]);
+  });
+
+  it("#3651: an edit saves through bot.file.write held to the hash it read, and the description follows the file", () => {
+    const { call, read } = setUp();
+    call("bot.skill.add", TIDE);
+    const { value } = read("bot.skill", { name: "tide-table" }) as {
+      value: { text: string; hash: string; file: string };
+    };
+    const edited = value.text.replace("harbour's tide table", "river's tides");
+    expect(call("bot.file.write", { name: value.file, text: edited, hash: value.hash })).toEqual({
+      value: { hash: expect.any(String) },
+    });
+    expect(read("bot.skill", { name: "tide-table" })).toMatchObject({
+      value: { description: "Read the river's tides", text: edited },
+    });
+    expect(call("bot.file.write", { name: value.file, text: "Again.", hash: value.hash })).toEqual({
+      refused: "stale",
+    });
+  });
+
+  it("#3651: Remove archives the skill out of every place, the kept list drops it, and Undo puts it back", () => {
+    const { folder, call, report, commandsRev, read } = setUp();
+    call("bot.skill.add", TIDE);
+    report(["tide-table", "weather"]);
+    const rev = commandsRev();
+    const removed = call("bot.skill.remove", { name: "tide-table" }) as {
+      value: { archived: string };
+    };
+    expect(removed.value.archived).toMatch(/^tide-table-\d+$/);
+    for (const place of ["skills", ".claude/skills", ".agents/skills"]) {
+      expect(existsSync(join(folder, place, "tide-table")), place).toBe(false);
+    }
+    expect(existsSync(join(folder, "archive/skills", removed.value.archived, "SKILL.md"))).toBe(
+      true,
+    );
+    expect(commandsRev()).toBe((rev ?? 0) + 1);
+    expect(read("bot.commands", {})).toMatchObject({
+      value: { commands: [{ name: "weather", source: "agent" }] },
+    });
+
+    expect(call("bot.skill.undo", { archived: removed.value.archived })).toEqual({
+      value: { name: "tide-table" },
+    });
+    expect(existsSync(join(folder, "skills/tide-table/SKILL.md"))).toBe(true);
+    expect(existsSync(join(folder, ".claude/skills/tide-table/SKILL.md"))).toBe(true);
+    expect(call("bot.skill.undo", { archived: removed.value.archived })).toEqual({
+      refused: NO_REMOVED_SKILL,
+    });
+  });
+
+  it("#3651: Undo of a removal leaves it archived when the name is taken again, and Remove refuses the agent's skills", () => {
+    const { folder, call } = setUp();
+    call("bot.skill.add", TIDE);
+    const { value } = call("bot.skill.remove", { name: "tide-table" }) as {
+      value: { archived: string };
+    };
+    call("bot.skill.add", { ...TIDE, name: "Tide-table" });
+    expect(call("bot.skill.undo", { archived: value.archived })).toEqual({
+      refused: skillBackTaken("tide-table"),
+    });
+    expect(existsSync(join(folder, "archive/skills", value.archived))).toBe(true);
+    for (const archived of ["..", "../skills", "tide-table", "x-1/../../y-2"]) {
+      expect(call("bot.skill.undo", { archived })).toEqual({ refused: NO_REMOVED_SKILL });
+    }
+    mkdirSync(join(folder, ".claude/skills/notes"), { recursive: true });
+    writeFileSync(join(folder, ".claude/skills/notes/SKILL.md"), "Notes.\n");
+    expect(call("bot.skill.remove", { name: "notes" })).toEqual({
+      refused: "That bot has no such skill in its skills folder.",
+    });
+    expect(existsSync(join(folder, ".claude/skills/notes/SKILL.md"))).toBe(true);
+  });
+
+  it("#3651: add, remove and undo are refused while the bot's folder is missing, and need manage", () => {
+    const { botsRoot, folder, call } = setUp();
+    call("bot.skill.add", TIDE);
+    renameSync(folder, join(botsRoot, "..", "moved"));
+    expect(call("bot.skill.add", { ...TIDE, name: "other" })).toHaveProperty("refused");
+    expect(call("bot.skill.remove", { name: "tide-table" })).toHaveProperty("refused");
+    expect(call("bot.skill.undo", { archived: "tide-table-1" })).toHaveProperty("refused");
+    expect(existsSync(folder)).toBe(false);
+    for (const kind of ["bot.skill.add", "bot.skill.remove", "bot.skill.undo"]) {
+      expect(CALL_SCOPES[kind]).toBe("manage");
+    }
+  });
+});

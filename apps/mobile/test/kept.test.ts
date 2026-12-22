@@ -143,7 +143,6 @@ describe("#55: what a kept row acts in", () => {
   });
 
   it("in the chat, lets it go once the transcript is gone, after the rows handed it have cleaned up", async () => {
-    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     type Env = { transcript: object };
     const cleaned: unknown[] = [];
     let handed: Env | null = null;

@@ -35,11 +35,9 @@ async function ownTask(page: Page, first: string) {
   await page.goto(own.url);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Otto\b/ })
+    .getByRole("button", { name: /^Otto(,|$)/ })
     .click();
-  // New task is the open bot's, at the head of its tasks.
-  await expect(page.getByTestId("new-task-row")).toHaveAttribute("title", /^New task for Otto /);
-  await page.getByTestId("new-task-row").click();
+  await page.getByRole("button", { name: "New task with Otto", exact: true }).click();
   // The main chat's composer has focus too: only the new task's row says it has opened.
   await expect(
     page

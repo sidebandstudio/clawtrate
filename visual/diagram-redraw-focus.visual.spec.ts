@@ -8,7 +8,15 @@
 // through or runs them, so the view closes while the blocks are drawing and no deadline ends a
 // read on its own. The scene is `artifact-diagram` (apps/desktop/src/fixture/bot-files.ts).
 import { test, type Locator, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pressFileRow,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -32,9 +40,8 @@ const larger = (scope: Locator, label: string) =>
 
 /** The flowchart report open in the pane, its three flowcharts drawn: the first two's texts. */
 async function flowcharts(page: Page) {
-  await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`, "dark");
-  await opener(page, "disk-flowcharts.md").scrollIntoViewIfNeeded();
-  await opener(page, "disk-flowcharts.md").click();
+  await openFixture(page, `scene=artifact-diagram&access=read&${OTTO_DISK}&panel=closed`, "dark");
+  await pressFileRow(page, opener(page, "disk-flowcharts.md"));
   await expect(reader(page)).toHaveAttribute("data-body", "markdown");
   const images = reader(page).locator(".md .md-diagram img");
   await expect(images).toHaveCount(3);
@@ -352,15 +359,15 @@ test.describe("diagram redraw focus", () => {
     await expect(view(page)).toHaveCount(0);
     expect(await onBody(page)).toBe(true);
     // The deploy report opens in the flowcharts' place, by a click that moves no focus; the
-    // reader puts focus on its heading, and that is taken away before any answer.
+    // reader puts focus on its preview, and that is taken away before any answer.
     await opener(page, "deploy-report.md").evaluate((button: HTMLElement) => button.click());
-    const heading = reader(page).getByRole("heading", { name: "deploy-report.md", exact: true });
-    await expect(heading).toBeFocused();
+    const opened = reader(page).locator(".reader-body");
+    await expect(opened).toBeFocused();
     await expect(
       reader(page).getByRole("heading", { name: "Deploy report", exact: true }),
     ).toBeVisible();
     await expect(picture(md, second)).toHaveCount(0);
-    await heading.blur();
+    await opened.blur();
     expect(await onBody(page)).toBe(true);
     await countDiagramFocus(page);
     await letThrough(page);
@@ -419,5 +426,55 @@ test.describe("diagram redraw focus in a docked pane that widens", () => {
     await expect(larger(md, second)).toHaveCount(0);
     await expect(picture(md, second)).toBeFocused();
     await expect(picture(md, first)).not.toBeFocused();
+  });
+});
+
+test.describe("rows under a diagram drawn again at the end", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  test("#3144: a file's row under a message's diagram stays put in the task that draws the picture and when it loads", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-diagram&access=read&${OTTO_DISK}&panel=closed`, "dark");
+    const message = page.locator(".msg-unit").filter({ has: page.getByTestId("bot-file") });
+    await expect(message.locator(".md-diagram img")).toBeVisible();
+    await holdAnswers(page);
+    await page.evaluate(() => (document.documentElement.dataset.theme = "light"));
+    await expect(message.getByText(DRAWING, { exact: true })).toBeVisible();
+    await expect.poll(() => heldAnswers(page)).toBe(1);
+    await settle(page);
+    // The answer is let through and the row is measured where a press would meet it: in the task
+    // that puts the picture in, after the transcript's own observers, and when the picture loads.
+    // Neither waits for a frame, so the transcript's resize observer can't have run yet.
+    const { before, seen } = await page.evaluate(() => {
+      const scroller = document.querySelector<HTMLElement>(".transcript")!;
+      const top = () => {
+        const rows = scroller.querySelectorAll('[data-testid="bot-file"]');
+        return (
+          rows[rows.length - 1]!.getBoundingClientRect().top - scroller.getBoundingClientRect().top
+        );
+      };
+      const before = top();
+      const seen: Array<[string, number]> = [];
+      const watch = new MutationObserver(() => {
+        if (scroller.querySelector(".md-diagram img")) seen.push(["drawn", top()]);
+      });
+      watch.observe(scroller, { childList: true, subtree: true });
+      return new Promise<{ before: number; seen: Array<[string, number]> }>((resolve) => {
+        const loaded = (event: Event) => {
+          if (!(event.target as Element).matches(".md-diagram img")) return;
+          seen.push(["loaded", top()]);
+          watch.disconnect();
+          scroller.removeEventListener("load", loaded, true);
+          resolve({ before, seen });
+        };
+        scroller.addEventListener("load", loaded, true);
+        const { held } = window as unknown as { held: Held };
+        held.holding = false;
+        for (const deliver of held.answers.splice(0)) deliver();
+      });
+    });
+    expect(seen.map(([when]) => when)).toContain("drawn");
+    for (const [when, at] of seen) expect.soft(Math.abs(at - before), when).toBeLessThan(1);
   });
 });

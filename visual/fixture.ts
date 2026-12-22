@@ -14,7 +14,7 @@ import { PICTURES, SYSTEM_RECORDS } from "../playwright.visual.config.ts";
  * what was shot, its words, names and states, exactly, with a `.aria.yml` file under
  * visual/baselines/, and runs the rule checks below. The picture is `CLAWTRATE_VISUAL_PICTURES`'s:
  * unset, none is taken; `capture` saves it under test-results/visual/pictures/ by its name and
- * compares nothing; `compare` also compares it with the PNG beside the text (#272).
+ * compares nothing.
  */
 export const expect = baseExpect.extend({
   async toHaveScreenshot(
@@ -23,12 +23,10 @@ export const expect = baseExpect.extend({
     options?: PageAssertionsToHaveScreenshotOptions,
   ) {
     const failures: string[] = [];
-    let pictureFailed = false;
     failures.push(...(await bareButtons(target, name)));
     try {
       await takePicture(target, name, options);
     } catch (error) {
-      pictureFailed = true;
       failures.push(error instanceof Error ? error.message : String(error));
     }
     const breaks = await standardBreaks("goto" in target ? target : target.page());
@@ -37,10 +35,6 @@ export const expect = baseExpect.extend({
       await matchText("goto" in target ? target.locator("body") : target, name);
     } catch (error) {
       failures.push(error instanceof Error ? error.message : String(error));
-      // A picture inside the tolerance writes no actual one, yet a baseline whose text changed
-      // is recorded fresh, so the test's output (CI's results artifact) gets the picture too.
-      if (PICTURES === "compare" && !pictureFailed)
-        await shoot(target, test.info().outputPath(name.replace(/\.png$/, "-actual.png")), options);
     }
     return {
       pass: failures.length === 0,
@@ -116,13 +110,12 @@ export const pictureOnly = baseExpect.extend({
   },
 });
 
-/** The picture `CLAWTRATE_VISUAL_PICTURES` asks for: none, one saved, or one compared. */
+/** The picture `CLAWTRATE_VISUAL_PICTURES` asks for: none, or one saved. */
 async function takePicture(
   target: Page | Locator,
   name: string,
   options?: PageAssertionsToHaveScreenshotOptions,
 ): Promise<void> {
-  if (PICTURES === "compare") await baseExpect(target).toHaveScreenshot(name, options);
   if (PICTURES === "capture")
     await shoot(target, join(test.info().project.outputDir, "pictures", name), options);
 }
@@ -279,15 +272,111 @@ export function contextFor(size: Size, theme: Theme = "dark") {
   } as const;
 }
 
+/** Start a scene with an explicit choice, leaving later changes intact across reloads. */
+export async function enableExtended(page: Page) {
+  await page.addInitScript(() => {
+    if (localStorage.getItem("clawtrate.extended") === null)
+      localStorage.setItem("clawtrate.extended", "on");
+  });
+}
+
+export async function keepWidth(page: Page, key: "readingWidth" | "railWidth", width: string) {
+  await page.addInitScript(
+    ({ key, width }) => {
+      localStorage.setItem("clawtrate." + key, width);
+    },
+    { key, width },
+  );
+}
+
 /** Open the fixture on a scene, with the clock fixed and the fonts loaded. */
 export async function openFixture(page: Page, query: string, theme: Theme = "dark"): Promise<void> {
   await page.clock.setFixedTime(NOW);
   await page.goto(`/?${query}&theme=${theme}`);
+  await waitForFixture(page);
+}
+
+/** The load event can precede the app mounting its keyboard shortcuts. */
+export async function reloadFixture(page: Page): Promise<void> {
+  await page.reload();
+  await waitForFixture(page);
+}
+
+async function waitForFixture(page: Page): Promise<void> {
   await page.locator(".app").waitFor();
   await page.evaluate(() => document.fonts.ready);
   await expect
     .poll(() => page.evaluate(() => document.fonts.check('15px "Figtree Variable"')))
     .toBe(true);
+}
+
+/**
+ * Press a file's row in the transcript, which opens it in the Work pane. A diagram in a message is
+ * one line until it draws and a picture after, so the rows under it move as it draws, and a press
+ * that began on a row before it moved lands on nothing. So every diagram in the transcript has
+ * drawn, or said why it wasn't, and its picture has its size, before the press.
+ */
+export async function pressFileRow(page: Page, row: Locator): Promise<void> {
+  await row.waitFor();
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.locator(".md-diagram-drawing")).toHaveCount(0);
+  await expect
+    .poll(() =>
+      transcript
+        .locator(".md-diagram img")
+        .evaluateAll((all: HTMLImageElement[]) =>
+          all.every((img) => img.complete && img.naturalWidth > 0),
+        ),
+    )
+    .toBe(true);
+  await row.scrollIntoViewIfNeeded();
+  await row.click();
+}
+
+/** Every preview in the transcript's view has read its file, so the rows are where they stay. */
+const previewsRead = (page: Page) =>
+  expect
+    .poll(() =>
+      page.getByTestId("transcript").evaluate((transcript) => {
+        const view = transcript.getBoundingClientRect();
+        return [...transcript.querySelectorAll('[aria-busy="true"]')].filter((preview) => {
+          const box = preview.getBoundingClientRect();
+          return box.bottom > view.top && box.top < view.bottom;
+        }).length;
+      }),
+    )
+    .toBe(0);
+
+/**
+ * Bring a file's row to the middle of the transcript's view, or to its foot with `block` "end", and
+ * leave it there. A preview reads its file only while on screen, drops a read it leaves before the
+ * answer, and moves the rows under it when it reads. So a preview above the row that reads after
+ * the scroll would leave the row lower, and the end further off, than one that read before it
+ * (#4262): the row is placed again once the previews in view have read, until it stays. A row
+ * moved past the edge would be scrolled again by a press, and the transcript left somewhere else
+ * each time. A check that holds the fixture's answers settles the row first, since a held read
+ * never finishes.
+ */
+export async function settleRow(row: Locator, block: "center" | "end" = "center"): Promise<void> {
+  const page = row.page();
+  await expect
+    .poll(async () => {
+      await previewsRead(page);
+      return row.evaluate((element, to) => {
+        const top = element.getBoundingClientRect().top;
+        element.scrollIntoView({ block: to });
+        return Math.abs(element.getBoundingClientRect().top - top) < 1;
+      }, block);
+    })
+    .toBe(true);
+}
+
+export async function pressRowSettled(
+  row: Locator,
+  block: "center" | "end" = "center",
+): Promise<void> {
+  await settleRow(row, block);
+  await row.click();
 }
 
 // The fixture's answers are held and then let through by the check, not left to a page timer:
@@ -481,7 +570,7 @@ export async function showList(page: Page): Promise<void> {
 }
 
 const railButton = (page: Page, name: string) =>
-  page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}\\b`) });
+  page.getByTestId("bot").and(page.getByRole("button", { name: new RegExp(`^${name}\\b`) }));
 
 export type StateScene = { name: string; query: string; prepare?: (page: Page) => Promise<void> };
 
@@ -533,9 +622,7 @@ export const STATE_SCENES: StateScene[] = [
       await page.keyboard.press("Enter");
     },
   },
-  { name: "setup-connecting", query: "scene=connect-unreachable" },
   { name: "setup-loading-bots", query: "scene=discovering" },
-  { name: "pairing-ended", query: "scene=pairing-ended" },
   { name: "disconnected", query: `scene=disconnected&${OTTO_DISK}` },
   {
     name: "settings",
