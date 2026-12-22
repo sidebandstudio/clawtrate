@@ -283,8 +283,9 @@ export const OWN_SETTING_READERS: Record<string, Reader> = {
 
 /**
  * Undo of the change `changeId` of the bot `botId`: puts back what was there, with the write its
- * settings make, while the setting is as the change left it. Refused, with nothing changed, when it
- * is not. Its line is marked undone: for asking, in the commit that puts it back.
+ * settings make, while the setting is as the change left it. A file that already holds what was
+ * there is left as it is. Refused, with nothing changed, otherwise. Its line is marked undone: for
+ * asking, in the commit that puts it back.
  */
 export function undoSetting(
   record: EngineRecord,
@@ -305,8 +306,14 @@ export function undoSetting(
   } else {
     const name = SETTING_FILES[change.setting];
     const now = readBotFile(botsRoot, botId, name);
-    if (now.hash !== change.after) throw new BotError("invalid", asMessage(SETTING_CHANGED_SINCE));
-    writeBotFile(botsRoot, botId, name, change.before ?? "", now.hash);
+    // What Undo puts back: no file before is an empty one, as Settings counts it.
+    const earlier = change.before ?? "";
+    if (now.hash === change.after) writeBotFile(botsRoot, botId, name, earlier, now.hash);
+    // Already the earlier text, as an Undo that stopped before its line was marked leaves it:
+    // only the line is marked. Anything else is a newer change, never written over.
+    else if (now.text !== earlier) {
+      throw new BotError("invalid", asMessage(SETTING_CHANGED_SINCE));
+    }
   }
   // Each its own id: a refused one, kept under its id, never answers a later Undo.
   const id = `setting-undo:${changeId}:${randomUUID()}`;

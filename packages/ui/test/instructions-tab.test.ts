@@ -46,7 +46,7 @@ const connection = {
 };
 const state = {
   connection,
-  bots: [{ id: "pip", name: "Pip" }],
+  bots: [{ id: "pip", name: "Pip", instructionsRev: 0 }],
   discovery: { botsRead: { gatewayId: "engine-a", target: 1, connectedAt: 1 } },
   accounts: { bindings: [] },
 };
@@ -55,13 +55,17 @@ let soul = "Calm.";
 let failWrite: string | null = null;
 /** While set, a write waits for it before it answers. */
 let held: Promise<void> | null = null;
+/** While set, a read waits for it before it answers. */
+let heldRead: Promise<void> | null = null;
 /** The file as another writer left it, answered to a write as "changed". */
 let changedTo: InstructionRead | null = null;
 const writes: { name: string; content: string }[] = [];
 const bridge = {
   invoke: async (command: { type: string; name?: InstructionRead["name"]; content?: string }) => {
-    if (command.type === "readBotInstructions")
+    if (command.type === "readBotInstructions") {
+      if (heldRead !== null) await heldRead;
       return [read("AGENTS.md", "Waters the beds.", guide), read("SOUL.md", soul)];
+    }
     if (command.type === "writeBotInstruction") {
       await held;
       if (failWrite !== null) throw new Error(failWrite);
@@ -109,6 +113,8 @@ beforeEach(() => {
   connection.engine = true;
   backs = 0;
   held = null;
+  heldRead = null;
+  state.bots[0]!.instructionsRev = 0;
 });
 afterEach(async () => {
   if (tree) await act(async () => tree!.unmount());
@@ -286,6 +292,22 @@ describe("F-772: the Instructions tab", () => {
     await act(async () => release());
     expect(writes).toEqual([{ name: "AGENTS.md", content: "Plans my week." }]);
     expect(back().props.disabled).toBe(false);
+  });
+
+  it("#4202: a read that began before a save is ignored when it arrives, and the editor keeps the saved text", async () => {
+    await open();
+    // The bot changes its instructions from a chat: the page reads them again, and that read waits.
+    let release = () => {};
+    heldRead = new Promise((done) => (release = done));
+    state.bots[0]!.instructionsRev = 1;
+    await type("Plans my week.");
+    heldRead = null;
+    await press("Save");
+    expect(writes).toEqual([{ name: "AGENTS.md", content: "Plans my week." }]);
+    // The older read arrives with the text the save replaced.
+    await act(async () => release());
+    expect(field().props.value).toBe("Plans my week.");
+    expect(button("Save")!.props.disabled).toBe(true);
   });
 
   it("F-040: instructions over the save limit warn before saving, disable Save, and keep what was typed", async () => {

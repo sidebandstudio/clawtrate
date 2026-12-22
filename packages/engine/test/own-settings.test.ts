@@ -9,11 +9,19 @@ import {
   type ScriptStep,
 } from "@clawtrate/agents";
 import { randomUUID } from "node:crypto";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { asMessage } from "../src/bots/files.ts";
+import { createBot, readBotFile, writeBotFile } from "../src/bots/index.ts";
+import { SETTING_CHANGED_SINCE, undoSetting } from "../src/bots/own-settings.ts";
 import { ENGINE_PROTOCOL, startEngine, TOOLS_RULES } from "../src/index.ts";
+import type { EngineRecord } from "../src/record.ts";
+import { setInstructions, setJob } from "../src/tools/own-settings.ts";
+import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
+import type { CommitResult } from "../src/types.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -478,5 +486,194 @@ describe("#4094: a bot changes its own settings from its chat", () => {
       lines(each).some((one) => (one.line as Frame).undone === true),
     );
     expect(lines(undone)[0]?.line).toMatchObject({ changeId, undone: true });
+  });
+});
+
+type Keep = (kind: string, payload: Frame) => CommitResult;
+
+/**
+ * Ada's folder and record, and her tools called in a task of hers. `instead`, when set, takes the
+ * place of the next commit, with the real one to call (`keep`): a stand-in for a record that
+ * throws or refuses.
+ */
+function direct() {
+  const root = tempDir("engine-own-settings-direct-");
+  createBot(root, {
+    id: "ada",
+    name: "Ada",
+    agent: "claude",
+    permissions: "full",
+    job: "Plans.",
+    instructions: "# How I work\n\nWater the beds.\n",
+    at: 0,
+  });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
+  onTestFinished(() => record.close());
+  const db = new DatabaseSync(path);
+  db.exec(
+    `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
+     VALUES ('ada', 'Ada', 'null', 'claude', 'full', 0, 'ready', 'claude')`,
+  );
+  db.close();
+  let at = 1000;
+  const keep: Keep = (kind, payload) =>
+    record.commit({ id: randomUUID(), kind, payload, at: ++at });
+  const taskId = String(keep("task.create", { botId: "ada" }).events[0]?.taskId);
+  const d = {
+    root,
+    record,
+    taskId,
+    instead: undefined as ((kind: string, payload: Frame, keep: Keep) => CommitResult) | undefined,
+    // Where the tools find the bot's folder: elsewhere, it can't be read.
+    context: {
+      botId: "ada",
+      taskId,
+      record,
+      botsRoot: root,
+      commit(kind: string, payload: Frame): CommitResult {
+        const instead = d.instead;
+        d.instead = undefined;
+        return instead === undefined ? keep(kind, payload) : instead(kind, payload, keep);
+      },
+    },
+    /** A tool's answer as the bot reads it: its text, or its refusal as `refused`. */
+    async run(tool: Tool, input: Frame): Promise<string | { refused: string }> {
+      try {
+        const result = await tool.run(input as never, d.context as unknown as ToolContext);
+        return typeof result === "string" ? result : result.text;
+      } catch (error) {
+        if (error instanceof ToolRefusal) return { refused: error.message };
+        throw error;
+      }
+    },
+    file: (name: string) => readBotFile(root, "ada", name),
+    /** The lines of Ada's own settings changes, as the record keeps them. */
+    lines: () =>
+      record
+        .snapshot(taskId)
+        .messages.flatMap((message) =>
+          message.line?.kind === "bot-setting-changed" ? [message.line] : [],
+        ),
+    undo: (changeId: unknown, on: EngineRecord = record) =>
+      undoSetting(on, root, "ada", String(changeId), ++at),
+  };
+  return d;
+}
+
+const NOT_SAVED = { refused: "Your settings could not be saved. Nothing was changed." };
+const broken = (): never => {
+  throw new Error("the record could not be written");
+};
+const refused = (): CommitResult =>
+  ({ committed: false, receipt: { status: "refused", error: "Refused." }, events: [] }) as never;
+
+describe("#4202: a bot's change to its own settings when saving fails", () => {
+  it("#4202: a change that can't be recorded puts the earlier job and instructions back, and an edit made since stays", async () => {
+    const d = direct();
+    const job = d.file("SOUL.md");
+    const instructions = d.file("AGENTS.md");
+
+    d.instead = broken;
+    expect(await d.run(setJob, { job: "Plans the garden." })).toEqual(NOT_SAVED);
+    expect(d.file("SOUL.md")).toEqual(job);
+
+    d.instead = refused;
+    expect(await d.run(setInstructions, { text: "# Mine\n" })).toEqual(NOT_SAVED);
+    expect(d.file("AGENTS.md")).toEqual(instructions);
+    expect(d.lines()).toEqual([]);
+
+    // No file before: it is left empty, as Undo leaves it.
+    rmSync(join(d.root, "ada", "AGENTS.md"));
+    expect(d.file("AGENTS.md").hash).toBeNull();
+    d.instead = broken;
+    expect(await d.run(setInstructions, { text: "# Mine\n" })).toEqual(NOT_SAVED);
+    expect(readFileSync(join(d.root, "ada", "AGENTS.md"), "utf8")).toBe("");
+
+    // Edited by the person between the bot's write and its record: their edit stays.
+    d.instead = () => {
+      writeBotFile(d.root, "ada", "SOUL.md", "Theirs.\n", d.file("SOUL.md").hash);
+      return broken();
+    };
+    expect(await d.run(setJob, { job: "Plans the garden." })).toEqual({
+      refused: "That setting changed while it was being saved. Nothing was changed. Try again.",
+    });
+    expect(d.file("SOUL.md").text).toBe("Theirs.\n");
+    expect(d.lines()).toEqual([]);
+  });
+
+  it("#4202: a setting saved and not read back says it was saved; one not read before saving says nothing was changed", async () => {
+    const d = direct();
+    const elsewhere = join(d.root, "elsewhere");
+    // Kept, then the bot's folder can't be read.
+    const keptThenUnread = (kind: string, payload: Frame, keep: Keep) => {
+      const kept = keep(kind, payload);
+      d.context.botsRoot = elsewhere;
+      return kept;
+    };
+
+    d.instead = keptThenUnread;
+    expect(await d.run(setJob, { job: "Plans the garden." })).toBe(
+      "Your job was saved, but it could not be read back.",
+    );
+    d.context.botsRoot = d.root;
+    expect(d.file("SOUL.md").text).toBe("Plans the garden.\n");
+
+    d.instead = keptThenUnread;
+    expect(await d.run(setInstructions, { text: "# Mine\n" })).toBe(
+      "Your instructions were saved, but they could not be read back.",
+    );
+    d.context.botsRoot = d.root;
+    expect(d.file("AGENTS.md").text).toBe("# Mine\n");
+    expect(d.lines().map((line) => line.setting)).toEqual(["job", "instructions"]);
+
+    d.context.botsRoot = elsewhere;
+    expect(await d.run(setJob, { job: "Plans hikes." })).toEqual({
+      refused: "Your settings could not be read. Nothing was changed.",
+    });
+    d.context.botsRoot = d.root;
+    expect(d.file("SOUL.md").text).toBe("Plans the garden.\n");
+    expect(d.lines()).toHaveLength(2);
+  });
+
+  it("#4202: Undo that stopped before its line was marked is finished by Undo again, and never writes over a later edit", async () => {
+    const d = direct();
+    const instructions = d.file("AGENTS.md").text;
+    // A record that puts the file back, then can't mark the line.
+    const stops = {
+      readers: () => d.record.readers(),
+      commit: broken,
+    } as unknown as EngineRecord;
+
+    expect(await d.run(setInstructions, { text: "# Mine\n" })).toBe(
+      "Your instructions are saved: 1 line, as you gave them.",
+    );
+    const first = d.lines()[0]!;
+    expect(() => d.undo(first.changeId, stops)).toThrow();
+    expect(d.file("AGENTS.md").text).toBe(instructions);
+    expect(d.lines()[0]).toMatchObject({ undone: false });
+    d.undo(first.changeId);
+    expect(d.lines()[0]).toMatchObject({ undone: true });
+    expect(d.file("AGENTS.md").text).toBe(instructions);
+
+    // Stopped again, then the person saved their own text: Undo leaves it and is refused.
+    await d.run(setInstructions, { text: "# Mine\n" });
+    const second = d.lines()[1]!;
+    expect(() => d.undo(second.changeId, stops)).toThrow();
+    const { hash } = d.file("AGENTS.md");
+    writeBotFile(d.root, "ada", "AGENTS.md", "# Theirs\n", hash);
+    expect(() => d.undo(second.changeId)).toThrow(asMessage(SETTING_CHANGED_SINCE));
+    expect(d.file("AGENTS.md").text).toBe("# Theirs\n");
+    expect(d.lines()[1]).toMatchObject({ undone: false });
+
+    // No file before: Undo leaves it empty, and Undo again finishes from that.
+    rmSync(join(d.root, "ada", "SOUL.md"));
+    expect(await d.run(setJob, { job: "Plans hikes." })).toBe("Your job is now: Plans hikes.");
+    const third = d.lines()[2]!;
+    expect(() => d.undo(third.changeId, stops)).toThrow();
+    expect(readFileSync(join(d.root, "ada", "SOUL.md"), "utf8")).toBe("");
+    d.undo(third.changeId);
+    expect(d.lines()[2]).toMatchObject({ undone: true });
+    expect(readFileSync(join(d.root, "ada", "SOUL.md"), "utf8")).toBe("");
   });
 });

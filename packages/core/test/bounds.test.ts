@@ -256,6 +256,22 @@ it("#4093: a line about what a bot runs on keeps its 80-character names and its 
   }
 });
 
+it("#4202: a line of a bot's own job keeps the engine's 300 characters whole, whatever they are", () => {
+  for (const each of ["👍", '"', "\\", "\ud83c"]) {
+    const engineLine = {
+      kind: "bot-setting-changed",
+      botId: "ada",
+      changeId: "change",
+      setting: "job",
+      job: each.repeat(300),
+      jobCut: false,
+      undone: false,
+    };
+    const kept = enforce(TRANSCRIPT, { items: [{ engineLine }] });
+    expect(kept.items[0]?.engineLine).toEqual(engineLine);
+  }
+});
+
 it("#3612: retaining a missed run keeps an 80-character name with multi-code-point emoji", () => {
   const name = "👍🏽".repeat(80);
   const missedRun = {

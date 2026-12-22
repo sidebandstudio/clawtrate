@@ -22,6 +22,8 @@ const NOT_SAVED = "Your settings could not be saved. Nothing was changed.";
 const CHANGED_WHILE =
   "That setting changed while it was being saved. Nothing was changed. Try again.";
 const NOT_READY = "Your settings can't be changed now. Nothing was changed.";
+const JOB_NOT_READ_BACK = "Your job was saved, but it could not be read back.";
+const INSTRUCTIONS_NOT_READ_BACK = "Your instructions were saved, but they could not be read back.";
 
 /** The bot is ready, on an agent this build offers: refused otherwise. */
 function ready(context: ToolContext): void {
@@ -37,7 +39,20 @@ function readFile(context: ToolContext, name: string) {
   }
 }
 
-/** Writes the setting's file held to what was read, as Settings does, and keeps the change. */
+/** The file read again after a save; undefined when it can't be, though the save was made. */
+function readBack(context: ToolContext, name: string) {
+  try {
+    return readBotFile(context.botsRoot, context.botId, name);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Writes the setting's file held to what was read, as Settings does, and keeps the change. When the
+ * change can't be kept, the earlier text goes back while the file still holds what this wrote: no
+ * file before comes back empty, as Undo leaves it. A file changed since is left as it is.
+ */
 function writeSetting(
   context: ToolContext,
   setting: Exclude<OwnSetting, "asking">,
@@ -62,7 +77,19 @@ function writeSetting(
     after: hash,
     ...(job === undefined ? {} : { job }),
   };
-  context.commit("bot.setting.change", payload);
+  try {
+    if (context.commit("bot.setting.change", payload).receipt.status !== "refused") return;
+  } catch {
+    // Not kept: put back below.
+  }
+  try {
+    writeBotFile(context.botsRoot, context.botId, SETTING_FILES[setting], read.text, hash);
+  } catch (error) {
+    if (error instanceof BotError && error.code === "changed") refuse(CHANGED_WHILE);
+    // Still what this wrote, with no line to undo it: the read-back says what it holds.
+    return;
+  }
+  refuse(NOT_SAVED);
 }
 
 export const setJob = defineTool({
@@ -94,7 +121,9 @@ export const setJob = defineTool({
     }
     if (current === job) return `Your job is already: ${job}`;
     writeSetting(context, "job", read, `${job}\n`, job);
-    const now = jobOf(readFile(context, SETTING_FILES.job));
+    const back = readBack(context, SETTING_FILES.job);
+    if (back === undefined) return JOB_NOT_READ_BACK;
+    const now = jobOf(back);
     return now === null ? "Your job is not set now." : `Your job is now: ${now}`;
   },
 });
@@ -127,7 +156,8 @@ export const setInstructions = defineTool({
         : "Your instructions are already that text.";
     }
     writeSetting(context, "instructions", read, text);
-    const now = readFile(context, SETTING_FILES.instructions);
+    const now = readBack(context, SETTING_FILES.instructions);
+    if (now === undefined) return INSTRUCTIONS_NOT_READ_BACK;
     if (text === "") {
       return now.text === ""
         ? "Your instructions are empty now."

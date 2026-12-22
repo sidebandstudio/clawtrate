@@ -1058,13 +1058,14 @@ const engineLine = union<EngineLine, "kind">("kind")({
     subscription: LINE_NAME,
     models: NUMBER,
   }),
-  // A job in a line is cut to 300 characters, as a made bot's is.
+  // The engine cuts a job in a line to 300 characters (`LINE_JOB_CHARS`), as a made bot's: room
+  // for its quotes and six JSON characters each keeps them whole, whatever they are.
   "bot-setting-changed": object<Extract<EngineLine, { kind: "bot-setting-changed" }>>()({
     kind: ENUM,
     botId: ID,
     changeId: ID,
     setting: ENUM,
-    job: text(MAX_REPLY_PREVIEW_CHARS),
+    job: text(300 * 6 + 2),
     jobCut: FLAG,
     undone: FLAG,
   }),
