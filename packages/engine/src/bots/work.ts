@@ -735,7 +735,11 @@ export function botReaders(options: {
                 fullSize: Buffer.byteLength(part.text),
               },
         ),
-        note: seen.note,
+        // Longer only with changed instructions in it.
+        note:
+          seen.note.length <= CONTEXT_PART_MAX_CHARS
+            ? seen.note
+            : `${seen.note.slice(0, CONTEXT_PART_MAX_CHARS)}…`,
         loads,
         skills,
         ...(unnamed && { placeholder: NAME_PLACEHOLDER }),

@@ -20,7 +20,6 @@ import { messageQuotes } from "./quotes.ts";
 import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
 import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
-import { subscriptionOf } from "./made-on.ts";
 import { firstMessageOf } from "./first-message.ts";
 import { carried } from "./speaker.ts";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
@@ -2000,9 +1999,7 @@ const RUNNER: Record<string, Decider> = {
     const opened = home === null || typeof home === "string" ? home : undefined;
     if (opened !== undefined) {
       const now =
-        subscription === undefined
-          ? null
-          : state.subscription(subscriptionOf(subscription))?.homeIdentity;
+        subscription === undefined ? null : state.subscription(subscription)?.homeIdentity;
       if (opened !== (now ?? null)) return NOTHING;
     }
     // What the program said the session runs on, each kept only as an id is: as given or not at all.
@@ -2012,9 +2009,12 @@ const RUNNER: Record<string, Decider> = {
         return isModelId(value) ? [[key, value]] : [];
       }),
     );
+    const given = text(command, "given");
     const payload = {
       agentSessionId,
       ...(subscription === undefined ? {} : { subscription }),
+      // The hash of the instructions the conversation has, where the engine gives them.
+      ...(given === undefined ? {} : { givenHash: given }),
       // Only whether its folder was checked: the folder itself never leaves the engine.
       ...(opened === undefined ? {} : { inFolder: true }),
       // The program began it just now: what it has used counts from nothing.

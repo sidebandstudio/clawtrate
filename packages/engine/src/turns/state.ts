@@ -22,7 +22,7 @@ import type {
   WorkItem,
 } from "../types.ts";
 import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
-import { subscriptionOf } from "./made-on.ts";
+import { keptMadeOn, readMadeOn } from "./made-on.ts";
 import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import {
   recoveryOf,
@@ -311,6 +311,7 @@ export const requestsOf = (db: DatabaseSync, taskId: string): AgentRequest[] =>
 type TurnView = Pick<
   StateView,
   | "agentHome"
+  | "agentGiven"
   | "conversationUsage"
   | "turn"
   | "runningTurn"
@@ -355,6 +356,12 @@ export function turnView(db: DatabaseSync): TurnView {
     agentHome(taskId) {
       const row = db.prepare("SELECT agent_home FROM tasks WHERE id = ?").get(taskId);
       return row?.agent_home == null ? null : String(row.agent_home);
+    },
+    agentGiven(taskId) {
+      const row = db.prepare("SELECT agent_subscription FROM tasks WHERE id = ?").get(taskId);
+      return row?.agent_subscription == null
+        ? null
+        : readMadeOn(String(row.agent_subscription)).given;
     },
     conversationUsage: (taskId, conversation) => conversationUsage(db, taskId, conversation),
     turn: (id) => turn(`${TURNS} WHERE id = ?`, id),
@@ -1046,7 +1053,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // following, reopening and pruning project nothing). Were events ever projected again later,
     // the folder read here would be the one confirmed then: the folder the session was opened in
     // would have to be carried to this write instead.
-    const { subscription, inFolder } = event.payload;
+    const { subscription, inFolder, givenHash } = event.payload;
     const named = typeof subscription === "string" ? subscription : null;
     db.prepare(
       `UPDATE tasks SET agent_session_id = ?, agent_subscription = ?,
@@ -1054,9 +1061,11 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
        WHERE id = ?`,
     ).run(
       value(event, "agentSessionId"),
-      named,
+      named === null
+        ? null
+        : keptMadeOn(named, typeof givenHash === "string" ? givenHash : undefined),
       inFolder === true ? 1 : 0,
-      named === null ? null : subscriptionOf(named),
+      named,
       event.taskId,
     );
     if (event.payload.begun === true)

@@ -245,6 +245,11 @@ export interface StateView
    */
   agentHome(taskId: string): string | null;
   /**
+   * The hash of the bot's instructions as the task's saved conversation was last given them, where
+   * the engine gives them for its program (`givenInstructions`); null for any other.
+   */
+  agentGiven(taskId: string): string | null;
+  /**
    * The running total the task's agent conversation was left at, `{}` for one that only began;
    * undefined when none is known (`turns/usage.ts`).
    */
