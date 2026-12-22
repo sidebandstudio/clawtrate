@@ -99,6 +99,7 @@ import {
 import { ScreenFrame, useScreenInsets } from "../components/ScreenFrame.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { readView, viewKeys, writeView } from "../../../../packages/ui/src/actions/view-state.ts";
+import { itemOf } from "../../../../packages/ui/src/search/rules.ts";
 import {
   askWords,
   JOB_ROW,
@@ -125,7 +126,7 @@ import { EngineLine } from "../components/EngineLine.tsx";
 import { BotLine } from "../components/BotLine.tsx";
 import { SystemLine } from "../components/SystemLine.tsx";
 import { DraftCard } from "../components/DraftCard.tsx";
-import { MessagedCard, type OpenTarget } from "../components/MessagedCard.tsx";
+import { MessagedCard, type FoundCard, type OpenTarget } from "../components/MessagedCard.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { sentThreadLinks } from "../markdown.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
@@ -357,7 +358,8 @@ const inColumn = (
   row?.kind === "action" || row?.kind === "messaged";
 
 /** Where a chat opens: a message Search found, or the card of the run a Messaged card named. */
-type Goal = { messageId: string; said: string } | { runId: string };
+type MessageGoal = { messageId: string; said: string; query?: string };
+type Goal = MessageGoal | { runId: string };
 
 /**
  * An event the reader opened, whether they were at the end when they did, and whether content
@@ -534,7 +536,11 @@ function RowView({
   /** What a run's ending acts in, and the effort its task asks for (`RunEnd.tsx`). */
   ending?: { env: EndingEnv; effort: string | null };
   /** A message between bots: its card's view, and what "Open in <bot>" does. */
-  messaged?: { view: MessagedView | null; onOpen: ((target: OpenTarget) => void) | null };
+  messaged?: {
+    view: MessagedView | null;
+    onOpen: ((target: OpenTarget) => void) | null;
+    found?: FoundCard | undefined;
+  };
   /** A `make_bot` call that failed outside its bot's main chat: that bot, and opening the chat. */
   mainChat?: { name: string; open: () => void } | null;
   /** The row starts the transcript. */
@@ -756,6 +762,7 @@ function RowView({
         <View>
           <MessagedCard
             view={messaged.view}
+            found={messaged.found}
             viewKey={messagedKey(row)}
             taskKey={taskKey}
             cards={cards ?? null}
@@ -967,7 +974,7 @@ export function Chat({
   /** The composer has focus as the chat opens: a task just created. */
   autoFocus?: boolean;
   /** A message opened from Search, and what VoiceOver hears once it is in view. */
-  at?: { messageId: string; said: string } | null;
+  at?: MessageGoal | null;
   /** Where Back goes, in words, when not to the bot's tasks: Search, for a task it opened. */
   backLabel?: string;
   backMenu?: MenuActions | undefined;
@@ -1414,6 +1421,7 @@ export function Chat({
     jump.current += 1;
   };
   const [ringed, setRinged] = useState<string | null>(null);
+  const [foundCard, setFoundCard] = useState<(FoundCard & { key: string }) | null>(null);
   const unring = () => setRinged(null);
   // Asked only while a message has its ring.
   const reduce = useReduceMotion(ringed !== null);
@@ -1588,17 +1596,25 @@ export function Chat({
   const bringTarget = () => {
     const goal = target.current;
     if (obscured || !goal || extent.current.view === 0 || extent.current.content === 0) return;
-    const row = rows.find((each) =>
+    let row = rows.find((each) =>
       "runId" in goal
         ? each.kind === "received" && each.runId === goal.runId
         : (each.kind === "user" || each.kind === "bot") && each.messageId === goal.messageId,
     );
+    if (!row && "messageId" in goal) {
+      const item = itemOf(transcript, goal.messageId);
+      row = rows.find(
+        (each) => each.kind === "received" && !each.routine && each.itemId === item?.id,
+      );
+    }
     const key = row ? rowKey(row) : null;
     if (!row || key === null) return;
     if (!boxes.current.has(key)) return reach(key);
     target.current = null;
-    // The card arrived at opens, as it is brought into view; VoiceOver hears its line.
-    if (row.kind === "received") writeView(task.key, messagedKey(row), true);
+    if (row.kind === "received") {
+      if ("runId" in goal) writeView(task.key, messagedKey(row), true);
+      else setFoundCard({ key, query: goal.query ?? "", dismiss: () => setFoundCard(null) });
+    }
     const said = "said" in goal ? goal.said : (viewOf(row)?.spoken ?? "");
     const dragged = drags.current;
     const ticket = jump.current;
@@ -1624,6 +1640,7 @@ export function Chat({
   // question card waits its turn.
   useLayoutEffect(() => {
     target.current = at ?? arrive;
+    setFoundCard(null);
     if (at || arrive) {
       rewrap.current.place = null;
       bringCard.current = false;
@@ -1985,6 +2002,7 @@ export function Chat({
               ])
             : [];
       const made = viewOf(row);
+      const found = foundCard?.key === rowKey(row) ? foundCard : undefined;
       const view = made && sameView(rowKey(row), made);
       const mainChat =
         row.kind === "action" && row.calls.length === 1
@@ -2117,6 +2135,7 @@ export function Chat({
                 row.kind === "running" ? bot : null,
                 row.kind === "running" && line.onScreen,
                 ringed === rowKey(row),
+                found,
                 reduce,
                 row.kind === "turn-error" || row.kind === "run-line" ? ending : null,
                 view,
@@ -2143,7 +2162,7 @@ export function Chat({
                   shelf={shelf}
                   ring={ringed === rowKey(row) ? { reduce, done: unring } : undefined}
                   ending={ending}
-                  messaged={{ view, onOpen }}
+                  messaged={{ view, onOpen, found }}
                   mainChat={
                     mainChat && {
                       name: mainChat.bot.name,

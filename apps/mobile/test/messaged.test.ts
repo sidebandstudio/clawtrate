@@ -753,6 +753,7 @@ type Screen = {
   backLabel?: string;
   covered?: boolean;
   arrive?: { runId: string } | null;
+  at?: { messageId: string; said: string; query: string } | null;
 };
 type Drawn = {
   renderer: ReactTestRenderer;
@@ -792,7 +793,14 @@ async function draw(
     for (const each of listed) tasksByBot[each.botId] = [...(tasksByBot[each.botId] ?? []), each];
     return { ...state, bots: BOTS, tasksByBot };
   };
-  function Live({ listed = [], covered = false, arrive = null, onTasks, backLabel }: Screen) {
+  function Live({
+    listed = [],
+    covered = false,
+    arrive = null,
+    at = null,
+    onTasks,
+    backLabel,
+  }: Screen) {
     const live = useSyncExternalStore(client.store.subscribe, client.store.get);
     return createElement(Chat, {
       state: shape(live, listed),
@@ -804,6 +812,7 @@ async function draw(
       onOpenTask: (target: OpenTarget) => void drawn.opens.push(target),
       covered,
       arrive,
+      at,
       onTasks,
       ...(backLabel ? { backLabel } : {}),
     });
@@ -1137,12 +1146,7 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     },
   );
 
-  it("F-124: opened from a Messaged card, the chat brings the Message from card of that run into view, open, and VoiceOver hears its line", async () => {
-    const { client, task: shown } = await chatOn(RECEIVED, "marlow");
-    const drawn = await draw(client, shown, MARLOW, { arrive: { runId: "run-x" } });
-    await settle(() => all(drawn, "messaged-card").length === 1);
-    const from = card(drawn, "Message from Otto");
-    expect(isOpen(from)).toBe(false);
+  async function measureCard(drawn: Drawn, from: ReactTestInstance) {
     let row = shell(from).parent!;
     while (typeof row.props.onLayout !== "function") row = row.parent!;
     const layout = (y: number, height: number) => ({
@@ -1154,6 +1158,57 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
       row.props.onLayout(layout(1_560, 60));
       await sleep(5);
     });
+    return row;
+  }
+
+  it.each([
+    { messageId: "i1", sender: "Otto", query: "ROUTE", open: false },
+    { messageId: "i1", sender: "Otto", query: "harbor", open: true },
+    { messageId: "p1", sender: "Pip", query: "map", open: true },
+  ])(
+    "#4585: Search lands on the card from $sender for $query",
+    async ({ messageId, sender, query, open }) => {
+      const history = receivedHistory("Please check the route.\nStart at the harbor.");
+      const { client, task: shown } = await chatOn(history, "marlow");
+      const at = { messageId, query, said: "Opened the message" };
+      const drawn = await draw(client, shown, MARLOW, { at });
+      try {
+        await settle(() => all(drawn, "messaged-line").length === 1);
+        const from = () => card(drawn, `Message from ${sender}`);
+        const row = await measureCard(drawn, from());
+        expect(scroll.scrollTo).toHaveBeenCalled();
+        expect(native.announced).toContain(at.said);
+        expect(all(drawn, "message-ring", row)).toHaveLength(1);
+        expect(isOpen(from())).toBe(open);
+        if (!open) {
+          const preview = one(drawn, "messaged-first", shell(from()));
+          const lines = ["Please ", "check the ", "route."].map((text) => ({ text }));
+          await act(async () => preview.props.onTextLayout({ nativeEvent: { lines } }));
+          expect(isOpen(from())).toBe(true);
+        }
+        expect(textOf(one(drawn, "messaged-sent", shell(from()))).toLowerCase()).toContain(
+          query.toLowerCase(),
+        );
+        if (sender === "Pip") {
+          await press(from());
+          await measureCard(drawn, from());
+          expect(isOpen(from())).toBe(false);
+        }
+        await drawn.update({});
+        expect(isOpen(from())).toBe(false);
+      } finally {
+        client.stop();
+      }
+    },
+  );
+
+  it("F-124: opened from a Messaged card, the chat brings the Message from card of that run into view, open, and VoiceOver hears its line", async () => {
+    const { client, task: shown } = await chatOn(RECEIVED, "marlow");
+    const drawn = await draw(client, shown, MARLOW, { arrive: { runId: "run-x" } });
+    await settle(() => all(drawn, "messaged-card").length === 1);
+    const from = card(drawn, "Message from Otto");
+    expect(isOpen(from)).toBe(false);
+    await measureCard(drawn, from);
     expect(isOpen(card(drawn, "Message from Otto"))).toBe(true);
     expect(scroll.scrollTo).toHaveBeenCalled();
     expect(native.announced).toContain("Message from Otto: Please check the route Completed.");

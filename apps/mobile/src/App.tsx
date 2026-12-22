@@ -165,7 +165,7 @@ type TaskRoute = Extract<Route, { name: "task" }>;
 type NewRoute = Extract<Route, { name: "new" }>;
 /** What one visit to a task's chat opens at: a Search result, or a Messaged card's run. */
 type Visit = {
-  at?: { key: string; messageId: string; said: string } | null;
+  at?: Extract<SearchTarget, { kind: "message" }> | null;
   arrive?: { key: string; runId: string } | null;
 };
 type StackParams = {

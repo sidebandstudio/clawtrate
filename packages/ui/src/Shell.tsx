@@ -162,7 +162,6 @@ import {
   closeOpened,
   foundElement,
   foundWords,
-  itemOf,
   markWords,
   newerMention,
   NEWER_WORDS,
@@ -172,6 +171,7 @@ import {
   unfound,
   type Newer,
 } from "./search/found.tsx";
+import { itemOf } from "./search/rules.ts";
 import {
   placeIn,
   returnTo,
