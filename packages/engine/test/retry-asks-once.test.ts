@@ -11,6 +11,7 @@ import type { EngineRecord } from "../src/index.ts";
 import type { StoredEvent } from "../src/types.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
 import { messageTask } from "../src/tools/message-task.ts";
+import { readTask } from "../src/tools/read-task.ts";
 import { startTask } from "../src/tools/start-task.ts";
 import {
   MAX_TASKS_PER_TURN,
@@ -79,6 +80,7 @@ function retried() {
       botId: "ada",
       taskId,
       turnId,
+      ...(record.view((state) => state.turn(turnId)?.worksOn) && { elsewhere: true }),
       record,
       botsRoot,
       profile: botsRoot,
@@ -199,6 +201,80 @@ function retried() {
     restart,
   };
 }
+
+describe("messages from another computer (#4483)", () => {
+  const reason = "You can only message bots on the computer you work on.";
+
+  it("F-124: a remote turn can't reach home or a third computer, even if its bot moves home", async () => {
+    const e = retried();
+    e.write(
+      "UPDATE bots SET works_on = 'laptop' WHERE id = 'ada'; UPDATE bots SET works_on = 'desktop' WHERE id = 'cy'",
+    );
+    const { taskId, turnId } = e.ada();
+    const ask = (bot: string) => e.call(taskId, turnId, messageBot, { bot, message: ASK });
+    await expect(ask("Cy")).rejects.toThrow(reason);
+    e.write("UPDATE bots SET works_on = NULL WHERE id = 'ada'");
+    await expect(ask("Bo")).rejects.toThrow(reason);
+    expect(e.started("bo")).toHaveLength(0);
+    expect(e.started("cy")).toHaveLength(0);
+    const home = e.ada();
+    await e.call(home.taskId, home.turnId, messageBot, { bot: "Cy", message: ASK });
+    expect(e.started("cy")).toHaveLength(1);
+  });
+
+  it("#4483: a remote bot keeps a reply it received at home but can't read further into the other task", async () => {
+    const e = retried();
+    const a = e.ada();
+    await e.call(a.taskId, a.turnId, messageBot, { bot: "Bo", message: ASK });
+    e.ok("turn.end", { turnId: a.turnId, status: "finished" });
+    e.end(e.started("bo")[0]!.id, "finished", "A".repeat(9000) + "End.");
+    const reply = e
+      .record()
+      .snapshot(a.taskId)
+      .messages.find((m) => m.fromBot === "bo")!;
+    const turnId = e.record().view((state) => state.turnOfMessage(reply.id)!.id);
+    e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+    e.ok("turn.hand", { turnId });
+    e.ok("turn.end", { turnId, status: "finished" });
+    e.write("UPDATE bots SET works_on = 'laptop' WHERE id = 'ada'");
+    const there = e.ada();
+    const read = await e.call(there.taskId, there.turnId, readTask, {
+      task_id: a.taskId,
+      message_id: reply.id,
+    });
+    expect(JSON.parse(read.text).messages[0].text).toBe(reply.text);
+  });
+
+  it("#4483: a retry on another computer can't recover a reply from a run at home", async () => {
+    const e = retried();
+    const a = e.ada();
+    const input = { bot: "Bo", message: ASK, wait: true };
+    const first = e.call(a.taskId, a.turnId, messageBot, input);
+    e.end(e.started("bo")[0]!.id, "finished", "Build 41.");
+    await first;
+    e.limit(a.turnId);
+    // A request made before calls across computers were refused.
+    e.write(`UPDATE bots SET works_on = 'laptop' WHERE id = 'ada';
+             UPDATE turns SET works_on = 'laptop' WHERE id = '${a.turnId}'`);
+    const retry = e.retry(a.turnId);
+    expect(e.refusal(a.taskId, retry, messageBot, input)).toBe(reason);
+    await expect(e.call(a.taskId, retry, messageBot, input)).rejects.toThrow(reason);
+    expect(e.started("bo")).toHaveLength(1);
+  });
+
+  it("#4483: a run still on another computer can't start or send to its own tasks after moving home", async () => {
+    const e = retried();
+    e.write("UPDATE bots SET works_on = 'laptop' WHERE id = 'ada'");
+    const { taskId, turnId } = e.ada();
+    const ask = { handoff: "background", message: "Start" };
+    const made = await e.call(taskId, turnId, startTask, ask);
+    e.write("UPDATE bots SET works_on = NULL WHERE id = 'ada'");
+    const more = { task_id: made.startedTaskId, message: "Go on" };
+    await expect(e.call(taskId, turnId, startTask, ask)).rejects.toThrow(/no longer works/);
+    await expect(e.call(taskId, turnId, messageTask, more)).rejects.toThrow(/no longer works/);
+    expect(e.started("ada")).toHaveLength(1);
+  });
+});
 
 describe("a turn retried after a usage limit asks another bot once (#3863)", () => {
   it("#3863: the reply came before the limit: the retry gets that reply, and Bo got one message and ran once", async () => {

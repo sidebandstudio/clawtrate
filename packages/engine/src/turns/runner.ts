@@ -1764,12 +1764,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     messages: readonly Message[],
     bot: BotSetup,
     adapter: AgentAdapter | undefined,
-    elsewhere = false,
+    machine: string | undefined,
   ) => {
     // An agent that asks as its own settings say is given no mode, and its start text names none.
     const ownPermissions = adapter?.capabilities().ownPermissions === true;
     const { permissions: _permissions, ...unmoded } = bot;
-    return situation?.start(task, messages, ownPermissions ? unmoded : bot, elsewhere);
+    return situation?.start(task, messages, ownPermissions ? unmoded : bot, machine);
   };
 
   // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
@@ -1862,7 +1862,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (machine === undefined) linkFor(turn, task.botId);
     const ownPermissions = adapter.capabilities().ownPermissions === true;
     const elsewhere = worksElsewhere(machine);
-    const start = startOf(task, messages, bot, adapter, elsewhere);
+    const start = startOf(task, messages, bot, adapter, machine);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session. Its calls of the engine's
     // tools are told to this session's turns alone.
@@ -2219,7 +2219,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // a check-in's run are never the person's command.
       const command = record.view((state) => isCommand(state, message, task.botId));
       const elsewhere = worksElsewhere(held.machine);
-      const note = command ? undefined : situation?.note(task, held.told, elsewhere);
+      const note = command ? undefined : situation?.note(task, held.told, held.machine);
       if (note !== undefined) turn.told = note.told;
       // A message another bot's agent sent says whose it is, even once that bot is gone; a run of
       // a check-in the bot scheduled is its own words from before.
@@ -2559,8 +2559,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const bot = await (resolveBot.preview ?? resolveBot)(task.botId, task.id);
       const adapter = bot && agents.get(bot.agent);
       const machine = record.view((state) => state.bot(task.botId)?.worksOn) ?? undefined;
-      const elsewhere = worksElsewhere(machine);
-      const start = bot && startOf(task, messages, bot, adapter, elsewhere);
+      const start = bot && startOf(task, messages, bot, adapter, machine);
       if (bot === undefined || adapter === undefined || start === undefined) return undefined;
       // As `sessionFor` decides, opening nothing: a session kept goes on from what it was told; a
       // resumed one was told nothing, so its note tells everything; a new one, since its start.
@@ -2572,7 +2571,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : carriedOn(task, bot, adapter, confirmedHome(bot), machine).resume === null
             ? start.told
             : undefined;
-      const note = situation!.note(task, told, elsewhere, title);
+      const note = situation!.note(task, told, machine, title);
       return { bot, parts: start.parts, note: note.context };
     },
     async close() {

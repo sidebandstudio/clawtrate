@@ -1095,7 +1095,7 @@ One machine holds every bot, and each bot works on a machine the person chooses 
 
 Under [the person's machine is theirs](../AGENTS.md#the-persons-machine-is-theirs), a turn gets the least authority it needs. Choosing another computer for a bot gives that computer access only to the bot's own folder, memory and tasks. The shared personal profile and connected accounts stay on the engine's computer. A remote turn cannot read or change them.
 
-A brief, scheduled or requested, draws only on that bot's work. A brief it published on the engine's computer reaches it there without the sources that name another bot's tasks. Linking another bot's task does not grant access to it. The bot can still message other bots, so it gets their names and the replies they send it. Their jobs and conversations stay private. It cannot make a bot: the new bot would work on the engine's computer, with that computer's access. A turn on the engine's computer keeps its usual access.
+A brief, scheduled or requested, draws only on that bot's work. A brief it published on the engine's computer reaches it there without the sources that name another bot's tasks. Linking another bot's task does not grant access to it. A remote turn sees and can message only bots on its own computer that are open to it. Otherwise it could ask a bot at home to use the person's profile or connected accounts and send back the answer. The bot gets the replies to its messages. Other bots' jobs and conversations stay private. It cannot make a bot because the new bot would work on the engine's computer, with that computer's access. A turn on the engine's computer keeps its usual access.
 
 ## A machine bots work on: while it is away
 
