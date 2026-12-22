@@ -3,7 +3,7 @@
 import type { LimitWindow } from "@clawtrate/agents";
 import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
 import type { ShellSubscription } from "@clawtrate/engine/wire";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { limitsOf } from "../src/fold/usage.ts";
 import { NOT_CONNECTED, RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
@@ -181,10 +181,84 @@ describe("usage limits on the engine", () => {
     const row = me.client.state.tasksByBot[botId]?.find((task) => task.key === key);
     expect(row?.asking).toMatchObject({ kind: "question", prompt: "Which bed?" });
     const counts = await me.apply({ type: "readWorkCounts", stamp: stamp(me.client), since: 0 });
+    // Counted as it runs; what it uses is known once it ends.
     expect(counts).toEqual({
       since: 0,
-      rows: [{ botId, routineId: null, source: "person", runs: 1 }],
+      rows: [
+        {
+          botId,
+          routineId: null,
+          source: "person",
+          runs: 1,
+          use: {
+            taskKey: key,
+            taskTitle: "Water",
+            account: "codex:codex",
+            counted: 0,
+            partly: 0,
+            unreported: 0,
+          },
+        },
+      ],
     });
+  });
+
+  it("#4318: the runs come with what they used, in their task and on their subscription", async () => {
+    const used = { tokens: { read: 300, reread: 9000, written: 40 } };
+    const { address } = await engine([
+      [
+        { type: "usage", of: "turn", count: used, covers: "part" },
+        { type: "say", pieces: ["Done."] },
+      ],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Water", label: null });
+    await until(me.client, (state) =>
+      state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
+    );
+    const counts = await me.apply({ type: "readWorkCounts", stamp: stamp(me.client), since: 0 });
+    expect(counts.rows.map((row) => row.use)).toEqual([
+      {
+        taskKey: key,
+        taskTitle: "Water",
+        account: "codex:codex",
+        counted: 1,
+        partly: 1,
+        unreported: 0,
+        ...used,
+      },
+    ]);
+  });
+
+  it("#4318: an engine that doesn't keep what runs use still gives its counts", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await shellRead(me);
+    // As an engine from before answers: `use` ignored, the plain rows.
+    const row = { botId: "bot-1", checkInId: null, source: "person", runs: 3 };
+    const read = vi
+      .spyOn(me.client, "read")
+      .mockImplementation(async () => ({ since: 0, rows: [row] }) as never);
+    const counts = await me.apply({ type: "readWorkCounts", stamp: stamp(me.client), since: 0 });
+    expect(read).toHaveBeenCalledWith("work.counts", { since: 0, use: true });
+    expect(counts).toEqual({
+      since: 0,
+      rows: [{ botId: "bot-1", routineId: null, source: "person", runs: 3 }],
+    });
+  });
+
+  it("#4318: a task whose title an engine doesn't say has none, not a made-up one", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    await shellRead(me);
+    const row = { botId: "bot-1", checkInId: null, source: "person", runs: 3, taskId: "task-1" };
+    const use = { subscriptionId: null, counted: 0, partly: 0, unreported: 3, used: {} };
+    vi.spyOn(me.client, "read").mockImplementation(
+      async () => ({ since: 0, rows: [{ ...row, ...use }] }) as never,
+    );
+    const counts = await me.apply({ type: "readWorkCounts", stamp: stamp(me.client), since: 0 });
+    expect(counts.rows[0]?.use).toMatchObject({ taskKey: "task-1", taskTitle: "", unreported: 3 });
   });
 
   it("names windows given by id alone, as Claude Code gives them", async () => {

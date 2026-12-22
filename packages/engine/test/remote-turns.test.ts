@@ -1822,6 +1822,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       {
         botId: at.botId,
         taskId: at.taskId,
+        taskTitle: expect.any(String),
         checkInId: null,
         source: "person",
         subscriptionId: "codex",
