@@ -1490,6 +1490,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 88,
+    // A bot a machine's move made arrive here: that machine sends nothing more of it, wherever it
+    // works since (`move.ts`). No earlier row says: no released build moved a bot.
+    sql: `ALTER TABLE bots ADD COLUMN arrived INTEGER NOT NULL DEFAULT 0 CHECK (arrived IN (0, 1));`,
+  },
+  {
+    version: 89,
     // The join a bot dropped in a move went to: the engine's id and this computer's session there
     // (`move.ts`). Only that join can finish its move; a row dropped before, with none, can't.
     sql: "ALTER TABLE bots ADD COLUMN arrival_join TEXT;",

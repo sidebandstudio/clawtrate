@@ -575,7 +575,7 @@ export async function moveOut(
       if (refused !== undefined) throw new MoveRefused(refused);
     }
     const on = leaving.routines.filter((routine) => routine.on).map((routine) => routine.from);
-    await ask({ part: "arrived", ...key, on });
+    await ask({ part: "arrived", ...key, on, ...(dropped && { dropped }) });
     own.finished(from);
     moved.push({ from, botId });
   }
@@ -607,11 +607,9 @@ const isEntry = (entry: unknown): entry is ChatEntry => {
   }
 };
 
-/**
- * Whether a bot made by a move still lands: it works nowhere, with nothing chosen for it here. One
- * that arrived, or that a person here has since moved or chosen a subscription for, no longer does.
- */
-const isLanding = (row: BotRow): boolean => row.worksOn === null && !row.subscriptionChosen;
+/** A move's bot that has neither arrived nor been run anywhere since it was made. */
+const isLanding = (row: BotRow): boolean =>
+  !row.arrived && row.worksOn === null && !row.subscriptionChosen;
 
 /** Resolves with the bot's row once its make and its file work have settled. */
 const settled = (record: EngineRecord, botId: string) =>
@@ -633,8 +631,8 @@ const settled = (record: EngineRecord, botId: string) =>
 /**
  * The home's side: each part a machine sends, landed for the bot of that machine's own source
  * alone. A bot lands with no subscription chosen and its routines off, so it starts nothing here
- * until it arrives; once it has, nothing more of it is taken from the machine. `mayMake` takes one
- * of the bots a person here allowed, for a bot not landing yet.
+ * until it arrives; once it has, nothing more of it is taken from the machine, wherever it works
+ * since. `mayMake` takes one of the bots a person here allowed, for a bot not landing yet.
  */
 export function moveLander(options: {
   record: EngineRecord;
@@ -673,10 +671,12 @@ export function moveLander(options: {
       if (row?.status !== "ready") throw new MoveRefused(MOVE_NOT_TAKEN);
       return row;
     };
+    /** Arrived and works on that machine: a try whose answer never reached it is told so again. */
+    const back = (row: BotRow) => row.arrived && row.worksOn === machineId;
     /** The bot still landing: one that has arrived takes nothing more from the machine. */
     const landing = () => {
       const row = held();
-      if (row.worksOn !== null) throw new MoveRefused(MOVE_NOT_TAKEN);
+      if (!isLanding(row)) throw new MoveRefused(MOVE_NOT_TAKEN);
       return row.id;
     };
 
@@ -707,10 +707,12 @@ export function moveLander(options: {
         const [botId] = taken("move.bot", { source, name, label, picture, agent }).receipt.made;
         const row = await settled(record, botId!);
         if (row?.status !== "ready") break;
-        if (row.worksOn === machineId || (body.dropped === true && !isLanding(row))) {
+        // Arrived, and moved on here by its owner since: a dropped try is only told it arrived, so
+        // its machine can finish.
+        if (back(row) || (body.dropped === true && row.arrived)) {
           return { botId: row.id, arrived: true };
         }
-        if (row.worksOn !== null) break;
+        if (!isLanding(row)) break;
         const { model, effort, fast, permissions, usesProfile, rules, closedTo } = bot;
         taken("bot.update", {
           botId: row.id,
@@ -833,9 +835,11 @@ export function moveLander(options: {
         const row = held();
         const { on } = body;
         if (!Array.isArray(on) || on.length > MAX_ROUTINES || !on.every(isKey)) break;
-        if (isLanding(row)) taken("move.arrived", { botId: row.id, machineId });
-        // It arrived, and a person here moved it on since: theirs now.
-        else if (row.worksOn !== machineId) return {};
+        // Again, after a try whose answer never reached the machine, or a dropped try's for a bot
+        // moved on here by its owner since: nothing changes.
+        if (back(row) || (body.dropped === true && row.arrived)) return {};
+        if (!isLanding(row)) break;
+        taken("move.arrived", { botId: row.id, machineId });
         for (const id of on) {
           const made = record.view((state) => state.checkInOfSource(`${source}:routine:${id}`));
           // On as it was on the machine; one a person here changed since is theirs.
@@ -903,7 +907,8 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
   // machine goes, the bot needs one chosen here.
   "bot.arrived"(db, event) {
     db.prepare(
-      `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 0 WHERE id = ?`,
+      `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 0, arrived = 1
+       WHERE id = ?`,
     ).run(String(event.payload.machineId), String(event.payload.botId));
   },
   "bot.left"(db, event) {

@@ -7,10 +7,12 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
-/** No bot dropped in a move kept the join it went to before migration 88. */
+/** No bot dropped in a move kept the join it went to before migration 89. */
 export const BEFORE_ARRIVAL_JOINS = "ALTER TABLE bots DROP COLUMN arrival_join;";
+/** No bot was kept as arrived from a machine's move before migration 88. */
+export const BEFORE_ARRIVED = `${BEFORE_ARRIVAL_JOINS} ALTER TABLE bots DROP COLUMN arrived;`;
 /** No bot was kept as dropped in a move its home hadn't confirmed before migration 87. */
-export const BEFORE_MOVE_ARRIVALS = `${BEFORE_ARRIVAL_JOINS} ALTER TABLE bots DROP COLUMN arrival_unconfirmed;`;
+export const BEFORE_MOVE_ARRIVALS = `${BEFORE_ARRIVED} ALTER TABLE bots DROP COLUMN arrival_unconfirmed;`;
 /** No item said which of the files a person gave the bot it read before migration 86. */
 export const BEFORE_FILES_READ = `${BEFORE_MOVE_ARRIVALS} ALTER TABLE items DROP COLUMN files_read_json;`;
 /** Before migration 85, no message or routine kept who it was from. */
