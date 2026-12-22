@@ -195,7 +195,7 @@ describe("a copy of a bot and the files the person gave it", () => {
     expect(readFileSync(join(outside, "trip.txt"), "utf8")).toBe(TRIP);
   });
 
-  it("#3870: the copy's size limit counts the given files, and a copy past it fails whole, leaving no folder and no rows", async () => {
+  it("#3870: a bot whose skills fill the copy's size limit is still copied with its given files, and a copy past the limit fails whole, leaving no folder and no rows", async () => {
     const w = await worked();
     const bots = botsOf(w.record, w.root);
     // Skills that fill the limit exactly, with empty instruction files.
@@ -207,17 +207,20 @@ describe("a copy of a bot and the files the person gave it", () => {
     write(w.from, "AGENTS.md", "");
     write(w.from, "SOUL.md", "");
     bots.give("notes", "trip.txt", TRIP);
-    const folders = readdirSync(w.root).sort();
 
     await w.duplicate("Copy");
-    expect(w.status("copy")).toEqual(["failed", "too-large"]);
-    expect(readdirSync(w.root).sort()).toEqual(folders);
-    expect(rowsOf(w.path, "copy")).toEqual([]);
+    expect(w.status("copy")).toEqual(["ready", null]);
+    expect(bots.listed("copy")).toEqual([
+      { name: "trip.txt", size: Buffer.byteLength(TRIP), addedAt: 1000 },
+    ]);
 
-    // Without the given file, the same bot is copied.
-    bots.remove("notes", "trip.txt");
-    await w.duplicate("Copy 2");
-    expect(w.status("copy-2")).toEqual(["ready", null]);
+    // One byte more in its own files is past the limit.
+    write(w.from, "AGENTS.md", "x");
+    const folders = readdirSync(w.root).sort();
+    await w.duplicate("Past");
+    expect(w.status("past")).toEqual(["failed", "too-large"]);
+    expect(readdirSync(w.root).sort()).toEqual(folders);
+    expect(rowsOf(w.path, "past")).toEqual([]);
   });
 
   it("#3870: a copy of more given files than a bot can be given fails as too large, leaving no folder and no rows", async () => {

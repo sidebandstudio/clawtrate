@@ -126,8 +126,9 @@ export const SKILL_MAX_BYTES = 8 * 1024 * 1024;
 /** A copy of a bot copies at most this many files and folders of its skills. */
 export const BOT_COPY_FILES_MAX = 500;
 /**
- * And at most this many bytes, its `AGENTS.md`, `SOUL.md`, picture, skills and the files the
- * person gave it together: four skills at their largest, with room for the rest.
+ * And at most this many bytes, its `AGENTS.md`, `SOUL.md`, picture and skills together: four
+ * skills at their largest, with room for the rest. The files the person gave it have their own
+ * limits, `REFERENCE_FILES_MAX` of `BOT_FILE_MAX_BYTES` each, and don't count here.
  */
 export const BOT_COPY_MAX_BYTES = 40 * 1024 * 1024;
 /** And goes at most this many folders below a skill's own folder. */
@@ -497,8 +498,8 @@ interface Copy {
  * elsewhere too (a hard link) or anything else that is not a plain file or a folder is skipped.
  * Each file is read whole as `readSteadyBytes` reads one, so a file whose size or changed time
  * moved while it was read fails the copy as changed. Past a bound (`SKILL_MAX_BYTES` a skill, `BOT_COPY_FILES_MAX` files and folders,
- * `BOT_COPY_MAX_BYTES` in all, `BOT_COPY_DEPTH_MAX` folders below a skill's own) it fails as too
- * large.
+ * `BOT_COPY_MAX_BYTES` in all but the given files, `BOT_COPY_DEPTH_MAX` folders below a skill's
+ * own) it fails as too large.
  */
 function readCopy(root: string, id: string, given: readonly GivenReference[]): Copy {
   const { folder, folders, bot } = openBot(root, id, "read");
@@ -586,7 +587,7 @@ function readCopy(root: string, id: string, given: readonly GivenReference[]): C
   }
   const references = readGivenFiles(folder, given).map((file) => ({
     name: file.given.name,
-    bytes: counted(file.bytes),
+    bytes: file.bytes,
   }));
   return { agents, soul, picture, skills, references };
 }
