@@ -322,13 +322,13 @@ export type BridgeCommand =
   | { type: "machinesFound" }
   // `by`: the window that pressed a setup, so another window can say one runs.
   | { type: "machineAdd"; name: string; by?: string }
-  | { type: "machineConnectAgain"; by?: string }
   // `homeId`: the machine's own, among several; without it, the one in use.
+  | { type: "machineConnectAgain"; by?: string; homeId?: string }
   | { type: "machineRemove"; homeId?: string }
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
   | { type: "machinePhoneRemove"; deviceId: string }
-  | { type: "machineVerify" }
+  | { type: "machineVerify"; homeId?: string }
   /**
    * The devices let in to the engine in use (`paired-devices.ts`), answered by the desktop host on
    * that engine: read the list, then rename or remove one device of it, carrying where the list
@@ -1157,9 +1157,16 @@ export type BridgeCommand =
   /**
    * On the engine: undo a change the bot made to its own job, instructions or Ask before changes,
    * its `bot-setting-changed` line's `changeId`: what was there before is put back. Refused once
-   * the setting changed again.
+   * the setting changed again; `refusedUndoUnfinished` when it failed and pressing it again may work.
    */
   | { type: "undoBotSetting"; botId: string; changeId: string; stamp: GatewayStamp }
+  /**
+   * On the engine: undo a change the bot made to how hard it thinks or its fast mode, its
+   * `run-setting-changed` line's `changeId`: what was there before is put back. Refused once the
+   * setting changed again, even back to what this change set, or for an effort its model no
+   * longer offers.
+   */
+  | { type: "undoRunSetting"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
    * On the engine: undo a bot's own change to its routine, its `routine-changed` line's message
    * `messageId`. Refused once the routine changed again, or a removed one is no longer kept.
@@ -1573,7 +1580,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   sharingOff: SharingOff;
   machinesFound: FoundMachine[];
   machineAdd: void;
-  machineConnectAgain: void;
+  machineConnectAgain: MachineResult;
   machineRemove: MachineResult;
   machineForget: MachineResult;
   machineUse: void;
@@ -1784,6 +1791,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoLearnedSkill: void;
   undoRunsOn: void;
   undoBotSetting: void;
+  undoRunSetting: void;
   undoRoutineChange: void;
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
@@ -2105,8 +2113,12 @@ export type BridgeServerMessage =
       error: string;
       taskId?: string;
       linkState?: RefusedLinkState;
-      /** An archive refused because its task is working (`refusedActiveRun`). */
-      kind?: "active-run";
+      /**
+       * An archive refused because its task is working (`refusedActiveRun`), an Undo on a bot's
+       * routine line that something made since is in the way of (`refusedUndoBlocked`), or an Undo
+       * of a bot's own setting that failed and may work next time (`refusedUndoUnfinished`).
+       */
+      kind?: RefusedKind;
       /** A send that went, whose answer never came (`unansweredSend`). */
       unanswered?: true;
       /** With `unanswered`: a new task's first message, sent after its task was made (`newTaskMade`). */
@@ -2148,6 +2160,34 @@ export function refusedActiveRun(error: unknown): boolean {
 }
 
 /**
+ * An Undo on a bot's routine line refused while something made since is in the way of it: deleting
+ * that lets Undo work, so the line keeps its Undo. Said by the error's own field (an engine's
+ * refusal kind, carried across a host), never by its words.
+ */
+export function refusedUndoBlocked(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "undo-blocked"
+  );
+}
+
+/**
+ * An Undo of a bot's own setting that failed in a way that may pass: pressing it again may work, so
+ * the line keeps its Undo. Said by the error's own field, never by its words.
+ */
+export function refusedUndoUnfinished(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "undo-unfinished"
+  );
+}
+
+/** What a refusal is about, as a field that crosses a host with it. */
+export type RefusedKind = "active-run" | "undo-blocked" | "undo-unfinished";
+
+/**
  * A message the engine-client sent and never had an answer for: it is in its task, or still on its
  * way there (`OutgoingMessage.unanswered`), so the composer never gives it back to be sent twice.
  * Said by the error's own field, never by its words; a gateway's errors never carry it.
@@ -2172,13 +2212,13 @@ export function newTaskMade(error: unknown): boolean {
 
 /**
  * A refusal's task and, with it, its link state, whether it is an archive refused for a working
- * task, and whether it is an unanswered send (and of a task made), as fields to copy onto what
- * crosses a host.
+ * task, an Undo something is in the way of or one that may work next time, and whether it is an
+ * unanswered send (and of a task made), as fields to copy onto what crosses a host.
  */
 export function refusalFields(error: unknown): {
   taskId?: string;
   linkState?: RefusedLinkState;
-  kind?: "active-run";
+  kind?: RefusedKind;
   unanswered?: true;
   taskMade?: true;
 } {
@@ -2187,9 +2227,14 @@ export function refusalFields(error: unknown): {
     : newTaskMade(error)
       ? { unanswered: true as const, taskMade: true as const }
       : { unanswered: true as const };
-  const others = refusedActiveRun(error)
-    ? { kind: "active-run" as const, ...unanswered }
-    : unanswered;
+  const kind: RefusedKind | null = refusedActiveRun(error)
+    ? "active-run"
+    : refusedUndoBlocked(error)
+      ? "undo-blocked"
+      : refusedUndoUnfinished(error)
+        ? "undo-unfinished"
+        : null;
+  const others = kind === null ? unanswered : { kind, ...unanswered };
   const taskId = refusedTaskId(error);
   if (taskId === null) return others;
   const linkState = refusedLinkState(error);
@@ -2206,7 +2251,7 @@ export type CrossedRefusal = {
     error: string;
     taskId?: string;
     linkState?: RefusedLinkState;
-    kind?: "active-run";
+    kind?: RefusedKind;
     unanswered?: true;
     taskMade?: true;
   };
@@ -2224,8 +2269,7 @@ export function crossedRefusal(error: unknown): CrossedRefusal {
 
 /**
  * A bridge error as it arrives: its words, the task it is for (and why) when one is named, whether
- * it is an unanswered send (and of a task made), and whether it is an archive refused for a
- * working task.
+ * it is an unanswered send (and of a task made), and what its refusal is about (`RefusedKind`).
  */
 export function bridgeError(
   error: string,
@@ -3672,6 +3716,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "undoLearnedSkill":
     case "undoBotSetting":
+    case "undoRunSetting":
       return {
         type: command.type,
         botId: botId(command.botId),
@@ -4111,13 +4156,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         deviceId: deviceIdOf(command.deviceId),
       };
     case "machineConnectAgain":
-      return { type: command.type, ...byOf(command.by) };
+      return {
+        type: command.type,
+        ...byOf(command.by),
+        ...(command.homeId === undefined
+          ? {}
+          : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
+      };
     case "machineRemove":
     case "machineForget":
+    case "machineVerify":
       if (command.homeId === undefined) return { type: command.type };
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "machinesFound":
-    case "machineVerify":
       return { type: command.type };
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];

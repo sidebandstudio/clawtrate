@@ -687,7 +687,8 @@ export function withFileRuns(
     ...transcripts,
     [OPEN_TASK]: {
       ...disk,
-      runs,
+      // A scene's own turns keep their runs: the engine keeps a turn's work in its run.
+      runs: [...disk.runs, ...runs],
       live: active ? { runId: active.id, text: "" } : disk.live,
     },
   };

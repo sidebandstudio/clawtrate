@@ -64,6 +64,23 @@ export function shellModels(given: readonly AgentModel[] | undefined): KeptModel
   return models;
 }
 
+/**
+ * The effort a bot keeps on a model, as the app's menus choose it: its own when the model takes
+ * it, else the model's own, else the middle one; null for a model that takes none. With none kept,
+ * it is the level the effort menu shows.
+ */
+export function effortOn(
+  model: Pick<ShellModel, "efforts" | "defaultEffort"> | undefined,
+  keep: string | null,
+): string | null {
+  const efforts = model?.efforts ?? [];
+  if (efforts.length === 0) return null;
+  if (keep !== null && efforts.includes(keep)) return keep;
+  const own = model?.defaultEffort;
+  if (own != null && efforts.includes(own)) return own;
+  return efforts[Math.floor((efforts.length - 1) / 2)]!;
+}
+
 /** The list as the shell shows it: without what only a turn sends. */
 export const shownModels = (models: readonly KeptModel[]): ShellModel[] =>
   models.map(({ fastTier: _fastTier, ...shown }) => shown);

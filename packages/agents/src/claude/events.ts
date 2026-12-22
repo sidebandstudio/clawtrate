@@ -208,8 +208,11 @@ function describeTool(
       return { ...titled("file_change", path), changes };
     }
     case "Grep":
-    case "Glob":
-      return titled("search", field("pattern"));
+    case "Glob": {
+      // A search of files, not the web's: its pattern is its detail, as a read's file is.
+      const pattern = field("pattern");
+      return { kind: "tool_call", title: name, ...(pattern ? { detail: pattern } : {}) };
+    }
     case "WebSearch":
       return titled("search", field("query"));
     default: {

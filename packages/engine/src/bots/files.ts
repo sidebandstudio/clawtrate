@@ -38,6 +38,7 @@ import {
   type Stats,
   unlinkSync,
   writeFileSync,
+  type BigIntStats,
 } from "node:fs";
 import { join } from "node:path";
 import type { BotErrorCode } from "../wire/frames.ts";
@@ -50,11 +51,14 @@ export const asMessage = (sentence: string): string =>
 
 export class BotError extends Error {
   readonly code: BotErrorCode;
+  /** The name of the bot's file it is about, for a copy that fails to say which. */
+  readonly file: string | undefined;
 
-  constructor(code: BotErrorCode, message: string) {
+  constructor(code: BotErrorCode, message: string, file?: string) {
     super(message);
     this.name = "BotError";
     this.code = code;
+    this.file = file;
   }
 }
 
@@ -119,6 +123,19 @@ function confirm(folders: readonly Folder[]): void {
 
 /** Throws unless every folder is still the real folder first seen at its path. */
 export const confirmFolders = (folders: readonly Folder[]): void => confirm(folders);
+
+/**
+ * Which write a file is from: every write here makes a new file, so a later write of the same text
+ * is another file, and an edit in place moves the time it last changed. Moving it into place moves
+ * neither.
+ */
+const writeOf = (file: BigIntStats): string => `${file.ino}:${file.mtimeNs}`;
+
+/** The write (`writeOf`) the plain file at `path` is from; undefined when none is there. */
+export function writeAt(path: string): string | undefined {
+  const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return entry?.isFile() === true ? writeOf(entry) : undefined;
+}
 
 const randomName = (name: string): string => `.${name}.${randomUUID()}.tmp`;
 
@@ -244,8 +261,8 @@ function readAt(fd: number, offset: number, length: number): Uint8Array {
 
 /**
  * As `readBytes`, all of the file, and checked once more after the read: when its size or the time
- * it last changed moved while it was read, the read fails as changed rather than give a file half
- * old and half new.
+ * it last changed moved while it was read, or its name no longer leads to it, the read fails as
+ * changed rather than give a file half old and half new, or one that was replaced or deleted.
  */
 export function readSteadyBytes(
   folders: readonly Folder[],
@@ -256,8 +273,9 @@ export function readSteadyBytes(
     if (opened.size > max) throw new BotError("too-large", "the file is too large");
     const bytes = readAt(fd, 0, opened.size);
     const after = fstatSync(fd);
-    if (after.size !== opened.size || after.mtimeMs !== opened.mtimeMs) {
-      throw new BotError("changed", "the file changed while it was read");
+    const there = same(opened, entryAt(join(lastOf(folders).path, name)));
+    if (!there || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs) {
+      throw new BotError("changed", "the file changed while it was read", name);
     }
     return bytes;
   });
@@ -332,14 +350,15 @@ export function readFile(
 
 /**
  * Replaces the file `name` in the last of `folders` with `data`: a new file beside it, flushed,
- * renamed over it, then the folder flushed. `beforeRename` runs just before the rename and can
- * refuse by throwing. Something there that is not a plain file is refused.
+ * renamed over it, then the folder flushed. `beforeRename` runs just before the rename, with the
+ * write (`writeOf`) the file will be from, and can refuse by throwing. Something there that is not
+ * a plain file is refused.
  */
 export function writeFile(
   folders: readonly Folder[],
   name: string,
   data: string | Uint8Array,
-  beforeRename?: () => void,
+  beforeRename?: (write: string) => void,
 ): void {
   const parent = lastOf(folders).path;
   const target = join(parent, name);
@@ -347,6 +366,7 @@ export function writeFile(
   if (entry !== undefined && !entry.isFile()) throw new BotError("invalid", "not a plain file");
   const temp = join(parent, randomName(name));
   let made: Stats | undefined;
+  let write: string;
   try {
     const fd = openSync(
       temp,
@@ -359,10 +379,11 @@ export function writeFile(
       if (!same(made, entryAt(temp))) throw new BotError("invalid", "a folder changed");
       writeFileSync(fd, data);
       fsyncSync(fd);
+      write = writeOf(fstatSync(fd, { bigint: true }));
     } finally {
       closeSync(fd);
     }
-    beforeRename?.();
+    beforeRename?.(write);
     confirm(folders);
     try {
       renameSync(temp, target);
@@ -397,6 +418,15 @@ export function writeNewFile(folder: string, name: string, data: string | Uint8A
     fsyncSync(fd);
   } finally {
     closeSync(fd);
+  }
+}
+
+/** Does `steps` one in each turn of the event loop, so other work goes on between them. */
+export async function inTurns<T>(steps: Generator<void, T>): Promise<T> {
+  for (;;) {
+    const step = steps.next();
+    if (step.done === true) return step.value;
+    await new Promise<void>((resolve) => setImmediate(resolve));
   }
 }
 

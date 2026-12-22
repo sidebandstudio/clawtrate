@@ -15,19 +15,22 @@ import {
   missingFolderWords,
   NOT_OFFERED_LINE,
   NOT_ONE_LINE,
+  SETTING_UNDO_UNFINISHED,
   type BotCommand,
   type BotCommands,
   type BotReferences,
   type ContextPart,
   type ReferenceOrigin,
   type FolderFilePiece,
+  type RefusalKind,
   type TaskChangedFile,
   type TurnContext,
 } from "../wire/frames.ts";
 import type { EffectHandler, EffectReport } from "../worker.ts";
-import type { Bot } from "./index.ts";
+import type { Bot, NewBot } from "./index.ts";
 import {
   clearUnfinishedCreate,
+  copyBot,
   createBot,
   FOLDER_FILE_MAX_BYTES,
   FOLDER_PAGE,
@@ -58,14 +61,15 @@ import {
   writeBotFile,
 } from "./index.ts";
 import { worksElsewhere } from "./bot.ts";
-import { asMessage, BotError } from "./files.ts";
+import { asMessage, BotError, inTurns } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
-import { undoSetting } from "./own-settings.ts";
+import { undoSetting, UndoUnfinished } from "./own-settings.ts";
 import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
 import { isSkillName } from "./skills.ts";
 import {
   addReferenceFile,
+  copiedFiles,
   foldedName,
   readReferenceFile,
   REFERENCE_FILES_MAX,
@@ -110,7 +114,7 @@ function report(
 ): EffectHandler {
   return async (effect): Promise<EffectReport> => {
     const botId = text(effect.payload, "botId");
-    const { requestId, makeId } = effect.payload;
+    const { requestId, makeId, copyOf } = effect.payload;
     const before = settingsBefore(effect.payload);
     const asked = {
       ...(work === "remove" && { removedBy: effect.payload.removedBy }),
@@ -124,7 +128,16 @@ function report(
       return { kind: "bot.settle", payload: { botId, work, ok: true, ...asked, ...done } };
     } catch (error) {
       const failure = error instanceof BotError ? error.code : "unavailable";
-      return { kind: "bot.settle", payload: { botId, work, ok: false, failure, ...asked } };
+      // A copy that fails leaves no bot, and says which file stopped it.
+      const file = error instanceof BotError ? error.file : undefined;
+      const copy =
+        work === "create" && typeof copyOf === "string"
+          ? { copy: { failure, ...(file !== undefined && { file }) } }
+          : {};
+      return {
+        kind: "bot.settle",
+        payload: { botId, work, ok: false, failure, ...asked, ...copy },
+      };
     }
   };
 }
@@ -157,30 +170,51 @@ export function botEffectHandlers(
     return heldBot(row);
   };
   const handlers: Record<string, EffectHandler> = {
-    "bot.create": report("create", (payload) => {
-      const bot =
-        madeBefore(botsRoot, payload) ??
-        createBot(botsRoot, {
-          id: text(payload, "botId"),
-          name: text(payload, "name"),
-          ...(typeof payload.label === "string" && { label: payload.label }),
-          ...(typeof payload.job === "string" && { job: payload.job }),
-          ...(typeof payload.instructions === "string" && { instructions: payload.instructions }),
-          ...(typeof payload.instructionsFrom === "string" && {
-            instructionsFrom: payload.instructionsFrom,
-          }),
-          ...(typeof payload.soul === "string" && { soul: payload.soul }),
-          ...(typeof payload.copyOf === "string" && { copyOf: payload.copyOf }),
-          agent: payload.agent as Bot["agent"],
-          // A copy's picture is its source's, read with its files.
-          picture: payload.copyOf === undefined ? pictureInput(payload.picture) : null,
-          model: payload.model as string | null,
-          effort: payload.effort as string | null,
-          fast: payload.fast === true,
-          permissions: payload.permissions as Bot["permissions"],
-          at: payload.createdAt as number,
-        });
-      return { bot };
+    "bot.create": report("create", async (payload) => {
+      const copyOf = typeof payload.copyOf === "string" ? payload.copyOf : undefined;
+      const before = madeBefore(botsRoot, payload);
+      const input: NewBot = {
+        id: text(payload, "botId"),
+        name: text(payload, "name"),
+        ...(typeof payload.label === "string" && { label: payload.label }),
+        ...(typeof payload.job === "string" && { job: payload.job }),
+        ...(typeof payload.instructions === "string" && { instructions: payload.instructions }),
+        ...(typeof payload.instructionsFrom === "string" && {
+          instructionsFrom: payload.instructionsFrom,
+        }),
+        ...(typeof payload.soul === "string" && { soul: payload.soul }),
+        agent: payload.agent as Bot["agent"],
+        // A copy's picture is its source's, read with its files.
+        picture: copyOf === undefined ? pictureInput(payload.picture) : null,
+        model: payload.model as string | null,
+        effort: payload.effort as string | null,
+        fast: payload.fast === true,
+        permissions: payload.permissions as Bot["permissions"],
+        at: payload.createdAt as number,
+      };
+      if (copyOf === undefined) return { bot: before ?? createBot(botsRoot, input) };
+      // A copy gets the files the person gave the source, as the record has them, that the source
+      // still has. They are given from when the copy was made: what its own folder holds, so its
+      // list and its files always match, also for one made before the engine stopped, or whose
+      // folder is in place when the copy fails: that one is made.
+      const whole = async (made: Bot) => ({
+        bot: made,
+        references: await inTurns(copiedFiles(join(botsRoot, made.id))),
+      });
+      const { bot, references } =
+        before === undefined
+          ? await copyBot(botsRoot, {
+              ...input,
+              copyOf,
+              references: () => record.referencesGiven(copyOf),
+            }).catch((error: unknown) => {
+              const made = madeBefore(botsRoot, payload);
+              if (made === undefined) throw error;
+              return whole(made);
+            })
+          : await whole(before);
+      const given = references.map((file) => ({ ...file, addedAt: bot.createdAt }));
+      return { bot, ...(given.length > 0 && { references: given }) };
     }),
     "bot.move": report("create", (payload) => ({
       bot: moveBot(botsRoot, text(payload, "from"), text(payload, "botId")),
@@ -416,7 +450,9 @@ export const isReady = (record: EngineRecord, botId: string): boolean =>
   record.view((state) => state.bot(botId)?.status === "ready");
 
 /** Answers one direct request, a read or a call, at once: its value, or why it was refused. */
-export type DirectRequest = (payload: Payload) => { value: unknown } | { refused: string };
+export type DirectRequest = (
+  payload: Payload,
+) => { value: unknown } | { refused: string; kind?: RefusalKind };
 
 /** The one reason given for a bot that cannot be read or written, whatever is on disk. */
 const NO_SUCH_BOT = "No such bot.";
@@ -457,7 +493,10 @@ function aboutReadyBot(
 }
 
 /** Why the file work refused, as a request's answer; any other failure is thrown again. */
-function refusalOf(error: unknown): { refused: string } {
+function refusalOf(error: unknown): { refused: string; kind?: RefusalKind } {
+  if (error instanceof UndoUnfinished) {
+    return { refused: SETTING_UNDO_UNFINISHED, kind: "undo-unfinished" };
+  }
   if (!(error instanceof BotError)) throw error;
   return { refused: error.code === "changed" ? "stale" : sentence(error.message) };
 }

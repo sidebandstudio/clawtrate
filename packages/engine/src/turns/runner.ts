@@ -76,7 +76,15 @@ import type { TaskFiles } from "./files.ts";
 import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
 import { TaskAnswer } from "./task-result.ts";
 import type { Live } from "./live.ts";
-import { MACHINE_GONE, REMOTE_TURNS_OFF, type MachineHub } from "../remote.ts";
+import {
+  cutOffLine,
+  KEPT_A_TURN,
+  MACHINE_GONE,
+  MachineGoneError,
+  REMOTE_TURNS_OFF,
+  SENT_TOO_MUCH,
+  type MachineHub,
+} from "../remote.ts";
 
 /** A task's agent session is closed after this long without a turn. */
 export const SESSION_IDLE_MS = 10 * 60_000;
@@ -262,7 +270,9 @@ export interface TurnRunnerOptions {
    */
   skills?: BotSkills;
   /** Runs a turn on the machine it was sent for. Without it such a turn fails. */
-  machines?: Pick<MachineHub, "adapter" | "linked">;
+  machines?: Pick<MachineHub, "adapter" | "linked" | "dropped">;
+  /** A machine's name now, which the line of a turn it was cut off from says. */
+  machineName?(machineId: string): string | undefined;
 }
 
 /**
@@ -367,12 +377,13 @@ export interface TurnRunner {
  */
 type Failure =
   | TurnFailure
-  | { readonly kind: "home_changed" | "choice_needed"; readonly message?: string }
+  | { readonly kind: "home_changed" | "choice_needed" | "machine_away"; readonly message?: string }
   | { readonly kind: "auth_required"; readonly choice?: string; readonly message?: string };
 
 const FAILURE_KINDS: Record<Failure["kind"], FailureKind> = {
   home_changed: "home-changed",
   choice_needed: "choice-needed",
+  machine_away: "machine-away",
   auth_required: "auth-required",
   busy: "busy",
   usage_limit: "usage-limit",
@@ -683,6 +694,8 @@ interface Running {
   sending: boolean;
   /** Its stop at the engine's time limit has been asked for. */
   limitReached?: boolean;
+  /** The bytes its reports have written, counted for a turn on a machine (`KEPT_A_TURN`). */
+  kept: number;
 }
 
 function newRunning(id: string, taskId: string): Running {
@@ -714,6 +727,7 @@ function newRunning(id: string, taskId: string): Running {
     engine: new Map(),
     reported: new Map(),
     answer: new TaskAnswer(),
+    kept: 0,
   };
 }
 
@@ -815,8 +829,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     deleted(taskId)
       ? undefined
       : record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
-  const report = (turn: Running, kind: string, payload: Payload) =>
-    commitAs(turn.taskId, `${turn.prefix}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
+  /** A turn on a machine past `KEPT_A_TURN` writes nothing more: it ends, and its session. */
+  const report = (turn: Running, kind: string, payload: Payload) => {
+    const held = turn.session;
+    if (held?.machine !== undefined && !turn.ended) {
+      turn.kept += Buffer.byteLength(JSON.stringify(payload));
+      if (turn.kept > KEPT_A_TURN) {
+        finish(turn, "failed", { kind: "other" }, SENT_TOO_MUCH);
+        void closeSession(turn.taskId, held);
+        return undefined;
+      }
+    }
+    return commitAs(turn.taskId, `${turn.prefix}:${++turn.count}`, kind, {
+      turnId: turn.id,
+      ...payload,
+    });
+  };
 
   /**
    * A call of the engine's own tool, proved for an item of the turn: kept, the first tool and the
@@ -1017,6 +1045,27 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.markEnded();
   };
 
+  /**
+   * A turn on a machine whose link went before its input did: nothing ran there, so it waits for
+   * the machine again (`turn.requeue`), as a message sent while it was away does. Its next start is
+   * a new run, counted from nothing against `KEPT_A_TURN`: this one wrote nothing the machine sent.
+   */
+  const waitsAgain = (turn: Running): void => {
+    if (turn.ended) return;
+    const requeued = mustCommit(turn.taskId, `${turn.prefix}:requeue`, "turn.requeue", {
+      turnId: turn.id,
+    })?.events.some((event) => event.kind === "turn.requeued");
+    if (requeued !== true) {
+      if (turn.stopRequested) return finish(turn, "stopped");
+      return finish(turn, "failed", { kind: "other" }, MACHINE_GONE);
+    }
+    turn.ended = true;
+    if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
+    if (active.size === 0) stopLimitCheck();
+    turn.markStarted();
+    turn.markEnded();
+  };
+
   /** Retire the program as soon as its task takes over, without tying up a worker for the reply. */
   const handedOff = (turn: Running): void => {
     if (!turn.delegated || turn.ended) return;
@@ -1206,8 +1255,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // What it was given and never confirmed is why it ended, more than its machine's going, and
       // that more than its program's end.
       if (held.unconfirmed > 0) finish(turn, "failed", { kind: "other" }, INPUT_UNCONFIRMED);
-      else if (held.machine !== undefined && machines?.linked(held.machine) !== true) {
-        finish(turn, "failed", { kind: "other" }, MACHINE_GONE);
+      else if (held.machine !== undefined && machines?.dropped(held.session) === true) {
+        // Given its input there, it may have run on: how it ended is never taken as known.
+        if (!turn.sending) waitsAgain(turn);
+        else {
+          const line = cutOffLine(options.machineName?.(held.machine));
+          finish(turn, "failed", { kind: "machine_away" }, line);
+        }
       } else finish(turn, "failed", { kind: "process_ended" });
       return;
     }
@@ -1692,7 +1746,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;
     // Sent for a machine bots work on: it runs there or nowhere, on the subscription it was sent
-    // for, never one chosen here. While that machine isn't linked, the turn stays queued.
+    // for, never one chosen here. While that machine isn't linked, the turn waits queued, holding
+    // no running slot, until the machine is back (`machine.back`) or the person cancels it.
     const machine = queued?.worksOn;
     if (machine !== undefined) {
       if (!machines) {
@@ -1831,6 +1886,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         machine,
       ));
       if (turn.stopRequested) return finish(turn, "stopped");
+      // Its machine went as the session opened, before this turn held it.
+      if (held.machine !== undefined && machines?.dropped(held.session) === true) {
+        return waitsAgain(turn);
+      }
       // A restart's attempt is held to its limits again before its input goes: past its time limit
       // it stops as the limit stops a turn; its task archived meanwhile, it stops.
       if (resuming && !record.view((state) => stillGoes(state, turn, clock.now()))) {
@@ -1891,9 +1950,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const told = (note?.unlinked ?? []).map(({ messageId, taskId }) => ({ messageId, taskId }));
       // Replies that came back after a wait ended, with no turn of their own: an ordinary turn
       // gives them, and they count as given from then on.
-      const late = command
-        ? []
-        : record.view((state) => state.lateReplies(task.id, message.ordinal));
+      const late = command ? [] : record.view((state) => state.lateReplies(turn.id));
       const replies = late.map((each) => each.id);
       // The attempt is `sending` in this commit, flushed before the input goes: a restart from
       // here on never gives it again.
@@ -1986,6 +2043,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         sayCarried(turn.taskId, held);
       }
     } catch (error) {
+      if (error instanceof MachineGoneError && !turn.sending) return waitsAgain(turn);
       if (!(error instanceof EngineClosingError)) return failed(turn, error);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
       // start put back, and the next start runs it (`turns/recovery.ts`).
@@ -2144,7 +2202,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   record.commit({
     id: `${REPORT_ID_PREFIX}recover:${randomUUID()}`,
     kind: "turns.recover",
-    payload: { remoteTurns: machines !== undefined },
+    payload: {},
     at: clock.now(),
   });
 

@@ -124,6 +124,19 @@ describe("the program", () => {
     expect(openCodeBinding("local/small", "read-only")).toBeUndefined();
   });
 
+  it("#4301: a bot that asks first gets no card from OpenCode for each action on the computer, only the engine's own", () => {
+    // OpenCode takes the last rule that matches a tool's name, and `*` stands for any part of one.
+    const decided = (tool: string) =>
+      Object.entries(OPENCODE_PERMISSIONS.ask!)
+        .filter(([rule]) => rule === tool || rule === "*")
+        .at(-1)?.[1];
+    expect(decided("clawtrate_computer")).toBe("allow");
+    // Another server's tool of that name asks, and so does a tool of the engine's that isn't kept.
+    expect(decided("notes_computer")).toBe("ask");
+    expect(decided("clawtrate_message_bot")).toBe("ask");
+    expect(OPENCODE_PERMISSIONS.ask).not.toHaveProperty("clawtrate_*");
+  });
+
   it("is not held to anything with no model chosen", async () => {
     const { launched } = await open({ model: "local/small" });
     const none = await open({ model: null });

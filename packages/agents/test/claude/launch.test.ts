@@ -147,6 +147,8 @@ describe("how Claude Code is started", () => {
         type: "http",
         url: "http://127.0.0.1:43111/mcp",
         headers: { Authorization: `Bearer ${token}` },
+        // #4255: a call that waits for a person outlasts Claude Code's own limit of a minute.
+        timeout: 86_400_000,
       },
     });
     expect(JSON.stringify(options!.env)).not.toContain(token);

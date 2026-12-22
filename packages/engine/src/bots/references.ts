@@ -4,13 +4,14 @@
 // or anyone else put there, under any name, is no reference, and is neither listed nor named to the
 // bot as one. A given file taken out of the folder, or changed, is one the bot no longer has. Nothing here grants anything: what a file says is information, and the bot is told so. What a person asks a bot to remember or to follow
 // from a reference goes to its memory and its skills, each with where it came from.
-import { unlinkSync } from "node:fs";
+import { readdirSync, unlinkSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import {
   asMessage,
   BotError,
   codeOf,
   confirmFolders,
+  entryAt,
   hashText,
   isDeviceName,
   isNewPlainName,
@@ -113,6 +114,125 @@ export function referenceFiles(folder: string, given: readonly GivenReference[])
   } catch {
     // The folder changed meanwhile: what was read from it is no file the bot has.
     return files.map((file) => ({ ...file, missing: true }));
+  }
+  return files;
+}
+
+/** A file a copy of a bot was given, with the hash and size of what the person gave. */
+export type CopiedReference = Omit<GivenReference, "addedAt">;
+
+/**
+ * The files the person gave the bot in `folders`, its own folder as its caller saw it, that it
+ * still has, each with its bytes, for a copy of the bot to start with. One a step, each held to
+ * what the record says of it then (`given`), so one taken back or given anew between two steps is
+ * taken as it is now. More than `REFERENCE_FILES_MAX` fails as too large. One gone or changed
+ * before the first step is left out. One that is there and can't be read, or that goes or changes
+ * from then on, fails, naming it: a copy never goes without it unsaid. The bot's own folder gone or
+ * replaced fails too, and names no file.
+ */
+export function* readGivenFiles(
+  folders: readonly Folder[],
+  given: () => readonly GivenReference[],
+): Generator<void, (CopiedReference & { bytes: Uint8Array })[]> {
+  const files: (CopiedReference & { bytes: Uint8Array })[] = [];
+  const first = given().map((each) => ({ ...each, seen: seenAsGiven(folders, each) }));
+  for (const { name, addedAt, hash, seen } of first) {
+    yield;
+    copying(folders, undefined, () => confirmFolders(folders));
+    const theirs = given().find((each) => each.name === name);
+    if (theirs === undefined) continue;
+    const bytes = fileToCopy(folders, theirs);
+    if (bytes === undefined) {
+      const anew = theirs.addedAt !== addedAt || theirs.hash !== hash;
+      if (!anew && (seen === undefined || isUntouched(seen, seenAsGiven(folders, theirs))))
+        continue;
+      throw copyChanged(name);
+    }
+    files.push({ name, hash: theirs.hash, size: theirs.size, bytes });
+    if (files.length > REFERENCE_FILES_MAX) {
+      throw new BotError("too-large", "the bot has too many files to copy");
+    }
+  }
+  return files;
+}
+
+const copyChanged = (file?: string): BotError =>
+  new BotError("changed", "a file changed while the bot was copied", file);
+
+/**
+ * `read`, for a copy of the bot in `folders`: what it throws names `file`, unless the bot's own
+ * folder is gone or replaced, which is no file's doing.
+ */
+function copying<T>(folders: readonly Folder[], file: string | undefined, read: () => T): T {
+  try {
+    return read();
+  } catch (error) {
+    try {
+      confirmFolders(folders);
+    } catch {
+      throw copyChanged();
+    }
+    // It was there a moment ago: whatever the read refuses now came since.
+    if (error instanceof BotError) throw copyChanged(file);
+    throw new BotError("unavailable", "a file of the bot can't be read", file);
+  }
+}
+
+/**
+ * The entry of the file `given` in the `references/` of the bot in `folders`, or undefined when it
+ * can't be what the person gave: none there, not a plain file, or another size.
+ */
+const seenAsGiven = (folders: readonly Folder[], given: GivenReference): Stats | undefined =>
+  copying(folders, given.name, () => {
+    const inside = join(folders.at(-1)!.path, REFERENCES_FOLDER);
+    if (!isName(given.name) || entryAt(inside)?.isDirectory() !== true) return undefined;
+    const seen = entryAt(join(inside, given.name));
+    return seen?.isFile() === true && seen.nlink === 1 && seen.size === given.size
+      ? seen
+      : undefined;
+  });
+
+/** Whether the file seen as `was` is still that one, written by nothing since. */
+const isUntouched = (was: Stats, now: Stats | undefined): boolean =>
+  now?.dev === was.dev &&
+  now.ino === was.ino &&
+  now.mtimeMs === was.mtimeMs &&
+  now.ctimeMs === was.ctimeMs;
+
+/**
+ * The bytes of the file `given` in the `references/` of the bot in `folders`, or undefined for one
+ * the bot no longer has: none there, not a plain file, or not what the person gave.
+ */
+const fileToCopy = (folders: readonly Folder[], given: GivenReference): Uint8Array | undefined => {
+  if (seenAsGiven(folders, given) === undefined) return undefined;
+  return copying(folders, given.name, () => {
+    const inside = folderOf(folders.at(-1)!.path, false);
+    const bytes = inside && readSteadyBytes(inside, given.name, given.size);
+    if (bytes === undefined) throw copyChanged(given.name);
+    return matches(bytes, given) ? bytes : undefined;
+  });
+};
+
+/**
+ * The files a copy of a bot was given, from its own `references/`, for one whose folder was made
+ * before the engine stopped: only files that matched what the person gave its source were put
+ * there. The folder says which, whatever became of the source's since. One a step.
+ */
+export function* copiedFiles(folder: string): Generator<void, CopiedReference[]> {
+  let folders: Folder[] | undefined;
+  let names: string[];
+  try {
+    folders = folderOf(folder, false);
+    if (folders === undefined) return [];
+    names = readdirSync(join(folder, REFERENCES_FOLDER));
+  } catch {
+    return [];
+  }
+  const files: CopiedReference[] = [];
+  for (const name of names.filter(isName)) {
+    yield;
+    const bytes = bytesOf(folders, name);
+    if (bytes !== undefined) files.push({ name, hash: hashText(bytes), size: bytes.byteLength });
   }
   return files;
 }

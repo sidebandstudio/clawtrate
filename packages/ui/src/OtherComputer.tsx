@@ -379,8 +379,14 @@ export function useWait(connection: ConnectionState) {
   return { now, trying, tryNow, stage };
 }
 
-/** Opens Tailscale's check prompt, and asks for a fresh check once one ended. */
-const CheckPrompt = createContext<{ show: () => void; again: () => void }>({
+/**
+ * Opens Tailscale's check prompt, and asks for a fresh check once one ended: for `check`, a
+ * machine's own (its `id`), else the window's.
+ */
+const CheckPrompt = createContext<{
+  show: (check?: MachineCheck) => void;
+  again: (check?: MachineCheck) => void;
+}>({
   show: () => {},
   again: () => {},
 });
@@ -399,22 +405,42 @@ export function TailscaleCheckProvider({
   children: ReactNode;
 }) {
   const bridge = useBridge();
-  const check = connection.machine?.check;
+  const machine = connection.machine;
+  // The machine whose own check a page opened the prompt for; null: the window's.
+  const [chosen, setChosen] = useState<string | null>(null);
+  const check =
+    chosen === null ? machine?.check : machine?.list?.find((each) => each.id === chosen)?.check;
   const [open, setOpen] = useState(false);
   const [opened, setOpened] = useState<number | null>(null);
   // Set while drawing, as state that follows the connection is.
   if (check === undefined && open) setOpen(false);
-  if (check?.state === "waiting" && opened !== check.key) {
-    setOpened(check.key);
+  if (machine?.check?.state === "waiting" && opened !== machine.check.key) {
+    setOpened(machine.check.key);
+    setChosen(null);
     setOpen(true);
   }
+  // Read when pressed: what each machine's entry says then.
+  const list = useRef(machine?.list);
+  useEffect(() => {
+    list.current = machine?.list;
+  }, [machine?.list]);
   const prompt = useMemo(
     () => ({
-      show: () => setOpen(true),
-      // A try Try again starts may open the prompt again for its own check.
-      again: () => {
+      show: (check?: MachineCheck) => {
+        setChosen(check?.id ?? null);
+        setOpen(true);
+      },
+      // A try Try again starts may open the prompt again for its own check. A machine's own is
+      // tried again on that machine only: paired again if its session there ended.
+      again: (check?: MachineCheck) => {
         setOpened(null);
-        void bridge.send({ type: "retry" });
+        const homeId = check?.id;
+        if (homeId === undefined) return void bridge.send({ type: "retry" });
+        if (list.current?.find((each) => each.id === homeId)?.revoked)
+          return void bridge
+            .invoke({ type: "machineConnectAgain", homeId, by: THIS_WINDOW })
+            .catch(() => {});
+        void bridge.send({ type: "retryBotHome", homeId });
       },
     }),
     [bridge],
@@ -427,10 +453,13 @@ export function TailscaleCheckProvider({
           name={check.name}
           check={check.state}
           onVerify={() => {
-            void bridge.send({ type: "machineVerify" });
+            void bridge.send({
+              type: "machineVerify",
+              ...(check.id === undefined ? {} : { homeId: check.id }),
+            });
             setOpen(false);
           }}
-          onAgain={prompt.again}
+          onAgain={() => prompt.again(check)}
           onClose={() => setOpen(false)}
         />
       )}
@@ -489,8 +518,11 @@ export function TailscaleCheckSheet({
 /** The machine's status line and its button while Tailscale's check holds its try; else null. */
 type CheckLine = { line: string; label: string; press: () => void };
 
-/** `own`: the check of the computer in use (null when it has none), in place of the window's. */
-function useCheckLine(
+/**
+ * `own`: a computer's own check (null when it has none), in place of the window's: its button
+ * opens and tries again that check only.
+ */
+export function useCheckLine(
   connection: ConnectionState | undefined,
   own?: MachineCheck | null,
 ): CheckLine | null {
@@ -501,12 +533,12 @@ function useCheckLine(
     ? {
         line: MACHINES_WORDS.checkWaiting(check.name),
         label: MACHINES_WORDS.verifyShow,
-        press: show,
+        press: () => show(check),
       }
     : {
         line: MACHINES_WORDS.checkEnded(check.name),
         label: MACHINES_WORDS.checkAgain,
-        press: again,
+        press: () => again(check),
       };
 }
 
@@ -520,18 +552,20 @@ export const THIS_WINDOW =
 export function useSetupElsewhere() {
   const { connection } = useClawtrateState();
   const setup = connection.machine?.setup;
-  return setup !== undefined && setup.by !== THIS_WINDOW;
+  return setup !== undefined && !setup.removal && setup.by !== THIS_WINDOW;
 }
 
 /**
- * The check the card of the computer in use reads: a machine over SSH reads its own only, by its
- * name, never one another machine's setup holds; a computer by setup code reads none.
+ * The check the cards of the computer in use read: a machine over SSH reads its own only, as its
+ * entry says it, never one another machine's setup holds; a computer by setup code reads none. A
+ * host that lists no entries says it by name.
  */
 export function ownCheck(connection: ConnectionState): MachineCheck | null {
   const machine = connection.machine;
-  if (machine?.kept?.current !== true || machine.check === undefined) return null;
+  if (machine?.kept?.current !== true) return null;
   const used = machine.list?.find((each) => each.current);
-  return machine.check.name === (used?.target ?? machine.kept.name) ? machine.check : null;
+  if (used !== undefined) return used.check ?? null;
+  return machine.check?.name === machine.kept.name ? machine.check : null;
 }
 
 /**
@@ -1135,6 +1169,7 @@ export function EndedCard({
   again = true,
   connection,
   check,
+  onAgain,
 }: {
   other: Pick<OtherComputer, "name" | "here">;
   cover?: boolean;
@@ -1143,6 +1178,8 @@ export function EndedCard({
   connection?: ConnectionState;
   /** The check of the computer in use, in place of the window's (`ownCheck`). */
   check?: MachineCheck | null;
+  /** Connect again, as its page presses it; else for the machine in use. */
+  onAgain?: () => void;
 }) {
   const main = useFocusOnShow(cover);
   const bridge = useBridge();
@@ -1168,7 +1205,12 @@ export function EndedCard({
             onClick={
               checked?.press ??
               (() =>
-                ssh ? void bridge.send({ type: "machineConnectAgain", by: THIS_WINDOW }) : open())
+                ssh
+                  ? (
+                      onAgain ??
+                      (() => void bridge.send({ type: "machineConnectAgain", by: THIS_WINDOW }))
+                    )()
+                  : open())
             }
           >
             {checked?.label ?? (ssh ? MACHINES_WORDS.connectAgain : OTHER_WORDS.pasteCode)}
@@ -1250,7 +1292,7 @@ export function OtherPhone({
  * the strip's.
  */
 export function SavedWait({ connection }: { connection: ConnectionState }) {
-  const checked = useCheckLine(connection);
+  const checked = useCheckLine(connection, ownCheck(connection));
   if (checked === null) return null;
   return (
     <div className="saved-wait" role="status" data-testid="saved-wait">
@@ -1276,7 +1318,8 @@ export function OtherComputerCover({
   const { connection } = state;
   const other = connection.otherComputer!;
   const { now, trying, tryNow } = useWait(connection);
-  const checked = useCheckLine(connection);
+  // Only its own check: another computer's waits on that computer's page.
+  const checked = useCheckLine(connection, ownCheck(connection));
   const view = machineView(state, now, trying);
   // While Tailscale's check holds a try, its line is the cover's.
   const unreached = view === "unreached" && checked === null ? unreachedWords(connection) : null;
