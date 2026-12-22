@@ -100,6 +100,7 @@ async function host(
   sealed: SecretBox | null = kept.box,
   views: SavedViews = savedViews(kept.views, sealed, { writeMs: 5 }),
   computerStore: ComputerStore = sealedComputerStore(kept.computer, sealed),
+  joinWaitMs?: number,
 ) {
   const computers = await withOtherComputer({
     local,
@@ -116,6 +117,7 @@ async function host(
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
     open: (socketPath, url) => hold(throughSocket(socketPath, url)),
+    ...(joinWaitMs === undefined ? {} : { joinWaitMs }),
   });
   hosts.push(runtime);
   return runtime;
@@ -446,6 +448,113 @@ describe("the app started again on a machine it was using", () => {
     expect(again.useBotHome(remote)).toBe(false);
     await again.forget(remote);
     expect(again.client.state.botHomes).toBeUndefined();
+  });
+
+  describe("setting up a computer that's already listed, still shown as it was last read", () => {
+    const runEnded = (runtime: Host) =>
+      until(runtime.client.store, (state) => {
+        const run = state.connection.machine?.run;
+        return run !== null && run !== undefined && run.status !== "running" && run;
+      });
+
+    /**
+     * A machine over SSH kept by an earlier launch, not in use, then a launch that can't reach it
+     * and shows its saved bots. `reachable` lets SSH through; its bot list waits for `bots`.
+     */
+    async function listedMachine(joinWaitMs?: number) {
+      const local = await thisMac();
+      const box = await engineBox();
+      await seedBox(box.owner);
+      const fake = boxTransport(box);
+      const kept = profile();
+      const first = await host(local, kept, fake.transport);
+      first.add("box");
+      expect((await runEnded(first)).status).toBe("done");
+      await until(first.client.store, (state) => state.bots.length > 0);
+      const id = first.client.state.botHomeId!;
+      await first.use("this");
+      await first.close();
+
+      fake.say.down = true;
+      const bots = Promise.withResolvers<void>();
+      const again = await host(
+        local,
+        kept,
+        fake.transport,
+        staggered({ bots: bots.promise }),
+        undefined,
+        undefined,
+        undefined,
+        joinWaitMs,
+      );
+      await until(again.client.store, (state) =>
+        state.botHomes?.some((home) => home.id === id && home.bots.length > 0),
+      );
+      fake.say.down = false;
+      again.add("box");
+      // Let in there, with its bots not read yet.
+      await until(
+        again.client.store,
+        () => again.homeClients().get(id)?.state.connection.status === "connected",
+      );
+      // And what it keeps of that is written: only the switch is left.
+      await again.written();
+      await new Promise((done) => setTimeout(done, 0));
+      return { again, id, bots };
+    }
+
+    it("#4082: over SSH, the setup ends opened, with that computer in use", async () => {
+      const { again, id, bots } = await listedMachine();
+      bots.resolve();
+      const run = await runEnded(again);
+      expect({ status: run.status, opened: run.opened }).toEqual({
+        status: "done",
+        opened: undefined,
+      });
+      expect(again.client.state.botHomeId).toBe(id);
+    });
+
+    it("#4082: over SSH, a computer whose bots are never read is still said not to have opened", async () => {
+      const { again, id } = await listedMachine(1_500);
+      expect(await runEnded(again)).toMatchObject({ status: "done", opened: false });
+      expect(again.client.state.botHomeId).not.toBe(id);
+    });
+
+    it("#4082: a quit doesn't wait for that computer's bots", async () => {
+      const { again } = await listedMachine(600_000);
+      await again.close();
+      expect(again.closed).toBe(true);
+    });
+
+    it("#4082: with a setup code, the setup ends opened, with that computer in use", async () => {
+      const local = await thisMac();
+      const box = await engineBox();
+      await seedBox(box.owner);
+      const fake = boxTransport(box);
+      const kept = profile();
+      const studio = await computerWith("Alder");
+      const first = await host(local, kept, fake.transport);
+      expect(await first.connect(await studio.link())).toEqual({ kind: "connected" });
+      await until(first.client.store, (state) => state.bots.some((bot) => bot.name === "Alder"));
+      const before = first.client.state.botHomeId!;
+      // Another computer is in use when the app quits.
+      first.add("box");
+      expect((await runEnded(first)).status).toBe("done");
+      await first.close();
+
+      const bots = Promise.withResolvers<void>();
+      const again = await host(local, kept, fake.transport, staggered({ bots: bots.promise }));
+      await until(again.client.store, (state) =>
+        state.botHomes?.some((home) => home.id === before && home.bots.length > 0),
+      );
+      expect(again.client.state.botHomeId).not.toBe(before);
+      expect(await again.connect(await studio.link())).toEqual({ kind: "connected" });
+      const [id] = [...again.pairings().keys()];
+      expect(id).not.toBe(before);
+      expect(again.client.state.botHomeId).toBe(id);
+      bots.resolve();
+      await until(again.client.store, (state) => state.bots.some((bot) => bot.name === "Alder"));
+    });
   });
 
   it("F-104 with many large kept chats, reads only the one it opens", async () => {

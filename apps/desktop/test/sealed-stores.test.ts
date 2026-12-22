@@ -94,7 +94,7 @@ describe.each(stores)("%s", (_, make, kept) => {
         box: SecretBox | null,
       ) => {
         load(): Promise<unknown>;
-        save(value: unknown): Promise<void>;
+        save(value: unknown): Promise<boolean>;
       }
     )(path, sealer);
 

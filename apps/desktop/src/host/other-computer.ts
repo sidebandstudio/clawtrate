@@ -94,7 +94,7 @@ const isKept = (value: unknown): value is KeptComputer => {
  * own: the ones `usable` takes, in order, and the ones it doesn't, set aside as they were. A list
  * with no first entry, only `others`, holds only those.
  */
-export function entriesOf<T>(
+function entriesOf<T>(
   saved: unknown,
   usable: (value: unknown) => value is T,
 ): { kept: T[]; aside: unknown[] } {
@@ -115,28 +115,45 @@ export function entriesOf<T>(
  * entries set aside at load, each unchanged under `others`, so none is ever lost, even with no
  * entry left to use. Null when there is nothing at all.
  */
-export function savedOf(entries: object[], aside: readonly unknown[]): object | null {
+function savedOf(entries: object[], aside: readonly unknown[]): object | null {
   const [first, ...others] = entries;
   const rest = [...others, ...aside];
   if (first === undefined) return rest.length === 0 ? null : { others: rest };
   return { ...first, ...(rest.length === 0 ? {} : { others: rest }) };
 }
 
-/** The computers kept, the first and then the others. */
-const listOf = (kept: Computers | null): KeptComputer[] => {
+/** A list as its store hands it over: the first entry, with the others under it. */
+type Listed<T> = T & { others?: T[] };
+
+/** The entries kept, the first and then the others. */
+const listOf = <T extends object>(kept: Listed<T> | null): T[] => {
   if (kept === null) return [];
   const { others = [], ...first } = kept;
-  return [first, ...others];
+  return [first as unknown as T, ...others];
 };
 
 /**
- * The kept computer sealed by the system's secure storage in one file of the app's data folder,
- * never in plain text. Without secure storage it is kept only while the app runs. An entry that
- * can't be used is set aside and saved back as it was. A file a launch passed over, secure storage
- * not available then, is read at the first write once it is, and the computers in it are kept.
+ * The kept computers of one kind, sealed by the system's secure storage in one file of the app's
+ * data folder, never in plain text. Without secure storage they are kept only while the app runs.
+ * An entry that can't be used is set aside and saved back as it was. A file a launch passed over,
+ * secure storage not available then, is read at the first write once it is, and the computers in it
+ * are kept, none of them in use. `marks`: what says two entries are the same computer, any one of
+ * them. `fields`: only what is kept of an entry this run saves.
  */
-export function sealedComputerStore(path: string, box: SecretBox | null): ComputerStore {
-  let held: Computers | null = null;
+export function sealedListStore<T extends { current: boolean }>(
+  path: string,
+  box: SecretBox | null,
+  {
+    usable,
+    marks,
+    fields = (kept) => kept,
+  }: {
+    usable: (value: unknown) => value is T;
+    marks: (kept: T) => string[];
+    fields?: (kept: T) => T;
+  },
+): { load(): Promise<Listed<T> | null>; save(kept: Listed<T> | null): Promise<boolean> } {
+  let held: Listed<T> | null = null;
   let writes: Promise<void> = Promise.resolve();
   // Bound: the entries the file held that couldn't be used, read once at load.
   let aside: unknown[] = [];
@@ -145,15 +162,14 @@ export function sealedComputerStore(path: string, box: SecretBox | null): Comput
   /** That first load passed over the file, and no write has read it since. */
   let skipped = false;
   // Bound: the computers that file held, none of them this run's; each one saved here drops one.
-  let carried: KeptComputer[] = [];
-  // Bound: each pairing and engine this run saved, written or not: none of them is carried back.
-  const devices = new Set<string>();
-  const engines = new Set<string>();
+  let carried: T[] = [];
+  // Bound: the marks of each computer this run saved, written or not: none of them is carried back.
+  const saves = new Set<string>();
   const sealed = async () => box !== null && (await box.available().catch(() => false));
   /** The file's entries, the usable ones and the ones set aside; none when it can't be read. */
   const unseal = async () => {
     try {
-      return entriesOf(JSON.parse(await box!.decrypt(await readFile(path))), isKept);
+      return entriesOf(JSON.parse(await box!.decrypt(await readFile(path))), usable);
     } catch {
       return { kept: [], aside: [] };
     }
@@ -182,16 +198,13 @@ export function sealedComputerStore(path: string, box: SecretBox | null): Comput
       aside = read.aside;
       const [one, ...others] = read.kept;
       if (one === undefined) return null;
-      return { ...one, ...(others.length === 0 ? {} : { others }) };
+      return { ...one, ...(others.length === 0 ? {} : { others }) } as Listed<T>;
     },
     // One write at a time, in the order asked: a later one is never overtaken by an earlier.
     save(kept) {
       held = kept;
       const here = listOf(kept);
-      for (const { host, device, engineId } of here) {
-        devices.add(device.id);
-        if (engineId !== undefined) engines.add(JSON.stringify([host, engineId]));
-      }
+      for (const each of here) for (const mark of marks(each)) saves.add(mark);
       const write = async () => {
         // Kept only while the app runs, as always without secure storage: no file to protect.
         if (box === null) return true;
@@ -203,15 +216,10 @@ export function sealedComputerStore(path: string, box: SecretBox | null): Comput
           aside = read.aside;
           skipped = false;
         }
-        // One this run saved, by its pairing, or by its engine at the same address, takes a
-        // carried one's place for good, even when it was since forgotten. Any other stays: an
-        // engine id alone, or an address alone, doesn't say it is the same computer.
-        carried = carried.filter(
-          ({ host, device, engineId }) =>
-            !devices.has(device.id) &&
-            (engineId === undefined || !engines.has(JSON.stringify([host, engineId]))),
-        );
-        const saved = savedOf([...here, ...carried], aside);
+        // One this run saved takes the place of a carried one that is the same computer for good,
+        // even when it was since forgotten. Any other stays.
+        carried = carried.filter((each) => !marks(each).some((mark) => saves.has(mark)));
+        const saved = savedOf([...here.map(fields), ...carried], aside);
         if (saved === null) await rm(path, { force: true });
         else {
           const next = `${path}.next`;
@@ -229,6 +237,19 @@ export function sealedComputerStore(path: string, box: SecretBox | null): Comput
     },
   };
 }
+
+/**
+ * The computers paired by code, sealed. Two entries are the same computer by their pairing, or by
+ * their engine at the same address: an engine id alone, or an address alone, doesn't say so.
+ */
+export const sealedComputerStore = (path: string, box: SecretBox | null): ComputerStore =>
+  sealedListStore<KeptComputer>(path, box, {
+    usable: isKept,
+    marks: ({ host, device, engineId }) => [
+      `device ${device.id}`,
+      ...(engineId === undefined ? [] : [`engine ${JSON.stringify([host, engineId])}`]),
+    ],
+  });
 
 /** The name this device gives the other engine: the computer's own, else the app's. */
 export function deviceNameOf(hostname: string): string {
@@ -296,7 +317,10 @@ export type OtherComputerRuntime = EngineHostRuntime & {
    * The add itself, inside a setup already held: once its one write landed, `open` switches to the
    * new computer by its id, as the Switch button does, and says whether it did.
    */
-  addCode(text: string, open: (homeId: string) => boolean): Promise<OtherComputerAnswer>;
+  addCode(
+    text: string,
+    open: (homeId: string) => boolean | Promise<boolean>,
+  ): Promise<OtherComputerAnswer>;
 };
 
 export function botHome(
@@ -761,7 +785,7 @@ export async function withOtherComputer(
    */
   const add = async (
     text: string,
-    open: (homeId: string) => boolean,
+    open: (homeId: string) => boolean | Promise<boolean>,
   ): Promise<OtherComputerAnswer> => {
     const link = parseEngineLink(text);
     if (link === null) return { kind: "invalid" };
@@ -810,9 +834,8 @@ export async function withOtherComputer(
     if (last === gone) last = added;
     if (gone && focused === gone) focus(added);
     else refresh();
-    if (focused === added) return { kind: "connected" };
     await settled(added.client);
-    const opened = open(added.id);
+    const opened = await open(added.id);
     // It answers once the switch's own write has landed too.
     await written();
     return opened ? { kind: "connected" } : { kind: "added", name: nameOf(added) };
