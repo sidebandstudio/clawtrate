@@ -5,6 +5,8 @@ import type { Socket } from "node:net";
 import { connect, createServer, type TLSSocket } from "node:tls";
 import { pinOf, type LanMaterial } from "../src/lan/key.ts";
 
+export const ROUTE_MS = 45_000;
+
 type PublicPeer = Pick<LanMaterial, "cert" | "pin">;
 type Clock = {
   elapsed(): number;
@@ -19,6 +21,8 @@ function identity(own: LanMaterial, peer: PublicPeer) {
     rejectUnauthorized: true,
     minVersion: "TLSv1.3",
     maxVersion: "TLSv1.3",
+    // TLS 1.3 can still send a stateful ticket. Each route uses a fresh server
+    // with no saved sessions. Both ends reject a resumed handshake.
     secureOptions: constants.SSL_OP_NO_TICKET,
   } as const;
 }
@@ -29,16 +33,23 @@ export function connectToEngine(
   name: string,
   phone: LanMaterial,
   engine: PublicPeer,
+  session?: Buffer,
 ): TLSSocket {
-  return connect({
+  const socket = connect({
     ...identity(phone, engine),
     socket: outbound,
     servername: name,
+    session,
     checkServerIdentity: (_host, certificate) =>
       pinOf(new X509Certificate(certificate.raw).publicKey) === engine.pin
         ? undefined
         : new Error("This is a different computer."),
   });
+  socket.once("secureConnect", () => {
+    // A resumed session would skip the phone's check of the computer's key.
+    if (socket.isSessionReused()) socket.destroy();
+  });
+  return socket;
 }
 
 /** One authorization from an independent clock on the engine, shared by every reconnect. */
@@ -62,7 +73,7 @@ export function authorizeDevice(
 
   return {
     revoke,
-    /** The engine connects out. Only the device at the other end may speak first in TLS. */
+    /** The engine connects out and waits for a TLS client to speak first. */
     attach(outbound: Socket, name: string) {
       if (!current()) {
         outbound.destroy();
@@ -74,7 +85,8 @@ export function authorizeDevice(
         {
           ...identity(engine, device),
           requestCert: true,
-          handshakeTimeout: 10_000,
+          // The timer includes the wait for a phone to claim the route.
+          handshakeTimeout: ROUTE_MS + 10_000,
         },
         (socket) => {
           socket.on("error", () => socket.destroy());

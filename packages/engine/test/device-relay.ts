@@ -5,6 +5,7 @@ import { once } from "node:events";
 import { connect, createServer, type Socket } from "node:net";
 import { onTestFinished } from "vitest";
 import type { ServerClock } from "../src/index.ts";
+import { ROUTE_MS } from "./device-transport.ts";
 
 // Only the small, single-record ClientHello made by this proof. Walk the length-prefixed
 // fields to the server_name extension (RFC 6066 section 3). Never search arbitrary bytes.
@@ -41,7 +42,11 @@ function nameIn(hello: Buffer): string | undefined {
   return name;
 }
 
-export async function testRelay(clock: ServerClock, observe: (chunk: Buffer) => void) {
+export async function testRelay(
+  clock: ServerClock,
+  observe: (chunk: Buffer) => void,
+  firstReply?: () => void,
+) {
   const sockets = new Set<Socket>();
   const track = (socket: Socket) => {
     sockets.add(socket);
@@ -93,6 +98,7 @@ export async function testRelay(clock: ServerClock, observe: (chunk: Buffer) => 
       observe(bytes);
       peer.write(bytes);
       client.on("data", observe).pipe(peer);
+      if (firstReply) peer.once("data", firstReply);
       peer.on("data", observe).pipe(client);
     };
     client.on("data", inspect);
@@ -108,8 +114,8 @@ export async function testRelay(clock: ServerClock, observe: (chunk: Buffer) => 
       const [inbound] = await accepted;
       const peer = track(inbound);
       const name = randomBytes(16).toString("hex") + ".invalid";
-      routes.set(name, { peer, expires: clock.now() + 45_000 });
-      const cancel = clock.after(45_000, () => {
+      routes.set(name, { peer, expires: clock.now() + ROUTE_MS });
+      const cancel = clock.after(ROUTE_MS, () => {
         if (routes.delete(name)) peer.destroy();
       });
       peer.once("close", () => {
