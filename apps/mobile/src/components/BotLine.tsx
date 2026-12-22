@@ -4,9 +4,10 @@
 // tide-table", Undo), drawn as a finished run's row is, as the desktop's `SkillLine`, or its move
 // of a bot to another model ("Otto moved Pip to Opus on Claude Code.", "Undo: back to Codex"), as
 // the desktop's `RunsOnLine`, or its change to its own job, instructions or Ask before changes
-// ("Otto changed its job.", the new job in grey, Undo), as the desktop's `SettingLine`. The words and when each part shows are the shared ones
-// (`engine-lines.ts`, `line-words.ts`); the look is `EngineLine`'s quiet centred line, its buttons
-// wrapped under it. A line is part of the task's record: no Close.
+// ("Otto changed its job.", the new job in grey, Undo), as the desktop's `SettingLine`. The words
+// and when each part shows are the shared ones (`engine-lines.ts`, `line-words.ts`); the look is
+// `EngineLine`'s quiet centred line, its buttons wrapped under it. A line is part of the task's
+// record: no Close.
 
 import { botMainConversationKey, gatewayStamp } from "@clawtrate/core";
 import { useContext, useState, type ReactNode } from "react";

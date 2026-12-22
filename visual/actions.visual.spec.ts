@@ -1,10 +1,13 @@
 // The action cards (docs/design/conversation.md, sections 7 to 9): each
 // scene matches its approved baseline at 1440, 1100, 800 and 390 px in both
 // themes, and the cards behave as the design says. The scenes are written in
-// the gateway's own shapes and go through the engine
+// the gateway's own shapes and go through the engine, but for actions-thought
+// and actions-question, which are the engine's own record folded by its client
 // (apps/desktop/src/fixture/actions.ts).
 import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
+import type { WorkItem } from "../packages/engine/src/wire/frames.ts";
+import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
 import {
   contextFor,
   expect,
@@ -64,6 +67,59 @@ async function setState(page: Page, change: string, arg?: unknown) {
       fixture.setState((state) => apply(state, value));
     },
     [change, arg] as const,
+  );
+}
+
+/**
+ * The scene's thought with its Raw answered as the engine client reads it
+ * (packages/engine-client/src/commands/extras.ts), from the record the fixture folded.
+ */
+async function thoughtRawAsTheEngineReads(page: Page) {
+  const key = "agent:otto:disk-space";
+  const step = await page.evaluate(
+    (key) =>
+      (window as unknown as { clawtrateFixture: { getState(): ClawtrateState } }).clawtrateFixture
+        .getState()
+        .transcripts[key]!.runs[0]!.steps.find((each) => each.kind === "reasoning")!,
+    key,
+  );
+  const item: WorkItem = {
+    id: step.id.replace(/^reasoning:/, ""),
+    turnId: "run-1",
+    taskId: key,
+    kind: "thinking",
+    status: "completed",
+    title: step.title,
+    detail: step.output?.text ?? null,
+    ordinal: 1,
+  };
+  const client = {
+    record: () => ({ items: [item] }),
+    hideOwn: (text: string) => text,
+    read: async () => ({ item, cut: false }),
+  };
+  const read = await EXTRA_COMMANDS.readStepRaw({ type: "readStepRaw", key, stepId: step.id }, {
+    client,
+    mine: (each: string) => each,
+  } as never);
+  await page.evaluate(
+    ({ key, read }) => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: {
+          invoke: (command: { type: string }) => Promise<unknown>;
+          setState(change: (state: ClawtrateState) => ClawtrateState): void;
+        };
+      };
+      const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+      clawtrateFixture.invoke = async (command) =>
+        command.type === "readStepRaw" ? read : invoke(command);
+      // The conversation takes the bridge's invoke as it draws: draw it again to take this one.
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        transcripts: { ...state.transcripts, [key]: { ...state.transcripts[key]! } },
+      }));
+    },
+    { key, read },
   );
 }
 
@@ -208,13 +264,7 @@ for (const size of SIZES) {
       for (const view of BASELINES) {
         const name = `${view.scene}${view.prepare ? `-${view.rows.split(" ")[0]}` : ""}`;
         test(`${view.rows}: ${name} matches its baseline`, async ({ page }) => {
-          // Mixed gateway history shows the same thought twice on the engine (#4172).
-          await open(
-            page,
-            view.scene,
-            theme,
-            view.scene === "actions-thought" ? "&gateway=on" : "",
-          );
+          await open(page, view.scene, theme);
           await expect(
             page.locator(".transcript :is(details.card.action, .thought)").first(),
           ).toBeVisible();
@@ -234,7 +284,7 @@ test.describe("action cards", () => {
   test("a question takes its own ask_user call's place, found by the gateway's question id; an ask_user that failed first stays a failed action", async ({
     page,
   }) => {
-    await open(page, "actions-question");
+    await open(page, "actions-question", "light", "&gateway=on");
     const question = page.getByTestId("question-card");
     await expect(question).toHaveCount(1);
     // The failed call is an ordinary failed action, in its place among the reads.
@@ -546,8 +596,9 @@ test.describe("action cards", () => {
     page,
   }) => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    // The check's time runs on the page's clock, held from before the page loads.
-    await page.clock.install({ time: NOW });
+    // The check's time runs on the page's clock, held from before the page loads. The clock
+    // starts a minute early: it runs until held, and holding at a time it has passed throws.
+    await page.clock.install({ time: new Date(NOW.getTime() - 60_000) });
     await page.clock.pauseAt(NOW);
     await open(page, "actions-short", "dark");
     const run = page.getByTestId("run-line");
@@ -890,10 +941,11 @@ test.describe("action cards", () => {
   test("F-423: reasoning before a reply is one folded line over it; opened it shows the text, with Raw; no card, no run line", async ({
     page,
   }) => {
-    await open(page, "actions-thought", "light", "&gateway=on");
+    await open(page, "actions-thought");
+    await thoughtRawAsTheEngineReads(page);
     const thought = page.locator(".thought");
     await expect(thought).toHaveCount(1);
-    // History keeps no times for a reasoning block: the line says "Thought", never a zero.
+    // The engine keeps no start for a thought first reported done: the line says "Thought", never a zero.
     await expect(thought.locator("summary")).toHaveText("Thought");
     await expect(thought).toHaveAttribute("data-place", "reply");
     await expect(page.getByText("The user asks whether a heat pump is worth it")).toBeHidden();
@@ -904,8 +956,8 @@ test.describe("action cards", () => {
     await thought.locator("summary").click();
     await expect(page.getByText("The user asks whether a heat pump is worth it")).toBeVisible();
     await thought.getByRole("button", { name: "Raw" }).click();
-    await expect(thought.getByRole("region", { name: "What the gateway sent" })).toContainText(
-      '"type": "thinking"',
+    await expect(thought.getByRole("region", { name: "What this Mac sent" })).toContainText(
+      '"kind": "thinking"',
     );
   });
 

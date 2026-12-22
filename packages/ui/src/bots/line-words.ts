@@ -92,3 +92,53 @@ export function skillLineShows(line: Undoable, pressed: LineUndo | null, canChan
   const refused = line.undone ? null : (pressed?.refused ?? null);
   return { undoing, refused, undo: canChange && !line.undone && !undoing && refused === null };
 }
+
+type Routine = Extract<EngineLine, { kind: "routine-changed" }>;
+
+/**
+ * What a bot's routine line shows. `pressed` is this view's Undo of this line, or null; `now` the
+ * time, as a removed routine can be put back only until the line's `until`; `canChange`
+ * `canChangeBots`. Undo goes while it runs and once the record says it is undone; a refusal is said
+ * after the line, and Undo goes.
+ */
+export function routineLineShows(
+  line: Routine,
+  pressed: LineUndo | null,
+  now: number,
+  canChange: boolean,
+  latest: boolean,
+) {
+  const undoing = !line.undone && pressed !== null && pressed.refused === null;
+  const refused = line.undone ? null : (pressed?.refused ?? null);
+  const kept = line.until === undefined || now < line.until;
+  return {
+    undoing,
+    refused,
+    undo: canChange && latest && kept && !line.undone && !undoing && refused === null,
+  };
+}
+
+/**
+ * Whether `line` is the last line of a change to its routine in the conversation that shows it:
+ * a later change, or the Undo of one, supersedes it, so its Undo would do nothing.
+ */
+export function lastRoutineLine(
+  transcripts: Readonly<Record<string, { items: readonly { engineLine?: EngineLine }[] }>>,
+  line: Routine,
+): boolean {
+  for (const { items } of Object.values(transcripts)) {
+    const at = items.findIndex(
+      (item) =>
+        item.engineLine?.kind === "routine-changed" && item.engineLine.messageId === line.messageId,
+    );
+    if (at === -1) continue;
+    return !items
+      .slice(at + 1)
+      .some(
+        (item) =>
+          item.engineLine?.kind === "routine-changed" &&
+          item.engineLine.checkInId === line.checkInId,
+      );
+  }
+  return true;
+}

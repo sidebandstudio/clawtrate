@@ -6,6 +6,7 @@ import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
 import { BRIEF_DECIDERS } from "./briefs/commands.ts";
 import { PROPOSE_DECIDERS } from "./briefs/propose.ts";
 import { CALL_DECIDERS, finishedCut } from "./calls/record.ts";
+import { BOT_CHANGE_DECIDERS, LINE_UNDO_DECIDERS } from "./checkins/bot-changes.ts";
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { CONNECTION_DECIDERS } from "./connections/record.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
@@ -141,6 +142,8 @@ const BUILT_IN: Record<string, Decider> = {
   ...PROPOSE_DECIDERS,
   ...PUT_DECIDERS,
   ...CHECKIN_DECIDERS,
+  ...BOT_CHANGE_DECIDERS,
+  ...LINE_UNDO_DECIDERS,
   ...CALL_DECIDERS,
   ...subscriptionDeciders(),
   ...CONNECTION_DECIDERS,

@@ -38,8 +38,9 @@ export const scheduleCheckIn = defineTool({
     "from now) or cron (with time_zone). Its runs come to this task unless new_task_each_time is " +
     "true. This task shows a line saying what was scheduled. Returns the check-in's id and its " +
     `first run. You can hold at most ${MAX_BOT_CHECKINS} check-ins you scheduled, and none runs ` +
-    `more often than every ${BOT_MIN_EVERY_MS / 60_000} minutes. Only the person changes or ` +
-    "removes a check-in. The person sees your check-ins as routines, on the Routines page.",
+    `more often than every ${BOT_MIN_EVERY_MS / 60_000} minutes. The person sees your check-ins ` +
+    "as routines, on the Routines page; list_routines lists them, and the routine tools change " +
+    "or remove one.",
   input: {
     text: z.string().min(1).max(20_000).describe("What you are sent at each run."),
     at: z

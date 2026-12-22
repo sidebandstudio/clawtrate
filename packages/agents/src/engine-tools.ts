@@ -111,6 +111,12 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "set_instructions",
   // Turns the bot's own asking on, from its next run; it never turns it off.
   "set_asking",
+  // Lists the bot's own routines; it changes nothing.
+  "list_routines",
+  // Stop one of the bot's own routines, with a line in the task the person can undo. Turning one
+  // back on, and changing when it runs or what it is sent, ask as making one does.
+  "pause_routine",
+  "remove_routine",
 ]);
 
 /** A turn's first task of the bot's own runs with no card; any more in that same turn ask. */
@@ -187,6 +193,41 @@ function when(input: Record<string, unknown>): string | undefined {
   return zone === undefined ? `on ${cron}` : `on ${cron} (${zone})`;
 }
 
+/** The days of the week, in the order a cron expression numbers them from 0. */
+export const ROUTINE_DAYS = [
+  "sunday",
+  "monday",
+  "tuesday",
+  "wednesday",
+  "thursday",
+  "friday",
+  "saturday",
+] as const;
+
+const capital = (day: string) => `${day[0]!.toUpperCase()}${day.slice(1)}`;
+
+/** When a routine on days of the week runs, in words: `days` in any order, each said once. */
+export function runsOnDays(days: readonly string[], time: string, zone: string): string {
+  const kept = ROUTINE_DAYS.filter((day) => days.includes(day));
+  const named = kept.map(capital);
+  const on =
+    kept.length === 7
+      ? "every day"
+      : kept.join() === "monday,tuesday,wednesday,thursday,friday"
+        ? "on weekdays"
+        : `on ${named.length === 1 ? named[0] : `${named.slice(0, -1).join(", ")} and ${named.at(-1)}`}`;
+  return `${on} at ${time} (${zone})`;
+}
+
+/** When a routine would run, from `change_routine_schedule`'s input; undefined for one it refuses. */
+function newTimes(input: Record<string, unknown>): string | undefined {
+  const { days } = input;
+  const [time, zone] = [named(input.time), named(input.time_zone)];
+  const isDay = (day: unknown) => ROUTINE_DAYS.some((known) => known === day);
+  if (!Array.isArray(days) || days.length === 0 || !days.every(isDay)) return undefined;
+  return time === undefined || zone === undefined ? undefined : runsOnDays(days, time, zone);
+}
+
 /** "send_file" as a person would read it: "Send file". */
 const readable = (tool: string) => {
   const words = cleanText(tool.replace(/[_-]+/gu, " "), CARD_NAME_MAX_CHARS);
@@ -197,13 +238,20 @@ const readable = (tool: string) => {
  * What a card says the bot wants to do with one of the engine's tools, built from the call's own
  * input, cleaned and bounded: never the tool's bare title. `known.botName`: the current name of
  * the bot a message goes to, as the engine resolves it; without it the bot is named as typed.
- * `known.count`: which `start_task` of its turn this one is.
+ * `known.routineName`: the current name of the routine a change is for, which the input gives only
+ * by id. `known.count`: which `start_task` of its turn this one is.
  */
 export function engineToolPrompt(
   tool: string,
   input: Record<string, unknown>,
-  known: { readonly botName?: string; readonly count?: number | undefined } = {},
+  known: {
+    readonly botName?: string;
+    readonly routineName?: string;
+    readonly count?: number | undefined;
+  } = {},
 ): string {
+  const kept = quoted(known.routineName);
+  const routine = kept === undefined ? "a routine" : `the routine ${kept}`;
   switch (tool) {
     case "start_task": {
       if (known.count === undefined) break;
@@ -238,6 +286,12 @@ export function engineToolPrompt(
         .filter((part) => part !== undefined)
         .join(", ");
     }
+    case "resume_routine":
+      return `Turn ${routine} back on`;
+    case "change_routine_schedule":
+      return joined(`Change when ${routine} runs`, newTimes(input));
+    case "change_routine_message":
+      return joined(`Change the message of ${routine}`, firstWords(input.message));
   }
   const text = firstWords(Object.values(input).find((value) => firstWords(value)));
   return text === undefined
