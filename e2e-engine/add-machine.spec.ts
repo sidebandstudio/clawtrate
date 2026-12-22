@@ -4,7 +4,8 @@
 // machines runtime over a box made up here (machine-box.ts), and the web host serving the built
 // renderer. Its machine and setup-code commands are answered as the desktop host answers them.
 import { expect, test, type Page } from "@playwright/test";
-import type { BridgeSession } from "../packages/core/src/index.ts";
+import type { BridgeCommand, BridgeSession } from "../packages/core/src/index.ts";
+import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -16,7 +17,11 @@ import {
 } from "../packages/engine-client/src/index.ts";
 import { startEngine } from "../packages/engine/src/index.ts";
 import { sealedMachineStore, withMachines } from "../apps/desktop/src/host/machines.ts";
-import { sealedComputerStore, withOtherComputer } from "../apps/desktop/src/host/other-computer.ts";
+import {
+  sealedComputerStore,
+  withOtherComputer,
+  type ComputerStore,
+} from "../apps/desktop/src/host/other-computer.ts";
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import {
   answerMachineCommand,
@@ -32,9 +37,16 @@ import { settingsPage } from "./settings-page.ts";
 
 /**
  * The desktop app's host on this computer's engine, with the machines runtime over a made-up box,
- * serving the renderer to `page`. Each part's stop goes into `stops`. The box, with the runtime.
+ * serving the renderer to `page`. Each part's stop goes into `stops`. `store` keeps the computers
+ * added with a setup code; `heard` hears each command a window sends. The box, with the runtime.
  */
-async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)[]) {
+async function openHost(
+  page: Page,
+  dir: string,
+  stops: (() => Promise<unknown>)[],
+  store: ComputerStore = sealedComputerStore(join(dir, "other"), null),
+  heard: (command: BridgeCommand) => void = () => {},
+) {
   const local = (await startHostRuntime({
     kind: "web",
     displayName: "Clawtrate Web",
@@ -48,7 +60,7 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
   const machines = await withMachines({
     computers: await withOtherComputer({
       local,
-      store: sealedComputerStore(join(dir, "other"), null),
+      store,
       open,
       deviceName: "Clawtrate e2e",
     }),
@@ -67,8 +79,9 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
       const session = machines.session(policy);
       return {
         ...session,
-        apply: (command) =>
-          isOtherComputerCommand(command)
+        apply: (command) => {
+          heard(command);
+          return isOtherComputerCommand(command)
             ? answerOtherComputerCommand(command, machines, () => true)
             : isMachineCommand(command)
               ? answerMachineCommand(
@@ -77,7 +90,8 @@ async function openHost(page: Page, dir: string, stops: (() => Promise<unknown>)
                   () => true,
                   async () => {},
                 )
-              : session.apply(command),
+              : session.apply(command);
+        },
         openTasks: () => session.openTasks(),
         computerViewer: () => session.computerViewer(),
         dispose: () => session.dispose(),
@@ -285,6 +299,110 @@ test("#2627: a setup code that connects from Settings › Add a machine closes b
       { id: machines.devicesOn()!.self!, connected: true },
     ]);
   } finally {
+    for (const stop of stops) await stop().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("#3973: while one window adds a computer with a setup code, Add a computer in another window says so and starts nothing", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(90_000);
+  const dir = mkdtempSync(join(tmpdir(), "cm-"));
+  const stops: (() => Promise<unknown>)[] = [];
+  const gate = Promise.withResolvers<void>();
+  const saving = Promise.withResolvers<void>();
+  let hold = true;
+  let connects = 0;
+  // Sealed by a stand-in; the add's own save waits on `gate` before it writes.
+  const disk = sealedComputerStore(join(dir, "other"), {
+    available: async () => true,
+    async encrypt(text) {
+      if (hold) {
+        hold = false;
+        saving.resolve();
+        await gate.promise;
+      }
+      return Buffer.from(text).map((byte) => byte ^ 0x5a);
+    },
+    decrypt: async (bytes) =>
+      Buffer.from(bytes)
+        .map((byte) => byte ^ 0x5a)
+        .toString(),
+  });
+  try {
+    const secret = randomBytes(32).toString("base64url");
+    const studio = await startEngine({
+      home: join(dir, "studio"),
+      ownerSecret: secret,
+      agents: lookingAgents(),
+      env: {},
+      computer: { host: "studio", os: "test", arch: "arm64" },
+    });
+    stops.push(() => studio.close());
+    const owner = createEngineClient({
+      credential: secret,
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    });
+    stops.unshift(async () => owner.stop());
+    await owner.connect({ url: `ws://127.0.0.1:${studio.port}/ws` });
+    await expect.poll(() => owner.state.connection.status).toBe("connected");
+    const { code } = (await owner.call("device.code.create", {})) as { code: string };
+
+    const { machines } = await openHost(page, dir, stops, disk, (command) => {
+      if (command.type === "otherComputerConnect" || command.type === "machineAdd") connects++;
+    });
+    const second = await context.newPage();
+    await second.goto(page.url());
+    /** Settings › Computers in `window`, past the first run: its Add a computer button. */
+    const computers = async (window: Page) => {
+      const firstRun = window.getByTestId("where-bots-live");
+      await expect(firstRun).toBeVisible();
+      await window.keyboard.press("Escape");
+      await expect(firstRun).toHaveCount(0);
+      await window.keyboard.press("ControlOrMeta+,");
+      const settings = settingsPage(window);
+      await settings
+        .getByRole("button", { name: /^Computers/ })
+        .first()
+        .click();
+      return settings.getByRole("button", { name: /^Add a computer/ });
+    };
+    const addHere = await computers(page);
+    const addThere = await computers(second);
+
+    // The first window's add, held at its save.
+    await addHere.click();
+    await page
+      .getByTestId("add-machine")
+      .getByRole("button", { name: /^Have a setup code/ })
+      .click();
+    const sheet = page.getByTestId("other-computer");
+    await sheet
+      .getByRole("textbox", { name: "Setup code" })
+      .fill(engineLink(`127.0.0.1:${studio.port}`, code));
+    await sheet.getByRole("button", { name: "Connect" }).click();
+    await saving.promise;
+
+    // The second window's press says why, and opens nothing.
+    await addThere.click();
+    await expect(settingsPage(second).getByTestId("setup-elsewhere")).toHaveText(
+      "A computer is being set up in another window.",
+    );
+    await expect(second.getByTestId("add-machine")).toHaveCount(0);
+    expect(connects).toBe(1);
+
+    gate.resolve();
+    await expect(sheet).toHaveCount(0, { timeout: 30_000 });
+    await expect
+      .poll(() => machines.client.state.botHomes?.filter((home) => home.kind === "code").length)
+      .toBe(1);
+    expect(connects).toBe(1);
+    // Once it ended, the line goes in the second window.
+    await expect(settingsPage(second).getByTestId("setup-elsewhere")).toHaveCount(0);
+  } finally {
+    gate.resolve();
     for (const stop of stops) await stop().catch(() => {});
     rmSync(dir, { recursive: true, force: true });
   }

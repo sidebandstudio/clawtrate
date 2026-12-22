@@ -486,7 +486,7 @@ const fromHome = (frame: Record<string, unknown>, engineId: string): boolean =>
 
 /**
  * Whether the home says this computer's session there has ended: it names its own engine and that
- * session. Any other refusal, as from another engine at the address, ends nothing here.
+ * session. Any other refusal ends only the link and leaves the join in place.
  */
 function endedThere(frame: Record<string, unknown> | undefined, joined: Joined): boolean {
   const ended = frame?.ended as Record<string, unknown> | null | undefined;
@@ -740,7 +740,7 @@ export interface Work {
      * The link it is for: refused unless its join is still this computer's, and its program acts
      * only while the link is up.
      */
-    link?: { joined: Joined; alive: () => boolean },
+    link?: { joined: Joined; alive: () => boolean; held: Serving },
   ): Promise<{
     session: AgentSession;
     permissionMode?: PermissionMode;
@@ -772,8 +772,6 @@ export function startWork(options: WorkOptions): Work {
   /** The link, once the home has welcomed it. */
   let link: { socket: WebSocket; joined: Joined; leaving: boolean } | undefined;
   let wake = (): void => {};
-  /** The turns the home runs over the link it is linked by now. */
-  let serving: Served | undefined;
 
   /**
    * Serves one link: each session the home opens on it, by the home's id for it, its calls, its
@@ -790,12 +788,12 @@ export function startWork(options: WorkOptions): Work {
      */
     const acts = (sid: unknown): boolean => {
       const held = isText(sid) ? opened.get(sid) : undefined;
-      if (held?.session === undefined || refusal(joined, held) === undefined) return true;
+      if (held === undefined || refusal(joined, held) === undefined) return true;
       check();
       return false;
     };
     const send = (body: Record<string, unknown>): void => {
-      if (acts(body.sid)) out(body);
+      if (!ended && acts(body.sid)) out(body);
     };
     const answer = (id: string, run: () => Promise<object | undefined>, otherwise: string): void =>
       void run().then(
@@ -811,9 +809,10 @@ export function startWork(options: WorkOptions): Work {
     const forward = (sid: string, request: ToolRequest): Promise<ToolAnswer> =>
       new Promise((resolve) => {
         if (ended) return resolve({ status: 502, body: "" });
+        if (!acts(sid)) return resolve({ status: 403, body: "" });
         const id = randomUUID();
         toolCalls.set(id, { sid, resolve });
-        send({ kind: "tool", id, sid, ...request });
+        out({ kind: "tool", id, sid, ...request });
       });
 
     /** Makes room for another session: the oldest that runs no turn is closed. */
@@ -884,7 +883,7 @@ export function startWork(options: WorkOptions): Work {
             secrets: [proxy.server.bearerToken],
             engineToolCard: (tool, input) => engineCard(names!, tool, input),
           },
-          { joined, alive: () => !ended },
+          { joined, alive: () => !ended, held },
         );
       } catch (error) {
         proxy?.close();
@@ -893,7 +892,6 @@ export function startWork(options: WorkOptions): Work {
       }
       const { session, folder } = made;
       held.session = session;
-      held.mode = made.permissionMode;
       const folders = [folder, realFolder(folder)];
       const secret = proxy?.server.bearerToken;
       // Hidden here too, whatever the program does with it: the secret never goes home.
@@ -907,6 +905,8 @@ export function startWork(options: WorkOptions): Work {
         if (event.type === "session" && event.status === "closed") {
           proxy?.close();
           opened.delete(sid);
+          // The home needs the close even when the session may no longer send its details.
+          return send({ kind: "event", sid, event: { type: "session", status: "closed" } });
         }
         if (sendEvent(sid, hide(outward(event, folders))) || event.type !== "request") return;
         // Its program waits on what the home never heard: the turn ends, and the session with it.
@@ -1113,7 +1113,13 @@ export function startWork(options: WorkOptions): Work {
       } catch {
         return resolve("lost");
       }
-      let ended = false;
+      let refused: "ended" | "lost" | undefined;
+      let serving: Served | undefined;
+      const unlink = (): void => {
+        if (link?.socket === socket) link = undefined;
+        serving?.close();
+        serving = undefined;
+      };
       let cancel = (): void => {};
       const heard = (): void => {
         cancel();
@@ -1134,11 +1140,13 @@ export function startWork(options: WorkOptions): Work {
         check();
       });
       socket.on("message", (data) => {
+        if (refused !== undefined) return;
         heard();
         const frame = frameOf(data);
         if (frame?.t === "refused") {
-          ended = endedThere(frame, joined);
-          return;
+          refused = endedThere(frame, joined) ? "ended" : "lost";
+          unlink();
+          return socket.terminate();
         }
         // Every frame on the link is an object with its kind: anything else ends the link.
         if (link?.socket === socket) {
@@ -1169,10 +1177,8 @@ export function startWork(options: WorkOptions): Work {
       socket.on("close", () => {
         cancel();
         signal.removeEventListener("abort", stop);
-        serving?.close();
-        serving = undefined;
-        if (link?.socket === socket) link = undefined;
-        resolve(ended ? "ended" : "lost");
+        unlink();
+        resolve(refused ?? "lost");
       });
     });
 
@@ -1263,30 +1269,34 @@ export function startWork(options: WorkOptions): Work {
         signal.aborted || link?.alive() === false
           ? SWITCH_OFF
           : refusal(state.home!, { mode: permissionMode });
-      const pending = adapter.openSession({
-        cwd,
-        instructions: asked.instructions,
-        env: { ...env },
-        ...(permissionMode && { permissionMode }),
-        ...(resumes && { resumeSessionId }),
-        ...(model !== undefined && { model }),
-        ...(effort !== undefined && { effort }),
-        ...(mode !== undefined && { mode }),
-        ...(fast !== undefined && { fast }),
-        ...(rules !== undefined && { rules }),
-        ...own,
-        beforeActing: () => {
-          const why = refused();
-          if (why !== undefined) throw new Said(why);
-        },
-      });
-      // Its place is held until it opens, fails or has waited past any program's start; one that
-      // opens after that is closed as it comes, and runs nothing.
+      if (link) link.held.mode = permissionMode;
       opening += 1;
       let session: AgentSession;
       try {
+        let timedOut = false;
+        const pending = adapter.openSession({
+          cwd,
+          instructions: asked.instructions,
+          env: { ...env },
+          ...(permissionMode && { permissionMode }),
+          ...(resumes && { resumeSessionId }),
+          ...(model !== undefined && { model }),
+          ...(effort !== undefined && { effort }),
+          ...(mode !== undefined && { mode }),
+          ...(fast !== undefined && { fast }),
+          ...(rules !== undefined && { rules }),
+          ...own,
+          beforeActing: () => {
+            if (timedOut) throw new Said(COULD_NOT_START);
+            const why = refused();
+            if (why !== undefined) throw new Said(why);
+          },
+        });
+        // Its place is held until it opens, fails or has waited past any program's start; one that
+        // opens after that is closed as it comes, and runs nothing.
         session = await new Promise<AgentSession>((resolve, reject) => {
           const cancel = clock.after(OPEN_WAIT_MS, () => {
+            timedOut = true;
             reject(new Said(COULD_NOT_START));
             void pending.then(
               (late) => late.close().catch(() => {}),
@@ -1298,15 +1308,15 @@ export function startWork(options: WorkOptions): Work {
             (error: unknown) => (cancel(), reject(error)),
           );
         });
+        const why = refused();
+        if (why !== undefined) {
+          await session.close();
+          throw new Said(why);
+        }
+        sessions.set(session, permissionMode);
       } finally {
         opening -= 1;
       }
-      const why = refused();
-      if (why !== undefined) {
-        await session.close();
-        throw new Said(why);
-      }
-      sessions.set(session, permissionMode);
       let reported: string | undefined;
       const heard = (event: AgentEvent): void => {
         if (event.type !== "session") return;

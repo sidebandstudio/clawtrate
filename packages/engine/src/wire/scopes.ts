@@ -77,6 +77,9 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory": "read",
   // One item a bot replaced in a turn: what it was, what it is, and what it reads now.
   "bot.memory.change": "read",
+  // What a bot has of what a person gave it, and the text of one file it was given (#3857).
+  "bot.references": "read",
+  "bot.reference": "read",
   // What a bot gets when its next turn starts in a task: its memory and instructions among it.
   "task.context": "read",
   "bot.picture": "read",
@@ -157,6 +160,9 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.memory.revert": "manage",
   // One memory item added, saved as the person's.
   "bot.memory.add": "manage",
+  // A file of the person's given to a bot to use, or taken out of its files again (#3857).
+  "bot.reference.add": "manage",
+  "bot.reference.remove": "manage",
   // A skill of the bot's own made, or archived, from its settings.
   "bot.skill.add": "manage",
   "bot.skill.remove": "manage",

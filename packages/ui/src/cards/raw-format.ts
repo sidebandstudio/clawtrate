@@ -37,6 +37,9 @@ export const rawPlace = (on?: string) =>
         failed: `Couldn't load what ${on} sent.`,
       };
 
+/** A label as a copy button names it: "Folder" reads "folder", and "Mac" or a computer's name keeps its spelling. */
+export const copyWhat = (label: string) => label.charAt(0).toLowerCase() + label.slice(1);
+
 /** What a copy says once the clipboard took it: "Copied arguments", or its note for a cut text. */
 export const copiedWords = (what: string, note?: string) =>
   note ? `Copied ${note}` : `Copied ${what}`;

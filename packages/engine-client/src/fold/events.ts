@@ -419,6 +419,26 @@ export const PROJECT: Record<string, Projector> = {
       record,
       (line) => line.kind === "skill-learned" && line.changeId === text(event.payload, "changeId"),
     ),
+  // A press on a proposal's card was taken: its receipt on the card's line, as the engine's
+  // projector writes it, once.
+  "brief.proposal.receipt": (record, event) => {
+    const messageId = text(event.payload, "messageId");
+    const receipt = event.payload.receipt as Extract<
+      NonNullable<Message["line"]>,
+      { kind: "brief-proposed" }
+    >["receipt"];
+    return {
+      ...record,
+      messages: change(
+        record.messages,
+        (message) =>
+          message.id === messageId &&
+          message.line?.kind === "brief-proposed" &&
+          (message.line.receipt ?? null) === null,
+        (message) => ({ ...message, line: { ...message.line!, receipt } as Message["line"] }),
+      ),
+    };
+  },
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
   "turn.began": (record, event) =>

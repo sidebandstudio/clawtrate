@@ -106,6 +106,9 @@ export const computerLabel = (computer: string | undefined): string =>
 export const atStart = (name: string): string =>
   name.replace(/^(this|your) /, (word) => word[0]!.toUpperCase() + word.slice(1));
 
+/** Text a person wrote, ended as a sentence: its own final mark kept, else a period added. */
+export const sentence = (text: string): string => (/[.!?…。！？]$/u.test(text) ? text : `${text}.`);
+
 /** On the engine, the machine's name for words that take one; on a gateway, undefined. */
 export const engineMachine = (connection: {
   engine?: true | undefined;

@@ -63,7 +63,10 @@ export type Committed = { sequence: number; made: string[] };
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
-type Support = Pick<ConnectionState, "replyQuotes" | "briefs" | "briefRoutines" | "routineGuards">;
+type Support = Pick<
+  ConnectionState,
+  "replyQuotes" | "briefs" | "briefRoutines" | "routineGuards" | "proposalReceipts"
+>;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
 function canRepeat(
@@ -79,6 +82,8 @@ function canRepeat(
   )
     return false;
   if (kind !== "checkin.create" && kind !== "checkin.update") return true;
+  // A press on a proposal's card goes only where its receipt is written with it.
+  if (payload.proposal !== undefined && now.proposalReceipts !== true) return false;
   const { purpose, reads, deliver, taskId } = payload;
   if (purpose !== "brief" && reads === undefined && deliver === undefined) return true;
   if (now.briefs !== true) return false;

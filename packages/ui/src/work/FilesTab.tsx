@@ -77,7 +77,7 @@ import { sameDay, SentEntryRow, SentInChat } from "./SentInChat.tsx";
 import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
 import { narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
-import { LibrarySearch } from "./LibrarySearch.tsx";
+import { LIBRARY_SEARCH_SCOPE, LibrarySearch } from "./LibrarySearch.tsx";
 import { mayMoveFocus, openedByKey, openedFocus } from "./open-focus.ts";
 import { sentFilePin, taskFilePin, useLibraryPins, type LibraryPins } from "./library-pins.ts";
 import {
@@ -1143,6 +1143,7 @@ function TaskLevel({
             <SearchIcon />
           </span>
           <h3>No matching files</h3>
+          {filter.query.trim() && <p>{LIBRARY_SEARCH_SCOPE}</p>}
           <button type="button" className="button" onClick={() => onFilter(NO_FILTER)}>
             Show all files
           </button>

@@ -1,0 +1,8 @@
+- status
+- region "mac-mini":
+  - button "Back to Computers"
+  - heading "mac-mini" [level=3]
+  - text: Over SSH Connected
+  - button "Switch to mac-mini": Switch
+  - status
+- status

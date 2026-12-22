@@ -88,6 +88,6 @@
   - button "Set up"
   - radiogroup "Subscriptions"
   - contentinfo:
-    - button "Create and set up" [disabled]
+    - button "Create" [disabled]
   - status
 - status

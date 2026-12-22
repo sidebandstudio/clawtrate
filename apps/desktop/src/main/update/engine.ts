@@ -33,6 +33,7 @@ import {
   readAll,
   Transfer,
   type FetchCause,
+  type Trust,
   MAX_FEED_BYTES,
   FEED_TIMEOUT_MS,
   MAX_DOWNLOAD_BYTES,
@@ -153,7 +154,8 @@ export interface UpdateEngineOptions {
   /**
    * The keys a signed Windows feed is checked against (windows-feed.ts). When given, a check
    * also reads the feed's signature and takes the feed only when one of them signed its exact
-   * bytes and it names this product, this platform and that one file.
+   * bytes and it names this product, this platform and that one file. On Windows its requests
+   * then trust the system's certificate store as well (`trust`).
    */
   readonly signedFeedKeys?: readonly string[];
   readonly onState?: (state: UpdateState) => void;
@@ -293,6 +295,15 @@ export class UpdateEngine {
     return `Clawtrate/${formatVersion(this.running)}`;
   }
 
+  /**
+   * On Windows the feed is signed and names the file's SHA-512, so TLS only carries bytes that
+   * are checked anyway: the feed, its signature and the file also trust the system's store.
+   * Everywhere else, the Mac included, the feed relies on TLS and Node's bundled list alone.
+   */
+  private get trust(): Trust {
+    return this.options.platform === "win32" && this.options.signedFeedKeys ? "system" : "bundled";
+  }
+
   private async runCheck(): Promise<UpdateState> {
     // A new check forgets the last one's offer first, so a check that fails
     // leaves no newer version behind to report, require or download.
@@ -315,7 +326,14 @@ export class UpdateEngine {
     ));
     let body: Buffer;
     try {
-      const response = await open(address.url, transfer, maxFeedBytes, this.userAgent);
+      const response = await open(
+        address.url,
+        transfer,
+        maxFeedBytes,
+        this.userAgent,
+        undefined,
+        this.trust,
+      );
       body = await readAll(response, transfer, maxFeedBytes);
     } catch (error) {
       return this.report(failure("check", error));
@@ -333,7 +351,14 @@ export class UpdateEngine {
       let signature: Buffer;
       try {
         const url = signatureAddress(address.url);
-        const response = await open(url, signed, MAX_SIGNATURE_BYTES, this.userAgent);
+        const response = await open(
+          url,
+          signed,
+          MAX_SIGNATURE_BYTES,
+          this.userAgent,
+          undefined,
+          this.trust,
+        );
         signature = await readAll(response, signed, MAX_SIGNATURE_BYTES);
       } catch (error) {
         return this.report(failure("check", error));
@@ -422,6 +447,7 @@ export class UpdateEngine {
             this.releases,
             this.options.loopbackHttpForTests,
           ),
+        this.trust,
       );
       response.once("close", () => {
         if (!response.complete) transfer.recordCause("unreachable");

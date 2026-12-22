@@ -21,6 +21,51 @@ const asked = (event: AgentEvent): event is RequestEvent =>
   event.type === "request" && event.status === "open";
 
 describe("the Codex adapter", () => {
+  it.each([
+    ["simple", "initialize", "thread/start"],
+    ["resume_gone", "initialize", "thread/resume"],
+    ["resume_gone", "thread/resume", "thread/start"],
+  ] as const)(
+    "#2531: %s sends no %s follow-up (%s) after leaving",
+    async (scenario, hold, method) => {
+      const play = playCodex(scenario, { holdAt: [hold] });
+      let left = false;
+      const opening = play.open({
+        ...(scenario === "simple"
+          ? {}
+          : { resumeSessionId: "019a0000-0000-7000-8000-00000000dead" }),
+        beforeActing: () => {
+          if (left) throw new Error("Left");
+        },
+      });
+      await play.player.reached(hold);
+      left = true;
+      play.player.release(hold);
+      await expect(opening).rejects.toThrow("Left");
+      expect(play.sent.some((frame) => frame.method === method)).toBe(false);
+      expect(play.stops()).toBe(1);
+    },
+  );
+
+  it("#2531: Codex sends no approval after switch-off", async () => {
+    const play = playCodex("tool_call_read_only_on_request");
+    let off = false;
+    const session = await play.open({
+      permissionMode: "ask",
+      beforeActing: () => {
+        if (off) throw new Error("Off");
+      },
+    });
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    const request = (await play.events.until(asked)) as RequestEvent;
+    off = true;
+    await expect(
+      session.respond({ requestId: request.id, answer: { optionId: "accept" } }),
+    ).rejects.toThrow("Off");
+    expect(play.sent.some((frame) => "result" in frame)).toBe(false);
+    await session.close();
+  });
+
   it("plays a simple turn and reports Codex's own session id", async () => {
     const play = playCodex("simple");
     const session = await play.open({ instructions: "Answer briefly." });

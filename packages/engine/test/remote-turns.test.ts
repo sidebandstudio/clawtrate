@@ -11,8 +11,10 @@ import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  AcpAdapter,
   CodexAdapter,
   ENGINE_TICKET_ARGUMENT,
+  OPENCODE,
   ScriptedAgent,
   type AgentAdapter,
   type AgentEvent,
@@ -23,6 +25,7 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ScriptedAcp } from "../../agents/test/acp/scripted.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import {
   carriedOnLine,
@@ -230,6 +233,13 @@ const MODES = ["read-only", "ask", "auto-edit", "full-access"] as const;
 const scripted = (...turns: ScriptStep[][]) =>
   new ScriptedAgent({ turns, capabilities: { canSteer: true, permissionModes: [...MODES] } });
 
+const ACP = {
+  agent: OPENCODE,
+  version: "1",
+  host: { platform: "linux", exists: () => false },
+} as const;
+const ACP_THERE = { agent: "opencode", subscription: "opencode" };
+
 const CODEX_THERE = {
   canSteer: false,
   canResumeAfterRestart: false,
@@ -360,8 +370,11 @@ function leaveThenJoin(
   writeFileSync(file, JSON.stringify(other), { mode: 0o600 });
 }
 
-/** A `tools/call` to a session's proxy on the machine, as its program makes one: its status. */
-function proxyCall(server: NonNullable<OpenSessionInput["toolServer"]>): Promise<number> {
+/** A request to a session's proxy on the machine, as its program makes one: its status. */
+function proxyCall(
+  server: NonNullable<OpenSessionInput["toolServer"]>,
+  method = "tools/call",
+): Promise<number> {
   const url = new URL(server.url);
   return new Promise((resolve, reject) => {
     const req = request(
@@ -378,7 +391,7 @@ function proxyCall(server: NonNullable<OpenSessionInput["toolServer"]>): Promise
       },
     );
     req.on("error", reject);
-    req.end(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {} }));
+    req.end(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: {} }));
     onTestFinished(() => void req.destroy());
   });
 }
@@ -1992,6 +2005,123 @@ describe("a machine's own checks, whatever its home asks", () => {
     },
   );
 
+  it("#2531: an opening session on a lost link keeps its slot until it closes", async () => {
+    const program = scripted();
+    const late = await program.openSession();
+    const release = Promise.withResolvers<void>();
+    const close = vi.spyOn(late, "close").mockReturnValue(release.promise);
+    const pending = Promise.withResolvers<typeof late>();
+    const opening = vi.spyOn(program, "openSession").mockReturnValueOnce(pending.promise);
+    const at = await machineAndFakeHome(program);
+    at.open("late");
+    await settle(() => expect(opening).toHaveBeenCalledOnce());
+    at.socket().close();
+    await settle(() => expect(at.heard.filter((body) => body.kind === "agents")).toHaveLength(2));
+    for (let i = 1; i < MAX_SESSIONS; i++) {
+      expect(await at.open(`new-${i}`)()).toMatchObject({ ok: true });
+    }
+    expect(await at.open("waiting")()).toMatchObject({ ok: false, reason: TOO_MANY_SESSIONS });
+    pending.resolve(late);
+    await settle(() => expect(close).toHaveBeenCalled());
+    const during = await at.open("closing")();
+    release.resolve();
+    expect(during).toMatchObject({ ok: false, reason: TOO_MANY_SESSIONS });
+    expect(await at.open("after")()).toMatchObject({ ok: true });
+  });
+
+  it("#2531: a refusal for another engine ends the link but keeps the join", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Never"] }]);
+    const at = await machineAndFakeHome(agent, {}, manualClock());
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    const ended = { engineId: OTHER_ENGINE, machineId: SESSION.id };
+    at.socket().send(JSON.stringify({ t: "refused", reason: "revoked", ended }));
+    const input = { turnId: "t1", text: "Hi", files: [] };
+    at.say({ kind: "call", id: "start", sid: "s1", call: "start", input });
+    await settle(() => expect(at.ends.length + agent.started.length).toBeGreaterThan(0));
+    expect(agent.started).toEqual([]);
+    expect(at.ends).toHaveLength(1);
+    expect(readWork(at.work).home).toMatchObject({ engineId: FAKE_ENGINE, ...SESSION });
+  });
+
+  it("#2531: a revoked link immediately stops approvals, replies and waiting launches", async () => {
+    const program = scripted([
+      { type: "ask", id: "a1", kind: "approval", prompt: "Run it?" },
+      { type: "say", pieces: ["Ran it."] },
+    ]);
+    const session = await program.openSession();
+    const respond = vi.spyOn(session, "respond");
+    const close = vi.spyOn(session, "close");
+    vi.spyOn(program, "openSession").mockResolvedValueOnce(session);
+    const listed = Promise.withResolvers<{ code: number; stdout: string }>();
+    const start = vi.fn(() => {
+      throw new Error("Not started here.");
+    });
+    const codex = new CodexAdapter({
+      version: "0.0.0",
+      codexPath: "/nonexistent/codex",
+      startProgram: () => ({ ended: listed.promise, stop: () => {} }),
+      start,
+    });
+    const opening = vi.spyOn(codex, "openSession");
+    const at = await machineAndFakeHome(codex, { claude: program });
+    expect(await at.open("s1", { agent: "claude", subscription: "claude" })()).toMatchObject({
+      ok: true,
+    });
+    expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+      ok: true,
+    });
+    at.open("s2", { rules: { deny: ["mcp__github"] } });
+    await settle(() => expect(opening).toHaveBeenCalledOnce());
+    const before = at.heard.length;
+    const ended = { engineId: FAKE_ENGINE, machineId: SESSION.id };
+    at.socket().send(JSON.stringify({ t: "refused", reason: "revoked", ended }));
+    const input = { requestId: "a1", answer: { optionId: "allow" } };
+    at.say({ kind: "call", id: "approve", sid: "s1", call: "respond", input });
+    await settle(() => expect(at.ends.length || at.heard.length > before).toBeTruthy());
+    listed.resolve({ code: 0, stdout: "[]" });
+    await expect(opening.mock.results[0]!.value).rejects.toThrow();
+    expect.soft(respond).not.toHaveBeenCalled();
+    expect.soft(at.heard.slice(before)).toEqual([]);
+    expect.soft(start).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalled();
+    expect(at.ends).toHaveLength(1);
+  });
+
+  it.each(["request", "answer"])(
+    "#2531: a lower limit blocks a tools/list %s while the session opens",
+    async (direction) => {
+      const program = scripted();
+      const opening = Promise.withResolvers<OpenSessionInput>();
+      const release = Promise.withResolvers<void>();
+      const agent: AgentAdapter = {
+        kind: "scripted",
+        capabilities: () => program.capabilities(),
+        async openSession(input) {
+          opening.resolve(input);
+          await release.promise;
+          return program.openSession(input);
+        },
+      };
+      const at = await machineAndFakeHome(agent, {}, undefined, direction === "answer");
+      setWork(at.work, { limit: "ask" });
+      const opened = at.open("s1", { names: [], permissionMode: "full-access" });
+      const input = await opening.promise;
+      expect(input.permissionMode).toBe("ask");
+      const list = () => proxyCall(input.toolServer!, "tools/list");
+      if (direction === "request") expect(await list()).toBe(200);
+      const tools = () => at.heard.filter((body) => body.kind === "tool");
+      const pending = direction === "answer" ? list() : undefined;
+      await settle(() => expect(tools()).toHaveLength(1));
+      setWork(at.work, { limit: "read-only" });
+      if (pending) at.say({ kind: "tool.answer", id: tools()[0]!.id, status: 200, body: "taken" });
+      const status = await (pending ?? list());
+      release.resolve();
+      expect(await opened()).toMatchObject({ ok: false });
+      expect(status).toBe(403);
+      expect(tools()).toHaveLength(1);
+    },
+  );
+
   it("#2531: a refusal on a link of a home left forgets only that home, though the next has the same session id", async () => {
     const next = new WebSocketServer({ host: "127.0.0.1", port: 0 });
     await new Promise((resolve) => next.once("listening", resolve));
@@ -2131,6 +2261,22 @@ describe("a machine's own checks, whatever its home asks", () => {
     const started = await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] });
     expect(started).toMatchObject({ ok: true });
     expect(await post()).toBe(200);
+  });
+
+  it("#2531: after a limit drops the close notice carries no conversation details", async () => {
+    const program = new ScriptedAcp();
+    const opencode = new AcpAdapter({ ...ACP, start: () => program.process });
+    const at = await machineAndFakeHome(scripted(), { opencode });
+    expect(await at.open("s1", { ...ACP_THERE, permissionMode: "full-access" })()).toMatchObject({
+      ok: true,
+    });
+    const before = at.heard.length;
+    setWork(at.work, { limit: "ask" });
+    program.exit({ status: "success" });
+    await settle(() => expect(at.heard.length).toBeGreaterThan(before));
+    expect(at.heard.slice(before)).toEqual([
+      { kind: "event", sid: "s1", event: { type: "session", status: "closed" } },
+    ]);
   });
 
   it("#2531: a session opened past the limit its person then lowers runs no more turns", async () => {
@@ -2318,22 +2464,34 @@ describe("a machine's own checks, whatever its home asks", () => {
     expect(JSON.stringify(at.heard)).not.toContain('"type":"request"');
   });
 
+  it("#2531: a queued ACP opening starts no program after its deadline", async () => {
+    const slow = new ScriptedAcp().on("initialize", undefined);
+    const start = vi.fn(() => new ScriptedAcp().process).mockReturnValueOnce(slow.process);
+    const opencode = new AcpAdapter({ ...ACP, start });
+    const clock = manualClock();
+    const at = await machineAndFakeHome(scripted(), { opencode }, clock);
+    at.open("slow", ACP_THERE);
+    await slow.next("initialize");
+    const queued = at.open("queued", ACP_THERE);
+    // The link stays live while the adapter waits for the first handshake.
+    for (let waited = 0; waited < OPEN_WAIT_MS; waited += 30_000) {
+      expect(await at.call("none", "interrupt")).toMatchObject({ ok: false });
+      clock.advance(30_000);
+    }
+    expect(await queued()).toMatchObject({ ok: false, reason: COULD_NOT_START });
+    expect(start).toHaveBeenCalledOnce();
+    slow.exit({ status: "cancelled" });
+    expect(await at.open("fresh", ACP_THERE)()).toMatchObject({ ok: true });
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
   it("#2531: frees the place of a program that never opens, and closes it if it opens late", async () => {
-    let opens = (): void => {};
-    let closed = false;
-    const program = scripted();
-    const agent: AgentAdapter = {
-      kind: "scripted",
-      capabilities: () => program.capabilities(),
-      openSession: (input) =>
-        new Promise((resolve) => {
-          opens = () =>
-            void program.openSession(input).then((session) => {
-              const close = () => ((closed = true), session.close());
-              resolve({ ...session, subscribe: (l) => session.subscribe(l), close });
-            });
-        }),
-    };
+    const agent = scripted();
+    // The program already started. Only the adapter's return is late.
+    const session = await agent.openSession();
+    const close = vi.spyOn(session, "close");
+    const pending = Promise.withResolvers<typeof session>();
+    vi.spyOn(agent, "openSession").mockReturnValueOnce(pending.promise);
     const clock = manualClock();
     const at = await machineAndFakeHome(agent, {}, clock);
     const answer = at.open("s1");
@@ -2343,8 +2501,8 @@ describe("a machine's own checks, whatever its home asks", () => {
       clock.advance(30_000);
     }
     expect(await answer()).toMatchObject({ ok: false, reason: COULD_NOT_START });
-    opens();
-    await settle(() => expect(closed).toBe(true));
+    pending.resolve(session);
+    await settle(() => expect(close).toHaveBeenCalledOnce());
   });
 
   it("#2531: ends a link whose home sends a frame larger than a home ever sends", async () => {

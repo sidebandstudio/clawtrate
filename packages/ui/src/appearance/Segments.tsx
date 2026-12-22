@@ -7,12 +7,15 @@ export function Segments<T extends string>({
   value,
   onChoose,
   className,
+  disabled,
 }: {
   label: string;
   choices: ReadonlyArray<{ id: T; name: string; mark?: ReactNode }>;
   value: T;
   onChoose: (id: T) => void;
   className?: string;
+  /** Shown as chosen, and not to be changed. */
+  disabled?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   // With no choice yet, Tab enters on the first button and the arrows start there too.
@@ -51,6 +54,7 @@ export function Segments<T extends string>({
           aria-checked={choice.id === value}
           aria-label={choice.name}
           tabIndex={index === at ? 0 : -1}
+          disabled={disabled}
           onClick={() => onChoose(choice.id)}
         >
           {choice.mark}

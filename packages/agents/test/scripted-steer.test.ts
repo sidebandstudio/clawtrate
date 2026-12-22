@@ -31,6 +31,36 @@ describe("a scripted agent that can steer", () => {
     expect(plain.steered).toEqual([]);
   });
 
+  it.each(["start", "steer", "approval"] as const)(
+    "#2531: refuses a scripted %s after leaving",
+    async (action) => {
+      const agent = new ScriptedAgent({
+        turns: [[{ type: "ask", id: "gate", kind: "approval", prompt: "Open?" }]],
+        capabilities: { canSteer: true },
+      });
+      let left = false;
+      const session = await agent.openSession({
+        cwd: "/work",
+        instructions: "",
+        env: {},
+        beforeActing: () => {
+          if (left) throw new Error("Left");
+        },
+      });
+      if (action !== "start") await session.startTurn(turn);
+      left = true;
+      const act = {
+        start: () => session.startTurn(turn),
+        steer: () => session.steerTurn({ text: "go" }),
+        approval: () => session.respond({ requestId: "gate", answer: { optionId: "accept" } }),
+      };
+      await expect(act[action]()).rejects.toThrow("Left");
+      expect(agent.prompts).toEqual(action === "start" ? [] : ["hello"]);
+      expect(agent.steered).toEqual([]);
+      await session.close();
+    },
+  );
+
   it("waits at a heed step for a steer, then says it in the same turn", async () => {
     const { agent, session, events } = await open([
       [

@@ -50,7 +50,7 @@ import {
   RawView,
   useRawDisclosure,
 } from "../cards/parts.tsx";
-import { RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
+import { copyWhat, RAW_WORDS, rawPlace } from "../cards/raw-format.ts";
 import type { StepRawState } from "../cards/useCards.ts";
 import { OpenTaskContext, useStepHandover } from "../cards/context.tsx";
 import { useBridgeIfAny, useEngineMachine } from "../bridge.tsx";
@@ -403,7 +403,7 @@ function Readable({ call, env }: { call: ActionCall; env: ActionEnv }) {
         <CodeBlock
           label={view.block.label}
           text={view.block.text}
-          copy={view.block.live ? "output" : view.block.label.toLowerCase()}
+          copy={view.block.live ? "output" : copyWhat(view.block.label)}
           {...(view.block.error ? { tone: "danger" as const } : {})}
           {...(truncated && !view.block.live ? { truncated } : {})}
         />
