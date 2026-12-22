@@ -1,14 +1,21 @@
 // A bot's own line in its task on the engine: one it made ("Otto made Pip.", its job in grey, Open
 // and Undo), its own rename ("Disk Bot renamed itself to Otto.", "Undo: back to Disk Bot"), as
-// the desktop's `MadeLine` and `OwnRenameLine` draw them, or a skill it learned ("Learned a skill:
-// tide-table", Undo), drawn as a finished run's row is, as the desktop's `SkillLine`. The words and when each part shows are
-// the shared ones (`engineLineWords`, `line-words.ts`); the look is `EngineLine`'s quiet centred
-// line, its buttons wrapped under it. A line is part of the task's record: no Close.
+// the desktop's `MadeLine` and `OwnRenameLine` draw them, a skill it learned ("Learned a skill:
+// tide-table", Undo), drawn as a finished run's row is, as the desktop's `SkillLine`, or its move
+// of a bot to another model ("Otto moved Pip to Opus on Claude Code.", "Undo: back to Codex"), as
+// the desktop's `RunsOnLine`. The words and when each part shows are the shared ones
+// (`engine-lines.ts`, `line-words.ts`); the look is `EngineLine`'s quiet centred line, its buttons
+// wrapped under it. A line is part of the task's record: no Close.
 
 import { botMainConversationKey, gatewayStamp } from "@clawtrate/core";
 import { useContext, useState, type ReactNode } from "react";
 import { View } from "react-native";
-import { engineLineWords, skillLineWords } from "../../../../packages/ui/src/engine-lines.ts";
+import {
+  engineLineWords,
+  runsOnLineWords,
+  runsOnUndoWords,
+  skillLineWords,
+} from "../../../../packages/ui/src/engine-lines.ts";
 import {
   canChangeBots,
   madeJobWords,
@@ -35,8 +42,16 @@ import { Button, Txt } from "./ui.tsx";
 /** This view's Undo of one line: which line, and what it came to. */
 type Pressed = LineUndo & { id: string };
 
-/** A bot's made or rename line; `maker` is the task's bot's name. */
-export function BotLine({ line, maker }: { line: BotOwnLine; maker: string }) {
+/** A bot's own line; `maker` is the task's bot's name, and `makerId` its id. */
+export function BotLine({
+  line,
+  maker,
+  makerId,
+}: {
+  line: BotOwnLine;
+  maker: string;
+  makerId: string;
+}) {
   const { client, send, redact } = useRuntime();
   const state = useClawtrateState();
   const links = useContext(ThreadLinksContext);
@@ -58,7 +73,9 @@ export function BotLine({ line, maker }: { line: BotOwnLine; maker: string }) {
         ? { type: "undoNewBot", run: line.makeId, stamp }
         : line.kind === "bot-renamed"
           ? { type: "undoBotName", botId: line.botId, run: line.renameId, from: line.from, stamp }
-          : { type: "undoLearnedSkill", botId: line.botId, changeId: line.changeId, stamp },
+          : line.kind === "skill-learned"
+            ? { type: "undoLearnedSkill", botId: line.botId, changeId: line.changeId, stamp }
+            : { type: "undoRunsOn", botId: line.botId, changeId: line.changeId, stamp },
     ).then(
       () => setPressed(null),
       (error: unknown) =>
@@ -145,6 +162,27 @@ export function BotLine({ line, maker }: { line: BotOwnLine; maker: string }) {
           />
         )}
       </View>
+    );
+  }
+  if (line.kind === "runs-on-changed") {
+    const shows = skillLineShows(line, mine, canChange);
+    return (
+      <Frame
+        words={runsOnLineWords(line, { id: makerId, name: maker }, shows.undoing)}
+        refused={shows.refused}
+        redact={redact}
+      >
+        {shows.undo && (
+          <Buttons>
+            <Button
+              testID="runs-on-line-undo"
+              label={redact(runsOnUndoWords(line))}
+              small
+              onPress={undo}
+            />
+          </Buttons>
+        )}
+      </Frame>
     );
   }
   const shows = renameLineShows(line, mine, state.bots, canChange);

@@ -147,10 +147,10 @@ export type ChatRow =
   /** A line the engine wrote in the task, its path apart for the code face (`shownEngineLine`). */
   | { kind: "engine-line"; id: string; before: string; path: string | null; after: string }
   /**
-   * A bot's own line on the engine, one it made, its own rename or a skill it learned, with its
-   * buttons (`BotLine`).
+   * A bot's own line on the engine, one it made, its own rename, a skill it learned or its move of
+   * a bot, with its buttons (`BotLine`). `maker` and `makerId` are the task's bot's.
    */
-  | { kind: "bot-line"; id: string; line: BotOwnLine; maker: string }
+  | { kind: "bot-line"; id: string; line: BotOwnLine; maker: string; makerId: string }
   /** A run going on now: the status line (`RunningLine`). */
   | ({ kind: "running"; id: string } & RunningLine)
   /** How a run ended: the stop's note or the failed turn's card, then its run line. */
@@ -533,12 +533,18 @@ function rowsOf(
   showThinking: boolean,
   run: Run | undefined,
   botName: string,
+  botId: string,
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   if (item.engineLine) {
     const line = item.engineLine;
-    if (line.kind === "bot-made" || line.kind === "bot-renamed" || line.kind === "skill-learned") {
-      rows.push({ kind: "bot-line", id: item.id, line, maker: botName });
+    if (
+      line.kind === "bot-made" ||
+      line.kind === "bot-renamed" ||
+      line.kind === "skill-learned" ||
+      line.kind === "runs-on-changed"
+    ) {
+      rows.push({ kind: "bot-line", id: item.id, line, maker: botName, makerId: botId });
       return rows;
     }
     const words = shownEngineLine(line, botName);
@@ -794,11 +800,24 @@ export function chatRows(
       transcript.builtinTools,
       transcript.workspaceRoot,
       botName,
+      task.botId,
       ...steps,
     ];
     rows.push(
       ...itemRows(item, null, read, () =>
-        rowsOf(item, index, ctx, link, given, from, steered, showThinking, thoughtRun, botName),
+        rowsOf(
+          item,
+          index,
+          ctx,
+          link,
+          given,
+          from,
+          steered,
+          showThinking,
+          thoughtRun,
+          botName,
+          task.botId,
+        ),
       ),
     );
     if (places.incomplete.has(item.id))
