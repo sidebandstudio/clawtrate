@@ -2,7 +2,7 @@ import { join } from "node:path";
 import type { ComputerHost, ComputerSession } from "../computer.ts";
 import { startDriver } from "./driver.ts";
 import { macComputer } from "./host.ts";
-import { outsideClawtrate } from "./own-window.ts";
+import { keyboardOf, outsideClawtrate, type HeldKeyboard } from "./own-window.ts";
 import { macPipe, screenPreview } from "./preview.ts";
 
 function availability(reply: string) {
@@ -23,6 +23,7 @@ export function installedComputer(
   appId: string,
   helpers: string,
   userStopped: () => void,
+  held?: HeldKeyboard,
 ): ComputerHost {
   const helper = { paired: join(helpers, "ClawtrateConsole") };
   const start = (signal: AbortSignal) =>
@@ -78,6 +79,7 @@ export function installedComputer(
             probe.close();
           },
       viewer,
+      viewer ? undefined : keyboardOf(held, probe),
     );
     return {
       perform: host.perform,
