@@ -205,17 +205,16 @@ describe.runIf(process.platform !== "win32")(
       },
     );
 
-    it("#4583: a first picture that fails leaves the keyboard for the next one to give back", async () => {
+    it("#4583: after a first picture that fails, the person may have gone to another app", async () => {
       const back = vi.fn();
-      const { host, change, begin } = desktop(() => back);
+      const held = vi.fn(() => back);
+      const { host, change, begin } = desktop(held);
       begin();
       change("failure");
       await host.perform(shot, signal);
-      expect(back).not.toHaveBeenCalled();
       change("front");
-      await host.perform(shot, signal);
-      await host.perform(shot, signal);
-      expect(back).toHaveBeenCalledTimes(1);
+      expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+      expect([held.mock.calls.length, back.mock.calls.length]).toEqual([1, 0]);
     });
 
     it("#3348: a Mac dialog opening during the final display check blocks only the bot", async () => {
