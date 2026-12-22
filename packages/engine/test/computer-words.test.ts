@@ -37,6 +37,10 @@ const SENTENCES: Record<keyof ReturnType<typeof computerWords>, [string, string]
     "Clawtrate has to be in the Applications folder before a bot can use studio. Move it there, open it, then ask again.",
     "Clawtrate has to be in the Applications folder before a bot can use the bot's computer. Move it there, open it, then ask again.",
   ],
+  unopened: [
+    "Clawtrate didn't open on studio. Open it there once, then ask again.",
+    "Clawtrate didn't open on the bot's computer. Open it there once, then ask again.",
+  ],
   "capture-failed": [
     "Clawtrate couldn't capture the screen on studio.",
     "Clawtrate couldn't capture the screen on the bot's computer.",

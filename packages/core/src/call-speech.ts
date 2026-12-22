@@ -37,6 +37,12 @@ export type CallSpeechSource = Pick<SpeechSource, "openSettings"> & {
    * locked, or the app is quitting. The microphone and the voice have stopped by then.
    */
   onStopped?(listener: (why: string | null) => void): () => void;
+  /**
+   * Where present, Call shows only once this is on: the host checks in the background that the
+   * device can hold a call, and it is off until the host answers. The first `subscribe` asks.
+   * Its functions may be called unbound.
+   */
+  offered?: { on(): boolean; subscribe(listener: () => void): () => void };
 };
 
 /** What a voice reports while it reads words aloud, in order. */

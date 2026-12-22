@@ -24,6 +24,7 @@ import type {
   VoiceSource,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
+import { desktopCall } from "./call.ts";
 import { desktopSpeech, dictatePress } from "./dictate.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 
@@ -193,10 +194,18 @@ function invokeUpdateTrack(
 // Keep the stamp delivered with this page's last state, including patches that beat hello.
 let origin: string | undefined;
 let homeId: string | undefined;
+/** A real press of Call or Call again. Both are read on every press, so neither keeps an old one. */
+const callPress = () => {
+  const presses = [dictatePress("call"), dictatePress("call-again")];
+  return () => presses.map((pressed) => pressed()).includes(true);
+};
 const api: DesktopHostApi = {
   platform: process.platform,
   ...(process.platform === "darwin" && process.argv.includes("--clawtrate-dictate-ready")
     ? { speech: desktopSpeech(ipcRenderer, dictatePress(), dictatePress("dictate-switch")) }
+    : {}),
+  ...(process.platform === "darwin" && process.argv.includes("--clawtrate-call-ready")
+    ? { call: desktopCall(ipcRenderer, callPress()) }
     : {}),
   zoomFactor: () => webFrame.getZoomFactor(),
   notifications: {

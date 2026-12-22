@@ -1087,7 +1087,10 @@ describe("what the machine keeps for itself", () => {
         signal: new AbortController().signal,
       });
     await run(["limit", "ask"]);
-    expect(said.at(-1)).toBe("The most a bot may do here: ask.");
+    expect(said.slice(-2)).toEqual([
+      "The most a bot may do here: ask.",
+      "A command you allow can still change anything on this computer.",
+    ]);
     expect(await open("full-access")).toEqual(["ask", true]);
     expect(await open("auto-edit")).toEqual(["ask", true]);
     expect(await open("read-only")).toEqual(["read-only", false]);
@@ -1102,6 +1105,7 @@ describe("what the machine keeps for itself", () => {
     ]);
     // An agent that doesn't offer the mode opens at the most it offers below it, or not at all.
     await run(["limit", "auto-edit"]);
+    expect(said.at(-1)).toBe("A command you allow can still change anything on this computer.");
     expect(await open("full-access", "claude")).toEqual(["ask", true]);
     expect(await open(undefined, "claude")).toEqual(["ask", true]);
     expect(await open("read-only", "claude")).toEqual(["read-only", false]);

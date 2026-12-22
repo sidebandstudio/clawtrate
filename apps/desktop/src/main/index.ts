@@ -31,6 +31,7 @@ import {
   safeStorage,
   systemPreferences,
   powerMonitor,
+  powerSaveBlocker,
   session,
   shell,
   utilityProcess,
@@ -67,6 +68,8 @@ import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
 import { bindDictate, hideWhenAway } from "./dictate-window.ts";
+import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
+import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
@@ -269,6 +272,10 @@ app.on("ready", (_event, launch) => {
 /** Dictate's helper, and the person's switch for it: read once at launch, off until they turn it on. */
 let speech: { start: StartHelper; choice: ReturnType<typeof dictateSwitch> } | undefined;
 let dictation: ReturnType<typeof bindDictate> | undefined;
+/** Calls, where this launch has the Mac's speech helper: offered once its one check has passed. */
+let calls: CallCheck | undefined;
+let calling: ReturnType<typeof bindCall> | undefined;
+const callChecks = new AbortController();
 let endingSession = false;
 let refreshMenuBar: (() => void) | undefined;
 
@@ -432,7 +439,10 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     ...(process.platform === "darwin" ? {} : { icon: join(RESOURCES, "icon.png") }),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
-      ...(speech && { additionalArguments: ["--clawtrate-dictate-ready"] }),
+      additionalArguments: [
+        ...(speech ? ["--clawtrate-dictate-ready"] : []),
+        ...(calls ? ["--clawtrate-call-ready"] : []),
+      ],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -454,6 +464,21 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
       speech.choice,
     );
   }
+  if (calls) {
+    let awake: number | undefined;
+    calling = bindCall(
+      win,
+      calls,
+      stillAppPage,
+      () => quitting,
+      SETUP.kind === "sandbox" ? async () => {} : (url) => shell.openExternal(url),
+      (on) => {
+        // The Mac stays up; its screen still turns off and locks as usual, and a lock ends the call.
+        if (on) awake = powerSaveBlocker.start("prevent-app-suspension");
+        else if (awake !== undefined) powerSaveBlocker.stop(awake);
+      },
+    );
+  }
   rememberWindowBounds(win, boundsPath);
   if (process.platform === "darwin") {
     win.on("show", menuItem.windowChanged);
@@ -471,6 +496,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     if (window !== win) return;
     window = null;
     dictation = undefined;
+    calling = undefined;
     menuItem.windowChanged();
   });
   // The Dock icon comes back with a window (`menu-bar.ts`).
@@ -1086,9 +1112,9 @@ async function startInterface(): Promise<void> {
     },
   );
   // Nothing starts the helper until a press of Dictate with the person's switch on.
+  const macHelper = macSpeech(realMac, process.resourcesPath);
   const helper =
-    sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate")) ??
-    macSpeech(realMac, process.resourcesPath);
+    sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate")) ?? macHelper;
   if (helper) {
     speech = { start: helper, choice: dictateSwitch(join(app.getPath("userData"), "dictate")) };
     hideWhenAway(powerMonitor, () => dictation?.hide());
@@ -1098,6 +1124,13 @@ async function startInterface(): Promise<void> {
       () => dictation?.hide(),
     );
     app.on("will-quit", () => systemPreferences.unsubscribeLocalNotification(id));
+  }
+  // Nothing checks for calls before a window is up: its page asks once it shows a task.
+  const callHelper =
+    sandboxCalls(process.platform, SETUP.kind, hasSwitch("clawtrate-test-call")) ?? macHelper;
+  if (callHelper) {
+    calls = callCheck(callHelper, callChecks.signal);
+    hideWhenAway(powerMonitor, () => calling?.stop("This Mac was locked or went to sleep."));
   }
   if (quitting) return;
   // The update handlers are in place before the page loads, as hello is: an ask that comes before
@@ -1800,6 +1833,8 @@ app.on("before-quit", (event) => {
     menuItem.quit();
   }
   dictation?.hide();
+  callChecks.abort();
+  calling?.stop(null);
   // The engine stops with the app: asked first, its process ended only past the deadline. A
   // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
   // the transport's own grace before it kills one).

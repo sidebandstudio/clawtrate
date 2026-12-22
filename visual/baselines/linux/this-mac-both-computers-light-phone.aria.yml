@@ -2,6 +2,7 @@
 - region "Computers":
   - button "Back to settings"
   - heading "Computers" [level=3]
+  - button "Your iPhone"
   - button "This Mac, while Clawtrate is openYour bots Your bots live here"
   - text: Running
   - button "This Mac Bots here keep working after you quit Clawtrate. Connected"

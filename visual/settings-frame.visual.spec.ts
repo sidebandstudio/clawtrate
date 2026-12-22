@@ -14,7 +14,7 @@ import {
 
 const WIDE = { ...SIZES.find((size) => size.name === "1440")!, height: 1300 };
 const PHONE = SIZES.find((size) => size.name === "phone")!;
-const ENGINE = `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on&connections=granted&notify=on&speechchoice=off`;
+const ENGINE = `scene=main&${OTTO_DISK}&access=admin&panel=closed&engine=on&connections=granted&notify=on&speech=words&speechchoice=off`;
 
 const GROUPS = [
   ["Preferences", ["General", "Appearance", "Notifications", "Voice"]],
@@ -46,6 +46,10 @@ for (const [size, theme] of [
       const settings = await open(page, theme);
       const list = page.getByRole("navigation", { name: "Settings" });
       if (size.phone) await picture(page, `settings-frame-list-${theme}-${size.name}.png`);
+      // One search field: the rail's own waits until Settings closes.
+      await expect(page.locator(".rail").getByRole("button", { name: /^Search/ })).toHaveText([
+        /^Search settings/,
+      ]);
       await expect(list.getByRole("group")).toHaveCount(GROUPS.length);
       for (const [at, [group, names]] of GROUPS.entries()) {
         const shown = list.getByRole("group").nth(at);

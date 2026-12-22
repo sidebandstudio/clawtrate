@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createTurnRunner, Live, type Effect, type EngineRecord } from "../src/index.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
@@ -31,6 +31,19 @@ const PHONES: From = { allowed: "manage", owner: false };
 
 const ASK = "@Bo check the soil numbers for bed 3";
 const REPLY = "Bed 3 is pH 6.1.";
+
+/** The time where the engine reads it itself, as a served message's `handedTo` is weighed. */
+function clockAt(ms: number) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(ms);
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+/** What each `handoff.target` of `events` says. */
+const told = (events: readonly { kind: string; payload: Record<string, unknown> }[]) =>
+  events.filter((event) => event.kind === "handoff.target").map((event) => event.payload);
 
 /** A record with two ready bots, Ada and Bo, on one subscription, and a task of Ada's. */
 function handing() {
@@ -425,6 +438,7 @@ describe("a person's message handed to another bot (#4324)", () => {
     });
   });
   it("#4324: a run that fails on a plan's limit has no end while its retry can still come, and fails once that retry is cancelled", () => {
+    clockAt(1000);
     const e = handing();
     const { boTask, turnId } = e.hand();
     e.ok("turn.begin", { turnId, subscriptionId: "codex" });
@@ -564,6 +578,187 @@ describe("a person's message handed to another bot (#4324)", () => {
     const prompt = agent.prompts[0]!;
     for (const words of [ASK, REPLY, "The launch is on Friday", HANDED_INTRO]) {
       expect(prompt.split(words), words).toHaveLength(2);
+    }
+  });
+
+  it("#4324: archiving the other bot's task with a retry waiting tells it archived and failed in one event, and deleting it tells it gone with no end", async () => {
+    clockAt(1000);
+    const e = handing();
+    const { boTask, turnId } = e.hand();
+    e.answer(turnId, null, "failed");
+    e.ok("turn.retry.schedule", { turnId });
+    const archived = e.ok("task.archive", { taskId: boTask });
+    expect(told(archived.events)).toEqual([
+      { taskId: boTask, targetState: "archived", targetEnd: "failed" },
+    ]);
+    expect(e.record().snapshot(e.taskId).messages[0]?.handedTo).toEqual({
+      botId: "bo",
+      taskId: boTask,
+      state: "archived",
+      end: "failed",
+    });
+
+    const d = handing();
+    const second = d.hand();
+    d.answer(second.turnId, null, "failed");
+    d.ok("turn.retry.schedule", { turnId: second.turnId });
+    const report = await retryEffectHandlers(d.record())["turn.retry"]!({
+      payload: { turnId: second.turnId },
+    } as unknown as Effect);
+    d.ok(report!.kind, report!.payload);
+    const deleted = d.ok("task.delete", { taskId: second.boTask });
+    expect(deleted.events.some((event) => event.kind === "turn.retry.cancelled")).toBe(true);
+    expect(told(deleted.events)).toEqual([{ taskId: second.boTask, targetState: "gone" }]);
+    expect(d.record().snapshot(d.taskId).messages[0]?.handedTo).toEqual({
+      botId: "bo",
+      taskId: second.boTask,
+      state: "gone",
+    });
+  });
+
+  it("#4324: a run that fails on a plan's limit with no retry asked for fails once a newer turn starts in its task, and its retry's own turn keeps it open", async () => {
+    clockAt(1000);
+    const e = handing();
+    const { boTask, turnId } = e.hand();
+    e.answer(turnId, null, "failed");
+    const handed = () => e.record().snapshot(e.taskId).messages[0]?.handedTo;
+    expect(handed()).not.toHaveProperty("end");
+    const newer = e.ok("message.send", { taskId: boTask, text: "And bed 4?" });
+    expect(told(newer.events)).toEqual([
+      { taskId: boTask, targetState: "open", targetEnd: "failed" },
+    ]);
+    expect(handed()).toMatchObject({ end: "failed" });
+
+    const r = handing();
+    const first = r.hand();
+    r.answer(first.turnId, null, "failed");
+    r.ok("turn.retry.schedule", { turnId: first.turnId });
+    const report = await retryEffectHandlers(r.record())["turn.retry"]!({
+      payload: { turnId: first.turnId },
+    } as unknown as Effect);
+    const queued = r.ok(report!.kind, report!.payload);
+    expect(queued.events.some((event) => event.kind === "turn.queued")).toBe(true);
+    expect(told(queued.events)).toEqual([]);
+    expect(r.record().snapshot(r.taskId).messages[0]?.handedTo).not.toHaveProperty("end");
+  });
+
+  it("#4324: a run that fails on a plan's limit with no retry asked for fails at that limit's reset, which the engine checks then itself, and is told once", async () => {
+    clockAt(1000);
+    const e = handing();
+    const { boTask, turnId } = e.hand();
+    e.answer(turnId, null, "failed");
+    const db = new DatabaseSync(e.path);
+    const checks = db
+      .prepare("SELECT payload_json, available_at FROM effects WHERE kind = 'turn.retry.over'")
+      .all()
+      .map((row) => [JSON.parse(String(row.payload_json)).turnId, row.available_at]);
+    db.close();
+    expect(checks).toEqual([[turnId, 50_000]]);
+    const handed = () => e.record().snapshot(e.taskId).messages[0]?.handedTo;
+    expect(handed()).not.toHaveProperty("end");
+    vi.setSystemTime(50_000);
+    expect(handed()).toMatchObject({ end: "failed" });
+    const report = await retryEffectHandlers(e.record())["turn.retry.over"]!({
+      payload: { turnId },
+    } as unknown as Effect);
+    const at = (kind: string, payload: Record<string, unknown>, ms: number) =>
+      e.record().commit({ id: randomUUID(), kind, payload, at: ms });
+    const over = at(report!.kind, report!.payload, 50_000);
+    expect(told(over.events)).toEqual([
+      { taskId: boTask, targetState: "open", targetEnd: "failed" },
+    ]);
+    // Told once: a newer turn after the reset tells nothing more.
+    const newer = at("message.send", { taskId: boTask, text: "And bed 4?" }, 50_001);
+    expect(newer.receipt.status).toBe("accepted");
+    expect(told(newer.events)).toEqual([]);
+  });
+
+  it("#4324: read_task gives whole the answer of the retry that gave it, not the words of the attempt that failed", async () => {
+    const e = handing();
+    for (const id of ["ada", "bo"]) e.raw("UPDATE bots SET works_on = 'studio' WHERE id = ?", id);
+    const { boTask, turnId } = e.hand();
+    e.answer(turnId, "Checking bed 3.", "failed");
+    e.ok("turn.retry.schedule", { turnId });
+    const report = await retryEffectHandlers(e.record())["turn.retry"]!({
+      payload: { turnId },
+    } as unknown as Effect);
+    e.ok(report!.kind, report!.payload);
+    const retry = e
+      .record()
+      .snapshot(boTask)
+      .turns.find((turn) => turn.id !== turnId)!;
+    const long = Array.from({ length: 600 }, (_, i) => `Bed ${i} is pH 6.1.`).join(" ");
+    e.answer(retry.id, long);
+    const back = e.record().snapshot(e.taskId).messages.at(-1)!;
+    expect(back.fromTask).toBe(boTask);
+    expect(back.text.endsWith("…")).toBe(true);
+    e.ok("message.send", { taskId: e.taskId, text: "What did Bo find?" });
+    const next = e.record().snapshot(e.taskId).turns[0]!;
+    e.ok("turn.begin", { turnId: next.id, subscriptionId: "codex" });
+    const late = e
+      .record()
+      .view((state) => state.lateReplies(next.id))
+      .map((message) => message.id);
+    e.ok("turn.hand", { turnId: next.id, told: [], replies: late });
+    const context = {
+      botId: "ada",
+      taskId: e.taskId,
+      record: e.record(),
+      elsewhere: true,
+      turnId: next.id,
+    } as unknown as ToolContext;
+    const read = await readTask.run({ message_id: back.id, offset: 0 }, context);
+    const [whole] = JSON.parse(String((read as { text: string }).text)).messages;
+    expect(whole.text).toBe(long);
+  });
+
+  it("#4324: a run that only sends a file with a caption ends with no reply, and the caption doesn't come back", () => {
+    const e = handing();
+    const { boTask, turnId } = e.hand();
+    e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+    e.ok("file.send", {
+      taskId: boTask,
+      name: "bed-3.csv",
+      type: "text/csv",
+      size: 12,
+      hash: "a".repeat(64),
+      caption: "The numbers for bed 3.",
+    });
+    const end = e.ok("turn.end", { turnId, status: "finished" });
+    expect(told(end.events)).toEqual([
+      { taskId: boTask, targetState: "open", targetEnd: "no-reply" },
+    ]);
+    const messages = e.record().snapshot(e.taskId).messages;
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.handedTo).toMatchObject({ end: "no-reply" });
+  });
+
+  it("#4324: a run that hands its work on to a task it started ends with no reply, also when a restart finds it so", () => {
+    for (const ending of ["end", "recover"] as const) {
+      const e = handing();
+      const { boTask, turnId } = e.hand();
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      e.ok("task.start", {
+        botId: "bo",
+        text: "Check bed 3 again.",
+        handoff: "task",
+        startedBy: { botId: "bo", taskId: boTask, turnId, tool: "start_task" },
+      });
+      const ended =
+        ending === "end"
+          ? e.ok("turn.end", { turnId, status: "finished", delegated: true })
+          : e.ok("turns.recover", {});
+      const own = ended.events.find(
+        (event) => event.kind === "turn.ended" && event.payload.turnId === turnId,
+      );
+      expect(own?.payload).toMatchObject({ status: "finished" });
+      expect(
+        told(ended.events).filter((payload) => payload.taskId === boTask),
+        ending,
+      ).toEqual([{ taskId: boTask, targetState: "open", targetEnd: "no-reply" }]);
+      expect(e.record().snapshot(e.taskId).messages[0]?.handedTo).toMatchObject({
+        end: "no-reply",
+      });
     }
   });
 });

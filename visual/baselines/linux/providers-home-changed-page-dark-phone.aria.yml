@@ -1,6 +1,6 @@
 - status
 - region "Your Claude plan · Work":
-  - button "Back to Subscriptions"
+  - button "Back to Providers"
   - heading "Your Claude plan · Work" [level=3]
   - text: Its folder has moved or changed.
   - button "Confirm"
