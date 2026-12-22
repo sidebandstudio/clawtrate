@@ -31,6 +31,7 @@ import {
   safeStorage,
   systemPreferences,
   powerMonitor,
+  powerSaveBlocker,
   session,
   shell,
   utilityProcess,
@@ -67,6 +68,8 @@ import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
 import { bindDictate, hideWhenAway } from "./dictate-window.ts";
+import { bindCall, callCheck, type CallCheck } from "./call-window.ts";
+import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
@@ -129,6 +132,8 @@ import {
 } from "./other-computer-commands.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
 import { answerPhoneWifiCommand, isPhoneWifiCommand } from "./phone-wifi-commands.ts";
+import { googleCommands, isGoogleCommand } from "./google-commands.ts";
+import type { googleHost } from "../host/google.ts";
 import {
   answerBackgroundEngineCommand,
   isBackgroundEngineCommand,
@@ -244,6 +249,13 @@ let thisMac: HostClient | null = null;
 let engine: MachinesRuntime | null = null;
 /** A phone on the same Wi-Fi, on this computer's own engine, whichever computer's bots show. */
 let thisMacPhone: PhoneWifiHost | null = null;
+/** Google sign-in and removal, on this computer's own engine, while its window shows it. */
+let thisMacGoogle: ReturnType<typeof googleHost> | null = null;
+const google = googleCommands({
+  host: () => thisMacGoogle ?? null,
+  own: () => thisMac?.state ?? null,
+  shown: () => engine?.client.state ?? null,
+});
 /** This Mac's background engine, while this launch looks for it (`this-mac.ts`). */
 let backgroundEngine: ThisMac | null = null;
 /** Paired devices, on the engine in use while there is one. */
@@ -269,6 +281,10 @@ app.on("ready", (_event, launch) => {
 /** Dictate's helper, and the person's switch for it: read once at launch, off until they turn it on. */
 let speech: { start: StartHelper; choice: ReturnType<typeof dictateSwitch> } | undefined;
 let dictation: ReturnType<typeof bindDictate> | undefined;
+/** Calls, where this launch has the Mac's speech helper: offered once its one check has passed. */
+let calls: CallCheck | undefined;
+let calling: ReturnType<typeof bindCall> | undefined;
+const callChecks = new AbortController();
 let endingSession = false;
 let refreshMenuBar: (() => void) | undefined;
 
@@ -321,6 +337,7 @@ const lastSentState = new WeakMap<WebContents, ClawtrateState>();
 function trackPage(contents: WebContents): void {
   contents.on("did-navigate", (_event, url) => {
     pageCommits += 1;
+    google.check();
     lastSentState.delete(contents);
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
       committedPage = { contents, frame: contents.mainFrame, computerKeys: false, unsent: false };
@@ -432,7 +449,10 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     ...(process.platform === "darwin" ? {} : { icon: join(RESOURCES, "icon.png") }),
     webPreferences: {
       preload: join(import.meta.dirname, "../preload/index.cjs"),
-      ...(speech && { additionalArguments: ["--clawtrate-dictate-ready"] }),
+      additionalArguments: [
+        ...(speech ? ["--clawtrate-dictate-ready"] : []),
+        ...(calls ? ["--clawtrate-call-ready"] : []),
+      ],
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
@@ -454,6 +474,21 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
       speech.choice,
     );
   }
+  if (calls) {
+    let awake: number | undefined;
+    calling = bindCall(
+      win,
+      calls,
+      stillAppPage,
+      () => quitting,
+      SETUP.kind === "sandbox" ? async () => {} : (url) => shell.openExternal(url),
+      (on) => {
+        // The Mac stays up; its screen still turns off and locks as usual, and a lock ends the call.
+        if (on) awake = powerSaveBlocker.start("prevent-app-suspension");
+        else if (awake !== undefined) powerSaveBlocker.stop(awake);
+      },
+    );
+  }
   rememberWindowBounds(win, boundsPath);
   if (process.platform === "darwin") {
     win.on("show", menuItem.windowChanged);
@@ -471,7 +506,9 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     if (window !== win) return;
     window = null;
     dictation = undefined;
+    calling = undefined;
     menuItem.windowChanged();
+    google.check();
   });
   // The Dock icon comes back with a window (`menu-bar.ts`).
   if (process.platform === "darwin" && app.dock?.isVisible() === false) void app.dock.show();
@@ -947,6 +984,8 @@ async function startOnEngine(): Promise<boolean> {
   if (!started.joined) {
     thisMac = started.client;
     thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine);
+    thisMacGoogle = started.google ?? null;
+    started.client.store.subscribe(google.check);
   }
   engine = await withMachines({
     computers: await withOtherComputer({
@@ -970,6 +1009,8 @@ async function startOnEngine(): Promise<boolean> {
     pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),
   });
+  // A window that turns to another computer ends a Google sign-in on this one.
+  engine.client.store.subscribe(google.check);
   if (here) {
     here.attach({
       restart: restartForThisMac,
@@ -1086,9 +1127,9 @@ async function startInterface(): Promise<void> {
     },
   );
   // Nothing starts the helper until a press of Dictate with the person's switch on.
+  const macHelper = macSpeech(realMac, process.resourcesPath);
   const helper =
-    sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate")) ??
-    macSpeech(realMac, process.resourcesPath);
+    sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate")) ?? macHelper;
   if (helper) {
     speech = { start: helper, choice: dictateSwitch(join(app.getPath("userData"), "dictate")) };
     hideWhenAway(powerMonitor, () => dictation?.hide());
@@ -1098,6 +1139,13 @@ async function startInterface(): Promise<void> {
       () => dictation?.hide(),
     );
     app.on("will-quit", () => systemPreferences.unsubscribeLocalNotification(id));
+  }
+  // Nothing checks for calls before a window is up: its page asks once it shows a task.
+  const callHelper =
+    sandboxCalls(process.platform, SETUP.kind, hasSwitch("clawtrate-test-call")) ?? macHelper;
+  if (callHelper) {
+    calls = callCheck(callHelper, callChecks.signal);
+    hideWhenAway(powerMonitor, () => calling?.stop("This Mac was locked or went to sleep."));
   }
   if (quitting) return;
   // The update handlers are in place before the page loads, as hello is: an ask that comes before
@@ -1231,8 +1279,11 @@ async function startInterface(): Promise<void> {
       command.type !== "useBotHome" &&
       command.type !== "retryBotHome" &&
       origin !== originOf(client.state)
-    )
+    ) {
+      // A Google sign-in or removal always answers with a kind.
+      if (isGoogleCommand(command)) return { kind: "failed" };
       throw new NotAvailable();
+    }
     const ids =
       "attachmentIds" in command
         ? command.attachmentIds
@@ -1272,6 +1323,8 @@ async function startInterface(): Promise<void> {
     // This computer on the same Wi-Fi, and Turn off sharing: the same guard, on its own engine.
     if (isPhoneWifiCommand(command))
       return answerPhoneWifiCommand(command, thisMacPhone, stillAppPage(event));
+    // A Google sign-in or removal: the same guard, on its own engine, for the connection drawn.
+    if (isGoogleCommand(command)) return google.answer(command, stillAppPage(event));
     // A device let in to the engine in use, renamed or removed: the same guard, on the list read.
     if (isPairedDeviceCommand(command))
       return answerPairedDeviceCommand(command, pairedDevices, stillAppPage(event));
@@ -1800,6 +1853,8 @@ app.on("before-quit", (event) => {
     menuItem.quit();
   }
   dictation?.hide();
+  callChecks.abort();
+  calling?.stop(null);
   // The engine stops with the app: asked first, its process ended only past the deadline. A
   // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
   // the transport's own grace before it kills one).

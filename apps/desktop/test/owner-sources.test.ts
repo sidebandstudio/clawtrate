@@ -144,6 +144,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/types.ts:initialState.bots": "static, an empty list copied on write",
   "packages/core/src/types.ts:GOOGLE_ABILITIES":
     "static, the three Google abilities, never written",
+  "packages/core/src/types.ts:GOOGLE_GROUPS":
+    "static, the two Google sign-in groups, never written",
   "packages/core/src/types.ts:initialState.unroutedApprovals":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialState.creations": "static, an empty list copied on write",

@@ -161,9 +161,15 @@ import type {
   GoogleAbility,
   GoogleActivity,
   GoogleCapability,
+  GoogleGroup,
+  GoogleRemoval,
+  GoogleRemovalQuestion,
   GoogleSendActivity,
+  GoogleSignIn,
+  GoogleSignInAsk,
+  GoogleSignInCancel,
 } from "./types.ts";
-import { GOOGLE_ABILITIES } from "./types.ts";
+import { GOOGLE_ABILITIES, GOOGLE_GROUPS } from "./types.ts";
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
   type SetupCodeAnswer,
@@ -1549,6 +1555,28 @@ export type BridgeCommand =
       reviewed: number;
       stamp: HelloStamp;
     }
+  /**
+   * A Google sign-in, answered by the desktop host alone, only for the app's own page and only on
+   * this computer's own engine, the one `stamp` names: the browser opens on this computer, and its
+   * return never reaches the window. One at a time: a press while one is under way is refused.
+   */
+  | { type: "googleSignIn"; stamp: HelloStamp; ask: GoogleSignInAsk }
+  /** Ends the sign-in under way on the connection `stamp` names. */
+  | { type: "googleSignInCancel"; stamp: HelloStamp }
+  /**
+   * Asks the engine the question to show before taking an account away, on its state at
+   * `reviewed`, answered by the desktop host alone as the sign-in is. Asking again, another
+   * connection or the page closing forgets the question before.
+   */
+  | {
+      type: "googleRemovalAsk";
+      stamp: HelloStamp;
+      connectionId: string;
+      action: "disconnect" | "forget";
+      reviewed: number;
+    }
+  /** The person's answer to that question, once, from the page that asked it. */
+  | { type: "googleRemovalAnswer"; id: string; yes: boolean }
   /** An account's attempts since `since`, newest first, without its attempts to send email. */
   | { type: "readGoogleActivity"; connectionId: string; since: number; stamp: HelloStamp }
   /** Each attempt to send email from an account since `since`, with its outcome, newest first. */
@@ -2035,6 +2063,10 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   setGoogleAccess: void;
   setGoogleSend: void;
   removeGoogleAccess: GoogleCapability[];
+  googleSignIn: GoogleSignIn;
+  googleSignInCancel: GoogleSignInCancel;
+  googleRemovalAsk: GoogleRemovalQuestion;
+  googleRemovalAnswer: GoogleRemoval;
   readGoogleActivity: GoogleActivity[];
   readGoogleSendActivity: GoogleSendActivity[];
   readUsageLimits: ProviderLimits;
@@ -3087,6 +3119,50 @@ function searchQuery(value: unknown): string {
   )
     throw new Error("invalid search");
   return value;
+}
+
+/** Refused, never dropped: a command that names anything else is not the one it says it is. */
+function only(command: Record<string, unknown>, fields: readonly string[]): void {
+  if (!Object.keys(command).every((field) => fields.includes(field)))
+    throw new Error(`invalid ${String(command.type)}`);
+}
+
+/** The groups of a sign-in: one or both, each once. */
+function googleGroups(value: unknown): GoogleGroup[] {
+  if (
+    !Array.isArray(value) ||
+    value.length === 0 ||
+    new Set(value).size !== value.length ||
+    !value.every((group) => GOOGLE_GROUPS.includes(group))
+  )
+    throw new Error("invalid groups");
+  return [...(value as GoogleGroup[])];
+}
+
+/** What a sign-in asks for: a new account, signing in again, or one group added. */
+function signInAsk(value: unknown): GoogleSignInAsk {
+  const ask = record(value, "sign-in");
+  switch (ask.kind) {
+    case "connect":
+      only(ask, ["kind", "groups"]);
+      return { kind: ask.kind, groups: googleGroups(ask.groups) };
+    case "reconnect":
+      only(ask, ["kind", "connectionId", "groups"]);
+      return {
+        kind: ask.kind,
+        connectionId: id(ask.connectionId, "account"),
+        groups: googleGroups(ask.groups),
+      };
+    case "add":
+      only(ask, ["kind", "connectionId", "group"]);
+      return {
+        kind: ask.kind,
+        connectionId: id(ask.connectionId, "account"),
+        group: oneOf(ask.group, GOOGLE_GROUPS, "group"),
+      };
+    default:
+      throw new Error("invalid sign-in");
+  }
 }
 
 function record(value: unknown, what: string): Record<string, unknown> {
@@ -5346,6 +5422,32 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     }
+    case "googleSignIn":
+      only(command, ["type", "stamp", "ask"]);
+      return {
+        type: command.type,
+        stamp: phoneStampOf(command.stamp),
+        ask: signInAsk(command.ask),
+      };
+    case "googleSignInCancel":
+      only(command, ["type", "stamp"]);
+      return { type: command.type, stamp: phoneStampOf(command.stamp) };
+    case "googleRemovalAsk":
+      only(command, ["type", "stamp", "connectionId", "action", "reviewed"]);
+      return {
+        type: command.type,
+        stamp: phoneStampOf(command.stamp),
+        connectionId: id(command.connectionId, "account"),
+        action: oneOf(command.action, ["disconnect", "forget"] as const, "removal"),
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+      };
+    case "googleRemovalAnswer":
+      only(command, ["type", "id", "yes"]);
+      return {
+        type: command.type,
+        id: id(command.id, "question"),
+        yes: flag(command.yes),
+      };
     case "readGoogleActivity":
     case "readGoogleSendActivity":
       return {
