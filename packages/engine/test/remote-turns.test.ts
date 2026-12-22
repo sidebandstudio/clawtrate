@@ -360,8 +360,11 @@ function leaveThenJoin(
   writeFileSync(file, JSON.stringify(other), { mode: 0o600 });
 }
 
-/** A `tools/call` to a session's proxy on the machine, as its program makes one: its status. */
-function proxyCall(server: NonNullable<OpenSessionInput["toolServer"]>): Promise<number> {
+/** A request to a session's proxy on the machine, as its program makes one: its status. */
+function proxyCall(
+  server: NonNullable<OpenSessionInput["toolServer"]>,
+  method = "tools/call",
+): Promise<number> {
   const url = new URL(server.url);
   return new Promise((resolve, reject) => {
     const req = request(
@@ -378,7 +381,7 @@ function proxyCall(server: NonNullable<OpenSessionInput["toolServer"]>): Promise
       },
     );
     req.on("error", reject);
-    req.end(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: {} }));
+    req.end(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: {} }));
     onTestFinished(() => void req.destroy());
   });
 }
@@ -1989,6 +1992,109 @@ describe("a machine's own checks, whatever its home asks", () => {
       listed!();
       await settle(() => expect(settled).toBe(1));
       expect(launches).toEqual([]);
+    },
+  );
+
+  it("#2531: an opening session on a lost link keeps its slot until it closes", async () => {
+    const program = scripted();
+    const late = await program.openSession();
+    const release = Promise.withResolvers<void>();
+    const close = vi.spyOn(late, "close").mockReturnValue(release.promise);
+    const pending = Promise.withResolvers<typeof late>();
+    const opening = vi.spyOn(program, "openSession").mockReturnValueOnce(pending.promise);
+    const at = await machineAndFakeHome(program);
+    at.open("late");
+    await settle(() => expect(opening).toHaveBeenCalledOnce());
+    at.socket().close();
+    await settle(() => expect(at.heard.filter((body) => body.kind === "agents")).toHaveLength(2));
+    for (let i = 1; i < MAX_SESSIONS; i++) {
+      expect(await at.open(`new-${i}`)()).toMatchObject({ ok: true });
+    }
+    expect(await at.open("waiting")()).toMatchObject({ ok: false, reason: TOO_MANY_SESSIONS });
+    pending.resolve(late);
+    await settle(() => expect(close).toHaveBeenCalled());
+    const during = await at.open("closing")();
+    release.resolve();
+    expect(during).toMatchObject({ ok: false, reason: TOO_MANY_SESSIONS });
+    expect(await at.open("after")()).toMatchObject({ ok: true });
+  });
+
+  it("#2531: a revoked link immediately stops approvals, replies and waiting launches", async () => {
+    const program = scripted([
+      { type: "ask", id: "a1", kind: "approval", prompt: "Run it?" },
+      { type: "say", pieces: ["Ran it."] },
+    ]);
+    const session = await program.openSession();
+    const respond = vi.spyOn(session, "respond");
+    const close = vi.spyOn(session, "close");
+    vi.spyOn(program, "openSession").mockResolvedValueOnce(session);
+    const listed = Promise.withResolvers<{ code: number; stdout: string }>();
+    const start = vi.fn(() => {
+      throw new Error("Not started here.");
+    });
+    const codex = new CodexAdapter({
+      version: "0.0.0",
+      codexPath: "/nonexistent/codex",
+      startProgram: () => ({ ended: listed.promise, stop: () => {} }),
+      start,
+    });
+    const opening = vi.spyOn(codex, "openSession");
+    const at = await machineAndFakeHome(codex, { claude: program });
+    expect(await at.open("s1", { agent: "claude", subscription: "claude" })()).toMatchObject({
+      ok: true,
+    });
+    expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+      ok: true,
+    });
+    at.open("s2", { rules: { deny: ["mcp__github"] } });
+    await settle(() => expect(opening).toHaveBeenCalledOnce());
+    const before = at.heard.length;
+    const ended = { engineId: FAKE_ENGINE, machineId: SESSION.id };
+    at.socket().send(JSON.stringify({ t: "refused", reason: "revoked", ended }));
+    const input = { requestId: "a1", answer: { optionId: "allow" } };
+    at.say({ kind: "call", id: "approve", sid: "s1", call: "respond", input });
+    await settle(() => expect(at.ends.length || at.heard.length > before).toBeTruthy());
+    listed.resolve({ code: 0, stdout: "[]" });
+    await expect(opening.mock.results[0]!.value).rejects.toThrow();
+    expect.soft(respond).not.toHaveBeenCalled();
+    expect.soft(at.heard.slice(before)).toEqual([]);
+    expect.soft(start).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalled();
+    expect(at.ends).toHaveLength(1);
+  });
+
+  it.each(["request", "answer"])(
+    "#2531: a lower limit blocks a tools/list %s while the session opens",
+    async (direction) => {
+      const program = scripted();
+      const opening = Promise.withResolvers<OpenSessionInput>();
+      const release = Promise.withResolvers<void>();
+      const agent: AgentAdapter = {
+        kind: "scripted",
+        capabilities: () => program.capabilities(),
+        async openSession(input) {
+          opening.resolve(input);
+          await release.promise;
+          return program.openSession(input);
+        },
+      };
+      const at = await machineAndFakeHome(agent, {}, undefined, direction === "answer");
+      setWork(at.work, { limit: "ask" });
+      const opened = at.open("s1", { names: [], permissionMode: "full-access" });
+      const input = await opening.promise;
+      expect(input.permissionMode).toBe("ask");
+      const list = () => proxyCall(input.toolServer!, "tools/list");
+      if (direction === "request") expect(await list()).toBe(200);
+      const tools = () => at.heard.filter((body) => body.kind === "tool");
+      const pending = direction === "answer" ? list() : undefined;
+      await settle(() => expect(tools()).toHaveLength(1));
+      setWork(at.work, { limit: "read-only" });
+      if (pending) at.say({ kind: "tool.answer", id: tools()[0]!.id, status: 200, body: "taken" });
+      const status = await (pending ?? list());
+      release.resolve();
+      expect(await opened()).toMatchObject({ ok: false });
+      expect(status).toBe(403);
+      expect(tools()).toHaveLength(1);
     },
   );
 

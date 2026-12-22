@@ -146,7 +146,10 @@ import type {
   ImportStamp,
   ReadStamp,
   TranscriptItem,
+  GoogleAbility,
+  GoogleActivity,
 } from "./types.ts";
+import { GOOGLE_ABILITIES } from "./types.ts";
 import {
   MAX_SETUP_CODE_TEXT_CHARS,
   type SetupCodeAnswer,
@@ -1324,6 +1327,21 @@ export type BridgeCommand =
   | { type: "readUsageLimits"; stamp: GatewayStamp }
   /** On the engine, the runs it started since `since`, by bot, routine and source; read now. */
   | { type: "readWorkCounts"; stamp: GatewayStamp; since: number }
+  /**
+   * The owner sets a bot's abilities on a Google account to Allow (one) or Off (any), on the
+   * engine's state at `reviewed`.
+   */
+  | {
+      type: "setGoogleAccess";
+      connectionId: string;
+      botId: string;
+      abilities: GoogleAbility[];
+      mode: "off" | "allow";
+      reviewed: number;
+      stamp: HelloStamp;
+    }
+  /** An account's attempts since `since`, newest first. */
+  | { type: "readGoogleActivity"; connectionId: string; since: number; stamp: HelloStamp }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
   /** Count the budgets and read the providers' limits again now. */
@@ -1773,6 +1791,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   desktopWrite: void;
   readMachine: MachineFacts;
   readUsage: UsageReport | UsageBusy;
+  setGoogleAccess: void;
+  readGoogleActivity: GoogleActivity[];
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
   changeBudget: void;
@@ -4680,6 +4700,35 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readWorkCounts",
         stamp: gatewayStampOf(command.stamp),
         since: count(command.since, Number.MAX_SAFE_INTEGER, "time"),
+      };
+    case "setGoogleAccess": {
+      const { abilities, mode } = command;
+      if (
+        !Array.isArray(abilities) ||
+        abilities.length === 0 ||
+        abilities.length > GOOGLE_ABILITIES.length ||
+        new Set(abilities).size !== abilities.length ||
+        !abilities.every((each) => GOOGLE_ABILITIES.includes(each)) ||
+        (mode !== "off" && mode !== "allow") ||
+        (mode === "allow" && abilities.length !== 1)
+      )
+        throw new Error("invalid access");
+      return {
+        type: command.type,
+        connectionId: id(command.connectionId, "account"),
+        botId: botId(command.botId),
+        abilities: [...abilities],
+        mode,
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    }
+    case "readGoogleActivity":
+      return {
+        type: command.type,
+        connectionId: id(command.connectionId, "account"),
+        since: count(command.since, Number.MAX_SAFE_INTEGER, "since"),
+        stamp: phoneStampOf(command.stamp),
       };
     case "changeBudget":
       return { type: "changeBudget", change: budgetChange(command.change) };

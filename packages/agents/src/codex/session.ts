@@ -11,7 +11,7 @@ import type {
   TurnFailure,
   TurnInput,
 } from "../adapter.ts";
-import { MAX_SUBSCRIPTION_WINDOWS, UNHEARD_NOTICES } from "../adapter.ts";
+import { MAX_SUBSCRIPTION_WINDOWS, refusalNow, UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { forConversation } from "../context.ts";
 import { OpenWork } from "../settle.ts";
@@ -197,9 +197,10 @@ export class CodexSession implements AgentSession {
     readonly requestId: string;
     readonly answer: RequestAnswer;
   }): Promise<void> {
+    this.#input.beforeActing?.();
     const { event, reply } = this.#asks.answer(input.requestId, input.answer);
-    this.#emit(event);
     if (reply) this.#rpc.respond(reply.id, reply.result);
+    this.#emit(event);
   }
 
   async close(): Promise<void> {
@@ -320,7 +321,8 @@ export class CodexSession implements AgentSession {
     const call = own === undefined ? undefined : engineToolCall(method, params, this.#engine?.name);
     const count = call?.tool === "start_task" ? ++turn.startedTasks : undefined;
     if (call !== undefined && runsWithNoCard(call.tool, count)) {
-      return this.#rpc.respond(rpcId, APPROVE_TOOL_CALL);
+      const result = refusalNow(this.#input) === undefined ? APPROVE_TOOL_CALL : ask.reply([null]);
+      return this.#rpc.respond(rpcId, result);
     }
     const shown =
       count === undefined ? ask : describeAsk(method, params, own, this.#engine, count, changed);

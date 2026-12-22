@@ -18,6 +18,7 @@ import type {
   TurnStatus,
   WorkItem,
 } from "../types.ts";
+import { askedOfCall, keptInput } from "./call-asked.ts";
 import {
   recoveryOf,
   type RequestAction,
@@ -69,7 +70,12 @@ export const ITEMS = `SELECT items.*, (SELECT json_object(
     'state', CASE WHEN t.id IS NULL THEN 'gone' WHEN t.archived_at IS NOT NULL THEN 'archived' ELSE 'open' END)
     FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
     WHERE h.task_id = items.started_task_id AND h.source_turn_id = items.turn_id)
-  AS handoff FROM items`;
+  AS handoff,
+  CASE WHEN items.started_task_id IS NULL THEN NULL
+    WHEN EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = items.started_task_id
+      AND h.tool = 'message_bot' AND h.source_task_id = items.task_id) THEN 'asked'
+    WHEN EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = items.started_task_id) THEN 'other'
+  END AS asked_handoff FROM items`;
 
 /** A row of `TURNS`. */
 export const toTurn = (row: Row): Turn => ({
@@ -160,6 +166,19 @@ function destination(row: Row): Partial<WorkItem> {
   };
 }
 
+/** A row's `asked` and `askedBot`, as `askedOf` gives them; nothing for none. */
+/** What a row's call asked: the one rule the live event uses, on the input the row keeps. */
+const askedOfRow = (row: Row): Pick<WorkItem, "asked" | "askedBot"> =>
+  askedOfCall({
+    status: row.status,
+    engineTool: row.engine_tool,
+    handoff:
+      row.asked_handoff === "asked" || row.asked_handoff === "other"
+        ? row.asked_handoff
+        : undefined,
+    input: () => keptInput(row.input_json),
+  });
+
 /** A row of `ITEMS`. */
 export const toItem = (row: Row): WorkItem => ({
   id: String(row.id),
@@ -172,6 +191,7 @@ export const toItem = (row: Row): WorkItem => ({
   ordinal: Number(row.ordinal),
   ...(row.started_task_id == null ? {} : { startedTaskId: String(row.started_task_id) }),
   ...destination(row),
+  ...askedOfRow(row),
   ...(row.started_at == null ? {} : { startedAt: Number(row.started_at) }),
   ...(row.ended_at == null ? {} : { endedAt: Number(row.ended_at) }),
   ...(row.changes_json == null
@@ -225,6 +245,8 @@ type TurnView = Pick<
   | "handoffTo"
   | "pendingHandoffsTo"
   | "handoffOf"
+  | "itemInput"
+  | "itemStartedTask"
   | "request"
   | "openRequests"
   | "unfinishedTurns"
@@ -312,6 +334,18 @@ export function turnView(db: DatabaseSync): TurnView {
     handoffOf(taskId) {
       const row = db.prepare("SELECT * FROM handoffs WHERE task_id = ?").get(taskId);
       return row === undefined ? undefined : toHandoff(row);
+    },
+    itemInput(turnId, itemId) {
+      const row = db
+        .prepare("SELECT input_json FROM items WHERE turn_id = ? AND id = ?")
+        .get(turnId, itemId);
+      return keptInput(row?.input_json);
+    },
+    itemStartedTask(turnId, itemId) {
+      const row = db
+        .prepare("SELECT started_task_id FROM items WHERE turn_id = ? AND id = ?")
+        .get(turnId, itemId);
+      return row?.started_task_id == null ? undefined : String(row.started_task_id);
     },
     request(turnId, id) {
       const row = db.prepare("SELECT * FROM requests WHERE turn_id = ? AND id = ?").get(turnId, id);

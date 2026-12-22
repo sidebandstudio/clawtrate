@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { Payload, Projector, StoredEvent } from "../types.ts";
 import type { BotCheckIns } from "../wire/frames.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
+import { chainFrom, chainText } from "../tasks/chain.ts";
 
 export type CheckInTarget = "new-task" | "one-task";
 
@@ -356,8 +357,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
          paused_reason, next_run_at, made_by, source_id, created_at, task_id, started_by_task,
-         chain_depth, purpose, reads_json, deliver_json, change_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         chain_depth, purpose, reads_json, deliver_json, change_id, chain_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       made.id,
       made.botId,
@@ -379,6 +380,11 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       made.deliver === undefined ? null : JSON.stringify(made.deliver),
       // The id made by the create is also its first change, already on the receipt.
       made.id,
+      // A routine a bot scheduled keeps the task it was scheduled in and the chain above that
+      // one, as they are now: its runs start under them, whatever becomes of that task.
+      made.startedByTask == null
+        ? null
+        : chainText(chainFrom(db, null, made.startedByTask, made.botId)),
     );
   },
   "checkin.changed"(db, event) {

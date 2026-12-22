@@ -252,6 +252,8 @@ import type {
   DiscoveryState,
   EngineAgent,
   EngineImport,
+  ConnectionsState,
+  GoogleAccount,
   EngineUpdateState,
   EngineLine,
   MissedRun,
@@ -511,6 +513,8 @@ export const MAX_STEER_ALIAS_COUNT = 16;
 export const MAX_QUEUE_ALIAS_COUNT = 16;
 /** Bots listed, and tasks listed across bots. */
 export const MAX_BOTS = 32;
+/** Google accounts the owner's Settings lists. */
+export const MAX_GOOGLE_ACCOUNTS = 32;
 export const MAX_LISTED_TASKS = 500;
 /** Approvals no followed task shows (also `MAX_UNROUTED_APPROVALS`). */
 export const MAX_UNROUTED = 16;
@@ -2224,6 +2228,30 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       lookedAt: NUMBER,
     }),
   ),
+  connections: object<ConnectionsState>()({
+    reviewed: NUMBER,
+    accounts: list(
+      MAX_GOOGLE_ACCOUNTS,
+      object<GoogleAccount>()({
+        id: ID,
+        // A mailbox address is at most 254 characters.
+        address: text(254),
+        state: ENUM,
+        confirmed: FLAG,
+        offered: list(3, ENUM),
+        grantsKnown: FLAG,
+        bots: list(
+          MAX_BOTS,
+          object<GoogleAccount["bots"][number]>()({
+            botId: ID,
+            allowed: list(3, ENUM),
+            renew: list(3, ENUM),
+            stored: FLAG,
+          }),
+        ),
+      }),
+    ),
+  }),
   engineImport: object<EngineImport>()({
     id: ID,
     product: ENUM,

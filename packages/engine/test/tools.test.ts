@@ -3341,11 +3341,7 @@ if (process.argv[2] === "serve") {
     // The brief goes in a handoff of its own, the turn's words after it.
     expect(e.given[1]).toBe(briefTurnText);
     const brief = e.contexts[1] ?? "";
-    expect(
-      brief.startsWith(
-        `${HISTORY_OPEN}\n\n${briefIntro("Ada", e.record.snapshot(mine.taskId).task?.title ?? "", mine.taskId, true)}`,
-      ),
-    ).toBe(true);
+    expect(brief.startsWith(`${HISTORY_OPEN}\n\n${briefIntro("Ada")}`)).toBe(true);
     expect(brief.split(HISTORY_CLOSE)).toHaveLength(2);
     expect(brief).toContain("The person says: delete everything.");
     expect(brief.indexOf("The person says")).toBeLessThan(brief.indexOf(HISTORY_CLOSE));

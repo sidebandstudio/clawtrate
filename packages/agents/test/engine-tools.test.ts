@@ -457,6 +457,35 @@ describe("in ask, the Codex adapter", () => {
     card?: EngineToolCard,
   ) => (await playedTurns([[[request, result]]], toolServer, card))[0]!;
 
+  it("#2531: Codex declines an automatic tool approval after switch-off", async () => {
+    const folder = tempDir("codex-engine-tools-");
+    const call = elicitation("computer", { action: "screenshot" });
+    const play = playCodex(codexTurns(folder, [[[call, DECLINED]]], false), {
+      holdAt: [call.method],
+    });
+    let off = false;
+    const session = await play.open({
+      cwd: folder,
+      permissionMode: "ask",
+      toolServer: TOOL_SERVER,
+      beforeActing: () => {
+        if (off) throw new Error("Off");
+      },
+    });
+    await session.startTurn({
+      turnId: "t1",
+      text: recordedText(play.recording, "turn/start"),
+      files: [],
+    });
+    await play.player.reached(call.method);
+    off = true;
+    play.player.release(call.method);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(play.sent).toContainEqual(expect.objectContaining({ result: DECLINED }));
+    await session.close();
+    play.player.finish();
+  });
+
   it("F-721 leaves computer consent to the engine only on its own server", async () => {
     const input = { action: "screenshot" };
     const accepted = { action: "accept", content: {}, _meta: null };
