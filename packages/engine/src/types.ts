@@ -228,6 +228,11 @@ export interface StateView
    */
   lateReplies(taskId: string, ordinal: number): Message[];
   request(turnId: string, id: string): AgentRequest | undefined;
+  /**
+   * Whether the person spoke in the turn since it began: a message of theirs its agent was given
+   * while it ran, or an answer to its question.
+   */
+  personSpokeIn(turnId: string): boolean;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
   /** Every email a bot asked to send that the record holds as sending, oldest first. */

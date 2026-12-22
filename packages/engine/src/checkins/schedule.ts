@@ -16,10 +16,17 @@ export const MAX_EVERY_MS = 365 * 24 * 60 * 60_000;
 const MAX_TIME = 8.64e15;
 /**
  * The shortest time between two runs of a check-in a bot made: checked as it is made and as it
- * fires. A routine of anyone's that the bot reschedules, and one it schedules in a routine's run,
- * is held to it from that routine's last run.
+ * fires. A routine of anyone's that the bot reschedules is held to it from that routine's last run,
+ * and a time the bot sets in work a routine's run led to, from that run (`routineRunOf`). Turning a
+ * routine on again is not: it runs at the times its schedule already had.
  */
 export const BOT_MIN_EVERY_MS = 10 * 60_000;
+/**
+ * Whether a run at `next` comes sooner than that after one at `ran`, counted from the start of its
+ * minute: a run is a few seconds late at times, and the bot is told, and gives, times to the minute.
+ */
+export const isTooSoonAfter = (next: number, ran: number): boolean =>
+  next < ran - (ran % 60_000) + BOT_MIN_EVERY_MS;
 /** A cron expression's fields: minute, hour, day of the month, month and day of the week. */
 export const CRON_FIELDS = 5;
 
@@ -74,17 +81,24 @@ export function parseSchedule(value: unknown): Schedule | { refused: string } {
   }
 }
 
-/** The days a plain `<minute> <hour> * * <days>` expression runs on, in week order; or undefined. */
+const DAY_NAMES = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+
+/**
+ * The days a plain `<minute> <hour> * * <days>` expression runs on, in week order; or undefined.
+ * Reads the days the Routines page reads: numbers, names, ranges, lists and steps.
+ */
 function plainDays(days: string): number[] | undefined {
-  if (days === "*") return [0, 1, 2, 3, 4, 5, 6];
+  const numbered = days.replace(/sun|mon|tue|wed|thu|fri|sat/gi, (name) =>
+    String(DAY_NAMES.indexOf(name.toLowerCase())),
+  );
   const found = new Set<number>();
-  for (const part of days.split(",")) {
-    const range = /^([0-7])(?:-([0-7]))?$/.exec(part);
+  for (const part of numbered.split(",")) {
+    const range = /^(?:[*?]|0*([0-7])(?:-0*([0-7]))?)(?:\/0*([1-9]\d*))?$/.exec(part);
     if (range === null) return undefined;
-    const from = Number(range[1]);
-    const to = range[2] === undefined ? from : Number(range[2]);
+    const from = Number(range[1] ?? 0);
+    const to = Number(range[2] ?? range[1] ?? 7);
     if (to < from) return undefined;
-    for (let day = from; day <= to; day++) found.add(day % 7);
+    for (let day = from; day <= to; day += Number(range[3] ?? 1)) found.add(day % 7);
   }
   return [...found].sort((a, b) => a - b);
 }
