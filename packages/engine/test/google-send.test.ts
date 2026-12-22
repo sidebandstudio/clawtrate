@@ -7,7 +7,7 @@ import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { googleAccounts, type GoogleUse } from "../src/connections/accounts.ts";
-import { connectedAccounts, mailNotYours } from "../src/connections/record.ts";
+import { connectedAccounts, ConnectionPerson, mailNotYours } from "../src/connections/record.ts";
 import { briefOf } from "../src/devices/brief.ts";
 import {
   botEffectHandlers,
