@@ -306,16 +306,20 @@ async function setup(
   const release = () => {
     for (const resolve of held.splice(0)) resolve();
   };
-  /** The owner's Disconnect question on an account, on `on`, and its answer on the same socket. */
-  const question = async (connectionId = desk, on: { call: typeof engine.call } = engine) => {
+  /** The owner's removal question on an account, on `on`, and its answer on the same socket. */
+  const question = async (
+    connectionId = desk,
+    on: { call: typeof engine.call } = engine,
+    action: "disconnect" | "forget" = "disconnect",
+  ) => {
     const reviewed = record.shell().sequence;
     const { confirmation, waiting } = (await on.call("connection.disconnect.ask", {
       connectionId,
       reviewed,
-      action: "disconnect",
+      action,
     })) as { confirmation: string; waiting: number };
     const confirm = () =>
-      on.call("connection.disconnect", { connectionId, reviewed, confirmation, confirmed: true });
+      on.call(`connection.${action}`, { connectionId, reviewed, confirmation, confirmed: true });
     return { waiting, confirm };
   };
   /** Another computer or a phone, paired by a code the owner made: every scope a device gets. */
@@ -1688,27 +1692,95 @@ it("#4018: while Google is still ending one account, an email approved on anothe
   expect(s.fake.refreshes).toBe(1);
 });
 
-it("#4018: a Disconnect confirmed while another account change runs says to wait, and the same confirmation works after it", async () => {
-  const s = await setup();
-  const harbour = await another(s);
-  const revoking = Promise.withResolvers<void>();
+/** Holds one of the stand-in Google's answers: `reached` once it was asked, until `release`. */
+function hold(
+  s: Awaited<ReturnType<typeof setup>>,
+  at: "beforeExchange" | "beforeRefresh" | "beforeRevoke",
+) {
+  const asked = Promise.withResolvers<void>();
   const answered = Promise.withResolvers<void>();
-  s.fake.beforeRevoke = async () => {
-    revoking.resolve();
+  s.fake[at] = async () => {
+    asked.resolve();
     await answered.promise;
   };
+  onTestFinished(() => answered.resolve());
+  return { reached: asked.promise, release: () => answered.resolve() };
+}
+
+it.each([
+  { change: "sign-in", at: "beforeExchange", state: "connected" },
+  { change: "refresh", at: "beforeRefresh", state: "connected" },
+  { change: "removal", at: "beforeRevoke", state: "disconnected" },
+] as const)(
+  "#4283: a Disconnect ends access and closes its waiting email at once while Google still answers another account's $change, then asks Google once",
+  async ({ change, at, state }) => {
+    const s = await setup();
+    s.fake.expires = 1;
+    const harbour = await another(s);
+    s.fake.expires = 3600;
+    expect(s.grant("ask").status).toBe("accepted");
+    const { taskId, call } = await s.working();
+    const opened = s.asked(taskId);
+    const reply = call(note);
+    const requestId = String((await opened).payload.requestId);
+
+    const held = hold(s, at);
+    const boss = await ownerCalls(s.server.port);
+    const changing =
+      change === "sign-in"
+        ? signInGoogle(
+            boss,
+            { kind: "connection.reconnect", connectionId: harbour, groups: ["mail"] },
+            { remote: false },
+            new AbortController().signal,
+            s.browser,
+          )
+        : change === "refresh"
+          ? boss.call("connection.refresh", { connectionId: harbour })
+          : (await s.question(harbour, boss)).confirm();
+    await held.reached;
+    const before = s.fake.revocations;
+
+    const confirmed = (await s.question()).confirm();
+    // Google still holds the other change: the bot is told, and nothing of the account is left.
+    expect(await reply).toEqual(disconnected);
+    expect(s.mailOf(taskId, requestId)?.state).toBe("refused");
+    const row = (id: string) => s.record.shell().connections!.find((each) => each.id === id);
+    expect(row(s.desk)).toMatchObject({
+      state: "needs-reconnect",
+      revokePending: true,
+      grants: [],
+    });
+    expect((await call(note)).error).toBe(true);
+    expect(s.fake.revocations).toBe(before);
+
+    held.release();
+    await changing;
+    expect(await confirmed).toEqual({ outcome: "disconnected" });
+    expect(s.fake.revocations).toBe(before + 1);
+    expect(row(s.desk)?.state).toBe("disconnected");
+    expect(await s.google.keychain.get(s.desk)).toBeUndefined();
+    expect(row(harbour)?.state).toBe(state);
+    expect(s.fake.sent).toHaveLength(0);
+  },
+);
+
+it("#4283: removing a sign-in from this computer alone still says to wait while another account change runs, and the same confirmation works after it", async () => {
+  const s = await setup();
+  const harbour = await another(s);
+  s.fake.revokeStatus = 503;
+  expect(await (await s.question(harbour)).confirm()).toEqual({ outcome: "google-unconfirmed" });
+  s.fake.revokeStatus = 200;
+  const held = hold(s, "beforeRevoke");
   const first = (await s.question(s.desk, await ownerCalls(s.server.port))).confirm();
-  await revoking.promise;
-  const next = await s.question(harbour);
-  try {
-    await expect(next.confirm()).rejects.toThrow(
-      "Clawtrate is still finishing another account change. Try again in a moment.",
-    );
-  } finally {
-    answered.resolve();
-  }
+  await held.reached;
+  const next = await s.question(harbour, s.engine, "forget");
+  await expect(next.confirm()).rejects.toThrow(
+    "Clawtrate is still finishing another account change. Try again in a moment.",
+  );
+  held.release();
   expect(await first).toEqual({ outcome: "disconnected" });
-  expect(await next.confirm()).toEqual({ outcome: "disconnected" });
+  expect(await next.confirm()).toEqual({ outcome: "removed-here" });
 });
 
 it("#4018: an account with no confirmed identity sends nothing, and the bot hears it can only be disconnected", async () => {
