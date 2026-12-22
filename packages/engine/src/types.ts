@@ -230,6 +230,8 @@ export interface StateView
   request(turnId: string, id: string): AgentRequest | undefined;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
+  /** Every email a bot asked to send that the record holds as sending, oldest first. */
+  sendingMail(): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */

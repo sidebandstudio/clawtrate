@@ -1058,6 +1058,16 @@ const engineLine = union<EngineLine, "kind">("kind")({
     subscription: LINE_NAME,
     models: NUMBER,
   }),
+  // A job in a line is cut to 300 characters, as a made bot's is.
+  "bot-setting-changed": object<Extract<EngineLine, { kind: "bot-setting-changed" }>>()({
+    kind: ENUM,
+    botId: ID,
+    changeId: ID,
+    setting: ENUM,
+    job: text(MAX_REPLY_PREVIEW_CHARS),
+    jobCut: FLAG,
+    undone: FLAG,
+  }),
 });
 const briefSource = union<BriefSource, "kind">("kind")({
   task: object<Extract<BriefSource, { kind: "task" }>>()({
@@ -1418,6 +1428,7 @@ const bot = flagged<Bot>()({
   canUseMac: FLAG,
   usesProfile: FLAG,
   commandsRev: NUMBER,
+  instructionsRev: NUMBER,
   rules: json(MAX_BOT_RULES_CHARS),
   allowed: json(MAX_BOT_ALLOWED_CHARS),
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),

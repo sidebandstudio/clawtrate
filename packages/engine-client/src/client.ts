@@ -511,12 +511,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // And that it reads what a restart did to a turn (`Turn.recovery`), before any task: an
         // engine sends work a restart left unknown as an ordinary stop to an app that doesn't.
         // And that it reads a message's quotes: an app that doesn't is sent them as text.
+        // And that it shows an email a bot asks to send: an app that doesn't is never offered Send.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
           id: KINDS_CALL_ID,
           kind: "connection.understands",
-          payload: { agents: [...KNOWN_AGENTS], recovery: true, quotes: true },
+          payload: { agents: [...KNOWN_AGENTS], recovery: true, quotes: true, mail: true },
         });
         send({ t: "follow", stream: "shell" });
         for (const taskId of follows.keys()) send(followFrame(taskId));

@@ -58,6 +58,7 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     ...(bot.canUseMac !== undefined && { canUseMac: bot.canUseMac }),
     ...(bot.usesProfile !== undefined && { usesProfile: bot.usesProfile }),
     commandsRev: bot.commandsRev,
+    ...(bot.instructionsRev !== undefined && { instructionsRev: bot.instructionsRev }),
     ...(bot.rules !== undefined &&
       bot.ruleStatus !== undefined && {
         rules: {

@@ -76,9 +76,35 @@ export type ApprovalResolver = {
   id: string | null;
 };
 
+/**
+ * An email a bot asks to send, exactly as it would go, and what became of it, as the engine
+ * recorded both (`send_gmail`). "Sent" is the engine's word only once Gmail confirmed it.
+ */
+export type ApprovalMail = {
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  body: string;
+  /** Names this exact email: Send carries it, and the engine sends nothing else. */
+  digest: string;
+  state:
+    | "waiting"
+    | "sending"
+    | "sent"
+    | "not-sent"
+    | "unconfirmed"
+    | "voided"
+    | "declined"
+    | "refused";
+  sentAt?: number;
+};
+
 /** What an engine approval asks to do, as the engine recorded it from the agent's call. */
 export type ApprovalAction = {
   computer?: "consent" | "accessibility" | "recording";
+  mail?: ApprovalMail;
   installClawtrate?: true;
   macAccess?: "checking" | "granted";
   reinstallFor?: string;
@@ -140,7 +166,9 @@ export function approvalHeadline(
     case "tool":
       return { words: action.tool ? `Use ${toolWords(action.tool)}` : "Use a tool", call: prompt };
     case "access":
-      return { words: "Get more access", call: prompt };
+      return action.mail
+        ? { words: "Send an email", call: prompt }
+        : { words: "Get more access", call: prompt };
   }
 }
 

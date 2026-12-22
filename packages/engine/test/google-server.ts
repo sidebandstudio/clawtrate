@@ -9,6 +9,19 @@ const pair = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const key = { ...pair.publicKey.export({ format: "jwk" }), alg: "RS256", use: "sig", kid: "test" };
 const encoded = (data: unknown) => Buffer.from(JSON.stringify(data)).toString("base64url");
 
+/** The subject a recipient reads in `raw`, Gmail's form of a message: unfolded and decoded. */
+export function subjectRead(raw: string): string {
+  const message = Buffer.from(raw, "base64url").toString("utf8");
+  const [header = ""] = /^Subject: .*(?:\r\n .*)*/m.exec(message) ?? [];
+  return header
+    .slice("Subject: ".length)
+    .replace(/\r\n /g, " ")
+    .replace(/\?=\s+=\?/g, "?==?")
+    .replace(/=\?UTF-8\?B\?([^?]*)\?=/gi, (_, word: string) =>
+      Buffer.from(word, "base64").toString("utf8"),
+    );
+}
+
 /** Both the browser and the token client stay on this test's loopback server. */
 export async function googleServer() {
   const clientId = randomUUID();
@@ -41,6 +54,13 @@ export async function googleServer() {
     /** A message part's text Gmail stores apart, by its attachment id, as base64url. */
     stored: {} as Record<string, string>,
     drafts: [] as string[],
+    /** Each message Gmail's send took, raw, and what it answers: the sent message by default. */
+    sent: [] as string[],
+    sendAnswer: undefined as Record<string, unknown> | undefined,
+    /** Drops the connection once a send is taken, before any answer, as a network failure does. */
+    dropSend: false,
+    /** Takes a send and never answers it, as while Gmail has not answered yet. */
+    holdSend: false,
     apiStatus: 200,
     /** Each Calendar or Gmail request, as its method and path. */
     api: [] as string[],
@@ -108,6 +128,14 @@ export async function googleServer() {
       }
       if (req.method === "GET" && url.pathname.startsWith("/gmail/v1/users/me/messages/"))
         return find(fake.messages);
+      if (req.method === "POST" && url.pathname === "/gmail/v1/users/me/messages/send") {
+        let body = "";
+        for await (const chunk of req) body += chunk;
+        fake.sent.push((JSON.parse(body) as { raw: string }).raw);
+        if (fake.dropSend) return void req.socket.destroy();
+        if (fake.holdSend) return;
+        return send(200, fake.sendAnswer ?? { id: "sent-" + fake.sent.length, threadId: "thread" });
+      }
       if (req.method === "POST" && url.pathname === "/gmail/v1/users/me/drafts") {
         let body = "";
         for await (const chunk of req) body += chunk;

@@ -1,0 +1,14 @@
+- region "Sending…":
+  - heading "Sending…" [level=2]
+  - status: Waiting for Gmail to confirm it.
+  - article "The email":
+    - term: From
+    - definition: desk@example.com
+    - term: To
+    - definition: ferry@example.com
+    - term: Cc
+    - definition: dock@example.com
+    - term: Bcc
+    - definition: keeper@example.com
+    - heading "Disk report for the week" [level=3]
+    - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday. Otto
