@@ -893,7 +893,7 @@ test("#3734: a lost Create, after a reconnect to the same engine, goes again wit
   expect(tried).toEqual(sent);
 });
 
-test("#3734: a lost Create ends once the window is on another machine: back on the chosen one, nothing is sent again and a press is a new Create", async ({
+test("#3931: a lost Create waits while the window is on another machine: New bot is empty there, and back on the chosen one it goes again once, as its press sent it", async ({
   page,
 }) => {
   await chooseMachine(page);
@@ -918,7 +918,7 @@ test("#3734: a lost Create ends once the window is on another machine: back on t
   });
   await dialog.getByTestId("create").click();
   await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
-  // Closing goes back to This Mac, another engine: the Create ends there.
+  // Closing goes back to This Mac, another engine: the Create waits for Studio.
   await dialog.getByRole("button", { name: "Close" }).click();
   await expect(dialog).toHaveCount(0);
   await expect
@@ -929,13 +929,11 @@ test("#3734: a lost Create ends once the window is on another machine: back on t
     )
     .toBe("local");
   await page.keyboard.press("ControlOrMeta+n");
-  await dialog.getByRole("button", { name: "Use Studio" }).click();
-  await showStudio(page, true);
-  await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
-  // Back on Studio, the Create the window left ended on This Mac: nothing is held, and nothing is
-  // sent again by itself.
-  const plan = dialog.getByRole("radio", { name: STUDIO_PLAN });
-  await expect(plan).toBeVisible();
+  const name = dialog.getByRole("textbox", { name: "Name" });
+  await expect(name).toHaveValue("");
+  await name.fill("Juno");
+  await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Plan the week.");
+  await dialog.getByRole("button", { name: "Next" }).click();
   await expect(dialog.getByTestId("create-unconfirmed")).toHaveCount(0);
   const creates = () =>
     page.evaluate(
@@ -943,14 +941,21 @@ test("#3734: a lost Create ends once the window is on another machine: back on t
         (window as unknown as { creates: Extract<BridgeCommand, { type: "createBot" }>[] }).creates,
     );
   expect(await creates()).toHaveLength(1);
-  // A press there is a new Create, under an id of its own.
-  await plan.click();
-  await dialog.getByTestId("create").click();
+  // On Studio again it goes by itself, and New bot there shows that Create, never Juno's draft.
+  await machine(page).press("ArrowDown");
+  await dialog.getByRole("menuitemradio", { name: "Studio" }).click();
+  await showStudio(page, true);
+  await page.evaluate(() => (window as unknown as HomesFixture).answerFocus(true));
+  await expect(
+    dialog.getByText("Choose where Wren lives and which subscription it uses."),
+  ).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: STUDIO_PLAN })).toBeChecked();
+  await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
   await expect.poll(async () => (await creates()).length).toBe(2);
-  const [pressed, again] = await creates();
-  expect(pressed!.stamp.gatewayId).toBe("studio-engine");
-  expect(again!.stamp.gatewayId).toBe("studio-engine");
+  const [pressed, again, ...more] = await creates();
+  expect(more).toEqual([]);
   expect(pressed!.commandId).toBeTruthy();
-  expect(again!.commandId).toBeTruthy();
-  expect(again!.commandId).not.toBe(pressed!.commandId);
+  expect(pressed!.stamp.gatewayId).toBe("studio-engine");
+  expect(again).toEqual({ ...pressed!, stamp: again!.stamp });
+  expect(again!.stamp.gatewayId).toBe("studio-engine");
 });

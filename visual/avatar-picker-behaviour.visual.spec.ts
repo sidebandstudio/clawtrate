@@ -743,7 +743,7 @@ const switchGateway = (page: Page) =>
   );
 
 for (const outcome of ["release", "release-failed"] as const)
-  test(`F-034: a Create ${outcome === "release" ? "success" : "refusal"} from a gateway since replaced changes nothing visible`, async ({
+  test(`F-034: a Create ${outcome === "release" ? "success" : "refusal"} from an engine the window has left opens nothing, says nothing of it and is held as sent`, async ({
     page,
   }) => {
     await openFixture(page, `${ADMIN}&create=${outcome}`, "dark");
@@ -762,10 +762,15 @@ for (const outcome of ["release", "release-failed"] as const)
     await switchGateway(page);
     await page.evaluate(() => (window as unknown as { releaseCreate: () => void }).releaseCreate());
     await settled(page);
-    // The draft is still there, nothing new is selected, and nothing is said about the old request.
-    await expect(page.getByTestId("new-bot")).toBeVisible();
-    await page.getByRole("button", { name: "Back to the picture" }).click();
-    await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("First");
+    // The dialog stays with what was sent, held for the engine it was sent to (#3931): nothing new
+    // is selected, the answer isn't told, and nothing is sent to the engine the window is on.
+    const dialog = page.getByTestId("new-bot");
+    await expect(dialog.getByText("Choose the subscription First runs on.")).toBeVisible();
+    await expect(dialog.getByRole("radio", { name: /^OpenAI · Work/ })).toBeChecked();
+    await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
+    await expect(dialog.getByTestId("create")).toBeDisabled();
+    await expect(dialog.getByRole("button", { name: "Back to the picture" })).toHaveCount(0);
+    expect((await sent(page)).filter((each) => each.type === "createBot")).toHaveLength(1);
     expect(await pill.getAttribute("aria-label")).toBe(selected);
     expect(selected).toMatch(/^Otto/);
     await expect(page.getByTestId("create-failed")).toHaveCount(0);
