@@ -83,6 +83,10 @@
   color: var(--accent);
 }
 
+.kn-give + .b-field-error {
+  margin-top: 8px;
+}
+
 .kn-list {
   display: grid;
   gap: 8px;
