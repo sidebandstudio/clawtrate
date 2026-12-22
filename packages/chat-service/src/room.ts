@@ -4,6 +4,7 @@
 import type {
   ChatDelivery,
   ChatFace,
+  ChatFileSend,
   ChatGot,
   ChatSend,
   ChatSendOutcome,
@@ -51,6 +52,12 @@ export type Delivered = ChatGot["result"] | "away" | "silent" | "not-linked";
 
 export type ChatRemoved = Extract<ChatDelivery, { kind: "removed" }>;
 
+export interface FileSource {
+  url: string;
+  token?: string;
+  max: number;
+}
+
 export interface LinkRequest {
   service: ChatServiceName;
   /** Where the browser goes. */
@@ -64,6 +71,11 @@ export interface EnginePort {
   ended(removed: ChatRemoved): Promise<void>;
   placeSeen(request: string, place: ChatServicePlace, at: number): Promise<void>;
   openLink(request: string, cookie: string | null): Promise<LinkRequest | null>;
+  /** The installation a file of this link is read from or goes to, or null. */
+  fileOf(linkId: string, fileId: string | null): Promise<string | null>;
+  /** Uses up the id of a file's own post: null means go on, anything else is what became of it. */
+  beginFileSend(linkId: string, send: ChatFileSend): Promise<ChatSendOutcome | null>;
+  endFileSend(send: ChatFileSend, outcome: ChatSendOutcome): Promise<void>;
   /** The one-use code for the device, or null when this return isn't taken. */
   returned(
     request: string,
@@ -74,8 +86,9 @@ export interface EnginePort {
 export interface InstallationPort {
   /** Keeps a new sign-in and holds it for one request. Null when it can't be used. */
   install(given: {
-    token: string;
-    botUserId: string;
+    /** Slack's sign-in. Discord gives none that is kept. */
+    token?: string;
+    botUserId?: string;
     senderId: string;
     workspaceId: string;
     engineId: string;
@@ -96,6 +109,31 @@ export interface InstallationPort {
   /** Taken once it returns; the work goes on after. */
   slackEvent(envelope: unknown): Promise<void>;
   slackAction(payload: unknown): Promise<void>;
+  /** What Discord is answered at once. `signed` is what it sent, byte for byte. */
+  discordInteraction(
+    interaction: unknown,
+    signed: { body: string; signature: string; timestamp: string },
+  ): Promise<object | null>;
+  /** The person took the app away at the service, at this time. */
+  removed(at: number): Promise<void>;
+  /** Where a file named by a delivery is read, for the one request that asks. */
+  fileSource(engineId: string, linkId: string, fileId: string): Promise<FileSource | null>;
+  /** Slack: where a file goes, and then that it is there. */
+  fileTarget(
+    engineId: string,
+    linkId: string,
+    name: string,
+    size: number,
+  ): Promise<{ url: string; id: string } | null>;
+  fileArrived(engineId: string, linkId: string, id: string): Promise<boolean>;
+  /** Discord: where a file goes together with its post. */
+  discordFile(
+    engineId: string,
+    linkId: string,
+    send: ChatFileSend,
+    name: string,
+    size: number,
+  ): Promise<{ url: string; payload: string } | null>;
 }
 
 export const MINUTE = 60_000;

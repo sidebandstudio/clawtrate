@@ -1,5 +1,5 @@
 // The service's cryptography, on WebCrypto alone so that it runs the same on every host.
-import { chatSignInText, sha256Hex, toBase64, fromBase64, utf8Bytes } from "@clawtrate/core";
+import { sha256Hex, toBase64, fromBase64, utf8Bytes } from "@clawtrate/core";
 
 const text = new TextEncoder();
 type Bytes = Uint8Array<ArrayBuffer>;
@@ -32,10 +32,6 @@ export async function slackSigned(
 ): Promise<boolean> {
   const given = signature.startsWith("v0=") ? fromHex(signature.slice(3)) : null;
   if (!given) return false;
-  const head = text.encode(`v0:${timestamp}:`);
-  const signed = new Uint8Array(head.length + body.length);
-  signed.set(head);
-  signed.set(body, head.length);
   const key = await crypto.subtle.importKey(
     "raw",
     text.encode(secret),
@@ -43,7 +39,7 @@ export async function slackSigned(
     false,
     ["verify"],
   );
-  return crypto.subtle.verify("HMAC", key, given, signed);
+  return crypto.subtle.verify("HMAC", key, given, after(`v0:${timestamp}:`, body));
 }
 
 async function ed25519(key: Bytes | null, signature: Bytes | null, signed: Bytes) {
@@ -56,12 +52,25 @@ async function ed25519(key: Bytes | null, signature: Bytes | null, signed: Bytes
     return false;
   }
 }
-export const engineSigned = (
+export const engineSigned = (key: string, signature: string, signed: string): Promise<boolean> =>
+  ed25519(fromBase64url(key), fromBase64url(signature), text.encode(signed));
+/** Discord's signature over the timestamp and the raw body, with the app's own key in hex. */
+export function discordSigned(
   key: string,
+  timestamp: string,
+  body: Bytes,
   signature: string,
-  hello: { origin: string; nonce: string },
-): Promise<boolean> =>
-  ed25519(fromBase64url(key), fromBase64url(signature), text.encode(chatSignInText(hello)));
+): Promise<boolean> {
+  return ed25519(fromHex(key), fromHex(signature), after(timestamp, body));
+}
+/** `head`, then the raw bytes. */
+function after(head: string, body: Bytes): Bytes {
+  const start = text.encode(head);
+  const all = new Uint8Array(start.length + body.length);
+  all.set(start);
+  all.set(body, start.length);
+  return all;
+}
 
 export interface Seal {
   /** Sealed for `owner` alone: opening it for another one fails. */

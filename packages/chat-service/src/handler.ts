@@ -1,20 +1,39 @@
 // The service free of any one host: a fetch-style handler over the rooms. It checks who sent a
 // request on the raw bytes, hands it to the room it belongs to and answers. The engines' sockets
 // are the host's (`engineIdOf`), since each host opens one in its own way.
-import { fromBase64url, slackSigned } from "./crypto.ts";
-import { minuteLimit, type Parts } from "./room.ts";
+import {
+  chatEngineId,
+  chatFilePath,
+  chatFileText,
+  type ChatFileSend,
+  type ChatSendOutcome,
+} from "@clawtrate/core";
+import { discordSigned, engineSigned, fromBase64url, slackSigned } from "./crypto.ts";
+import { DiscordRoom } from "./discord-room.ts";
+import { fileName, postFile, putFile, readFile } from "./files.ts";
+import { outcome, type InstallationRoom } from "./installation-room.ts";
+import { minuteLimit, type Parts, type RoomHost } from "./room.ts";
+import { SlackRoom } from "./slack-room.ts";
 import { record, stableId } from "./slack.ts";
 import { PAGES } from "./words.ts";
 
 export { EngineRoom, type RoomSocket, type SocketState } from "./engine-room.ts";
-export { InstallationRoom } from "./installation-room.ts";
+export type { InstallationRoom } from "./installation-room.ts";
 export type * from "./room.ts";
+
+/** Slack's by its workspace, Discord's by its person. */
+export function createInstallationRoom(id: string, parts: Parts, host: RoomHost): InstallationRoom {
+  return id.startsWith("discord:")
+    ? new DiscordRoom(id, parts, host)
+    : new SlackRoom(id, parts, host);
+}
 
 /** The largest event Slack may send; none that carries a message comes near it. */
 export const MAX_BODY_BYTES = 1024 * 1024;
 /** A signed request older than this is refused, as Slack asks. */
 export const SIGNED_MS = 5 * 60_000;
 const PAGES_A_MINUTE = 60;
+export const FILES_A_MINUTE = 60;
 const COOKIE = "__Host-clawtrate-link";
 
 export type Handler = (request: Request, client: string) => Promise<Response>;
@@ -95,6 +114,20 @@ a{display:inline-block;padding:.75rem 1.25rem;border-radius:.625rem;background:C
   });
 }
 
+function fileSend(value: string): ChatFileSend | null {
+  try {
+    const { sendId, at, threadId, reply } = record(JSON.parse(value)) ?? {};
+    return typeof sendId === "string" &&
+      typeof at === "number" &&
+      typeof threadId === "string" &&
+      typeof reply === "string"
+      ? { sendId, at, threadId, reply }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 function cookieOf(request: Request): string | null {
   for (const part of request.headers.get("cookie")?.split(";") ?? []) {
     const [name, value] = part.trim().split("=");
@@ -105,6 +138,7 @@ function cookieOf(request: Request): string | null {
 
 export function createHandler(parts: Parts): Handler {
   const pages = minuteLimit(PAGES_A_MINUTE, parts.now);
+  const files = minuteLimit(FILES_A_MINUTE, parts.now);
   const { settings } = parts;
 
   const openLink = async (name: string, request: Request): Promise<Response> => {
@@ -178,6 +212,101 @@ export function createHandler(parts: Parts): Handler {
     return answer(200);
   };
 
+  /** A command, a press or a removal, on Discord's own word. The engine checks a command again. */
+  const discord = async (kind: "interactions" | "events", request: Request): Promise<Response> => {
+    const signature = request.headers.get("x-signature-ed25519") ?? "";
+    const timestamp = request.headers.get("x-signature-timestamp") ?? "";
+    const fresh =
+      /^\d{1,12}$/.test(timestamp) && Math.abs(parts.now() - Number(timestamp) * 1000) <= SIGNED_MS;
+    const body = settings.discord && fresh ? await readBody(request) : null;
+    const { publicKey } = settings.discord ?? {};
+    if (
+      !body ||
+      publicKey === undefined ||
+      !(await discordSigned(publicKey, timestamp, body, signature))
+    ) {
+      parts.log("A request that Discord didn't sign was refused.");
+      return answer(401);
+    }
+    let raw: string;
+    let sent: Record<string, unknown> | null;
+    try {
+      raw = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body);
+      sent = record(JSON.parse(raw));
+    } catch {
+      return answer(400);
+    }
+    if (kind === "events") {
+      const event = record(sent?.event);
+      const user = stableId(record(record(event?.data)?.user)?.id);
+      if (event?.type === "APPLICATION_DEAUTHORIZED" && user) {
+        const at = Date.parse(String(event.timestamp)) || Number(timestamp) * 1000;
+        await parts.installation(`discord:${user}`).removed(at);
+      }
+      return answer(204);
+    }
+    if (sent?.type === 1) return Response.json({ type: 1 });
+    if (sent?.application_id !== settings.discord!.applicationId) return answer(400);
+    const user = stableId((record(record(sent.member)?.user) ?? record(sent.user))?.id);
+    const said =
+      user &&
+      (await parts
+        .installation(`discord:${user}`)
+        .discordInteraction(sent, { body: raw, signature, timestamp }));
+    return said ? Response.json(said) : answer(400);
+  };
+
+  /** A file for an engine or from one, on the engine's own signature. */
+  const file = async (linkId: string, fileId: string | null, request: Request) => {
+    const { headers } = request;
+    const method = request.method as "GET" | "POST";
+    const key = headers.get("x-clawtrate-key") ?? "";
+    const at = Number(headers.get("x-clawtrate-at") ?? Number.NaN);
+    const given = {
+      name: headers.get("x-clawtrate-name") ?? "",
+      size: headers.get("x-clawtrate-size") ?? "",
+      send: headers.get("x-clawtrate-send") ?? "",
+    };
+    const engineId = chatEngineId(key);
+    const path = chatFilePath(linkId, fileId ?? undefined);
+    const signed = chatFileText({ origin: settings.origin, method, path, at, ...given });
+    if (
+      !engineId ||
+      !(Math.abs(parts.now() - at) <= SIGNED_MS) ||
+      !(await engineSigned(key, headers.get("x-clawtrate-signature") ?? "", signed))
+    )
+      return answer(401);
+    if (!files(engineId)) return answer(429);
+    const engine = parts.engine(engineId);
+    const id = await engine.fileOf(linkId, fileId);
+    if (id === null) return answer(404);
+    const room = parts.installation(id);
+    if (fileId !== null) {
+      const source = await room.fileSource(engineId, linkId, fileId);
+      return (source && (await readFile(parts.fetch, source))) ?? answer(404);
+    }
+    const name = fileName(given.name);
+    const size = Number(given.size);
+    if (!name || !Number.isSafeInteger(size) || size < 1 || !request.body) return answer(400);
+    if (!id.startsWith("discord:")) {
+      const target = await room.fileTarget(engineId, linkId, name, size);
+      if (!target) return answer(413);
+      const there =
+        (await putFile(parts.fetch, target.url, request.body, size)) &&
+        (await room.fileArrived(engineId, linkId, target.id));
+      return there ? Response.json({ id: target.id }) : answer(502);
+    }
+    const send = fileSend(given.send);
+    const target = send && (await room.discordFile(engineId, linkId, send, name, size));
+    if (!send || !target) return answer(400);
+    let came: ChatSendOutcome | null = await engine.beginFileSend(linkId, send);
+    if (came === null) {
+      came = outcome(await postFile(parts.fetch, target, name, request.body, size));
+      await engine.endFileSend(send, came);
+    }
+    return Response.json(came);
+  };
+
   return async (request, client) => {
     const url = new URL(request.url);
     const { pathname } = url;
@@ -186,6 +315,16 @@ export function createHandler(parts: Parts): Handler {
       if (pathname === "/slack/events" || pathname === "/slack/actions")
         return method === "POST"
           ? await slack(pathname === "/slack/events" ? "events" : "actions", request)
+          : answer(405);
+      if (pathname === "/discord/interactions" || pathname === "/discord/events")
+        return method === "POST"
+          ? await discord(pathname === "/discord/interactions" ? "interactions" : "events", request)
+          : answer(405);
+      const [, linkId, fileId] =
+        /^\/file\/([A-Za-z0-9_-]{1,64})(?:\/([A-Za-z0-9_-]{1,64}))?$/.exec(pathname) ?? [];
+      if (linkId !== undefined)
+        return method === (fileId === undefined ? "POST" : "GET")
+          ? await file(linkId, fileId ?? null, request)
           : answer(405);
       const name = /^\/link\/([A-Za-z0-9_-]{43}\.[A-Za-z0-9_-]{1,64})$/.exec(pathname)?.[1];
       const returning = pathname === "/slack/return" || pathname === "/discord/return";

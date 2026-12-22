@@ -7,11 +7,13 @@ import {
   CHAT_PROTOCOL,
   CHAT_SEND_MAX_AGE_MS,
   chatEngineId,
+  chatSignInText,
   utf8Length,
   type ChatAnswer,
   type ChatDelivery,
   type ChatEnded,
   type ChatFace,
+  type ChatFileSend,
   type ChatFinished,
   type ChatFromService,
   type ChatGot,
@@ -22,6 +24,7 @@ import {
   type ChatStarted,
 } from "@clawtrate/core";
 import { digest, engineSigned, randomToken } from "./crypto.ts";
+import { createDiscord } from "./discord.ts";
 import { KEEP_MS, MINUTE, minuteLimit } from "./room.ts";
 import type { ChatRemoved, Delivered, EnginePort, LinkRequest, Parts, RoomHost } from "./room.ts";
 import { createSlack, record, SLACK_SCOPES, stableId } from "./slack.ts";
@@ -41,6 +44,8 @@ export interface RoomSocket {
 export const REQUEST_MS = 10 * MINUTE;
 /** A socket that hasn't said who it is by then is closed. */
 export const SIGN_IN_MS = 10_000;
+/** How long the engine may read a file a delivery named. */
+export const FILE_MS = 10 * MINUTE;
 const MAX_UNSIGNED = 4;
 const MAX_REQUESTS = 5;
 export const MAX_OPEN_DELIVERIES = 20;
@@ -172,10 +177,11 @@ export class EngineRoom implements EnginePort {
       typeof key === "string" &&
       typeof signature === "string" &&
       chatEngineId(key) === this.#id &&
-      (await engineSigned(key, signature, {
-        origin: this.#parts.settings.origin,
-        nonce: state.nonce,
-      }));
+      (await engineSigned(
+        key,
+        signature,
+        chatSignInText({ origin: this.#parts.settings.origin, nonce: state.nonce }),
+      ));
     if (!known) return socket.close(CLOSED.refused, "sign-in");
     for (const one of this.#host.sockets())
       if (one !== socket && one.state?.signed) {
@@ -216,6 +222,11 @@ export class EngineRoom implements EnginePort {
     if (!socket) return "away";
     if (this.#open.size >= MAX_OPEN_DELIVERIES) return "full";
     const name = `${linkId} ${eventId}`;
+    if ("files" in delivery)
+      for (const { id } of delivery.files) {
+        this.#host.kept.put(`file:${linkId}:${id}`, { until: this.#parts.now() + FILE_MS });
+        this.#wake(this.#parts.now() + FILE_MS);
+      }
     return new Promise((resolve) => {
       const settle = (result: Delivered) => {
         clearTimeout(timer);
@@ -395,6 +406,8 @@ export class EngineRoom implements EnginePort {
             client_id: settings.discord!.applicationId,
             response_type: "code",
             scope: "identify applications.commands",
+            // For the person themselves, wherever they are, and not for a server.
+            integration_type: "1",
             redirect_uri: back,
             state: `${name}.${state}`,
           })}`;
@@ -455,9 +468,10 @@ export class EngineRoom implements EnginePort {
     this.#wake(until);
     const theirs = await this.#parts.seal.open(request.sealed, `request ${secret}`);
     const finished =
-      theirs !== null && service === "slack"
-        ? await this.#finishSlack(name as string, theirs, until)
-        : null;
+      theirs !== null &&
+      (await (service === "slack"
+        ? this.#finishSlack(name as string, theirs, until)
+        : this.#finishDiscord(name as string, theirs, until)));
     if (!finished) {
       this.#host.kept.delete(`request:${secret}`);
       throw new Refused("refused");
@@ -514,6 +528,47 @@ export class EngineRoom implements EnginePort {
     );
   }
 
+  /** Who it is, asked once. The sign-in that told us is given back in the same step. */
+  async #finishDiscord(request: string, code: string, until: number): Promise<ChatFinished | null> {
+    const { settings } = this.#parts;
+    const { applicationId: id, clientSecret: secret } = settings.discord!;
+    const discord = createDiscord(this.#parts.fetch);
+    const basic = { id, secret };
+    const answer = await discord("token", {
+      basic,
+      form: {
+        grant_type: "authorization_code",
+        code,
+        redirect_uri: `${settings.origin}/discord/return`,
+      },
+    });
+    const bearer = answer.ok ? answer.value.access_token : null;
+    if (typeof bearer !== "string") return null;
+    const me = await discord("me", { bearer });
+    const revoked = await discord("revoke", {
+      basic,
+      form: { token: bearer, token_type_hint: "access_token" },
+    });
+    if (!revoked.ok) this.#parts.log("A Discord sign-in wasn't revoked.");
+    const senderId = me.ok ? stableId(me.value.id) : null;
+    if (!me.ok || !senderId) return null;
+    const place = await this.#parts.installation(`discord:${senderId}`).install({
+      senderId,
+      workspaceId: "@me",
+      engineId: this.#id,
+      request,
+      until,
+    });
+    const person = me.value.global_name ?? me.value.username;
+    return (
+      place && {
+        workspace: "",
+        person: typeof person === "string" ? person.slice(0, 200) : "",
+        places: [{ place, name: "" }],
+      }
+    );
+  }
+
   async placeSeen(name: string, place: ChatServicePlace, at: number): Promise<void> {
     const secret = name.split(".")[1] ?? "";
     const request = this.#host.kept.get<Request>(`request:${secret}`);
@@ -540,11 +595,28 @@ export class EngineRoom implements EnginePort {
       !record(frame.what)
     )
       throw new Refused("refused");
-    const { kept } = this.#host;
-    const name = `send:${sendId}`;
-    const under = this.#sending.get(name);
+    const under = this.#sending.get(sendId);
     if (under) return under;
-    const before = kept.get<Sent>(name);
+    const link = this.#consume({ sendId, at }, linkId);
+    if ("outcome" in link) return link;
+    const work = this.#parts
+      .installation(link.installationId)
+      .send(this.#id, frame as unknown as ChatSend)
+      .catch((): ChatSendOutcome => ({ outcome: "uncertain" }))
+      .then((outcome) => {
+        this.#settle(sendId, outcome);
+        this.#sending.delete(sendId);
+        return outcome;
+      });
+    this.#sending.set(sendId, work);
+    this.#host.background(work);
+    return work;
+  }
+
+  /** Uses up a send's id, before anything leaves. Else what became of it, or why it may not go. */
+  #consume({ sendId, at }: { sendId: string; at: number }, linkId: string): Link | ChatSendOutcome {
+    const { kept } = this.#host;
+    const before = kept.get<Sent>(`send:${sendId}`);
     // The room stopped while this one was under way, so what came of it is unknown for ever.
     if (before) return before.outcome ?? { outcome: "uncertain" };
     const now = this.#parts.now();
@@ -553,20 +625,33 @@ export class EngineRoom implements EnginePort {
       return { outcome: "failed", why: "too-late" };
     const link = kept.get<Link>(`link:${linkId}`);
     if (!link) return { outcome: "failed", why: "not-linked" };
-    kept.put(name, { at: now } satisfies Sent);
+    kept.put(`send:${sendId}`, { at: now } satisfies Sent);
     this.#wake(now + KEEP_MS);
-    const work = this.#parts
-      .installation(link.installationId)
-      .send(this.#id, frame as unknown as ChatSend)
-      .catch((): ChatSendOutcome => ({ outcome: "uncertain" }))
-      .then((outcome) => {
-        kept.put(name, { at: now, outcome } satisfies Sent);
-        this.#sending.delete(name);
-        return outcome;
-      });
-    this.#sending.set(name, work);
-    this.#host.background(work);
-    return work;
+    return link;
+  }
+  #settle(sendId: string, outcome: ChatSendOutcome): void {
+    const { kept } = this.#host;
+    const { at } = kept.get<Sent>(`send:${sendId}`) ?? { at: this.#parts.now() };
+    kept.put(`send:${sendId}`, { at, outcome } satisfies Sent);
+  }
+
+  // --- Files -----------------------------------------------------------------------------------
+
+  async fileOf(linkId: string, fileId: string | null): Promise<string | null> {
+    const { kept } = this.#host;
+    const link = kept.get<Link>(`link:${linkId}`);
+    if (!link || fileId === null) return link?.installationId ?? null;
+    const named = kept.get<{ until: number }>(`file:${linkId}:${fileId}`);
+    return named && named.until > this.#parts.now() ? link.installationId : null;
+  }
+  async beginFileSend(linkId: string, send: ChatFileSend): Promise<ChatSendOutcome | null> {
+    if (!token(send.sendId) || typeof send.at !== "number")
+      return { outcome: "failed", why: "refused" };
+    const link = this.#consume(send, linkId);
+    return "outcome" in link ? link : null;
+  }
+  async endFileSend(send: ChatFileSend, outcome: ChatSendOutcome): Promise<void> {
+    this.#settle(send.sendId, outcome);
   }
 
   // --- What goes in time ----------------------------------------------------------------------
@@ -602,6 +687,9 @@ export class EngineRoom implements EnginePort {
         else next = Math.min(next, at + KEEP_MS);
     // The kept ids go together, a few minutes at a time.
     next = Math.max(next, now + 5 * MINUTE);
+    for (const [name, { until }] of kept.list<{ until: number }>("file:"))
+      if (until <= now) kept.delete(name);
+      else next = Math.min(next, until);
     for (const [, { until }] of kept.list<Request>("request:")) next = Math.min(next, until);
     if (next < Infinity) this.#wake(Math.max(next, now + 1_000));
   }

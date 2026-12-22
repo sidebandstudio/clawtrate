@@ -4,13 +4,15 @@ import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { WebSocketServer, type WebSocket } from "ws";
 import { createSeal } from "../src/crypto.ts";
 import {
   createHandler,
+  createInstallationRoom,
   EngineRoom,
   engineIdOf,
-  InstallationRoom,
+  type InstallationRoom,
   type Kept,
   type Parts,
   type RoomHost,
@@ -100,7 +102,7 @@ export async function startNodeHost(options: {
   const installation = (id: string) => {
     let found = installations.get(id);
     if (!found) {
-      found = new InstallationRoom(id, parts, host(`installation ${id}`));
+      found = createInstallationRoom(id, parts, host(`installation ${id}`));
       installations.set(id, found);
     }
     return found;
@@ -131,7 +133,8 @@ export async function startNodeHost(options: {
     const work = handler(toRequest(request, settings.origin), request.socket.remoteAddress ?? "")
       .then(async (answer) => {
         response.writeHead(answer.status, Object.fromEntries(answer.headers));
-        response.end(Buffer.from(await answer.arrayBuffer()));
+        if (answer.body) await pipeline(Readable.fromWeb(answer.body as never), response);
+        else response.end();
       })
       .catch(() => response.destroy())
       .finally(() => working.delete(work));

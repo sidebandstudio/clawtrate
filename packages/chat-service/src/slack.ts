@@ -21,6 +21,7 @@ const METHODS = {
   "chat.postMessage": "json",
   "chat.postEphemeral": "json",
   "chat.delete": "json",
+  "chat.update": "json",
   "agents.sessions.setStatus": "json",
   "files.info": "form",
   "files.getUploadURLExternal": "form",
@@ -31,9 +32,10 @@ export type SlackMethod = keyof typeof METHODS;
 /** Slack hasn't answered by then: whether it took the call is unknown. */
 export const SLACK_TIMEOUT_MS = 10_000;
 
-export type SlackAnswer =
+/** What came of one call to Slack or Discord. */
+export type CallAnswer =
   | { ok: true; value: Record<string, unknown> }
-  /** Slack said it did nothing. */
+  /** The service said it did nothing. */
   | { ok: false; why: ChatSendFailure; retryAfterMs?: number }
   /** No answer, or one that leaves open whether it was done. */
   | { ok: null };
@@ -67,7 +69,7 @@ export type Slack = (
   method: SlackMethod,
   body: Record<string, unknown>,
   auth: SlackCall,
-) => Promise<SlackAnswer>;
+) => Promise<CallAnswer>;
 
 export function createSlack(send: typeof fetch): Slack {
   return async (method, body, { token, basic, timeoutMs = SLACK_TIMEOUT_MS }) => {

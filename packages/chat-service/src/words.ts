@@ -16,6 +16,7 @@ export const LINES = {
   onlyYou: () => "Only you can see this.",
   post: () => "Post",
   dont: () => "Don't post",
+  "new-chat": () => "Start a new chat",
 } as const;
 
 export const PAGES = {
