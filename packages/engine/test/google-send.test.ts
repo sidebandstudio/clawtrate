@@ -1660,6 +1660,28 @@ it("#4018: a Disconnect confirmed while another account change runs says to wait
   expect(await next.confirm()).toEqual({ outcome: "disconnected" });
 });
 
+it("#4018: an account with no confirmed identity sends nothing, and the bot hears it can only be disconnected", async () => {
+  const s = await setup();
+  const { receipt } = s.commit("connection.record", {
+    provider: "google",
+    address: HARBOUR,
+    state: "connected",
+    scopes: ["gmail.readonly", "gmail.compose"],
+    connectedAt: 600,
+    connectedBy: new ConnectionPerson(),
+  });
+  expect(receipt.status).toBe("accepted");
+  const harbour = s.record.view((view) => view.connectionFor(HARBOUR))!.id;
+  expect(s.grant("ask", "send", "ada", harbour).status).toBe("accepted");
+  const { call } = await s.working();
+  expect(await call({ ...note, account: HARBOUR })).toEqual({
+    text: `The identity of ${HARBOUR} is not confirmed, so it can't be used. The owner can only disconnect it.`,
+    error: true,
+  });
+  expect(s.history(harbour)).toEqual([{ capability: "send", outcome: "blocked", count: 0 }]);
+  expect(s.fake.sent).toHaveLength(0);
+});
+
 it("#4018: a Disconnect question with one waiting email names its bot and subject, and nothing else of it", async () => {
   const s = await setup();
   expect(s.grant("ask").status).toBe("accepted");
