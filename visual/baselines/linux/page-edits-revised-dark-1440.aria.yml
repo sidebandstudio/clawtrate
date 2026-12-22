@@ -106,5 +106,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Otto is working
+  - status: "Otto: I've revised the page."
 - status

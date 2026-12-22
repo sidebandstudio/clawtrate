@@ -22,6 +22,7 @@ import {
 } from "../../../packages/engine-client/src/index.ts";
 import {
   bot,
+  connected,
   engine as scriptedEngine,
   peer,
 } from "../../../packages/engine-client/test/engine.ts";
@@ -149,6 +150,17 @@ const newLink = () =>
     return pairLink(at, code);
   });
 
+async function freshPairing() {
+  const { address } = await scriptedEngine([]);
+  const owner = await peer(address);
+  await connected(owner.client);
+  const hostName = new URL(address).host;
+  const { code } = (await owner.client.call("device.code.create", { host: hostName })) as {
+    code: string;
+  };
+  return { address, hostName, code };
+}
+
 const devices = () =>
   asOwner((owner) => owner.read("devices.list", {})) as Promise<{ id: string; name: string }[]>;
 
@@ -233,6 +245,24 @@ afterAll(async () => {
 });
 
 describe("an engine's link", () => {
+  const wifiHost = `${dotted(192, 168, 1, 8)}:4410`;
+  const pin = randomBytes(32).toString("base64url");
+  const wifi = pairLink(wifiHost, CODE, pin);
+
+  it("#4216: the phone keeps the Mac's Wi-Fi key from the engine's setup link", () => {
+    expect(review(codes().setup, wifi).engine).toMatchObject({ host: wifiHost, code: CODE, pin });
+  });
+
+  it("#4216: the phone refuses a second Wi-Fi key in a setup link", () => {
+    expect(parseEngineLink(`${wifi}&pin=${pin}`)).toBeNull();
+  });
+
+  it("#4216: the phone refuses a malformed Wi-Fi key instead of dropping it", () => {
+    for (const bad of ["", "invalid", `${pin.slice(0, -1)}Z`]) {
+      expect(parseEngineLink(pairLink(wifiHost, CODE, bad))).toBeNull();
+    }
+  });
+
   it("is read in the form pairLink writes, and in no other", () => {
     expect(parseEngineLink(pairLink("127.0.0.1:4410", CODE))).toEqual({
       host: "127.0.0.1:4410",
@@ -387,6 +417,57 @@ describe("an engine's link", () => {
 });
 
 describe("joining an engine by its link", () => {
+  it("#4216: the phone checks the same pin for the code, its first session and a relaunch", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const { address, code } = await freshPairing();
+    const wifi = `${dotted(192, 168, 1, 8)}:4410`;
+    const pin = randomBytes(32).toString("base64url");
+    // Substitute only the native transport. The phone still pairs with a scripted local engine.
+    const dial = vi
+      .spyOn(ios, "createWebSocket")
+      .mockImplementation(() => new WebSocket(address) as unknown as WebSocketLike);
+    const previous = ios.engineSessions;
+    let item: string | null = null;
+    ios.engineSessions = createEngineSessions(
+      {
+        getItem: () => item,
+        setItemAsync: async (_, value) => {
+          item = value;
+        },
+        deleteItemAsync: async () => {
+          item = null;
+        },
+      },
+      7,
+      ios.secrets.learn,
+      settings(),
+    );
+    let app = await import("../src/runtime.ts");
+    try {
+      const phone = app.startRuntime();
+      expect(await redeem(phone.setupCodes!, pairLink(wifi, code, pin))).toBe("paired");
+      const first = app.shownRuntime.get();
+      await whenState(first.client.store, (state) => state.connection.status === "connected");
+      expect(ios.engineSessions.read()).toMatchObject([{ host: wifi, pin }]);
+      first.client.stop();
+      vi.resetModules();
+      app = await import("../src/runtime.ts");
+      const next = app.startRuntime();
+      await whenState(next.client.store, (state) => state.connection.status === "connected");
+      expect(dial.mock.calls).toEqual(Array(3).fill([`wss://${wifi}/ws`, pin]));
+      await next.engineSession!.forget();
+      expect(item).toBeNull();
+    } finally {
+      app.shownRuntime.get().client.stop();
+      dial.mockRestore();
+      ios.engineSessions = previous;
+      host.settings.clear();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
   it("keeps its session, is let in by it after a launch, and lets go of it once the engine ends it", async () => {
     const link = await newLink();
     const { setup, joined } = codes();
@@ -961,6 +1042,79 @@ function settings(installed = true) {
 }
 
 describe("the session in the Keychain", () => {
+  it("#4216: an ordinary saved pairing without a pin still connects after updating", async () => {
+    vi.resetModules();
+    const { address, hostName, code } = await freshPairing();
+    const { setup, joined } = codes();
+    expect(await redeem(setup, pairLink(hostName, code))).toBe("paired");
+    const raw = JSON.stringify(joined[0]);
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const before = ios.engineSessions;
+    const keychain = { getItem: () => raw, setItemAsync: vi.fn(), deleteItemAsync: vi.fn() };
+    ios.engineSessions = createEngineSessions(keychain, 7, ios.secrets.learn, settings());
+    const phone = (await import("../src/runtime.ts")).startRuntime();
+    try {
+      await whenState(phone.client.store, (state) => state.connection.status === "connected");
+      expect(ios.engineSessions.read()).toEqual(joined);
+      expect(host.opened).toEqual([address]);
+      expect(keychain.setItemAsync).not.toHaveBeenCalled();
+      expect(keychain.deleteItemAsync).not.toHaveBeenCalled();
+    } finally {
+      phone.client.stop();
+      ios.engineSessions = before;
+      host.settings.clear();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("#4216: a saved Wi-Fi session with a missing or damaged pin goes back to setup without dialling", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const before = ios.engineSessions;
+    let item = "";
+    ios.engineSessions = createEngineSessions(
+      {
+        getItem: () => item,
+        setItemAsync: async (_, value) => {
+          item = value;
+        },
+        deleteItemAsync: async () => {
+          item = "";
+        },
+      },
+      7,
+      ios.secrets.learn,
+      settings(),
+    );
+    const pin = randomBytes(32).toString("base64url");
+    const saved = {
+      id: "paired",
+      name: "iPhone",
+      host: "garden.local:4410",
+      token: randomUUID(),
+      pin,
+    };
+    try {
+      await ios.engineSessions.save(saved);
+      const [record] = JSON.parse(item);
+      expect(record).not.toHaveProperty("token");
+      for (const bad of ["", "broken", undefined]) {
+        item = JSON.stringify([{ ...record, wifi: { token: saved.token, pin: bad } }]);
+        expect(ios.engineSessions.read()).toEqual([]);
+      }
+      const runtime = (await import("../src/runtime.ts")).startRuntime();
+      expect(runtime.engine).toBeUndefined();
+      expect(runtime.setupCodes).toBeDefined();
+      expect(host.opened).toEqual([]);
+      runtime.client.stop();
+    } finally {
+      ios.engineSessions = before;
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
   it("#3748: a reinstall forgets the session the Keychain kept, and a relaunch keeps it", async () => {
     const session = {
       host: at,

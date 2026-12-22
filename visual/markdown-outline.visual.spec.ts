@@ -638,7 +638,8 @@ test.describe("markdown outline behaviour", () => {
   test("F-632: there is no Outline for one heading, Source, code, a table, a picture or a PDF", async ({
     page,
   }) => {
-    await open(page);
+    // A picture handed over as a file is a gateway's: the engine draws one in the conversation.
+    await openFixture(page, `gateway=on&scene=artifact-outline&${OTTO_DISK}&panel=closed`, "dark");
     await show(page, "garden-plan.md", "markdown");
     await expect(control(page)).toBeVisible();
     await reader(page).getByRole("tab", { name: "Source" }).click();

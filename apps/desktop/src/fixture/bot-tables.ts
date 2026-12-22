@@ -4,6 +4,7 @@
 // formula and an address, which are drawn as their text.
 
 import type { ChatFileRead } from "@clawtrate/core";
+import type { Exchange } from "./engine-task.ts";
 
 export const TRAIL_LOG = [
   "leg,stop,km,climb_m,surface,note",
@@ -26,26 +27,15 @@ const LOG = "artifact_managed_media_4d5e6f7a-8b9c-4dae-f0a1-b2c3d4e5f6a7";
 const SECOND = 1000;
 
 /** The scene's later answer: the log as a table. */
-export function tableRows(
-  start: number,
-  attachment: (id: string, label: string, mimeType: string, size: number) => unknown,
-) {
+export function tableRows(start: number): Exchange[] {
   return [
     {
-      role: "user",
-      content: "Send the leg log as a table.",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here it is." },
-        attachment(LOG, "trail-log.csv", "text/csv", TRAIL_LOG.length),
-      ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+      ask: "Send the leg log as a table.",
+      at: start + 120 * SECOND,
+      turn: "run-files-3",
+      reply: "Here it is.",
+      repliedAt: start + 122 * SECOND,
+      files: [{ id: LOG, name: "trail-log.csv", type: "text/csv", size: TRAIL_LOG.length }],
     },
   ];
 }
@@ -73,26 +63,15 @@ export const CREW_ROTA = [
 const ROTA = "artifact_managed_media_f6a7b8c9-d0e1-4f2a-b3c4-d5e6f7a8b9c0";
 
 /** The chart scene's later answer: a table with nothing to chart. */
-export function rotaRows(
-  start: number,
-  attachment: (id: string, label: string, mimeType: string, size: number) => unknown,
-) {
+export function rotaRows(start: number): Exchange[] {
   return [
     {
-      role: "user",
-      content: "What does each crew do?",
-      timestamp: start + 120 * SECOND,
-      __openclaw: { id: "row-7", seq: 7 },
-    },
-    {
-      role: "assistant",
-      content: [
-        { type: "text", text: "Here is the rota." },
-        attachment(ROTA, "crew-rota.csv", "text/csv", CREW_ROTA.length),
-      ],
-      timestamp: start + 122 * SECOND,
-      model: "scripted/dev-1",
-      __openclaw: { id: "row-8", seq: 8, runId: "run-files-3" },
+      ask: "What does each crew do?",
+      at: start + 120 * SECOND,
+      turn: "run-files-3",
+      reply: "Here is the rota.",
+      repliedAt: start + 122 * SECOND,
+      files: [{ id: ROTA, name: "crew-rota.csv", type: "text/csv", size: CREW_ROTA.length }],
     },
   ];
 }

@@ -535,9 +535,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       await call("replace_memory", { scope, item, text }),
       await call("forget", { scope, item }),
     ]) {
-      expect
-        .soft(result)
-        .toEqual({ error: true, text: "On another computer, a bot keeps only its own memory." });
+      expect.soft(result).toMatchObject({ error: true });
     }
     expect(readFileSync(profile, "utf8")).toBe(before);
   });
@@ -698,7 +696,13 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
 
   it("#2531: at home a bot keeps the profile, other bots' jobs, linked tasks and their work in briefs", async () => {
     const { instructions, call, other, client } = await reading(true);
-    expect((await client.listTools()).tools.map((tool) => tool.name)).toContain("read_calendar");
+    const tools = (await client.listTools()).tools;
+    expect(tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["read_calendar", "send_file"]),
+    );
+    expect(
+      tools.find((tool) => tool.name === "remember")?.inputSchema.properties?.scope,
+    ).toMatchObject({ enum: ["personal", "bot", "task"] });
     expect(instructions).toContain("Prefers jasmine tea.");
     expect(instructions).toContain("Tracks shipments.");
     expect(await call("remember", { scope: "personal", text: "Prefers coffee." })).toMatchObject({
@@ -791,6 +795,26 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       "computer tool",
     ]) {
       expect.soft(instructions).not.toContain(words);
+    }
+  });
+
+  it("#2531: a remote session has no send_file, which can't take a file from its folder there, and isn't told of it", async () => {
+    const { client, instructions } = await reading();
+    const names = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(names).toContain("render_page");
+    expect(names).not.toContain("send_file");
+    expect(instructions).not.toContain("send_file");
+  });
+
+  it("#2531: a remote session's memory tools offer only its own memory and this task's notes, never the person's profile", async () => {
+    const { client } = await reading();
+    const tools = (await client.listTools()).tools.filter((tool) =>
+      ["remember", "forget", "replace_memory"].includes(tool.name),
+    );
+    expect(tools).toHaveLength(3);
+    for (const tool of tools) {
+      expect.soft(tool.inputSchema.properties?.scope).toMatchObject({ enum: ["bot", "task"] });
+      expect.soft(JSON.stringify(tool)).not.toMatch(/personal|profile/);
     }
   });
 

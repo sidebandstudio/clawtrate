@@ -3,5 +3,6 @@
   - button "Back to Computers"
   - heading "box" [level=3]
   - text: Over SSH Not connected
+  - button "Remove Clawtrate from box…"
   - status
 - status

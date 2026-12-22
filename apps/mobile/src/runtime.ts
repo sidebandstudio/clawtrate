@@ -211,7 +211,7 @@ function createRuntime(
   const attachments = new AttachmentStore({ newId: ios.randomId, ...ENGINE_ATTACHMENTS });
   const { client, session, engine, dials } = engineAt
     ? engineClient(
-        ios.createWebSocket,
+        (url) => ios.createWebSocket(url, joined?.pin),
         engineAt,
         devEngine
           ? { credential: devEngine.credential }
@@ -286,8 +286,15 @@ function createRuntime(
     deviceModel: ios.deviceModel,
     loopback: ios.simulator,
     learn: (code) => secrets.learn(ENGINE_CODE, code),
-    joined: async (at, device, name, engineId) => {
-      const next = { host: at, ...device, name, engineId };
+    joined: async (at, device, name, engineId, pin) => {
+      const next = {
+        host: at,
+        id: device.id,
+        token: device.token,
+        name,
+        engineId,
+        ...(pin !== undefined && { pin }),
+      };
       const previous = machines
         .get()
         .find(
