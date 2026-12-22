@@ -264,13 +264,7 @@ for (const size of SIZES) {
       for (const view of BASELINES) {
         const name = `${view.scene}${view.prepare ? `-${view.rows.split(" ")[0]}` : ""}`;
         test(`${view.rows}: ${name} matches its baseline`, async ({ page }) => {
-          // The gateway's question until the engine draws an answer after the calls before it (#4199).
-          await open(
-            page,
-            view.scene,
-            theme,
-            view.scene === "actions-question" ? "&gateway=on" : "",
-          );
+          await open(page, view.scene, theme);
           await expect(
             page.locator(".transcript :is(details.card.action, .thought)").first(),
           ).toBeVisible();
