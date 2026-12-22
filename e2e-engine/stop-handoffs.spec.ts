@@ -94,6 +94,7 @@ test("F-296 F-298: Stop while message_bot waits on a running recipient: that run
       task_id: recipient,
       source_task_id: source,
       source_turn_id: sourceTurn,
+      source_message_id: null,
       tool: "message_bot",
       bot_id: odile,
       turn_id: recipientTurn,

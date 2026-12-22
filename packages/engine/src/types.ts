@@ -386,8 +386,10 @@ export interface StateView
 export interface Handoff {
   taskId: string;
   sourceTaskId: string;
-  sourceTurnId: string;
-  tool: "message_bot" | "start_task";
+  /** The turn whose call started it; null for a person's message handed to another bot. */
+  sourceTurnId: string | null;
+  /** `person`: a person's message handed from the source task (`task.handTo`), with no turn. */
+  tool: "message_bot" | "start_task" | "person";
   botId: string;
   turnId: string | null;
   stop: HandoffStop | null;

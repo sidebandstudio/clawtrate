@@ -119,6 +119,12 @@ export const readTask = defineTool({
     const { earlier } = read;
     const bots = context.record.view((state) => state.bots());
     const whose = (message: Message) => {
+      // The person's message handed from the task straight to another bot: not to this one.
+      if (message.handedTo !== undefined) {
+        const { botId: id, taskId: task_id } = message.handedTo;
+        const name = bots.find((bot) => bot.id === id)?.name ?? null;
+        return { role: message.role, to_bot: { id, name, task_id } };
+      }
       if (message.fromBot === null) return { role: message.role };
       // A bot's own check-in, never the person's words.
       if (message.checkInId !== null && message.fromBot === task.botId) {

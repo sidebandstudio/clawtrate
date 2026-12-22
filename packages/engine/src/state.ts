@@ -33,7 +33,7 @@ import type {
   TaskLine,
   TaskLink,
 } from "./types.ts";
-import type { AnsweredRequest, Brief, MessageReply } from "./wire/frames.ts";
+import type { AnsweredRequest, Brief, HandedTo, MessageReply } from "./wire/frames.ts";
 
 /** The question a `message.sent` event's message answers, as kept: its turn and its id, or null. */
 function answersOf(given: unknown): string | null {
@@ -107,6 +107,68 @@ const PERSON_WROTE = `messages.role = 'person' AND messages.from_bot IS NULL
 const EMPTY_LINKS: KeptLink[] = [];
 const EMPTY_STATES: ReadonlyMap<string, LinkState> = new Map();
 
+/** Where a person's message went, as its row keeps it: without what has become of it. */
+type KeptHandedTo = Pick<HandedTo, "botId" | "taskId">;
+
+/**
+ * How the run of each person's message handed to another bot ended, by the task it started, from
+ * its latest attempt: `stopped`, also when its turn is gone from a task that is still there,
+ * cancelled before it began; `failed`, but not while a retry after a plan's limit can still come,
+ * one with a reset to come whose retry was not cancelled; `no-reply` once it finished and no answer
+ * came back, as for a run that said nothing or only sent files. None while it waits or runs, or
+ * once its answer came back.
+ */
+const HANDED_ENDS_SQL = `SELECT h.task_id, CASE
+    WHEN NOT EXISTS (SELECT 1 FROM tasks WHERE tasks.id = h.task_id) THEN NULL
+    WHEN first.id IS NULL THEN 'stopped'
+    ELSE (SELECT CASE
+        WHEN latest.status = 'stopped' THEN 'stopped'
+        WHEN latest.status = 'failed' AND latest.failure_kind = 'usage-limit'
+          AND latest.resets_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM retries
+            WHERE retries.turn_id = latest.id AND retries.state = 'cancelled') THEN NULL
+        WHEN latest.status = 'failed' THEN 'failed'
+        WHEN latest.status = 'finished' AND NOT EXISTS (SELECT 1 FROM messages
+          WHERE messages.task_id = h.source_task_id AND messages.from_task = h.task_id)
+          THEN 'no-reply' END
+      FROM turns latest WHERE latest.message_id = first.message_id
+      ORDER BY latest.rowid DESC LIMIT 1) END AS ended
+  FROM handoffs h LEFT JOIN turns first ON first.id = h.turn_id
+  WHERE h.tool = 'person' AND h.task_id IN (SELECT value FROM json_each(?))`;
+
+function handedEnds(db: DatabaseSync, ids: readonly string[]): Map<string, HandedTo["end"]> {
+  const ends = new Map<string, HandedTo["end"]>();
+  if (ids.length === 0) return ends;
+  for (const row of stmt(db, HANDED_ENDS_SQL).all(JSON.stringify(ids))) {
+    if (row.ended === "failed" || row.ended === "stopped" || row.ended === "no-reply")
+      ends.set(String(row.task_id), row.ended);
+  }
+  return ends;
+}
+
+/** Each kept `handedTo` of `rows`, with what has become of its task, read once for them all. */
+function handedTos(db: DatabaseSync, rows: readonly Row[]): (HandedTo | undefined)[] | null {
+  const kept = rows.map((row) =>
+    row.handed_to_json == null
+      ? undefined
+      : (JSON.parse(String(row.handed_to_json)) as KeptHandedTo),
+  );
+  const ids = kept.flatMap((each) => (each === undefined ? [] : [each.taskId]));
+  if (ids.length === 0) return null;
+  const states = linkStates(db, ids);
+  const ends = handedEnds(db, ids);
+  return kept.map((each) => {
+    if (each === undefined) return undefined;
+    const state = states.get(each.taskId) ?? "gone";
+    const end = state === "gone" ? undefined : ends.get(each.taskId);
+    return {
+      botId: each.botId,
+      taskId: each.taskId,
+      state: state === "unlinked" ? "gone" : state,
+      ...(end === undefined ? {} : { end }),
+    };
+  });
+}
+
 /** The rows as messages, each link with what has become of its task, read once for them all. */
 export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   if (rows.length === 0) return [];
@@ -123,7 +185,12 @@ export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
     for (let j = 0; j < links.length; j += 1) linkIds.push(links[j]!.taskId);
   }
   const states = linkIds !== null ? linkStates(db, linkIds) : EMPTY_STATES;
-  return rows.map((row, i) => toMessage(row, states, parsedLinks?.[i] ?? EMPTY_LINKS));
+  const handed = handedTos(db, rows);
+  return rows.map((row, i) => {
+    const message = toMessage(row, states, parsedLinks?.[i] ?? EMPTY_LINKS);
+    const handedTo = handed?.[i];
+    return handedTo === undefined ? message : { ...message, handedTo };
+  });
 }
 
 /** The path history is only for the engine's next hand-off. */
@@ -197,7 +264,8 @@ const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
 const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
 const SQL_MESSAGE_BOT_REPLY = `SELECT messages.* FROM handoffs
   JOIN messages ON messages.task_id = handoffs.task_id AND messages.turn_id = handoffs.turn_id
-  WHERE handoffs.tool = 'message_bot' AND handoffs.source_task_id = ? AND handoffs.task_id = ?
+  WHERE handoffs.tool IN ('message_bot', 'person') AND handoffs.source_task_id = ?
+    AND handoffs.task_id = ?
     AND messages.role = 'bot' ORDER BY messages.ordinal`;
 const SQL_MESSAGE_BY_ID = "SELECT * FROM messages WHERE id = ?";
 const SQL_RECEIPT =
@@ -209,10 +277,12 @@ const SQL_GIVEN = "SELECT handed_at FROM messages WHERE id = ?";
 // A turn's message and the replies given with it are marked at the same time (`turn.handed`), so a
 // retry finds those the attempt before it was given by its own message's mark. An answer goes too
 // once it is in no turn at all: one an archive set aside (`setAside`), never one given in its turn.
+// So does a person's message handed from the task straight to another bot, which no turn had.
 const SQL_LATE_REPLIES = `SELECT late.* FROM turns
              JOIN messages AS asked ON asked.id = turns.message_id
              JOIN messages AS late ON late.task_id = turns.task_id
-               AND (late.from_task IS NOT NULL OR (late.answers_json IS NOT NULL AND late.turn_id IS NULL))
+               AND (late.from_task IS NOT NULL OR late.handed_to_json IS NOT NULL
+                 OR (late.answers_json IS NOT NULL AND late.turn_id IS NULL))
            WHERE turns.id = ?
              AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = late.id)
              AND CASE WHEN EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)
@@ -239,16 +309,21 @@ const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM m
                AND turn_id IN (SELECT value FROM json_each(?3))))
            ORDER BY id = ?2, ordinal DESC LIMIT 1`;
 const SQL_TASKS_STARTED = "SELECT tasks FROM message_starts WHERE first_message_id = ?";
+// The copy a task keeps of a person's message handed to another bot shows its links, and reaches
+// nothing: they were that bot's to read.
 const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
              JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
+               AND messages.handed_to_json IS NULL
              JOIN json_each(messages.links_json) AS link
            WHERE tasks.id = ? AND tasks.bot_id = ? AND tasks.archived_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM bots WHERE bots.id = tasks.bot_id
                AND bots.status = 'removed')
              AND json_extract(link.value, '$.taskId') = ?`;
+// A link on the copy of a message handed to another bot never reached this task's bot: nothing to tell.
 const SQL_UNTOLD_UNLINKS = `SELECT messages.id, link.value AS link FROM messages
              JOIN json_each(messages.links_json) AS link
-           WHERE messages.task_id = ? AND json_extract(link.value, '$.unlinkedAt') IS NOT NULL
+           WHERE messages.task_id = ? AND messages.handed_to_json IS NULL
+             AND json_extract(link.value, '$.unlinkedAt') IS NOT NULL
              AND json_extract(link.value, '$.toldAt') IS NULL
            ORDER BY messages.ordinal, link.key`;
 
@@ -415,6 +490,30 @@ const PERSON_TURN_EVENTS = [
   "request.skipped",
 ];
 
+/** A `message.sent` event's `handedTo`, as its row keeps it; undefined for none. */
+function keptHandedTo(given: unknown): KeptHandedTo | undefined {
+  if (typeof given !== "object" || given === null) return undefined;
+  const { botId, taskId } = given as Record<string, unknown>;
+  return typeof botId === "string" && typeof taskId === "string" ? { botId, taskId } : undefined;
+}
+
+/**
+ * The hand-off of a person's message to another bot: bound to that message, with no turn behind
+ * it, and to the first turn of the task it started, which the same write made just before. Its
+ * first answer comes back with no turn of its own (`reply_back` 2, as a reply whose wait ended).
+ */
+function handOff(db: DatabaseSync, event: StoredEvent, to: KeptHandedTo): void {
+  const first = db
+    .prepare("SELECT id FROM turns WHERE task_id = ? ORDER BY rowid LIMIT 1")
+    .get(to.taskId);
+  if (first === undefined) throw new Error(`${event.kind} hands its message to no turn`);
+  db.prepare(
+    `INSERT INTO handoffs (task_id, source_task_id, source_turn_id, source_message_id, tool,
+       bot_id, turn_id, reply_back)
+     VALUES (?, ?, NULL, ?, 'person', ?, ?, 2)`,
+  ).run(to.taskId, event.taskId, text(event, "messageId"), to.botId, String(first.id));
+}
+
 /** Built-in projectors, one an event kind. */
 export const PROJECTORS: Record<string, Projector> = {
   "task.created"(db, event) {
@@ -436,6 +535,7 @@ export const PROJECTORS: Record<string, Projector> = {
   "message.sent"(db, event) {
     const { missedRun, runsUsed } = event.payload;
     const line = event.payload.line ?? event.payload.limitLowered;
+    const handed = keptHandedTo(event.payload.handedTo);
     const files = Array.isArray(event.payload.files) ? (event.payload.files as TaskFile[]) : [];
     // A link's state is the record's each time it is read: it is not kept.
     const links = Array.isArray(event.payload.links)
@@ -445,8 +545,8 @@ export const PROJECTORS: Record<string, Projector> = {
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
          reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
-         person_id, allowed, runs_used, first_message_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         person_id, allowed, runs_used, first_message_id, handed_to_json)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -475,7 +575,9 @@ export const PROJECTORS: Record<string, Projector> = {
       ...speakerColumns(db, event.payload.speaker),
       typeof runsUsed === "number" ? runsUsed : null,
       typeof event.payload.firstMessageId === "string" ? event.payload.firstMessageId : null,
+      handed === undefined ? null : JSON.stringify(handed),
     );
+    if (handed !== undefined) handOff(db, event, handed);
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);

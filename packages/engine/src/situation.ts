@@ -15,7 +15,7 @@ import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
 import type { BotSetup, TurnClock } from "./turns/runner.ts";
 import type { Message, Task, UntoldUnlink } from "./types.ts";
-import type { ContextPart } from "./wire/frames.ts";
+import { reachesComputer, type ContextPart } from "./wire/frames.ts";
 import {
   guardMarks,
   mark,
@@ -328,7 +328,7 @@ export const botsToAsk = (bots: readonly BotRow[], botId: string, machine: strin
       bot.id !== botId &&
       bot.status !== "removed" &&
       !isClosedTo(bot.closedTo, botId) &&
-      (machine === undefined || bot.worksOn === machine),
+      reachesComputer(machine, bot.worksOn),
   );
 
 /** What the runner asks of the situation: the start text of a task's session, and each turn's note. */

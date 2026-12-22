@@ -169,8 +169,8 @@ function handoffsOfRow(row: Row): { handoffs?: HandoffOutcome[] } {
 const toHandoff = (row: Row): Handoff => ({
   taskId: String(row.task_id),
   sourceTaskId: String(row.source_task_id),
-  sourceTurnId: String(row.source_turn_id),
-  tool: row.tool === "start_task" ? "start_task" : "message_bot",
+  sourceTurnId: orNull(row.source_turn_id, String),
+  tool: row.tool === "start_task" || row.tool === "person" ? row.tool : "message_bot",
   botId: String(row.bot_id),
   turnId: orNull(row.turn_id, String),
   stop: orNull(row.stop, String) as HandoffStop | null,
@@ -938,9 +938,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "turn.cancelled"(db, event) {
     const messageId = value(event, "messageId");
-    // The folder it began in goes with it.
-    db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(value(event, "turnId"));
-    db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
+    // The folder it began in goes with it. The copy of a person's message handed to another bot,
+    // removed, has no turn here.
+    const { turnId } = event.payload;
+    if (typeof turnId === "string") {
+      db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(turnId);
+      db.prepare("DELETE FROM turns WHERE id = ?").run(turnId);
+    }
     // An answer an archive set aside stays, its question answered, for the task's next turn.
     if (event.payload.answerKept === true) return;
     // An answer the agent never had: its question is open again, as before it was answered.

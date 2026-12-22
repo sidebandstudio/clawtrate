@@ -188,6 +188,18 @@ export interface BotView {
 
 type Row = Record<string, unknown>;
 
+/**
+ * Why no message goes to a bot that is not ready, as the bot that asks and the person both read it:
+ * a bot's `message_bot`, and a person's message handed to it (`task.handTo`).
+ */
+export function whyNotReady(target: BotRow): string {
+  if (target.status === "removed") return `${target.name} was removed.`;
+  if (target.status === "creating") return `${target.name} is still being set up.`;
+  return target.failure === "missing"
+    ? `${target.name}'s folder is missing.`
+    : `${target.name} couldn't be set up.`;
+}
+
 export function missingFolderLine(bot: BotRow | undefined): string | undefined {
   if (bot?.missingFolder === undefined) return undefined;
   const { title, reason } = missingFolderWords(bot.name, bot.missingFolder);
