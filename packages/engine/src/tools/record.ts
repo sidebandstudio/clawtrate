@@ -10,6 +10,7 @@ import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
 import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
+import { personBegan, startPastLimit } from "../turns/run-limit.ts";
 import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
@@ -582,6 +583,12 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const depth =
       (source === undefined ? (parent.startedBy?.depth ?? 0) : turnDepth(state, source)) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
+    // Last, so its chat says its runs are used only when that alone stopped this.
+    const pastLimit = startPastLimit(state, target, command.at, {
+      fromBot: fromBot !== undefined,
+      persons: handoff !== undefined,
+    });
+    if (pastLimit !== undefined) return { refused: pastLimit };
     // A call that does not wait has the reply come back, unless the turn making it answers a reply
     // that came back: two bots never answer each other's replies on and on.
     const answering = source !== undefined && answersReply(state, source);
@@ -771,6 +778,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       taskId: made.target === "one-task" ? task.id : null,
       startedByTask: task.id,
       chainDepth: depth,
+      askedFor: personBegan(state, state.runningTurn(task.id)),
     };
     // Its runs carry the words of the turn that scheduled it.
     const speaker = carried(state, state.runningTurn(task.id)?.id);

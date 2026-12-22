@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
 import type { BriefView } from "./briefs/state.ts";
+import type { RunLimitView } from "./turns/run-limit.ts";
 import type { CallView } from "./calls/record.ts";
 import type { CheckInView } from "./checkins/state.ts";
 import type { ConnectionView } from "./connections/record.ts";
@@ -137,6 +138,7 @@ export interface StateView
   extends
     BotView,
     BriefView,
+    RunLimitView,
     MakeView,
     CheckInView,
     CallView,

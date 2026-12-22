@@ -20,6 +20,7 @@ import { MOVE_DECIDERS } from "./move.ts";
 import { PUT_DECIDERS } from "./tools/put.ts";
 import { TOOL_DECIDERS } from "./tools/record.ts";
 import { RETRY_DECIDERS } from "./turns/retry.ts";
+import { RUN_LIMIT_DECIDERS } from "./turns/run-limit.ts";
 import {
   FIRST_MESSAGE_FILES,
   firstMessage,
@@ -117,6 +118,7 @@ const BUILT_IN: Record<string, Decider> = {
 
   ...TURN_DECIDERS,
   ...RETRY_DECIDERS,
+  ...RUN_LIMIT_DECIDERS,
 
   /** A message reaches only a ready bot's task. */
   "message.send"(state, command, newId) {

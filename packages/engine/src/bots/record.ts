@@ -69,6 +69,7 @@ import {
   isOffered,
   AGENT_NAMES,
   NOT_OFFERED_LINE,
+  RUNS_A_DAY_MAX,
   type BotFailure,
   type BotPurged,
   type BotStatus,
@@ -84,6 +85,7 @@ import type { GivenReference } from "./references.ts";
 import type { FolderGone } from "./trash.ts";
 import { goneHandoffs, needsSubscription, stopTurn } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
+import { isRunsADay } from "../turns/run-limit.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
 
@@ -106,6 +108,8 @@ export interface BotRow {
   usesProfile: boolean;
   /** The other bots it takes no new task from; null when everyone may message it. */
   closedTo: BotClosedTo | null;
+  /** How many runs it may have in a day (`turns/run-limit.ts`); null for no limit. */
+  runsADay: number | null;
   /** What the engine stops it from doing; null when it has no rules. */
   rules: BotRules | null;
   /** What it does without asking, as a person answered "Always allow"; the rules still win. */
@@ -201,6 +205,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   permissions: String(row.permissions) as BotPermissions,
   closedTo:
     row.closed_to_json == null ? null : (JSON.parse(String(row.closed_to_json)) as BotClosedTo),
+  runsADay: row.runs_a_day == null ? null : Number(row.runs_a_day),
   rules: row.rules_json == null ? null : (JSON.parse(String(row.rules_json)) as BotRules),
   allowed:
     row.allowed_json == null ? [] : (JSON.parse(String(row.allowed_json)) as AllowedAction[]),
@@ -232,7 +237,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 /** A bot's usual columns. Reads that need its agent's list ask for it separately. */
 const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
   uses_profile, closed_to_json, rules_json, allowed_json, allowed_at_json, kept_always_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
-  previous_name, rename_id, commands_rev, picture_rev, instructions_rev, works_on, subscription_chosen, arrival_unconfirmed, arrived`;
+  previous_name, rename_id, commands_rev, picture_rev, instructions_rev, works_on, subscription_chosen, arrival_unconfirmed, arrived, runs_a_day`;
 
 /** A tool report, as `tools_json` keeps it. */
 export interface BotTools {
@@ -299,6 +304,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     permissions,
     usesProfile: row.usesProfile,
     ...withClosedTo(row.closedTo),
+    runsADay: row.runsADay,
     ...(row.rules === null
       ? {}
       : {
@@ -1053,6 +1059,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
               subscription: source.subscription,
               modelSubscription: source.modelSubscription,
               ...(source.rules === null ? {} : { rules: source.rules }),
+              ...(source.runsADay === null ? {} : { runsADay: source.runsADay }),
             },
           },
           mainTaskCreated(bot.id, newId()),
@@ -1132,6 +1139,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const rules = ruling ? checkRules(payload.rules) : null;
       if (rules !== null && "refused" in rules) return { refused: rules.refused };
       const ruled = { kind: "bot.ruled", payload: { botId: botIdOf(command), rules } };
+      // Null turns the limit off. What is going or waiting is never cut by a new one.
+      const limiting = "runsADay" in payload;
+      if (limiting && payload.runsADay !== null && !isRunsADay(payload.runsADay)) {
+        throw new BotError("invalid", `runs a day is a whole number from 1 to ${RUNS_A_DAY_MAX}`);
+      }
+      const limited = {
+        kind: "bot.limited",
+        payload: { botId: botIdOf(command), runsADay: payload.runsADay },
+      };
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
       // Only Remove: an action is added to the list by "Always allow" alone (`request.answer`).
@@ -1139,7 +1155,11 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const allowed = allowing ? checkAllowed(payload.allowed, row.allowed) : [];
       if ("refused" in allowed) return { refused: allowed.refused };
       const kept = { kind: "bot.allowed", payload: { botId: row.id, allowed } };
-      const recordOnly = [...(ruling ? [ruled] : []), ...(allowing ? [kept] : [])];
+      const recordOnly = [
+        ...(ruling ? [ruled] : []),
+        ...(allowing ? [kept] : []),
+        ...(limiting ? [limited] : []),
+      ];
       // `labelWas`, the label the field opened on (null for none): only the label is held to it.
       if ("labelWas" in payload && payload.labelWas !== row.label) {
         return { refused: BOT_LABEL_CHANGED };
@@ -1168,7 +1188,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         const starting = startingModel(state, subscription);
         if (starting !== null) change.model = starting;
       }
-      // Rules live in the record alone: nothing of the bot's files changes with them.
+      // Rules and the limit live in the record alone: nothing of the bot's files changes with them.
       if (
         Object.keys(change).length === 0 &&
         !closing &&
@@ -1618,12 +1638,12 @@ const keepChoice = (db: DatabaseSync, botId: string): void => {
 
 export const BOT_PROJECTORS: Record<string, Projector> = {
   /**
-   * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
-   * a copy's or a made bot's: its source's or its maker's. With `usesProfile` false, a made bot's
-   * whose maker has the profile off.
+   * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules` or
+   * `runsADay`, a copy's or a made bot's: its source's or its maker's. With `usesProfile` false, a
+   * made bot's whose maker has the profile off.
    */
   "bot.reserved": (db, event) => {
-    const { subscription, modelSubscription, rules, usesProfile } = event.payload;
+    const { subscription, modelSubscription, rules, usesProfile, runsADay } = event.payload;
     const bot = botOf(event);
     insertBot(
       db,
@@ -1634,6 +1654,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     );
     if (rules != null) {
       db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(JSON.stringify(rules), bot.id);
+    }
+    if (typeof runsADay === "number") {
+      db.prepare("UPDATE bots SET runs_a_day = ? WHERE id = ?").run(runsADay, bot.id);
     }
     if (usesProfile === false) {
       db.prepare("UPDATE bots SET uses_profile = 0 WHERE id = ?").run(bot.id);
@@ -1717,6 +1740,14 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const { botId, rules } = event.payload;
     db.prepare("UPDATE bots SET rules_json = ? WHERE id = ?").run(
       rules == null ? null : JSON.stringify(rules),
+      String(botId),
+    );
+  },
+  /** A person's `bot.update` naming `runsADay`: with a new bot's, the only writes of it. */
+  "bot.limited"(db, event) {
+    const { botId, runsADay } = event.payload;
+    db.prepare("UPDATE bots SET runs_a_day = ? WHERE id = ?").run(
+      typeof runsADay === "number" ? runsADay : null,
       String(botId),
     );
   },
@@ -1850,6 +1881,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare(`DELETE FROM handoffs WHERE source_task_id IN (${TASKS})`).run(id);
     db.prepare(`DELETE FROM retries WHERE task_id IN (${TASKS})`).run(id);
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
+    db.prepare("DELETE FROM deleted_runs WHERE bot_id = ?").run(id);
     // The higher of its two counts, kept so a bot made later under its id counts on from it.
     db.prepare(
       `INSERT INTO purged_picture_revs (bot_id, rev) SELECT id, MAX(picture_rev, instructions_rev)

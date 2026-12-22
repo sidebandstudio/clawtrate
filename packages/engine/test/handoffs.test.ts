@@ -682,12 +682,14 @@ describe("what a message_bot call asked (#3844)", () => {
     return { ada, bo, own };
   };
   /**
-   * The record as the release before 75 kept it, then opened. That release kept no chains, so
-   * this check clears them itself before the schema goes back; `meanwhile` changes it at 74.
+   * The record as the release before 75 kept it, then opened. That release kept no chains, nor a
+   * deleted task's runs or who asked for a routine's time, so this check clears them itself before
+   * the schema goes back; `meanwhile` changes it at 74.
    */
   const fromBefore75 = (e: ReturnType<typeof handoffs>, meanwhile?: (raw: DatabaseSync) => void) =>
     e.restart((raw) => {
-      raw.exec("UPDATE tasks SET chain_json = NULL; UPDATE check_ins SET chain_json = NULL;");
+      raw.exec(`UPDATE tasks SET chain_json = NULL; UPDATE check_ins SET chain_json = NULL;
+        DELETE FROM deleted_runs; UPDATE check_ins SET asked_for = 1;`);
       recordAt(raw, 74);
       meanwhile?.(raw);
     });

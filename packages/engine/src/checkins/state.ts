@@ -15,6 +15,7 @@ export type PauseReason = "person" | "imported" | "bot-removed";
 /**
  * `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here.
  * `skipped-away`: the machine its bot works on wasn't connected when it came due.
+ * `skipped-run-limit`: its bot had used its runs for the day (`turns/run-limit.ts`).
  */
 export type RunStatus =
   | "sent"
@@ -23,6 +24,7 @@ export type RunStatus =
   | "skipped-too-soon"
   | "skipped-no-subscription"
   | "skipped-away"
+  | "skipped-run-limit"
   | "failed";
 export type MadeBy = "person" | "bot" | "import";
 
@@ -185,6 +187,11 @@ export interface CheckInView {
   botMadeCheckIns(botId: string): number;
   /** Whether the person removed the check-in an import made from `sourceId`. */
   checkInSourceRemoved(sourceId: string): boolean;
+  /**
+   * Whether a person asked for the check-in's time: they set it, or their own message began the run
+   * in which the bot did. True for one from before the record kept it.
+   */
+  checkInAskedFor(id: string): boolean;
   /** The brief routine, not deleted, whose runs stay in the task; undefined for none. */
   briefOfTask(taskId: string): CheckIn | undefined;
   /** What the bot's last change to the routine through its tools replaced; undefined for none. */
@@ -247,6 +254,8 @@ export function checkInView(db: DatabaseSync): CheckInView {
     checkInSourceRemoved: (sourceId) =>
       db.prepare("SELECT 1 FROM removed_check_in_sources WHERE source_id = ?").get(sourceId) !==
       undefined,
+    checkInAskedFor: (id) =>
+      db.prepare("SELECT 1 FROM check_ins WHERE id = ? AND asked_for = 1").get(id) !== undefined,
     briefOfTask: (taskId) =>
       one(
         toCheckIn,
@@ -354,6 +363,7 @@ const COLUMNS: Record<string, { column: string; json?: boolean; flag?: boolean }
   purpose: { column: "purpose" },
   reads: { column: "reads_json", json: true },
   deliver: { column: "deliver_json", json: true },
+  askedFor: { column: "asked_for", flag: true },
 };
 
 function setFields(db: DatabaseSync, checkInId: string, fields: Payload): void {
@@ -382,12 +392,13 @@ const idOf = (event: StoredEvent): string => {
 
 export const CHECKIN_PROJECTORS: Record<string, Projector> = {
   "checkin.created"(db, event) {
-    const made = event.payload.checkIn as Omit<CheckIn, "createdAt">;
+    const made = event.payload.checkIn as Omit<CheckIn, "createdAt"> & { askedFor?: boolean };
     db.prepare(
       `INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
          paused_reason, next_run_at, made_by, source_id, created_at, task_id, started_by_task,
-         chain_depth, purpose, reads_json, deliver_json, change_id, chain_json, person_id, allowed)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         chain_depth, purpose, reads_json, deliver_json, change_id, chain_json, person_id, allowed,
+         asked_for)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       made.id,
       made.botId,
@@ -415,6 +426,7 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
         ? null
         : chainText(chainFrom(db, null, made.startedByTask, made.botId)),
       ...speakerColumns(db, event.payload.speaker),
+      made.askedFor === false ? 0 : 1,
     );
   },
   "checkin.changed"(db, event) {

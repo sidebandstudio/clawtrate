@@ -3,6 +3,7 @@
 // `.update` or `.remove`), so it makes that same write; the line goes in the bot's task in the
 // same commit. Undo is decided by the command that reverses it (`checkin.enable`, `.disable`,
 // `.update` or `.restore`), guarded by the change it undoes, and marks the line in the same commit.
+import { personBegan } from "../turns/run-limit.ts";
 import type { Decider, Decision, NewEvent, Payload, StateView } from "../types.ts";
 import {
   ROUTINE_CHANGES,
@@ -294,9 +295,20 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
     const reworded = made.events.some(
       (event) => event.kind === "checkin.changed" && event.payload.speaker !== undefined,
     );
+    // A new time is a person's only when their message began this run.
+    const askedFor = personBegan(state, state.runningTurn(task.id));
     const events: NewEvent[] = made.events.map((event) =>
-      event.kind === "checkin.changed" && event.payload.speaker !== undefined
-        ? { ...event, payload: { ...event.payload, speaker } }
+      event.kind === "checkin.changed"
+        ? {
+            ...event,
+            payload: {
+              ...event.payload,
+              ...(event.payload.speaker !== undefined && { speaker }),
+              ...(change === "schedule" && {
+                fields: { ...(event.payload.fields as Payload), askedFor },
+              }),
+            },
+          }
         : event,
     );
     if (asked.before !== undefined) {

@@ -13,7 +13,6 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { SCHEMA_VERSION } from "../src/schema.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { BEFORE_ALLOWED_AT } from "./helpers.ts";
 import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -360,9 +359,7 @@ describe("#4315: when a bot was allowed an action", () => {
     ];
     const db = new DatabaseSync(join(home, "record.sqlite"));
     try {
-      db.exec(
-        `${BEFORE_ALLOWED_AT} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
-      );
+      db.exec(`${BEFORE_ALLOWED_AT} UPDATE meta SET value = '88' WHERE key = 'schema_version';`);
       db.prepare("UPDATE bots SET allowed_json = ? WHERE id = ?").run(
         JSON.stringify([{ kind: "tool", tool: "mcp__mail__send" }, ...before]),
         botId,
@@ -599,9 +596,7 @@ describe("#4315: an agent program keeps no always of its own", () => {
       // This Mac's own card is the engine's: no program was told.
       const consent = JSON.stringify({ kind: "tool", computer: "consent" });
       answer.run(given("always_allow"), consent, "first", others);
-      db.exec(
-        `${BEFORE_ALLOWED_AT} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
-      );
+      db.exec(`${BEFORE_ALLOWED_AT} UPDATE meta SET value = '88' WHERE key = 'schema_version';`);
     } finally {
       db.close();
     }

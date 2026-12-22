@@ -124,6 +124,8 @@ export interface MovingBot {
   rules: unknown;
   /** Only "no bot may message it": a list names this engine's bots, which mean nothing there. */
   closedTo?: "all";
+  /** Its runs a day, when it has a limit; an engine from before it has none to set. */
+  runsADay?: number;
 }
 
 export interface MovingTask {
@@ -314,6 +316,7 @@ function settingsOf(row: BotRow, botsRoot: string, here: boolean): MovingBot | s
     usesProfile: row.usesProfile,
     rules: row.rules,
     ...(row.closedTo === "all" && { closedTo: "all" as const }),
+    ...(row.runsADay !== null && { runsADay: row.runsADay }),
   };
 }
 
@@ -709,7 +712,7 @@ export function moveLander(options: {
         if (row?.status !== "ready") break;
         if (back(row)) return { botId: row.id, arrived: true };
         landing(row);
-        const { model, effort, fast, permissions, usesProfile, rules, closedTo } = bot;
+        const { model, effort, fast, permissions, usesProfile, rules, closedTo, runsADay } = bot;
         taken("bot.update", {
           botId: row.id,
           model,
@@ -719,6 +722,7 @@ export function moveLander(options: {
           usesProfile,
           rules,
           ...(closedTo === "all" && { closedTo }),
+          ...(runsADay !== undefined && { runsADay }),
         });
         for (const task of tasks as unknown as MovingTask[]) {
           taken("import.task", {

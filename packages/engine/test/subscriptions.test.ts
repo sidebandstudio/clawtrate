@@ -1815,6 +1815,7 @@ describe("migration 11", () => {
       instructions_rev: 0,
       arrival_unconfirmed: 0,
       arrived: 0,
+      runs_a_day: null,
     };
     expect(rows).toEqual(
       before.map((row) => ({

@@ -415,15 +415,22 @@ describe("moving this computer's bots to the engine it joined", () => {
     const at = await thisComputerAndHome({ joined: true });
     const link = at.startLink();
     await at.allowed();
+    await command(at.mac.me, "bot.update", { botId: at.wren, runsADay: 12 });
 
     const moved = await link.running.move([at.wren]);
     expect(moved).toEqual([{ from: at.wren, botId: expect.any(String) }]);
     const { botId } = moved[0]!;
 
-    // The home has Wren on the subscription it ran on here, with its chats, memory and routine.
+    // The home has Wren on the subscription it ran on here, with its chats, memory and routine, and
+    // its daily run limit (#4319).
     const shell = await shellNow(at.home.me);
     expect(await wrenAtHome(at)).toEqual([
-      expect.objectContaining({ id: botId, status: "ready", subscription: "codex" }),
+      expect.objectContaining({
+        id: botId,
+        status: "ready",
+        subscription: "codex",
+        runsADay: 12,
+      }),
     ]);
     const tasks = shell.tasks.filter((task) => task.botId === botId);
     expect(tasks).toHaveLength(2);

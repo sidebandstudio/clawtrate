@@ -21,6 +21,7 @@ import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import { queueTurn, refreshTask, toRequest, TURN_PROJECTORS, turnView } from "./turns/state.ts";
 import { RETRY_PROJECTORS, retryView } from "./turns/retry.ts";
+import { runLimitView } from "./turns/run-limit.ts";
 import { speakerColumns, speakerFrom } from "./turns/speaker.ts";
 import type {
   LinkState,
@@ -162,6 +163,7 @@ const toMessage = (
   ...(row.missed_run_json == null
     ? {}
     : { missedRun: JSON.parse(String(row.missed_run_json)) as NonNullable<Message["missedRun"]> }),
+  ...(row.runs_used == null ? {} : { runsUsed: Number(row.runs_used) }),
   reactions: row.reactions_json == null ? [] : (JSON.parse(String(row.reactions_json)) as string[]),
   commandId: row.command_id == null ? null : String(row.command_id),
   ...(row.quotes_json == null
@@ -349,6 +351,7 @@ export function stateView(
         .all()
         .map(toRequest),
     ...retryView(db),
+    ...runLimitView(db),
     ...botView(db, botsRoot),
     ...makeView(db),
     ...importView(db),
@@ -408,7 +411,7 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
-    const { line, missedRun } = event.payload;
+    const { line, missedRun, runsUsed } = event.payload;
     const files = Array.isArray(event.payload.files) ? (event.payload.files as TaskFile[]) : [];
     // A link's state is the record's each time it is read: it is not kept.
     const links = Array.isArray(event.payload.links)
@@ -418,8 +421,8 @@ export const PROJECTORS: Record<string, Projector> = {
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
          reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
-         person_id, allowed)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         person_id, allowed, runs_used)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -446,15 +449,17 @@ export const PROJECTORS: Record<string, Projector> = {
       callOf(event.payload.call),
       missedRun == null ? null : JSON.stringify(missedRun),
       ...speakerColumns(db, event.payload.speaker),
+      typeof runsUsed === "number" ? runsUsed : null,
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
     const { startsTurn } = event.payload;
-    // A late message from another bot is news in its task. Returned answers of this bot
-    // follow the same read rule as its other answers, based on who follows the task.
+    // A late message from another bot is news in its task, and so is its bot's limit reached.
+    // Returned answers of this bot follow the same read rule as its other answers, based on who
+    // follows the task.
     const late = typeof event.payload.fromTask === "string" && typeof startsTurn !== "string";
-    if (late && event.payload.role === "person")
+    if ((late && event.payload.role === "person") || typeof runsUsed === "number")
       db.prepare("UPDATE tasks SET unread = 1, marked_unread_at = NULL WHERE id = ?").run(
         event.taskId,
       );
