@@ -8696,7 +8696,16 @@ describe("the iOS app", () => {
         // No effort of its own: the model's, Medium.
         await steps("engine-effort-open", [
           ...openProfile,
-          scrollTo(value("Medium"), "DOWN", SETTINGS_SCROLL_MS),
+          // On the folded Duo the first reported position can be under the bottom inset.
+          {
+            scrollUntilVisible: {
+              element: value("Medium"),
+              direction: "DOWN",
+              centerElement: true,
+              timeout: SETTINGS_SCROLL_MS,
+            },
+          },
+          still,
           waitFor(change, 30_000),
           tap(change),
           waitFor(high),

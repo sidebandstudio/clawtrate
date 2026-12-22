@@ -1348,9 +1348,9 @@ it("F-043 #3599: fast mode stays offered while the model is read and when its de
       view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
     // Shown, and held, while the model is read.
     await act(() => until(() => byId("bot-fast-mode").length > 0));
-    expect(byId("bot-fast-mode")[0]!.props.disabled).toBe(true);
+    expect(modifierOf(byId("bot-fast-mode")[0]!.props, "disabled")).toBe(true);
     await act(async () => read.resolve());
-    await act(() => until(() => byId("bot-fast-mode")[0]?.props.disabled === false));
+    await act(() => until(() => modifierOf(byId("bot-fast-mode")[0]!.props, "disabled") === false));
     model = "without fast";
     await act(async () => view!.unmount());
     await act(async () => {
@@ -1426,10 +1426,10 @@ it("F-043 #2074 #2243: a fast-mode press that raced a change to a model without 
     const byId = (id: string) =>
       view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
     await act(() => until(() => byId("bot-fast-mode").length > 0));
-    await act(async () => byId("bot-fast-mode")[0]!.props.onValueChange(true));
+    await act(async () => byId("bot-fast-mode")[0]!.props.onIsOnChange(true));
     await act(() => until(() => byId("bot-fast-mode-refused").length > 0));
     expect(byId("bot-fast-mode")).toHaveLength(0);
-    const refusal = () => byId("bot-fast-mode-refused")[0]?.props.children as string | undefined;
+    const refusal = () => shown(byId("bot-fast-mode-refused")[0]);
     expect(refusal()).toBe(
       "This model: no fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
     );
@@ -1526,9 +1526,9 @@ it("F-043 #2264 #2293: a fast-mode refusal names only the model it was for, hold
     });
     const byId = (id: string) =>
       view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
-    const refusal = () => byId("bot-fast-mode-refused")[0]?.props.children as string | undefined;
+    const refusal = () => shown(byId("bot-fast-mode-refused")[0]);
     await act(() => until(() => byId("bot-fast-mode").length > 0));
-    await act(async () => byId("bot-fast-mode")[0]!.props.onValueChange(true));
+    await act(async () => byId("bot-fast-mode")[0]!.props.onIsOnChange(true));
     await act(() => until(() => byId("bot-fast-mode-refused").length > 0));
     // While the refused model's details load the line names no model, never the one it replaced.
     await act(() => until(() => readModel.mock.calls.some(([, , ref]) => ref.model === "two")));

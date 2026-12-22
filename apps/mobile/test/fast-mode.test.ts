@@ -220,12 +220,12 @@ async function botView(admin: boolean, supportsFast = true) {
 it("F-043: the bot shows its setting below admin and writes nothing", async () => {
   const { send } = await botView(false);
   const toggle = host("bot-fast-mode");
-  expect(toggle.props).toMatchObject({ value: true, disabled: true });
-  expect(toggle.props.accessibilityState).toEqual({ checked: true, disabled: true });
-  expect(host("bot-fast-mode-line").children).toEqual([
+  expect(switched(toggle)).toEqual({ on: true, off: true });
+  expect(modifierOf(toggle.props, "accessibilityLabel")).toBe("Fast mode");
+  expect(modifierOf(host("bot-fast-mode-line").props, "accessibilityLabel")).toBe(
     `On by the gateway's default. ${FAST_MODE_COST}`,
-  ]);
-  await act(async () => toggle.props.onValueChange(false));
+  );
+  await act(async () => toggle.props.onIsOnChange(false));
   expect(send).not.toHaveBeenCalled();
 });
 
@@ -241,16 +241,16 @@ it("F-043: the bot writes exactly what was pressed and shows the confirmed confi
     const answer = deferred<void>();
     send.mockReturnValueOnce(answer.promise);
     readProfileSettings.mockResolvedValueOnce({ fast: on, gatewayFast: true });
-    const press = toggle().props.onValueChange;
+    const press = toggle().props.onIsOnChange;
     await act(async () => {
       press(on);
       press(!on);
     });
-    expect(toggle().props).toMatchObject({ value: on, disabled: true });
+    expect(switched(toggle())).toEqual({ on, off: true });
     expect(send).toHaveBeenLastCalledWith({ type: "setBotFastMode", botId: bot.id, on, stamp });
     await act(async () => answer.resolve());
-    expect(toggle().props).toMatchObject({ value: on, disabled: false });
-    expect(host("bot-fast-mode-line").children).toEqual([FAST_MODE_COST]);
+    expect(switched(toggle())).toEqual({ on, off: false });
+    expect(modifierOf(host("bot-fast-mode-line").props, "accessibilityLabel")).toBe(FAST_MODE_COST);
   }
   expect(send).toHaveBeenCalledTimes(2);
 });
@@ -258,19 +258,23 @@ it("F-043: the bot writes exactly what was pressed and shows the confirmed confi
 it("F-043: a refusal restores the gateway value and gives the reason", async () => {
   const { send } = await botView(true);
   send.mockRejectedValueOnce(new Error("The bot changed. Open it again."));
-  await act(async () => host("bot-fast-mode").props.onValueChange(false));
-  expect(host("bot-fast-mode").props).toMatchObject({ value: true, disabled: false });
-  expect(host("bot-fast-mode-line").children).toEqual([
+  await act(async () => host("bot-fast-mode").props.onIsOnChange(false));
+  expect(announce).toHaveBeenCalledWith(
     "Couldn't change fast mode: The bot changed. Open it again.",
-  ]);
+    { queue: true },
+  );
+  expect(switched(host("bot-fast-mode"))).toEqual({ on: true, off: false });
+  expect(modifierOf(host("bot-fast-mode-line").props, "accessibilityLabel")).toBe(
+    "Couldn't change fast mode: The bot changed. Open it again.",
+  );
 });
 
 it("#2264: a press that raced a change to a model with no fast mode says so in the switch's place, and where a model is chosen", async () => {
   const { send } = await botView(true);
   send.mockRejectedValueOnce(new Error(NO_FAST_MODE));
-  await act(async () => host("bot-fast-mode").props.onValueChange(true));
+  await act(async () => host("bot-fast-mode").props.onIsOnChange(true));
   expect(hosts("bot-fast-mode")).toHaveLength(0);
-  expect(host("bot-fast-mode-refused").children).toEqual([
+  expect(modifierOf(host("bot-fast-mode-refused").props, "accessibilityLabel")).toBe(
     "Garden Large: no fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
-  ]);
+  );
 });
