@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type AgentEvent,
+  type ScriptStep,
+} from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   createTurnRunner,
@@ -90,12 +95,18 @@ const turnOf = (result: ReturnType<typeof send>) => String(result.events[0]?.pay
 /** A pause of the scripted bot's that lasts until the test lets it go on (#4540). */
 const PAUSE = 60_000;
 
+/** A reply's last piece, that makes it whole. */
+const wholeReply = (event: AgentEvent) => event.type === "message" && !event.streaming;
+
 /**
  * A scripted bot whose `PAUSE` waits until `go`, `paused` resolving as it begins; its other pauses
  * take the clock's time. A whole reply said before `go` waits for it too, as a bot's last words
- * after a pause, or with `whole` false never comes.
+ * after a pause. What `unsaid` picks never comes.
  */
-function pausing(turns: readonly (readonly ScriptStep[])[], whole = true) {
+function pausing(
+  turns: readonly (readonly ScriptStep[])[],
+  unsaid: (event: AgentEvent) => boolean = () => false,
+) {
   let pause = () => {};
   const paused = new Promise<void>((resolve) => (pause = resolve));
   let gone = false;
@@ -124,8 +135,9 @@ function pausing(turns: readonly (readonly ScriptStep[])[], whole = true) {
       return {
         subscribe: (listener) =>
           session.subscribe((event) => {
-            if (gone || event.type !== "message" || event.streaming) return listener(event);
-            if (whole) void gate.then(() => listener(event));
+            if (unsaid(event)) return;
+            if (gone || !wholeReply(event)) return listener(event);
+            void gate.then(() => listener(event));
           }),
         startTurn: (turn) => session.startTurn(turn),
         steerTurn: (steer) => session.steerTurn(steer),
@@ -230,6 +242,7 @@ describe("turns", () => {
     /**
      * A reply's pieces half a second apart, then a pause until the test lets it go on, as the bot
      * of `pausing` says them; with no whole reply, its run ends or is ended with a piece held.
+     * `shown` is each piece the chat showed live.
      */
     const replyThenPause = (pieces = REPLY, apart = 500, whole = true) => {
       const made = pausing(
@@ -239,10 +252,14 @@ describe("turns", () => {
             { type: "pause", ms: PAUSE },
           ],
         ],
-        whole,
+        whole ? undefined : wholeReply,
       );
-      made.live.follow(made.taskId, () => made.clock.advance(apart));
-      return made;
+      const shown: string[] = [];
+      made.live.follow(made.taskId, (piece) => {
+        shown.push(piece.text);
+        made.clock.advance(apart);
+      });
+      return { ...made, shown };
     };
     /** From now on nothing more is written for the task, however long it waits. */
     const nothingAfter = (
@@ -339,38 +356,116 @@ describe("turns", () => {
       expect(writes(record, taskId)).toEqual([replySoFar(1), replySoFar(4)]);
     });
 
-    it("#4540: nothing held is written once its run has ended", async () => {
-      // Its reply is never whole: the run ends with a piece held.
-      const made = pausing([[{ type: "say", pieces: REPLY }]], false);
-      const { record, clock, worker, taskId } = made;
-      made.live.follow(taskId, () => clock.advance(500));
-      send(record, taskId);
-      await worker.drain();
-      expect(record.snapshot(taskId).turns).toMatchObject([{ status: "finished" }]);
+    /** The kinds written for the task, in order, from its first piece of a reply or a thought. */
+    const kinds = (record: EngineRecord, taskId: string) =>
+      record
+        .eventsAfter(0, { taskId })
+        .map((event) => event.kind)
+        .filter((kind) => ["bot.message", "item.changed", "turn.ended"].includes(kind));
+
+    it("#4567: a reply stopped within two seconds of its last write keeps every word shown live, written before its end", async () => {
+      const { record, clock, worker, paused, taskId, shown } = replyThenPause(REPLY, 500, false);
+      const turnId = turnOf(send(record, taskId));
+      const drained = worker.drain();
+      await paused;
       expect(writes(record, taskId)).toEqual([replySoFar(1)]);
+      command(record, "turn.stop", { turnId });
+      await drained;
+
+      expect(record.snapshot(taskId).turns).toMatchObject([{ status: "stopped" }]);
+      // A device that opens the chat now reads all it was shown.
+      expect(shown.at(-1)).toBe(replySoFar(3));
+      expect(record.snapshot(taskId).messages[1]?.text).toBe(replySoFar(3));
+      expect(writes(record, taskId)).toEqual([replySoFar(1), replySoFar(3)]);
+      expect(kinds(record, taskId)).toEqual(["bot.message", "bot.message", "turn.ended"]);
       nothingAfter(record, taskId, clock);
     });
 
-    it("#4540: nothing held is written once its run was stopped", async () => {
-      const { record, clock, worker, paused, taskId } = replyThenPause(REPLY, 500, false);
+    it("#4567: a reply whose run failed keeps every word shown live, written before its end", async () => {
+      const failed = { kind: "other", message: "Could not finish." } as const;
+      const made = pausing(
+        [
+          [
+            { type: "say", pieces: REPLY },
+            { type: "end", outcome: "failed", failure: failed },
+          ],
+        ],
+        wholeReply,
+      );
+      const { record, clock, worker, taskId } = made;
+      const shown: string[] = [];
+      made.live.follow(taskId, (piece) => {
+        shown.push(piece.text);
+        clock.advance(500);
+      });
+      send(record, taskId);
+      await worker.drain();
+
+      expect(record.snapshot(taskId).turns).toMatchObject([{ status: "failed" }]);
+      expect(shown.at(-1)).toBe(replySoFar(3));
+      expect(record.snapshot(taskId).messages[1]?.text).toBe(replySoFar(3));
+      expect(kinds(record, taskId)).toEqual(["bot.message", "bot.message", "turn.ended"]);
+      nothingAfter(record, taskId, clock);
+    });
+
+    it("#4567: a thought whose run was stopped keeps all of it, written before its end", async () => {
+      // As a program that never says its thought ended.
+      const { record, clock, worker, paused, taskId } = pausing(
+        [
+          [
+            { ...thought, detail: thoughtSoFar(1) },
+            { type: "pause", ms: 500 },
+            { ...thought, detail: thoughtSoFar(2) },
+            { type: "pause", ms: 500 },
+            { ...thought, detail: thoughtSoFar(3) },
+            { type: "pause", ms: PAUSE },
+          ],
+        ],
+        (event) => event.type === "work_item" && event.status !== "running",
+      );
       const turnId = turnOf(send(record, taskId));
       const drained = worker.drain();
       await paused;
       command(record, "turn.stop", { turnId });
       await drained;
+
       expect(record.snapshot(taskId).turns).toMatchObject([{ status: "stopped" }]);
-      expect(writes(record, taskId)).toEqual([replySoFar(1)]);
+      expect(record.snapshot(taskId).items[0]?.detail).toBe(thoughtSoFar(3));
+      expect(kinds(record, taskId)).toEqual(["item.changed", "item.changed", "turn.ended"]);
       nothingAfter(record, taskId, clock);
     });
 
-    it("#4540: nothing held is written once the engine has closed", async () => {
-      const { record, clock, worker, runner, paused, taskId } = replyThenPause(REPLY, 500, false);
+    it("#4567: a whole reply is kept as it is when its run ends right after it", async () => {
+      const { record, clock, worker, paused, go, taskId } = replyThenPause();
+      send(record, taskId);
+      const drained = worker.drain();
+      await paused;
+      // Its last words, and then its end, come within two seconds of a piece held.
+      go();
+      await drained;
+
+      expect(record.snapshot(taskId).turns).toMatchObject([{ status: "finished" }]);
+      expect(record.snapshot(taskId).messages[1]).toMatchObject({
+        text: replySoFar(4),
+        status: "whole",
+      });
+      expect(writes(record, taskId)).toEqual([replySoFar(1), replySoFar(4)]);
+      nothingAfter(record, taskId, clock);
+    });
+
+    it("#4567: a reply going on as the engine closes keeps every word shown live", async () => {
+      const { record, clock, worker, runner, paused, taskId, shown } = replyThenPause(
+        REPLY,
+        500,
+        false,
+      );
       send(record, taskId);
       void worker.drain();
       await paused;
       await runner.close();
+      expect(record.snapshot(taskId).messages[1]?.text).toBe(shown.at(-1));
+      expect(writes(record, taskId)).toEqual([replySoFar(1), replySoFar(3)]);
       nothingAfter(record, taskId, clock);
-      expect(writes(record, taskId)).toEqual([replySoFar(1)]);
     });
   });
 

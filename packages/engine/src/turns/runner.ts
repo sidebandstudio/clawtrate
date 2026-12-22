@@ -941,6 +941,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (held?.machine !== undefined && !turn.ended) {
       turn.kept += Buffer.byteLength(JSON.stringify(payload));
       if (turn.kept > KEPT_A_TURN) {
+        // Past it, nothing more is written: a piece held is not written as it ends.
+        dropUnwritten(turn);
         finish(turn, "failed", { kind: "other" }, SENT_TOO_MUCH);
         void closeSession(turn.taskId, held);
         return undefined;
@@ -1105,6 +1107,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     };
     turn.unwritten.set(id, later);
   };
+  /**
+   * Its pieces not written yet are written now, each as it would have been: as its run ends, before
+   * the end is recorded, the words the person saw are kept.
+   */
+  const writeUnwritten = (turn: Running): void => {
+    for (const [id, later] of turn.unwritten) {
+      later.cancel();
+      turn.unwritten.delete(id);
+      later.write();
+    }
+  };
   /** Its pieces not written yet are never written: the one id's, or all of the turn's. */
   const dropUnwritten = (turn: Running, id?: string): void => {
     for (const [each, later] of turn.unwritten) {
@@ -1124,7 +1137,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.ended = true;
     turn.stopWait?.();
     turn.delegated?.cancel();
-    dropUnwritten(turn);
+    // However it ends: what was shown live, its last piece included, stays.
+    writeUnwritten(turn);
     // A time without its zone would be read in this computer's: it is taken as none.
     const resetsAt = failure?.kind === "usage_limit" ? zonedTime(failure.resetsAt) : NaN;
     const detail =
@@ -2707,7 +2721,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       closing = true;
       unsubscribe();
       stopLimitCheck();
-      for (const turn of active.values()) dropUnwritten(turn);
+      // A run still going as the engine closes keeps what it showed, as one that ends now does.
+      for (const turn of active.values()) writeUnwritten(turn);
       let cancel = () => {};
       const giveUp = new Promise<void>(
         (resolve) => (cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve)),
