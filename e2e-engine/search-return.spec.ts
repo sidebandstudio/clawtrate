@@ -5,7 +5,7 @@
 // and a result opened changes nothing in any chat's draft, character for character. With
 // CLAWTRATE_SEARCH_PICTURES set to a folder, the results and the message landed on are also saved
 // there as pictures: at 1440 wide and at phone width, dark and then light. A message taller than
-// the chat is landed on at its top, its ring going when its chat is left; a message hit on a file
+// the chat is landed on at the words searched for (#3972), its ring going when its chat is left; a message hit on a file
 // delivery lands on the delivery; a hit only in a sent quote rings the whole message; a hit in a
 // bot-started task's brief lands on the brief; and a hit in a progress note inside a folded run opens
 // the fold and lands on the note, whether the run has ended or goes on, and stays there when the run
@@ -134,17 +134,24 @@ async function picture(page: Page, name: string) {
   await settled(page);
 }
 
-/** A tall message landed on: at its top, below the header, ringed. */
-async function landedAtTop(page: Page) {
+/** A tall message landed on: ringed, the row that says the word in view below the header. */
+async function landedAtWords(page: Page) {
   const tall = unit(page, `the ${TALL} goes in the blue box`);
   await expect(tall).toHaveAttribute("data-found", "ring");
   const header = (await page.locator(".conversation-header").boundingBox())!;
   const view = (await transcript(page).boundingBox())!;
-  const box = (await tall.boundingBox())!;
-  // Taller than the chat, its top is in view under the header, and its end below the view.
-  expect(box.height).toBeGreaterThan(view.height);
-  expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
-  expect(box.y).toBeLessThan(view.y + view.height / 2);
+  expect((await tall.boundingBox())!.height).toBeGreaterThan(view.height);
+  const words = await page.evaluate(() => {
+    const registry = CSS.highlights as unknown as Map<string, Set<Range>>;
+    const boxes = [...(registry.get("clawtrate-found") ?? [])].map((range) => {
+      const { top, bottom } = range.getBoundingClientRect();
+      return { top, bottom };
+    });
+    return boxes;
+  });
+  expect(words).toHaveLength(1);
+  expect(words[0]!.top).toBeGreaterThanOrEqual(header.y + header.height);
+  expect(words[0]!.bottom).toBeLessThanOrEqual(view.y + view.height);
   await expect(tall).toHaveAttribute("data-found", "ring");
 }
 
@@ -281,14 +288,14 @@ test("#3852: at phone width, a result in another chat leaves both chats' drafts 
   await expect(composer(page)).toHaveValue(DRAFT);
 });
 
-test("#3876: a tall message is landed on at its top, and its ring goes when its chat is left", async ({
+test("#3876: a tall message is landed on at the words searched for, and its ring goes when its chat is left", async ({
   page,
 }) => {
   await openChat(page, "Main");
   await search(page, TALL);
   await page.keyboard.press("Enter");
   await expect(palette(page)).toHaveCount(0);
-  await landedAtTop(page);
+  await landedAtWords(page);
   await picture(page, "search-tall");
   // Another chat and back: no ring, and nothing restores it.
   const tasks = page.getByRole("list", { name: "Pip's tasks" });
@@ -305,7 +312,7 @@ test("#3876: a tall message is landed on at its top, and its ring goes when its 
   await expect(palette(page).getByTestId("search-announcer")).not.toHaveText("");
   await page.keyboard.press("Enter");
   await expect(palette(page)).toHaveCount(0);
-  await landedAtTop(page);
+  await landedAtWords(page);
 });
 
 test("#3852: after another search, the ring stays and Search opens with the words last opened", async ({

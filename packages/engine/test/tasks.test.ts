@@ -5,6 +5,8 @@ import {
   createTurnRunner,
   ENGINE_PROTOCOL,
   EXCERPT_CHARS,
+  EXCERPT_MESSAGE_CHARS,
+  EXCERPT_READ_CHARS,
   FOLLOW_PAGE,
   Live,
   PREVIEW_MAX_CHARS,
@@ -882,6 +884,109 @@ describe("text cut short", () => {
     const long = `Begin${"-".repeat(EXCERPT_CHARS)}End`;
     say(record, taskId, `Lead words here. ${long} and after`);
     expect(search(long.toUpperCase())[0]).toMatch(/^…Begin-/);
+  });
+
+  /** The newest message that says `term`, as Search answers it: its excerpt, and whether plain. */
+  const found = (message: string, term: string) => {
+    const record = testRecord();
+    say(record, newTask(record, 1000, "bot-1", "Search"), message);
+    const answer = record.readers()["messages.search"]?.({ text: term });
+    const [hit] = (answer as { value: { hits: { excerpt: string; excerptPlain?: true }[] } }).value
+      .hits;
+    return hit;
+  };
+
+  it("#3972: a search excerpt keeps code as it is written, and drops its fences and language", () => {
+    const fence = "```";
+    expect(
+      found(
+        `Run this:\n\n${fence}${fence}py\nname = "__init__"\nmark = "${fence}"\n${fence}${fence}\n\nThen rest.`,
+        "init",
+      ),
+    ).toMatchObject({
+      excerpt: `Run this: name = "__init__" mark = "${fence}" Then rest.`,
+      excerptPlain: true,
+    });
+    expect(found("~~~linenums\ndef __init__(*args): pass\n~~~", "args")?.excerpt).toBe(
+      "def __init__(*args): pass",
+    );
+    expect(found("- `__init__`\n- `*args`\n", "init")?.excerpt).toBe("__init__ *args");
+  });
+
+  it("#3972: a search excerpt has no heading, emphasis, link address or table marks", () => {
+    const message =
+      "## The *garden* plan\n\n> **Water** the [ferns](https://example.com/ferns) and ~~moss~~.[^1]\n\n" +
+      "| Bed | Turn |\n| --- | :---: |\n| North | Mon\\|Tue |\n\n1. Rake\n2. Sow\n\n[^1]: Twice.\n";
+    expect(found(message, "garden")).toMatchObject({
+      excerpt: "The garden plan Water the ferns and moss. Bed Turn North Mon|Tue Rake Sow Twice.",
+      excerptPlain: true,
+    });
+    // Marks that are the message's own words stay.
+    expect(found("Is 2 * 3 * 4 in snake_case_name?", "snake")?.excerpt).toBe(
+      "Is 2 * 3 * 4 in snake_case_name?",
+    );
+  });
+
+  it("#3972: a search excerpt cut inside a long code block is still read as code", () => {
+    const lines = Array.from({ length: 60 }, (_, n) => `step_${n} = __run__(*args_${n})`);
+    const hit = found(`Here:\n\n~~~python\n${lines.join("\n")}\n~~~\n`, "args_40");
+    expect(hit?.excerpt).toContain("step_40 = __run__(*args_40)");
+    expect(hit?.excerptPlain).toBe(true);
+  });
+
+  it("#3972: words found only in a link's address still answer, from the message's start", () => {
+    expect(found("See [the notes](https://example.com/heron) today", "heron")?.excerpt).toBe(
+      "See the notes today",
+    );
+  });
+
+  /** Each hit's excerpt for "heron" in one read, newest first. */
+  const herons = (messages: readonly string[]) => {
+    const record = testRecord();
+    const taskId = newTask(record, 1000, "bot-1", "Search");
+    messages.forEach((message, n) => say(record, taskId, message, 1100 + n));
+    const answer = record.readers()["messages.search"]?.({ text: "heron" });
+    return (answer as { value: { hits: { excerpt: string; excerptPlain?: true }[] } }).value.hits;
+  };
+
+  it("#3972: a search never reads the Markdown of a message over 32 KiB, and cuts it as it is written", () => {
+    const hits = herons(["The **older** heron", `The **long** heron ${"x".repeat(40 * 1024)}`]);
+    expect(hits[0]?.excerpt).toMatch(/^The \*\*long\*\* heron/);
+    expect(hits[0]).not.toHaveProperty("excerptPlain");
+    expect(hits[1]).toMatchObject({ excerpt: "The older heron", excerptPlain: true });
+  });
+
+  it("#3972: a search answers soon when a long message is all marks that never close", () => {
+    const marks = "a**b ".repeat((128 * 1024) / 5);
+    const from = performance.now();
+    const [hit] = herons([`The heron ${marks}`]);
+    // Wide enough for a slow machine; read as Markdown, it takes more than twice this.
+    expect(performance.now() - from).toBeLessThan(5000);
+    expect(hit?.excerpt).toMatch(/^The heron a\*\*b/);
+  });
+
+  it("#3972: one read of a search parses a bounded length of Markdown in all, newest first", () => {
+    const start = "The **long** heron ";
+    const long = start + "x".repeat(EXCERPT_MESSAGE_CHARS - start.length);
+    const most = EXCERPT_READ_CHARS / EXCERPT_MESSAGE_CHARS;
+    const hits = herons(Array.from({ length: most + 1 }, () => long));
+    expect(hits.map((hit) => hit.excerptPlain === true)).toEqual([
+      ...Array.from({ length: most }, () => true),
+      false,
+    ]);
+  });
+
+  it("#3972: a long token's underscores are never read as emphasis in a search excerpt", () => {
+    // Made up, a device token's length: 43 characters. A device hides its own only as written.
+    const token = "_X7pZm-_test_-token-0000-made-up-ABCDEFGHI_";
+    expect(token).toHaveLength(43);
+    expect(found(`The token is ${token} for now`, "token is")?.excerpt).toBe(
+      `The token is ${token} for now`,
+    );
+    // Whole in code, it is still read as emphasis where it is said plainly.
+    const twice = `The token is ${token}, or \`${token}\`.`;
+    expect(found(twice, "token is")?.excerpt).toBe(twice);
+    expect(found(twice, "token is")).not.toHaveProperty("excerptPlain");
   });
 });
 

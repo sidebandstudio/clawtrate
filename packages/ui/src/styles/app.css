@@ -3436,15 +3436,44 @@ button.thread-link:hover {
 }
 
 /* Matches darken or lighten the text's own surface, so they read on every
-   bubble, yours included; the current one more strongly. */
+   bubble, yours included; the current one more strongly. The words searched for
+   in the message a result opened are marked the same way. */
 .transcript::highlight(clawtrate-find),
-:where([data-host="web"]) .transcript ::highlight(clawtrate-find) {
+.transcript::highlight(clawtrate-found),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-find),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-found) {
   background-color: color-mix(in srgb, currentColor 16%, transparent);
 }
 
 .transcript::highlight(clawtrate-find-current),
 :where([data-host="web"]) .transcript ::highlight(clawtrate-find-current) {
   background-color: color-mix(in srgb, currentColor 32%, transparent);
+}
+
+/* Your own bubble names its text's colour: a mark's `currentColor` can be painted as the chat's,
+   which hardly shows there. A held message has the chat's colours. A little weaker than in the
+   chat, so the bubble's text keeps 4.5:1 on it; the current one swaps the bubble's two colours,
+   since no stronger mark keeps that. */
+.msg[data-role="user"]:not([data-pending="held"]) .bubble::highlight(clawtrate-find),
+.msg[data-role="user"]:not([data-pending="held"]) .bubble::highlight(clawtrate-found),
+:where([data-host="web"])
+  .msg[data-role="user"]:not([data-pending="held"])
+  .bubble
+  ::highlight(clawtrate-find),
+:where([data-host="web"])
+  .msg[data-role="user"]:not([data-pending="held"])
+  .bubble
+  ::highlight(clawtrate-found) {
+  background-color: color-mix(in srgb, var(--bubble-user-text) 14%, transparent);
+}
+
+.msg[data-role="user"]:not([data-pending="held"]) .bubble::highlight(clawtrate-find-current),
+:where([data-host="web"])
+  .msg[data-role="user"]:not([data-pending="held"])
+  .bubble
+  ::highlight(clawtrate-find-current) {
+  background-color: var(--bubble-user-text);
+  color: var(--bubble-user);
 }
 
 .form-error .button {
