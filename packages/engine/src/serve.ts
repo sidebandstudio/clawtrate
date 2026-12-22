@@ -390,9 +390,13 @@ async function ask(
   return answer;
 }
 
+/** What ends `pair` before it is done, as Ctrl-C does. */
+const ENDS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+
 /**
  * Asks for a code. Run as root, it first shows the engine that the administrator asks
- * (`administrator.ts`), and the code never waits for a yes.
+ * (`administrator.ts`), and the code never waits for a yes. An engine from before that makes no
+ * device wait: it is asked as ever.
  */
 async function askCode(
   where: { home: string; given: string | undefined; platform: NodeJS.Platform },
@@ -401,18 +405,36 @@ async function askCode(
   refused: (reason: string) => Error | undefined = () => undefined,
 ): Promise<ControlAnswer & { ok: true }> {
   if (options.euid !== 0) return ask(where, request, refused);
-  const challenge = (await ask(where, { request: "challenge" })).challenge as string;
+  const before = new Error("This engine makes no challenge.");
+  let challenge: string;
+  try {
+    const answer = await ask(where, { request: "challenge" }, (reason) =>
+      reason === "unknown request" ? before : undefined,
+    );
+    challenge = answer.challenge as string;
+  } catch (error) {
+    if (error === before) return ask(where, request, refused);
+    throw error;
+  }
+  const unconfirmed = () =>
+    new Refusal(
+      "The engine couldn't confirm that the computer's administrator ran this. No code was made.",
+      "not-administrator",
+    );
   const remove = writeProof(challenge, options.proofFolder);
+  if (remove === undefined) throw unconfirmed();
+  // The person can't remove a file root left in /tmp, so none stays when `pair` is ended.
+  const ended = (signal: NodeJS.Signals) => {
+    remove();
+    process.kill(process.pid, signal);
+  };
+  for (const signal of ENDS) process.once(signal, ended);
   try {
     return await ask(where, { ...request, admin: challenge }, (reason) =>
-      reason === "not-administrator"
-        ? new Refusal(
-            "The engine couldn't confirm that the computer's administrator ran this. No code was made.",
-            "not-administrator",
-          )
-        : refused(reason),
+      reason === "not-administrator" ? unconfirmed() : refused(reason),
     );
   } finally {
+    for (const signal of ENDS) process.off(signal, ended);
     remove();
   }
 }

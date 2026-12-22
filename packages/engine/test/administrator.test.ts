@@ -10,13 +10,14 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { Writable } from "node:stream";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { administratorProofs, writeProof } from "../src/administrator.ts";
-import { launcherFile } from "../src/control-client.ts";
+import { controlPath, launcherFile } from "../src/control-client.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { Refusal } from "../src/refusal.ts";
 import { runPair, SERVE_FILE, servedCommand } from "../src/serve.ts";
@@ -50,6 +51,24 @@ async function pair(home: string, folder: string, euid: number, flags = ["--here
   const platform = process.platform;
   await runPair({ argv, personHome: home, platform, stdout, euid, proofFolder: folder });
   return JSON.parse(text) as { code: string; host?: string };
+}
+
+/** Something else on an engine's control socket, answering each request with what `answer` gives. */
+async function standIn(
+  answer: (request: { request: string }) => object | Promise<object>,
+): Promise<{ home: string; asked: () => object[] }> {
+  const home = tempDir("home-");
+  const asked: object[] = [];
+  const server = createServer((socket) => {
+    socket.once("data", async (line) => {
+      const request = JSON.parse(String(line)) as { request: string };
+      asked.push(request);
+      socket.end(`${JSON.stringify(await answer(request))}\n`);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(controlPath(home), resolve));
+  onTestFinished(() => void server.close());
+  return { home, asked: () => asked };
 }
 
 /** What a device that gives `code` is sent first. */
@@ -137,6 +156,62 @@ describe("#4124: pair by the administrator", () => {
     writeProof(late, folder);
     clock.advance(30_000);
     expect(proofs.proven(late)).toBe(false);
+  });
+
+  it("#4124: a proof is written only for a challenge as the engine makes one", () => {
+    const folder = join(tempDir("proof-"), "tmp");
+    mkdirSync(folder);
+    for (const challenge of ["x/../../escaped", "/../escaped", "0".repeat(31), "0".repeat(33), 7])
+      expect(writeProof(challenge, folder)).toBeUndefined();
+    expect(writeProof(`${"0".repeat(32)}\n`, folder)).toBeUndefined();
+    expect(readdirSync(join(folder, ".."), { recursive: true })).toEqual(["tmp"]);
+    writeProof("0".repeat(32), folder)!();
+    expect(readdirSync(folder)).toEqual([]);
+  });
+
+  it("#4124: something else answering on the socket gets no file written, and pair says no code was made", async () => {
+    const folder = tempDir("proof-");
+    const { home, asked } = await standIn(() => ({ ok: true, challenge: "x/../../escaped" }));
+    await expect(pair(home, folder, 0)).rejects.toMatchObject({ reason: "not-administrator" });
+    expect(readdirSync(folder)).toEqual([]);
+    expect(asked()).toEqual([{ request: "challenge" }]);
+  });
+
+  it("#4124: pair stopped while it waits for its code leaves no proof", async () => {
+    const folder = tempDir("proof-");
+    let answer = (_: object): void => {};
+    const { home, asked } = await standIn(({ request }) =>
+      request === "challenge"
+        ? { ok: true, challenge: "0".repeat(32) }
+        : new Promise<object>((resolve) => (answer = resolve)),
+    );
+    const killed = vi.spyOn(process, "kill").mockReturnValue(true);
+    onTestFinished(() => killed.mockRestore());
+    for (const [times, signal] of (["SIGINT", "SIGTERM", "SIGHUP"] as const).entries()) {
+      const others = process.listeners(signal);
+      const made = pair(home, folder, 0);
+      await vi.waitFor(() => expect(asked()).toHaveLength(2 * times + 2));
+      expect(readdirSync(folder)).toHaveLength(1);
+      const [ended] = process.listeners(signal).filter((each) => !others.includes(each));
+      ended!(signal);
+      expect(readdirSync(folder)).toEqual([]);
+      expect(killed).toHaveBeenLastCalledWith(process.pid, signal);
+      answer({ ok: true, code: "c", codeId: "i", expiresAt: 0, port: 1, engineId: "e" });
+      await made;
+      expect(process.listeners(signal)).toEqual(others);
+    }
+  });
+
+  it("#4124: an engine from before is asked for a code as ever", async () => {
+    const folder = tempDir("proof-");
+    const { home, asked } = await standIn(({ request }) =>
+      request === "code"
+        ? { ok: true, code: "c", codeId: "i", expiresAt: 0, port: 1, engineId: "e" }
+        : { ok: false, reason: "unknown request" },
+    );
+    expect(await pair(home, folder, 0)).toMatchObject({ code: "c" });
+    expect(asked()).toEqual([{ request: "challenge" }, { request: "code", host: null }]);
+    expect(readdirSync(folder)).toEqual([]);
   });
 
   it("#4124: root writes nothing in the person's home", async () => {

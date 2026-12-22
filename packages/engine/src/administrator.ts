@@ -1,5 +1,5 @@
-// How the engine knows the computer's administrator ran `pair`. A program cannot ask who opened
-// the control socket, so `pair`, run with `sudo`, shows it instead: it asks the engine for a
+// How the engine knows the computer's administrator ran `pair`. Node.js can't say who opened the
+// control socket, so `pair`, run with `sudo`, shows it instead: it asks the engine for a
 // challenge, writes it into a new file in /tmp, then asks for its code. Only the administrator
 // (root) can make a file root owns, and no file root already owns says the challenge: one moved
 // or linked there is refused. `pair` removes the file at once; nothing is written in the person's
@@ -12,7 +12,7 @@ import {
   fstatSync,
   openSync,
   readFileSync,
-  unlinkSync,
+  rmSync,
   writeSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -29,6 +29,9 @@ export const ROOT_PROOF: ProofPlace = { folder: "/tmp", owner: 0 };
 export const CHALLENGE_MS = 30_000;
 /** At most this many are good at once; another drops the oldest. */
 const MAX_CHALLENGES = 4;
+
+/** A challenge as the engine makes one. */
+const CHALLENGE = /^[0-9a-f]{32}$/;
 
 const proofFile = (folder: string, challenge: string): string =>
   join(folder, `clawtrate-pair-${challenge}`);
@@ -75,17 +78,28 @@ export function administratorProofs(
   };
 }
 
-/** `pair`'s side: writes the proof of `challenge`, and returns what removes it. */
-export function writeProof(challenge: string, folder = ROOT_PROOF.folder): () => void {
+/**
+ * `pair`'s side: writes the proof of `challenge`, and returns what removes it. The challenge names a
+ * file, so nothing is written for one that isn't as the engine makes it: undefined then.
+ */
+export function writeProof(
+  challenge: unknown,
+  folder = ROOT_PROOF.folder,
+): (() => void) | undefined {
+  if (typeof challenge !== "string" || !CHALLENGE.test(challenge)) return undefined;
   const path = proofFile(folder, challenge);
+  const remove = () => rmSync(path, { force: true });
   const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW;
   const fd = openSync(path, flags, 0o644);
   try {
     // Readable by the engine's user whatever root's umask is.
     fchmodSync(fd, 0o644);
     writeSync(fd, challenge);
+  } catch (error) {
+    remove();
+    throw error;
   } finally {
     closeSync(fd);
   }
-  return () => unlinkSync(path);
+  return remove;
 }

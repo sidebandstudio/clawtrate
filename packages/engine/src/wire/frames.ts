@@ -2919,8 +2919,8 @@ export type ServerFrame =
    */
   /**
    * With `command`, what the computer's administrator types there to let it in with no yes
-   * (`servedCommand`), from `~`; absent unless the engine is packaged and its program and
-   * home are in the person's home.
+   * (`servedCommand`), from `~`; absent when the engine isn't packaged, or its home, or both its
+   * program and a launcher that leads to it, are outside the person's home.
    */
   | { t: "join.waiting"; expiresAt: number; command?: string }
   /** `declined`: a no, or sharing turned off; `expired`: no answer came in time. */
