@@ -114,17 +114,24 @@ import {
   signedInBack,
   type AgentsPage,
 } from "./setup/agents-page.ts";
+import { useHeldCreates } from "./bots/held-creates.ts";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
 import {
   askBecame,
   askTaken,
-  createsLeftFor,
+  createFailed,
   draftHere,
+  draftTaken,
   heldAskFor,
+  keptAttempt,
+  madeAway,
   madeBotNow,
   madeBotOf,
+  notMadeStill,
+  openFrom,
   type HeldAsk,
   type HeldDraft,
+  type NotMade,
 } from "./bots/first-request.ts";
 import {
   askAnswered,
@@ -579,16 +586,16 @@ export function Shell({
   // request not sent yet is kept for its engine and bot (#3734): another bot never clears it.
   const [setupAsks, setSetupAsks] = useState<readonly HeldAsk[]>([]);
   // Words typed in New bot's request that no press sent: put in that conversation's message field
-  // once, never sent (#3734). Kept for the bot as its engine made it, as the asks are.
-  const [heldDraft, setHeldDraft] = useState<HeldDraft | null>(null);
+  // once, never sent (#3734). Each bot's own, kept for it as its engine made it, as the asks are.
+  const [heldDrafts, setHeldDrafts] = useState<readonly HeldDraft[]>([]);
   /** First-run setup's last step, for the first bot just made: where it works (BotComputer). */
   const [botComputer, setBotComputer] = useState<string | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);
   const setupBridge = useBridge();
-  // Another home can have the same bot and task ids before the first message goes out.
+  // Another home can have the same bot and task ids before the first message goes out: an ask to
+  // set up ends here. A first request stays for its own engine and bot, as unsent words do (#3934).
   const stillOnSetupHome = useMachineChange(state.botHomeId ?? null, () => {
-    setSetupAsks([]);
-    setHeldDraft(null);
+    setSetupAsks((held) => held.filter((each) => each.ask.request === true));
     setFirstConversation(null);
     setFirstPromptedTarget(null);
   });
@@ -605,7 +612,62 @@ export function Shell({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [selection.selectBot],
   );
-  const askSetup = (key: string, { ask, bot }: HeldAsk) => {
+  const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [openedHome, setOpenedHome] = useState(botHomeId);
+  if (openedHome !== botHomeId) {
+    setOpenedHome(botHomeId);
+    setRefusals(new Map());
+  }
+  const opens = useRef({ count: 0, latest: new Map<string, number>() });
+  const setRefusal = useCallback((key: string, error: string | null) => {
+    setRefusals((now) => {
+      if ((now.get(key) ?? null) === error) return now;
+      const next = new Map(now);
+      if (error === null) next.delete(key);
+      else next.set(key, error);
+      return next;
+    });
+  }, []);
+  const open = useCallback(
+    (key: string, preview = false): Promise<void> => {
+      const asked = (opens.current.count += 1);
+      opens.current.latest.set(key, asked);
+      const settle = (error: string | null) => {
+        if (bridge.getState().botHomeId !== botHomeId || opens.current.latest.get(key) !== asked)
+          return;
+        // Settled: any answer still to come is to an earlier open, and is ignored without it.
+        opens.current.latest.delete(key);
+        setRefusal(key, error);
+      };
+      return send({
+        type: "openSession",
+        key,
+        ...(preview ? { preview: true as const } : {}),
+      }).then(
+        () => settle(null),
+        (error: unknown) => settle(error instanceof Error ? error.message : String(error)),
+      );
+    },
+    [send, setRefusal, bridge, botHomeId],
+  );
+  const shown = useRef<string | null>(null);
+  // Known before the effect below closes the chat a result was opened from.
+  const leftKey = left && left.task.key !== left.at ? left.task.key : null;
+  const heldOpen = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    heldOpen.current = leftKey;
+  }, [leftKey]);
+  /** Done showing a task: closed, or kept while there is room when the way back goes to it. */
+  const doneWith = useCallback(
+    (key: string) =>
+      void send(
+        heldOpen.current === key
+          ? { type: "openSession", key, preview: true, spare: true }
+          : { type: "closeSession", key },
+      ).catch(() => {}),
+    [send],
+  );
+  const askSetup = (key: string, { ask, bot, away }: HeldAsk) => {
     if (!stillOnSetupHome() || setupBridge.getState().botHomeId !== state.botHomeId) return;
     // Only to the bot it was made for, on its engine, as that engine made it.
     if (madeBotNow(bot, setupBridge.getState()) !== "here") return;
@@ -617,6 +679,10 @@ export function Shell({
     if (!going) return setSetupAsks((held) => askBecame(held, ask, null));
     const sending: SetupAsk = { ...going, state: "sending" };
     setSetupAsks((held) => askBecame(held, ask, sending));
+    // A message goes only to a task this window holds open. One whose chat isn't shown is held as
+    // a preview until it went, so the chat this window remembers stays.
+    const holds = away === true && shown.current !== key;
+    if (holds) void open(key, true);
     void sendSetup(
       going,
       key,
@@ -627,15 +693,38 @@ export function Shell({
       // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
       const kept = askAnswered(going, next);
       setSetupAsks((held) => askBecame(held, sending, kept));
+      if (holds && shown.current !== key && stillOnSetupHome()) doneWith(key);
     });
   };
-  // A Create sent to another engine, New bot's or first setup's, ends once the window is on this
-  // one (#3734): nothing is tried, offered or sent for it later. New bot's words stay in its draft,
-  // and nothing of first setup's goes into it.
-  const engineNow = state.connection.gatewayId;
+  // A bot made once New bot was closed (#3932): what it is to be sent is held for it as any is,
+  // and nothing opens.
+  useEffect(
+    () =>
+      madeAway.set(({ bot: made, ask, draft }) => {
+        if (ask) setSetupAsks((held) => [...held, { ask, bot: made, away: true }]);
+        if (draft) setHeldDrafts((held) => draftTaken(held, draft, made));
+        return true;
+      }),
+    [],
+  );
+  // Its request goes once the window is connected and the bot's main conversation is listed;
+  // refused, it is offered there.
+  const mainOf = ({ bot: made }: HeldAsk) =>
+    state.tasksByBot[made.botId]?.find((task) => task.isMain === true)?.key;
+  const awayAsk = setupAsks.find(
+    (each) =>
+      state.connection.status === "connected" &&
+      each.away === true &&
+      each.ask.state === "send" &&
+      madeBotNow(each.bot, state) === "here" &&
+      mainOf(each) !== undefined,
+  );
   useEffect(() => {
-    if (engineNow !== null) createsLeftFor(engineNow);
-  }, [engineNow]);
+    const key = awayAsk && mainOf(awayAsk);
+    if (awayAsk && key) askSetup(key, awayAsk);
+    // Once per ask: the ask itself moves the state on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awayAsk]);
   // The ask the open bot's main conversation shows or sends: the one held for it as it was made,
   // on this engine. One for a bot removed, or made again under its id, is never offered.
   const heldAsk = bot ? heldAskFor(setupAsks, state, bot.id) : null;
@@ -799,8 +888,47 @@ export function Shell({
     (state.accounts.creation?.status === "partial" || state.accounts.creation?.uncertain === true);
   const openNewBot = useCallback(() => {
     if (firstRunOn) setFirstPromptedTarget(firstTarget);
-    setNewBot(!multipleHomes && (firstRunOn || finishingFirstBot) ? "first" : "regular");
-  }, [firstRunOn, finishingFirstBot, firstTarget, multipleHomes]);
+    // First setup's Create that couldn't be confirmed waits there, whatever bots there are since.
+    const waits = keptAttempt(firstGateway, true)?.told === true;
+    setNewBot(waits || (!multipleHomes && (firstRunOn || finishingFirstBot)) ? "first" : "regular");
+  }, [firstRunOn, finishingFirstBot, firstTarget, firstGateway, multipleHomes]);
+  // A Create that failed with New bot closed is said where a refused action is, once no dialog
+  // covers it (#3931), and only on its engine: New bot opens with what was typed.
+  const [notMade, setNotMade] = useState<readonly NotMade[]>([]);
+  useEffect(
+    () =>
+      createFailed.set((failed) => {
+        setNotMade((said) => [...said.filter(notMadeStill), failed]);
+        return true;
+      }),
+    [],
+  );
+  // A Create no dialog holds, New bot's or first setup's, finishes by itself on its own engine:
+  // after both effects above, so one due as the window opens finds who takes what it leaves.
+  useHeldCreates(setupBridge, state);
+  const saying =
+    dialogShown || inert || themeNotice.notice
+      ? undefined
+      : notMade.find((each) => each.on === state.connection.gatewayId && notMadeStill(each));
+  useEffect(() => {
+    if (saying === undefined) return;
+    themeNotice.tell({
+      text: saying.why,
+      tone: "danger",
+      action: {
+        label: "New bot",
+        onSelect: () => {
+          openFrom(saying);
+          setNewBot(saying.first ? "first" : "regular");
+        },
+      },
+      on: saying.on,
+      still: () => notMadeStill(saying),
+    });
+    setNotMade((said) => said.filter((each) => each !== saying));
+    // Once each: told, it is out of the list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saying]);
   const mac = isMac();
   useEffect(() => {
     // A dialog waiting behind Settings isn't shown: search opens over Settings as ever.
@@ -953,61 +1081,6 @@ export function Shell({
     });
     return () => cancelAnimationFrame(frame);
   }, [newBot, botComputer, taskKey, bot?.id, interactive, firstTarget, view, composerAsks]);
-  const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [openedHome, setOpenedHome] = useState(botHomeId);
-  if (openedHome !== botHomeId) {
-    setOpenedHome(botHomeId);
-    setRefusals(new Map());
-  }
-  const opens = useRef({ count: 0, latest: new Map<string, number>() });
-  const setRefusal = useCallback((key: string, error: string | null) => {
-    setRefusals((now) => {
-      if ((now.get(key) ?? null) === error) return now;
-      const next = new Map(now);
-      if (error === null) next.delete(key);
-      else next.set(key, error);
-      return next;
-    });
-  }, []);
-  const open = useCallback(
-    (key: string, preview = false): Promise<void> => {
-      const asked = (opens.current.count += 1);
-      opens.current.latest.set(key, asked);
-      const settle = (error: string | null) => {
-        if (bridge.getState().botHomeId !== botHomeId || opens.current.latest.get(key) !== asked)
-          return;
-        // Settled: any answer still to come is to an earlier open, and is ignored without it.
-        opens.current.latest.delete(key);
-        setRefusal(key, error);
-      };
-      return send({
-        type: "openSession",
-        key,
-        ...(preview ? { preview: true as const } : {}),
-      }).then(
-        () => settle(null),
-        (error: unknown) => settle(error instanceof Error ? error.message : String(error)),
-      );
-    },
-    [send, setRefusal, bridge, botHomeId],
-  );
-  const shown = useRef<string | null>(null);
-  // Known before the effect below closes the chat a result was opened from.
-  const leftKey = left && left.task.key !== left.at ? left.task.key : null;
-  const heldOpen = useRef<string | null>(null);
-  useLayoutEffect(() => {
-    heldOpen.current = leftKey;
-  }, [leftKey]);
-  /** Done showing a task: closed, or kept while there is room when the way back goes to it. */
-  const doneWith = useCallback(
-    (key: string) =>
-      void send(
-        heldOpen.current === key
-          ? { type: "openSession", key, preview: true, spare: true }
-          : { type: "closeSession", key },
-      ).catch(() => {}),
-    [send],
-  );
   useEffect(() => {
     if (!taskKey) return;
     shown.current = taskKey;
@@ -2213,15 +2286,14 @@ export function Shell({
     onePane && (settingsShown ? settingsShows === "section" : !cover && view === "detail");
   const aboveComposer = railHidden && !settingsShown && !routines;
   const noticeSlot = railHidden && !aboveComposer;
+  const told = themeNotice.notice;
   const studioNotice = (
     <>
-      {themeNotice.notice && (
-        <RailNoticeLine
-          notice={themeNotice.notice}
-          dismiss={themeNotice.dismiss}
-          onHold={themeNotice.hold}
-        />
-      )}
+      {told &&
+        (told.on === undefined || told.on === state.connection.gatewayId) &&
+        told.still?.() !== false && (
+          <RailNoticeLine notice={told} dismiss={themeNotice.dismiss} onHold={themeNotice.hold} />
+        )}
       <StudioNotice open={() => onOpenSettings("appearance")} />
       <ThemePanelNotice />
     </>
@@ -2458,7 +2530,7 @@ export function Shell({
                               }
                             : null
                         }
-                        unsentDraft={task?.isMain ? draftHere(heldDraft, bot?.id, state) : null}
+                        unsentDraft={task?.isMain ? draftHere(heldDrafts, bot?.id, state) : null}
                       />
                     </WorkLinksContext.Provider>
                   </ThreadLinksContext.Provider>
@@ -2586,7 +2658,7 @@ export function Shell({
               const on = setup?.stamp?.gatewayId ?? state.connection.gatewayId;
               const madeBot = { on, botId: id, made: made ?? madeBotOf(id, on, state).made };
               setSetupAsks((held) => askTaken(held, setup ?? null, madeBot));
-              setHeldDraft(unsent ? { draft: unsent, bot: madeBot } : null);
+              if (unsent) setHeldDrafts((held) => draftTaken(held, unsent, madeBot));
               focusCreatedComposer.current = { botId: id, target: firstTarget };
               setNewBot(null);
               if (key) selection.selectTask(id, key);
