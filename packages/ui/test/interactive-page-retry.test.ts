@@ -10,7 +10,7 @@ type Instance = {
   props: Record<string, unknown> & { children?: unknown };
   findAll(test: (node: Instance) => boolean): Instance[];
 };
-type Renderer = { root: Instance; unmount(): void };
+type Renderer = { root: Instance; update(element: unknown): void; unmount(): void };
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
@@ -140,6 +140,70 @@ describe("an interactive page that starts after its time", () => {
     expect(all((node) => node.props.role === "status")).toHaveLength(0);
     expect(frames().map((node) => node.props.title)).toEqual(["Trail map"]);
     expect(onFailed).not.toHaveBeenCalled();
+  });
+});
+
+describe("a page still starting past its time, where it can't be seen", () => {
+  const frame = { contentWindow: { postMessage() {} } };
+  const say = (data: object) =>
+    act(async () => {
+      for (const heard of [...hearing])
+        heard({ source: frame.contentWindow, data: { clawtratePage: true, ...data } });
+    });
+  const frames = () => all((node) => node.type === "iframe");
+  const heights: number[] = [];
+  const onHeight = (height: number) => void heights.push(height);
+  const onLate = vi.fn();
+  const onStarted = vi.fn();
+  async function surface(away: boolean) {
+    const { PageSurface } = await import("../src/work/InteractivePage.tsx");
+    const element = createElement(PageSurface, {
+      source: "<p>Hi</p>",
+      title: "Trail map",
+      away,
+      onClose: () => {},
+      onHeight,
+      onLate,
+      onStarted,
+    });
+    if (tree) return act(async () => tree!.update(element));
+    await act(async () => {
+      tree = create(element, { createNodeMock: () => frame });
+    });
+    await act(() => vi.dynamicImportSettled());
+  }
+  const startLate = async () => {
+    loads.failing = 0;
+    heights.length = 0;
+    onLate.mockClear();
+    onStarted.mockClear();
+    vi.useFakeTimers();
+    await surface(false);
+    expect(frames().map((node) => node.props.inert)).toEqual([false]);
+    await act(async () => void vi.advanceTimersByTime(10_000));
+  };
+
+  it("#4391: Tab doesn't reach a page still starting under the note that says so", async () => {
+    await startLate();
+    expect(all((node) => node.props.role === "status")).toHaveLength(1);
+    expect(frames().map((node) => node.props.inert)).toEqual([true]);
+    await say({ height: 300 });
+    expect(frames().map((node) => node.props.inert)).toEqual([false]);
+  });
+
+  it("#4391: a revision past its time goes on starting under the version drawn in its place, and says how tall it is once it is drawn", async () => {
+    await startLate();
+    expect(onLate).toHaveBeenCalledTimes(1);
+    await surface(true);
+    expect(all((node) => node.props.role === "status")).toHaveLength(0);
+    expect(frames().map((node) => node.props.inert)).toEqual([true]);
+    await say({ height: 300 });
+    await say({ started: true });
+    expect(onStarted).toHaveBeenCalledTimes(1);
+    expect(heights).toEqual([]);
+    await surface(false);
+    expect(heights).toEqual([300]);
+    expect(frames().map((node) => node.props.inert)).toEqual([false]);
   });
 });
 
