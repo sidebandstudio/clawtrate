@@ -3,6 +3,7 @@ import {
   requireOrdinaryBuild,
 } from "../../packages/engine/scripts/computer-build.ts";
 import { desktopEntries } from "./packaging/desktop-vite.ts";
+import { linkTeam } from "./packaging/signing.ts";
 import { defineConfig } from "electron-vite";
 import { engineDefines, updateDefines, withCommit } from "./packaging/update-defines.ts";
 
@@ -30,7 +31,7 @@ export default defineConfig({
     // from the build's environment (update-defines.ts, `engineDefines`).
     define: {
       ...entries.main?.define,
-      ...computerDefines(),
+      ...computerDefines(linkTeam(buildEnv)),
       ...updateDefines(buildEnv, new Date()),
       ...engineDefines(buildEnv),
       ...offerUnreleased(process.argv[2] === "dev" ? "serve" : "build"),

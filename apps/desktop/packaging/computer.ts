@@ -55,7 +55,7 @@ function stageDriver(helpers: string) {
   }
 }
 
-export function stageComputer(helpers: string, proof?: ComputerProof) {
+export function stageComputer(helpers: string, team: string | null, proof?: ComputerProof) {
   stageDriver(helpers);
   execFileSync("/usr/bin/xcrun", [
     "clang",
@@ -68,8 +68,8 @@ export function stageComputer(helpers: string, proof?: ComputerProof) {
     "-arch",
     "x86_64",
     "-mmacosx-version-min=12.0",
-    ...(proof
-      ? [...linkDefinitions(proof.team, "desktop", proof), "-framework", "Security", "-lbsm"]
+    ...(team
+      ? [...linkDefinitions(team, "desktop", proof), "-framework", "Security", "-lbsm"]
       : []),
     "-framework",
     "Foundation",

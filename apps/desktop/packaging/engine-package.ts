@@ -687,9 +687,8 @@ async function buildEngine(
     stop(`The built engine does not say it is ${version}.`);
   if (reported.team !== team) stop(`The built engine does not say its team is ${team ?? "null"}.`);
   if (
-    proof
-      ? reported.feed !== proof.origin + "/engine/feed.json" || reported.computerLink !== 1
-      : reported.computerLink !== undefined
+    (proof && reported.feed !== proof.origin + "/engine/feed.json") ||
+    reported.computerLink !== (team ? 1 : undefined)
   )
     stop("The engine has the wrong computer connection or feed.");
   return engine;
