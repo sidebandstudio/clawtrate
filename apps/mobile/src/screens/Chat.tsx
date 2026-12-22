@@ -816,7 +816,7 @@ function RowView({
     case "engine-line":
       return <EngineLine words={row} />;
     case "bot-line":
-      return <BotLine line={row.line} maker={row.maker} />;
+      return <BotLine line={row.line} maker={row.maker} makerId={row.makerId} />;
     case "event":
       return <SystemLine line={row.text} />;
     case "running":

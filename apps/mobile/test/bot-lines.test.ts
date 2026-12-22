@@ -1,5 +1,5 @@
-// A bot's own lines in a chat on iPhone on the engine: the line it wrote when it made a bot, and its
-// own rename. Their words and when each button shows are the desktop's shared ones
+// A bot's own lines in a chat on iPhone on the engine: the line it wrote when it made a bot, its
+// own rename, and its move of a bot to another agent, subscription or model. Their words and when each button shows are the desktop's shared ones
 // (`packages/ui/src/bots/line-words.ts`); each press sends the command the desktop's does. Every
 // name and text is invented.
 
@@ -61,6 +61,30 @@ const RENAMED: Extract<EngineLine, { kind: "bot-renamed" }> = {
   renameId: "r1",
   from: "Disk Bot",
   to: "Otto",
+  undone: false,
+};
+const CODEX = {
+  agent: "codex",
+  subscriptionId: "codex",
+  subscription: null,
+  modelId: null,
+  model: null,
+  effort: null,
+} as const;
+const MOVED: Extract<EngineLine, { kind: "runs-on-changed" }> = {
+  kind: "runs-on-changed",
+  botId: "pip",
+  changeId: "c1",
+  bot: "Pip",
+  from: CODEX,
+  to: {
+    ...CODEX,
+    agent: "claude",
+    subscriptionId: "work",
+    subscription: "Work",
+    modelId: "opus",
+    model: "Opus",
+  },
   undone: false,
 };
 
@@ -127,7 +151,7 @@ async function draw(
           createElement(
             ThreadLinksContext.Provider,
             { value: links },
-            createElement(BotLine, { line: line as never, maker: "Otto" }),
+            createElement(BotLine, { line: line as never, maker: "Otto", makerId: "otto" }),
           ),
         ),
       ),
@@ -263,6 +287,41 @@ describe("the rename line on iPhone", () => {
   it("offers no Undo to someone who may not change bots, or for a rename that isn't the bot's latest", async () => {
     expect((await draw(RENAMED, stateWith(false))).buttons()).toEqual([]);
     expect((await draw({ ...RENAMED, renameId: "r0" })).buttons()).toEqual([]);
+  });
+});
+
+describe("a bot's move to another model on iPhone", () => {
+  it("#4125: says who moved which bot to what, in the Mac's words, with Undo: back to what it ran on", async () => {
+    const line = await draw(MOVED);
+    expect(line.words()).toBe("Otto moved Pip to Opus on Claude Code (Work).");
+    expect(line.buttons()).toEqual(["Undo: back to Codex"]);
+    const itself = await draw({ ...MOVED, botId: "otto", bot: "Otto" });
+    expect(itself.words()).toBe("Otto moved itself to Opus on Claude Code (Work).");
+  });
+
+  it("#4125: Undo sends the engine's undo for that move and says what it puts back; a refused one says why, without Undo", async () => {
+    const line = await draw(MOVED);
+    await line.press("runs-on-line-undo");
+    expect(line.sent).toEqual([{ type: "undoRunsOn", botId: "pip", changeId: "c1", stamp: STAMP }]);
+    expect(line.words()).toBe("Putting back Codex…");
+    expect(line.buttons()).toEqual([]);
+    const refused = await draw(MOVED, stateWith(), async () => {
+      throw new Error("That bot's model changed again after this, so it was left as it is.");
+    });
+    await refused.press("runs-on-line-undo");
+    expect(refused.words()).toBe(
+      "Otto moved Pip to Opus on Claude Code (Work). Undo didn't go through: That bot's model changed again after this, so it was left as it is.",
+    );
+    expect(refused.buttons()).toEqual([]);
+  });
+
+  it("#4125: offers Undo only where the connection has manage, and none once undone", async () => {
+    // `canAdmin` is the connection's `manage` scope, as the engine's client folds it.
+    expect((await draw(MOVED, stateWith(true))).buttons()).toEqual(["Undo: back to Codex"]);
+    expect((await draw(MOVED, stateWith(false))).buttons()).toEqual([]);
+    const undone = await draw({ ...MOVED, undone: true });
+    expect(undone.words()).toBe("Otto moved Pip back to Codex.");
+    expect(undone.buttons()).toEqual([]);
   });
 });
 
