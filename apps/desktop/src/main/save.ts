@@ -105,7 +105,6 @@ export function markDownloaded(
   limitMs = MARK_TIMEOUT_MS,
 ): Promise<void> {
   if (platform !== "darwin") return Promise.resolve();
-  const args = ["-w", "-s", "--", "com.apple.quarantine", downloadMark(now), path];
   return new Promise((resolve) => {
     const timer = setTimeout(resolve, limitMs);
     const done = () => {
@@ -113,7 +112,13 @@ export function markDownloaded(
       resolve();
     };
     Promise.resolve()
-      .then(() => run("/usr/bin/xattr", args, limitMs))
+      .then(() =>
+        run(
+          "/usr/bin/xattr",
+          ["-w", "-s", "--", "com.apple.quarantine", downloadMark(now), path],
+          limitMs,
+        ),
+      )
       .then(done, done);
   });
 }
