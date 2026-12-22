@@ -59,7 +59,7 @@ import {
   type EffectHandler,
   type WorkerOptions,
 } from "../worker.ts";
-import { checkInText, fromBotText, fromOwnTaskText, unfinishedText } from "../tools/record.ts";
+import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
 import { ownWritten } from "../tools/written.ts";
 import { givenInstructions, madeOn } from "./made-on.ts";
 import { ruledOutAccess } from "../tools/google.ts";
@@ -2622,11 +2622,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? brief.text
             : sentFrom !== undefined
               ? fromOwnTaskText(sentFrom.title, sentFrom.taskId, body)
-              : message.unfinished !== undefined
-                ? unfinishedText(from?.name, body)
-                : message.fromBot
-                  ? fromBotText(from?.name, body)
-                  : body,
+              : message.fromBot
+                ? fromBotText(from?.name, body)
+                : body,
         files: attached,
         ...(links.length > 0 && { links }),
         ...(context.length === 0 ? {} : { context: context.join("\n\n") }),

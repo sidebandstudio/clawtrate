@@ -342,18 +342,6 @@ export function fromOwnTaskText(title: string | undefined, taskId: string, body:
   return `${label}\n${marked(body)}`;
 }
 
-/**
- * The engine's word that the bot `name` ended the run it was asked for without finishing, as the
- * agent that asked is given it: no words of that bot's, nor the person's.
- */
-export function unfinishedText(name: string | undefined, body: string): string {
-  const whose = name === undefined ? "a bot since removed" : `the bot ${guardMark(name)}`;
-  return (
-    `A line from Clawtrate about what you asked ${whose}, not from that bot or the person. ` +
-    `Finish with what you have, and say what is missing:\n${marked(body)}`
-  );
-}
-
 /** `body` in the marked block; no mark inside it, the ending one included, reads as a mark. */
 const marked = (body: string): string => `${OPEN_MARK}\n${guardMark(body)}\n${CLOSE_MARK}`;
 
