@@ -327,11 +327,16 @@ function folderChanged(
   });
 }
 
-/** Marks a bot that was missing its folder ready again once its own folder is back at its path. */
+/**
+ * Marks a ready bot whose folder is gone missing, and a bot that was missing its folder ready again
+ * once its own folder is back at its path.
+ */
 export function recheckFolder(record: EngineRecord, botsRoot: string, botId: string): void {
   const row = record.view((state) => state.bot(botId));
-  if (row?.failure === "missing" && folderIdentity(botsRoot, row) === "own")
-    folderChanged(record, botId, "own");
+  if (row?.status !== "ready" && row?.failure !== "missing") return;
+  const identity = folderIdentity(botsRoot, row);
+  if (identity === (row.failure === "missing" ? "own" : "missing"))
+    folderChanged(record, botId, identity);
 }
 
 /** What a bot runs on, as the record has it: everything of `BotSetup` but its folder and text. */

@@ -41,8 +41,8 @@ export function createCheckInScheduler(options: {
   record: EngineRecord;
   clock: SchedulerClock;
   /**
-   * Looks at the bot's folder again before its routine fires, so a folder put back since it was
-   * found missing runs the routine instead of failing it, and a one-time one is not used up.
+   * Looks at the bot's folder again before its routine fires: a folder gone marks the bot missing,
+   * and one put back since it was found missing runs the routine instead of failing it.
    */
   recheckBot?: (botId: string) => void;
   /** The name of the machine the bot works on when that isn't connected now, else undefined. */

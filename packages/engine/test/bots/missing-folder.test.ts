@@ -189,35 +189,54 @@ describe("a bot missing its folder", () => {
     },
   );
 
-  it("#3035: a one-time routine due while its bot is missing its folder keeps its run until the bot is ready", () => {
-    let checkInId = "";
-    const { botsRoot, record } = missingBot((ready) => {
+  it.each([
+    ["is already marked missing", true],
+    ["is ready and the routine is the first to find its folder gone", false],
+  ] as const)(
+    "#3035: a one-time routine whose bot %s waits across a restart and runs exactly once when the folder is back",
+    (_, marked) => {
+      const path = recordPath();
+      const botsRoot = tempDir("bots-");
+      let record = testRecord(path, { botsRoot });
       const schedule = { kind: "once", at: T0 + HOUR };
       const created = commit(
-        ready,
+        record,
         "checkin.create",
         { botId: BOT_ID, name: "Morning", text: "Plan the day.", schedule },
         "checkin-1",
       );
-      checkInId = created.receipt.made[0]!;
-    });
-    let now = T0 + HOUR;
-    const scheduler = createCheckInScheduler({
-      record,
-      clock: { now: () => now, after: () => () => {} },
-      recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
-    });
-    expect(scheduler.tick()).toBe(0);
-    expect(scheduler.tick()).toBe(0);
-    expect(record.view((state) => state.checkIn(checkInId))).toMatchObject({
-      enabled: true,
-      nextRunAt: T0 + HOUR,
-    });
-    putBack(botsRoot, true);
-    now += HOUR;
-    expect(scheduler.tick()).toBe(1);
-    expect(record.view((state) => state.checkIn(checkInId))).toMatchObject({ enabled: false });
-  });
+      const checkInId = created.receipt.made[0]!;
+      if (marked) commit(record, "bot.folder", { botId: BOT_ID, missing: true }, "folder-1");
+      expect(record.view((state) => state.bot(BOT_ID)?.status)).toBe(marked ? "failed" : "ready");
+      let now = T0 + HOUR;
+      const scheduler = () =>
+        createCheckInScheduler({
+          record,
+          clock: { now: () => now, after: () => () => {} },
+          recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+        });
+      const waiting = { enabled: true, nextRunAt: T0 + HOUR };
+      expect(scheduler().tick()).toBe(0);
+      expect(record.view((state) => state.bot(BOT_ID))).toMatchObject({ failure: "missing" });
+      expect(record.view((state) => state.checkIn(checkInId))).toMatchObject(waiting);
+      record.close();
+      record = testRecord(path, { botsRoot });
+      checkBots({ record, botsRoot });
+      now += HOUR;
+      expect(scheduler().tick()).toBe(0);
+      expect(record.view((state) => state.checkIn(checkInId))).toMatchObject(waiting);
+      putBack(botsRoot, true);
+      now += HOUR;
+      const after = scheduler();
+      expect(after.tick()).toBe(1);
+      now += HOUR;
+      expect(after.tick()).toBe(0);
+      expect(record.view((state) => state.checkIn(checkInId))).toMatchObject({ enabled: false });
+      const runs = record.readers()["checkin.runs"]!({ checkInId, limit: 200 });
+      expect(runs).toMatchObject({ value: { runs: [{ status: "sent" }] } });
+      expect((runs as { value: { runs: unknown[] } }).value.runs).toHaveLength(1);
+    },
+  );
 });
 
 it.each([
