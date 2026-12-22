@@ -76,7 +76,9 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
   refusedFor: row.refused_for == null ? null : String(row.refused_for),
   // Only a kind this engine knows: anything else in the column answers with no kind.
   refusedKind:
-    row.refused_kind === "active-run" || row.refused_kind === "group-unavailable"
+    row.refused_kind === "active-run" ||
+    row.refused_kind === "undo-blocked" ||
+    row.refused_kind === "group-unavailable"
       ? row.refused_kind
       : null,
 });
@@ -84,6 +86,18 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
 export class EngineRecord {
   /** Made when the record was created and kept with it. */
   readonly engineId: string;
+  /** Only while a send call lives. No connection or device identity on the card or in its answer. */
+  readonly pendingMail = new Map<
+    string,
+    {
+      turnId: string;
+      digest: string;
+      connectionId: string;
+      approvedBy?: "owner" | (() => boolean);
+      /** Ends the call's wait once a disconnect closed its card. */
+      stop?: () => void;
+    }
+  >();
   /** Available only on a record opened with its own bots folder. */
   readonly inventory?: (
     payload: Payload,

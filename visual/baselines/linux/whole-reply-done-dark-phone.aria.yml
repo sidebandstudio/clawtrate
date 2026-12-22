@@ -74,6 +74,10 @@
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: Can you check the backup log from last night too?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "Otto":
       - paragraph: Done. The backup finished at 02:14 and wrote 41 GB.
     - group: Worked for 42s 1 action

@@ -76,6 +76,7 @@ import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList } from "../agents/models.ts";
 import { madeLine, nameInLine } from "./make.ts";
+import type { GivenReference } from "./references.ts";
 import type { FolderGone } from "./trash.ts";
 import { goneHandoffs, stopTurn } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
@@ -155,6 +156,11 @@ export interface BotView {
    * sequence that change was recorded at.
    */
   runsOnLine(changeId: string): { messageId: string; sequence: number } | undefined;
+  /**
+   * The message whose line is a bot's own change `changeId` of its effort or fast mode, and the
+   * sequence that change was recorded at.
+   */
+  runSettingLine(changeId: string): { messageId: string; sequence: number } | undefined;
 }
 
 type Row = Record<string, unknown>;
@@ -286,6 +292,22 @@ export const toShellBot = (row: BotRow): ShellBot => {
 };
 
 export function botView(db: DatabaseSync, botsRoot?: string): BotView {
+  /** The message whose line of `kind` is the change `changeId`, and when it was recorded. */
+  const changeLine = (kind: string, changeId: string) => {
+    // The change's own receipt says when it was recorded: receipts outlive pruned events.
+    const row = db
+      .prepare(
+        `SELECT m.id, r.result_sequence FROM messages m
+           JOIN receipts r ON r.command_id = ?
+         WHERE m.line_json IS NOT NULL
+           AND json_extract(m.line_json, '$.kind') = ?
+           AND json_extract(m.line_json, '$.changeId') = ?`,
+      )
+      .get(changeId, kind, changeId);
+    return row === undefined
+      ? undefined
+      : { messageId: String(row.id), sequence: Number(row.result_sequence) };
+  };
   return {
     bot(id) {
       const row = db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE id = ?`).get(id);
@@ -316,19 +338,10 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
         : { messageId: String(row.id), taskId: String(row.task_id) };
     },
     runsOnLine(changeId) {
-      // The change's own receipt says when it was recorded: receipts outlive pruned events.
-      const row = db
-        .prepare(
-          `SELECT m.id, r.result_sequence FROM messages m
-             JOIN receipts r ON r.command_id = ?
-           WHERE m.line_json IS NOT NULL
-             AND json_extract(m.line_json, '$.kind') = 'runs-on-changed'
-             AND json_extract(m.line_json, '$.changeId') = ?`,
-        )
-        .get(changeId, changeId);
-      return row === undefined
-        ? undefined
-        : { messageId: String(row.id), sequence: Number(row.result_sequence) };
+      return changeLine("runs-on-changed", changeId);
+    },
+    runSettingLine(changeId) {
+      return changeLine("run-setting-changed", changeId);
     },
     keptCommands(id) {
       const row = db.prepare("SELECT commands_json, commands_under FROM bots WHERE id = ?").get(id);
@@ -693,6 +706,8 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
       /** A change found the bot's own `bot.json` in the folder it wrote. */
       own?: boolean;
     };
+  /** A copy's files the person gave its source, which it has, with when it was given them. */
+  const { references } = command.payload as { references?: GivenReference[] };
   const row = state.bot(botId);
   if (row === undefined) return NOTHING;
   // Work that never ran on the bot's folder: its row keeps what it had, its failure included.
@@ -701,7 +716,13 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   if (work === "create") {
     if (row.status !== "creating") return NOTHING;
     const payload = ok
-      ? { botId, status: "ready", bot, ...pictured(row, bot) }
+      ? {
+          botId,
+          status: "ready",
+          bot,
+          ...pictured(row, bot),
+          ...(Array.isArray(references) && references.length > 0 && { references }),
+        }
       : { botId, status: "failed", failure: failed };
     return {
       events: [{ kind: "bot.settled", payload }, ...madeLine(state, botId, ok, newId)],
@@ -1575,6 +1596,18 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
     if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
     if (is === "ready" && was === "removed") botChanged(db, id, "restored", event.occurredAt);
+    // A copy's files the person gave its source: given to it in the commit it is ready in.
+    if (is === "ready" && Array.isArray(payload.references)) {
+      const give = db.prepare(
+        `INSERT INTO bot_references (bot_id, name, added_at, hash, size, removed_at)
+         VALUES (?, ?, ?, ?, ?, NULL)
+         ON CONFLICT (bot_id, name) DO UPDATE SET added_at = excluded.added_at,
+           hash = excluded.hash, size = excluded.size, removed_at = NULL`,
+      );
+      for (const each of payload.references as GivenReference[]) {
+        give.run(id, each.name, each.addedAt, each.hash, each.size);
+      }
+    }
   },
   /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */
   "bot.purged"(db, event) {

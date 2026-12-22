@@ -1,0 +1,9 @@
+- status
+- region "mini":
+  - button "Back to Computers"
+  - heading "mini" [level=3]
+  - text: Over SSH Offline
+  - button "Retry"
+  - button "Remove Clawtrate from mini…"
+  - status
+- status

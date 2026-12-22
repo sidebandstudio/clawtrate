@@ -19,6 +19,7 @@ import { viewerAction } from "./computer-actions.ts";
 // even if its socket is still open (for example, after a renderer crash).
 const IDLE_MS = 4000;
 const refused = { refused: "This view has ended." };
+const unavailable = { refused: "This view is unavailable." };
 // A transport failure preserves the last control selection in the app. Explicitly clear it on Stop.
 const ended = { value: { status: "failed", control: false, working: false } };
 type View = { taskId: string; view: string };
@@ -41,6 +42,11 @@ type Capture = {
 };
 const matches = (which: View, payload: Payload) =>
   which.taskId === payload.taskId && which.view === payload.view;
+
+/** The view of an engine with no screen to show: said to the owner, and nothing is looked at. */
+export const VIEW_UNAVAILABLE_CALLERS: Readonly<Record<string, DirectCall>> = {
+  "computer.view": async () => unavailable,
+};
 
 /** One pause for the entire Mac. Only the paired socket and view that took it may send input. */
 export function computerView(
@@ -177,7 +183,7 @@ export function computerView(
         typeof full !== "boolean" ||
         socket.aborted
       )
-        return { refused: "This view is unavailable." };
+        return unavailable;
       if (!local(taskId)) return { refused: "This task isn't on this machine." };
       const current = session;
       if (!current || stoppedTurns.has(taskId)) return ended;

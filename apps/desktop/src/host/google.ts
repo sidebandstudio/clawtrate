@@ -177,22 +177,97 @@ export async function signInGoogle(
   }
 }
 
-export async function disconnectGoogle(
+/** How many emails wait on the account; with exactly one, its bot's name and its subject. */
+export type DisconnectQuestion = { waiting: number; email?: { bot: string; subject: string } };
+
+/**
+ * What the engine says became of the account. `disconnected`: Google confirmed and the sign-in is
+ * gone. `google-unconfirmed`: no bot can use it, but Google hasn't confirmed and the sign-in is
+ * kept to try again. `removed-here`: gone from this computer only, so Google access may remain.
+ * `credential-kept`: the sign-in could not be deleted and is still on this computer.
+ */
+const OUTCOMES = {
+  disconnect: ["disconnected", "google-unconfirmed", "removed-here", "credential-kept"],
+  forget: ["removed-here", "credential-kept"],
+} as const;
+type Removal = keyof typeof OUTCOMES;
+export type RemovalOutcome<A extends Removal> = {
+  kind: "cancelled" | (typeof OUTCOMES)[A][number];
+};
+
+/**
+ * The question opens with what the engine says now: the account as the owner reviewed it
+ * (`reviewed`, the shell's sequence) and how many emails wait on it. Only the socket that asked
+ * may confirm, once, and only the action it asked about: an engine from before this, or another
+ * connection, refuses it.
+ */
+async function confirmRemoval<A extends Removal>(
+  engine: OwnerCalls,
+  action: A,
+  connectionId: string,
+  reviewed: number,
+  confirm: (question: DisconnectQuestion) => Promise<boolean>,
+): Promise<RemovalOutcome<A>> {
+  const { confirmation, waiting, email } = (await engine.call("connection.disconnect.ask", {
+    connectionId,
+    reviewed,
+    action,
+  })) as {
+    confirmation?: unknown;
+    waiting?: unknown;
+    email?: { bot?: unknown; subject?: unknown };
+  };
+  if (
+    typeof confirmation !== "string" ||
+    typeof waiting !== "number" ||
+    !Number.isSafeInteger(waiting) ||
+    waiting < 0
+  )
+    throw new Error();
+  const one =
+    waiting === 1 && typeof email?.bot === "string" && typeof email.subject === "string"
+      ? { bot: email.bot, subject: email.subject }
+      : undefined;
+  if (!(await confirm({ waiting, ...(one && { email: one }) }))) return { kind: "cancelled" };
+  const { outcome } = (await engine.call(
+    action === "disconnect" ? "connection.disconnect" : "connection.forget",
+    { connectionId, reviewed, confirmation, confirmed: true },
+  )) as { outcome?: unknown };
+  const known: readonly string[] = OUTCOMES[action];
+  if (typeof outcome !== "string" || !known.includes(outcome)) throw new Error();
+  return { kind: outcome as (typeof OUTCOMES)[A][number] };
+}
+
+/** Stops the account's access at once, then asks Google to revoke it; tried again the same way. */
+export const disconnectGoogle = (
   engine: OwnerCalls,
   connectionId: string,
-  confirm: () => Promise<boolean>,
-) {
-  if (!(await confirm())) return false;
-  await engine.call("connection.disconnect", { connectionId, confirmed: true });
-  return true;
-}
+  reviewed: number,
+  confirm: (question: DisconnectQuestion) => Promise<boolean>,
+) => confirmRemoval(engine, "disconnect", connectionId, reviewed, confirm);
+
+/** After Google didn't confirm: deletes the sign-in here alone, never asking Google. */
+export const forgetGoogle = (
+  engine: OwnerCalls,
+  connectionId: string,
+  reviewed: number,
+  confirm: (question: DisconnectQuestion) => Promise<boolean>,
+) => confirmRemoval(engine, "forget", connectionId, reviewed, confirm);
 
 /** Only the desktop host gets these operations. They are never window session commands. */
 export function googleHost(engine: OwnerCalls, browser: Browser = systemBrowser) {
   return {
     signIn: (request: SignIn, destination: Destination, stop: AbortSignal) =>
       signInGoogle(engine, request, destination, stop, browser),
-    disconnect: (id: string, confirm: () => Promise<boolean>) =>
-      disconnectGoogle(engine, id, confirm),
+    disconnect: (
+      id: string,
+      reviewed: number,
+      confirm: (question: DisconnectQuestion) => Promise<boolean>,
+    ) => disconnectGoogle(engine, id, reviewed, confirm),
+    forget: (
+      id: string,
+      reviewed: number,
+      confirm: (question: DisconnectQuestion) => Promise<boolean>,
+    ) => forgetGoogle(engine, id, reviewed, confirm),
   };
 }

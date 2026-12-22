@@ -134,7 +134,9 @@ export function currentRow(
 /**
  * The request for the file a move lands on: the same task, the same gateway's stamps and the same
  * request number, so it stands exactly where the file it replaces stood; its own row and sent time.
+ * The place an answer named belongs to the file it was named for: it never moves on (#3880).
  */
 export function steppedRequest(request: ArtifactRequest, to: Handed): ArtifactRequest {
-  return { ...request, file: to.file, sentAt: to.sentAt, rowId: rows.get(to.file) ?? "" };
+  const { at: _named, ...rest } = request;
+  return { ...rest, file: to.file, sentAt: to.sentAt, rowId: rows.get(to.file) ?? "" };
 }

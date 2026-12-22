@@ -1402,6 +1402,22 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
     `,
   },
+  {
+    version: 80,
+    // The owner identifies a particular pairing. Neither its name nor its scopes identify it.
+    sql: `
+      ALTER TABLE devices ADD COLUMN owner_device INTEGER NOT NULL DEFAULT 0
+        CHECK (owner_device IN (0, 1));
+    `,
+  },
+  {
+    version: 81,
+    // After local access ends, only an explicit retry can use the saved sign-in for revocation.
+    sql: `
+      ALTER TABLE connections ADD COLUMN revoke_pending INTEGER NOT NULL DEFAULT 0
+        CHECK (revoke_pending IN (0, 1));
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

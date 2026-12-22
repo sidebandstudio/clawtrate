@@ -429,6 +429,11 @@ export interface TaskFile {
    * page, the page of this task it revises, when the bot named one.
    */
   updates?: string;
+  /**
+   * For a page that revises one: the id of that page's first version, which each of its revisions
+   * names, so a client finds them one page with the versions between them not loaded.
+   */
+  page?: string;
   name: string;
   type: string;
   size: number;
@@ -585,7 +590,8 @@ export type TaskLine =
    * line, as a routine's name is): `paused`, `resumed`, its `schedule` or its `message` changed, or
    * `removed`. `checkin.line.undo` naming this line's message puts it back while `changeId` is
    * still the routine's last change; `undone` once it has. A removed one can be put back until
-   * `until`.
+   * `until`. `kinds`, only on a `schedule` change that changed its kind of schedule: the kind it
+   * had (`from`) and has now (`to`). An app from before reads `change` alone.
    */
   | {
       kind: "routine-changed";
@@ -595,6 +601,7 @@ export type TaskLine =
       change: RoutineChange;
       changeId: string;
       until?: number;
+      kinds?: { from: RoutineScheduleKind; to: RoutineScheduleKind };
       undone: boolean;
     }
   /**
@@ -653,6 +660,33 @@ export type TaskLine =
       setting: "job" | "instructions" | "asking";
       job?: string;
       jobCut?: boolean;
+      undone: boolean;
+    }
+  /**
+   * `run-setting-changed`: the task's bot changed its own effort with `set_effort`, or turned its
+   * own fast mode off with `set_fast_mode`, in the one `bot.update` the bot's settings send. It
+   * keeps what was there (`from`) and what the change set (`to`). An effort's `from` is null where
+   * none was set, and `fromShown` is the level the effort menu showed then, which the line names.
+   * `bot.run-setting.undo` naming `changeId` puts `from` back while the setting is still `to`;
+   * `undone` once it has.
+   */
+  | {
+      kind: "run-setting-changed";
+      botId: string;
+      changeId: string;
+      setting: "effort";
+      from: string | null;
+      fromShown: string;
+      to: string;
+      undone: boolean;
+    }
+  | {
+      kind: "run-setting-changed";
+      botId: string;
+      changeId: string;
+      setting: "fast";
+      from: true;
+      to: false;
       undone: boolean;
     }
   /**
@@ -769,6 +803,13 @@ export interface RunsOnLine {
 /** What a bot's own change to its routine did, as its `routine-changed` line says. */
 export const ROUTINE_CHANGES = ["paused", "resumed", "schedule", "message", "removed"] as const;
 export type RoutineChange = (typeof ROUTINE_CHANGES)[number];
+/**
+ * A routine's kind of schedule, as its line names a change of it: `once`, `every` so many minutes,
+ * `days`, one time of day on set days of the week (as the Routines page writes one), or `cron`,
+ * any other cron expression.
+ */
+export const ROUTINE_SCHEDULE_KINDS = ["once", "every", "days", "cron"] as const;
+export type RoutineScheduleKind = (typeof ROUTINE_SCHEDULE_KINDS)[number];
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
 export const LINE_SKILL_CHARS = 100;
@@ -1417,6 +1458,11 @@ export type BotFailure = BotErrorCode | "missing" | "interrupted";
 export const BOT_LABEL_MAX_CHARS = 40;
 /** Why `bot.rename` with `was` is refused: the bot's name is no longer the one the field opened on. */
 export const BOT_NAME_CHANGED = "That bot was renamed since its name was read.";
+/**
+ * Why Undo of a bot's change to its own settings didn't finish, when pressing it again may: said
+ * after "Undo didn't go through:", with the kind `undo-unfinished`.
+ */
+export const SETTING_UNDO_UNFINISHED = "the change couldn't be saved. Try again.";
 /** Why `bot.update` with `labelWas` is refused: the label is no longer the one the field opened on. */
 export const BOT_LABEL_CHANGED = "That bot's label changed since it was read.";
 /** Why `computer.input` that would land in Clawtrate is refused. The device keeps control. */
@@ -2140,6 +2186,12 @@ export const isGoogleGroup = (value: unknown): value is GoogleGroup =>
 export const googleGroup = (scope: GoogleScope): GoogleGroup =>
   scope === "calendar.events.readonly" ? "calendar" : "mail";
 
+/** What a new Google sign-in may ask for on this engine, and whether it can disconnect an account. */
+export interface GoogleOffer {
+  groups: GoogleGroup[];
+  disconnect: boolean;
+}
+
 export type ConnectionScope = GoogleScope | "calendar.events";
 export type ConnectionCapability = "read" | "draft" | "send" | "calendar-read" | "calendar-change";
 
@@ -2164,6 +2216,11 @@ export interface ShellConnection {
    * Sent either way. An engine from before sends none, which says nothing of it.
    */
   confirmed?: boolean;
+  /**
+   * Local access has ended. Google may have confirmed revocation before the keychain item could
+   * be deleted. The owner can retry or remove the sign-in here. No bot can use it.
+   */
+  revokePending?: true;
   /** A missing bot or capability has no access. */
   grants: ConnectionGrant[];
 }
@@ -2301,6 +2358,8 @@ export interface DeviceSummary {
   lastSeenAt: number;
   /** Whether a socket of it is open now. */
   connected: boolean;
+  /** Only the owner on the engine's own computer sees which pairings they marked. */
+  ownerDevice?: true;
 }
 
 /** A machine bots work on as `machines.list` gives it, with the bots that work there. */
@@ -2416,11 +2475,15 @@ export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
 
 /**
  * What a refusal is about, beside its sentence, for a client to act on: `active-run`, a task that
- * has a turn running or a question open, which `task.archive` without `stop` leaves alone. A
- * client reads this, never the sentence; one that knows no kind reads the sentence as before.
+ * has a turn running or a question open, which `task.archive` without `stop` leaves alone;
+ * `undo-blocked`, an Undo on a bot's routine line that something made since is in the way of, which
+ * works again once that is deleted, so the line keeps its Undo; `undo-unfinished`, an Undo of a
+ * bot's own setting whose file or record failed, which may work when pressed again, so its line
+ * keeps Undo too. A client reads this, never the sentence; one that knows no kind reads the
+ * sentence as before.
  */
 type ConnectionRefusal = "group-unavailable" | "account-mismatch" | "identity-unavailable";
-export type RefusalKind = "active-run" | ConnectionRefusal;
+export type RefusalKind = "active-run" | "undo-blocked" | "undo-unfinished" | ConnectionRefusal;
 export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
   return (
     kind === "group-unavailable" || kind === "account-mismatch" || kind === "identity-unavailable"
@@ -2432,6 +2495,12 @@ export type ServerFrame =
       t: "welcome";
       /** This owner can see account grants and change them with grant.set. */
       connections?: true;
+      /**
+       * Only to the owner on the engine's own computer, even with no account: the groups a new
+       * sign-in may ask for (none when sign-in is off) and whether a saved account can be
+       * disconnected (`connection.disconnect.ask`). Absent from an engine from before it.
+       */
+      google?: GoogleOffer;
       replyQuotes?: true;
       /** `device.push.set` takes `offKinds`: an engine without it refuses the whole set. */
       pushKinds?: true;

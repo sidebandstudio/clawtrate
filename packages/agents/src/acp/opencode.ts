@@ -210,6 +210,8 @@ export const OPENCODE_PERMISSIONS: Partial<Record<PermissionMode, Record<string,
     // The engine's own tools that reach only the person or the bot itself, as OpenCode names a
     // tool server's tools; any other of its tools asks.
     ...Object.fromEntries([...OWN_TOOLS].map((tool) => [`${TOOL_SERVER_NAME}_${tool}`, "allow"])),
+    // The engine asks once itself before the first use of the computer (`runsWithNoCard`).
+    [`${TOOL_SERVER_NAME}_computer`]: "allow",
   },
   "full-access": {
     "*": "allow",

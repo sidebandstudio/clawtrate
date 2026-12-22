@@ -34,7 +34,7 @@ import { turnedPdf } from "./bot-turned.ts";
 import { compareAnswer, compareRows, longAnswer, longRows } from "./bot-compare.ts";
 import { outlineAnswer, outlineRows } from "./bot-outline.ts";
 import { cacheScreenshot } from "./bot-screenshot.ts";
-import { rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
+import { citedRows, rotaAnswer, rotaRows, tableAnswer, tableRows } from "./bot-tables.ts";
 import {
   bookletDocx,
   borderedTablesDocx,
@@ -65,6 +65,9 @@ import { chartPicture, crewMark } from "./files.ts";
 // address outside the gateway and one the gateway lists without its content, for the Work
 // pane's view of each (work-pane.md, section 13). Only a gateway answers those two so.
 // `artifact-table` instead adds an answer with a table to sort and filter (`bot-tables.ts`).
+// `artifact-cited` is `artifact-table` with a question that quotes the table and an answer that
+// names its row 5, which it offers to open there (`bot-tables.ts`, #3880); `artifact-cited-older`
+// is the same with the conversation's older messages not loaded.
 // `artifact-chart` instead adds an answer with a table of no numbers, for the chart's "nothing to
 // chart" (`bot-tables.ts`, F-640).
 // `artifact-limits` instead adds an answer with a PDF of more pages, and a text of more lines,
@@ -119,6 +122,8 @@ import { chartPicture, crewMark } from "./files.ts";
 export const BOT_FILE_SCENES = [
   "bot-files",
   "artifact-table",
+  "artifact-cited",
+  "artifact-cited-older",
   "artifact-chart",
   "artifact-pane",
   "artifact-limits",
@@ -1098,6 +1103,7 @@ export function botFileScene(
 ): ClawtrateState {
   const start = now - 20 * 60 * SECOND;
   const earlier = now - 2 * 24 * 60 * 60 * SECOND;
+  const cited = scene === "artifact-cited" || scene === "artifact-cited-older";
   const exchanges = [
     ...rows(
       scene === "artifact-earlier" ||
@@ -1110,7 +1116,8 @@ export function botFileScene(
       ? documentRows(earlier, start)
       : []),
     ...(scene === "artifact-word-document" ? wordDocumentRows(start) : []),
-    ...(scene === "artifact-table" ? tableRows(start) : []),
+    ...(scene === "artifact-table" || cited ? tableRows(start) : []),
+    ...(cited ? citedRows(start) : []),
     ...(scene === "artifact-chart" ? rotaRows(start) : []),
     ...(scene === "artifact-pane" ? paneRows(start) : []),
     ...(scene === "artifact-limits" ? limitRows(start) : []),
@@ -1145,7 +1152,10 @@ export function botFileScene(
             approvals: [],
             questions: [],
           }
-        : exchanged(OPEN_TASK, "otto", exchanges, now),
+        : {
+            ...exchanged(OPEN_TASK, "otto", exchanges, now),
+            ...(scene === "artifact-cited-older" && { hasMore: true }),
+          },
     },
   };
 }

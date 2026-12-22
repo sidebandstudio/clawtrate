@@ -1,7 +1,14 @@
 // Edits marked on an interactive page (page-edits.ts): kept for the page on all its versions and
 // counted, sent as one message of the person's own words, and what became of it read from the
 // record: a page that answers it, or the bot's turn ending with none.
-import type { ChatFile, OutgoingMessage, Run, TranscriptItem } from "@clawtrate/core";
+import type {
+  ChatFile,
+  ChatFileRead,
+  ClawtrateBridge,
+  OutgoingMessage,
+  Run,
+  TranscriptItem,
+} from "@clawtrate/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const load = async () => {
@@ -9,12 +16,14 @@ const load = async () => {
   return import("../src/work/page-edits.ts");
 };
 
-const page = (artifactId: string, updates?: string): ChatFile => ({
+/** A version of a page: the one it `updates`, and its page's first version if the engine says. */
+const page = (artifactId: string, updates?: string, first?: string): ChatFile => ({
   artifactId,
   name: "Budget.html",
   mimeType: "application/vnd.clawtrate.page",
   sizeBytes: 10,
   ...(updates === undefined ? {} : { updates }),
+  ...(first === undefined ? {} : { page: first }),
 });
 const item = (
   role: TranscriptItem["role"],
@@ -49,8 +58,8 @@ const talk = (
 });
 const asked = (id: string, more: Partial<TranscriptItem> = {}) =>
   item("user", undefined, { id, blocks: [{ kind: "text", text: "Revise it" }], ...more });
-const published = (message: string, version: string, updates?: string) =>
-  item("assistant", [page(version, updates)], { runId: `turn-${message}` });
+const published = (message: string, version: string, updates?: string, first?: string) =>
+  item("assistant", [page(version, updates, first)], { runId: `turn-${message}` });
 const heading = { id: 3, kind: "heading" as const, label: "Garden club budget" };
 const figure = { id: 9, kind: "figure" as const, label: "$190\n  Spent  Tools and soil" };
 
@@ -469,5 +478,217 @@ describe("page edits", () => {
       expect(words("a2")).toEqual(went ? ["Shorter"] : []);
       edits.clearEdits("a2");
     }
+  });
+
+  it("#4210: unsent edits and the note being written are on the latest of three versions loaded alone, and nothing moves or doubles once the others load", () => {
+    edits.meetVersions([page("a")]);
+    edits.addEdit("a", heading, "Shorter");
+    edits.addEdit("a", figure, "In euros");
+    edits.pickPart("a", figure);
+    edits.writeDraft("a", "Say who");
+    const listed = edits.editsOf("a");
+    const draft = edits.draftOf("a");
+    // The chat opened again with only the third version loaded: the second is further back.
+    const latest = [page("a3", "a2", "a")];
+    edits.meetVersions(latest);
+    expect(edits.firstVersion(latest, "a3")).toBe("a3");
+    expect(edits.editsOf("a3")).toEqual(listed);
+    expect(edits.draftOf("a3")).toEqual(draft);
+    // The earlier messages load: the same edits and note, once, on the same versions.
+    const all = [page("a"), page("a2", "a", "a"), page("a3", "a2", "a")];
+    edits.meetVersions(all);
+    expect(edits.firstVersion(all, "a3")).toBe("a");
+    for (const version of ["a", "a2", "a3"]) {
+      expect(edits.editsOf(version)).toEqual(listed);
+      expect(edits.draftOf(version)).toEqual(draft);
+    }
+    expect(listed.map((edit) => [edit.on, edit.text])).toEqual([
+      ["a", "Shorter"],
+      ["a", "In euros"],
+    ]);
+    // Applied from the latest, they are one request, held for the whole page.
+    const run = edits.startEditRun("a3", talk([published("z", "a3", "a2", "a")]))!;
+    expect([...run.notes]).toEqual(listed.map((edit) => edit.id));
+    expect(edits.editRunOf("a")).toBe(run);
+  });
+
+  for (const late of [{ messageId: "m" }, { messageId: null }, null]) {
+    const said = late === null ? "didn't go" : late.messageId === null ? "got no answer" : "went";
+    for (const back of [false, true]) {
+      const where = back ? "after the chat is left and opened again" : "with the chat open";
+      it(`#4210: a send taken back before it answered, whose answer then says it ${said}, leaves the edits applied again alone, ${where}`, async () => {
+        edits = await load();
+        const before = [item("assistant", [page("a")])];
+        edits.addEdit("a", heading, "Shorter");
+        const first = edits.startEditRun("a", talk(before))!;
+        edits.followEditRuns("a", talk(before, {}, [first.sendId]));
+        // Taken back: its row is gone and nothing came of it.
+        edits.followEditRuns("a", talk(before), back);
+        expect(edits.editRunOf("a")).toBeNull();
+        expect(words("a")).toEqual(["Shorter"]);
+        const again = edits.startEditRun("a", talk(before))!;
+        expect(again).not.toBeNull();
+        edits.followEditRuns("a", talk(before, {}, [again.sendId]), back);
+        edits.settleEditRun(first, late);
+        edits.followEditRuns("a", talk(before, {}, [again.sendId]), back);
+        expect(edits.editRunOf("a")).toBe(again);
+        expect(edits.heldEdits("a")).toBe(1);
+        expect([...again.notes]).toEqual(edits.editsOf("a").map((edit) => edit.id));
+        // The new request's own answer applies them.
+        edits.settleEditRun(again, { messageId: "n" });
+        edits.meetVersions([page("a2", "a", "a")]);
+        edits.startVersion("a2");
+        const answered = [...before, asked("n"), published("n", "a2", "a", "a")];
+        edits.followEditRuns("a2", talk(answered, { n: "completed" }), back);
+        expect(edits.editRunOf("a2")).toBeNull();
+        expect(edits.editOutcomeOf("a2")).toEqual({ kind: "applied", count: 1 });
+        expect(words("a2")).toEqual([]);
+      });
+    }
+  }
+
+  for (const back of [false, true]) {
+    const where = back ? "after the chat is left and opened again" : "with the chat open";
+    /**
+     * Two requests on one page, from an engine that doesn't name a page's first version: `x` from
+     * `a`, and `y` from `b`, met first with only it loaded, so `x` was not yet known as its page's.
+     * `x` is answered by `ax`, a revision of `a`; `y` by `by`, a revision of `b`.
+     */
+    const twoRequests = (turnX: "running" | "completed") => {
+      edits.meetVersions([page("a")]);
+      edits.addEdit("a", heading, "Shorter");
+      const x = edits.startEditRun("a", talk([item("assistant", [page("a")])]))!;
+      edits.settleEditRun(x, { messageId: "mx" });
+      edits.meetVersions([page("b", "a2")]);
+      edits.addEdit("b", figure, "In euros");
+      const y = edits.startEditRun("b", talk([item("assistant", [page("b", "a2")])]))!;
+      edits.settleEditRun(y, { messageId: "my" });
+      const items = [
+        item("assistant", [page("a")]),
+        asked("mx"),
+        published("mx", "ax", "a"),
+        asked("k"),
+        published("k", "a2", "a"),
+        published("k", "b", "a2"),
+        asked("my"),
+        published("my", "by", "b"),
+      ];
+      edits.meetVersions(edits.pageFiles(items));
+      return { x, y, items, turns: { mx: turnX, k: "completed", my: "completed" } as const };
+    };
+
+    it(`#4210: of two requests on one page, the second's answer applies only its own edits, and the first's applies them when it opens, ${where}`, async () => {
+      edits = await load();
+      const { x, items, turns } = twoRequests("running");
+      edits.startVersion("by");
+      edits.followEditRuns("by", talk(items, turns), back);
+      expect(edits.editRunOf("by")).toBe(x);
+      expect(edits.heldEdits("by")).toBe(1);
+      expect(words("by")).toEqual(["Shorter"]);
+      edits.startVersion("ax");
+      edits.followEditRuns("ax", talk(items, { ...turns, mx: "completed" }), back);
+      expect(edits.editRunOf("ax")).toBeNull();
+      expect(words("ax")).toEqual([]);
+    });
+
+    it(`#4210: a request whose answer the page drawn neither is, revises nor is revised by gives its edits back once its turn is over, ${where}`, async () => {
+      edits = await load();
+      const { items, turns } = twoRequests("completed");
+      edits.startVersion("by");
+      edits.followEditRuns("by", talk(items, turns), back);
+      expect(edits.editRunOf("by")).toBeNull();
+      expect(words("by")).toEqual(["Shorter"]);
+    });
+  }
+
+  for (const back of [false, true]) {
+    const where = back ? "after the chat is left and opened again" : "with the chat open";
+    it(`#4210: an answer that revises an older version than the one drawn keeps its edits until it is drawn, and then applies them, ${where}`, async () => {
+      edits = await load();
+      const before = [item("assistant", [page("a")]), asked("k")];
+      edits.meetVersions([page("a")]);
+      edits.startVersion("a");
+      edits.addEdit("a", heading, "Shorter");
+      const run = applyOn("a", before);
+      // `k`'s own version is drawn first. The request's answer revises `a` too, not that one.
+      const items = [
+        ...before,
+        published("k", "a2", "a", "a"),
+        asked("m"),
+        published("m", "a3", "a", "a"),
+      ];
+      edits.meetVersions(edits.pageFiles(items));
+      edits.startVersion("a2");
+      const over = { k: "completed", m: "completed" } as const;
+      edits.followEditRuns("a2", talk(items, over), back);
+      expect(edits.editRunOf("a2")).toBe(run);
+      edits.startVersion("a3");
+      edits.followEditRuns("a3", talk(items, over), back);
+      expect(edits.editRunOf("a3")).toBeNull();
+      expect(edits.editOutcomeOf("a3")).toEqual({ kind: "applied", count: 1 });
+      expect(words("a3")).toEqual([]);
+    });
+
+    it(`#4210: a request answered by two pages, the later one gone for good, gives its edits back once its turn is over, ${where}`, async () => {
+      edits = await load();
+      const before = [item("assistant", [page("a")])];
+      edits.meetVersions([page("a")]);
+      edits.startVersion("a");
+      edits.addEdit("a", heading, "Shorter");
+      const run = applyOn("a", before);
+      const items = [
+        ...before,
+        asked("m"),
+        published("m", "a2", "a", "a"),
+        published("m", "a3", "a2", "a"),
+      ];
+      edits.meetVersions(edits.pageFiles(items));
+      edits.followEditRuns("a", talk(items, { m: "completed" }), back);
+      expect(edits.editRunOf("a")).toBe(run);
+      // The last version is the one drawn, so `a2` never will be.
+      edits.goneVersion("a3");
+      edits.followEditRuns("a", talk(items, { m: "completed" }), back);
+      expect(edits.editRunOf("a")).toBeNull();
+      expect(words("a")).toEqual(["Shorter"]);
+    });
+
+    it(`#4210: an answering page whose contents are gone for good gives the edits back, and one whose read only failed keeps them waiting, ${where}`, async () => {
+      edits = await load();
+      const before = [item("assistant", [page("a")])];
+      edits.meetVersions([page("a")]);
+      edits.startVersion("a");
+      edits.addEdit("a", heading, "Shorter");
+      const run = applyOn("a", before);
+      const revised = [...before, asked("m"), published("m", "a2", "a", "a")];
+      edits.meetVersions([page("a2", "a", "a")]);
+      // Its read failed this time: it waits, to be tried again.
+      edits.followEditRuns("a", talk(revised, { m: "completed" }), back);
+      expect(edits.editRunOf("a")).toBe(run);
+      // Gone for good while the bot still works: it may make another.
+      edits.goneVersion("a2");
+      edits.followEditRuns("a", talk(revised, { m: "running" }), back);
+      expect(edits.editRunOf("a")).toBe(run);
+      edits.followEditRuns("a", talk(revised, { m: "completed" }), back);
+      expect(edits.editRunOf("a")).toBeNull();
+      expect(edits.editOutcomeOf("a2")).toBeNull();
+      expect(words("a")).toEqual(["Shorter"]);
+      expect(edits.editsOf("a")[0]!.on).toBe("a");
+    });
+  }
+
+  it("#4210: a page's read says when its contents are gone for good, and not when it only failed", async () => {
+    const { readHanded } = await import("../src/HandedPreview.tsx");
+    const connection = { gatewayId: "engine-1", target: 1, connectedAt: 1 };
+    const reading = (answer: ChatFileRead) =>
+      ({
+        getState: () => ({ connection }),
+        subscribe: () => () => {},
+        invoke: async () => answer,
+        send: async () => {},
+      }) as unknown as ClawtrateBridge;
+    const gone = { status: "failed" as const, message: "This file is gone.", gone: true as const };
+    const failed = { status: "failed" as const, message: "The engine didn't answer." };
+    expect(await readHanded(reading(gone), "task", "a2", connection)).toEqual(gone);
+    expect(await readHanded(reading(failed), "task", "a2", connection)).toEqual(failed);
   });
 });

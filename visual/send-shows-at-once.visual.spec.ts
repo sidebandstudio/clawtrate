@@ -18,7 +18,7 @@ type Fixture = {
 /**
  * The run-thinking scene's chat as the engine's fold draws it: `held`, its message on its way
  * (the row the engine-client shows until the engine answers) and nothing running; otherwise the
- * engine's own message in the chat and its turn running.
+ * engine's own message in the chat and its turn running, as the scene opened.
  */
 async function sent(page: Page, held: boolean) {
   await page.evaluate(
@@ -29,45 +29,31 @@ async function sent(page: Page, held: boolean) {
       fixture.setState((state) => {
         const scene = (kept.scene ??= state);
         const transcript = scene.transcripts[key]!;
-        const ask = transcript.outbox[0]!;
+        const ask = transcript.items.find((item) => item.id === "msg-1")!;
         const transcripts = { ...state.transcripts };
         transcripts[key] = held
           ? {
               ...transcript,
+              items: transcript.items.filter((item) => item !== ask),
               runs: [],
               outbox: [
                 {
-                  ...ask,
                   id: "sending:1",
+                  text: ask.blocks
+                    .flatMap((block) => (block.kind === "text" ? [block.text] : []))
+                    .join(""),
                   mode: "new",
                   status: "sending",
                   runId: null,
+                  messageSeq: null,
                   leftAt: null,
+                  createdAt: ask.timestamp ?? 0,
+                  error: null,
+                  attachments: [],
                 },
               ],
             }
-          : {
-              ...transcript,
-              items: [
-                ...transcript.items,
-                {
-                  id: "m-ask",
-                  role: "user",
-                  timestamp: ask.createdAt,
-                  blocks: [{ kind: "text", text: ask.text }],
-                  model: null,
-                  messageId: "m-ask",
-                },
-              ],
-              runs: transcript.runs.map((run) => ({
-                ...run,
-                origin: "gateway" as const,
-                messageId: null,
-                anchorItemId: "m-ask",
-                anchorKeyed: true,
-              })),
-              outbox: [],
-            };
+          : transcript;
         return { ...state, transcripts };
       });
     },
@@ -119,26 +105,42 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `scene=run-question&${OTTO_DISK}&panel=closed`);
       await onEngine(page);
       const row = page.getByTestId("shelf-row");
-      await expect(row.getByRole("button", { name: "Edit" })).toHaveCount(1);
       for (const unanswered of [false, true]) {
         await page.evaluate(
           ({ key, unanswered }) => {
             const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+            const kept = window as unknown as { scene?: ClawtrateState };
             fixture.setState((state) => {
-              const transcript = state.transcripts[key]!;
-              const outbox = transcript.outbox.map((message) =>
-                message.status === "held"
-                  ? {
-                      ...message,
-                      id: "sending:1",
-                      onItsWay: true as const,
-                      ...(unanswered && { unanswered: true as const }),
-                    }
-                  : message,
-              );
+              const transcript = (kept.scene ??= state).transcripts[key]!;
+              // The scene's steer before the engine answered: this device's, on its way.
+              const steer = transcript.items.find((item) => item.id === "msg-2")!;
               return {
                 ...state,
-                transcripts: { ...state.transcripts, [key]: { ...transcript, outbox } },
+                transcripts: {
+                  ...state.transcripts,
+                  [key]: {
+                    ...transcript,
+                    items: transcript.items.filter((item) => item !== steer),
+                    outbox: [
+                      {
+                        id: "sending:1",
+                        text: "Also keep anything from this month.",
+                        mode: "steer",
+                        status: "held",
+                        runId: "run-live",
+                        messageSeq: null,
+                        leftAt: null,
+                        createdAt: steer.timestamp ?? 0,
+                        error: null,
+                        attachments: [
+                          { fileName: "keep-list.txt", mimeType: "text/plain", sizeBytes: 2048 },
+                        ],
+                        onItsWay: true,
+                        ...(unanswered && { unanswered: true as const }),
+                      },
+                    ],
+                  },
+                },
               };
             });
           },

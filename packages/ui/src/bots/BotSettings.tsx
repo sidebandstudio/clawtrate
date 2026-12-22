@@ -38,6 +38,8 @@ import { JobRow } from "./JobRow.tsx";
 import { useHasUnsaved } from "./Instructions.tsx";
 import { InstructionsTab } from "../work/InstructionsTab.tsx";
 import { AddSkillPage, SkillPage, SkillsSection, type RemovedSkill } from "./BotSkills.tsx";
+import { KnowledgePage } from "./BotKnowledge.tsx";
+import { KNOWLEDGE } from "./knowledge-words.ts";
 import {
   BOT_SETTINGS_SECTIONS,
   HOW_IT_WORKS,
@@ -69,7 +71,8 @@ type View =
   | "AGENTS.md"
   | "SOUL.md"
   | "skill"
-  | "skill-add";
+  | "skill-add"
+  | "knowledge";
 
 const [INSTRUCTIONS, MEMORY, PERMISSIONS, MODEL, NOTIFICATIONS, ROUTINES] = BOT_SETTINGS_SECTIONS;
 
@@ -345,6 +348,26 @@ export function BotSettings({
     );
   }
 
+  // Giving the bot a reference, and what it has of each (#3857): only the engine keeps them.
+  if (view === "knowledge" && connection.engine)
+    return (
+      <div ref={rootRef} className="b-tab" data-testid="bot-settings">
+        <KnowledgePage
+          key={`${bot.id}\n${connection.gatewayId ?? ""}`}
+          botId={bot.id}
+          name={name}
+          usesProfile={bot.usesProfile === true}
+          activity={tasks
+            .map((task) => `${task.key}:${task.status}:${task.updatedAt ?? ""}`)
+            .join("\n")}
+          admin={admin}
+          connection={connection}
+          announce={announce}
+          onBack={() => go("main", "[data-bs='knowledge']")}
+        />
+      </div>
+    );
+
   // The agent program the bot runs on, by the name the app shows, for the Skills group.
   const agentName = binding?.provider ? providerName(binding.provider) : "The agent";
   if (view === "skill" && skill !== null)
@@ -468,6 +491,11 @@ export function BotSettings({
     <section className="b-section" aria-label={MEMORY}>
       <MemoryRow onOpen={() => go("memory")} />
       {profileSwitch}
+      {connection.engine && (
+        <dl className="facts b-solo">
+          <OpenRow label={KNOWLEDGE} bs="knowledge" value={null} onOpen={() => go("knowledge")} />
+        </dl>
+      )}
     </section>
   );
   const notifications = bridge.notifications && (

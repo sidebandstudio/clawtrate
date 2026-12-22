@@ -579,6 +579,9 @@ describe("the Codex adapter", () => {
         'mcp_servers.clawtrate.url="http://127.0.0.1:4100/mcp"',
         "-c",
         `mcp_servers.clawtrate.bearer_token_env_var="${TOOL_SERVER_TOKEN_VARIABLE}"`,
+        // #4255: a call that waits for a person outlasts Codex's own limit of five minutes.
+        "-c",
+        "mcp_servers.clawtrate.tool_timeout_sec=86400",
         "-c",
         `shell_environment_policy.set.${TOOL_SERVER_TOKEN_VARIABLE}=""`,
         // Asking: every approval of a tool call comes as an elicitation naming its server.

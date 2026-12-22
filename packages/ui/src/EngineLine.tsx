@@ -52,7 +52,8 @@ export function EngineLine({
   if (line.kind === "runs-on-changed")
     return botId === undefined ? null : <RunsOnLine line={line} bot={{ id: botId, name: bot }} />;
   if (line.kind === "subscription-checked") return <SubscriptionLine line={line} bot={bot} />;
-  if (line.kind === "bot-setting-changed") return <SettingLine line={line} bot={bot} />;
+  if (line.kind === "bot-setting-changed" || line.kind === "run-setting-changed")
+    return <SettingLine line={line} bot={bot} />;
   if (line.kind === "routine-changed") return <RoutineLine line={line} bot={bot} />;
   // Where a conversation brought over ends: not a message, so it has no actions of its own.
   if (line.kind === "fresh-start") {
