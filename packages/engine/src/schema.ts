@@ -1462,6 +1462,17 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         CHECK (imported IN (0, 1));
     `,
   },
+  {
+    version: 85,
+    // Who a message or a routine is from, and what they were allowed then (`turns/speaker.ts`).
+    // Null where nothing was recorded, as for every row from before.
+    sql: `
+      ALTER TABLE messages ADD COLUMN person_id TEXT;
+      ALTER TABLE messages ADD COLUMN allowed TEXT CHECK (allowed IN ('owner', 'manage', 'operate'));
+      ALTER TABLE check_ins ADD COLUMN person_id TEXT;
+      ALTER TABLE check_ins ADD COLUMN allowed TEXT CHECK (allowed IN ('owner', 'manage', 'operate'));
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -21,6 +21,7 @@ import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import { queueTurn, refreshTask, toRequest, TURN_PROJECTORS, turnView } from "./turns/state.ts";
 import { RETRY_PROJECTORS, retryView } from "./turns/retry.ts";
+import { speakerColumns, speakerFrom } from "./turns/speaker.ts";
 import type {
   LinkState,
   Message,
@@ -212,6 +213,7 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
              JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
+const SQL_SPEAKER = "SELECT person_id, allowed FROM messages WHERE id = ?";
 const SQL_LINK_REACH = `SELECT link.value AS link FROM tasks
              JOIN messages ON messages.task_id = tasks.id AND ${PERSON_WROTE}
              JOIN json_each(messages.links_json) AS link
@@ -290,6 +292,9 @@ export function stateView(
     },
     sentByClient(id) {
       return stmt(db, SQL_SENT_BY_CLIENT).get(id)?.by_client === 1;
+    },
+    speakerOf(id) {
+      return speakerFrom(stmt(db, SQL_SPEAKER).get(id));
     },
     linkReach(botId, taskId, linkedId) {
       const links = stmt(db, SQL_LINK_REACH)
@@ -396,8 +401,9 @@ export const PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
-         reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
+         person_id, allowed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -423,6 +429,7 @@ export const PROJECTORS: Record<string, Projector> = {
       event.payload.quotes == null ? null : JSON.stringify(event.payload.quotes),
       callOf(event.payload.call),
       missedRun == null ? null : JSON.stringify(missedRun),
+      ...speakerColumns(db, event.payload.speaker),
     );
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);

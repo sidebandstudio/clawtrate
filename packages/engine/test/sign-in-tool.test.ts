@@ -44,7 +44,7 @@ import { createTurnSignIns, SIGN_IN_WORDS, signInAgent, signInFor } from "../src
 import { SUBSCRIPTION_REFUSALS } from "../src/tools/subscriptions.ts";
 import { ToolRefusal, type ToolContext, type ToolPrograms } from "../src/tools/tool.ts";
 import { briefTurnText } from "../src/turns/handoff.ts";
-import { createOwnerMarks, MAX_OWNER_MARKS } from "../src/turns/owner-marks.ts";
+import { ownerOnly, type From } from "../src/turns/speaker.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import type { CommitResult, Effect } from "../src/types.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
@@ -56,6 +56,8 @@ const NOT_THE_OWNER =
   "A sign-in page opens only when the owner asks for it in Clawtrate on the computer this bot " +
   "runs on. Ask there, or use Settings › Subscriptions.";
 const STOPPED = "The Codex sign-in was stopped.";
+/** What the server says of a command from the owner's own app. */
+const OWNERS: From = { allowed: "owner", owner: true };
 
 const MODELS = [1, 2, 3, 4, 5].map((n) => ({
   id: `model-${n}`,
@@ -516,13 +518,20 @@ describe("#4127: only the owner's own message lets a sign-in start", () => {
   it("#4127: what a message says of its own sender counts for nothing", async () => {
     const e = await engineWith({ [ASK]: [signIn("sign")] });
     const device = await e.pairDevice();
-    const claims = { owner: true, scopes: ["owner"], byOwner: true };
+    const claims = {
+      owner: true,
+      scopes: ["owner"],
+      byOwner: true,
+      speaker: { owner: true, allowed: "owner" },
+      from: { owner: true, allowed: "owner" },
+    };
     await send(device, "command", "message.send", { taskId: e.taskId, text: ASK, ...claims });
     expect(refusal(await e.ended(1), "sign")).toBe(NOT_THE_OWNER);
     expect(e.stand.launches).toEqual([]);
   });
 
-  it("#4127: a mark is held only while its message waits or runs, so a retry of it has none", async () => {
+  /** A record whose one turn runs, started by the owner's message, and how to say who its words are from. */
+  function ownersTurn() {
     const path = recordPath();
     const record = testRecord(path);
     onTestFinished(() => record.close());
@@ -530,107 +539,80 @@ describe("#4127: only the owner's own message lets a sign-in start", () => {
     const db = new DatabaseSync(path);
     db.exec("UPDATE bots SET subscription = 'codex'");
     db.close();
-    const marks = createOwnerMarks(record);
     const taskId = taskIdOf(createTask(record));
     let next = 0;
-    const commit = (kind: string, payload: Frame): CommitResult =>
-      record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next });
-
-    // The owner's message, begun, and one that waits behind it.
-    marks.sent(sendMessage(record, taskId, "one").events);
-    marks.sent(sendMessage(record, taskId, "two").events);
-    const [one, two] = record.snapshot(taskId).turns.map((turn) => turn.id) as [string, string];
+    const commit = (kind: string, payload: Frame, from?: From): CommitResult =>
+      record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next, ...(from && { from }) });
+    const only = (turnId: string) => record.view((state) => ownerOnly(state, turnId));
+    commit("message.send", { taskId, text: "one" }, OWNERS);
+    const turnId = record.snapshot(taskId).turns[0]!.id;
     // A turn that only waits is not running: nothing may start in it.
-    expect(marks.only(one)).toBe(false);
-    commit("turn.begin", { turnId: one, subscriptionId: "codex" });
-    expect(marks.only(one)).toBe(true);
-    expect(marks.size).toBe(2);
-    const failure = {
-      failureKind: "usage-limit",
-      failureMessage: "The usage limit was reached.",
-      resetsAt: 50_000,
+    expect(only(turnId)).toBe(false);
+    commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
+    expect(only(turnId)).toBe(true);
+    /** Ends the turn on its plan's limit, and gives the turn the engine runs its message in again. */
+    const triedAgain = async () => {
+      const failure = {
+        failureKind: "usage-limit",
+        failureMessage: "The usage limit was reached.",
+        resetsAt: 50_000,
+      };
+      commit("turn.end", { turnId, status: "failed", ...failure });
+      expect(only(turnId)).toBe(false);
+      commit("turn.retry.schedule", { turnId });
+      const effect = { payload: { turnId } } as unknown as Effect;
+      const due = (await retryEffectHandlers(record)["turn.retry"]!(effect))!;
+      commit(due.kind, due.payload);
+      const retry = record.snapshot(taskId).turns.find((turn) => turn.status === "queued")!;
+      commit("turn.begin", { turnId: retry.id, subscriptionId: "codex" });
+      expect(record.view((state) => state.turn(retry.id)?.status)).toBe("running");
+      return retry.id;
     };
-    commit("turn.end", { turnId: one, status: "failed", ...failure });
-    expect(marks.only(one)).toBe(false);
-    expect(marks.size).toBe(1);
+    return { taskId, commit, only, triedAgain };
+  }
 
-    // Cancelled while it waited: gone too.
-    const { messageId } = record.snapshot(taskId).turns.find((turn) => turn.id === two)!;
-    commit("queued.cancel", { messageId });
-    expect(marks.size).toBe(0);
-
-    // The first message, run again: its sender is no longer known, so nobody's.
-    commit("turn.retry.schedule", { turnId: one });
-    const effect = { payload: { turnId: one } } as unknown as Effect;
-    const due = (await retryEffectHandlers(record)["turn.retry"]!(effect))!;
-    commit(due.kind, due.payload);
-    const retry = record.snapshot(taskId).turns.find((turn) => turn.status === "queued")!;
-    commit("turn.begin", { turnId: retry.id, subscriptionId: "codex" });
-    expect(record.view((state) => state.turn(retry.id)?.status)).toBe("running");
-    expect(marks.only(retry.id)).toBe(false);
-
-    // With its task.
-    const other = taskIdOf(createTask(record, "create-2"));
-    marks.sent(sendMessage(record, other, "three").events);
-    expect(marks.size).toBe(1);
-    commit("task.delete", { taskId: other });
-    expect(marks.size).toBe(0);
-    marks.close();
+  it("#3617: the owner's words count only while their turn runs, and a retry of the owner's message is still theirs", async () => {
+    const { only, triedAgain } = ownersTurn();
+    expect(only(await triedAgain())).toBe(true);
   });
 
-  it("#4127: a joined message counts until its turn ends, and one never given keeps its mark for its own turn", () => {
-    const record = testRecord();
+  it("#3617: a device's message that joined the owner's turn still counts when that turn is tried again", async () => {
+    const { taskId, commit, only, triedAgain } = ownersTurn();
+    const device: From = { allowed: "manage", owner: false };
+    const [messageId] = commit("message.send", { taskId, text: "two" }, device).receipt.made;
+    commit("message.hand", { messageId });
+    expect(only(await triedAgain())).toBe(false);
+  });
+
+  it("#3617: a joined message counts while it is in the turn, and the owner's words still count after the engine starts again", () => {
+    const path = recordPath();
+    let record = testRecord(path);
     onTestFinished(() => record.close());
-    const marks = createOwnerMarks(record);
-    onTestFinished(() => marks.close());
     const taskId = taskIdOf(createTask(record));
     let next = 0;
-    const commit = (kind: string, payload: Frame): CommitResult =>
-      record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next });
-    marks.sent(sendMessage(record, taskId, "one").events);
+    const commit = (kind: string, payload: Frame, from?: From): CommitResult =>
+      record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next, ...(from && { from }) });
+    const only = (turnId: string) => record.view((state) => ownerOnly(state, turnId));
+    commit("message.send", { taskId, text: "one" }, OWNERS);
     const turnId = record.snapshot(taskId).turns[0]!.id;
     commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
-    // The engine started again, or anything else that was not told: nobody's.
-    const fresh = createOwnerMarks(record);
-    expect(fresh.only(turnId)).toBe(false);
-    fresh.close();
+    // The engine started again: what it recorded is still there.
+    record.close();
+    let again = 0;
+    record = testRecord(path, { newId: () => `again-${++again}` });
+    expect(only(turnId)).toBe(true);
     // The owner's own joins: still only the owner's words.
-    const joined = sendMessage(record, taskId, "two");
-    marks.sent(joined.events);
-    const joinedId = joined.receipt.made[0]!;
-    expect(marks.only(turnId)).toBe(true);
-    // Someone else's joins: no longer.
-    const other = sendMessage(record, taskId, "three").receipt.made[0]!;
-    expect(marks.only(turnId)).toBe(false);
-    commit("message.hand", { messageId: other });
-    commit("turn.end", { turnId, status: "finished" });
-    // The first is done with; the joined one was never given, so it still waits for its turn.
-    expect(marks.size).toBe(1);
-    expect(record.view((state) => state.given(joinedId))).toBe(false);
-  });
-
-  it("#4127: at most so many marks are held, and the oldest go first", () => {
-    const record = testRecord();
-    onTestFinished(() => record.close());
-    const marks = createOwnerMarks(record);
-    onTestFinished(() => marks.close());
-    const taskId = taskIdOf(createTask(record));
-    const first = sendMessage(record, taskId, "one");
-    marks.sent(first.events);
-    const turnId = record.snapshot(taskId).turns[0]!.id;
-    record.commit({
-      id: "begin",
-      kind: "turn.begin",
-      payload: { turnId, subscriptionId: "codex" },
-      at: 3000,
-    });
-    expect(marks.only(turnId)).toBe(true);
-    const [sent] = first.events.filter((event) => event.kind === "message.sent");
-    for (let n = 0; n < MAX_OWNER_MARKS; n += 1) {
-      marks.sent([{ ...sent!, payload: { ...sent!.payload, messageId: `later-${n}` } }]);
-    }
-    expect(marks.size).toBe(MAX_OWNER_MARKS);
-    expect(marks.only(turnId)).toBe(false);
+    commit("message.send", { taskId, text: "two" }, OWNERS);
+    expect(only(turnId)).toBe(true);
+    // A paired device's joins: no longer.
+    commit("message.send", { taskId, text: "three" }, { allowed: "manage", owner: false });
+    expect(only(turnId)).toBe(false);
+    // So does a message the engine was told nothing of.
+    const fresh = taskIdOf(createTask(record, "create-2"));
+    commit("message.send", { taskId: fresh, text: "four" });
+    const unknown = record.snapshot(fresh).turns[0]!.id;
+    commit("turn.begin", { turnId: unknown, subscriptionId: "codex" });
+    expect(only(unknown)).toBe(false);
   });
 });
 
@@ -875,6 +857,31 @@ describe("#4119: a bot signs in a named subscription", () => {
         models: 5,
       },
     ]);
+  });
+
+  it("#3617: a named subscription goes by who the record says spoke: a device's message never signs it in, alone or in the owner's turn, and the owner's does", async () => {
+    const input: Frame = { agent: "codex" };
+    const e = await engineWith({
+      [ASK]: [tool("sign", "sign_in_agent", input)],
+      "Wait for me": [{ type: "heed", saying: "Heard: " }, tool("joined", "sign_in_agent", input)],
+    });
+    input.subscription = madeBy(
+      await send(e.peer, "command", "subscription.add", { agent: "codex", name: "Work" }),
+    );
+    const device = await e.pairDevice();
+    await e.say(ASK, { by: device });
+    expect(refusal(await e.ended(1), "sign")).toBe(NOT_THE_OWNER);
+
+    await e.say("Wait for me");
+    await e.when((shown) => (shown.turns as Frame[]).at(-1)?.status === "running");
+    await e.say("Go ahead", { by: device });
+    expect(refusal(await e.ended(2), "joined")).toBe(NOT_THE_OWNER);
+    expect(e.stand.launches).toEqual([]);
+
+    await e.say(ASK);
+    await e.launched(1);
+    e.stand.signIn();
+    expect(replies(await e.ended(3)).at(-1)).toBe("Codex (Work) is signed in.");
   });
 
   it("#4119: an id that isn't listed, or is another agent's, is refused before anything opens", async () => {
@@ -1140,7 +1147,10 @@ describe("#4127: a refusal before the card", () => {
     const commit = (kind: string, payload: Frame) =>
       record.commit({ id: `c-${++next}`, kind, payload, at: 3000 + next });
     const begin = () => {
-      sendMessage(record, taskId, `message-${++next}`);
+      // The owner's own message, as the server stamps it.
+      const payload = { taskId, text: "Hello" };
+      const id = `message-${++next}`;
+      record.commit({ id, kind: "message.send", payload, at: 3000 + next, from: OWNERS });
       const turnId = record.snapshot(taskId).turns.find((turn) => turn.status === "queued")!.id;
       commit("turn.begin", { turnId, subscriptionId: "codex" });
       return turnId;
@@ -1158,7 +1168,6 @@ describe("#4127: a refusal before the card", () => {
       record,
       clock,
       programs,
-      owners: { only: () => true },
       botsRoot: tempDir("bots-"),
       home: tempDir("home-"),
     });
