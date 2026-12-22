@@ -663,13 +663,15 @@ test("#3902 a pin never goes to a part that has the marked one's name, equal wor
 
 test("#3866 a note being written is there again after another conversation", async ({ page }) => {
   await budgetOn(page, "Quillon");
-  const { host, note } = sheet(page);
+  const { host, left, note } = sheet(page);
   await writeOnTitle(page);
   await showTask(page, "Quillon", "Plant swap");
   await expect(page.getByTestId("transcript").getByTestId("interactive-page")).toHaveCount(0);
   await showTask(page, "Quillon", "Seedling budget");
   await expect(note).toHaveValue(UNSENT);
   await expect(note).toHaveAccessibleName(/The heading/);
+  // The note is under the page, and moves down as the page is drawn again.
+  await expect(left).not.toBeEmpty();
   await host.getByRole("button", { name: "Add edit" }).click();
   await expect(host.getByRole("region", { name: "Pending edits · 1" })).toContainText(UNSENT);
 });
