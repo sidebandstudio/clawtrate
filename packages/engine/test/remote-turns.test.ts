@@ -2241,6 +2241,24 @@ describe("a bot whose machine isn't connected", { timeout: 60_000 }, () => {
     expect(agent.started).toHaveLength(1);
   });
 
+  it("#1649: Get help on a bot on another machine says whether it is connected, and none of this computer's program or sign-in", async () => {
+    const at = await machineAndHome(scripted());
+    const help = async (payload: Frame = {}) =>
+      (await ask(at.me, "read", "help.check", { botId: at.botId, ...payload })).value as Frame;
+    const elsewhere = {
+      agents: [{ agent: "codex", state: "unknown", signInCommand: null }],
+      bot: expect.objectContaining({ computer: { name: "Spare laptop", connected: true } }),
+    };
+    expect(await help()).toMatchObject(elsewhere);
+    // Check again looks at nothing here for it.
+    expect(await help({ fresh: true })).toMatchObject(elsewhere);
+    await at.drop();
+    expect(await help()).toMatchObject({
+      agents: elsewhere.agents,
+      bot: expect.objectContaining({ computer: { name: "Spare laptop", connected: false } }),
+    });
+  });
+
   it("#4509: a run cut off by a machine that disconnected names it without .local", async () => {
     const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     const at = await machineAndHome(agent, undefined, undefined, { name: "Spare laptop.local" });
