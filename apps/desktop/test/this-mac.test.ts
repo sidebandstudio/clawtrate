@@ -701,7 +701,7 @@ describe("what keeps the app from joining by itself again", () => {
     at: Mac,
     offer: string,
     devices: () => Promise<unknown[]>,
-    more: Partial<ThisMacOptions> = {},
+    more: Parameters<typeof start>[1] = {},
   ) {
     const before = (await devices()).length;
     for (let n = 0; n < 2; n += 1) {
