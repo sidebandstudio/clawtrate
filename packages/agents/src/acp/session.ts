@@ -252,6 +252,7 @@ export class AcpSession implements AgentSession {
       await this.#handshake();
       if (this.#capabilities.loadSession !== true) return undefined;
       const params = { sessionId: NO_CONVERSATION, cwd: this.#input.cwd, mcpServers: [] };
+      this.#input.beforeActing?.();
       await this.#rpc.request<unknown>("session/load", params);
       return undefined;
     } catch (error) {
@@ -357,6 +358,7 @@ export class AcpSession implements AgentSession {
       const { cwd } = this.#input;
       const params = { cwd, mcpServers: this.#toolServers(), ...this.#systemPrompt(), sessionId };
       const updatesBefore = this.#configUpdates;
+      this.#input.beforeActing?.();
       const setup = await this.#rpc.request<SessionSetup>(method, params);
       if (this.#isClosed()) throw new Error("the session was closed");
       // Only what the new process says counts: its answer, else its updates while it opened,
@@ -619,9 +621,10 @@ export class AcpSession implements AgentSession {
     readonly requestId: string;
     readonly answer: RequestAnswer;
   }): Promise<void> {
+    this.#input.beforeActing?.();
     const { event, reply } = this.#asks.answer(input.requestId, input.answer);
-    this.#emit(event);
     if (reply) this.#rpc.respond(reply.id, reply.result);
+    this.#emit(event);
   }
 
   /**
@@ -665,6 +668,7 @@ export class AcpSession implements AgentSession {
             : undefined;
       if (method === undefined)
         throw new Error(`${this.#agent.name} does not offer to load or resume a conversation`);
+      this.#input.beforeActing?.();
       try {
         const setup = await this.#rpc.request<SessionSetup>(method, {
           ...params,
@@ -676,6 +680,7 @@ export class AcpSession implements AgentSession {
           throw error;
       }
     }
+    this.#input.beforeActing?.();
     const setup = await this.#rpc.request<SessionSetup>("session/new", params);
     const sessionId = text(setup?.sessionId);
     if (!sessionId) throw new Error(`${this.#agent.name} started no conversation`);

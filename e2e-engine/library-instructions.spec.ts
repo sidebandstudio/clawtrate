@@ -34,7 +34,7 @@ test("F-771: the Library finds a file the bot handed over by search and by kind,
   await expect(sent).toHaveCount(3);
 
   // A search narrows the list, and says how many of how many.
-  await library.getByRole("searchbox", { name: "Search library" }).fill("ridge");
+  await library.getByRole("searchbox", { name: "Search file names and folders" }).fill("ridge");
   await expect(library.getByRole("list", { name: "Sent in chat" })).toBeVisible();
   await expect(sent).toHaveCount(2);
   expect((await sent.allInnerTexts()).sort()).toEqual(["ridge-notes.md", "ridge-report.pdf"]);
@@ -50,13 +50,13 @@ test("F-771: the Library finds a file the bot handed over by search and by kind,
   await expect(library.getByRole("button", { name: "Filter and sort" })).toBeFocused();
 
   // Nothing matches: one press shows every file again.
-  await library.getByRole("searchbox", { name: "Search library" }).fill("meadow");
+  await library.getByRole("searchbox", { name: "Search file names and folders" }).fill("meadow");
   await expect(library.getByText("No matching files")).toBeVisible();
   await library.getByRole("button", { name: "Show all files" }).click();
   await expect(sent).toHaveCount(3);
 
   // Found, and opened in the reader.
-  await library.getByRole("searchbox", { name: "Search library" }).fill("report");
+  await library.getByRole("searchbox", { name: "Search file names and folders" }).fill("report");
   await library.getByRole("button", { name: /^ridge-report\.pdf,/ }).click();
   const reader = pane.getByTestId("artifact-reader");
   await expect(reader.getByRole("heading", { name: "ridge-report.pdf" })).toBeVisible();

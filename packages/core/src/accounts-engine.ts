@@ -37,6 +37,8 @@ export function isActive(signIn: SignInState): boolean {
 export type CreatedBot = {
   botId: string;
   missing: MissingStep[];
+  /** On the engine, when it made the bot: with its id, which bot this is (#3734). */
+  createdAt?: number;
   /**
    * The account, model and effort the first bot's account check left it on, which may differ
    * from those asked for. Given here because the bot list that shows them can reach an interface

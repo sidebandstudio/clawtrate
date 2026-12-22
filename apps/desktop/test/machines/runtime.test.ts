@@ -333,7 +333,12 @@ describe("a machine reached over SSH", () => {
     expect(fake.codes).toHaveLength(2);
     const sealed = readFileSync(path);
     const opened = await fakeBox().decrypt(sealed);
-    expect(Object.keys(JSON.parse(opened) as object).sort()).toEqual(["current", "device", "name"]);
+    expect(Object.keys(JSON.parse(opened) as object).sort()).toEqual([
+      "current",
+      "device",
+      "id",
+      "name",
+    ]);
     for (const code of fake.codes) {
       for (const text of [...states, JSON.stringify(runtime.client.state), opened, ...said])
         expect(text).not.toContain(code);
@@ -1498,7 +1503,7 @@ describe("a machine reached over SSH", () => {
       expect(forwardsOf(fake)).toBe(forwards + 1);
     });
 
-    it("#2225: stops a waiting Connect again when the machine is forgotten meanwhile, and pairs nothing", async () => {
+    it("#3973: a Forget pressed while Connect again waits for a phone's code answers busy, and Connect again goes on", async () => {
       const { box, fake, runtime } = await inUse();
       const held = Promise.withResolvers<void>();
       fake.say.phone = held.promise;
@@ -1506,15 +1511,12 @@ describe("a machine reached over SSH", () => {
       await asking(fake);
       const forwards = forwardsOf(fake);
       runtime.connectAgain();
-      const forgot = runtime.forgetHere();
+      expect(await runtime.forgetHere()).toEqual({ state: "busy" });
       held.resolve();
       await asked;
-      await forgot;
-      expect(runOf(runtime.client.state)?.status ?? "stopped").toBe("stopped");
-      await pause(50);
-      expect(keptOf(runtime)).toBeNull();
-      expect(forwardsOf(fake)).toBe(forwards);
-      expect(fake.codes).toHaveLength(1);
+      expect((await ended(runtime)).status).toBe("done");
+      expect(keptOf(runtime)).toMatchObject({ name: "box", current: true });
+      expect(forwardsOf(fake)).toBe(forwards + 1);
       expect(await box.devices()).toHaveLength(1);
     });
 

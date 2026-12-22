@@ -15,8 +15,8 @@ import { command } from "./seed.ts";
 
 type AccountsEngine = Awaited<ReturnType<typeof startAccountsEngine>>;
 
-/** The ask New bot sends a bot made with a job, as its first message (`MADE_SETUP_ASK`). */
-const SETUP_ASK = "Set yourself up for the job you were made for.";
+/** The first request each bot here is made with, sent by New bot's Create and ask (#3734). */
+const FIRST_ASK = "Say hello and tell me your name.";
 const JOB = "Keeps my notes in order.";
 /** The creature every bot here is made with in New bot. */
 const CHOSEN = { family: "shellfolk", shell: "turret", color: "sky" };
@@ -37,8 +37,9 @@ async function makeBot(url: string, name: string) {
 }
 
 /**
- * A bot made through New bot, as a person makes one: its name, the creature `CHOSEN`, its job and
- * Claude Code's default account. Its id, once its first turn, the ask New bot sends, has ended.
+ * A bot made through New bot, as a person makes one: its name, the creature `CHOSEN`, its job,
+ * Claude Code's default account and a first request. Its id, once its first turn, that request,
+ * has ended.
  */
 async function newBot(page: Page, engine: AccountsEngine, name: string) {
   // ⌘N is the shell's once it can write, as the rail's New button is: pressed before, it's lost.
@@ -56,7 +57,8 @@ async function newBot(page: Page, engine: AccountsEngine, name: string) {
     .getByRole("radiogroup", { name: "Subscriptions" })
     .locator('[data-value="claude:claude"]')
     .click();
-  await dialog.getByTestId("create").click();
+  await dialog.getByRole("textbox", { name: "First request" }).fill(FIRST_ASK);
+  await dialog.getByRole("button", { name: "Create and ask" }).click();
   await expect(dialog).toHaveCount(0);
   const made = () => engine.owner.state.bots.find((each) => each.name === name);
   await expect.poll(() => made()?.id).toBeDefined();
@@ -212,7 +214,7 @@ test("F-520: a bot made in New bot starts as itself: its starting files and no f
     expect(existsSync(join(folder, "BOOTSTRAP.md"))).toBe(false);
     const files = ownBytes(engine, botId);
 
-    // Its first run, the ask New bot sent: its agent was told its name and its job in its own
+    // Its first run, the request New bot sent: its agent was told its name and its job in its own
     // folder, and given no first-run sequence.
     const given = engine.sessions.filter((each) => each.cwd === folder);
     expect(given).toHaveLength(1);
@@ -222,7 +224,7 @@ test("F-520: a bot made in New bot starts as itself: its starting files and no f
       /You are \S*Marrow\S*, a bot in Clawtrate\. That is your name, whatever your own files say\./,
     );
     expect(instructions).not.toMatch(/BOOTSTRAP/);
-    expect(engine.turns.map((each) => each.text)).toEqual([SETUP_ASK]);
+    expect(engine.turns.map((each) => each.text)).toEqual([FIRST_ASK]);
     await expect(page.getByTestId("transcript").getByText(REPLY, { exact: true })).toHaveCount(1);
 
     // The app shows it as itself: selected, by its name, drawn as the creature chosen.
@@ -254,7 +256,7 @@ test("F-520: a bot made in New bot starts as itself: its starting files and no f
            JOIN messages ON messages.id = turns.message_id WHERE tasks.bot_id = ?`,
         botId,
       ),
-    ).toEqual([{ status: "finished", role: "person", text: SETUP_ASK }]);
+    ).toEqual([{ status: "finished", role: "person", text: FIRST_ASK }]);
   } finally {
     await engine.remove();
   }
@@ -289,7 +291,7 @@ test("F-552: a bot renames itself through the engine, with its own line and Undo
     await botRow(second, "Bramwell").click();
     const secondTranscript = second.getByTestId("transcript");
     await expect(
-      secondTranscript.locator('.msg[data-role="user"]').getByText(SETUP_ASK),
+      secondTranscript.locator('.msg[data-role="user"]').getByText(FIRST_ASK),
     ).toBeVisible();
 
     // Renamed at once, by the engine, with the bot's own line and Undo naming the name it puts back.

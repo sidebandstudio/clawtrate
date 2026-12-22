@@ -139,6 +139,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   read_task: { task_id: "task-2" },
   start_brief: {},
   publish_brief: { title: "Morning", needs_you: [], today: [], overnight: [] },
+  propose_brief: { days: [1, 2, 3, 4, 5], time: "08:00", time_zone: "America/New_York" },
   remember: { scope: "personal", text: "Starts an internship in June." },
   forget: { scope: "bot", item: "Prefers tea." },
   replace_memory: { scope: "bot", item: "Prefers tea.", text: "Prefers green tea." },
@@ -456,6 +457,35 @@ describe("in ask, the Codex adapter", () => {
     toolServer = true,
     card?: EngineToolCard,
   ) => (await playedTurns([[[request, result]]], toolServer, card))[0]!;
+
+  it("#2531: Codex declines an automatic tool approval after switch-off", async () => {
+    const folder = tempDir("codex-engine-tools-");
+    const call = elicitation("computer", { action: "screenshot" });
+    const play = playCodex(codexTurns(folder, [[[call, DECLINED]]], false), {
+      holdAt: [call.method],
+    });
+    let off = false;
+    const session = await play.open({
+      cwd: folder,
+      permissionMode: "ask",
+      toolServer: TOOL_SERVER,
+      beforeActing: () => {
+        if (off) throw new Error("Off");
+      },
+    });
+    await session.startTurn({
+      turnId: "t1",
+      text: recordedText(play.recording, "turn/start"),
+      files: [],
+    });
+    await play.player.reached(call.method);
+    off = true;
+    play.player.release(call.method);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(play.sent).toContainEqual(expect.objectContaining({ result: DECLINED }));
+    await session.close();
+    play.player.finish();
+  });
 
   it("F-721 leaves computer consent to the engine only on its own server", async () => {
     const input = { action: "screenshot" };

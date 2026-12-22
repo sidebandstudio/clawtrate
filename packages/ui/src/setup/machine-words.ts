@@ -356,6 +356,8 @@ export const MACHINES_WORDS = {
   removeCodeTitle: (name: string, here: string) => `Remove ${name} from ${here}?`,
   removeCodeLine: (name: string) => `Clawtrate and your bots keep running on ${name}.`,
   removedCode: (name: string, here: string) => `Removed ${name} from ${here}.`,
+  /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
+  setupElsewhere: "A computer is being set up in another window.",
 } as const;
 
 /**

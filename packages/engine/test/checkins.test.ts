@@ -1637,6 +1637,13 @@ describe("#3365: a routine that writes a brief", () => {
     expect(await peer.next()).toMatchObject({ t: "welcome", briefs: true, briefRoutines: true });
   });
 
+  it("#3890: the welcome tells an app a press on a proposal's card writes its receipt", async () => {
+    const { port } = await serve(engine().record);
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await peer.next()).toMatchObject({ t: "welcome", proposalReceipts: true });
+  });
+
   it("#3365: is made with what it reads and where it goes, and a list and a read carry them", () => {
     const e = engine();
     const id = create(e, WEEKDAYS, BRIEF);
