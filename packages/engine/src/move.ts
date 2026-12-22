@@ -824,9 +824,11 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
 };
 
 export const MOVE_PROJECTORS: Record<string, Projector> = {
+  // A sign-in chosen on the machine is never chosen here, as with `bot.relocated`: once that
+  // machine goes, the bot needs one chosen here.
   "bot.arrived"(db, event) {
     db.prepare(
-      `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 1 WHERE id = ?`,
+      `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 0 WHERE id = ?`,
     ).run(String(event.payload.machineId), String(event.payload.botId));
   },
 };
