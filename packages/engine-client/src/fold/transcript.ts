@@ -242,14 +242,18 @@ const answered = ({ messageId, text, from }: NonNullable<Message["replyTo"]>) =>
 /**
  * In a task its own bot started (`start_task`), the message that started it: the bot's brief,
  * which the engine stores in the person's place without `fromBot`. Only the task's first message,
- * when the record reaches the task's start; a routine's run is never one.
+ * when the record reaches the task's start; a routine's run is never one. Nor is a message a client
+ * sent, which has its command: with the brief removed, the person's own message is the first.
  */
 function briefOf(record: TaskRecord): string | null {
   const { task, messages, earlier } = record;
   const first = messages[0];
   if (!task?.startedBy || task.startedBy.botId !== task.botId || earlier || first === undefined)
     return null;
-  return first.role === "person" && first.checkInId === null && first.fromBot === null
+  return first.role === "person" &&
+    first.checkInId === null &&
+    first.fromBot === null &&
+    first.commandId === null
     ? first.id
     : null;
 }
