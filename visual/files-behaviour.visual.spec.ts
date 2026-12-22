@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 import { contextFor, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
 import { FILES, filesPanel, listed, openRow, row } from "./files-helpers.ts";
+import { framesAtOnce, timesSaid, watchLiveRegions } from "./live-regions.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const DRAWER = SIZES.find((size) => size.name === "1100")!;
@@ -785,6 +786,23 @@ test.describe("from a step to its file, and back", () => {
     await step.getByRole("button", { name: "Back to disk-2026-11-16.md" }).click();
     await expect(page.locator(".shell")).toHaveAttribute("data-panel", "open");
     await expect(page.getByTestId("file-reader")).toContainText("disk-2026-11-16.md");
+  });
+
+  test("#4560: a step shown in the chat twice is said twice, however late the page is drawn", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: DRAWER.width, height: DRAWER.height });
+    await openFixture(page, `${FILES}&files=loaded&commands=show`, "light");
+    await openRow(page, "disk-2026-11-16.md");
+    await watchLiveRegions(page);
+    const show = page.locator(".reader-source").getByRole("button", { name: "Show in chat" });
+    await show.click();
+    await expect.poll(() => timesSaid(page, "Showing the step in the chat")).toBe(1);
+    await page.getByRole("button", { name: "Back to disk-2026-11-16.md" }).click();
+    await expect(page.getByTestId("file-reader")).toBeVisible();
+    await framesAtOnce(page);
+    await show.click();
+    await expect.poll(() => timesSaid(page, "Showing the step in the chat")).toBe(2);
   });
 
   test("#3888: turning Show commands off ends the way back to a step's file: ⌘[ doesn't open it, and the step isn't announced", async ({

@@ -7,6 +7,7 @@
 // so the rows that show one open on one (`gateway=on`).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { framesAtOnce, timesSaid, watchLiveRegions } from "./live-regions.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -41,6 +42,34 @@ type Fixture = {
     setState(change: (state: Record<string, unknown>) => Record<string, unknown>): void;
   };
 };
+
+/** The conversation gets an older part not loaded, and the gateway lists one file from it. */
+async function listOld(page: Page) {
+  await page.evaluate((task) => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    const original = fixture.invoke.bind(fixture);
+    fixture.invoke = async (command) => {
+      const answer = await original(command);
+      if (command.type !== "listHandedFiles") return answer;
+      const list = answer as { files: unknown[]; total: number };
+      const old = {
+        artifactId: "artifact_managed_media_old-survey",
+        name: "old-survey.md",
+        mimeType: "text/markdown",
+        sizeBytes: 900,
+        seq: 1,
+      };
+      return { files: [...list.files, old], total: list.total + 1 };
+    };
+    fixture.setState((state) => {
+      const transcripts = state.transcripts as Record<string, Record<string, unknown>>;
+      return {
+        ...state,
+        transcripts: { ...transcripts, [task]: { ...transcripts[task], hasMore: true } },
+      };
+    });
+  }, TASK);
+}
 
 for (const size of [WIDE, PHONE]) {
   test.describe(`sent in chat ${size.name}`, () => {
@@ -149,35 +178,31 @@ test.describe("sent in chat behaviour", () => {
     );
   });
 
+  test("#4560: a file that isn't in the chat is said so each time it's asked for, however late the page is drawn", async ({
+    page,
+  }) => {
+    await open(page);
+    await listOld(page);
+    await page.getByRole("button", { name: /^\d+ earlier files?$/ }).click();
+    const old = page.getByTestId("sent-earlier").locator(".file-row");
+    await old.filter({ hasText: "old-survey.md" }).click();
+    await watchLiveRegions(page);
+    for (const times of [1, 2]) {
+      if (times === 2) await framesAtOnce(page);
+      await reader(page).getByRole("button", { name: "Show in chat" }).click();
+      await expect
+        .poll(() =>
+          timesSaid(page, "This file isn't in the chat: it is not loaded here, or not kept."),
+        )
+        .toBe(times);
+    }
+  });
+
   test("F-635: the conversation's part not loaded comes from the gateway's list, with no time, and is dropped on another gateway", async ({
     page,
   }) => {
     await open(page);
-    // The conversation has an older part not loaded; the gateway lists one file from it.
-    await page.evaluate((task) => {
-      const fixture = (window as unknown as Fixture).clawtrateFixture;
-      const original = fixture.invoke.bind(fixture);
-      fixture.invoke = async (command) => {
-        const answer = await original(command);
-        if (command.type !== "listHandedFiles") return answer;
-        const list = answer as { files: unknown[]; total: number };
-        const old = {
-          artifactId: "artifact_managed_media_old-survey",
-          name: "old-survey.md",
-          mimeType: "text/markdown",
-          sizeBytes: 900,
-          seq: 1,
-        };
-        return { files: [...list.files, old], total: list.total + 1 };
-      };
-      fixture.setState((state) => {
-        const transcripts = state.transcripts as Record<string, Record<string, unknown>>;
-        return {
-          ...state,
-          transcripts: { ...transcripts, [task]: { ...transcripts[task], hasMore: true } },
-        };
-      });
-    }, TASK);
+    await listOld(page);
     // With no time, it is folded with the files sent before today.
     await page.getByRole("button", { name: /^\d+ earlier files?$/ }).click();
     const earlier = page.getByTestId("sent-earlier");

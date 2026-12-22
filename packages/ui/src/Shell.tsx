@@ -526,6 +526,17 @@ export function Shell({
   const [openFilePath, setOpenFilePath] = useState<string | null>(null);
   const [backTo, setBackTo] = useState<{ path: string; stepId: string } | null>(null);
   const [chatNote, setChatNote] = useState("");
+  /**
+   * Says `words` in the chat's own line, if they still hold at the next frame. The line is emptied on
+   * the page first: drawn together, the same words as last time would be no change, and a screen
+   * reader would say nothing.
+   */
+  const sayInChat = useCallback((words: string, still: () => boolean) => {
+    flushSync(() => setChatNote(""));
+    requestAnimationFrame(() => {
+      if (still()) setChatNote(words);
+    });
+  }, []);
   /** Set while "Show in chat" closes the drawer: focus goes to the step, not back to the opener. */
   const keepFocus = useRef(false);
   /** "Back to <file>" while a step offers it, for ⌘[ in the conversation. */
@@ -1815,16 +1826,11 @@ export function Shell({
       };
       window.addEventListener("keydown", clear, true);
       mainRef.current?.querySelector(".transcript")?.addEventListener("wheel", clear);
-      // Emptied on the page before the frame that says it. Drawn together, the same words as last time
-      // would be no change, and a screen reader would say nothing.
-      flushSync(() => setChatNote(""));
-      requestAnimationFrame(() => {
-        if (still()) setChatNote(reveal.said);
-      });
+      sayInChat(reveal.said, still);
     };
     raf = requestAnimationFrame(find);
     return () => cancelAnimationFrame(raf);
-  }, [revealReady, reveal, stillOnMachine, notesDrawn]);
+  }, [revealReady, reveal, stillOnMachine, notesDrawn, sayInChat]);
 
   // The mark stays while its chat is the one shown: another chat, Routines, Settings or the list
   // opened after it ends it, and coming back shows none.
@@ -1959,10 +1965,7 @@ export function Shell({
       const reveal = () => {
         if (!still()) return;
         const found = taskKey !== null && revealStep(taskKey, callId);
-        setChatNote("");
-        requestAnimationFrame(() => {
-          if (still()) setChatNote(found ? SHOWING_STEP : NOT_IN_CHAT);
-        });
+        sayInChat(found ? SHOWING_STEP : NOT_IN_CHAT, still);
         if (found) setBackTo({ path: from.path, stepId });
       };
       if (drawerOpen) {
@@ -1972,7 +1975,7 @@ export function Shell({
         requestAnimationFrame(() => requestAnimationFrame(reveal));
       } else reveal();
     },
-    [drawerOpen, setPanel, taskKey, stillOnMachine],
+    [drawerOpen, setPanel, taskKey, stillOnMachine, sayInChat],
   );
   // From the Computer tab: a step shown in the chat, and the question card (work-pane.md, section 18).
   const showStep = useCallback(
@@ -1985,10 +1988,7 @@ export function Shell({
         const found = taskKey !== null && revealStep(taskKey, callId);
         // Nothing in the chat to focus: back to what opened the drawer, or the Work toggle.
         if (!found && fromDrawer) focusOpener();
-        setChatNote("");
-        requestAnimationFrame(() => {
-          if (still()) setChatNote(found ? SHOWING_STEP : NOT_IN_CHAT);
-        });
+        sayInChat(found ? SHOWING_STEP : NOT_IN_CHAT, still);
       };
       if (drawerOpen) {
         keepFocus.current = true;
@@ -1996,7 +1996,7 @@ export function Shell({
         requestAnimationFrame(() => requestAnimationFrame(reveal));
       } else reveal();
     },
-    [drawerOpen, setPanel, taskKey, stillOnMachine],
+    [drawerOpen, setPanel, taskKey, stillOnMachine, sayInChat],
   );
   // "Message <Bot>" on the plan's card in the pane (#1657): the message field takes focus; as a
   // drawer the pane closes first, since it covers the chat.
@@ -2035,15 +2035,12 @@ export function Shell({
           row.addEventListener("focusout", clear, { once: true });
           (row.querySelector<HTMLElement>(".bot-file-open") ?? row).focus({ preventScroll: true });
         } else if (fromDrawer) focusOpener();
-        setChatNote("");
-        requestAnimationFrame(() => {
-          if (!still()) return;
-          setChatNote(
-            found
-              ? "Showing the file in the chat"
-              : "This file isn't in the chat: it is not loaded here, or not kept.",
-          );
-        });
+        sayInChat(
+          found
+            ? "Showing the file in the chat"
+            : "This file isn't in the chat: it is not loaded here, or not kept.",
+          still,
+        );
       };
       if (drawerOpen) {
         keepFocus.current = true;
@@ -2054,7 +2051,7 @@ export function Shell({
         requestAnimationFrame(reveal);
       }
     },
-    [drawerOpen, setPanel, stillOnMachine],
+    [drawerOpen, setPanel, stillOnMachine, sayInChat],
   );
   /** Bring a question's card into view and focus it: that question's own, when it is named. */
   const showQuestion = useCallback(
