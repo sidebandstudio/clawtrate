@@ -54,7 +54,12 @@ const STUDIO = "studio";
  * An engine with a stand-in Google, one bot ("ada") and its account connected by the owner. `use`
  * may stand between the bot's tools and the account.
  */
-async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
+async function setup(
+  options: {
+    use?: (use: GoogleUse) => GoogleUse;
+    away?: "connection.connect" | "connection.finish";
+  } = {},
+) {
   const remote = await googleServer();
   onTestFinished(remote.close);
   const path = recordPath();
@@ -70,6 +75,15 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
   });
   const accounts = googleAccounts(record, { ...remote.google, groups: ["mail"] });
   onTestFinished(accounts.close);
+  if (options.away) {
+    // Only the first sign-in lacks this evidence. Later local sign-ins cannot change its person.
+    const kind = options.away;
+    const call = accounts.callers[kind]!;
+    accounts.callers[kind] = (payload, signal) => {
+      accounts.callers[kind] = call;
+      return call(payload, signal);
+    };
+  }
   const google = options.use ? options.use(accounts.use!) : accounts.use!;
   const endpoint = createToolEndpoint({ record, botsRoot: root, home, clock, google });
   onTestFinished(() => endpoint.close());
@@ -237,8 +251,8 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
   const mailOf = (taskId: string, requestId: string): MailSend | undefined =>
     record.snapshot(taskId).requests.find((each) => each.id === requestId)?.action?.mail;
   /** Each send attempt on the account, oldest first: bot, capability, outcome and count. */
-  const history = () => {
-    const read = record.readers()["connection.log"]!({ connectionId: desk }) as {
+  const history = (connectionId = desk) => {
+    const read = record.readers()["connection.log"]!({ connectionId }) as {
       value: { entries: { capability: string; outcome: string; count: number }[] };
     };
     return read.value.entries
@@ -288,6 +302,29 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
     });
     return device;
   };
+  const phone = async () => {
+    const before = new Set(
+      record
+        .deviceRows()
+        .all()
+        .map((row) => row.id),
+    );
+    const peer = await pair("Phone");
+    const deviceId = record
+      .deviceRows()
+      .all()
+      .find((row) => !before.has(row.id))!.id;
+    const mark = (ownerDevice: boolean) =>
+      engine.call("device.owner.set", { deviceId, ownerDevice });
+    const revoke = () => engine.call("device.revoke", { deviceId });
+    const approve = (request: StoredEvent, more: Frame = {}) =>
+      answer(peer, "request.answer", request, {
+        answer: { optionId: "send" },
+        digest: (request.payload.action as { mail: MailSend }).mail.digest,
+        ...more,
+      });
+    return { peer, deviceId, mark, revoke, approve };
+  };
   return {
     ...remote,
     path,
@@ -308,11 +345,150 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
     send,
     release,
     pair,
+    phone,
+    engine,
     worker,
   };
 }
 
 const raw = (text: string) => Buffer.from(text, "base64url").toString("utf8");
+
+const note = { to: ["ferry@example.com"], subject: "Hours", body: "Open at noon." };
+
+it("#4146: a different account taking the same address never transfers approval or its log", async () => {
+  const s = await setup({ away: "connection.connect" });
+  s.grant("ask");
+  const mine = await s.phone();
+  await mine.mark(true);
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  await s.rename("renamed@example.com");
+  s.fake.address = DESK;
+  s.fake.subject = randomUUID();
+  await signInGoogle(
+    s.engine,
+    { kind: "connection.connect", groups: ["mail"] },
+    { remote: false },
+    new AbortController().signal,
+    s.browser,
+  );
+  const second = s.record.view((view) => view.connectionFor(DESK))!.id;
+  expect(second).not.toBe(s.desk);
+  expect(s.record.view((view) => view.connectedHere(second))).toBe(true);
+  expect(s.record.view((view) => view.connectedHere(s.desk))).toBe(false);
+  expect(await mine.approve(request, { connectionId: second })).toMatchObject({ ok: false });
+  expect(
+    await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } }),
+  ).toMatchObject({ ok: true });
+  await reply;
+  expect(s.fake.sent).toHaveLength(0);
+  expect(s.history().map((row) => row.outcome)).toEqual(["denied", "blocked"]);
+  expect(s.history(second)).toEqual([]);
+});
+
+it("#4146: two phones named alike can approve only while marked as the connector’s own", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const mine = await s.phone();
+  const other = await s.phone();
+  await other.mark(true);
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  await other.mark(false);
+  await mine.mark(true);
+  for (const extra of [
+    {},
+    { localOwner: true, ownerDevice: true, deviceId: mine.deviceId, scopes: ["owner", "operate"] },
+  ]) {
+    expect(await other.approve(request, extra)).toMatchObject({ ok: false });
+  }
+  expect(await mine.approve(request, { digest: "0".repeat(64) })).toMatchObject({ ok: false });
+  expect(s.fake.sent).toHaveLength(0);
+  expect(await mine.approve(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
+  expect(s.history().map((row) => row.outcome)).toEqual(["ok", "blocked"]);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+it("#4146: two personal devices sending together approve only the newer exact message once", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const a = await s.phone();
+  const b = await s.phone();
+  await a.mark(true);
+  await b.mark(true);
+  const { taskId, call } = await s.working();
+  const first = s.asked(taskId);
+  const old = call(note);
+  const replaced = await first;
+  const opened = s.asked(taskId);
+  const reply = call({ ...note, subject: "Tomorrow" });
+  const request = await opened;
+  expect((await old).error).toBe(true);
+  expect(await a.approve(replaced)).toMatchObject({ ok: false });
+  const results = await Promise.all([a.approve(request), b.approve(request)]);
+  expect(results.filter((frame) => frame.ok)).toHaveLength(1);
+  expect((await reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
+  expect(raw(s.fake.sent[0]!)).toContain("Subject: Tomorrow\r\n");
+  expect(s.history().map((row) => row.outcome)).toEqual(["denied", "ok"]);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+for (const change of ["unmark", "mark again", "revoke"]) {
+  it(`#4146: ${change} after a phone approves and before dispatch stops the email`, async () => {
+    const held = heldSignIn("after");
+    const s = await setup({ use: held.use });
+    s.grant("ask");
+    const phone = await s.phone();
+    await phone.mark(true);
+    const { taskId, call } = await s.working();
+    const opened = s.asked(taskId);
+    const reply = call(note);
+    const request = await opened;
+    expect(await phone.approve(request)).toMatchObject({ ok: true });
+    await held.reading;
+    try {
+      if (change === "revoke") await phone.revoke();
+      else {
+        await phone.mark(false);
+        if (change === "mark again") await phone.mark(true);
+      }
+    } finally {
+      held.release();
+    }
+    expect(await reply).toEqual(HALTED);
+    expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("not-sent");
+    expect(s.history()).toEqual([{ capability: "send", outcome: "failed", count: 0 }]);
+    expect(s.fake.sent).toHaveLength(0);
+    expect(s.record.pendingMail.size).toBe(0);
+  });
+}
+
+for (const away of ["connection.connect", "connection.finish"] as const) {
+  it(`#4146: without the local owner at ${away} a reconnect still leaves Send on the computer`, async () => {
+    const s = await setup({ away });
+    s.grant("ask");
+    const mine = await s.phone();
+    await mine.mark(true);
+    await s.rename(DESK);
+    expect(s.record.view((view) => view.connectedHere(s.desk))).toBe(false);
+    const { taskId, call } = await s.working();
+    const opened = s.asked(taskId);
+    const reply = call(note);
+    const request = await opened;
+    expect(await mine.approve(request)).toMatchObject({ ok: false });
+    expect(await s.send(request)).toMatchObject({ ok: true });
+    expect((await reply).error).toBe(false);
+    expect(s.fake.sent).toHaveLength(1);
+    expect(s.history().map((row) => row.outcome)).toEqual(["ok", "blocked"]);
+  });
+}
 
 it("#4108: the email shows whole in one card, and Send sends that exact email once, Sent only on Gmail's receipt", async () => {
   const s = await setup();

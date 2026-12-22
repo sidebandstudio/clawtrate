@@ -28,6 +28,7 @@ import {
 import { computerView } from "../src/tools/computer-view.ts";
 import { virtualScreen } from "../src/tools/virtual-screen.ts";
 import { ConnectionItem } from "../src/connections/log.ts";
+import { createDevices } from "../src/devices/devices.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
@@ -687,6 +688,26 @@ const markDevice = (peer: Peer, deviceId: string, ownerDevice: boolean) =>
   ask(peer, "call", "device.owner.set", { deviceId, ownerDevice });
 
 describe("the owner's devices", () => {
+  it("#4146: an Owner role alone, a read-only phone and an expired pairing cannot approve mail", () => {
+    const record = testRecord();
+    narrowSession(record, ["read", "operate", "owner"]);
+    narrowSession(record, ["read"]);
+    const rows = record.deviceRows();
+    const read = rows.all().find((row) => !row.scopes.includes("operate"))!.id;
+    const other = rows.all().find((row) => row.id !== read)!.id;
+    const clock = manualClock();
+    const devices = createDevices({ rows, clock, ended: () => {}, sharingChanged: () => {} });
+    onTestFinished(() => devices.close());
+    expect(devices.ownerApproval(other)()).toBe(false);
+    expect(devices.setOwnerDevice(read, true)).toBe(true);
+    expect(devices.ownerApproval(read)()).toBe(false);
+    expect(devices.setOwnerDevice(other, true)).toBe(true);
+    const current = devices.ownerApproval(other);
+    expect(current()).toBe(true);
+    clock.jump(DEVICE_SESSION_TTL_MS + 1);
+    expect(current()).toBe(false);
+  });
+
   it("#3617: an existing pairing keeps its token and scopes through the upgrade and starts unmarked", async () => {
     const path = recordPath();
     const before = testRecord(path);

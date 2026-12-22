@@ -82,6 +82,7 @@ interface Session {
   lastUse: number;
   claimed: boolean;
   ownerDevice: boolean;
+  markVersion?: number;
   /** Where its notifications go while it has no socket open. */
   pushAddress: string | null;
   pushChoices: PushChoices | null;
@@ -149,6 +150,8 @@ export interface Devices {
   rename(id: string, name: string): boolean;
   /** Mark or unmark a live device pairing without changing its scopes or extending its life. */
   setOwnerDevice(id: string, ownerDevice: boolean): boolean;
+  /** Holds only while the same pairing and the same ownership mark remain in force. */
+  ownerApproval(id: string): () => boolean;
   /**
    * Keeps `address` (or none) as the live session's push address, with what the device chose
    * about its notifications and the key for its briefs; false for no such session.
@@ -389,8 +392,22 @@ export function createDevices(options: DevicesOptions): Devices {
     setOwnerDevice(id, ownerDevice) {
       const session = live().find((each) => each.id === id && !isMachine(each));
       if (session === undefined || !rows.setOwnerDevice(id, ownerDevice)) return false;
+      if (session.ownerDevice !== ownerDevice) session.markVersion = (session.markVersion ?? 0) + 1;
       session.ownerDevice = ownerDevice;
       return true;
+    },
+    ownerApproval(id) {
+      const session = sessions.get(id);
+      const version = session?.markVersion;
+      return () =>
+        sharing &&
+        session !== undefined &&
+        sessions.get(id) === session &&
+        session.ownerDevice &&
+        session.markVersion === version &&
+        !expired(session) &&
+        !isMachine(session) &&
+        session.scopes.includes("operate");
     },
     setPush(id, address, given, givenKey = null) {
       const session = live().find((each) => each.id === id);

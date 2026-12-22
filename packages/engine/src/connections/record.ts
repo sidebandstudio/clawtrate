@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { readMeta, writeMeta } from "../schema.ts";
 import type { Decider, Payload, Projector } from "../types.ts";
 import type {
   AgentRequest,
@@ -53,12 +54,7 @@ export function mailbox(address: unknown): address is string {
   );
 }
 
-/**
- * Whether a caller is the person who connected this engine's accounts, the only one who may approve
- * an email a bot sends from one. Only the owner's own credential connects an account
- * (`connection.connect` needs `owner`), so it alone is: a paired device never is, whatever its
- * scopes, and `operate` or `manage` alone permits no approval.
- */
+/** Direct approval with the original owner's credential. Paired devices need a separate check. */
 export const connectedAccounts = (scopes: readonly string[], deviceId: string | undefined) =>
   scopes.includes("owner") && deviceId === undefined;
 
@@ -81,6 +77,23 @@ export class ConnectionPerson {
 /** Reserve the keychain entry before publishing the first connected report. */
 export class NewConnection extends ConnectionPerson {
   readonly connectionId = randomUUID();
+  readonly localOwner: boolean;
+
+  constructor(localOwner = false) {
+    super();
+    this.localOwner = localOwner;
+  }
+}
+
+const LOCAL_PERSON = "local_person";
+
+/** Created in the first local sign-in's transaction. The reference never enters an event. */
+function localPerson(db: DatabaseSync): string {
+  const existing = readMeta(db, LOCAL_PERSON);
+  if (existing) return existing;
+  const id = randomUUID();
+  writeMeta(db, LOCAL_PERSON, id);
+  return id;
 }
 
 /** Why a bot may not use a capability on an account now, or "allow" when it may. */
@@ -94,6 +107,7 @@ export type GrantUse =
   | "missing-scope";
 
 export interface ConnectionView {
+  connectedHere(connectionId: string): boolean;
   grantCurrent(connectionId: string, botId: string, reviewed: number): boolean;
   /** Read at the moment of use. A sign-in alone is never a grant. */
   grantUse(connectionId: string, botId: string, capability: ConnectionCapability): GrantUse;
@@ -146,6 +160,11 @@ export function shellConnections(db: DatabaseSync, id?: string): ShellConnection
 }
 
 export const connectionView = (db: DatabaseSync): ConnectionView => ({
+  connectedHere: (id) =>
+    db
+      .prepare(`SELECT 1 FROM connections WHERE id = ? AND subject_key IS NOT NULL
+      AND connected_by = (SELECT value FROM meta WHERE key = ?)`)
+      .get(id, LOCAL_PERSON) !== undefined,
   // Unrelated task events can advance the shell without invalidating the owner's choice.
   grantCurrent: (connectionId, botId, reviewed) =>
     db
@@ -298,7 +317,11 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
                 ? payload.connectedBy.connectionId
                 : newId()),
             ...(loss.length && { scopeLoss: loss.map(({ scope, reason }) => ({ scope, reason })) }),
-            ...(connectedBy && { connectedBy }),
+            ...(payload.connectedBy instanceof NewConnection &&
+            payload.connectedBy.localOwner &&
+            subjectKey !== undefined
+              ? { connectedHere: true }
+              : connectedBy && { connectedBy }),
             provider,
             address: address.toLowerCase(),
             state: status,
@@ -422,10 +445,11 @@ export const CONNECTION_PROJECTORS: Record<string, Projector> = {
       sequence,
       sequence,
     ];
-    if (connectedBy) {
+    const person = payload.connectedHere === true ? localPerson(db) : connectedBy;
+    if (person) {
       db.prepare(`INSERT INTO connections
         (id, provider, address, connected_by, state, scopes_json, scope_loss_json, connected_at, revision, reported)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, provider, address, connectedBy, ...report);
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, provider, address, person, ...report);
     } else {
       db.prepare(`UPDATE connections SET address = ?, state = ?, scopes_json = ?, scope_loss_json = ?, connected_at = ?, revision = ?, reported = ?
         WHERE id = ?`).run(address, ...report, id);
