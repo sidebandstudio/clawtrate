@@ -180,7 +180,9 @@ export interface EngineServerOptions {
   machines?: MachineHub;
 }
 
-type Answered = { value: unknown } | { refused: string; kind?: AskEndKind | RefusalKind };
+type Answered =
+  | { value: unknown }
+  | { refused: string; kind?: AskEndKind | RefusalKind; connectionId?: string };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
   payload: Payload,
@@ -721,6 +723,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ok: false,
             reason: answered.refused,
             ...(answered.kind !== undefined && { kind: answered.kind }),
+            ...(answered.connectionId !== undefined && { connectionId: answered.connectionId }),
           }
         : { t: "answer", id, ok: true, value: answered.value };
     try {

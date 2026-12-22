@@ -11,6 +11,7 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import type { AgentSetUp } from "./agents/setup.ts";
 import type { GoogleOptions } from "./connections/accounts.ts";
 import { askControl, NoEngineError, type ControlAnswer, type ControlRequest } from "./control.ts";
+import { defaultServeHome } from "./control-client.ts";
 import { hostName } from "./devices/devices.ts";
 import { Refusal } from "./refusal.ts";
 import { rootRefused, rotateServiceLog, SERVICE_ENV, type ServiceState } from "./service.ts";
@@ -24,14 +25,12 @@ import type { StartUpdate } from "./update-calls.ts";
 import { addArgs, removeArgs } from "./tunnel/tailscale.ts";
 import { TUNNEL_NOT_AVAILABLE, type TunnelStarter } from "./tunnel/tunnel.ts";
 
+export { defaultServeHome };
+
 /** The port `serve` listens on when none was given and none was kept. */
 export const DEFAULT_SERVE_PORT = 4790;
 /** What `pair` keeps in the home: the address a device is given. The port is in the record. */
 export const SERVE_FILE = "serve.json";
-
-/** `serve`'s home when none is given: a folder of its own, apart from the app's engine. */
-export const defaultServeHome = (personHome: string): string =>
-  join(personHome, ".clawtrate-engine");
 
 /** The link a phone opens to pair; with `pin`, the engine's key a phone pins on the local network. */
 export const pairLink = (host: string, code: string, pin?: string): string =>

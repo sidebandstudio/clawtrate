@@ -7,6 +7,7 @@ import {
   scopeUrl,
   type GoogleGroup,
   type GoogleScope,
+  type ConnectionRefusal,
 } from "@clawtrate/engine/wire";
 import type { OwnerCalls } from "./phone-wifi.ts";
 
@@ -55,6 +56,26 @@ function returnCode(url: string, state: string) {
   return params.get("code") || undefined;
 }
 
+/**
+ * How a sign-in ended. `cancelled`: the owner's Cancel, Google's own denial or a declined handover.
+ * `timed-out`: this host's five minutes ran out first. `browser-unavailable`: the browser could
+ * not be opened. `already-connected`: Connect verified an account the engine already keeps, by
+ * its row. `unknown`: the answer to the finishing write was lost, or Cancel or the time limit came
+ * before it, so read the account again before saying what happened. None of them carries an address,
+ * a Google identity or a provider's words.
+ */
+export type GoogleSignInResult =
+  | { kind: "connected" | "already-connected"; connectionId: string }
+  | {
+      kind:
+        | "cancelled"
+        | "timed-out"
+        | "browser-unavailable"
+        | "unknown"
+        | "failed"
+        | Exclude<ConnectionRefusal, "already-connected">;
+    };
+
 /** Keep the browser and redirect on this Mac. No credential passes through the renderer. */
 export async function signInGoogle(
   engine: OwnerCalls,
@@ -62,14 +83,21 @@ export async function signInGoogle(
   destination: Destination,
   stop: AbortSignal,
   browser: Browser = systemBrowser,
-) {
-  const signal = AbortSignal.any([stop, AbortSignal.timeout(300_000)]);
+): Promise<GoogleSignInResult> {
+  const limit = AbortSignal.timeout(300_000);
+  const signal = AbortSignal.any([stop, limit]);
+  // The combined signal keeps the first reason even if both signals fire before we resume.
+  const ended = () =>
+    limit.aborted && signal.reason === limit.reason
+      ? ({ kind: "timed-out" } as const)
+      : ({ kind: "cancelled" } as const);
   const state = randomBytes(32).toString("base64url");
   const reply = Promise.withResolvers<string | null | false>();
   const cancelled = Promise.withResolvers<false>();
   let spent = false;
   let host = "";
   let attempt: string | undefined;
+  let finishing = false;
   const server = createServer((req, res) => {
     const code =
       !spent && host && req.method === "GET" && req.headers.host === host
@@ -112,7 +140,17 @@ export async function signInGoogle(
       ...("connectionId" in request && { connectionId: request.connectionId }),
     };
     signal.throwIfAborted();
-    const start = (await engine.call(kind, { ...payload, port: address.port })) as Start;
+    const starting = engine.call(kind, { ...payload, port: address.port }) as Promise<Start>;
+    const start = await Promise.race([starting, cancelled.promise]);
+    if (!start) {
+      // Cancel or the time limit came before the engine's answer: end that attempt once its id
+      // comes. The engine cancels only by that id, so a later attempt stays as it is.
+      void starting.then(
+        ({ id }) => engine.call("connection.cancel", { id }).catch(() => {}),
+        () => {},
+      );
+      return ended();
+    }
     attempt = start.id;
     signal.throwIfAborted();
     if (
@@ -139,36 +177,53 @@ export async function signInGoogle(
       code_challenge: start.challenge,
       state,
     }).toString();
-    await Promise.race([browser.open(url.href), cancelled.promise]);
+    let unopened = false;
+    await Promise.race([
+      browser.open(url.href).catch(() => {
+        unopened = true;
+      }),
+      cancelled.promise,
+    ]);
+    // The attempt ends below, in `finally`, so another press starts afresh.
+    if (unopened && !spent && !signal.aborted) return { kind: "browser-unavailable" };
     const code = await reply.promise;
-    if (code === null) return { kind: "cancelled" } as const;
+    if (code === null) return ended();
     if (!code) throw new Error();
     signal.throwIfAborted();
     if (
       destination.remote &&
       !(await Promise.race([destination.confirmHandover(), cancelled.promise]))
     )
-      return { kind: "cancelled" } as const;
+      return ended();
     signal.throwIfAborted();
     const sealed = publicEncrypt(
       { key: start.publicKey, oaepHash: "sha256" },
       Buffer.from(code),
     ).toString("base64");
-    const result = (await engine.call("connection.finish", { id: attempt, sealed })) as {
+    finishing = true;
+    const finished = engine.call("connection.finish", { id: attempt, sealed }) as Promise<{
       connectionId: string;
-    };
+    }>;
+    // An answer that came first is the outcome. Once Cancel or the time limit comes first, the
+    // engine may have kept the account or not: say neither.
+    const result = await Promise.race([finished, cancelled.promise]);
+    if (!result) return { kind: "unknown" };
     attempt = undefined;
-    return { kind: "connected", connectionId: result.connectionId } as const;
+    return { kind: "connected", connectionId: result.connectionId };
   } catch (error) {
-    if (
-      !signal.aborted &&
-      error &&
-      typeof error === "object" &&
-      "kind" in error &&
-      isConnectionRefusal(error.kind)
-    )
-      return { kind: error.kind } as const;
-    return signal.aborted ? ({ kind: "cancelled" } as const) : ({ kind: "failed" } as const);
+    const { name, kind, connectionId } = (error ?? {}) as {
+      name?: unknown;
+      kind?: unknown;
+      connectionId?: unknown;
+    };
+    // The finishing write went and its answer didn't come: it may have been kept or not.
+    if (finishing && name === "OutcomeUnknownError") return { kind: "unknown" };
+    // A refusal of the finishing write is the engine's own answer, whatever came after it.
+    if (!finishing && signal.aborted) return ended();
+    if (kind === "already-connected" && typeof connectionId === "string")
+      return { kind, connectionId };
+    if (isConnectionRefusal(kind) && kind !== "already-connected") return { kind };
+    return { kind: "failed" };
   } finally {
     signal.removeEventListener("abort", cancel);
     server.close();

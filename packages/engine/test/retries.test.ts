@@ -455,6 +455,73 @@ describe("what cancels a retry not run (B76)", () => {
   });
 });
 
+describe("archiving a task never lets its waiting work run later (#4311)", () => {
+  it.each([
+    ["", false],
+    [", the engine restarting in between", true],
+  ])(
+    "#4311: a retry waiting for the reset is cancelled by the archive, and a restore before the reset runs nothing%s",
+    async (_, restarts) => {
+      const e = retries();
+      const f = e.failed();
+      e.ok("turn.retry.schedule", { turnId: f.turnId });
+      const archived = e.ok("task.archive", { taskId: f.taskId });
+      expect(archived.events.map((event) => event.kind)).toEqual([
+        "turn.retry.cancelled",
+        "task.archived",
+      ]);
+      expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({ state: "cancelled", why: "stop" });
+      if (restarts) e.restart();
+      e.ok("task.restore", { taskId: f.taskId });
+      // The reset comes: its timer, or the engine's own report, writes nothing.
+      expect(await e.fire(f.turnId)).toBeUndefined();
+      expect(e.ok("turn.retry", { turnId: f.turnId }).events).toEqual([]);
+      expect(
+        e
+          .record()
+          .snapshot(f.taskId)
+          .turns.map((turn) => turn.status),
+      ).toEqual(["failed"]);
+      expect(original(e, f.taskId, f.messageId).message).toBe("Read the note");
+    },
+  );
+
+  it("#4311: a retry already queued is cancelled once, with its turn, and its message stays", async () => {
+    const e = retries();
+    const f = e.failed();
+    e.ok("turn.retry.schedule", { turnId: f.turnId });
+    const retryTurnId = String((await e.fire(f.turnId))?.events[1]?.payload.turnId);
+    // A queued turn is work under way: the archive asks to stop it.
+    const archived = e.ok("task.archive", { taskId: f.taskId, stop: true });
+    expect(archived.events.map((event) => event.kind)).toEqual([
+      "turn.retry.cancelled",
+      "task.archived",
+    ]);
+    expect(e.turnOf(f.taskId, retryTurnId)).toBeUndefined();
+    expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({ state: "cancelled", why: "stop" });
+    e.ok("task.restore", { taskId: f.taskId });
+    expect(
+      e
+        .record()
+        .snapshot(f.taskId)
+        .turns.map((turn) => turn.status),
+    ).toEqual(["failed"]);
+    expect(original(e, f.taskId, f.messageId).message).toBe("Read the note");
+  });
+
+  it("#4311: deleting a task with a retry waiting for the reset leaves nothing to run, a restart included", async () => {
+    const e = retries();
+    const f = e.failed();
+    e.ok("turn.retry.schedule", { turnId: f.turnId });
+    e.ok("task.delete", { taskId: f.taskId });
+    expect(e.count("SELECT count(*) AS n FROM retries")).toBe(0);
+    expect(await e.fire(f.turnId)).toBeUndefined();
+    e.restart();
+    expect(await e.fire(f.turnId)).toBeUndefined();
+    expect(e.count("SELECT count(*) AS n FROM turns")).toBe(0);
+  });
+});
+
 describe("a retry checked again when its time comes (B76)", () => {
   /** Ada on a named subscription, with a retry asked for. */
   const onWork = () => {

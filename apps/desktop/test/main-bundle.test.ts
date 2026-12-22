@@ -74,7 +74,7 @@ describe("the desktop main bundle", () => {
   it("requires no package at run time: each one it imports is bundled, Electron's or Node's", () => {
     expect(required(main.packages)).toEqual([]);
     // The walk reaches the engine's sockets, which need `ws`.
-    expect(main.packages.get("ws")).toMatch(/(index|engine-runtime|machine-socket)\.ts$/);
+    expect(main.packages.get("ws")).toMatch(/(same-computer|engine-runtime|machine-socket)\.ts$/);
     expect(bundled.has("ws")).toBe(true);
   });
 
@@ -92,6 +92,23 @@ describe("the desktop main bundle", () => {
     expect(whole.filter((file) => window.has(file))).toEqual([]);
     const own = importsOf(resolve(DESKTOP, "src/engine/utility.ts"), true).modules;
     expect(whole.filter((file) => own.has(file))).toEqual(whole);
+  });
+
+  it("asks a running engine something without loading the engine", () => {
+    const { modules, packages } = importsOf(
+      resolve(DESKTOP, "../../packages/engine/src/control-client.ts"),
+    );
+    expect(modules.size).toBe(1);
+    expect([...packages.keys()].sort()).toEqual(["node:fs", "node:net", "node:path"]);
+    const { exports } = JSON.parse(
+      readFileSync(resolve(DESKTOP, "../../packages/engine/package.json"), "utf8"),
+    ) as { exports: Record<string, string> };
+    expect(exports["./control"]).toBe("./src/control-client.ts");
+    expect(main.modules).toContain(resolve(DESKTOP, "src/host/same-computer.ts"));
+    const engine = [...importsOf(resolve(DESKTOP, "src/host/same-computer.ts")).packages.keys()];
+    expect(engine.filter((name) => name.startsWith("@clawtrate/engine"))).toEqual([
+      "@clawtrate/engine/control",
+    ]);
   });
 
   it("builds the app and its engine as its only entries", () => {

@@ -40,11 +40,13 @@ export function itemOf(
 /**
  * What the ring is drawn round: a box holding every part of the item search matched. A message's
  * one bubble, when that is all it draws; a message with a quote, or with more than one box, as a
- * whole; for an item's row, its drawn body, the innermost box it holds alone (a delivery's card).
- * Null for a call's line, which keeps its own ring.
+ * whole; a progress note in its run's list, as it is; for an item's row, its drawn body, the
+ * innermost box it holds alone (a delivery's card). Null for a call's line, which keeps its own ring.
  */
 export function ringTarget(element: HTMLElement): HTMLElement | null {
   if (element.matches(".call-line")) return null;
+  // The ring keeps to a note's own room in the list, clear of the actions around it.
+  if (element.matches(".run-note")) return element;
   if (element.matches(".msg-unit")) {
     const bubbles = element.querySelectorAll<HTMLElement>(".bubble");
     const body = element.querySelector(".msg");

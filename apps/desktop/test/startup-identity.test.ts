@@ -10,7 +10,7 @@ import type { ComputerHost } from "@clawtrate/engine";
 import type { MenuItemConstructorOptions, Rectangle } from "electron";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { duplexPair } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
@@ -439,6 +439,21 @@ async function startUp(os: NodeJS.Platform, packaged: boolean): Promise<string[]
   await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
   return [...recorded.calls];
 }
+
+it("connects to other computers only through the check, which looks in the launch's own folder", async () => {
+  const same = vi.spyOn(await import("../src/host/same-computer.ts"), "dialSameComputer");
+  const computers = vi.spyOn(await import("../src/host/other-computer.ts"), "withOtherComputer");
+  const asked = vi.spyOn((await import("electron")).app, "getPath");
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  await startUp("darwin", true);
+  await vi.waitFor(() => expect(computers).toHaveBeenCalledOnce());
+  expect(same).toHaveBeenCalledOnce();
+  expect(computers.mock.calls[0]![0].open).toBe(same.mock.results[0]!.value);
+  expect(basename(same.mock.calls[0]![0].home)).toBe("background-engine");
+  expect(asked.mock.calls.map(([name]) => name)).not.toContain("home");
+});
 
 it("#3837: the update handlers are there as the page loads, and an early ask waits for the updater", async () => {
   Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
