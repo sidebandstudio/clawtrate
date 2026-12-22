@@ -625,7 +625,7 @@ describe("Settings › Providers", () => {
       [side({ ownSignIn: "ready" }), owner],
       [side({ ownSignIn: "not-signed-in", homeChanged: true }), owner],
       [side({ ownSignIn: "not-signed-in" }, false), owner],
-      [out, { ...owner, canAdmin: false }],
+      [out, { ...owner, canManage: false }],
     ] as const) {
       expect(pageOf(state, on)).not.toContain(card);
       expect(signIns(providersOf(state, on))).toEqual([null, null, null, null]);
