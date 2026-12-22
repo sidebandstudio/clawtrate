@@ -24,10 +24,12 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group "You":
-      - paragraph: here are my notes
+    - paragraph: recording.mp4 4.5 MB
+    - paragraph: report.pdf 86 KB
     - paragraph: notes.txt 2 KB
     - paragraph: scan.png 3 KB
+    - group "You":
+      - paragraph: here are my notes, with the recording and the report
     - toolbar "Actions for your message":
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
@@ -38,9 +40,9 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
+    - paragraph: receipt.jpg 47 KB This connection can't load the picture back from the gateway.
     - group "You":
       - paragraph: and this one, from my phone
-    - paragraph: receipt.jpg 47 KB This connection can't load the picture back from the gateway.
     - toolbar "Actions for your message":
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"

@@ -72,9 +72,9 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
+    - paragraph: flyer.png 1 KB This Mac no longer keeps this picture.
     - group "You":
       - paragraph: the flyer from last month
-    - paragraph: flyer.png 1 KB This Mac no longer keeps this picture.
     - toolbar "Actions for your message":
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"

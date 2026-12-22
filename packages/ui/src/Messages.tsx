@@ -492,6 +492,10 @@ export function MessageActions({
         ? takenIn(scroller, shown, toolbar).map((area) => block(area, reach + 2))
         : [];
     const blocked = [...controls];
+    // Your files sit above your words: the bar goes where it covers none of them.
+    if (role === "user")
+      for (const each of turn.querySelectorAll(".sent-files > *"))
+        blocked.push(block(each.getBoundingClientRect(), 0));
     // The messages after this one, which room left under it moves down.
     const after: Area[] = [];
     if (role !== "user" && scroller && shown) {
