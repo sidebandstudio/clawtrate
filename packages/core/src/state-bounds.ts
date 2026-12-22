@@ -1389,7 +1389,7 @@ const connection = object<ConnectionState>()({
       opened: FLAG,
     }),
     check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER }),
-    setup: object<{ by?: string }>()({ by: ID }),
+    setup: object<{ by?: string; removal?: true }>()({ by: ID, removal: FLAG }),
   }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,

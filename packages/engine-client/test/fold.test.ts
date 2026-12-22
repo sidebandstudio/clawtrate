@@ -27,7 +27,11 @@ import {
   type StoredEvent,
   type WorkItem,
 } from "@clawtrate/engine/wire";
+import type { AgentEvent, WorkItemEvent } from "@clawtrate/agents";
 import { describe, expect, it } from "vitest";
+import { TurnUpdates } from "../../agents/src/acp/updates.ts";
+import { Translator } from "../../agents/src/claude/events.ts";
+import { Secrets } from "../../agents/src/codex/scrub.ts";
 import { approvalCard, drawnAs, optionFor } from "../src/fold/cards.ts";
 import { refusal, welcomed } from "../src/fold/connection.ts";
 import {
@@ -816,6 +820,57 @@ describe("steps", () => {
     // A failed one holds its error instead: the file is not known.
     const failed = callFromStep(stepOf(item("tool_call", "Read", "failed", "No such file")), ended);
     expect([lineOf(failed).kind, failed.args, failed.text]).toEqual(["read", {}, "No such file"]);
+  });
+
+  /** The last item an adapter's events report, as the engine records it. */
+  const recorded = (events: readonly AgentEvent[]): WorkItem => {
+    const event = events.findLast((each): each is WorkItemEvent => each.type === "work_item")!;
+    return { ...item(event.kind, event.title, event.status, event.detail), id: event.id };
+  };
+  const working = { ...ended, state: "running" } as const;
+
+  it("#4222: reads Claude Code's Grep and Glob as the file searches they are, by their pattern", () => {
+    const translator = new Translator(new Secrets([]));
+    const use = (name: string, input: unknown) =>
+      recorded(
+        translator.events(
+          {
+            type: "assistant",
+            parent_tool_use_id: null,
+            message: { id: `msg_${name}`, content: [{ type: "tool_use", id: name, name, input }] },
+          } as unknown as Parameters<Translator["events"]>[0],
+          "u",
+        ),
+      );
+    const grep = callFromStep(stepOf(use("Grep", { pattern: "TODO", path: "src" })), working);
+    expect([kindPhrase(grep), lineOf(grep).running]).toEqual(["Using tools", "Using grep"]);
+    expect(grep.partial).toBeNull();
+    const glob = lineOf(callFromStep(stepOf(use("Glob", { pattern: "**/*.md" })), working));
+    expect([glob.kind, glob.object, glob.detail]).toEqual(["tool", "glob", "**/*.md"]);
+  });
+
+  it("#4222: reads an ACP agent's read as reading the file it names", () => {
+    const updates = new TurnUpdates("u");
+    const read = updates.apply({
+      sessionUpdate: "tool_call",
+      toolCallId: "c1",
+      title: "Read a.ts",
+      kind: "read",
+      status: "in_progress",
+      locations: [{ path: "/work/src/a.ts" }],
+    });
+    const running = callFromStep(stepOf(recorded(read)), working);
+    expect([kindPhrase(running), lineOf(running).running]).toEqual([
+      "Reading files",
+      "Reading a.ts",
+    ]);
+    const done = updates.apply({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "c1",
+      status: "completed",
+    });
+    const line = lineOf(callFromStep(stepOf(recorded(done)), ended));
+    expect([line.verb, line.object]).toEqual(["Read", "a.ts"]);
   });
 });
 

@@ -520,7 +520,7 @@ export const THIS_WINDOW =
 export function useSetupElsewhere() {
   const { connection } = useClawtrateState();
   const setup = connection.machine?.setup;
-  return setup !== undefined && setup.by !== THIS_WINDOW;
+  return setup !== undefined && !setup.removal && setup.by !== THIS_WINDOW;
 }
 
 /**
