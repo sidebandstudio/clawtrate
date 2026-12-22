@@ -5,6 +5,8 @@
 import type { Transcript, TranscriptItem } from "@clawtrate/core";
 import { createContext, useContext } from "react";
 import { findRanges, HighlightClass, highlights } from "../Find.tsx";
+import { cutBlocks } from "../work/code-lines.ts";
+import { foldCase } from "../work/reader-find.ts";
 
 /**
  * The element a search hit's item is drawn as, found by its id and never by its words: the message
@@ -101,6 +103,7 @@ const OWN_WORDS = [
   ".sent-file-name",
   ".bot-file-name",
   ".bot-document-name",
+  ".interactive-title",
 ].join(", ");
 
 /** What is folded away or hidden from reading. */
@@ -127,12 +130,15 @@ const GENERATED = [
   ".call-line-cut",
 ].join(", ");
 
+/** Whether `part` of the item is folded away or hidden from reading. */
+function unreadIn(item: Element, part: Element): boolean {
+  const unread = part.closest(UNREAD);
+  return unread !== null && item.contains(unread);
+}
+
 /** Where `term` is said in the item's own words, in order, letter case ignored as Search does. */
 export function foundWords(item: Element, term: string): Range[] {
-  const parts = [...item.querySelectorAll(OWN_WORDS)].filter((part) => {
-    const unread = part.closest(UNREAD);
-    return !(unread && item.contains(unread));
-  });
+  const parts = [...item.querySelectorAll(OWN_WORDS)].filter((part) => !unreadIn(item, part));
   return parts
     .filter((part) => !parts.some((other) => other !== part && other.contains(part)))
     .flatMap((part) => findRanges(part, term, GENERATED));
@@ -187,9 +193,17 @@ function recordOrder(transcript: Transcript | undefined): (element: HTMLElement)
     order.get(dataset.message ?? dataset.item ?? "") ?? Number.MAX_SAFE_INTEGER;
 }
 
+/** Whether the item's own words say `term`, drawn or in a block's end behind Show all. */
+const says = (item: Element, term: string): boolean =>
+  foundWords(item, term).length > 0 ||
+  [...item.querySelectorAll("[data-markdown] pre")].some(
+    (block) =>
+      foldCase(cutBlocks.get(block) ?? "").includes(foldCase(term)) && !unreadIn(item, block),
+  );
+
 /**
- * The newest message below `found` whose own words say `term`, as the marks find them
- * (`foundWords`), so Show it always lands on a mark. Null when none does. Newer goes by the record:
+ * The newest message below `found` whose own words say `term`, as the marks find them or, behind
+ * Show all, will once they are drawn (`says`). Null when none does. Newer goes by the record:
  * what is said in a call is drawn at the call's start, above a message typed before it was said.
  */
 export function newerMention(
@@ -212,7 +226,7 @@ export function newerMention(
     )
     .reverse()
     .sort((a, b) => order(b) - order(a))
-    .find((item) => foundWords(item, term).length > 0);
+    .find((item) => says(item, term));
   return newest ? { at: placeOf(found), to: newest.dataset.message ?? newest.dataset.item! } : null;
 }
 

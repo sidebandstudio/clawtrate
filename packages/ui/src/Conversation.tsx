@@ -195,7 +195,15 @@ import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
 import { JUMP_OPENED, openFoldsAround } from "./folds.ts";
 import { NewerContext, NewerNote, type Newer } from "./search/found.tsx";
-import { onReturn, readingLine, tookReturn, waitingFor, type WayBack } from "./return-place.ts";
+import {
+  awayFrom,
+  onReturn,
+  readingLine,
+  tookReturn,
+  waitingFor,
+  type MessagePlace,
+  type WayBack,
+} from "./return-place.ts";
 import { foldCalls } from "./calls.ts";
 import { CallRow, type OpenedCalls } from "./CallRow.tsx";
 import { CallLayer, CallProvider } from "./Call.tsx";
@@ -1114,7 +1122,7 @@ const TranscriptView = memo(function TranscriptView({
 
   /** To where a reader was: that message at the reading line, as far from it as it was. */
   const toPlace = useCallback(
-    (place: { item: string; offset: number }) => {
+    (place: MessagePlace) => {
       const element = scroller.current;
       if (!element) return;
       const turn = element.querySelector(`[data-item="${CSS.escape(place.item)}"]`);
@@ -1122,7 +1130,7 @@ const TranscriptView = memo(function TranscriptView({
       if (turn === null) element.scrollTop = 0;
       else {
         prepareHistoryJump(turn);
-        element.scrollTop += turn.getBoundingClientRect().top - readingLine(element) - place.offset;
+        element.scrollTop += awayFrom(turn, place, readingLine(element));
       }
       pinAt(null);
     },

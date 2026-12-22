@@ -4,7 +4,7 @@
 // sent there or once another chat is opened; scrolling and Show it leave it. With
 // CLAWTRATE_SEARCH_PICTURES set to a folder, it is saved there as pictures.
 import { expect, test, type Page } from "@playwright/test";
-import { SAID, startScriptEngine, type ScriptEngine } from "./script-engine.ts";
+import { SAID, startScriptEngine, TIDES, type ScriptEngine } from "./script-engine.ts";
 import {
   composer,
   found,
@@ -260,4 +260,47 @@ test("#4069: the chat left for a result is closed once the way back goes, and a 
   await expect(transcript(page).getByText("The kingfisher was by the second lock.")).toHaveCount(1);
   own.release();
   await expect(task(page, "Moss count")).toHaveAttribute("data-unread", "true");
+});
+
+test("#4271: the way back is at the same text when Show all, opened above it in the same message, is closed again", async ({
+  page,
+}) => {
+  // A bot of its own: the other checks press chats in Heron's list.
+  const egret = await seedBot(own.url, "Egret");
+  await seedTask(own.url, egret, "Tide table");
+  await openBot(page, own.url, "Egret", "Tide table");
+  await say(page, TIDES.ask);
+  await expect(longEnds(page)).toHaveCount(1);
+  const showAll = transcript(page).getByRole("button", { name: "Show all 120 lines" });
+  for (const { width, height } of SIZES) {
+    await openBot(page, own.url, "Egret", "Tide table");
+    await page.setViewportSize({ width, height });
+    await showAll.click();
+    await expect(showAll).toHaveCount(0);
+    await page.getByTestId("jump-latest").click();
+    await expect(longEnds(page)).toBeInViewport();
+    await readBack(page);
+    const was = await place(page);
+    await land(page, "kingfisher");
+    await pill(page).click();
+    await expect(showAll).toHaveCount(1);
+    await samePlace(page, was);
+
+    // Read in what Show all opened, which is out of sight again: the text before it is there.
+    await showAll.click();
+    // "060" is a word of its own only there: the long answer's lines are whole sentences.
+    await transcript(page)
+      .getByText("060", { exact: true })
+      .evaluate((word) => {
+        const scroller = word.closest(".transcript")!;
+        scroller.scrollTop +=
+          word.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 200;
+      });
+    await frames(page);
+    await expect(transcript(page).getByText(TIDES.intro)).not.toBeInViewport();
+    await land(page, "kingfisher");
+    await pill(page).click();
+    await expect(showAll).toHaveCount(1);
+    await expect(transcript(page).getByText(TIDES.intro)).toBeInViewport();
+  }
 });
