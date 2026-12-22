@@ -445,6 +445,12 @@ export const PROJECT: Record<string, Projector> = {
       ),
     };
   },
+  "bot.setting.undone": (record, event) =>
+    lineUndone(
+      record,
+      (line) =>
+        line.kind === "bot-setting-changed" && line.changeId === text(event.payload, "changeId"),
+    ),
   "turn.queued": (record, event) =>
     queue(record, event, text(event.payload, "turnId"), text(event.payload, "messageId")),
   "turn.began": (record, event) =>

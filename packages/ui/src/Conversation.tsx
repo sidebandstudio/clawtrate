@@ -1487,12 +1487,14 @@ function MainEmpty({ bot, connection }: { bot: Bot; connection: ConnectionState 
     stamp: GatewayStamp;
     since: number;
   }>();
+  // Read again when the bot changes its job from a chat, or that is undone (`instructionsRev`).
+  const instructionsRev = bot.instructionsRev ?? 0;
   useEffect(() => {
     if (!online) return;
     return readBotJob(bridge, bot.id, ({ job, stamp, since }) =>
       setRead({ botId: bot.id, at, job, stamp, since }),
     );
-  }, [bridge, bot.id, at, online]);
+  }, [bridge, bot.id, at, online, instructionsRev]);
   const shown = read?.botId === bot.id && read.at === at ? read : undefined;
   const savedJob = useSavedJob(bot.id, offerScope(shown?.stamp), shown?.since ?? 0);
   const job = savedJob ?? shown?.job;

@@ -48,6 +48,7 @@ import { sendFile } from "./send-file.ts";
 import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
 import { renameBot } from "./rename-bot.ts";
+import { setAsking, setInstructions, setJob } from "./own-settings.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
@@ -88,6 +89,9 @@ export const TOOLS: readonly Tool[] = [
   rememberTool,
   forgetTool,
   replaceMemoryTool,
+  setJob,
+  setInstructions,
+  setAsking,
   ...SETTINGS_TOOLS,
 ];
 

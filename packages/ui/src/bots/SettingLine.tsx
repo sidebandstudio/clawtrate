@@ -1,13 +1,20 @@
 // On the engine, a change a bot made with its Clawtrate tools to what Settings holds, in place in
 // its task, drawn as its own rename is (`OwnRenameLine`): a bot moved to another agent,
-// subscription or model, with Undo that names what it puts back; and a subscription it signed in
-// or whose models it read again, which has nothing to undo. The words are the shared ones
-// (`engine-lines.ts`), the phone's too.
+// subscription or model, with Undo that names what it puts back; a subscription it signed in or
+// whose models it read again, which has nothing to undo; and a change to its own job, instructions
+// or Ask before changes, with Undo. The words are the shared ones (`engine-lines.ts`), the phone's
+// too.
 import { gatewayStamp, type EngineLine } from "@clawtrate/core";
 import { useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { runsOnLineWords, runsOnUndoWords, subscriptionLineWords } from "../engine-lines.ts";
-import { canChangeBots, skillLineShows, UNDO_REFUSED, type LineUndo } from "./line-words.ts";
+import {
+  runsOnLineWords,
+  runsOnUndoWords,
+  settingJobWords,
+  settingLineWords,
+  subscriptionLineWords,
+} from "../engine-lines.ts";
+import { canChangeBots, skillLineShows, UNDO, UNDO_REFUSED, type LineUndo } from "./line-words.ts";
 
 /**
  * A bot's move to another model. Undo is offered while the line isn't undone and this connection
@@ -89,6 +96,79 @@ export function SubscriptionLine({
       <p className="name-line-words" role="status">
         {subscriptionLineWords(line, bot)}
       </p>
+    </section>
+  );
+}
+
+/**
+ * A bot's change to its own settings from its chat (#4094): its job, with the new job in grey under
+ * the line, its instructions, or Ask before changes. Undo, while this connection may change bots,
+ * puts back what was there; once the record says so, the line says what it did, on every device. A
+ * refusal is said after the line, and Undo goes.
+ */
+export function SettingLine({
+  line,
+  bot,
+}: {
+  line: Extract<EngineLine, { kind: "bot-setting-changed" }>;
+  bot: string;
+}) {
+  const bridge = useBridge();
+  const state = useClawtrateState();
+  const [pressed, setPressed] = useState<(LineUndo & { changeId: string }) | null>(null);
+  const shows = skillLineShows(
+    line,
+    pressed?.changeId === line.changeId ? pressed : null,
+    canChangeBots(state.connection),
+  );
+  const undo = () => {
+    const { changeId } = line;
+    setPressed({ changeId, refused: null });
+    bridge
+      .invoke({
+        type: "undoBotSetting",
+        botId: line.botId,
+        changeId,
+        stamp: gatewayStamp(state.connection),
+      })
+      .then(
+        () => setPressed(null),
+        (error: unknown) =>
+          setPressed({
+            changeId,
+            refused: error instanceof Error ? error.message : String(error),
+          }),
+      );
+  };
+  const words = settingLineWords(line, bot, shows.undoing);
+  const job = line.undone || shows.undoing ? null : settingJobWords(line);
+  return (
+    <section
+      className="c-composer-note name-line engine-note made-line"
+      data-tone="neutral"
+      aria-label={`${bot}'s settings`}
+      data-testid="engine-line"
+    >
+      <div className="name-line-words">
+        <p role="status">
+          {words}
+          {shows.refused !== null && ` ${UNDO_REFUSED} ${shows.refused}`}
+        </p>
+        {job !== null && <p className="made-line-job">{job}</p>}
+      </div>
+      {shows.undo && (
+        <div className="name-line-actions">
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-label={`${UNDO}: ${words}`}
+            onClick={undo}
+          >
+            {UNDO}
+          </button>
+        </div>
+      )}
     </section>
   );
 }

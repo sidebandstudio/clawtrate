@@ -5,7 +5,10 @@
     "findAccounts": "list_subscriptions",
     "refreshAccounts": "refresh_models",
     "refreshModels": "refresh_models",
-    "setBotModel": "set_bot_model"
+    "setBotJob": "set_job",
+    "setBotModel": "set_bot_model",
+    "setBotPermissions": "set_asking",
+    "writeBotInstruction": "set_instructions"
   },
   "notYet": [
     "addBotSkill",
@@ -57,8 +60,6 @@
     "setBotComputer",
     "setBotEffort",
     "setBotFastMode",
-    "setBotJob",
-    "setBotPermissions",
     "setBotRules",
     "setBotUsesProfile",
     "setNewBotsStart",
@@ -68,7 +69,6 @@
     "stopAgentSignIn",
     "updateEngine",
     "useBotHome",
-    "writeBotInstruction",
     "writeMemory"
   ],
   "reads": [

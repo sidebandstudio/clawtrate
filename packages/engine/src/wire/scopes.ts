@@ -169,6 +169,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.skill.remove": "manage",
   // A skill a bot made or changed in a turn, archived, or put back as it was; or one removed, put back.
   "bot.skill.undo": "manage",
+  // A change a bot made to its own job, instructions or Ask before changes, put back as it was.
+  "bot.setting.undo": "manage",
   "task.name.again": "operate",
   // One question asked of a subscription's agent outside any bot or task, its stop, and which
   // subscriptions can answer one: what lets a person send a message.
