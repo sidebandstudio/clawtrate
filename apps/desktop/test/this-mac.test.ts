@@ -653,6 +653,43 @@ describe("a start after the engine moved to another port", () => {
     }
   });
 
+  it("#4124: a try to join again that can't tell which devices are there is the only one", async () => {
+    const at = mac();
+    const first = await background(at.home);
+    await typed(at, first);
+    let codes = 0;
+    const under: typeof dial = (url, host) => {
+      const socket = dial(url, host);
+      const send = socket.send.bind(socket);
+      socket.send = (data) => {
+        const said = String(data);
+        if (said.includes('"pair":')) codes += 1;
+        // The engine refuses a question it doesn't know.
+        send(said.replace('"devices.list"', '"devices.unknown"'));
+      };
+      return socket;
+    };
+    const { here, client } = await start(at, { open: under });
+    await connected(client!);
+    const before = await keptAt(at);
+    await first.close();
+    const moved = await again(at, first.port);
+    await vi.waitFor(() => expect(here.status().offer).toBe("unfinished"), 5_000);
+    expect(codes).toBe(1);
+    // Neither another look nor another start uses a second code.
+    const runtime = await here.engine!.started;
+    const session = runtime.session({});
+    await session.apply({ type: "retry" });
+    session.dispose();
+    await here.engine!.stop();
+    expect((await start(at, { open: under })).here.status().offer).toBe("unfinished");
+    expect(codes).toBe(1);
+    await vi.waitFor(async () =>
+      expect(await moved.devices()).toMatchObject([{ id: before[0]!.device.id }]),
+    );
+    expect(await keptAt(at)).toEqual(before);
+  });
+
   it.each([
     [
       "whose answer never came",
@@ -829,6 +866,54 @@ describe("what keeps the app from joining by itself again", () => {
     const { devices } = await background(at.home);
     await offers(at, "computer-removed", devices);
     expect(await devices()).toEqual([]);
+  });
+
+  it.each(["here", "there"] as const)(
+    "#4124: the same engine listed by another address and removed %s leaves This Mac connected",
+    async (by) => {
+      const at = mac();
+      const { engine, close, devices, port } = await background(at.home);
+      const { here, client } = await start(at);
+      await connected(client!);
+      const [device] = await devices();
+      const note = join(at.notes, `${engine.engineId}.json`);
+      const noted = readFileSync(note, "utf8");
+      here.left(
+        {
+          host: "studio.example.com",
+          device: { id: "d-1", token: "token" },
+          name: null,
+          current: false,
+          engineId: engine.engineId,
+        },
+        by,
+      );
+      expect(here.status()).toMatchObject({ joined: true, offer: null });
+      expect(readFileSync(note, "utf8")).toBe(noted);
+      // It still comes back by itself once the engine has started again.
+      await close();
+      await until(client!.store, (state) => state.connection.status === "reconnecting");
+      const again = await background(at.home, { port });
+      await connected(client!);
+      expect(await again.devices()).toMatchObject([{ id: device!.id }]);
+    },
+  );
+
+  it("#4124: a listed computer connected again with a new code and then removed isn't joined again", async () => {
+    const at = mac();
+    await ownWithABot(at);
+    const { owner, devices, port } = await background(at.home);
+    const first = await start(at);
+    const { runtime, quit } = await withOwn(at, first);
+    const [device] = await devices();
+    const host = `127.0.0.1:${port}`;
+    const { code } = (await owner.call("device.code.create", { host })) as { code: string };
+    expect(await runtime.connect(engineLink(host, code))).toEqual({ kind: "connected" });
+    expect((await keptAt(at))[0]!.device.id).not.toBe(device!.id);
+    expect(await runtime.forget()).toEqual({ state: "removed" });
+    expect(first.here.status()).toMatchObject({ joined: false, offer: "computer-removed" });
+    await quit();
+    await offers(at, "computer-removed", devices);
   });
 
   it("#4124: a session that can't be read is offered again, not made again", async () => {

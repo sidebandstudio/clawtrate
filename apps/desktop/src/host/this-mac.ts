@@ -436,6 +436,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
 
   const left = (kept: KeptComputer, by: "here" | "there") => {
     if (kept.engineId === undefined || !ENGINE_ID.test(kept.engineId)) return;
+    // The same engine listed by another address: This Mac's own session there goes on. One in the
+    // list isn't told apart by its device, which a new code may have replaced.
+    if (mine && session?.engineId === kept.engineId && session.device.id !== kept.device.id) return;
     const removed = by === "here" ? "removed-here" : "removed-there";
     // Whatever its address, it isn't joined by itself after this, should it be this Mac's.
     const before = notes.read(kept.engineId);
@@ -506,8 +509,13 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     const letGo = () => revokeDevice(client, device.id, REVOKE_WAIT_MS);
     if (before !== null) {
       const devices = await client.read("devices.list", {}).catch(() => null);
+      if (devices === null) {
+        // The one try, whose device may have stayed there: the person chooses whether to try again.
+        status.offer = "unfinished";
+        return letGo();
+      }
       // The rest of the app has the session before in its list now: a later start does this.
-      if (devices === null || (handed && !mine)) {
+      if (handed && !mine) {
         giveBack();
         return letGo();
       }
