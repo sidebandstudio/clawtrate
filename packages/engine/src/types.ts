@@ -259,6 +259,8 @@ export interface StateView
   taskFileBytes(taskId: string): number;
   /** The first file the task's bot handed over in it with these bytes, by their hash. */
   handedFile(taskId: string, hash: string): string | undefined;
+  /** The files the task's bot handed over in the turn, in order, each with the hash of its bytes. */
+  filesHandedIn(taskId: string, turnId: string): (HandedFile & { hash: string })[];
   /** The delivery most recently handed or linked at this path in the task. */
   handedAtPath(taskId: string, pathHash: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
@@ -296,6 +298,14 @@ export interface Handoff {
   replyLate: boolean;
   /** A `start_task` that kept the work and its result in the task it started (`handoff: "task"`). */
   taskOnly: boolean;
+}
+
+/** A file a task's bot handed over; `updates`: the earlier delivery it takes the place of. */
+export interface HandedFile {
+  id: string;
+  name: string;
+  type: string;
+  updates?: string;
 }
 
 /** A link the person unlinked, by its message and the task it linked, with that task's name. */
