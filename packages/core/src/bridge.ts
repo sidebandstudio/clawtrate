@@ -364,8 +364,10 @@ export type BridgeCommand =
    * Hold a task open for this view. `preview`: only to look at it (Search's preview), never the
    * task the view has open, which the desktop app keeps as a machine's open chat. Nobody reads a
    * task held only so: a reply there is left unread until a view opens it as its own (#4268).
+   * `spare`: held only while there is room, until it is opened again without it: with no room left
+   * for another task, this one is closed first.
    */
-  | { type: "openSession"; key: string; preview?: true }
+  | { type: "openSession"; key: string; preview?: true; spare?: true }
   | { type: "closeSession"; key: string }
   /**
    * Read a task this viewer holds again, as the retry of a failed history read.
@@ -4582,6 +4584,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "openSession",
         key: sessionKey(command.key),
         ...(command.preview === true ? { preview: true as const } : {}),
+        ...(command.spare === true ? { spare: true as const } : {}),
       };
     case "closeSession":
       return { type: "closeSession", key: sessionKey(command.key) };
