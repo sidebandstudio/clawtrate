@@ -1758,13 +1758,14 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     // A copy's files the person gave its source: given to it in the commit it is ready in.
     if (is === "ready" && Array.isArray(payload.references)) {
       const give = db.prepare(
-        `INSERT INTO bot_references (bot_id, name, added_at, hash, size, removed_at)
-         VALUES (?, ?, ?, ?, ?, NULL)
+        `INSERT INTO bot_references (bot_id, name, added_at, hash, size, imported, removed_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT (bot_id, name) DO UPDATE SET added_at = excluded.added_at,
-           hash = excluded.hash, size = excluded.size, removed_at = NULL`,
+           hash = excluded.hash, size = excluded.size, imported = excluded.imported,
+           removed_at = NULL`,
       );
       for (const each of payload.references as GivenReference[]) {
-        give.run(id, each.name, each.addedAt, each.hash, each.size);
+        give.run(id, each.name, each.addedAt, each.hash, each.size, each.imported ? 1 : 0);
       }
     }
   },

@@ -1610,7 +1610,7 @@ export interface TurnContext {
  * and its own skills made from one, each from what is there now.
  */
 export interface BotReferences {
-  files: { name: string; size: number; addedAt: number; missing?: true }[];
+  files: { name: string; size: number; addedAt: number; missing?: true; imported?: true }[];
   memory: {
     id: string;
     scope: MemoryScope;

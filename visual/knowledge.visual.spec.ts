@@ -202,6 +202,42 @@ for (const size of sizes)
         await expect(page).toHaveScreenshot(`knowledge-missing-${theme}-${size.name}.png`);
       });
 
+      test("#4289: a file that came with an imported bot says so on its row, and the person's own doesn't", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page);
+        await page.evaluate(() => {
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+            }
+          ).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) =>
+            command.type !== "listBotReferences"
+              ? invoke(command)
+              : {
+                  files: [
+                    { name: "trip.txt", size: 64, addedAt: 1 },
+                    { name: "packing-notes.md", size: 48, addedAt: 2, imported: true },
+                  ],
+                  memory: [],
+                  steps: [],
+                };
+        });
+        await openKnowledge(page);
+        const has = knowledge(page).getByTestId("knowledge-has");
+        await expect(has.locator("[data-kind]")).toHaveText([
+          "trip.txtFile · For Otto",
+          "packing-notes.mdFile · For Otto · Came with an imported bot",
+        ]);
+        await has.scrollIntoViewIfNeeded();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`knowledge-imported-${theme}-${size.name}.png`);
+      });
+
       test("#3857: someone who may only read sees what the bot has, with nothing to give or remove", async ({
         page,
       }) => {

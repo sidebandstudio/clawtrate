@@ -197,10 +197,16 @@ export function botEffectHandlers(
       // still has. They are given from when the copy was made: what its own folder holds, so its
       // list and its files always match, also for one made before the engine stopped, or whose
       // folder is in place when the copy fails: that one is made.
-      const whole = async (made: Bot) => ({
-        bot: made,
-        references: await inTurns(copiedFiles(join(botsRoot, made.id))),
-      });
+      const whole = async (made: Bot) => {
+        const files = await inTurns(copiedFiles(join(botsRoot, made.id)));
+        // Its folder can't say that one came with an import: the source's row still does.
+        const references = files.map((file) =>
+          record.cameWithImport(copyOf, file.name, file.hash)
+            ? { ...file, imported: true as const }
+            : file,
+        );
+        return { bot: made, references };
+      };
       const { bot, references } =
         before === undefined
           ? await copyBot(botsRoot, {
@@ -976,7 +982,8 @@ export function botCallers(options: {
         left.length >= REFERENCE_FILES_MAX ? left.filter((file) => file.missing).slice(0, 1) : [];
       const dropped = [...alike, ...slot].map((file) => file.name);
       // Given once it is there, as written: a file of that name put there before was no reference.
-      record.giveReference(botId, name, Date.now(), hash, size, dropped);
+      const imported = payload.imported === true;
+      record.giveReference(botId, name, Date.now(), hash, size, dropped, imported);
       const id = `bot-file-written:${randomUUID()}`;
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return {};

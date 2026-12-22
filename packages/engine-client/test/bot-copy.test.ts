@@ -354,7 +354,7 @@ describe("a bot copied, exported and imported on the engine", () => {
     expect((await botNow(me, outcome.plan.botId)).label).toBe(label.slice(0, 40).trim());
   });
 
-  it("#3870: a bot exported and imported keeps the two files its owner gave it, and not one it wrote itself", async () => {
+  it("#3870 #4289: a bot exported and imported keeps the two files its owner gave it, listed as imported, and not one it wrote itself", async () => {
     const { me, home, store, session } = await setUp();
     const source = await bot(me, "Ada", "Helps with the garden.");
     const folder = (botId: string) => join(home, "bots", botId, "references");
@@ -381,6 +381,15 @@ describe("a bot copied, exported and imported on the engine", () => {
     expect(outcome.notAdded).toBeUndefined();
     const { botId } = outcome.plan;
     expect(await has(me, botId)).toEqual(["Prices.csv", "trip.txt"]);
+    // They came with an import (#4289); the ones its owner gave the first bot didn't.
+    const imported = async (botId: string) =>
+      (await me.apply({ type: "listBotReferences", botId })).files.map((file) => file.imported);
+    expect(await imported(botId)).toEqual([true, true]);
+    expect(await imported(source)).toEqual([undefined, undefined]);
+    // Export says so too.
+    const again = await me.apply({ type: "readBotExport", botId });
+    expect(again.references?.map((file) => file.imported)).toEqual([true, true]);
+    expect(references?.map((file) => file.imported)).toEqual([undefined, undefined]);
     expect(readdirSync(folder(botId)).sort()).toEqual(["Prices.csv", "trip.txt"]);
     for (const { name, text } of [TRIP, PRICES])
       expect(readFileSync(join(folder(botId), name), "utf8")).toBe(text);

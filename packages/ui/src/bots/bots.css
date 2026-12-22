@@ -142,6 +142,7 @@
 
 .b-hint {
   margin: 10px 2px 0;
+  overflow-wrap: anywhere;
   font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--text-faint);

@@ -12,14 +12,17 @@ import {
   COMES_WITH_HEADING,
   comesWithLine,
   copyName,
+  firstUnseen,
   gatewayStamp,
   givenFileLine,
+  importUnseenLine,
   MAX_BOT_FILE_BYTES,
   MAX_BOT_FILE_PICTURE_SIDE,
   madeWithout,
   mayBeWithout,
   readBotFile,
   sameStamp,
+  shownExactly,
   type BotCopyOutcome,
   type BotFile,
   type ConnectionState,
@@ -63,6 +66,7 @@ import {
   reviewTitle,
   settingsRow,
   SHOW,
+  shownBot,
   sizeRefusal,
   sizeWords,
   WITHOUT_MODEL,
@@ -101,6 +105,20 @@ const soulOf = (file: BotFile): string | null => {
   const soul = file.instructions["SOUL.md"];
   return soul !== undefined && soul.trim() !== "" ? soul : null;
 };
+
+/**
+ * A text of the file as it is, but each character that wouldn't show, or that changes the order of
+ * the rest, written as its code, and said to be: what the person reads is what the bot gets.
+ */
+function FileText({ text, bot }: { text: string; bot: string }) {
+  const unseen = firstUnseen(text);
+  return (
+    <>
+      {unseen !== undefined && <p className="b-hint">{importUnseenLine(bot, unseen)}</p>}
+      <pre className="b-export-text">{shownExactly(text)}</pre>
+    </>
+  );
+}
 
 /** The picture decoded in the page: it must decode, and be no larger than Clawtrate sends one. */
 function pictureCheck(url: string): Promise<string | null> {
@@ -499,6 +517,7 @@ export function ImportBot({
     // On the engine the job is written to `SOUL.md`, so that file has no row of its own.
     const rows = fileRows(file).filter((row) => !engine || row.name !== "SOUL.md");
     const named = copyName(name);
+    const bot = shownBot(named ?? file.name);
     const canAdd =
       !adding &&
       offer === "ready" &&
@@ -529,7 +548,7 @@ export function ImportBot({
         ) : (
           <div className="b-field" data-testid="import-job">
             <span>{JOB_PROMPT}</span>
-            <pre className="b-export-text">{soul}</pre>
+            <FileText text={soul} bot={bot} />
           </div>
         )}
         {phase.at === "review" && phase.note && (
@@ -596,14 +615,14 @@ export function ImportBot({
                   <InfoTip id={info} about={INSTRUCTION_NAMES[row.name]} />
                 </p>
                 <InfoCard id={info}>{instructionFileLine(row.name)}</InfoCard>
-                {open && row.text !== null && <pre className="b-export-text">{row.text}</pre>}
+                {open && row.text !== null && <FileText text={row.text} bot={bot} />}
               </div>
             );
           })}
           {file.references !== undefined && (
             <div className="b-import-row" data-testid="import-given">
               <h3 className="b-group">{COMES_WITH_HEADING}</h3>
-              <p className="b-hint">{comesWithLine(named ?? file.name)}</p>
+              <p className="b-hint">{comesWithLine(bot)}</p>
               {file.references.map((each) => {
                 const key = `given:${each.name}`;
                 const open = shown.has(key);
@@ -631,7 +650,7 @@ export function ImportBot({
                         <ChevronIcon className="unfold-chevron" />
                       </button>
                     </p>
-                    {open && <pre className="b-export-text">{each.text}</pre>}
+                    {open && <FileText text={each.text} bot={bot} />}
                   </div>
                 );
               })}

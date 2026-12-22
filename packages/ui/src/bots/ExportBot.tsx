@@ -51,6 +51,7 @@ import {
   type SaveView,
 } from "./file-words.ts";
 import { JOB_ROW } from "./JobRow.tsx";
+import { CAME_WITH_IMPORT } from "./knowledge-words.ts";
 import { Note, Wait } from "./parts.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 
@@ -472,7 +473,10 @@ export function ExportBot({
                         disabled={busy}
                         onChange={(event) => choose(file.name, event.target.checked)}
                       />
-                      <span>{givenFileLine(file.name, sizeWords(file.size))}</span>
+                      <span>
+                        {givenFileLine(file.name, sizeWords(file.size))}
+                        {file.imported && ` · ${CAME_WITH_IMPORT}`}
+                      </span>
                     </label>
                     {text === null && <Wait>{GIVEN_FILE_READING}</Wait>}
                     {typeof text === "string" && <pre className="b-export-text">{text}</pre>}

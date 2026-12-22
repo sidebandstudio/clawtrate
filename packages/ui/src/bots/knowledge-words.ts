@@ -78,6 +78,8 @@ export const STEPS_KIND = "Steps";
 /** Where a reference came from, in a row: "From trip.txt", "From text you pasted". */
 export const originWords = (from: ReferenceOrigin) =>
   from.kind === "file" ? `From ${from.name}` : "From text you pasted";
+/** On a file that came with an imported bot: it may not be the person's own. */
+export const CAME_WITH_IMPORT = "Came with an imported bot";
 /** Who has it: the bot, or every bot that uses the profile. */
 export const forWords = (bot: string, everyBot = false) =>
   everyBot ? "For every bot that uses your profile" : `For ${bot}`;

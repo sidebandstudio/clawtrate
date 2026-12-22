@@ -207,8 +207,11 @@ export type BotExportRead = {
   job: string | null;
   /** On the engine, the default a bot with no model runs on, as the screens name it. */
   defaultModel?: string;
-  /** On the engine, the files its owner gave it that it still has (#3870); each is read apart. */
-  references?: { name: string; size: number }[];
+  /**
+   * On the engine, the files its owner gave it that it still has (#3870); each is read apart.
+   * `imported`: it came with an imported bot (#4289).
+   */
+  references?: { name: string; size: number; imported?: true }[];
 };
 
 /** Whether this gateway offers a file's model, and the effort with it, by `models.list`. */
