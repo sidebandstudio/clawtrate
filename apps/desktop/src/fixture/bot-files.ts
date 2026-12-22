@@ -58,7 +58,7 @@ import {
   talkPptx,
 } from "../../../../packages/ui/test/pptx-fixtures.ts";
 import { OPEN_TASK } from "./data.ts";
-import { engineTranscript, type Exchange } from "./engine-task.ts";
+import { exchanged, type Exchange } from "./engine-task.ts";
 import { chartPicture, crewMark } from "./files.ts";
 
 // `artifact-pane` adds a later answer with a Markdown report, a script, a file kept at an
@@ -1145,7 +1145,7 @@ export function botFileScene(
             approvals: [],
             questions: [],
           }
-        : engineTranscript(OPEN_TASK, "otto", exchanges, now),
+        : exchanged(OPEN_TASK, "otto", exchanges, now),
     },
   };
 }

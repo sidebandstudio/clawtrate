@@ -20,7 +20,7 @@ import {
   ATTACH_PAGE as TRAIL_PAGE,
 } from "../../../../tools/scripted-files.ts";
 import { OPEN_TASK } from "./data.ts";
-import { engineTranscript, type Exchange } from "./engine-task.ts";
+import { exchanged, type Exchange } from "./engine-task.ts";
 
 import { budgetHtml } from "../../../../tools/budget-page.ts";
 import { STUDY_PAGE } from "./study-page.ts";
@@ -291,7 +291,7 @@ export function botPageScene(
       : {}),
     transcripts: {
       ...base.transcripts,
-      [OPEN_TASK]: engineTranscript(
+      [OPEN_TASK]: exchanged(
         OPEN_TASK,
         "otto",
         exchanges(scene, now - 20 * 60 * SECOND),

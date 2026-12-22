@@ -1,10 +1,120 @@
-// A task's conversation as the engine's `task.snapshot` carries it, folded by the engine client as
-// the app folds it (`fromSnapshot`, `transcriptOf`). No engine runs and no socket opens.
-import type { Transcript } from "@clawtrate/core";
-import { fromSnapshot, transcriptOf } from "@clawtrate/engine-client/fold";
-import type { Message, TaskFile, Turn, WorkItem } from "@clawtrate/engine/wire";
+// A task as this Mac's engine sends it, its snapshot frame and the reply streaming in it, folded
+// into the transcript as the engine client folds them (`@clawtrate/engine-client/fold`). Each row
+// gives only what its scene needs; the rest is what the engine writes for a person's task. No
+// engine runs and no socket opens.
+import type { Bot, Transcript } from "@clawtrate/core";
+import type {
+  AgentRequest,
+  LivePiece,
+  Message,
+  Task,
+  TaskFile,
+  Turn,
+  WorkItem,
+} from "@clawtrate/engine/wire";
+import { applyLive, fromSnapshot, transcriptOf } from "@clawtrate/engine-client/fold";
 
-/** A person's message and the bot's turn that answered it. */
+type Row<T, K extends keyof T> = Pick<T, K> & Partial<Omit<T, "taskId">>;
+
+export const message = (
+  row: Row<Message, "id" | "role" | "text" | "createdAt" | "ordinal">,
+): Omit<Message, "taskId"> => ({
+  status: row.role === "bot" ? "whole" : "sent",
+  turnId: null,
+  fromBot: null,
+  file: null,
+  files: [],
+  links: [],
+  checkInId: null,
+  line: null,
+  reactions: [],
+  commandId: null,
+  ...row,
+});
+
+export const turn = (row: Row<Turn, "id" | "messageId" | "createdAt">): Omit<Turn, "taskId"> => ({
+  status: "running",
+  canSteer: true,
+  stopRequested: false,
+  startedAt: row.createdAt,
+  endedAt: null,
+  failureKind: null,
+  failureMessage: null,
+  resetsAt: null,
+  stopReason: null,
+  handed: true,
+  ...row,
+});
+
+export const item = (
+  row: Row<WorkItem, "id" | "turnId" | "kind" | "title" | "ordinal">,
+): Omit<WorkItem, "taskId"> => ({ status: "completed", detail: null, ...row });
+
+export const request = (
+  row: Row<AgentRequest, "id" | "turnId" | "kind" | "prompt" | "options" | "createdAt">,
+): Omit<AgentRequest, "taskId"> => ({ status: "open", answer: null, ...row });
+
+export type TaskRows = {
+  messages?: Omit<Message, "taskId">[];
+  turns?: Omit<Turn, "taskId">[];
+  items?: Omit<WorkItem, "taskId">[];
+  requests?: Omit<AgentRequest, "taskId">[];
+  /** The bot's reply streaming in a turn: its message, and its text so far. */
+  live?: Omit<LivePiece, "taskId">;
+};
+
+/**
+ * The transcript of task `key` of bot `botId`, as the engine client draws it from the task's
+ * snapshot at `at`. `turnLimitMinutes` is the engine's turn limit; `bots` name the bots its
+ * messages came from or went to.
+ */
+export function folded(
+  key: string,
+  botId: string,
+  rows: TaskRows,
+  at: number,
+  { bots = [], turnLimitMinutes }: { bots?: readonly Bot[]; turnLimitMinutes?: number } = {},
+): Transcript {
+  const ofTask = <T>(row: T) => ({ ...row, taskId: key });
+  const turns = (rows.turns ?? []).map(ofTask);
+  const task: Task = {
+    id: key,
+    botId,
+    title: "",
+    status: turns.some((each) => each.status === "running") ? "running" : "idle",
+    waitingFor: null,
+    agentSessionId: null,
+    agentSubscription: null,
+    titleSource: "first-message",
+    pinned: false,
+    unread: false,
+    archivedAt: null,
+    startedBy: null,
+    isMain: false,
+    model: null,
+    effort: null,
+    fast: null,
+    fastUnavailable: false,
+    createdAt: at,
+    updatedAt: at,
+    lastSequence: 1,
+  };
+  const snapshot = fromSnapshot({
+    t: "task.snapshot",
+    taskId: key,
+    sequence: 1,
+    task,
+    messages: (rows.messages ?? []).map(ofTask),
+    turns,
+    items: (rows.items ?? []).map(ofTask),
+    requests: (rows.requests ?? []).map(ofTask),
+    earlier: false,
+  });
+  const record = rows.live ? applyLive(snapshot, ofTask(rows.live)) : snapshot;
+  return transcriptOf(key, record, at, turnLimitMinutes, bots);
+}
+
+/** A person's message and the bot's finished turn that answered it. */
 export interface Exchange {
   /** The person's words, and when they were sent. */
   ask: string;
@@ -20,127 +130,52 @@ export interface Exchange {
   files?: TaskFile[];
 }
 
-const message = (
-  fields: Pick<
-    Message,
-    "id" | "taskId" | "role" | "text" | "status" | "turnId" | "createdAt" | "ordinal"
-  >,
-  file: TaskFile | null = null,
-  callsBefore?: number,
-): Message => ({
-  ...fields,
-  fromBot: null,
-  file,
-  files: [],
-  links: [],
-  checkInId: null,
-  line: null,
-  reactions: [],
-  commandId: null,
-  ...(callsBefore === undefined ? {} : { callsBefore }),
-});
-
-/** The task `taskId` of `botId`, its exchanges in order, as its transcript reads when opened at `now`. */
-export function engineTranscript(
-  taskId: string,
+/** The task `key` of `botId`, its exchanges in order, as its transcript reads at `at`. */
+export function exchanged(
+  key: string,
   botId: string,
   exchanges: readonly Exchange[],
-  now: number,
+  at: number,
 ): Transcript {
-  const messages: Message[] = [];
-  const turns: Turn[] = [];
-  const items: WorkItem[] = [];
-  for (const { ask, at, turn, work = [], reply, repliedAt, files = [] } of exchanges) {
-    const asked = `${turn}-ask`;
+  const messages: Omit<Message, "taskId">[] = [];
+  const turns: Omit<Turn, "taskId">[] = [];
+  const items: Omit<WorkItem, "taskId">[] = [];
+  for (const { ask, at: asked, turn: id, work = [], reply, repliedAt, files = [] } of exchanges) {
+    const messageId = `${id}-ask`;
     messages.push(
       message({
-        id: asked,
-        taskId,
+        id: messageId,
         role: "person",
         text: ask,
-        status: "sent",
-        turnId: null,
-        createdAt: at,
+        createdAt: asked,
         ordinal: messages.length + 1,
       }),
     );
-    turns.push({
-      id: turn,
-      taskId,
-      messageId: asked,
-      status: "finished",
-      canSteer: false,
-      stopRequested: false,
-      createdAt: at,
-      startedAt: at,
-      endedAt: repliedAt,
-      failureKind: null,
-      failureMessage: null,
-      resetsAt: null,
-      stopReason: null,
-      handed: true,
-    });
-    for (const each of work)
-      items.push({
-        ...each,
-        turnId: turn,
-        taskId,
-        status: "completed",
-        detail: null,
-        ordinal: items.length + 1,
-      });
-    const said = (n: number, text: string, file: TaskFile | null) =>
+    turns.push(
+      turn({
+        id,
+        messageId,
+        createdAt: asked,
+        status: "finished",
+        canSteer: false,
+        endedAt: repliedAt,
+      }),
+    );
+    for (const each of work) items.push(item({ ...each, turnId: id, ordinal: items.length + 1 }));
+    (files.length ? files : [null]).forEach((file, n) =>
       messages.push(
-        message(
-          {
-            id: n === 0 ? `${turn}-reply` : `${turn}-file-${n}`,
-            taskId,
-            role: "bot",
-            text,
-            status: "whole",
-            turnId: turn,
-            createdAt: repliedAt,
-            ordinal: messages.length + 1,
-          },
+        message({
+          id: n === 0 ? `${id}-reply` : `${id}-file-${n}`,
+          role: "bot",
+          text: n === 0 ? reply : "",
+          turnId: id,
+          createdAt: repliedAt,
+          ordinal: messages.length + 1,
           file,
-          work.length,
-        ),
-      );
-    said(0, reply, files[0] ?? null);
-    files.slice(1).forEach((file, n) => said(n + 1, "", file));
+          callsBefore: work.length,
+        }),
+      ),
+    );
   }
-  const last = exchanges.at(-1);
-  const record = fromSnapshot({
-    t: "task.snapshot",
-    taskId,
-    sequence: messages.length,
-    task: {
-      id: taskId,
-      botId,
-      title: "",
-      status: "done",
-      waitingFor: null,
-      agentSessionId: null,
-      agentSubscription: null,
-      titleSource: null,
-      pinned: false,
-      unread: false,
-      archivedAt: null,
-      startedBy: null,
-      isMain: false,
-      model: null,
-      effort: null,
-      fast: null,
-      fastUnavailable: false,
-      createdAt: exchanges[0]?.at ?? now,
-      updatedAt: last?.repliedAt ?? now,
-      lastSequence: messages.length,
-    },
-    messages,
-    turns,
-    items,
-    requests: [],
-    earlier: false,
-  });
-  return transcriptOf(taskId, record, now);
+  return folded(key, botId, { messages, turns, items }, at);
 }
