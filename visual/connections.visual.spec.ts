@@ -546,7 +546,7 @@ test("#4249: sending on Ask shows as Ask, says who approves, and today's emails 
   const shown = await account(page, "desk@example.com");
   await expect(tab(page, "Pip")).toHaveAttribute("aria-selected", "true");
   await expect(shown.getByTestId("access-send")).toHaveText("Ask");
-  await expect(shown.getByText("Asks you before each email.")).toBeVisible();
+  await expect(shown.getByText("Requires your approval every time.")).toBeVisible();
   await expect(shown.getByText("Not available yet.")).toHaveCount(0);
   await expect(
     shown.getByText("Only the person who connected this account can approve an email."),
