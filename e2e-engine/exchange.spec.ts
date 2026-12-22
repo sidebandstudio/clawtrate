@@ -74,6 +74,8 @@ async function askedTwice(page: Page) {
   await ask(page, "the north pier", "June knows the pier.");
   await expect(said(page, "June knows the pier.")).toHaveCount(1);
   await expect(button).toBeVisible();
+  // Pip's working line fades after its run, and the conversation moves down once it has gone.
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
   return { pip, read, card, button };
 }
 
