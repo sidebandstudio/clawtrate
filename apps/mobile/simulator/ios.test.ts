@@ -10296,7 +10296,7 @@ describe("the iOS app", () => {
         // The engine keeps the turn's sentence alone: no Details and no Raw.
         notSee({ id: "turn-error-raw-toggle" }),
         notSee({ id: "turn-error-details" }),
-        see({ id: "run-line", text: "Failed.* · 1 action.*" }),
+        see({ id: "run-line", text: "Couldn't finish.* · 1 action.*" }),
         notSee({ id: "action-line" }),
       ]);
       await shootPostures("engine-turn-error");
