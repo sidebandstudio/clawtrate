@@ -44,7 +44,13 @@ import {
   type HostClient,
 } from "@clawtrate/engine-client";
 import { botComputer } from "@clawtrate/engine/computer";
-import { acceptComputer, appComputer, installedComputer } from "@clawtrate/engine/mac";
+import {
+  acceptComputer,
+  appComputer,
+  installedComputer,
+  macPermissions,
+  permissionPane,
+} from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import {
@@ -835,11 +841,16 @@ const keyboard = heldKeyboard(
   () => app.focus({ steal: true }),
 );
 
+/** The signed helpers beside the app, on a Mac. */
+const helpers = () => join(process.resourcesPath, "..", "Helpers");
+/** `false`: a look, never macOS's own question. */
+const accessible = () => systemPreferences.isTrustedAccessibilityClient(false);
+
 function localComputer(stopped?: () => void) {
   return appComputer(
     APP_ID,
-    join(process.resourcesPath, "..", "Helpers"),
-    () => systemPreferences.isTrustedAccessibilityClient(false),
+    helpers(),
+    accessible,
     (url) => shell.openExternal(url),
     stopped,
     keyboard,
@@ -1494,6 +1505,15 @@ async function startInterface(): Promise<void> {
     { notifications: systemPreferences },
   );
   ipcMain.handle("clawtrate:low-power:get", (event) => fromAppPage(event) && lowPower);
+  // The two Mac permissions, for Settings (#4657). Reading them never asks macOS for one, and only
+  // the person gives one, in System Settings. Nothing to tell where no bot can use this Mac.
+  ipcMain.handle("clawtrate:mac-permissions:get", (event) =>
+    macMode && fromAppPage(event) ? macPermissions(helpers(), accessible) : {},
+  );
+  ipcMain.on("clawtrate:mac-permissions:open", (event, raw: unknown) => {
+    if (macMode && fromAppPage(event) && (raw === "recording" || raw === "accessibility"))
+      void shell.openExternal(permissionPane(raw));
+  });
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;
@@ -1691,15 +1711,7 @@ const computer =
         (socket, ended) =>
           acceptComputer(
             socket,
-            (stop) =>
-              botComputer(
-                installedComputer(
-                  APP_ID,
-                  join(process.resourcesPath, "..", "Helpers"),
-                  stop,
-                  keyboard,
-                ),
-              ),
+            (stop) => botComputer(installedComputer(APP_ID, helpers(), stop, keyboard)),
             menuItem.activity,
             ended,
           ),
