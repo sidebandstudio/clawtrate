@@ -1,0 +1,162 @@
+// Where a bot works, as the engine's client folds it: the machines bots work on and their own
+// sign-ins from the shell, a bot's machine, a bot back with no subscription chosen, a task whose
+// machine cut its run off, and a run its machine took back to waiting.
+import { initialState } from "@clawtrate/core";
+import type { ServerFrame, StoredEvent, Task } from "@clawtrate/engine/wire";
+import { describe, expect, it } from "vitest";
+import { applyEvents, fromSnapshot } from "../src/fold/record.ts";
+import { foldShell } from "../src/fold/shell.ts";
+import { transcriptOf } from "../src/fold/transcript.ts";
+
+const AT = 1_795_000_000_000;
+const MACHINE = "00000000-0000-4000-8000-000000000001";
+
+const task: Task = {
+  id: "t1",
+  botId: "pip",
+  title: "Plan",
+  status: "failed",
+  waitingFor: null,
+  agentSessionId: null,
+  agentSubscription: null,
+  titleSource: "person",
+  pinned: false,
+  unread: false,
+  archivedAt: null,
+  startedBy: null,
+  isMain: false,
+  model: null,
+  effort: null,
+  fast: null,
+  fastUnavailable: false,
+  createdAt: AT,
+  updatedAt: AT,
+  lastSequence: 0,
+};
+
+const shell = (more: Partial<Extract<ServerFrame, { t: "shell" }>> = {}) =>
+  ({
+    t: "shell",
+    sequence: 4,
+    tasks: [{ ...task, lastMessageAt: AT, preview: "Plan the launch.", cutOff: true }],
+    bots: [
+      {
+        id: "pip",
+        name: "Pip",
+        label: null,
+        createdAt: 1,
+        checkIns: 0,
+        nextCheckInAt: null,
+        picture: null,
+        agent: "claude",
+        model: null,
+        effort: null,
+        fast: false,
+        permissions: "full",
+        subscription: "claude",
+        status: "ready",
+        failure: null,
+        nameBy: null,
+        previousName: null,
+        renameId: null,
+        commandsRev: 0,
+        pictureRev: 0,
+        worksOn: MACHINE,
+      },
+    ],
+    subscriptions: [],
+    ...more,
+  }) as Extract<ServerFrame, { t: "shell" }>;
+const read = { gatewayId: "engine", target: 1, connectedAt: 7 };
+
+describe("where a bot works", () => {
+  it("F-046: the machines bots work on, with the sign-ins said there, each bot's machine and a run cut off reach the state", () => {
+    const machines = [
+      {
+        id: MACHINE,
+        name: "MacBook Air",
+        createdAt: AT,
+        lastSeenAt: AT + 5,
+        connected: true,
+        agents: [
+          { agent: "claude" as const, state: "ready" as const },
+          // A kind this app doesn't know is never listed.
+          { agent: "later" as never, state: "ready" as const },
+        ],
+      },
+    ];
+    const state = foldShell(initialState, shell({ machines }), read);
+    expect(state.workMachines).toEqual([
+      {
+        id: MACHINE,
+        name: "MacBook Air",
+        connected: true,
+        lastSeenAt: AT + 5,
+        agents: [{ agent: "claude", state: "ready" }],
+      },
+    ]);
+    expect(state.bots[0]).toMatchObject({ worksOn: MACHINE });
+    expect(state.bots[0]).not.toHaveProperty("needsSubscription");
+    expect(state.tasksByBot.pip?.[0]).toMatchObject({ status: "failed", cutOff: true });
+    // The same shell keeps the same state; one without machines, as a device that can't manage the
+    // engine gets it, leaves none.
+    expect(foldShell(state, shell({ machines }), read)).toBe(state);
+    const back = shell();
+    back.bots = [{ ...back.bots[0]!, worksOn: undefined, needsSubscription: true }] as never;
+    const left = foldShell(state, back, read);
+    expect(left).not.toHaveProperty("workMachines");
+    expect(left.bots[0]).toMatchObject({ needsSubscription: true });
+    expect(left.bots[0]).not.toHaveProperty("worksOn");
+  });
+
+  it("F-046: a run its machine took back to waiting no longer shows as running, and its message waits for that machine", () => {
+    let sequence = 0;
+    const event = (kind: string, payload: Record<string, unknown>): StoredEvent => ({
+      sequence: ++sequence,
+      eventId: `e${sequence}`,
+      commandId: `c${sequence}`,
+      taskId: "t1",
+      kind,
+      occurredAt: AT + sequence,
+      payload,
+    });
+    const empty = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "t1",
+      sequence: 0,
+      task: { ...task, status: "idle" },
+      messages: [],
+      turns: [],
+      items: [],
+      requests: [],
+      earlier: false,
+    } as never);
+    const begun = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Plan the launch.",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: true }),
+    ]);
+    // Its machine, as a snapshot names it.
+    const snapshot = {
+      ...begun,
+      turns: begun.turns.map((turn) => ({ ...turn, worksOn: MACHINE })),
+    };
+    const running = transcriptOf("t1", snapshot, AT, undefined, [{ id: "pip", name: "Pip" }], {});
+    expect(running.runs.map((run) => run.state)).toEqual(["running"]);
+
+    const requeued = applyEvents(snapshot, [event("turn.requeued", { turnId: "u1" })]);
+    expect(requeued.turns).toMatchObject([
+      { id: "u1", status: "queued", startedAt: null, canSteer: false, worksOn: MACHINE },
+    ]);
+    const waiting = transcriptOf("t1", requeued, AT, undefined, [{ id: "pip", name: "Pip" }], {});
+    expect(waiting.runs.filter((run) => run.state === "running")).toEqual([]);
+    expect(waiting.outbox).toMatchObject([
+      { id: "m1", status: "queued", runId: "u1", waitsFor: MACHINE },
+    ]);
+  });
+});

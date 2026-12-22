@@ -146,6 +146,9 @@ export const withClosedTo = (
   closedTo: BotClosedTo | null | undefined,
 ): { closedTo?: BotClosedTo } => (closedTo == null ? {} : { closedTo });
 
+/** Why nothing runs or moves to a machine bots work on while the engine runs no turns there. */
+export const REMOTE_TURNS_OFF = "Running a bot on another computer isn't turned on yet.";
+
 /** The home is null on a bot or database row and absent on a turn. */
 export const worksElsewhere = (worksOn: string | null | undefined): boolean => worksOn != null;
 

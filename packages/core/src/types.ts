@@ -427,6 +427,16 @@ export type Bot = {
   tools?: string[];
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
+  /**
+   * On the engine, the machine it works on, by `WorkMachine.id`; absent for one that works on the
+   * engine's own computer.
+   */
+  worksOn?: string;
+  /**
+   * On the engine, back from a machine with no subscription chosen on the engine's computer: it
+   * starts nothing until one is. Present and true only then.
+   */
+  needsSubscription?: true;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -548,6 +558,11 @@ export type Task = {
   stillSettingUp?: string;
   /** On the engine, a number that goes up whenever the task's list of changed files does. */
   filesRev?: number;
+  /**
+   * On the engine, its latest run's machine disconnected before that run's end was known
+   * (`machine-away`): present and true only while it is `failed` so.
+   */
+  cutOff?: true;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -1581,6 +1596,19 @@ export type DiscoveryState = {
   botsRead?: ReadStamp | null;
 };
 
+/**
+ * A machine bots work on, as the engine says it: when it was last heard from, and, while it is
+ * connected, each agent there with the state of its own sign-in there. A bot works there only on
+ * one signed in there, never on a sign-in of the engine's computer that shares its name.
+ */
+export type WorkMachine = {
+  id: string;
+  name: string;
+  connected: boolean;
+  lastSeenAt: number;
+  agents?: { agent: string; state: EngineAgent["state"] }[];
+};
+
 /** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */
 export type BotHome = {
   id: string;
@@ -1641,6 +1669,8 @@ export type ClawtrateState = {
   turnLimitMinutes?: number;
   /** On the engine, each agent's program on its computer, as the engine last looked at it. */
   engineAgents?: EngineAgent[];
+  /** On the engine, to a connection that manages it: the machines bots work on. */
+  workMachines?: WorkMachine[];
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */

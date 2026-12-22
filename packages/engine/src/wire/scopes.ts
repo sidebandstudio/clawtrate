@@ -37,6 +37,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.runs-on.undo": "manage",
   "bot.make.undo": "manage",
   "bot.update": "manage",
+  // Where a bot works, and on what there: as `bot.update` changes what it runs on.
+  "bot.move": "manage",
   "bot.picture": "manage",
   "bot.remove": "manage",
   "bot.restore": "manage",

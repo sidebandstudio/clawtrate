@@ -1667,6 +1667,16 @@ export interface ShellBot {
   instructionsRev?: number;
   /** How many archived tasks this bot has; present only when at least one. */
   archivedTasks?: number;
+  /**
+   * The machine bots work on it works on, by its session's id (`Shell.machines`); not there for
+   * one that works on the engine's own computer.
+   */
+  worksOn?: string;
+  /**
+   * There only for a bot back from a machine with no subscription chosen here: it starts nothing
+   * until a `bot.update` or `bot.move` names one.
+   */
+  needsSubscription?: true;
 }
 
 /**
@@ -2055,6 +2065,11 @@ export interface ShellTask extends Task {
    * doesn't wait, and from an engine before it.
    */
   asking?: ShellAsking;
+  /**
+   * While it is `failed` because its latest run's machine disconnected before that run's end was
+   * known (`machine-away`): a notification says only that.
+   */
+  cutOff?: true;
 }
 
 /** The longest request words a waiting task's `asking` carries, one line, cut at a word. */
@@ -2188,6 +2203,15 @@ export interface ConnectionAccess {
  * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
  * message first, without their messages; and the bots.
  */
+/**
+ * A machine bots work on, as the shell carries it to a connection with `manage`: as
+ * `machines.list` gives it, and while it is connected and has said, each agent its build offers
+ * with the state of that agent's own sign-in there. Only one signed in there runs a bot there.
+ */
+export interface ShellMachine extends DeviceSummary {
+  agents?: { agent: BotAgent; state: Exclude<AgentState, "looking"> }[];
+}
+
 export interface Shell {
   /** The last event sequence this state reflects. */
   sequence: number;
@@ -2212,6 +2236,11 @@ export interface Shell {
   offered?: BotAgent[];
   /** Whether other devices may connect, and how many hold a session; the server adds it. */
   sharing?: Sharing;
+  /**
+   * The machines bots work on, to a connection with `manage` alone; the server adds it, and sends
+   * the shell again when one connects, leaves or says its sign-ins.
+   */
+  machines?: ShellMachine[];
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
   tunnel?: ShellTunnel;
   /** The engine on the local network; absent from an engine that cannot listen there. */

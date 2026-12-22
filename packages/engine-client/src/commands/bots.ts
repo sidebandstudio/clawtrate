@@ -273,6 +273,13 @@ export const BOT_COMMANDS = {
     await client.command("bot.update", { botId, ...on, model: modelOf(command.model), effort });
   },
 
+  async moveBot(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, worksOn, account } = command;
+    const { subscription } = runsOn(client, account, account.split(":")[0]!);
+    await client.command("bot.move", { botId, worksOn, subscription });
+  },
+
   async readBotInstructions(command, { client }) {
     heldTo(client, command.stamp);
     return [

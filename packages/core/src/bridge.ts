@@ -1051,6 +1051,18 @@ export type BridgeCommand =
       effort: string | null;
       stamp: GatewayStamp;
     }
+  /**
+   * On the engine: the bot works on the machine `worksOn` (null: the engine's own computer), on the
+   * account `account` signed in there, from its next task. The engine refuses it when that machine
+   * or sign-in is no longer there, and nothing changes.
+   */
+  | {
+      type: "moveBot";
+      botId: string;
+      worksOn: string | null;
+      account: string;
+      stamp: GatewayStamp;
+    }
   | { type: "removeBotFallbacks"; botId: string; stamp: GatewayStamp }
   /** Settings › Models: the defaults every bot uses (gateway-settings.md section 4.1). */
   | {
@@ -1758,6 +1770,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   finishBot: CreatedBot;
   changeBotAccount: void;
   setBotModel: void;
+  moveBot: void;
   removeBotFallbacks: void;
   setModelDefaults: void;
   putBackModelDefaults: void;
@@ -3971,6 +3984,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           command.effort === null || command.effort === undefined
             ? null
             : id(command.effort, "effort"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "moveBot":
+      return {
+        type: "moveBot",
+        botId: botId(command.botId),
+        worksOn: command.worksOn === null ? null : id(command.worksOn, "machine"),
+        account: profileId(command.account),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotModel":

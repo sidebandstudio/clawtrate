@@ -43,7 +43,8 @@ import {
   type ReactNode,
 } from "react";
 import { Avatar, type FaceState } from "./Avatar.tsx";
-import { useBridge, useCommand } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
+import { awayMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import {
   botListStamp,
   editStamp,
@@ -527,6 +528,10 @@ function TaskRows({
   const local = actions && "renaming" in actions ? actions : null;
   const away = home && !home.current;
   const offline = home && !home.connected;
+  // Its machine isn't connected: a task with a message waiting for it says so where its time was.
+  const machineAway = useClawtrateSelector(
+    (state) => awayMachine(state.workMachines, bot.worksOn) !== undefined,
+  );
   const currentKey = !away && selection.bot?.id === bot.id ? (selection.task?.key ?? null) : null;
   const all = selection.showAll.has(rowKey(bot, home));
   const rows = sortTasksPinnedFirst([
@@ -676,7 +681,9 @@ function TaskRows({
                 <RunTime start={task.runStartedAt} />
               )}
               <span className="task-mark" aria-hidden="true">
-                {state ? (
+                {state === "queued" && machineAway ? (
+                  <span className="task-time">{WORKS_ON_WORDS.waiting}</span>
+                ) : state ? (
                   <StateMark state={state} />
                 ) : unread ? (
                   <span className="unread-dot" />

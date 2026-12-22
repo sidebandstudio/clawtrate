@@ -1422,4 +1422,147 @@ describe("after a machine is removed", () => {
     expect(await waiting(last.me)).toEqual([]);
     expect(agents).toHaveLength(2);
   });
+
+  const shellOf = async (me: Peer) => {
+    me.send({ t: "follow", stream: "shell" });
+    const shell = await until(me, (frame) => frame.t === "shell");
+    me.send({ t: "unfollow", stream: "shell" });
+    return shell as Frame & { bots: Frame[]; machines?: Frame[]; subscriptions: Frame[] };
+  };
+
+  /**
+   * Pip at home on Codex, and a machine joined and linked: there Claude Code is signed in and Codex
+   * isn't, and at home it is the other way round. `opened` names each agent a session opened on
+   * there.
+   */
+  async function movable() {
+    const engineHome = join(tempDir("engine-home-"), "home");
+    const at = await engineAt(engineHome);
+    const work = join(tempDir("engine-work-"), "work");
+    setWork(work, { on: true });
+    const address = `ws://127.0.0.1:${at.running.port}`;
+    const code = await codeOf(at.me, "machine.code.create");
+    await joinHome(work, { address, engineId: at.running.engineId }, code, NAME);
+    const machineId = readWork(work).home!.id;
+    const opened: string[] = [];
+    const permissionModes: PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"];
+    const there = (agent: string, signedIn: boolean): AgentAdapter => ({
+      kind: agent,
+      capabilities: () =>
+        new ScriptedAgent({ turns: [], capabilities: { permissionModes } }).capabilities(),
+      look: async () => ({ found: true, signedIn }),
+      openSession: (input) => {
+        opened.push(agent);
+        const turns = [[{ type: "say" as const, pieces: ["There"] }]];
+        return new ScriptedAgent({ turns }).openSession(input);
+      },
+    });
+    const agents = new Map([
+      ["claude", there("claude", true)],
+      ["codex", there("codex", false)],
+    ]);
+    const run = working(work, { agents });
+    const pip = await newBot(at.me, "Pip");
+    const move = (subscription: string, worksOn: string | null = machineId) =>
+      command(at.me, "bot.move", { botId: pip.botId, worksOn, subscription });
+    const bot = async () => (await shellOf(at.me)).bots.find((each) => each.id === pip.botId)!;
+    // Linked, with each of its agents' own sign-ins said.
+    await vi.waitFor(async () =>
+      expect((await shellOf(at.me)).machines).toEqual([
+        {
+          id: machineId,
+          name: NAME,
+          createdAt: expect.any(Number),
+          lastSeenAt: expect.any(Number),
+          connected: true,
+          agents: [
+            { agent: "claude", state: "ready" },
+            { agent: "codex", state: "not-signed-in" },
+          ],
+        },
+      ]),
+    );
+    // This engine has looked at its own.
+    await vi.waitFor(async () =>
+      expect((await shellOf(at.me)).subscriptions).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ id: "codex", state: "ready" }),
+          expect.objectContaining({ id: "claude", state: "not-signed-in" }),
+        ]),
+      ),
+    );
+    return { ...at, ...pip, run, machineId, opened, move, bot };
+  }
+
+  it("F-046: a bot moves onto a sign-in on the machine itself, never one that only shares its name, from its next task", async () => {
+    const at = await movable();
+    expect(await at.move("codex")).toMatchObject({
+      ok: false,
+      reason: "Codex isn't signed in on Spare laptop now, so Pip stayed where it was.",
+    });
+    expect(await at.bot()).not.toHaveProperty("worksOn");
+    expect(await at.move("claude")).toMatchObject({ ok: true });
+    const moved = await at.bot();
+    expect(moved).toMatchObject({ worksOn: at.machineId, agent: "claude", subscription: "claude" });
+    expect(moved).not.toHaveProperty("needsSubscription");
+    expect(await at.move("claude")).toMatchObject({ ok: false, reason: "Nothing to change." });
+    // Its next task's turn runs there.
+    await command(at.me, "message.send", { taskId: at.taskId, text: "Plan the launch." });
+    await vi.waitFor(() => expect(at.opened).toEqual(["claude"]));
+    // Home again only onto a subscription signed in here.
+    expect(await at.move("claude", null)).toMatchObject({
+      ok: false,
+      reason: "Claude Code isn't signed in here now, so Pip stayed where it was.",
+    });
+    expect(await at.move("codex", null)).toMatchObject({ ok: true });
+    expect(await at.bot()).toMatchObject({ agent: "codex", subscription: "codex" });
+    expect(await at.bot()).not.toHaveProperty("worksOn");
+  });
+
+  it("F-046: a move to a machine that stopped being connected, or was removed, changes nothing and says why", async () => {
+    const at = await movable();
+    at.run.stop();
+    await at.run.done;
+    await vi.waitFor(async () =>
+      expect((await shellOf(at.me)).machines).toEqual([
+        expect.objectContaining({ connected: false, lastSeenAt: expect.any(Number) }),
+      ]),
+    );
+    expect((await shellOf(at.me)).machines![0]).not.toHaveProperty("agents");
+    expect(await at.move("claude")).toMatchObject({
+      ok: false,
+      reason: "Spare laptop isn't connected, so Pip stayed where it was.",
+    });
+    expect(await ask(at.me, "call", "machine.remove", { machineId: at.machineId })).toEqual({
+      value: null,
+    });
+    expect(await at.move("claude")).toMatchObject({
+      ok: false,
+      reason: "That machine no longer works for this engine.",
+    });
+    expect(await at.bot()).not.toHaveProperty("worksOn");
+    expect((await shellOf(at.me)).machines).toEqual([]);
+  });
+
+  it("F-046: a bot back from a removed machine with nothing signed in here for it needs a subscription chosen, and one chosen lets it work", async () => {
+    const at = await movable();
+    expect(await at.move("claude")).toMatchObject({ ok: true });
+    expect(await ask(at.me, "call", "machine.remove", { machineId: at.machineId })).toEqual({
+      value: null,
+    });
+    await vi.waitFor(async () => expect(await at.bot()).toMatchObject({ needsSubscription: true }));
+    expect(await at.bot()).not.toHaveProperty("worksOn");
+    expect(await command(at.me, "message.send", { taskId: at.taskId, text: "Go" })).toMatchObject({
+      ok: false,
+      reason: "Pip needs a subscription chosen here before it can work.",
+    });
+    expect(
+      await command(at.me, "bot.update", {
+        botId: at.botId,
+        agent: "codex",
+        subscription: "codex",
+      }),
+    ).toMatchObject({ ok: true });
+    expect(await at.bot()).not.toHaveProperty("needsSubscription");
+  });
 });

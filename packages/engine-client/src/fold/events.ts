@@ -469,6 +469,15 @@ export const PROJECT: Record<string, Projector> = {
       ...(typeof event.payload.model === "string" ? { model: event.payload.model } : {}),
       handed: handedBy(event.payload, turn),
     })),
+  // Begun on a machine whose link went before its message was given: it waits for that machine
+  // again, as a message sent while it was away does, and nothing of it ran.
+  "turn.requeued": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => ({
+      ...turn,
+      status: "queued",
+      startedAt: null,
+      canSteer: false,
+    })),
   // A put-back turn's new attempt began: nothing an earlier attempt streamed stays, as its replies
   // are under ids of the attempt's own (`<turn>~<attempt>/…`, the first attempt's `<turn>/…`).
   "turn.resumed"(record, event) {

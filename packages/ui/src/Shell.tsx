@@ -90,6 +90,7 @@ import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
+import { awayMachine, seenWords, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
@@ -1825,6 +1826,8 @@ export function Shell({
   // OpenClaw updating on this gateway, as the update engine knows it: the strip, the footer and
   // the conversation's announcement say so (#590).
   const updating = state.connection.engine ? null : updatingHere(state);
+  // On the engine, the open bot's machine isn't connected: its chats say so, with nothing to press.
+  const machineAway = awayMachine(state.workMachines, bot?.worksOn);
   const strip =
     granted && connectionStrip?.tone !== "danger"
       ? {
@@ -1834,7 +1837,15 @@ export function Shell({
           action: null,
           countdown: false,
         }
-      : connectionStrip;
+      : (connectionStrip ??
+        (machineAway && {
+          tone: "off" as const,
+          text: WORKS_ON_WORDS.notConnected(machineAway.name),
+          more: WORKS_ON_WORDS.seen(seenWords(machineAway.lastSeenAt)),
+          action: null,
+          countdown: false,
+        }) ??
+        null);
   const catchingUp =
     phase === "dropped" && state.connection.status === "connected" && strip?.tone === "warn";
   // Reading again keeps every hold: closing and opening would not read while another view holds

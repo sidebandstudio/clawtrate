@@ -38,6 +38,7 @@ describe("#3537: why a run was skipped", () => {
       ["skipped-busy", "busy"],
       ["skipped-too-soon", "too-soon"],
       ["skipped-no-subscription", "no-subscription"],
+      ["skipped-away", "away"],
     ] as const;
     for (const [status, skip] of kinds) {
       expect(routineOf({ ...checkIn, lastStatus: status } as never)).toMatchObject({

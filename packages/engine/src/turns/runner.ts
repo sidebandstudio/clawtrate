@@ -48,7 +48,7 @@ import type {
 import { EngineClosingError, REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { checkInText, fromBotText } from "../tools/record.ts";
 import { briefRunText, freezeBrief, handedBrief } from "../briefs/state.ts";
-import { worksElsewhere } from "../bots/bot.ts";
+import { REMOTE_TURNS_OFF, worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import { learnedSkills, type SeenSkill } from "../bots/learned.ts";
@@ -1725,12 +1725,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const machine = queued?.worksOn;
     if (machine !== undefined) {
       if (!machines) {
-        return finish(
-          turn,
-          "failed",
-          { kind: "other" },
-          "Running a bot on another computer isn't turned on yet.",
-        );
+        return finish(turn, "failed", { kind: "other" }, REMOTE_TURNS_OFF);
       }
       if (!machines.linked(machine)) return;
     }

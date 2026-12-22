@@ -25,6 +25,7 @@ import type {
 import { messagesOf, onlyDiscovery } from "./tool-proxy.ts";
 import { CALL_TURN_HEADER, MAX_TOOL_REQUEST_BYTES } from "./tools/server.ts";
 import type { Payload } from "./types.ts";
+import type { AgentState } from "./wire/frames.ts";
 
 /** A machine's socket, as the server holds it: what it says, and its end. */
 export interface MachineLink {
@@ -49,11 +50,26 @@ export interface MachineHub {
   adapter(machineId: string, asked: RemoteFor): AgentAdapter | undefined;
   linked(machineId: string): boolean;
   /**
+   * The state of each agent's own sign-in there, by kind, as the machine last said it on a link
+   * that is ready; undefined while none is. An agent it said nothing of is left out.
+   */
+  signIns(machineId: string): Readonly<Record<string, SignInState>> | undefined;
+  /**
    * The runner's: the socket `session` was opened on closed while it was open, so how its turn
    * ended there can't be known, even when its machine has linked again since.
    */
   dropped(session: AgentSession): boolean;
 }
+
+/** A sign-in's state on a machine, as its own look of its program found it. */
+export type SignInState = Exclude<AgentState, "looking">;
+const SIGN_IN_STATES: readonly string[] = [
+  "ready",
+  "not-signed-in",
+  "not-found",
+  "unchecked",
+  "unknown",
+] satisfies SignInState[];
 
 /** Why a turn with files doesn't run on a machine (#2531 copies them there). */
 export const NO_FILES_THERE = "Files can't go with a message to a bot on another machine yet.";
@@ -341,6 +357,8 @@ interface Link {
   readonly send: (body: Payload) => void;
   /** What its agents can do, as the machine said once linked. */
   agents: Record<string, AgentCapabilities>;
+  /** Each of those agents' own sign-in there, once the machine has looked. */
+  signIns: Record<string, SignInState>;
   /** The machine has said what its agents can do: only then do turns run on it. */
   ready: boolean;
   readonly sessions: Map<string, Remote>;
@@ -675,6 +693,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       const link: Link = {
         send,
         agents: {},
+        signIns: {},
         ready: false,
         sessions: new Map(),
         calls: new Map(),
@@ -702,6 +721,13 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                   return capabilities === undefined ? [] : [[agent, capabilities]];
                 }),
               );
+              const looked = isObject(body.signIns) ? body.signIns : {};
+              link.signIns = Object.fromEntries(
+                Object.entries(looked).filter(
+                  ([agent, state]) =>
+                    Object.hasOwn(link.agents, agent) && SIGN_IN_STATES.includes(state as string),
+                ),
+              ) as Record<string, SignInState>;
               // What waits for it is started once a link is ready: another list only says it again.
               if (link.ready) return;
               link.ready = true;
@@ -762,6 +788,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       };
     },
     linked: (machineId) => links.get(machineId)?.ready === true,
+    signIns(machineId) {
+      const link = links.get(machineId);
+      return link?.ready === true ? link.signIns : undefined;
+    },
     dropped: (session) => linkOf.get(session)?.closed === true,
     adapter(machineId, asked) {
       const link = links.get(machineId);

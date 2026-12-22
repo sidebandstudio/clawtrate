@@ -76,6 +76,7 @@ import { onReadingSent, useReadingAsk } from "./work/reading-ask.ts";
 import { PageRequestContext, type PageRequest } from "./work/InteractivePage.tsx";
 import { NameLine } from "./bots/NameLine.tsx";
 import { JobLine } from "./bots/JobLine.tsx";
+import { NeedsSubscriptionLine } from "./bots/WorksOn.tsx";
 import { offerScope } from "./bots/setup-offers.ts";
 import { NewBotLines } from "./bots/NewBotLine.tsx";
 import {
@@ -2891,6 +2892,7 @@ export function Conversation({
         <JobLine bot={bot} connection={connection} firstConversation={firstConversation} />
       )}
       {task.isMain === true && <NewBotLines bot={bot} />}
+      <NeedsSubscriptionLine bot={bot} connection={connection} />
       {saved && <SavedWait connection={connection} />}
       {!online &&
         connection.engine &&

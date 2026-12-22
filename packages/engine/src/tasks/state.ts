@@ -150,7 +150,12 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
     .prepare(
       `SELECT tasks.*, last.created_at AS last_message_at, ${shown("last")} AS last_text,
          CASE WHEN last.role = 'system' THEN last.check_in_id END AS missed_id,
-         last.missed_run_json
+         last.missed_run_json,
+         CASE WHEN tasks.status = 'failed' THEN (
+           SELECT turns.failure_kind FROM turns
+             JOIN messages ON messages.id = turns.message_id AND messages.source IS NULL
+           WHERE turns.task_id = tasks.id AND turns.status IN ('finished', 'failed', 'stopped')
+           ORDER BY turns.rowid DESC LIMIT 1) END AS last_failure
        FROM tasks LEFT JOIN messages AS last ON last.task_id = tasks.id
          AND last.ordinal = (SELECT MAX(ordinal) FROM messages WHERE task_id = tasks.id)
        WHERE tasks.archived_at IS NULL
@@ -179,6 +184,7 @@ export function shellTasks(db: DatabaseSync): ShellTask[] {
       changedFiles: Number(row.changed_files),
       filesRev: Number(row.files_rev),
       ...(asks.has(String(row.id)) && { asking: asks.get(String(row.id))! }),
+      ...(row.last_failure === "machine-away" && { cutOff: true as const }),
     }));
 }
 

@@ -762,6 +762,34 @@ export interface Work {
  * itself whenever the link is lost, and tells the home of a Leave not yet confirmed. Its rules are
  * read again whenever its home folder changes, and on each of the home's pings.
  */
+/**
+ * Each offered agent's own sign-in on this computer, as a look of its program finds it, by kind:
+ * an agent whose adapter can't look is left out. A look never rejects.
+ */
+async function signInsHere(
+  agents: ReadonlyMap<string, AgentAdapter>,
+  env: Readonly<Record<string, string>>,
+  cwd: string,
+  signal: AbortSignal,
+): Promise<Record<string, string>> {
+  const looks = [...agents]
+    .filter(([kind, adapter]) => isOffered(kind) && adapter.look !== undefined)
+    .map(async ([kind, adapter]) => {
+      const look = await adapter.look!({ env, cwd, signal });
+      const state = !look.found
+        ? "not-found"
+        : "couldNotLook" in look
+          ? "unchecked"
+          : look.signedIn === true
+            ? "ready"
+            : look.signedIn === false
+              ? "not-signed-in"
+              : "unknown";
+      return [kind, state] as const;
+    });
+  return Object.fromEntries(await Promise.all(looks));
+}
+
 export function startWork(options: WorkOptions): Work {
   const { home, agents, env, signal, clock = SYSTEM_CLOCK, log } = options;
   const { botsRoot } = prepareHome(home);
@@ -1171,6 +1199,12 @@ export function startWork(options: WorkOptions): Work {
           .filter(([kind]) => isOffered(kind))
           .map(([kind, adapter]) => [kind, adapter.capabilities()]);
         out({ kind: "agents", agents: Object.fromEntries(offered) });
+        // Then what each one's own sign-in here is, once looked at: the home moves a bot here only
+        // onto one signed in (#2534). Said again as a list of the same agents.
+        void signInsHere(agents, env, home, signal).then((signIns) => {
+          if (link?.socket === socket && Object.keys(signIns).length > 0)
+            out({ kind: "agents", agents: Object.fromEntries(offered), signIns });
+        });
         welcomed();
         check();
       });

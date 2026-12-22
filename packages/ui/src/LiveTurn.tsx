@@ -608,6 +608,16 @@ function RunEndingCard({
       </div>
     );
   }
+  // On the engine, a run its machine dropped before its end was known: the engine's own line, and
+  // nothing offered, since it never restarts by itself.
+  if (connection?.engine === true && run.error?.kind === "machine-away") {
+    return (
+      <div className="turn-note" data-testid="cut-off-note" data-run={run.id}>
+        <span aria-hidden="true" />
+        <p>{run.error.message}</p>
+      </div>
+    );
+  }
   if (folderExplains(folderWords(bot), run.error?.message)) return null;
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
