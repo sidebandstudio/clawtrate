@@ -859,10 +859,10 @@ export type TranscriptItem = {
   /** A missed run keeps its system text in blocks for readers that don't format it. */
   missedRun?: MissedRun;
   /**
-   * On the engine, a bot's message, or a person's answer to its question, that came after some of
-   * its turn's calls: the last of them, by its call id. History draws the calls up to it before the
-   * message, where the engine's record places them. Absent when no call came first, or where the
-   * message came is not known.
+   * On the engine, a bot's message, a person's answer to its question, or a person's steer, that
+   * came after some of its turn's calls: the last of them, by its call id. History draws the calls
+   * up to it before the message, where the engine's record places them. Absent when no call came
+   * first, or where the message came is not known.
    */
   followsCall?: string;
   /**
