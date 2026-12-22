@@ -28,6 +28,7 @@ import {
   type Run,
   type SendLimits,
   type Transcript,
+  type WorkMachine,
 } from "@clawtrate/core";
 import {
   useCallback,
@@ -570,6 +571,7 @@ export function Composer({
   canAnswer: boolean;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
+  const workMachines = useClawtrateSelector((state) => state.workMachines);
   const bridge = useBridge();
   const holdingId = useId();
   const missingId = useId();
@@ -2120,6 +2122,7 @@ export function Composer({
       <ShelfRow
         key={message.id}
         message={message}
+        machines={workMachines}
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
@@ -2851,6 +2854,7 @@ function isLive(run: Run): boolean {
  */
 export function ShelfRow({
   message,
+  machines,
   taskKey,
   stopping,
   asking,
@@ -2862,6 +2866,7 @@ export function ShelfRow({
   offline = false,
 }: {
   message: OutgoingMessage;
+  machines?: readonly WorkMachine[] | undefined;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
@@ -2884,7 +2889,6 @@ export function ShelfRow({
   onNotice: (notice: Omit<Notice, "id">) => void;
 }) {
   const bridge = useBridge();
-  const machines = useClawtrateSelector((state) => state.workMachines);
   const writes = (type: string) => type !== "deleteMessage";
   const send = (type: "retryMessage" | "deleteMessage" | "cancelQueued" | "sendQueuedNow") => {
     if (offline && writes(type)) return;
