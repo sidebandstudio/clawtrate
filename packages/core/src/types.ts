@@ -675,6 +675,8 @@ export type ChatFile = {
   artifactId: string | null;
   /** The earlier file this one updates, when the engine names it. */
   updates?: string;
+  /** For a page's revision, the page's first version, when the engine names it. */
+  page?: string;
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;

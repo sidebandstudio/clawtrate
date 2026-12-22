@@ -429,6 +429,11 @@ export interface TaskFile {
    * page, the page of this task it revises, when the bot named one.
    */
   updates?: string;
+  /**
+   * For a page that revises one: the id of that page's first version, which each of its revisions
+   * names, so a client finds them one page with the versions between them not loaded.
+   */
+  page?: string;
   name: string;
   type: string;
   size: number;
