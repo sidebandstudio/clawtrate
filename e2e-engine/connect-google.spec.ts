@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { googleHost } from "../apps/desktop/src/host/google.ts";
+import type { OwnerCalls } from "../apps/desktop/src/host/phone-wifi.ts";
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { googleCommands, isGoogleCommand } from "../apps/desktop/src/main/google-commands.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
@@ -50,7 +51,9 @@ test("#4249: the owner connects a Google account, disconnects it while Google ca
     })) as EngineHostRuntime;
     runtime = started;
     // The four commands as the desktop app's main process answers them, on the stand-in's browser.
-    const host = googleHost(started.client, {
+    // The runtime's client also calls the engine as its owner, as the desktop app's does.
+    const owner = started.client as typeof started.client & OwnerCalls;
+    const host = googleHost(owner, {
       testOrigin: remote.browser.testOrigin,
       async open(url) {
         opened.push(url);

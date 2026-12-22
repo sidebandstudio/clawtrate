@@ -1,6 +1,6 @@
 // The words of connecting a Google account and taking it away: what each sign-in and each removal
 // came to, when a permission can be added, and the emails that wait before Disconnect.
-import type { GoogleAccount, GoogleOffer } from "@clawtrate/core";
+import type { GoogleAccount, GoogleOffer, GoogleSignInAsk } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   accessAfter,
@@ -64,7 +64,7 @@ describe("connecting a Google account", () => {
       "identity-unavailable",
       "nothing-granted",
     ] as const;
-    const ask = { kind: "connect", groups: ["mail" as const] } as const;
+    const ask: GoogleSignInAsk = { kind: "connect", groups: ["mail"] };
     const said = kinds.map((kind) => signInEnded(kind, ask));
     expect(new Set(said.map(({ text }) => text)).size).toBe(kinds.length);
     expect(kinds.filter((kind) => !signInEnded(kind, ask).again)).toEqual([
