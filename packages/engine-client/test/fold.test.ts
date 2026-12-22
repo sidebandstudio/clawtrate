@@ -1140,6 +1140,25 @@ describe("the shell and the connection", () => {
     expect(foldShell(off, shell("Garden"), read).connection).not.toHaveProperty("lan");
   });
 
+  it("F-713 #2535: carries this computer's link to the engine it joined, and its move there", () => {
+    const moving = {
+      joined: true,
+      move: {
+        id: "move-1",
+        bots: [{ id: "wren", name: "Wren" }],
+        moved: 0,
+        state: "moving" as const,
+      },
+    };
+    const on = foldShell(initialState, { ...shell("Garden"), work: moving }, read);
+    expect(on.engineWork).toEqual(moving);
+    expect(foldShell(on, { ...shell("Garden"), work: moving }, read)).toBe(on);
+    const moved = { ...moving, move: { ...moving.move, moved: 1, state: "moved" as const } };
+    expect(foldShell(on, { ...shell("Garden"), work: moved }, read).engineWork).toEqual(moved);
+    // An engine that keeps no link here, as another computer's, gives no `work`.
+    expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineWork");
+  });
+
   it("says what the engine let this device do, or why it refused", () => {
     const welcome = {
       t: "welcome",

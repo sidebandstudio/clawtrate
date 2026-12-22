@@ -787,3 +787,150 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(read.value).toMatchObject({ text: "Read me first." });
   });
 });
+
+describe("moving this computer's bots from the app, on the engine that keeps its link", () => {
+  type Work = {
+    joined: boolean;
+    move?: { id: string; bots: Frame[]; moved: number; state: string };
+  };
+  /** A move asked of this computer's engine: its id, which the shell's move carries. */
+  const moving = async (peer: Peer, botIds: string[]) => {
+    const asked = await ask(peer, "call", "bots.move", { botIds });
+    expect(asked).toEqual({ value: { moveId: expect.any(String) } });
+    return (asked.value as { moveId: string }).moveId;
+  };
+  const workOf = async (peer: Peer) => (await shellNow(peer)).work as Work | undefined;
+
+  /**
+   * A home with remote turns on, and this computer's engine keeping its `work` there: joined to
+   * the home before it starts when `joined`.
+   */
+  async function fromTheApp(options: { joined: boolean }) {
+    const start = async (more: { remoteTurns?: boolean; workHome?: string }) => {
+      const running = await startEngine({
+        home: join(tempDir("app-move-"), "home"),
+        ownerSecret: SECRET,
+        agents: new Map([["codex", answering("Noted.")]]),
+        env: {},
+        ...more,
+      });
+      onTestFinished(() => running.close());
+      return { running, me: await owner(running.port) };
+    };
+    const home = await start({ remoteTurns: true });
+    const work = join(tempDir("app-work-"), "work");
+    let machineId: string | undefined;
+    if (options.joined) {
+      setWork(work, { on: true });
+      const code = await ask(home.me, "call", "machine.code.create");
+      const address = `ws://127.0.0.1:${home.running.port}`;
+      const where = { address, engineId: home.running.engineId };
+      await joinHome(work, where, (code.value as { code: string }).code, "This Mac");
+      machineId = readWork(work).home!.id;
+    }
+    const mac = await start({ workHome: work });
+    /** A person at home lets `bots` come, once this computer's engine has linked there. */
+    const allowed = (bots: number) =>
+      settle(async () =>
+        expect(await ask(home.me, "call", "machine.move.allow", { machineId, bots })).toEqual({
+          value: null,
+        }),
+      );
+    return { home, mac, allowed };
+  }
+
+  it("F-713 #2535: the app moves this computer's bots, and the shell shows each one go", async () => {
+    const { home, mac, allowed } = await fromTheApp({ joined: true });
+    const wren = await readyBot(mac.me, "Wren");
+    const pip = await readyBot(mac.me, "Pip");
+    expect(await workOf(mac.me)).toEqual({ joined: true });
+    await allowed(2);
+
+    const id = await moving(mac.me, [wren, pip]);
+    const bots = [
+      { id: wren, name: "Wren" },
+      { id: pip, name: "Pip" },
+    ];
+    await settle(async () =>
+      expect(await workOf(mac.me)).toEqual({
+        joined: true,
+        move: { id, bots, moved: 2, state: "moved" },
+      }),
+    );
+    const named = async (peer: Peer) =>
+      (await shellNow(peer)).bots.filter((bot) => bot.status === "ready").map((bot) => bot.name);
+    expect(await named(home.me)).toEqual(expect.arrayContaining(["Wren", "Pip"]));
+    expect(await named(mac.me)).toEqual([]);
+  });
+
+  it("F-713 #2535: a move the home hasn't allowed stops with the home's words, and moving again finishes it", async () => {
+    const { home, mac, allowed } = await fromTheApp({ joined: true });
+    const wren = await readyBot(mac.me, "Wren");
+    await settle(async () =>
+      expect((await ask(home.me, "read", "machines.list")).value).toMatchObject([
+        { connected: true },
+      ]),
+    );
+
+    const first = await moving(mac.me, [wren]);
+    const bots = [{ id: wren, name: "Wren" }];
+    await settle(async () =>
+      expect((await workOf(mac.me))?.move).toEqual({
+        id: first,
+        bots,
+        moved: 0,
+        state: "stopped",
+        reason: MOVE_NOT_ALLOWED,
+      }),
+    );
+    expect((await shellNow(mac.me)).bots).toContainEqual(
+      expect.objectContaining({ id: wren, status: "ready" }),
+    );
+
+    await allowed(1);
+    const again = await moving(mac.me, [wren]);
+    expect(again).not.toBe(first);
+    await settle(async () =>
+      expect((await workOf(mac.me))?.move).toEqual({ id: again, bots, moved: 1, state: "moved" }),
+    );
+  });
+
+  it("F-713 #2535: before this computer has joined, the shell says so and a move stops at once", async () => {
+    const { mac } = await fromTheApp({ joined: false });
+    const wren = await readyBot(mac.me, "Wren");
+    expect(await workOf(mac.me)).toEqual({ joined: false });
+    expect(await ask(mac.me, "call", "bots.move", { botIds: [] })).toEqual({
+      refused: "Move from 1 to 100 bots.",
+    });
+    expect(await ask(mac.me, "call", "bots.move", { botIds: ["nobody"] })).toEqual({
+      refused: "That bot isn't one this engine can move.",
+    });
+
+    const id = await moving(mac.me, [wren]);
+    await settle(async () =>
+      expect((await workOf(mac.me))?.move).toEqual({
+        id,
+        bots: [{ id: wren, name: "Wren" }],
+        moved: 0,
+        state: "stopped",
+        reason: MOVE_NOT_JOINED,
+      }),
+    );
+  });
+
+  it("F-713 #2535: an engine that keeps no link here has no work in its shell and moves nothing", async () => {
+    const running = await startEngine({
+      home: join(tempDir("app-move-"), "home"),
+      ownerSecret: SECRET,
+      agents: new Map([["codex", answering("Noted.")]]),
+      env: {},
+    });
+    onTestFinished(() => running.close());
+    const me = await owner(running.port);
+    const wren = await readyBot(me, "Wren");
+    expect(await workOf(me)).toBeUndefined();
+    expect(await ask(me, "call", "bots.move", { botIds: [wren] })).toEqual({
+      refused: MOVE_NOT_JOINED,
+    });
+  });
+});

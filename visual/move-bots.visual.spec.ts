@@ -1,0 +1,203 @@
+// Moving this computer's bots to the engine it joined (#2535), from Settings › Computers. On this
+// computer, whose engine keeps its link there: Move bots, Choose, a move going, one stopped with the
+// engine's words and Move again, and one that went. On the engine the bots go to: letting a
+// computer that joined it bring some of its bots. The engine's frames are the test's, shaped as the
+// engine's shell carries them. Every name is made up.
+import { test, type Page } from "@playwright/test";
+import type { ClawtrateState, EngineMove, EngineWork } from "../packages/core/src/index.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+  type Theme,
+} from "./fixture.ts";
+
+const CHANGED = "That bot changed while it moved, so it stayed here. Move it again to finish.";
+const TURNED_OFF = "Running a bot on another computer isn't turned on yet.";
+
+type Fixture = {
+  invoke(command: { type: string }): Promise<unknown>;
+  getState(): ClawtrateState;
+  setState(change: (state: ClawtrateState) => ClawtrateState): void;
+};
+type Asked = { type: string; botIds?: string[]; machineId?: string; bots?: number };
+
+/**
+ * This Mac's page in Settings › Computers, with `work` as its engine's shell says it, and the move
+ * commands answered here: each move started gets the next id, and Allow answers `allow`.
+ */
+async function open(page: Page, theme: Theme, work: EngineWork | null, allow: unknown = null) {
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`,
+    theme,
+  );
+  await page.evaluate(
+    ({ work, allow }) => {
+      const host = window as unknown as { clawtrateFixture: Fixture; moveAsked: Asked[] };
+      const fixture = host.clawtrateFixture;
+      const invoke = fixture.invoke.bind(fixture);
+      host.moveAsked = [];
+      const machines = [
+        { id: "machine-air", name: "MacBook Air", connected: true },
+        { id: "machine-studio", name: "Studio", connected: false },
+      ];
+      fixture.invoke = (command) => {
+        const asked = command as Asked;
+        if (asked.type === "moveBots") {
+          host.moveAsked.push(asked);
+          return Promise.resolve({ kind: "started", moveId: `move-${host.moveAsked.length}` });
+        }
+        if (asked.type === "moveMachines")
+          return Promise.resolve(
+            work === null ? { kind: "listed", machines } : { kind: "listed", machines: [] },
+          );
+        if (asked.type === "moveAllow") {
+          host.moveAsked.push(asked);
+          return Promise.resolve(allow);
+        }
+        return invoke(command);
+      };
+      fixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, engine: true, computer: "this Mac" },
+        ...(work && { engineWork: work }),
+      }));
+    },
+    { work, allow },
+  );
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await settings
+    .getByRole("button", { name: /^Computers/ })
+    .first()
+    .click();
+  await settings.locator('[data-machine="here"] .mh-open').click();
+  await expect(settings.getByTestId("machine-page")).toBeVisible();
+  return settings;
+}
+
+/** This computer's engine says how the move goes now. */
+const said = (page: Page, move: EngineMove) =>
+  page.evaluate((move) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({ ...state, engineWork: { joined: true, move } }));
+  }, move);
+
+const asked = (page: Page) =>
+  page.evaluate(() => (window as unknown as { moveAsked: Asked[] }).moveAsked);
+
+for (const theme of ["dark", "light"] as const) {
+  for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+    const name = (scene: string) => `move-bots-${scene}-${theme}-${size.name}.png`;
+
+    test.describe(`Moving bots, ${theme}, at ${size.name}`, () => {
+      test.use(contextFor(size, theme));
+
+      test("F-713 #2535: this computer moves its bots, sees each go, and moves again after a stop", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, { joined: true });
+        const row = settings.getByRole("button", { name: /^Move bots/ });
+        await expect(row).toContainText(
+          "They go to the engine this computer joined, and keep working here.",
+        );
+        await picture(page, name("row"));
+
+        await row.click();
+        const sheet = page.getByTestId("move-bots");
+        const all = await page.evaluate(() =>
+          (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture
+            .getState()
+            .bots.map(({ id, name }) => ({ id, name })),
+        );
+        // Every bot here is ticked at first; three of them go.
+        await expect(sheet.getByTestId("move-choose")).toHaveCount(all.length);
+        const bots = all.filter((bot) => ["Juniper", "Otto", "Pip"].includes(bot.name));
+        for (const bot of all.filter((each) => !bots.includes(each)))
+          await sheet.getByRole("checkbox", { name: bot.name }).uncheck();
+        await expect(sheet.getByRole("button", { name: "Move 3 bots" })).toBeEnabled();
+        await picture(page, name("choose"));
+
+        await sheet.getByRole("button", { name: "Move 3 bots" }).click();
+        expect(await asked(page)).toEqual([
+          { type: "moveBots", botIds: bots.map((bot) => bot.id) },
+        ]);
+        await said(page, { id: "move-1", bots, moved: 1, state: "moving" });
+        const rows = sheet.getByTestId("move-bot");
+        await expect(rows.nth(0)).toContainText("Moved");
+        await expect(rows.nth(1)).toContainText("Moving…");
+        await expect(rows.nth(2)).toContainText("Waiting");
+        await expect(sheet.getByText("You can close this. The move goes on.")).toBeVisible();
+        await picture(page, name("moving"));
+
+        await said(page, { id: "move-1", bots, moved: 1, state: "stopped", reason: CHANGED });
+        await expect(rows.nth(1)).toContainText("Didn't move");
+        await expect(sheet.getByRole("alert")).toHaveText(CHANGED);
+        await picture(page, name("stopped"));
+
+        // Move again takes the bots that didn't go, from the one that stopped.
+        await sheet.getByRole("button", { name: "Move again" }).click();
+        expect((await asked(page)).at(-1)).toEqual({
+          type: "moveBots",
+          botIds: bots.slice(1).map((bot) => bot.id),
+        });
+        await said(page, { id: "move-2", bots: bots.slice(1), moved: 2, state: "moved" });
+        await expect(
+          sheet.getByText("2 bots are on the engine this computer joined"),
+        ).toBeVisible();
+        await expect(
+          sheet.getByText("They still work on this computer, and their routines are on."),
+        ).toBeVisible();
+        await picture(page, name("moved"));
+        await sheet.getByRole("button", { name: "Done" }).click();
+        await expect(sheet).toHaveCount(0);
+      });
+
+      test("F-713 #2535: the engine the bots go to lets a computer that joined it bring some", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, null, { kind: "allowed" });
+        await expect(settings.getByRole("button", { name: /^Move bots/ })).toHaveCount(0);
+        const row = settings.getByRole("button", { name: /^Let a computer bring its bots/ });
+        await expect(row).toContainText(
+          "A computer that runs bots for this Mac can move its own bots here.",
+        );
+        await picture(page, name("allow-row"));
+
+        await row.click();
+        const sheet = page.getByTestId("allow-moves");
+        const machines = sheet.getByTestId("allow-machine");
+        await expect(machines).toHaveCount(2);
+        await expect(machines.nth(1)).toContainText("StudioNot connected");
+        await expect(machines.nth(1).getByRole("button", { name: "Allow" })).toHaveCount(0);
+        await picture(page, name("allow-sheet"));
+
+        await sheet.getByRole("spinbutton", { name: "Bots MacBook Air may bring" }).fill("2");
+        await machines.nth(0).getByRole("button", { name: "Allow" }).click();
+        await expect(machines.nth(0)).toContainText("Can bring 2 bots for 15 minutes");
+        expect(await asked(page)).toEqual([
+          { type: "moveAllow", machineId: "machine-air", bots: 2 },
+        ]);
+        await picture(page, name("allow-allowed"));
+      });
+
+      test("F-713 #2535: an engine that runs no bots on another computer says so at Allow", async ({
+        page,
+      }) => {
+        await open(page, theme, null, { kind: "refused", reason: TURNED_OFF });
+        await settingsPage(page)
+          .getByRole("button", { name: /^Let a computer bring its bots/ })
+          .click();
+        const machine = page.getByTestId("allow-machine").first();
+        await machine.getByRole("button", { name: "Allow" }).click();
+        await expect(machine.getByRole("alert")).toHaveText(TURNED_OFF);
+        await picture(page, name("allow-refused"));
+      });
+    });
+  }
+}

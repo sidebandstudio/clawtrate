@@ -46,6 +46,7 @@ import {
   type PhoneCodeAnswer,
   type PhoneCodeRead,
   type PairedDevicesRead,
+  type MoveMachinesRead,
   type PhoneCodeRemoval,
   type RunRawRead,
   type TaskActivity,
@@ -2187,6 +2188,12 @@ export function createFixtureBridge(
       case "pairedDeviceRemove": {
         sent.push({ ...command });
         return { kind: "done" } as unknown as BridgeResultFor<C>;
+      }
+      // No computer joined this engine. A scene with its own answers these itself.
+      case "moveMachines": {
+        sent.push({ ...command });
+        const read: MoveMachinesRead = { kind: "listed", machines: [] };
+        return read as unknown as BridgeResultFor<C>;
       }
       default:
         // The live scenes answer their own commands (takeBackMessage, sendAgain, sendMessage).

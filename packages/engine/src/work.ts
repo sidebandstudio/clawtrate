@@ -168,7 +168,7 @@ const HIDDEN = "[hidden]";
  * A refusal in this file's own words, which the home may be told. Anything else, such as a
  * program's error naming a path here, reaches the home only as a fixed line.
  */
-class Said extends Error {}
+export class Said extends Error {}
 /** A frame to the home stays within what the home takes from a socket. */
 const WORK_FRAME_BYTES = MAX_CLIENT_FRAME_BYTES;
 

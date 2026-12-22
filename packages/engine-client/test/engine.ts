@@ -93,6 +93,8 @@ export async function engine(
     update?: StartEngineOptions["update"];
     /** Google sign-in on a test's own stand-in (packages/engine/test/google-server.ts). */
     google?: StartEngineOptions["google"];
+    remoteTurns?: boolean;
+    workHome?: string;
   } = {},
 ) {
   const home = options.home ?? join(tempDir("engine-client-"), "home");
@@ -113,6 +115,8 @@ export async function engine(
     ...(options.trash === undefined ? {} : { trash: options.trash }),
     ...(options.update === undefined ? {} : { update: options.update }),
     ...(options.google === undefined ? {} : { google: options.google }),
+    ...(options.remoteTurns && { remoteTurns: true }),
+    ...(options.workHome === undefined ? {} : { workHome: options.workHome }),
   });
   onTestFinished(() => started.close());
   return { ...started, home, agent, clock, address: `ws://127.0.0.1:${started.port}/ws` };

@@ -1,0 +1,30 @@
+- status
+- region "This Mac Your bots":
+  - button "Back to Computers"
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is on. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - button "Let a computer bring its bots A computer that runs bots for this Mac can move its own bots here."
+  - dialog "Let a computer bring its bots":
+    - heading "Let a computer bring its bots" [level=2]
+    - button "Close"
+    - paragraph: A computer that joined this Mac can bring at most this many of its own bots, for 15 minutes.
+    - list:
+      - listitem:
+        - paragraph: MacBook Air
+        - spinbutton "Bots MacBook Air may bring": "1"
+        - button "Allow"
+      - listitem:
+        - paragraph: Studio
+        - text: Not connected
+    - paragraph: Start the move on that computer. Its bots join your list as they arrive.
+  - heading "Phones and other apps" [level=4]
+  - text: Connecting a phone isn't available yet.
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - text: iPhone Connected
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - status
+- status

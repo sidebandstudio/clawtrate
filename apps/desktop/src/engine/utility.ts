@@ -7,6 +7,7 @@ import { macGoogle } from "@clawtrate/engine/mac";
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
   ciaoBonjour,
+  defaultWorkHome,
   FILE_NOT_REMOVED_LINE,
   findOpenssl,
   ownEnvironment,
@@ -142,6 +143,7 @@ export type FromThisComputer = Pick<
   | "tunnel"
   | "lan"
   | "trash"
+  | "workHome"
   | "clock"
 >;
 
@@ -159,7 +161,8 @@ export const realLan = (path: string, platform: NodeJS.Platform): LanSetUp => ({
  * What a start gets of this computer: every one, what it is; only one that reaches the person's
  * own home, that home to import from, their Trash, the installs and sign-ins of agents' programs
  * there, the person's tunnel program, run with `programs`, the environment the engine's programs
- * get, and, except on Windows, where the engine can't listen there, the local network.
+ * get, and, except on Windows, the local network, where the engine can't listen there, and the
+ * `work` home `clawtrate-engine work join` keeps the engine this computer joined in.
  */
 export function fromThisComputer(
   reachesHome: boolean,
@@ -176,7 +179,11 @@ export function fromThisComputer(
     trash,
     setUp: { home: importFrom.home, start: real.setUpStarter() },
     tunnel: real.tailscaleStarter(programs),
-    ...(platform !== "win32" && { lan: real.realLan(programs.PATH ?? "", platform) }),
+    // `work` runs on macOS and Linux.
+    ...(platform !== "win32" && {
+      workHome: defaultWorkHome(importFrom.home),
+      lan: real.realLan(programs.PATH ?? "", platform),
+    }),
   };
 }
 

@@ -10,6 +10,12 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import {
+  MAX_MOVE_REASON_CHARS,
+  MOVE_BOTS_MAX,
+  type EngineMove,
+  type EngineWork,
+} from "./move-bots.ts";
+import {
   MAX_KEPT_MACHINES,
   MAX_MACHINE_RESULTS_CHARS,
   type KeptMachineEntry,
@@ -2376,6 +2382,16 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     bots: object<EngineImport["bots"]>()({ done: NUMBER, total: NUMBER }),
     chats: object<EngineImport["chats"]>()({ done: NUMBER, total: NUMBER }),
     messages: object<EngineImport["messages"]>()({ done: NUMBER }),
+  }),
+  engineWork: object<EngineWork>()({
+    joined: FLAG,
+    move: object<EngineMove>()({
+      id: ID,
+      bots: list(MOVE_BOTS_MAX, object<EngineMove["bots"][number]>()({ id: ID, name: NAME })),
+      moved: NUMBER,
+      state: ENUM,
+      reason: text(MAX_MOVE_REASON_CHARS),
+    }),
   }),
   engineUpdate: union<EngineUpdateState, "phase">("phase")({
     checking: object<Extract<EngineUpdateState, { phase: "checking" }>>()({ phase: ENUM }),

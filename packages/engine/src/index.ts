@@ -43,6 +43,7 @@ export {
   type StreamName,
 } from "./wire/protocol.ts";
 export { CALL_SCOPES, COMMAND_SCOPES, FOLLOW_SCOPE, READ_SCOPES } from "./wire/scopes.ts";
+export { defaultWorkHome } from "./work.ts";
 export { TURN_LIMIT_REFUSED } from "./settings.ts";
 export {
   FILE_GONE,

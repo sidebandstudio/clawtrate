@@ -2304,6 +2304,33 @@ export interface Shell {
    * Clawtrate is open; false whenever that is not certain. Absent from an engine before it.
    */
   runsOnItsOwn?: boolean;
+  /** This computer's own `work`, kept by the engine for the app; absent from an engine that doesn't. */
+  work?: ShellWork;
+}
+
+/**
+ * This computer's link to the engine it joined as a machine, as its engine keeps it for the app,
+ * and the last move of this engine's bots there since the engine started (`keep-work.ts`).
+ */
+export interface ShellWork {
+  /** It has joined an engine, and isn't leaving it. */
+  joined: boolean;
+  move?: ShellMove;
+}
+
+/**
+ * A move of this engine's bots to the engine this computer joined. They go one at a time in the
+ * order given, and a move stops at the first that can't: `moved` counts those that went.
+ */
+export interface ShellMove {
+  /** Made for each `bots.move`, which answers it. */
+  id: string;
+  /** Each bot asked for, with its name as the move began. */
+  bots: { id: string; name: string }[];
+  moved: number;
+  state: "moving" | "moved" | "stopped";
+  /** Why it stopped, in the engine's words. */
+  reason?: string;
 }
 
 /**

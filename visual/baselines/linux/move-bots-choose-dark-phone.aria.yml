@@ -1,0 +1,42 @@
+- status
+- region "This Mac Your bots":
+  - button "Back to Computers"
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is on. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - button "Move bots They go to the engine this computer joined, and keep working here."
+  - dialog "Move bots":
+    - heading "Move bots" [level=2]
+    - button "Close"
+    - paragraph: Bots go to the engine this computer joined with their chats, memory and skills.
+    - list:
+      - listitem:
+        - checkbox "main"
+        - text: main
+      - listitem:
+        - checkbox "Juniper" [checked]
+        - text: Juniper
+      - listitem:
+        - checkbox "Marlow"
+        - text: Marlow
+      - listitem:
+        - checkbox "Otto" [checked]
+        - text: Otto
+      - listitem:
+        - checkbox "Pip" [checked]
+        - text: Pip
+      - listitem:
+        - checkbox "Quartermaster of the Family Calendar and Errands"
+        - text: Quartermaster of the Family Calendar and Errands
+    - paragraph: Each bot keeps working on this computer, in the same folder, and its routines stay on. That engine must allow it first, in its Settings › Computers.
+    - button "Move 3 bots"
+  - heading "Phones and other apps" [level=4]
+  - text: Connecting a phone isn't available yet.
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - text: iPhone Connected
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - status
+- status
