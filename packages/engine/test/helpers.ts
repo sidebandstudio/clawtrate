@@ -7,8 +7,31 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/**
+ * Before migration 96, every hand-off had the turn whose call made it, and no message was handed
+ * straight to another bot. The hand-offs of such messages have no place in the older table.
+ */
+export const BEFORE_HAND_TO = `
+  CREATE TABLE handoffs_before (
+    task_id TEXT PRIMARY KEY,
+    source_task_id TEXT NOT NULL,
+    source_turn_id TEXT NOT NULL,
+    tool TEXT NOT NULL CHECK (tool IN ('message_bot', 'start_task')),
+    bot_id TEXT NOT NULL,
+    turn_id TEXT,
+    stop TEXT CHECK (stop IN ('pending', 'cancelled', 'finished', 'refused', 'uncertain',
+      'stopped')),
+    reply_back INTEGER NOT NULL DEFAULT 0
+  );
+  INSERT INTO handoffs_before SELECT task_id, source_task_id, source_turn_id, tool, bot_id, turn_id,
+    stop, reply_back FROM handoffs WHERE tool <> 'person' ORDER BY rowid;
+  DROP TABLE handoffs;
+  ALTER TABLE handoffs_before RENAME TO handoffs;
+  CREATE INDEX handoffs_by_source_turn ON handoffs (source_turn_id);
+  CREATE INDEX handoffs_by_turn ON handoffs (turn_id);
+  ALTER TABLE messages DROP COLUMN handed_to_json;`;
 /** Before migration 95, no message kept the first one its work came from. */
-export const BEFORE_FIRST_MESSAGES = `ALTER TABLE messages DROP COLUMN first_message_id; DROP TABLE message_starts;`;
+export const BEFORE_FIRST_MESSAGES = `${BEFORE_HAND_TO} ALTER TABLE messages DROP COLUMN first_message_id; DROP TABLE message_starts;`;
 /** Clears what no record before migration 95 kept, for one taken back to an earlier schema. */
 export const WITHOUT_FIRST_MESSAGES = `UPDATE messages SET first_message_id = NULL; DELETE FROM message_starts;
   UPDATE events SET payload_json = json_remove(payload_json, '$.firstMessageId')
@@ -85,7 +108,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_FIRST_MESSAGES;
+export const BEFORE_LAST_MIGRATION = BEFORE_HAND_TO;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

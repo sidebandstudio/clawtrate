@@ -693,7 +693,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       return { t: "result", id, ok: false, reason: "not allowed" };
     // A task a message links is one its bot may read from then on: only a caller that may read
     // it links it. The refusal is about every link at once, so it names none.
-    const links = kind === "message.send" || kind === "task.create" ? payload.links : undefined;
+    const links =
+      kind === "message.send" || kind === "task.create" || kind === "task.handTo"
+        ? payload.links
+        : undefined;
     if (Array.isArray(links) && links.length > 0 && !scopes.includes(FOLLOW_SCOPE)) {
       return { t: "result", id, ok: false, reason: LINK_NOT_YOURS };
     }
@@ -1295,6 +1298,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       pageRevisions: true,
       botEdits: true,
       queueSends: true,
+      ...(scopes.includes("operate") && { handTo: {} }),
       // A machine's own bots may be moved here on its link (`move.ts`).
       ...(scopes.includes("work") && { moves: true as const }),
       ...(record.inventory && scopes.includes("read") && { skillInventory: true as const }),
