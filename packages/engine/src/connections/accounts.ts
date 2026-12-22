@@ -215,8 +215,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         // Disconnected meanwhile: the newest sign-in stays, only to be revoked with the account.
         if (leaving(id)) return { refused: inFlight };
         if (old) await store!.set(id, old);
-        // With its removal pending and no earlier sign-in, this one stays for the owner to end.
-        else if (!previous?.revokePending) await store!.delete(id);
+        else await store!.delete(id);
         if (created) record.signInEnded(id);
         throw new Error();
       }
@@ -386,17 +385,25 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         known: state.connectionBySubject(subjectKey),
         occupied: state.connectionFor(value.address),
       }));
-      if ((previous && known?.id !== previous.id) || (occupied && occupied.id !== known?.id))
+      // Google lists Clawtrate again for this account, whatever comes of the sign-in. One no bot can
+      // use keeps this newest sign-in, only for the owner to end: Google may refuse an older one.
+      const listed = known && removable(known.id === previous?.id ? previous : account(known.id));
+      let kept = true;
+      if (listed && listed.state !== "connected")
+        kept = await inAccount(listed.id, () => store!.set(listed.id, value)).then(
+          () => true,
+          () => false,
+        );
+      if ((previous && listed?.id !== previous.id) || (occupied && occupied.id !== listed?.id))
         return { refused: "account-mismatch", kind: "account-mismatch" };
-      // Connect chose an account already kept, by its verified subject: name its row, keep it all.
-      if (!previous && known)
-        return { refused: stale, kind: "already-connected", connectionId: known.id };
+      // Connect chose an account already kept, by its verified subject: name its row.
+      if (!previous && listed)
+        return { refused: stale, kind: "already-connected", connectionId: listed.id };
+      if (!kept) return { refused: failed };
       // Adding access cannot trade away the credential that still serves the existing grants.
       if (attempt.adding && previous?.scopes.some((s) => !isGoogleScope(s) || !scopes.includes(s)))
         return { refused: failed };
-      const target = previous
-        ? removable(previous)
-        : new NewConnection(attempt.localOwner && caller?.localOwner === true);
+      const target = listed ?? new NewConnection(attempt.localOwner && caller?.localOwner === true);
       return await save(target, value, scopes, requested, signal, subjectKey);
     } catch (error) {
       if (error instanceof IdentityUnavailable)
@@ -513,8 +520,6 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     const previous = account(connectionId);
     if (previous.state === "disconnected" || !reviewedNow(previous.id, reviewed))
       return { refused: stale };
-    // Removing from this computer alone is for a revocation Google hasn't confirmed.
-    if (action === "forget" && !previous.revokePending) return { refused: stale };
     spend();
     const asked: Question = {
       id: randomUUID(),
@@ -598,74 +603,51 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   };
 
   /**
-   * Access stops for good first, whatever other change is with Google. Once that one ends, Google
-   * is asked to revoke. Only Google's confirmation, or its word that the sign-in is already
-   * invalid, lets the engine delete the sign-in and end the revocation. Otherwise the revocation
-   * stays pending, with the sign-in kept for an explicit retry, and the answer says which:
-   * `google-unconfirmed` or `credential-kept`. With no sign-in here to revoke, as after a stop
-   * between its deletion and the record, it ends `removed-here`: nothing says Google confirmed.
+   * Access stops for good first, whatever other change is with Google. Once that one ends, a
+   * `disconnect` asks Google to revoke, which ends it on every computer; a `forget` never asks
+   * Google. An answer that isn't about the sign-in, or none, leaves the revocation pending with the
+   * sign-in kept for an explicit retry: `google-unconfirmed`. `credential-kept` is a sign-in the
+   * keychain couldn't delete. Only Google ending the access is `disconnected`. It is `removed-here`
+   * when Google was not asked, there was no sign-in here to revoke, or it was already invalid: that
+   * happens after a changed password too, and Google may still list Clawtrate.
    */
-  const disconnect: DirectCall = async (payload, socket, caller) => {
-    if (closing.signal.aborted || socket.aborted) return { refused: failed };
-    const previous = answered(payload, socket, caller, "disconnect");
-    if (!("id" in previous)) return previous;
-    const id = previous.id;
-    if (!previous.revokePending) stopAccess(previous);
-    stopping.add(id);
-    const revoke = async () => {
-      try {
-        let revoked = false;
+  const removal =
+    (action: Question["action"]): DirectCall =>
+    async (payload, socket, caller) => {
+      if (closing.signal.aborted || socket.aborted) return { refused: failed };
+      const previous = answered(payload, socket, caller, action);
+      if (!("id" in previous)) return previous;
+      const id = previous.id;
+      if (!previous.revokePending) stopAccess(previous);
+      stopping.add(id);
+      const remove = async () => {
         try {
-          const value = await store!.get(id);
-          closing.signal.throwIfAborted();
-          // Whatever address it carries: only a verified sign-in to this account writes here, and
-          // one renamed at Google may have reached the keychain but not the record.
-          if (value && !validToken(value)) throw new Error();
-          if (value) {
-            await provider.revoke(value, closing.signal);
-            revoked = true;
+          let revoked = false;
+          if (action === "disconnect") {
+            try {
+              const value = await store!.get(id);
+              closing.signal.throwIfAborted();
+              // Whatever address it carries: only a verified sign-in to this account writes here,
+              // and one renamed at Google may have reached the keychain but not the record.
+              if (value && !validToken(value)) throw new Error();
+              if (value) revoked = await provider.revoke(value, closing.signal);
+            } catch {
+              return { value: { outcome: "google-unconfirmed" } };
+            }
           }
-        } catch {
-          return { value: { outcome: "google-unconfirmed" } };
+          try {
+            await store!.delete(id);
+          } catch {
+            return { value: { outcome: "credential-kept" } };
+          }
+          ended(id);
+          return { value: { outcome: revoked ? "disconnected" : "removed-here" } };
+        } finally {
+          stopping.delete(id);
         }
-        try {
-          await store!.delete(id);
-        } catch {
-          return { value: { outcome: "credential-kept" } };
-        }
-        ended(id);
-        return { value: { outcome: revoked ? "disconnected" : "removed-here" } };
-      } finally {
-        stopping.delete(id);
-      }
+      };
+      return inTurn(() => inAccount(id, remove));
     };
-    return inTurn(() => inAccount(id, revoke));
-  };
-
-  /**
-   * After Google didn't confirm: deletes the sign-in from this computer alone, never asking
-   * Google, so access there may still need removing. A failed deletion keeps it pending.
-   */
-  const forget: DirectCall = async (payload, socket, caller) => {
-    const previous = answered(payload, socket, caller, "forget");
-    if (!("id" in previous)) return previous;
-    if (!previous.revokePending) return { refused: stale };
-    const id = previous.id;
-    stopping.add(id);
-    return inAccount(id, async () => {
-      try {
-        try {
-          await store!.delete(id);
-        } catch {
-          return { value: { outcome: "credential-kept" } };
-        }
-        ended(id);
-        return { value: { outcome: "removed-here" } };
-      } finally {
-        stopping.delete(id);
-      }
-    });
-  };
 
   // A bot's use refreshes an account's token by itself, one refresh per account at a time; a
   // second use of that account waits for it. Accounts refresh side by side.
@@ -680,9 +662,9 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     mine.then(done, done);
     return mine;
   }
-  // Never queue a second mutation behind one for an older version of the account. Only a
-  // disconnect waits its turn (`inTurn`): its account's access has already ended.
-  function exclusive(call: DirectCall, signs = false, refreshes = false): DirectCall {
+  // Never queue a second mutation behind one for an older version of the account. Only a removal
+  // waits its turn (`inTurn`): its account's access has already ended.
+  function exclusive(call: DirectCall, refreshes = false): DirectCall {
     return async (payload, signal, caller) => {
       if (closing.signal.aborted || signal.aborted) return { refused: failed };
       if (busy) return { refused: finishing };
@@ -690,7 +672,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
       // disconnect or a sign-in goes ahead: the account's writes are one at a time (`inAccount`),
       // and the refresh's late answer is refused by the account's revision.
       if (refreshes && renewing.has(String(payload.connectionId))) return { refused: failed };
-      signing = signs;
+      signing = true;
       return inTurn(() =>
         call(payload, signal, caller).finally(() => {
           signing = false;
@@ -706,16 +688,16 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     "connection.finish": async (payload, socket, caller) =>
       pending?.socket === socket && leaving(pending.account?.id)
         ? { refused: inFlight }
-        : exclusive(finish, true)(payload, socket, caller),
+        : exclusive(finish)(payload, socket, caller),
     "connection.cancel": async ({ id }, socket) => {
       if (!pending || pending.socket !== socket || pending.id !== id) return { refused: failed };
       stop(pending);
       return { value: {} };
     },
     "connection.disconnect.ask": ask,
-    "connection.disconnect": disconnect,
-    "connection.forget": exclusive(forget),
-    "connection.refresh": exclusive(async (payload) => update(payload), true, true),
+    "connection.disconnect": removal("disconnect"),
+    "connection.forget": removal("forget"),
+    "connection.refresh": exclusive(async (payload) => update(payload), true),
   };
   // No provider response, keychain exception or callback detail reaches the socket or lastError.
   const callers: Record<string, DirectCall> = {};

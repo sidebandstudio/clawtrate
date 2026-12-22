@@ -1971,22 +1971,34 @@ it.each([
   },
 );
 
-it("#4283: removing a sign-in from this computer alone still says to wait while another account change runs, and the same confirmation works after it", async () => {
+it("#4283: removing a connected account only on this computer ends access and closes its waiting email at once while another change is with Google, and never asks Google about it", async () => {
   const s = await setup();
   const harbour = await another(s);
-  s.fake.revokeStatus = 503;
-  expect(await (await s.question(harbour)).confirm()).toEqual({ outcome: "google-unconfirmed" });
-  s.fake.revokeStatus = 200;
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const requestId = String((await opened).payload.requestId);
   const held = hold(s, "beforeRevoke");
-  const first = (await s.question(s.desk, await ownerCalls(s.server.port))).confirm();
+  const first = (await s.question(harbour, await ownerCalls(s.server.port))).confirm();
   await held.reached;
-  const next = await s.question(harbour, s.engine, "forget");
-  await expect(next.confirm()).rejects.toThrow(
-    "Clawtrate is still finishing another account change. Try again in a moment.",
-  );
+
+  const asked = await s.question(s.desk, s.engine, "forget");
+  expect(asked.waiting).toBe(1);
+  const confirmed = asked.confirm();
+  expect(await reply).toEqual(disconnected);
+  expect(s.mailOf(taskId, requestId)?.state).toBe("refused");
+  const row = () => s.record.shell().connections!.find((each) => each.id === s.desk)!;
+  expect(row()).toMatchObject({ state: "needs-reconnect", revokePending: true, grants: [] });
+
   held.release();
   expect(await first).toEqual({ outcome: "disconnected" });
-  expect(await next.confirm()).toEqual({ outcome: "removed-here" });
+  expect(await confirmed).toEqual({ outcome: "removed-here" });
+  expect(s.fake.revocations).toBe(1);
+  expect(row()).toMatchObject({ state: "disconnected", grants: [] });
+  expect(row()).not.toHaveProperty("revokePending");
+  expect(await s.google.keychain.get(s.desk)).toBeUndefined();
+  expect(s.fake.sent).toHaveLength(0);
 });
 
 it("#4018: an account with no confirmed identity sends nothing, and the bot hears it can only be disconnected", async () => {

@@ -46,6 +46,8 @@ export async function googleServer() {
     exchanges: 0,
     refreshes: 0,
     revocations: 0,
+    /** The sign-ins it was asked to revoke. */
+    revoked: [] as string[],
     secrets: [] as string[],
     beforeRevoke: async () => {},
     /** Runs before the code a browser brought back is exchanged. */
@@ -175,6 +177,7 @@ export async function googleServer() {
     if (url.pathname === "/revoke") {
       if (!offline.has(form.get("token") ?? "")) return bad();
       fake.revocations++;
+      fake.revoked.push(form.get("token")!);
       await fake.beforeRevoke();
       return send(fake.revokeStatus, { error: "invalid_token" });
     }

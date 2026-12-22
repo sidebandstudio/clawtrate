@@ -301,7 +301,7 @@ export const disconnectGoogle = (
   confirm: (question: DisconnectQuestion) => Promise<boolean>,
 ) => confirmRemoval(engine, "disconnect", connectionId, reviewed, confirm);
 
-/** After Google didn't confirm: deletes the sign-in here alone, never asking Google. */
+/** Stops the account's access here at once and deletes the sign-in here alone, never asking Google. */
 export const forgetGoogle = (
   engine: OwnerCalls,
   connectionId: string,
