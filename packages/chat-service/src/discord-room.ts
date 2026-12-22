@@ -80,7 +80,6 @@ export class DiscordRoom extends InstallationRoom {
       turn: (lane, work) => this.turn(lane, work),
       once: (call) => this.once(call),
       plan: (time) => this.plan(time),
-      takeBack: (token) => this.#answer("remove", token),
     });
   }
   override async discordHeard(message: Heard): Promise<void> {
@@ -136,7 +135,7 @@ export class DiscordRoom extends InstallationRoom {
       return say(chosen ? LINES.chosen() : LINES.chosenElsewhere());
     }
     // On a line in a server, where anyone can press.
-    const pressed = this.#mentions.pressed(action, token);
+    const pressed = this.#mentions.pressed(action);
     if (pressed === "not-yours") return say(LINES.notYours());
     if (pressed === "over") return say(LINES.settled());
     const link = pressed?.link ?? this.at(channel, user) ?? this.at(user, user);
@@ -321,7 +320,7 @@ export class DiscordRoom extends InstallationRoom {
         );
       }
       case "card-gone":
-        await this.#mentions.gone(what.card);
+        await this.#mentions.gone(what);
         // With a press's own token the first answer is the message its button stands on.
         if (stands.card !== what.card) return { outcome: "failed", why: "too-late" };
         return outcome(

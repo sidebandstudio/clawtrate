@@ -1,9 +1,19 @@
-import type { ChatDelivery } from "@clawtrate/core";
+import type { ChatDelivery, ChatGot } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { LINES } from "../../src/words.ts";
 import { APP, FACE } from "../world.ts";
 import { ME } from "./gateway-stand-in.ts";
-import { BEA, CHANNEL, createServer, SERVER, soon, type Server } from "./server.ts";
+import {
+  BEA,
+  CHANNEL,
+  createServer,
+  DIRECT,
+  EVE,
+  OTHER_CHANNEL,
+  SERVER,
+  soon,
+  type Server,
+} from "./server.ts";
 
 let server: Server;
 beforeEach(async () => {
@@ -14,12 +24,7 @@ afterEach(() => server.close());
 const PERSON = `<@${BEA}>`;
 /** From a mention to the line that says its answer is ready. */
 const ready = async (answer = "canary-answer") => {
-  const engine = await server.engine();
-  await server.link(engine, "channel");
-  await server.ready(server.listen());
-  const message = server.message();
-  server.gateway.happen("MESSAGE_CREATE", message);
-  const delivery = await engine.seen("event");
+  const { engine, message, delivery } = await mentioned();
   const thread = message.id;
   await soon(() => expect(server.gateway.texts(thread)).toEqual([LINES.serverWorking()]));
   const card = { as: "card", card: "card-1", text: answer };
@@ -27,6 +32,15 @@ const ready = async (answer = "canary-answer") => {
     value: { outcome: "posted" },
   });
   return { engine, delivery, thread, card };
+};
+/** A mention that an engine has. */
+const mentioned = async () => {
+  const engine = await server.engine();
+  await server.link(engine, "channel");
+  await server.ready(server.listen());
+  const message = server.message();
+  server.gateway.happen("MESSAGE_CREATE", message);
+  return { engine, message, delivery: await engine.seen("event") };
 };
 const see = async ({ engine, card, thread }: Awaited<ReturnType<typeof ready>>) => {
   const seen = engine.deliveries.length;
@@ -50,6 +64,7 @@ describe("A mention in a server", () => {
       senderId: BEA,
       eventId: thread,
       threadId: thread,
+      unsigned: "mention",
     });
     expect(delivery).not.toHaveProperty("signed");
     expect(delivery).not.toHaveProperty("reply");
@@ -87,6 +102,309 @@ describe("A mention in a server", () => {
     await server.send(at.engine, no, { as: "card-gone", card: "card-1" });
     await soon(() => expect(server.gateway.texts(at.thread)).toEqual(["No answer was posted."]));
     expect([...server.gateway.shown.values()].at(-1)!.body.components).toEqual([]);
-    expect(ME).not.toBe(APP);
+  });
+
+  it("#4187: the engine's word on a card decides its line, and a late post still takes it away", async () => {
+    const at = await ready();
+    await see(at);
+    // The copy ran out. The answer can still be posted in Clawtrate.
+    const over = { as: "card-gone", card: "card-1", posted: false };
+    await server.send(at.engine, at.delivery, over);
+    expect(server.gateway.texts(at.thread)).toEqual([LINES.noAnswer()]);
+    await server.send(at.engine, at.delivery, { as: "post", text: "canary-late" });
+    expect(server.gateway.texts(at.thread)).toEqual(["canary-late"]);
+  });
+
+  it("#4187: a copy nobody answered runs out by itself, also with the engine away", async () => {
+    const at = await ready();
+    await see(at);
+    at.engine.socket.terminate();
+    server.world.pass(16 * 60_000);
+    await server.world.host.tick();
+    await soon(() => expect(server.gateway.texts(at.thread)).toEqual([LINES.noAnswer()]));
+  });
+
+  it("#4187: someone else's press shows nothing and reaches no engine", async () => {
+    const { engine, thread } = await ready();
+    const before = engine.deliveries.length;
+    const line = [...server.gateway.shown.values()].at(-1)!.id;
+    for (const button of ["see card-1", `stop ${thread}`])
+      expect(await server.press(button, thread, EVE, line)).toMatchObject({
+        type: 4,
+        data: { content: LINES.notYours(), flags: 64 + 4 },
+      });
+    const post = await server.press("post card-1", thread, EVE, line);
+    expect(post.data?.flags).toBe(64 + 4);
+    await server.world.host.settled();
+    expect(engine.deliveries).toHaveLength(before);
+    expect(server.theirs()).toEqual([]);
+    expect(server.gateway.texts(thread)).toEqual([LINES.ready(PERSON)]);
+  });
+
+  it("#4187: pressed twice, 'See it' shows it twice, to that person alone", async () => {
+    const at = await ready();
+    const first = await see(at);
+    const second = await see(at);
+    expect(second.reply!.token).not.toBe(first.reply!.token);
+    expect(server.theirs().map(({ body }) => body.content)).toEqual([
+      "canary-answer",
+      "canary-answer",
+    ]);
+    expect(server.gateway.texts(at.thread)).toEqual([LINES.ready(PERSON)]);
+    // Sent again without a press, only the line stands there.
+    await server.send(at.engine, at.delivery, at.card);
+    expect(server.gateway.texts(at.thread)).toEqual([LINES.ready(PERSON)]);
+  });
+
+  it("#4187: after an unlink the lines say so, and no press or mention starts anything", async () => {
+    const { engine, thread } = await ready();
+    const before = engine.deliveries.length;
+    expect(await engine.call({ kind: "end", linkId: "link-1" })).toMatchObject({ ok: true });
+    await soon(() => expect(server.gateway.texts(thread)).toEqual([LINES.noAnswer()]));
+    expect(await server.press("see card-1", thread)).toMatchObject({ type: 4 });
+    server.gateway.happen("MESSAGE_CREATE", server.message({ channel_id: thread }));
+    server.gateway.happen("MESSAGE_CREATE", server.message());
+    await soon(() => expect(server.gateway.asked.at(-1)!.body.content).toContain("No bot of yours"));
+    expect(engine.deliveries).toHaveLength(before);
+  });
+
+  it("#4187: Stop stops it, and the line says that no answer was posted", async () => {
+    const { engine, message } = await mentioned();
+    await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.serverWorking()]));
+    expect(await server.press(`stop ${message.id}`, message.id)).toEqual({ type: 6 });
+    const stop = await engine.seen("event", (one) => one.kind === "stop");
+    expect(stop).toMatchObject({ threadId: message.id, linkId: "link-1", placeId: CHANNEL });
+    await server.send(engine, stop, { as: "status", status: "done" });
+    await soon(() => expect(server.gateway.texts(message.id)).toEqual([LINES.noAnswer()]));
+  });
+
+  it("#4187: a mention by someone else, or in another channel, gets one line and starts nothing", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "channel");
+    await server.ready(server.listen());
+    const eve = { author: { id: EVE, username: "canary-eve" } };
+    server.gateway.happen("MESSAGE_CREATE", server.message(eve));
+    const line = LINES.serverNotLinked(`<@${EVE}>`);
+    await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([line]));
+    server.gateway.happen("MESSAGE_CREATE", server.message(eve));
+    server.gateway.happen("MESSAGE_CREATE", server.message({ channel_id: OTHER_CHANNEL }));
+    await soon(() =>
+      expect(server.gateway.texts(OTHER_CHANNEL)).toEqual([LINES.serverNotLinked(PERSON)]),
+    );
+    // The same channel under another server's name isn't the one that was linked.
+    server.gateway.happen("MESSAGE_CREATE", server.message({ guild_id: "500000000000000009" }));
+    // In a thread of the linked channel that the app didn't make.
+    server.gateway.happen("MESSAGE_CREATE", server.message({ channel_id: "620000000000000001" }));
+    // Last, so that everything before it was seen.
+    const last = server.message();
+    server.gateway.happen("MESSAGE_CREATE", last);
+    await soon(() => expect(engine.deliveries).toHaveLength(1));
+    expect(engine.deliveries[0]).toMatchObject({ eventId: last.id });
+    // Told once an hour, however often they ask.
+    expect(server.gateway.texts(CHANNEL)).toEqual([line]);
+    expect(server.gateway.texts("620000000000000001")).toEqual([]);
+  });
+
+  it("#4187: sent twice and out of order, each is taken once", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "channel");
+    await server.ready(server.listen());
+    const [first, second] = [server.message(), server.message()];
+    const two = server.gateway.happen("MESSAGE_CREATE", second);
+    const one = server.gateway.happen("MESSAGE_CREATE", first);
+    for (const again of [one, two, two, one]) server.gateway.repeat(again);
+    server.gateway.cut();
+    server.gateway.happen("MESSAGE_CREATE", server.message());
+    await soon(() => expect(engine.deliveries).toHaveLength(3));
+    const ids = engine.deliveries.slice(0, 2).map(({ eventId }) => eventId);
+    expect(ids.toSorted()).toEqual([first.id, second.id].toSorted());
+    const threads = server.gateway.asked.filter(({ call }) => call.endsWith("/threads"));
+    expect(threads).toHaveLength(3);
+  });
+
+  it("#4187: a second question in the thread goes on there", async () => {
+    const at = await ready();
+    const more = server.message({ channel_id: at.thread, content: `<@${ME}> canary-more` });
+    server.gateway.happen("MESSAGE_CREATE", more);
+    const next = await at.engine.seen("event", (one) => one.eventId === more.id);
+    expect(next).toMatchObject({ threadId: at.thread, placeId: CHANNEL, text: "canary-more" });
+    await soon(() =>
+      expect(server.gateway.texts(at.thread)).toEqual([
+        LINES.ready(PERSON),
+        LINES.serverWorking(),
+      ]),
+    );
+    expect(server.gateway.asked.filter(({ call }) => call.endsWith("/threads"))).toHaveLength(1);
+    // Without a mention it is only talk between people.
+    const talk = server.message({ channel_id: at.thread, content: "canary-talk", mentions: [] });
+    server.gateway.happen("MESSAGE_CREATE", talk);
+    await server.world.host.settled();
+    expect(at.engine.deliveries).toHaveLength(2);
+  });
+
+  it("#4187: where the app may open no thread, it says so and nothing runs", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "channel");
+    await server.ready(server.listen());
+    server.gateway.next.push(new Response("{}", { status: 403 }));
+    server.gateway.happen("MESSAGE_CREATE", server.message());
+    await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([LINES.noThread()]));
+    expect(engine.deliveries).toEqual([]);
+  });
+
+  it("#4187: what won't run is said at once, with no reason for everyone to read", async () => {
+    let result: ChatGot["result"] = "refused";
+    const engine = await server.engine(() => result);
+    await server.link(engine, "channel");
+    await server.ready(server.listen());
+    const line = async (expected: string) => {
+      const message = server.message();
+      server.gateway.happen("MESSAGE_CREATE", message);
+      await soon(() => expect(server.gateway.texts(message.id)).toEqual([expected]));
+    };
+    for (result of ["refused", "full"]) await line(LINES.serverNot(PERSON));
+    result = "waiting";
+    await line(LINES.serverWaiting(PERSON));
+    engine.socket.terminate();
+    await engine.closed;
+    await line(LINES.serverNot(PERSON));
+  });
+
+  it("#4187: an engine can post nowhere but where its person was heard", async () => {
+    const { engine, delivery } = await ready();
+    const before = server.gateway.asked.length;
+    for (const threadId of [CHANNEL, OTHER_CHANNEL, DIRECT, "../../guilds/1"])
+      for (const what of [
+        { as: "post", text: "canary" },
+        { as: "card", card: "card-2", text: "canary" },
+        { as: "status", status: "working" },
+      ])
+        expect(await server.send(engine, delivery, what, { threadId })).toMatchObject({
+          value: { outcome: "failed" },
+        });
+    expect(server.gateway.asked).toHaveLength(before);
+  });
+
+  it("#4187: nothing anyone wrote and no name is in a log or in what is kept", async () => {
+    const at = await ready();
+    await see(at);
+    await server.press("post card-1", at.thread);
+    await server.send(at.engine, at.delivery, { as: "card-gone", card: "card-1", posted: true });
+    await server.send(at.engine, at.delivery, { as: "post", text: "canary-answer" });
+    const eve = server.message({ author: { id: EVE, username: "canary-eve" } });
+    server.gateway.happen("MESSAGE_CREATE", eve);
+    server.gateway.next.push("drop", new Response("canary-error", { status: 500 }));
+    await server.world.host.settled();
+    expect(server.world.host.everything()).toContain(at.thread);
+    expect(server.world.host.everything()).not.toContain("canary");
+    expect(server.world.lines.join("\n")).not.toContain("canary");
+  });
+
+  it("#4187: no post of the app's has a preview, a picture by its address or a notification", async () => {
+    const at = await ready("canary https://example.com/picture.png");
+    await see(at);
+    await server.press("post card-1", at.thread);
+    await server.send(at.engine, at.delivery, { as: "card-gone", card: "card-1", posted: true });
+    await server.send(at.engine, at.delivery, { as: "post", text: "https://example.com @everyone" });
+    const posts = [...server.gateway.asked, ...server.theirs()].filter(
+      ({ call }) => /^(POST|PATCH) /.test(call) && !call.endsWith("/threads"),
+    );
+    expect(posts.length).toBeGreaterThanOrEqual(4);
+    for (const { body } of posts) {
+      expect(Number(body.flags) & 4).toBe(4);
+      expect(body.allowed_mentions).toEqual({ parse: [] });
+      expect(body).not.toHaveProperty("embeds");
+      expect(body).not.toHaveProperty("attachments");
+    }
+  });
+});
+
+describe("A direct message", () => {
+  const direct = async (got?: Parameters<Server["engine"]>[0]) => {
+    const engine = await server.engine(got);
+    await server.link(engine, "direct");
+    await server.ready(server.listen());
+    return engine;
+  };
+
+  it("#4187: is answered right there, with no mention and no press", async () => {
+    const engine = await direct();
+    const message = server.direct("canary-hello");
+    server.gateway.happen("MESSAGE_CREATE", message);
+    const delivery = await engine.seen("event");
+    expect(delivery).toMatchObject({
+      kind: "message",
+      text: "canary-hello",
+      audience: "private",
+      placeId: BEA,
+      eventId: message.id,
+      threadId: DIRECT,
+      unsigned: "direct",
+    });
+    expect(delivery).not.toHaveProperty("signed");
+    await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([LINES.working(FACE.name)]));
+    await server.send(engine, delivery, { as: "post", text: "canary-there" });
+    expect(server.gateway.texts(DIRECT)).toEqual(["canary-there"]);
+    await server.send(engine, delivery, { as: "status", status: "done" });
+    expect(server.gateway.texts(DIRECT)).toEqual(["canary-there"]);
+  });
+
+  it("#4187: can be stopped, and then its line goes", async () => {
+    const engine = await direct();
+    server.gateway.happen("MESSAGE_CREATE", server.direct("canary-long"));
+    await soon(() => expect(server.gateway.texts(DIRECT)).toHaveLength(1));
+    expect(await server.press(`stop ${DIRECT}`, DIRECT)).toEqual({ type: 6 });
+    const stop = await engine.seen("event", (one) => one.kind === "stop");
+    await server.send(engine, stop, { as: "status", status: "done" });
+    expect(server.gateway.texts(DIRECT)).toEqual([]);
+  });
+
+  it("#4187: a forwarded one counts as somebody else's words", async () => {
+    const engine = await direct();
+    const forwarded = server.direct("", {
+      message_reference: { type: 1, message_id: "1", channel_id: OTHER_CHANNEL },
+      message_snapshots: [{ message: { content: "canary-forwarded", attachments: [] } }],
+    });
+    server.gateway.happen("MESSAGE_CREATE", forwarded);
+    expect(await engine.seen("event")).toMatchObject({
+      kind: "ask",
+      own: false,
+      text: "canary-forwarded",
+      audience: "private",
+    });
+  });
+
+  it("#4187: its files come from Discord's own file host and no other", async () => {
+    const engine = await direct();
+    const file = (id: string, url: string) => ({
+      id,
+      filename: `canary-${id}.pdf`,
+      content_type: "application/pdf",
+      size: 9,
+      url,
+    });
+    const attachments = [
+      file("710000000000000001", "https://cdn.discordapp.com/attachments/1/2/a.pdf"),
+      file("710000000000000002", "https://cdn.discordapp.com.example.com/a.pdf"),
+      file("710000000000000003", "http://cdn.discordapp.com/a.pdf"),
+    ];
+    server.gateway.happen("MESSAGE_CREATE", server.direct("read it", { attachments }));
+    const delivery = await engine.seen("event");
+    expect(delivery.kind === "message" && delivery.files.map(({ id }) => id)).toEqual([
+      "710000000000000001",
+    ]);
+    expect(JSON.stringify(delivery)).not.toContain("https:");
+  });
+
+  it("#4187: from someone with no link gets one line and starts nothing", async () => {
+    const engine = await direct();
+    const place = { author: { id: EVE }, channel_id: "610000000000000002" };
+    server.gateway.happen("MESSAGE_CREATE", server.direct("canary-a", place));
+    server.gateway.happen("MESSAGE_CREATE", server.direct("canary-b", place));
+    await soon(() =>
+      expect(server.gateway.texts("610000000000000002")).toEqual([LINES.notLinked()]),
+    );
+    await server.world.host.settled();
+    expect(engine.deliveries).toEqual([]);
   });
 });

@@ -41,7 +41,6 @@ describe("The listener and the service", () => {
     await server.ready(listener);
     say("before");
     await soon(() => expect(engine.deliveries).toHaveLength(1));
-    const own = engineKey();
     await server.world.host.close();
     say("while it was away");
     await soon(() => expect(listener.health()).toContain("service=0"));
@@ -52,7 +51,7 @@ describe("The listener and the service", () => {
     await soon(() =>
       expect(server.gateway.texts(DIRECT)).toContain(LINES.unreachable("Otto")),
     );
-    expect(own.id).not.toBe(engine.id);
+    expect(engine.deliveries).toHaveLength(1);
   });
 
   it("#4187: a new start goes on where the service had taken everything", async () => {

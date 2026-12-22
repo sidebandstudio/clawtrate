@@ -24,8 +24,10 @@ import { CONTENT_MAX, snowflake, type Button, type Heard, type ListenerCall } fr
 const QUICK_MS = 250;
 /** Discord takes answers to a press this long, so the copy one person sees is over by then. */
 const COPY_MS = 15 * MINUTE;
-/** "Done" may come just before the card, and a card may go just before its posts. */
+/** "Done" may come just before what it is about. */
 export const REST_MS = 2_000;
+/** The posts of an answer follow the word that it is posted, its files among them. */
+const POSTS_MS = 30_000;
 const TOLD_MS = 60 * MINUTE;
 const MAX_THREADS = 500;
 
@@ -45,12 +47,14 @@ interface Card {
   thread: string;
   at: number;
   message: string | null;
-  /** Its button is gone: nobody answered in time. */
-  over?: boolean;
+  /** When its person first saw it, and when its posts are too late to be expected. */
   seen?: number;
-  dont?: boolean;
   settled?: number;
+  dont?: boolean;
+  /** Something was posted there since. */
   posted?: boolean;
+  /** Its line says that there is no answer. One that is posted from Clawtrate still takes it away. */
+  over?: boolean;
 }
 interface Offer {
   linkId: string;
@@ -73,8 +77,6 @@ export interface Room {
   turn<T>(lane: string, work: () => Promise<T>): Promise<T>;
   once(call: () => Promise<CallAnswer>): Promise<CallAnswer>;
   plan(time: number): void;
-  /** Takes away the copy that a press's token showed. */
-  takeBack(token: string): Promise<unknown>;
 }
 export interface Pressed {
   link: Link;
@@ -95,8 +97,6 @@ const failed = (why: Extract<ChatSendOutcome, { outcome: "failed" }>["why"]): Ch
 
 export class Mentions {
   readonly #room: Room;
-  /** The token of the press that showed a card's copy last. In memory alone. */
-  readonly #copies = new Map<string, { token: string; until: number }>();
 
   constructor(room: Room) {
     this.#room = room;
@@ -173,6 +173,7 @@ export class Mentions {
       eventId: id,
       sentAt: Number(BigInt(id) >> 22n) + 1_420_070_400_000,
       threadId: thread,
+      unsigned: server === null ? "direct" : "mention",
       ...(message.forwarded
         ? { kind: "ask", ...words, own: false, question: "" }
         : { kind: "message", ...words }),
@@ -217,7 +218,6 @@ export class Mentions {
    */
   pressed(
     action: Record<string, unknown>,
-    token: string,
   ): Pressed | "not-yours" | "over" | undefined {
     const custom = record(action.data)?.custom_id;
     if (action.type !== 3 || typeof custom !== "string") return undefined;
@@ -240,10 +240,7 @@ export class Mentions {
       // Discord may not have said which message it made of the line.
       const line = card.message ?? (snowflake(message) ? message : null);
       this.#kept.put(cardKey(id), { ...card, message: line, seen: now } satisfies Card);
-      const until = now + COPY_MS;
-      for (const [one, copy] of this.#copies) if (copy.until <= now) this.#copies.delete(one);
-      this.#copies.set(id, { token, until });
-      this.#room.plan(until);
+      this.#room.plan(now + COPY_MS);
     } else if (press === "dont")
       this.#kept.put(cardKey(id), { ...card, dont: true } satisfies Card);
     return { link, threadId: card.thread, what: { kind: "press", card: id, press } };
@@ -361,7 +358,7 @@ export class Mentions {
       }
       case "card-gone": {
         if (!cardId(what.card)) return failed("refused");
-        if (shared) return this.gone(what.card);
+        if (shared) return this.gone(what);
         const offer = this.#kept.get<Offer>(`offer:${what.card}`);
         if (!offer) return failed("too-late");
         this.#kept.delete(`offer:${what.card}`);
@@ -416,7 +413,7 @@ export class Mentions {
     for (const [key, card] of this.#kept.list<Card>("card:")) {
       if (card.linkId !== linkId || card.thread !== thread) continue;
       // Settled before it was posted: this post is what became of it.
-      if (card.settled === undefined)
+      if (card.settled === undefined && !card.over)
         this.#kept.put(key, { ...card, posted: true } satisfies Card);
       else {
         this.#kept.delete(key);
@@ -425,20 +422,22 @@ export class Mentions {
     }
   }
 
-  /** A card is settled, here or in Clawtrate. Whether it was posted is seen from the posts. */
-  async gone(id: string): Promise<ChatSendOutcome> {
+  /** A card is settled, here or in Clawtrate, or the copy its person saw ran out. */
+  async gone({ card: id, posted }: { card: string; posted?: boolean }): Promise<ChatSendOutcome> {
     const key = cardKey(id);
     const card = this.#kept.get<Card>(key);
     if (!card) return failed("too-late");
-    const copy = this.#copies.get(id);
-    this.#copies.delete(id);
-    if (copy && copy.until > this.#now()) await this.#room.takeBack(copy.token);
-    if (card.posted || card.dont) {
+    if (card.over) return { outcome: "posted" };
+    if (posted === false || (posted === undefined && card.dont)) {
+      this.#kept.put(key, { ...card, over: true } satisfies Card);
+      await this.#noAnswer(card);
+    } else if (card.posted) {
       this.#kept.delete(key);
-      await (card.posted ? this.#remove(card) : this.#noAnswer(card));
+      await this.#remove(card);
     } else {
-      this.#kept.put(key, { ...card, settled: this.#now() } satisfies Card);
-      this.#later(card.linkId, card.thread);
+      const rest = posted ? POSTS_MS : REST_MS;
+      this.#kept.put(key, { ...card, settled: this.#now() + rest } satisfies Card);
+      this.#later(card.linkId, card.thread, rest);
     }
     return { outcome: "posted" };
   }
@@ -446,10 +445,12 @@ export class Mentions {
   // --- What goes in time -------------------------------------------------------------------------
 
   /** Says that there is no answer, unless one comes at once. */
-  #later(linkId: string, thread: string): void {
-    this.#room.plan(this.#now() + REST_MS);
+  #later(linkId: string, thread: string, rest = REST_MS): void {
+    this.#room.plan(this.#now() + rest);
+    // A short rest is waited out here. The room's own alarm sees to a longer one.
+    if (rest > REST_MS) return;
     this.#room.host.background(
-      wait(REST_MS).then(() =>
+      wait(rest).then(() =>
         this.#room.turn(lane(linkId, thread), () => this.#lastWords(linkId, thread)),
       ),
     );
@@ -480,17 +481,17 @@ export class Mentions {
     const last: (() => Promise<void>)[] = [];
     for (const [key, card] of this.#kept.list<Card>("card:")) {
       if (card.linkId !== linkId || card.thread !== thread) continue;
-      const settled = card.settled === undefined ? Infinity : card.settled + REST_MS;
-      const over = card.seen === undefined || card.over ? Infinity : card.seen + COPY_MS;
-      const end = Math.min(settled, card.at + KEEP_MS);
-      if (!linked || end <= now) this.#kept.delete(key);
+      const end = card.at + KEEP_MS;
+      const due = Math.min(card.settled ?? Infinity, (card.seen ?? Infinity) + COPY_MS);
+      const ended = !linked || end <= now;
+      if (!card.over && (ended || due <= now)) last.push(() => this.#noAnswer(card));
+      if (ended) this.#kept.delete(key);
+      else if (card.over) next = Math.min(next, end);
+      else if (due > now) next = Math.min(next, end, due);
       else {
-        // It can still be posted from Clawtrate, and then its line goes.
-        if (over <= now) this.#kept.put(key, { ...card, over: true } satisfies Card);
-        next = Math.min(next, end, over <= now ? Infinity : over);
+        this.#kept.put(key, { ...card, over: true } satisfies Card);
+        next = Math.min(next, end);
       }
-      if ((!linked || Math.min(end, over) <= now) && !card.over)
-        last.push(() => this.#noAnswer(card));
     }
     const key = lineKey(linkId, thread);
     const line = this.#kept.get<Line>(key);
