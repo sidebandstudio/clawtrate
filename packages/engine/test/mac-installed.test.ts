@@ -46,6 +46,7 @@ if (role === "session") {
 }
 process.stdin.on("data", data => {
   const command = String(data);
+  if (/^[kp]/.test(command)) return console.log("clear");
   if (role === "session") return console.log("ready");
   if (role !== "check") {
     record(role);

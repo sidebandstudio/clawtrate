@@ -34,6 +34,8 @@ it("#3348: the native Mac computer code never accesses the keychain", () => {
     "link-module.m",
     "permission-probe.h",
     "paired-frame.h",
+    "own-window.h",
+    "own-window-rule.h",
   ]) {
     expect(native(name)).not.toMatch(/keychain|SecItem|SecAccessControl|dlsym|dlopen/i);
   }
@@ -105,6 +107,19 @@ it("#3348: only the bot input probe checks dialog focus, without reading or answ
   expect(guard).not.toMatch(
     /kAX(Title|Value|Description)|PerformAction|SetAttributeValue|Prompt|RequestAccess/,
   );
+});
+
+it("#4192: the check before input reads where windows are, never what they say, and operates nothing", () => {
+  const guard = native("own-window.h");
+  expect(guard).not.toMatch(
+    /kCGWindowName|kCGWindowOwnerName|CGWindowListCreateImage|ScreenCapture|kAX(Title|Value|Description)Attribute|PerformAction|SetAttributeValue|CGEvent|Prompt|RequestAccess|NSLog|printf/,
+  );
+  expect(guard).toContain('hasPrefix:@"dev.clawtrate."');
+  // Both the app's own engine and the installed app ask the same question.
+  expect(native("console.m")).toMatch(
+    /if \(!paired && role && !strcmp\(role, "input"\)\) return answerInputs\(\);/,
+  );
+  expect(native("permission-probe.h")).toContain("if (answerInput(command)) continue;");
 });
 
 it("#3348: a separate setup command captures a single small frame and returns only status", () => {

@@ -1,5 +1,6 @@
 // "Ask before changes" on the engine: a bot's `permissions` folded from the record, and a press
 // that writes the one value pressed, against a real engine in this process.
+import type { ComputerAction, ComputerResult } from "@clawtrate/engine";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
@@ -21,7 +22,7 @@ describe("asking before changes on the engine", () => {
   it.skipIf(process.platform === "win32")(
     "#3348: a paired manager sees a standalone Mac and manages access without owner scope",
     async () => {
-      const sent = vi.fn();
+      const sent = vi.fn<(action: ComputerAction) => ComputerResult | undefined>();
       const closed = vi.fn();
       const { address } = await engine([[{ type: "say", pieces: ["Done"] }]], {
         computer: { host: "Studio Mac", os: "macOS", arch: "arm64" },
@@ -33,8 +34,7 @@ describe("asking before changes on the engine", () => {
             async perform(action) {
               if (action.action === "screenshot")
                 return { status: "picture", width: 800, height: 500, png: "private" };
-              sent(action);
-              return { status: "sent" };
+              return sent(action) ?? { status: "sent" };
             },
             close: closed,
           }),
@@ -98,6 +98,15 @@ describe("asking before changes on the engine", () => {
       await expect(paired.apply(click)).rejects.toThrow();
       expect(sent).toHaveBeenCalledExactlyOnceWith({ action: "click", x: 600, y: 250 });
       expect(JSON.stringify(paired.client.state)).not.toContain(click.frameId);
+      // Input that would land in Clawtrate is said so, and this view still has control.
+      sent.mockReturnValueOnce({ status: "own-window" });
+      const { frameId } = await paired.apply(watch);
+      expect(await paired.apply({ ...press, frameId: frameId! })).toBe("own-window");
+      expect(closed).not.toHaveBeenCalled();
+      expect(await paired.apply(watch)).toMatchObject({
+        control: true,
+        frameId: expect.any(String),
+      });
       expect(await paired.apply({ ...take, take: false })).toBe(false);
       expect(closed).toHaveBeenCalledTimes(1);
       await paired.apply(watch);

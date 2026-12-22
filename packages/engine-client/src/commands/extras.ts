@@ -8,7 +8,12 @@ import {
   type MacView,
   type StepRead,
 } from "@clawtrate/core";
-import { BOT_LABEL_CHANGED, ITEM_INPUT_MAX_BYTES, type WorkItem } from "@clawtrate/engine/wire";
+import {
+  BOT_LABEL_CHANGED,
+  ITEM_INPUT_MAX_BYTES,
+  MAC_OWN_WINDOW,
+  type WorkItem,
+} from "@clawtrate/engine/wire";
 import { shownItem } from "../fold/record.ts";
 import { commandArgs } from "../fold/runs.ts";
 import type { Handlers, Viewer } from "../session.ts";
@@ -88,14 +93,20 @@ export const EXTRA_COMMANDS = {
   },
   async inputMac(command, { client, mine }) {
     heldToHello(client, command.stamp);
-    const result = await client.call("computer.input", {
-      taskId: mine(command.remote.key),
-      view: command.remote.view,
-      frameId: command.frameId,
-      input: command.input,
-    });
+    const result = await client
+      .call("computer.input", {
+        taskId: mine(command.remote.key),
+        view: command.remote.view,
+        frameId: command.frameId,
+        input: command.input,
+      })
+      .catch((error: unknown) => {
+        if (error instanceof EngineRefusal && error.reason === MAC_OWN_WINDOW)
+          return "own-window" as const;
+        throw error;
+      });
     heldToHello(client, command.stamp);
-    return result === true;
+    return result === "own-window" ? result : result === true;
   },
   /** The engine keeps the limit and stops a turn at it itself: nothing here times a turn. */
   async setTurnLimit(command, { client }) {

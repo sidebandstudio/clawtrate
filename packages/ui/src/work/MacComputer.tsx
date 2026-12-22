@@ -37,6 +37,7 @@ export function MacComputer({
   const [full, setFull] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [ownWindow, setOwnWindow] = useState(false);
   const modal = useRef<HTMLDialogElement>(null);
   const revision = useRef(0);
   const pending = useRef<symbol | null>(null);
@@ -131,6 +132,7 @@ export function MacComputer({
     pending.current = request;
     setBusy(true);
     setFailed(false);
+    setOwnWindow(false);
     if (remote && take) claimed.current = remote.view;
     try {
       const held = await bridge.invoke({
@@ -170,7 +172,8 @@ export function MacComputer({
       return;
     sending.current = true;
     try {
-      await bridge.invoke({ type: "inputMac", remote, frameId, input, stamp });
+      const sent = await bridge.invoke({ type: "inputMac", remote, frameId, input, stamp });
+      setOwnWindow(sent === "own-window" && claimed.current === remote.view);
     } catch {
       // Drop a missed gesture. Never send it again on a different picture.
     } finally {
@@ -200,6 +203,7 @@ export function MacComputer({
           modal.current?.showModal();
           setFull(false);
           setFailed(false);
+          setOwnWindow(false);
           setWindowId(randomId());
         }}
       >
@@ -277,7 +281,13 @@ export function MacComputer({
         {view?.taken ? (
           <span role="alert">Another device took control.</span>
         ) : (
-          failed && <span role="alert">Couldn’t change control.</span>
+          (failed || ownWindow) && (
+            <span role="alert">
+              {failed
+                ? "Couldn’t change control."
+                : "Clawtrate can’t be used through the screen. Use it on this device."}
+            </span>
+          )
         )}
       </dialog>
     </>

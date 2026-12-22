@@ -15,6 +15,9 @@ import {
 } from "@clawtrate/engine/mac";
 import { APP_ID } from "../src/main/identity.ts";
 
+// No input in these tests lands in Clawtrate. own-window.test.ts has the ones that would.
+const outside = async () => true;
+
 function channel(host: ComputerHost) {
   const a = new EventEmitter();
   const b = new EventEmitter();
@@ -32,7 +35,7 @@ describe("Mac computer", () => {
     async (permission) => {
       const open = vi.fn(async () => {});
       const start = vi.fn<() => Promise<Driver>>();
-      const host = macComputer(async () => permission, start, open);
+      const host = macComputer(async () => permission, outside, start, open);
       const signal = new AbortController().signal;
       await host.perform(
         {
@@ -75,7 +78,7 @@ describe("Mac computer", () => {
     "F-141 %s starts no driver",
     async (status) => {
       const start = vi.fn<() => Promise<Driver>>();
-      const host = macComputer(async () => status, start);
+      const host = macComputer(async () => status, outside, start);
       expect(await host.perform({ action: "screenshot" }, new AbortController().signal)).toEqual({
         status,
       });
@@ -104,6 +107,7 @@ describe("Mac computer", () => {
     const { engine, end } = channel(
       macComputer(
         async () => "ready",
+        outside,
         async () => ({ call, close }),
       ),
     );
@@ -164,6 +168,7 @@ describe("Mac computer", () => {
       });
       const host = macComputer(
         async (input) => (input && dialog ? "dialog" : "ready"),
+        outside,
         async () => {
           if (!("x" in action)) dialog = true;
           return { call, close };
@@ -207,6 +212,7 @@ describe("Mac computer", () => {
     const close = vi.fn();
     const viewer = macComputer(
       async (botInput) => (botInput ? "dialog" : locked ? "locked" : "ready"),
+      outside,
       async () => ({ call, close }),
       undefined,
       true,
@@ -248,6 +254,7 @@ describe("Mac computer", () => {
     const close = vi.fn();
     const host = macComputer(
       async () => (locked ? "locked" : "ready"),
+      outside,
       async () => ({
         close,
         async call() {
@@ -278,6 +285,7 @@ describe("Mac computer", () => {
     const { engine, end } = channel(
       macComputer(
         async () => "ready",
+        outside,
         async () => {
           began.resolve();
           return starting.promise;

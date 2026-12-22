@@ -1,7 +1,9 @@
 // The default probe reads no windows or pixels. The app requests a separate stream for its view.
+// Before input, `input` reads each window's owner, layer and place. Never its title or pixels.
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import "console-user.h"
+#import "own-window.h"
 
 const char *unavailable(CGDirectDisplayID display) {
     if (!unlocked()) return "locked";
@@ -49,6 +51,7 @@ int main(int argc, char *argv[]) {
 #endif
         } else if (argc > 2) return 1;
         const char *role = argc > 1 ? argv[argc - 1] : NULL;
+        if (!paired && role && !strcmp(role, "input")) return answerInputs();
         BOOL session = paired && !strcmp(role, "session");
         if (role && !session && strcmp(role, "full") && strcmp(role, "mini")) return 1;
         CGDirectDisplayID display = CGMainDisplayID();
