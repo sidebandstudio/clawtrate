@@ -28,7 +28,7 @@ import type {
 } from "@modelcontextprotocol/sdk/types.js";
 import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
-import type { OwnerMarks } from "../turns/owner-marks.ts";
+import { ownerOnly as isOwnerOnly } from "../turns/speaker.ts";
 import type { EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import type { StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
@@ -144,8 +144,6 @@ export interface ToolEndpointOptions {
   record: EngineRecord;
   /** The agents' programs, for the tools of Settings › Subscriptions; absent where none are looked at. */
   programs?: ToolPrograms;
-  /** Which turns have only the owner's words; without it, none is taken to. */
-  owners?: Pick<OwnerMarks, "only">;
   botsRoot: string;
   /** The engine's own folder: handed-over files are stored under `files` in it. */
   home: string;
@@ -408,7 +406,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     return grant.started;
   };
   const signIns = createTurnSignIns(record);
-  const ownerOnly = (turnId: string): boolean => options.owners?.only(turnId) === true;
+  const ownerOnly = (turnId: string): boolean => record.view((state) => isOwnerOnly(state, turnId));
 
   const contextFor = (
     grant: Grant,

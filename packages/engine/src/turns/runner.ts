@@ -56,6 +56,7 @@ import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
 import { learnedSkills, type SeenSkill } from "../bots/learned.ts";
+import { givenFilesRead } from "../bots/references.ts";
 import {
   AGENT_NAMES,
   CHOICE_NEEDED_LINE,
@@ -743,6 +744,8 @@ interface Running {
   readonly engine: Map<string, Omit<EngineCall, "turnId" | "itemId">>;
   /** Each tool call's last report this turn, without its input: a proof that comes after it adds to it. */
   readonly reported: Map<string, Payload>;
+  /** When each item was first reported running, by the runner's clock. */
+  readonly began: Map<string, number>;
   /** Set by the record, never by the program's account of a call. No more work on this turn. */
   delegated?: { taskId: string; cancel: () => void };
   /** Messages stored whole: final, so later pieces for them are dropped. */
@@ -805,6 +808,7 @@ function newRunning(id: string, taskId: string): Running {
     inputs: new Set(),
     engine: new Map(),
     reported: new Map(),
+    began: new Map(),
     answer: new TaskAnswer(),
     kept: 0,
     usage: new Map(),
@@ -1674,6 +1678,18 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           changes === undefined
             ? {}
             : { changes: changes.slice(0, ITEM_CHANGES_MAX), changesTotal: changes.length };
+        // The files the person gave the bot that this read. One given since it began isn't it, and
+        // a machine bots work on names files of its own.
+        if (status === "running" && !turn.began.has(itemId)) turn.began.set(itemId, clock.now());
+        const began = turn.began.get(itemId) ?? clock.now();
+        const filesRead =
+          status !== "completed" || held.machine !== undefined || event.reads === undefined
+            ? []
+            : givenFilesRead(
+                { folder: held.folder, real: held.realFolder },
+                event.reads,
+                record.referencesGiven(held.botId).filter((each) => each.addedAt <= began),
+              );
         // A done call whose answer carried the engine's receipt is the engine's own, from now.
         if (event.engineReceipt !== undefined && status !== "running" && held.shadowed !== true) {
           const call = held.redeem?.(turn.id, event.engineReceipt, itemId);
@@ -1688,6 +1704,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...changed,
           ...(event.startedTaskId === undefined ? {} : { startedTaskId: event.startedTaskId }),
           ...engineFields(turn.engine.get(itemId)),
+          ...(filesRead.length > 0 && { filesRead }),
         };
         if (kind === "tool_call") turn.reported.set(itemId, shown);
         report(turn, "turn.item", {
@@ -2367,6 +2384,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const turn = active.get(String(payload.taskId));
     return turn !== undefined && turn.id === payload.turnId && !turn.ended ? turn : undefined;
   };
+  /**
+   * The worker took the task's place back for an answer or a steer (`wakes`) that its running turn
+   * never got: that turn may still wait on a person, and so gives the place up again.
+   */
+  const waitsStill = (taskId: string): void => {
+    const turn = active.get(taskId);
+    if (turn !== undefined && !turn.ended) noteWait(turn);
+  };
 
   const handlers: Record<string, EffectHandler> = {
     "turn.start": startTurn,
@@ -2388,6 +2413,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn !== undefined) {
         await turn.whenStarted;
         const held = turn.session;
+        const stirred = turn.stirred;
         try {
           if (!turn.ended && !turn.delegated && held !== undefined) {
             // A steer carries its message's files and links into the turn: both agents take them
@@ -2423,9 +2449,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           }
         } catch {
           if (held?.machine !== undefined) return void unconfirmedThere(turn, held);
-          // The agent would not take it: the message gets a turn of its own.
+          // The agent would not take it: the message gets a turn of its own, and the run is as it
+          // was, still waiting if it did.
+          turn.stirred = stirred;
         }
       }
+      waitsStill(String(effect.payload.taskId));
       mustCommit(String(effect.payload.taskId), `${effect.effectId}:requeue`, "message.requeue", {
         messageId,
         ...(givenBefore && { given: true }),
@@ -2457,6 +2486,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
       // An answer goes to the task as a new message; a skip needs none.
       const taskId = String(effect.payload.taskId);
+      waitsStill(taskId);
       mustCommit(taskId, `${turnId}:${requestId}:forward`, "request.forward", {
         turnId,
         requestId,

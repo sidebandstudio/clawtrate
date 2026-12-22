@@ -49,6 +49,9 @@ function changes(kind: WorkItemKind, locations: unknown): ChangedFile[] | undefi
 /** A read's title: it is recorded as Claude Code records one, its file as its detail. */
 const READ_TITLE = "Read";
 
+/** A tool call's work item, by its turn and the agent's id for the call. */
+export const toolItemId = (turnId: string, callId: string): string => `${turnId}:tool:${callId}`;
+
 /** A question consumes text as it arrives, without building a transcript of the turn. */
 export type QuestionChunk = (kind: "message" | "thinking", text: string) => void;
 
@@ -141,16 +144,19 @@ export class TurnUpdates {
           : cleanText(text(update.title) ?? "", WORK_TITLE_MAX_CHARS) ||
             known?.title ||
             "Tool call";
-        const path = read ? (pathsOf(update.locations)[0] ?? known?.detail) : undefined;
+        const named = pathsOf(update.locations);
+        const reads = !read ? undefined : named.length > 0 ? named : known?.reads;
+        const path = read ? (named[0] ?? known?.detail) : undefined;
         const fileChanges = changes(kind, update.locations) ?? known?.changes;
         const item: WorkItemEvent = {
           type: "work_item",
           turnId: this.#turnId,
-          id: `${this.#turnId}:tool:${callId}`,
+          id: toolItemId(this.#turnId, callId),
           kind,
           status: status(update.status) ?? known?.status ?? "running",
           title,
           ...(path === undefined ? {} : { detail: path }),
+          ...(reads === undefined ? {} : { reads }),
           ...(update.rawInput !== undefined
             ? { input: update.rawInput }
             : known?.input !== undefined

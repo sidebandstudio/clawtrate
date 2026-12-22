@@ -1,0 +1,29 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 10:00 AM
+    - group "You":
+      - paragraph: When does my train leave?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: It leaves at 9:15 AM from platform 4.
+    - paragraph:
+      - text: Read
+      - button "Open trip.txt": trip.txt
+    - paragraph: Read seat.txt. It has since been removed.
+    - paragraph: Read hotel.txt. It has changed since.
+    - group: Worked for 4s 3 actions
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: "Otto: It leaves at 9:15 AM from platform 4."
+- status

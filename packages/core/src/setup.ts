@@ -73,22 +73,6 @@ export type ProofRefusalKind =
   | "other-settings"
   | "unchecked";
 
-/** Each refusal's words for the person, the same on a card and for a refused reconnect. */
-export const PROOF_REFUSAL_LINES: Record<ProofRefusalKind, (port: number | null) => string> = {
-  holder: (port) => `Clawtrate couldn't confirm who holds the connection at port ${port}.`,
-  "not-gateway": (port) =>
-    `Clawtrate couldn't match what is listening at port ${port} to this account's OpenClaw profile.`,
-  "not-published": (port) =>
-    `Clawtrate couldn't check this version's module for what is listening at port ${port}.`,
-  folder: (port) =>
-    `OpenClaw's profile folder on this Mac can be changed by others, or isn't where Clawtrate expects it, so Clawtrate doesn't check what is listening at port ${port}.`,
-  replaced: (port) =>
-    `OpenClaw's profile folder on this Mac was replaced since Clawtrate read its settings, so Clawtrate doesn't check what is listening at port ${port}.`,
-  "other-settings": (port) =>
-    `What is listening at port ${port} was started with another OpenClaw settings file than the one Clawtrate read, so Clawtrate can't tell how to connect to it.`,
-  unchecked: (port) => `Clawtrate couldn't check what is listening at port ${port} on this Mac.`,
-};
-
 /** The gateway's service, as the status reports it for this gateway. `none`: it reports no matching unit. */
 export type LookService =
   | "launchagent"

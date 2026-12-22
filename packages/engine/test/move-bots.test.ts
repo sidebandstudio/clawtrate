@@ -35,6 +35,7 @@ import {
 } from "../src/move.ts";
 import { createMachineHub, MOVE_ALLOW_MS } from "../src/remote.ts";
 import { noSubscriptionLine } from "../src/turns/commands.ts";
+import { processStartedAt } from "../src/update.ts";
 import type { Payload } from "../src/types.ts";
 import { ASK_AGAIN_MS, keepWork, MOVE_HELD, MOVE_UNCONFIRMED } from "../src/keep-work.ts";
 import {
@@ -1153,6 +1154,35 @@ describe("moving this computer's bots from the app, on a link held only while th
     expect(begin).toThrow(WORK_HELD);
     writeFileSync(join(work, HOLDER_FILE), JSON.stringify({ pid: 1 }));
     await begin();
+    expect(existsSync(join(work, HOLDER_FILE))).toBe(false);
+  });
+
+  it("F-713 #4463: a holder whose number another program has since taken is taken over, and one that still runs is not", async () => {
+    const work = join(tempDir("app-work-"), "work");
+    setWork(work, { on: true });
+    // Another program runs under this number: the one that started this test's.
+    const startedAt = processStartedAt(process.ppid);
+    expect(startedAt).toBeDefined();
+    const stop = new AbortController();
+    onTestFinished(() => stop.abort());
+    const begin = () =>
+      startWork({ home: work, agents: new Map(), env: {}, signal: stop.signal }).done;
+
+    writeFileSync(join(work, HOLDER_FILE), JSON.stringify({ pid: process.ppid, startedAt }));
+    expect(begin).toThrow(WORK_HELD);
+
+    // The holder ran before a restart, and the system gave its number to that program since.
+    writeFileSync(
+      join(work, HOLDER_FILE),
+      JSON.stringify({ pid: process.ppid, startedAt: startedAt! - 3_600_000 }),
+    );
+    const done = begin();
+    expect(JSON.parse(readFileSync(join(work, HOLDER_FILE), "utf8"))).toEqual({
+      pid: process.pid,
+      startedAt: processStartedAt(process.pid),
+    });
+    stop.abort();
+    await done;
     expect(existsSync(join(work, HOLDER_FILE))).toBe(false);
   });
 

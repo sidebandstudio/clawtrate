@@ -25,6 +25,7 @@ import {
   type TurnContext,
   type MemoryScope,
   type BotReferences,
+  type ReferenceNow,
   type ReferenceOrigin,
 } from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
@@ -120,6 +121,7 @@ import {
 } from "./sidebar.ts";
 import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./task-actions.ts";
 import {
+  MAX_FILES_READ_PER_RUN,
   MAX_ID_CHARS,
   MAX_MESSAGE_LINE_CHARS,
   MAX_NAME_CHARS,
@@ -633,6 +635,11 @@ export type BridgeCommand =
     }
   /** On the engine: what the bot has of the references a person gave it (#3857). */
   | { type: "listBotReferences"; botId: string }
+  /**
+   * On the engine: how the files `names` the person gave the bot stand now, for the answers on
+   * screen that read them (#3867). It reads no other file.
+   */
+  | { type: "checkBotReferences"; botId: string; names: string[] }
   /** On the engine: the text of one file in the bot's `references/`, as it is now. */
   | { type: "readBotReference"; botId: string; name: string }
   /** On the engine: a person's text file put in the bot's `references/` for it to use. */
@@ -1901,6 +1908,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readBotSkill: BotSkillRead;
   addBotSkill: void;
   listBotReferences: BotReferences;
+  checkBotReferences: { files: ReferenceNow[] };
   readBotReference: { name: string; text: string };
   addBotReference: void;
   removeBotReference: void;
@@ -3886,6 +3894,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "listBotReferences":
       return { type: command.type, botId: botId(command.botId) };
+    case "checkBotReferences":
+      if (!Array.isArray(command.names) || command.names.length > MAX_FILES_READ_PER_RUN)
+        throw new Error("invalid file names");
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        names: command.names.map(referenceName),
+      };
     case "readBotReference":
       return { type: command.type, botId: botId(command.botId), name: referenceName(command.name) };
     case "addBotReference":

@@ -558,7 +558,8 @@ describe("migration 35", () => {
     // to do and when it was answered, none; 48 no message from before a question it answers;
     // 51 no passages quoted from replies; 52 no item from before a call of the engine's own;
     // 55 no request a restart closed; 56 no message from before said in a call; 58 nothing heard of
-    // one; 59 no message from before a brief; and 67 no message from before a progress note.
+    // one; 59 no message from before a brief; 67 no message from before a progress note; 85 no
+    // message from before who it is from; and 86 no item from before a given file it read.
     const [messages, items, requests] = others;
     const unreplied = messages?.map((row) => ({
       ...row,
@@ -572,6 +573,8 @@ describe("migration 35", () => {
       brief_json: null,
       progress: null,
       missed_run_json: null,
+      person_id: null,
+      allowed: null,
     }));
     const untimed = items?.map((row) => ({
       ...row,
@@ -581,6 +584,7 @@ describe("migration 35", () => {
       engine_tool: null,
       engine_title: null,
       engine_existed: null,
+      files_read_json: null,
     }));
     const unasked = requests?.map((row) => ({
       ...row,

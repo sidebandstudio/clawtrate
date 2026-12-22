@@ -75,6 +75,7 @@ import {
   REFERENCE_FILES_MAX,
   referenceFiles,
   referenceOrigin,
+  referencesNow,
   removeReferenceFile,
   skillFrom,
   type ListedReference,
@@ -660,6 +661,19 @@ export function botReaders(options: {
     "bot.memory": aboutReadyBot(record, (botId) => listMemory(options, botId)),
     // What the bot has of what a person gave it (#3857).
     "bot.references": aboutReadyBot(record, (botId) => botReferences(options, botId)),
+    // How the files an answer read stand now, for the ones on screen alone (#3867).
+    "bot.references.check": aboutReadyBot(record, (botId, { names }) => {
+      if (
+        !Array.isArray(names) ||
+        names.length > REFERENCE_FILES_MAX ||
+        names.some((name) => typeof name !== "string")
+      )
+        throw new BotError("invalid", asMessage("Name the files to check."));
+      readBot(botsRoot, botId);
+      return {
+        files: referencesNow(join(botsRoot, botId), record.referencesGiven(botId), names),
+      };
+    }),
     // The text of one file the bot was given, as it is now: refused, saying so, once it is gone.
     "bot.reference": aboutReadyBot(record, (botId, payload) => {
       readBot(botsRoot, botId);

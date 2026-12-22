@@ -177,6 +177,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_COMMAND_ARGS` 16: arguments of each pending or settled approval
   - `MAX_CREATIONS` 8: unsettled creations
   - `MAX_FILES_PER_MESSAGE` 20: files per outbox message
+  - `MAX_FILES_READ_PER_RUN` 50: files the person gave the bot that a run read, as many as a bot can be given
   - `MAX_HISTORY_BLOCKS` 300: history blocks per page
   - `MAX_HISTORY_ITEMS` 200: history items
   - `MAX_INTER_SESSION` 64: inter-session messages
@@ -201,6 +202,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_STEERS_PER_RUN` 8: steers a run took in
   - `MAX_STEER_ALIAS_COUNT` 16: steer aliases
   - `MAX_STEPS_PER_TASK` 128: steps per task across its runs
+  - `MAX_TASK_FILES_READ` 100: files read per task across its runs, the newest runs' first kept
   - `MAX_TRACKED_TASKS` 8: followed tasks, counting creations, which is also the most a host may set (`ClientOptions.limits.trackedTasks`; a smaller device sets fewer)
   - `MAX_UNROUTED` 16: unrouted approvals
 
@@ -318,7 +320,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
 
 - **Per task**, count × cap:
 
-  - Runs: 32 runs without their steps, plus 128 steps shared by the task's runs
+  - Runs: 32 runs without their steps, plus 128 steps and 100 files read shared by the task's runs
   - Outbox: 16 outgoing messages
   - Questions: (4 pending + 4 settled) question cards
   - Approvals: (16 pending + 8 settled) approval cards

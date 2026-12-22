@@ -95,6 +95,11 @@
   list-style: none;
 }
 
+/* Room below a file opened from the chat, so the page can start at it when it is the last one. */
+.kn[data-from-chat] {
+  padding-bottom: calc(100dvh - 240px);
+}
+
 .kn-item {
   padding: 10px 12px;
   border-radius: var(--radius-lg);

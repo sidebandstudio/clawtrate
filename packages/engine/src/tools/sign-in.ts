@@ -26,19 +26,19 @@ export const SIGN_IN_WORDS = {
   notFinished: (name: string) => `The ${name} sign-in ended before it was finished.`,
   timedOut: (name: string) => `The ${name} sign-in ran out of time.`,
   couldNotStart: (name: string) => `The ${name} sign-in couldn't start.`,
-  notHere: (name: string) => `${name} isn't on this computer.`,
+  notHere: (name: string) => `${name} isn't on the bot's computer.`,
   needsCode: "This sign-in needs a code. Use Settings › Subscriptions.",
   /** The person ended one in this turn: it doesn't open again until they ask in a new one. */
   endedThisTurn: (name: string) =>
     `The ${name} sign-in was already ended in this turn, so it can't open again now. ` +
     "The person can use Settings › Subscriptions.",
   notTheOwner:
-    "A sign-in page opens only when the owner asks for it in Clawtrate on the computer this bot " +
-    "runs on. Ask there, or use Settings › Subscriptions.",
+    "A sign-in page opens only when the owner asks for it in Clawtrate on the bot's computer. " +
+    "Ask there, or use Settings › Subscriptions.",
   inTerminal: (name: string) =>
-    `Only the person can sign in to ${name}, from Terminal on this computer.`,
+    `Only the person can sign in to ${name}, from Terminal on the bot's computer.`,
   /** The approval card of a bot that asks before changes. */
-  card: (name: string) => `Open ${name}'s sign-in page on this computer`,
+  card: (name: string) => `Open ${name}'s sign-in page on the bot's computer`,
   noAgent: "That agent isn't listed. Call list_subscriptions for the ids.",
   notSetUp: "This engine can't open a sign-in. Use Settings › Subscriptions.",
 } as const;
@@ -152,7 +152,7 @@ const ENDED: readonly SignInOutcome[] = ["stopped", "not-finished", "timed-out"]
 export const signInAgent = defineTool({
   name: "sign_in_agent",
   description:
-    "Opens an agent's sign-in page on the computer this bot runs on, as Sign in in " +
+    "Opens an agent's sign-in page on the bot's computer, as Sign in in " +
     "Settings › Subscriptions does, and waits until the person has finished there. It signs in " +
     "the agent's own subscription, or with subscription a named one of that agent. Call it only " +
     "when the person asks to sign in or agrees to. The person signs in on that page: never ask " +

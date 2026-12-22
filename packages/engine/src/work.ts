@@ -56,6 +56,7 @@ import { HARD_FRAME_BYTES, PING_INTERVAL_MS } from "./server.ts";
 import { startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
 import { engineCard } from "./tools/message-bot.ts";
 import { setEffort } from "./tools/run-settings.ts";
+import { processStartedAt } from "./update.ts";
 import { ENGINE_PROTOCOL, isDeviceName, isOffered } from "./wire/frames.ts";
 import { MAX_CLIENT_FRAME_BYTES } from "./wire/protocol.ts";
 
@@ -316,12 +317,14 @@ function outward(event: AgentEvent, folders: readonly (string | undefined)[]): A
     }
     return path;
   };
-  let { detail } = event;
+  // What it read is this computer's, and the home reads nothing of it.
+  const { reads: _reads, ...rest } = event;
+  let { detail } = rest;
   for (const folder of folders) {
     if (folder !== undefined && detail !== undefined) detail = detail.replaceAll(folder, ".");
   }
   return {
-    ...event,
+    ...rest,
     ...(detail !== undefined && { detail }),
     ...(event.changes && {
       changes: event.changes.map((change) => ({ ...change, path: named(change.path) })),
@@ -389,18 +392,20 @@ function locked<T>(home: string, change: () => T): T {
 }
 
 /**
- * Whether process `pid` runs, asked with signal 0, which sends nothing; another user's does too.
- * shortcut: a pid the system gave another program since its holder stopped reads as running, until
- * that program ends; name the holder by its start too, as `update.ts`'s lock does, if that bites.
+ * Whether the holder still runs: process `pid`, asked with signal 0, which sends nothing (another
+ * user's answers too), started when `startedAt` says. After a restart the system can give its pid
+ * to another program, whose start differs. A holder that wrote no start, or one `ps` can't read,
+ * is taken by its pid alone.
  */
-function running(pid: number): boolean {
+function running(pid: number, startedAt: number | undefined): boolean {
   if (pid < 2) return false;
   try {
     process.kill(pid, 0);
-    return true;
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") return false;
   }
+  const now = startedAt === undefined ? undefined : processStartedAt(pid);
+  return now === undefined || Math.abs(now - startedAt!) <= 2_000;
 }
 
 /**
@@ -409,21 +414,28 @@ function running(pid: number): boolean {
  */
 function holdLink(home: string): () => void {
   const path = join(home, HOLDER_FILE);
-  const holder = (): number | undefined => {
+  const holder = (): { pid: number; startedAt?: number } | undefined => {
     try {
-      return readKept<{ pid: number }>(path, (kept) => Number.isSafeInteger(kept.pid))?.pid;
+      return readKept<{ pid: number; startedAt?: number }>(
+        path,
+        (kept) =>
+          Number.isSafeInteger(kept.pid) &&
+          (kept.startedAt === undefined || Number.isSafeInteger(kept.startedAt)),
+      );
     } catch {
       return undefined;
     }
   };
   locked(home, () => {
-    const pid = holder();
-    if (pid !== undefined && pid !== process.pid && running(pid)) throw new Said(WORK_HELD);
-    writeKept(path, { pid: process.pid });
+    const held = holder();
+    if (held !== undefined && held.pid !== process.pid && running(held.pid, held.startedAt))
+      throw new Said(WORK_HELD);
+    const startedAt = processStartedAt(process.pid);
+    writeKept(path, { pid: process.pid, ...(startedAt !== undefined && { startedAt }) });
   });
   return () => {
     try {
-      locked(home, () => holder() === process.pid && rmSync(path, { force: true }));
+      locked(home, () => holder()?.pid === process.pid && rmSync(path, { force: true }));
     } catch {
       // Left for the next to take over, as one this process held or whose process ended.
     }

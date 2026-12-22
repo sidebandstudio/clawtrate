@@ -2193,3 +2193,190 @@ it("#4244: a change to the bot's setup leaves its Ask stale and off, a choice ma
   expect((await again.reply).error).toBe(false);
   expect(s.fake.sent).toHaveLength(1);
 });
+
+/** The record's later tries of a write that failed twice, held until the test lets each go. */
+function heldRetries(record: EngineRecord): (() => void)[] {
+  const later: (() => void)[] = [];
+  const spy = vi.spyOn(record, "retryLater").mockImplementation((write) => void later.push(write));
+  onTestFinished(() => spy.mockRestore());
+  return later;
+}
+
+for (const [answer, status, state, text] of [
+  ["sent it", 200, "sent", `Sent the email from ${DESK}. Gmail confirmed it.`],
+  [
+    "refused it",
+    400,
+    "not-sent",
+    `Gmail refused to send the email from ${DESK}, so it was not sent.`,
+  ],
+  [
+    "did not confirm it",
+    503,
+    "unconfirmed",
+    `Gmail did not confirm whether the email from ${DESK} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`,
+  ],
+] as const)
+  it(`#4177: when Gmail ${answer} and the card can't be recorded twice in a row, it still ends ${state}, with no restart and nothing sent again`, async () => {
+    const s = await setup();
+    expect(s.grant("ask").status).toBe("accepted");
+    const { taskId, call } = await s.working();
+    const later = heldRetries(s.record);
+    const commit = s.record.commit.bind(s.record);
+    let broken = true;
+    let failed = 0;
+    const spy = vi.spyOn(s.record, "commit").mockImplementation((command) => {
+      if (command.kind === "mail.state" && command.payload.state === state && broken) {
+        failed++;
+        throw new Error("The record could not be written.");
+      }
+      return commit(command);
+    });
+    onTestFinished(() => spy.mockRestore());
+    s.fake.apiStatus = status;
+    const opened = s.asked(taskId);
+    const reply = call(note);
+    const request = await opened;
+    const requestId = String(request.payload.requestId);
+    expect(await s.send(request)).toMatchObject({ ok: true });
+    expect(await reply).toEqual({ text, error: state !== "sent" });
+    expect(failed).toBeGreaterThanOrEqual(2);
+    expect(s.mailOf(taskId, requestId)?.state).toBe("sending");
+
+    // The record writes again: the card ends as Gmail said, and a try after that changes nothing.
+    expect(later.length).toBeGreaterThan(0);
+    broken = false;
+    for (const write of [...later, ...later]) {
+      write();
+      expect(s.mailOf(taskId, requestId)?.state).toBe(state);
+    }
+    expect(s.fake.api.filter((each) => each.endsWith("/messages/send"))).toHaveLength(1);
+    expect(s.history()).toEqual([
+      {
+        capability: "send",
+        outcome: state === "sent" ? "ok" : "failed",
+        count: state === "sent" ? 1 : 0,
+      },
+    ]);
+  });
+
+it("#4177: a call that ends unanswered while the history can't be written closes its card at once, and its row follows as asked", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId } = await s.working();
+  const later = heldRetries(s.record);
+  let broken = true;
+  const begin = s.record.beginConnectionAccess.bind(s.record);
+  const spy = vi.spyOn(s.record, "beginConnectionAccess").mockImplementation((target) => {
+    const finish = begin(target);
+    return (report) => {
+      if (broken) throw new Error("The history could not be written.");
+      finish(report);
+    };
+  });
+  onTestFinished(() => spy.mockRestore());
+  const email = s.direct(taskId, note);
+  email.end();
+  expect(await email.reply).toEqual({
+    text: "Nobody approved the email before this call ended, so it was not sent.",
+    error: true,
+  });
+  const card = s.record.snapshot(taskId).requests.find((each) => each.id === email.requestId);
+  expect([card?.status, card?.action?.mail?.state]).toEqual(["closed", "waiting"]);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "pending", count: 0 }]);
+
+  // The history writes again: the row ends as the call ended, never as a failure.
+  expect(later).toHaveLength(1);
+  broken = false;
+  later[0]!();
+  expect(s.history()).toEqual([{ capability: "send", outcome: "asked", count: 0 }]);
+  expect(s.fake.api).toEqual([]);
+});
+
+it("#4177: a refused Send is kept once under the email's own account, through a rename, and never under another account that took its address", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const phone = await s.pair("Phone");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  const press = (card: StoredEvent) =>
+    s.answer(phone, "request.answer", card, {
+      answer: { optionId: "send" },
+      digest: (card.payload.action as { mail: MailSend }).mail.digest,
+    });
+  expect(await press(request)).toMatchObject({ ok: false });
+  await s.rename("quay@example.com");
+  expect(await press(request)).toMatchObject({ ok: false });
+  // Another account signs in with the address the email shows.
+  s.fake.address = DESK;
+  s.fake.subject = randomUUID();
+  await signInGoogle(
+    s.engine,
+    { kind: "connection.connect", groups: ["mail"] },
+    { remote: false },
+    new AbortController().signal,
+    s.browser,
+  );
+  const second = s.record.view((view) => view.connectionFor(DESK))!.id;
+  expect(second).not.toBe(s.desk);
+  expect(await press(request)).toMatchObject({ ok: false });
+  expect(
+    await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } }),
+  ).toMatchObject({ ok: true });
+  await reply;
+
+  // A card from that address whose call is gone names no account: nothing is kept for it.
+  const mail: MailSend = { ...(request.payload.action as { mail: MailSend }).mail };
+  const left = s
+    .commit("turn.request", {
+      turnId: request.payload.turnId,
+      requestId: "mail-left",
+      kind: "approval",
+      prompt: `Send this email from ${DESK}?`,
+      options: [
+        { id: "send", label: "Send" },
+        { id: "decline", label: "Don't send" },
+      ],
+      status: "open",
+      action: { kind: "access", mail: { ...mail, state: "waiting" } },
+    })
+    .events.find((event) => event.kind === "request.changed")!;
+  expect(await press(left)).toMatchObject({ ok: false });
+
+  expect(s.history()).toEqual([
+    { capability: "send", outcome: "denied", count: 0 },
+    { capability: "send", outcome: "blocked", count: 0 },
+  ]);
+  expect(s.history(second)).toEqual([]);
+  expect(s.fake.api).toEqual([]);
+});
+
+it("#4177: a write the record tries again later stops once it takes, after its last try, and when the record closes", () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const record = testRecord();
+  let tries = 0;
+  record.retryLater(() => {
+    tries++;
+    throw new Error("The record could not be written.");
+  }, [1, 2, 3]);
+  vi.advanceTimersByTime(10);
+  expect(tries).toBe(3);
+  expect(vi.getTimerCount()).toBe(0);
+
+  let took = 0;
+  record.retryLater(() => {
+    if (++took < 2) throw new Error("The record could not be written.");
+  }, [1, 1, 1]);
+  vi.advanceTimersByTime(10);
+  expect(took).toBe(2);
+
+  let closed = 0;
+  record.retryLater(() => void closed++, [5]);
+  record.close();
+  expect(vi.getTimerCount()).toBe(0);
+  vi.advanceTimersByTime(10);
+  expect(closed).toBe(0);
+});

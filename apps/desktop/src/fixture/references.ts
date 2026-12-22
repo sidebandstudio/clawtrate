@@ -5,11 +5,19 @@ import type { BotReferences, BridgeCommand, MemoryItems, ReferenceOrigin } from 
 
 type ReferenceCommand = Extract<
   BridgeCommand,
-  { type: "listBotReferences" | "readBotReference" | "addBotReference" | "removeBotReference" }
+  {
+    type:
+      | "listBotReferences"
+      | "checkBotReferences"
+      | "readBotReference"
+      | "addBotReference"
+      | "removeBotReference";
+  }
 >;
 
 export const REFERENCE_COMMANDS: readonly string[] = [
   "listBotReferences",
+  "checkBotReferences",
   "readBotReference",
   "addBotReference",
   "removeBotReference",
@@ -74,6 +82,13 @@ export function referenceCommands(
             })),
           } satisfies BotReferences;
         }
+        case "checkBotReferences":
+          return {
+            files: command.names.flatMap((name) => {
+              const file = kept.get(name);
+              return file ? [{ name, addedAt: file.addedAt, now: "here" as const }] : [];
+            }),
+          };
         case "readBotReference": {
           const file = kept.get(command.name);
           if (!file) throw new Error(GONE);
