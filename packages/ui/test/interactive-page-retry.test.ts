@@ -1,6 +1,6 @@
 // An interactive page whose runtime failed to load: Try again loads it again, and the page starts.
-// And one that is only slow: it says it didn't start, and is drawn once it does (#4288). Mounted
-// through the real component; the runtime's chunk is a stand-in whose first load fails.
+// And one that is only slow: it says it hasn't started yet, and is drawn once it does (#4288).
+// Mounted through the real component; the runtime's chunk is a stand-in whose first load fails.
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -97,7 +97,7 @@ describe("an interactive page whose runtime didn't load", () => {
 });
 
 describe("an interactive page that starts after its time", () => {
-  it("#4288: a page held past the limit says it didn't start, and is drawn once it starts", async () => {
+  it("#4288: a page held past the limit says it hasn't started yet, and is drawn once it starts", async () => {
     loads.failing = 0;
     vi.useFakeTimers();
     const { PageSurface } = await import("../src/work/InteractivePage.tsx");
@@ -128,7 +128,7 @@ describe("an interactive page that starts after its time", () => {
     expect(frames()).toHaveLength(1);
     await act(async () => void vi.advanceTimersByTime(10_000));
     expect(all((node) => node.props.role === "status").map(text)).toEqual([
-      "The page didn’t start. Try again",
+      "This page hasn’t started yet. Try again",
     ]);
     // Still starting at the size it had, so a start that comes later is this page's.
     expect(frames()).toHaveLength(1);

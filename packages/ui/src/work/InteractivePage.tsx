@@ -348,7 +348,7 @@ export function PageSurface({
         title={title}
         srcDoc={runtime.frame}
       />
-      {slow && note("The page didn’t start.")}
+      {slow && note("This page hasn’t started yet.")}
     </>
   );
 }
