@@ -33,7 +33,7 @@ import {
 import { MailCardView } from "./MailCard.tsx";
 import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
-import { availableMac, engineMachine, machineName } from "../format.ts";
+import { allowedOn, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
@@ -528,7 +528,11 @@ function PendingApproval({
   const alwaysButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const phase = decisionPhase(card);
-  const sendable = sendableDecisions(card, whole !== null && fullOpen);
+  // The engine takes an allow of such a card from its owner's own app alone: here it only declines.
+  const elsewhere = card.ownerOnly === true ? allowedOn(env.connection) : undefined;
+  const sendable: ReadonlySet<ApprovalDecision> = elsewhere
+    ? new Set(["deny"])
+    : sendableDecisions(card, whole !== null && fullOpen);
   const name = env.bot?.name ?? "The bot";
   // Without approval access nothing here decides: no button, no shortcut, no command.
   const away = env.connection.engine === true && !env.connected;
@@ -810,6 +814,9 @@ function PendingApproval({
                 </button>
               </span>
             </div>
+          )}
+          {elsewhere && (
+            <p className="request-ended">This can only be allowed in Clawtrate on {elsewhere}.</p>
           )}
           {!formShown && (
             <>

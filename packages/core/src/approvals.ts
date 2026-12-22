@@ -301,6 +301,8 @@ export type ApprovalCard = {
   plugin: PluginApprovalDetail | null;
   /** On the engine, what the approval asks to do, when its agent's call showed it. */
   action?: ApprovalAction;
+  /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
+  ownerOnly?: true;
   systemAgent: SystemAgentApprovalDetail | null;
   /** The approval's `scope` (message send, payment, external post, standing grant), as sent. */
   scope: unknown;
