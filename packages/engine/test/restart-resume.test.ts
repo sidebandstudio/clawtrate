@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   openRecord,
@@ -909,13 +909,33 @@ describe("a start that does not end up the engine", () => {
 });
 
 describe("an attempt's phase", () => {
-  it("is on disk once its commit returns: the record flushes each commit (synchronous FULL)", () => {
-    const db = openDatabase(join(tempDir("engine-durable-"), "record.sqlite"), { exclusive: true });
-    try {
-      expect(db.prepare("PRAGMA synchronous").get()).toEqual({ synchronous: 2 });
-      expect(db.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
-    } finally {
-      db.close();
-    }
-  });
+  it.each([
+    ["on a Mac into the drive itself, checkpoints too (fullfsync)", "darwin", 1],
+    ["elsewhere by fsync, which reaches the drive there", "linux", 0],
+  ] as const)(
+    "#4286: is on disk once its commit returns: the record flushes each commit (synchronous FULL), %s",
+    (_, platform, full) => {
+      const path = join(tempDir("engine-durable-"), "record.sqlite");
+      // As the engine runs, without the unit tests' CLAWTRATE_TEST_NO_FULLFSYNC.
+      vi.stubGlobal(
+        "process",
+        Object.create(process, { platform: { value: platform }, env: { value: {} } }),
+      );
+      onTestFinished(() => {
+        vi.unstubAllGlobals();
+      });
+      const db = openDatabase(path, { exclusive: true });
+      try {
+        // The connection's own settings, so every commit and checkpoint on it uses them.
+        expect(db.prepare("PRAGMA synchronous").get()).toEqual({ synchronous: 2 });
+        expect(db.prepare("PRAGMA journal_mode").get()).toEqual({ journal_mode: "wal" });
+        expect(db.prepare("PRAGMA fullfsync").get()).toEqual({ fullfsync: full });
+        expect(db.prepare("PRAGMA checkpoint_fullfsync").get()).toEqual({
+          checkpoint_fullfsync: full,
+        });
+      } finally {
+        db.close();
+      }
+    },
+  );
 });
