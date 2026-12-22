@@ -1092,6 +1092,28 @@ describe("reads", () => {
     ]);
   });
 
+  it("#4355: with the brief of a task a bot started removed, the person's message there is still theirs in search", () => {
+    const record = testRecord();
+    const parent = newTask(record, 1000, "bot-1", "Plans");
+    const startedBy = { botId: "bot-1", taskId: parent };
+    const started = run(record, "task.start", { botId: "bot-1", text: "Prune", startedBy }, 1100);
+    const own = taskIdOf(started);
+    const search = (text: string) =>
+      (
+        record.readers()["messages.search"]!({ text }) as {
+          value: { hits: { messageId: string; role: string }[] };
+        }
+      ).value.hits;
+    const [brief] = search("Prune");
+    expect(brief!.role).toBe("bot");
+    expect(run(record, "queued.cancel", { messageId: brief!.messageId }, 1200)).toMatchObject({
+      receipt: { status: "accepted" },
+    });
+    expect(search("Prune")).toEqual([]);
+    say(record, own, "I feed the ferns myself", 1300);
+    expect(search("ferns")).toMatchObject([{ role: "person" }]);
+  });
+
   it("pages archived tasks by a cursor, so a restore between pages skips none", () => {
     const record = testRecord();
     const read = (payload: Record<string, unknown>) => {

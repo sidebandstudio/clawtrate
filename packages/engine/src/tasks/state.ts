@@ -97,11 +97,11 @@ const shown = (row: string): string => `trim(${row}.text || ' ' || ${fileNames(r
 
 /**
  * The brief of a task its own bot started, as SQL on the joined messages and tasks rows: the task's
- * first message, in the person's place but sent by no person, routine or other bot. The app's chat
- * draws the same message as the bot's brief.
+ * first message, in the person's place but sent by no person, routine or other bot. A person's own
+ * message there stays theirs, also once the brief is removed and theirs is the first.
  */
 const BRIEF = `(tasks.started_by_bot = tasks.bot_id AND messages.role = 'person'
-  AND messages.check_in_id IS NULL AND messages.from_bot IS NULL
+  AND messages.check_in_id IS NULL AND messages.from_bot IS NULL AND messages.by_client = 0
   AND messages.ordinal = (SELECT MIN(first.ordinal) FROM messages AS first
     WHERE first.task_id = messages.task_id))`;
 
