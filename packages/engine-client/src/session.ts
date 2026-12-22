@@ -63,8 +63,8 @@ export interface Viewer {
   policy: BridgePolicy;
   /** The key of a task this viewer has open; any other throws. */
   mine(key: string): string;
-  /** Opens a task for this viewer, within its limit. */
-  open(key: string): void;
+  /** Opens a task for this viewer, within its limit. A `spare` one is closed when another needs room. */
+  open(key: string, spare?: boolean): void;
   close(key: string): void;
   /** A task this viewer creates counts against its limit from the start, and is open once made. */
   created(make: () => Promise<string>): Promise<{ key: string }>;
@@ -131,6 +131,8 @@ export function createEngineSession(
   recovery?: StartRecovery,
 ): BridgeSession {
   const opened = new Set<string>();
+  /** The open tasks held only while there is room, the oldest first. */
+  const spares = new Set<string>();
   const limit = Math.min(policy.maxOpenTasks ?? MAX_VIEWER_OPEN_TASKS, MAX_VIEWER_OPEN_TASKS);
   let creating = 0;
   let inFlight = 0;
@@ -138,6 +140,8 @@ export function createEngineSession(
   const gone = new AbortController();
 
   const checkRoom = () => {
+    const [spare] = spares;
+    if (spare !== undefined && opened.size + creating >= limit) viewer.close(spare);
     if (opened.size + creating >= limit) {
       throw new Error(`A view can hold ${limit} tasks open at once.`);
     }
@@ -151,13 +155,17 @@ export function createEngineSession(
       if (!opened.has(key)) throw new Error(NOT_OPEN_IN_VIEW);
       return key;
     },
-    open(key) {
-      if (opened.has(key)) return;
-      checkRoom();
-      opened.add(key);
-      client.follow(key);
+    open(key, spare = false) {
+      if (!opened.has(key)) {
+        checkRoom();
+        opened.add(key);
+        client.follow(key);
+      }
+      if (spare) spares.add(key);
+      else spares.delete(key);
     },
     close(key) {
+      spares.delete(key);
       if (!opened.delete(key)) return;
       if (viewer.call?.key === key) viewer.call.leave();
       if (viewer.mac?.key === key) viewer.mac.leave();
@@ -210,6 +218,7 @@ export function createEngineSession(
       viewer.mac?.leave();
       for (const key of opened) client.unfollow(key);
       opened.clear();
+      spares.clear();
       viewer.transfers.release(viewer);
       viewer.pages.marks.clear();
       gone.abort();

@@ -162,7 +162,7 @@ import { useNothingNew } from "./nothing-new.ts";
 import { FindBar } from "./Find.tsx";
 import { contextWords, daysAgo, fullDate, machineName, stampTime } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
-import { ArrowDownIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
+import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
@@ -194,6 +194,7 @@ import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
 import { JUMP_OPENED, openFoldsAround } from "./folds.ts";
 import { NewerContext, NewerNote, type Newer } from "./search/found.tsx";
+import { onReturn, readingLine, tookReturn, waitingFor, type WayBack } from "./return-place.ts";
 import { foldCalls } from "./calls.ts";
 import { CallRow, type OpenedCalls } from "./CallRow.tsx";
 import { CallLayer, CallProvider } from "./Call.tsx";
@@ -587,13 +588,6 @@ function drawnBefore(
 /** How long after the reader stops scrolling their place goes to the host. */
 const PLACE_WAIT_MS = 400;
 
-/** Where a transcript's reading line is drawn: just under the band at its top. */
-function readingLine(element: HTMLElement): number {
-  const inner = element.firstElementChild;
-  const band = inner ? Number.parseFloat(getComputedStyle(inner).paddingTop) || 0 : 0;
-  return element.getBoundingClientRect().top + band;
-}
-
 /**
  * The scrolling transcript of one task. Mounted per task, so opening a task
  * starts at its latest message. New output follows only a reader who is already
@@ -784,10 +778,14 @@ const TranscriptView = memo(function TranscriptView({
   const contentSize = `${items.length}:${itemIdentity(items.at(-1)?.id)}:${live.signature}${studio}`;
   // A skill note, folded or not, and a failed run's hidden error row are not new activity (F-560, #1277).
   const activity = `${activitySignature(items, live.echoes, live.signature)}${studio}`;
-  // The kept view of this chat opens where its reader was (`ConnectionState.saved`), not at the end.
-  const [opensAt] = useState(() =>
-    connection.saved?.tasks.includes(task.key) ? (connection.saved.place ?? null) : null,
-  );
+  // The kept view of this chat opens where its reader was (`ConnectionState.saved`), not at the end;
+  // and so does a chat gone back to from a search result (`returnTo`).
+  const [opensAt] = useState(() => {
+    const back = waitingFor(task.key);
+    if (back) return back.place;
+    return connection.saved?.tasks.includes(task.key) ? (connection.saved.place ?? null) : null;
+  });
+  useEffect(() => tookReturn(task.key), [task.key]);
   const [atEnd, setAtEnd] = useState(opensAt === null);
   // The first message drawn, or null once all are: the newest first, down to the kept place.
   const [firstDrawn, setFirstDrawn] = useState(() => {
@@ -1113,20 +1111,43 @@ const TranscriptView = memo(function TranscriptView({
     if (atEnd) follow();
   }, [contentSize, atEnd, follow]);
 
-  // Opened where the reader of the kept view was: that message at the reading line, as far from it as
-  // it was; the window's start when the kept window no longer holds it. The place is held from here.
+  /** To where a reader was: that message at the reading line, as far from it as it was. */
+  const toPlace = useCallback(
+    (place: { item: string; offset: number }) => {
+      const element = scroller.current;
+      if (!element) return;
+      const turn = element.querySelector(`[data-item="${CSS.escape(place.item)}"]`);
+      if (turn) openFoldsAround(turn);
+      if (turn === null) element.scrollTop = 0;
+      else {
+        prepareHistoryJump(turn);
+        element.scrollTop += turn.getBoundingClientRect().top - readingLine(element) - place.offset;
+      }
+      pinAt(null);
+    },
+    [pinAt],
+  );
+  // Opened where the reader of the kept view was; at the window's start when the kept window no
+  // longer holds it. The place is held from here.
   useLayoutEffect(() => {
-    const element = scroller.current;
-    if (!element || opensAt === null) return;
-    const turn = element.querySelector(`[data-item="${CSS.escape(opensAt.item)}"]`);
-    if (turn) openFoldsAround(turn);
-    if (turn === null) element.scrollTop = 0;
-    else {
-      prepareHistoryJump(turn);
-      element.scrollTop += turn.getBoundingClientRect().top - readingLine(element) - opensAt.offset;
-    }
-    pinAt(null);
-  }, [opensAt, pinAt]);
+    if (opensAt !== null) toPlace(opensAt);
+  }, [opensAt, toPlace]);
+  // Back from a search result in this same chat to where the reader was, or to the latest message
+  // when they were following it.
+  useEffect(
+    () =>
+      onReturn((key, place) => {
+        if (key !== task.key) return false;
+        if (place === null) jumpToLatest();
+        else {
+          toPlace(place);
+          following.current = false;
+          setAtEnd(false);
+        }
+        return true;
+      }),
+    [task.key, jumpToLatest, toPlace],
+  );
   useHoldPlace(scroller, following, followTop, follow, firstDrawn);
 
   // Drawing more history moves just the start of the window. Keep the previous rows
@@ -2125,6 +2146,7 @@ export function Conversation({
   machine = null,
   revealing = false,
   newer = null,
+  wayBack = null,
 }: {
   /** When the rail is hidden, its notice fits above the composer without moving the field. */
   aboveComposer?: ReactNode;
@@ -2137,6 +2159,8 @@ export function Conversation({
   revealing?: boolean;
   /** A newer message says what a result shown here was searched for. */
   newer?: Newer | null;
+  /** The way back from a result shown here to the chat it was opened from. */
+  wayBack?: WayBack | null;
   task: Task | null;
   bot: Bot | undefined;
   taskCount: number;
@@ -3075,6 +3099,21 @@ export function Conversation({
           </PageRequestContext.Provider>
         </ReplyCache.Provider>
       </SentLinkActionsContext.Provider>
+      {wayBack &&
+        transcriptWrap &&
+        createPortal(
+          <button
+            type="button"
+            className="way-back"
+            title={wayBack.label}
+            onClick={wayBack.go}
+            data-testid="way-back"
+          >
+            <ArrowLeftIcon />
+            <span>{wayBack.label}</span>
+          </button>,
+          transcriptWrap,
+        )}
       {aboveComposer}
       {hasComposer ? createPortal(notes, notesHost) : notes}
       {task && bot && hasComposer && (

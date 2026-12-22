@@ -1253,8 +1253,10 @@ textarea {
 }
 
 /* The shell's .jump-latest: a pill centred over the foot of the transcript,
-   shown when new output lands while the reader is elsewhere. */
-.jump-latest {
+   shown when new output lands while the reader is elsewhere. The way back from
+   a search result is the same pill, over its top. */
+.jump-latest,
+.way-back {
   position: absolute;
   bottom: 10px;
   left: 50%;
@@ -1273,7 +1275,8 @@ textarea {
   transform: translateX(-50%);
 }
 
-.jump-latest .icon {
+.jump-latest .icon,
+.way-back .icon {
   width: 13px;
   height: 13px;
   color: var(--text-muted);

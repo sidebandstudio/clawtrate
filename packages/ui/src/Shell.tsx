@@ -10,6 +10,7 @@ import {
   type ClawtrateState,
   type HostInfo,
   type NoticeTarget,
+  type Task,
   type Transcript,
 } from "@clawtrate/core";
 import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
@@ -160,6 +161,15 @@ import {
   unfound,
   type Newer,
 } from "./search/found.tsx";
+import {
+  placeIn,
+  returnTo,
+  WAY_BACK_WORDS,
+  type ReturnPlace,
+  type WayBack,
+} from "./return-place.ts";
+import { onComposerSent } from "./Composer.tsx";
+import { onReadingSent } from "./work/reading-ask.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
@@ -523,12 +533,24 @@ export function Shell({
     /** Its chat has been shown since: leaving it then ends the mark. */
     shown: boolean;
   } | null>(null);
+  /** The chat a result was opened from and the reader's place in it, while the way back shows. */
+  const [left, setLeft] = useState<{
+    botId: string;
+    task: Task;
+    /** The task's list held it: gone from there, the chat is gone. */
+    listed: boolean;
+    place: ReturnPlace;
+    /** The chat the result is in, and whether it has been shown: leaving it then ends the way back. */
+    at: string;
+    shown: boolean;
+  } | null>(null);
   // On another machine, confirmed: what "Show in chat" or a search said, and a message still to be
   // shown, go; a reveal begun on the machine before does nothing from then on, even back there.
   const stillOnMachine = useMachineChange(lastVerified, () => {
     setChatNote("");
     setReveal(null);
     setLanded(null);
+    setLeft(null);
   });
   // Another machine can still make a bot while this one is offline or read-only.
   const multipleHomes = !!state.botHomes;
@@ -964,16 +986,31 @@ export function Shell({
     [send, setRefusal, bridge, botHomeId],
   );
   const shown = useRef<string | null>(null);
+  // Known before the effect below closes the chat a result was opened from.
+  const leftKey = left && left.task.key !== left.at ? left.task.key : null;
+  const heldOpen = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    heldOpen.current = leftKey;
+  }, [leftKey]);
+  /** Done showing a task: closed, or kept while there is room when the way back goes to it. */
+  const doneWith = useCallback(
+    (key: string) =>
+      void send(
+        heldOpen.current === key
+          ? { type: "openSession", key, preview: true, spare: true }
+          : { type: "closeSession", key },
+      ).catch(() => {}),
+    [send],
+  );
   useEffect(() => {
     if (!taskKey) return;
     shown.current = taskKey;
     void open(taskKey);
     return () => {
       shown.current = null;
-      if (bridge.getState().botHomeId === botHomeId)
-        void send({ type: "closeSession", key: taskKey });
+      if (bridge.getState().botHomeId === botHomeId) doneWith(taskKey);
     };
-  }, [taskKey, send, open, bridge, botHomeId]);
+  }, [taskKey, doneWith, open, bridge, botHomeId]);
   // File cards can read only an open task. Preview keeps the run's task open
   // without replacing the chat this window remembers.
   const runKey = routines?.run && "sessionKey" in routines.run ? routines.run.sessionKey : null;
@@ -982,10 +1019,23 @@ export function Shell({
     if (!previewKey) return;
     void open(previewKey, true);
     return () => {
-      if (bridge.getState().botHomeId === botHomeId)
-        void send({ type: "closeSession", key: previewKey });
+      if (bridge.getState().botHomeId === botHomeId) doneWith(previewKey);
     };
-  }, [previewKey, open, send, bridge, botHomeId]);
+  }, [previewKey, open, doneWith, bridge, botHomeId]);
+  // The chat a result was opened from stays open while the way back shows, so the messages read
+  // there are still held on going back; it closes once the way back ends anywhere else, or when
+  // another task needs its room.
+  // On another machine it is not open, and nothing is sent there. Shown now, as this chat or as a
+  // routine's run, it is that one's to close.
+  const openLeft = useRef<{ key: string; still: () => boolean } | null>(null);
+  useEffect(() => {
+    const was = openLeft.current;
+    if (was?.key === leftKey) return;
+    const still = () => stillOnMachine() && bridge.getState().botHomeId === botHomeId;
+    openLeft.current = leftKey === null ? null : { key: leftKey, still };
+    if (was === null || was.key === taskKey || was.key === previewKey || !was.still()) return;
+    void send({ type: "closeSession", key: was.key });
+  }, [leftKey, taskKey, previewKey, send, bridge, botHomeId, stillOnMachine]);
   // What the engine found to bring over, read when the first run opens, and again on each engine
   // the app connects to (a machine set up from here is another); the run itself is held here, so it
   // carries on after its sheet is closed.
@@ -1123,6 +1173,36 @@ export function Shell({
       readTask(taskKey, true);
     } else if (taskUnread && marker === null) readTask(taskKey, false);
   }, [taskKey, taskUnread, marker, connectedNow, savedView, readTask, conversationVisible]);
+  // The engine leaves a task some window holds open as it is read. The chat left for a result is
+  // held open unseen, so what arrives there marks it unread; going back reads it.
+  const leftChat = leftKey === null ? undefined : state.transcripts[leftKey];
+  const leftNews =
+    leftChat?.status === "ready"
+      ? [
+          leftChat.items.findLast((item) => item.role === "assistant" && item.messageId)?.id,
+          ...[...leftChat.approvals, ...leftChat.questions].map((each) => each.id),
+        ]
+      : null;
+  const newsSeen = useRef<{ key: string; ids: ReadonlySet<string | undefined> } | null>(null);
+  const newsNow = leftNews && JSON.stringify(leftNews);
+  useEffect(() => {
+    if (leftKey === null) newsSeen.current = null;
+    if (leftKey === null || newsNow === null) return;
+    const ids = JSON.parse(newsNow) as (string | undefined)[];
+    const seen = newsSeen.current;
+    newsSeen.current = { key: leftKey, ids: new Set(ids) };
+    if (seen?.key !== leftKey || ids.every((id) => seen.ids.has(id))) return;
+    // In a routine's run it is on the screen.
+    const { connection } = bridge.getState();
+    if (leftKey === previewKey || !connection.canWrite) return;
+    void send({
+      type: "markTask",
+      key: leftKey,
+      unread: true,
+      opened: false,
+      stamp: gatewayStamp(connection),
+    }).catch(() => {});
+  }, [leftKey, previewKey, newsNow, send, bridge]);
   const visibleRef = useRef(conversationVisible);
   useEffect(() => {
     visibleRef.current = conversationVisible;
@@ -1343,9 +1423,11 @@ export function Shell({
   const briefShell = useMemo<BriefShell>(
     () => ({
       openRoutine: (routine) => openRoutineNow.current(routine),
-      shownTask: () => shown.current,
+      closeTask: (key) => {
+        if (shown.current !== key) doneWith(key);
+      },
     }),
-    [],
+    [doneWith],
   );
   useEffect(() => {
     if (!routinesLinkRef) return;
@@ -1427,6 +1509,7 @@ export function Shell({
   );
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
+  const chatShown = !routinesOpen && !settingsShown && (!onePane || view === "detail");
   const openFromSearch = useCallback(
     (target: SearchTarget, term = "", pressed = true) => {
       setSearchTerm(term);
@@ -1469,6 +1552,24 @@ export function Shell({
         setWorkTab("files");
         setPanel(true);
         return;
+      }
+      if (target.kind === "message") {
+        // Where the reader is, read before the chat changes. From a result whose way back still
+        // shows, it stays the one from before it; from a screen that is no chat, there is none.
+        const scroller = mainRef.current?.querySelector<HTMLElement>(".transcript");
+        const from =
+          chatShown && !agentsPageOpen && bot && task && scroller
+            ? {
+                botId: bot.id,
+                task,
+                listed: (state.tasksByBot[bot.id] ?? []).some((each) => each.key === task.key),
+                place: placeIn(scroller),
+              }
+            : null;
+        setLeft(
+          (now) =>
+            from && { ...(now?.at === from.task.key ? now : from), at: target.key, shown: false },
+        );
       }
       // Settings closes with no focus of its own a frame later: focus is given below, in the press.
       if (settingsShown) closeSettingsNow.current?.();
@@ -1526,7 +1627,11 @@ export function Shell({
       drawerOpen,
       setPanel,
       state.routines,
-      bot?.id,
+      state.tasksByBot,
+      bot,
+      task,
+      chatShown,
+      agentsPageOpen,
       setWorkTab,
     ],
   );
@@ -1610,7 +1715,6 @@ export function Shell({
 
   // The mark stays while its chat is the one shown: another chat, Routines, Settings or the list
   // opened after it ends it, and coming back shows none.
-  const chatShown = !routinesOpen && !settingsShown && (!onePane || view === "detail");
   useEffect(() => {
     if (!landed || taskKey === null) return;
     if (landed.key === taskKey && chatShown) {
@@ -1675,6 +1779,49 @@ export function Shell({
       },
     [mention, landed],
   );
+
+  // The way back from a result ends once another chat is opened, or a message is sent in this one.
+  useEffect(() => {
+    if (!left || taskKey === null) return;
+    if (left.at === taskKey) {
+      if (!left.shown) setLeft({ ...left, shown: true });
+    } else if (left.shown) setLeft(null);
+  }, [left, taskKey]);
+  useEffect(() => {
+    const sent = (key: string) => setLeft((now) => (now?.at === key ? null : now));
+    const stops = [onComposerSent(sent), onReadingSent(sent)];
+    return () => stops.forEach((stop) => stop());
+  }, []);
+  const leftBot = left ? selection.listed.find((each) => each.id === left.botId) : undefined;
+  const leftTasks = leftBot && state.tasksByBot[leftBot.id];
+  /** The chat's name now: its bot's for the main one. Undefined once the chat is gone. */
+  const leftName =
+    left && leftBot
+      ? botMainConversation(leftBot.id, leftTasks).key === left.task.key
+        ? leftBot.name
+        : (leftTasks?.find((each) => each.key === left.task.key)?.title ??
+          (left.listed ? undefined : left.task.title))
+      : undefined;
+  const wayBack: WayBack | null =
+    left && leftName !== undefined && left.at === taskKey
+      ? {
+          label: left.at === left.task.key ? WAY_BACK_WORDS.here : WAY_BACK_WORDS.chat(leftName),
+          go: () => {
+            // Where it is drawn, the chat goes back to the place at once; else it opens there.
+            returnTo(left.task.key, left.place);
+            flushSync(() => {
+              setLeft(null);
+              setReveal(null);
+              setLanded(null);
+              if (left.at !== left.task.key)
+                selection.selectTask(left.botId, left.task.key, left.listed ? null : left.task);
+            });
+            // Within the press, never later: the chat takes focus, and its unsent words stay.
+            const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
+            if (canFocus(shown)) shown.focus({ preventScroll: true });
+          },
+        }
+      : null;
 
   // The way between a step and its file (work-pane.md, section 10).
   const runs = transcript?.runs;
@@ -2226,6 +2373,7 @@ export function Shell({
                         machine={lastVerified}
                         revealing={reveal !== null && reveal.key === taskKey}
                         newer={newer}
+                        wayBack={wayBack}
                         task={task}
                         bot={bot}
                         taskCount={selection.tasks.length}
