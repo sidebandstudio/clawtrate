@@ -870,15 +870,12 @@ describe("#3973: one rule per class, on the buttons' paths", () => {
       entries(runtime).some((each) => each.name === "studio"),
     );
     const first = idOf(runtime, "studio");
+    const session = runtime.pairings().get(first);
 
     await pressCode(runtime, { type: "otherComputerConnect", text: await studio.link() });
-    await until(runtime.client.store, () =>
-      entries(runtime).some(
-        (each) => each.kind === "code" && each.id !== first && each.name === "studio",
-      ),
-    );
-    expect(entries(runtime).map((each) => [each.kind, each.name, each.current])).toEqual([
-      ["code", "studio", true],
+    expect(runtime.pairings().get(first)).not.toBe(session);
+    expect(entries(runtime).map((each) => [each.id, each.kind, each.name, each.current])).toEqual([
+      [first, "code", "studio", true],
     ]);
   });
 

@@ -80,7 +80,7 @@ export type KeptComputer = {
   called?: string;
   current: boolean;
   engineId?: string;
-  /** Its bot home's id, once a new code took an ended session's place; else its pairing's. */
+  /** Its bot home's id, once a new code took an earlier session's place; else its pairing's. */
   id?: string;
   /** Its session ended because another engine answered at its address (`BotHome.replaced`). */
   replaced?: true;
@@ -825,11 +825,15 @@ export async function withOtherComputer(
   };
   const focus = (next: Remote | null) => {
     if (focused === next) return;
+    // The same computer on a new session keeps its id, so no window opens its chat again by itself.
+    const again = next !== null && focused?.id === next.id;
     focused = next;
     if (next) last = next;
     for (const held of sessions) {
+      const open = again ? [...held.inner.openTasks()] : [];
       held.inner.dispose();
       held.inner = sessionOf(held.policy, held.recovery);
+      for (const key of open) void held.inner.apply({ type: "openSession", key }).catch(() => {});
     }
     refresh();
   };
@@ -1164,8 +1168,9 @@ export async function withOtherComputer(
         : before.client.state.connection.status === "connected"
           ? "connected"
           : "away";
-    // Connected again: the same computer in the list, by its id and its name.
-    if (before !== null && (before === asked || ended(before))) {
+    // Connected again: the same computer in the list, by its id and its name, so what is kept by
+    // that id here, as a bot's notifications off, stays its own.
+    if (before !== null) {
       kept.id = before.id;
       kept.name = before.kept.name;
     }
@@ -1193,9 +1198,8 @@ export async function withOtherComputer(
     if (closed) return { kind: "connected" };
     const gone = before !== null && remotes.get(before.id) === before ? before : null;
     if (gone) {
+      // The new one takes its place in the list, by its id.
       gone.stop();
-      // One connected again keeps its id, and so its place.
-      if (gone.id !== kept.id) remotes.delete(gone.id);
       // Let go there once this pairing is kept; until then, it is what the next launch reads.
       if (ended(gone)) gone.client.stop();
       else if (saved) void revoke(gone.client, gone.kept.device.id);
