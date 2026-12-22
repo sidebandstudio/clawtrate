@@ -2623,6 +2623,11 @@ export interface JoinRequest {
 export interface ShellWork {
   /** It has joined an engine, and isn't leaving it. */
   joined: boolean;
+  /**
+   * The computer it joined, in full as that engine named it as it joined; absent from an engine
+   * not told its name, a join kept before it, and an engine before it.
+   */
+  computer?: string;
   move?: ShellMove;
 }
 

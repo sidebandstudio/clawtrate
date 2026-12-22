@@ -36,6 +36,9 @@ import type { Decider, Payload, Projector } from "./types.ts";
 import { isOffered } from "./wire/frames.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
+// These words stay as they are: the home's go on the wire, where a machine of any version matches
+// on them. The app is shown them as `moveWords` (`keep-work.ts`) says them, naming each computer.
+
 /** Why a move can't start: this computer has joined no engine, or is leaving it. */
 export const MOVE_NOT_JOINED = "This computer hasn't joined an engine to move its bots to.";
 /** Why a move can't start: joined, but its link to that engine isn't up now. */
@@ -95,6 +98,9 @@ export const MOVE_OTHER_JOIN =
   "That bot is already on the computer it moved to, but this computer has left that one. Open Clawtrate there, choose the bot's subscription and turn its routines on.";
 export const MOVE_UNKNOWN_JOIN =
   "This computer can't confirm where that bot went. Check the computer it moved to. If the bot is there, choose its subscription and turn its routines on.";
+/** A home from before 0.2.190 can't finish the move of a bot dropped before joins were kept. */
+export const MOVE_UPDATE_THERE =
+  "Update Clawtrate on the computer that bot moved to, then move it again.";
 
 /** A refusal in this file's own words: what the home tells the machine, and the machine its app. */
 export class MoveRefused extends Error {}
@@ -559,6 +565,13 @@ export async function moveOut(
       bot: unknown ? { agent: bot.agent } : bot,
       tasks,
       ...(dropped && { dropped }),
+    }).catch((error: unknown) => {
+      // A home from before 0.2.190 refuses a bot's part without its settings, in words of its
+      // own, such as MOVE_NOT_TAKEN. A lost link and the home's allowing keep theirs.
+      const kept = [MOVE_LOST, MOVE_NOT_ALLOWED, MOVE_TOO_MANY];
+      if (unknown && error instanceof Error && !kept.includes(error.message))
+        throw new MoveRefused(MOVE_UPDATE_THERE);
+      throw error;
     });
     // A person at home removed it after it was dropped here: it stays in neither place.
     if (dropped && isObject(landed) && landed.removed === true) {

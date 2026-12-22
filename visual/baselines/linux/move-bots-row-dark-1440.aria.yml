@@ -25,7 +25,7 @@
   - heading "This Mac Your bots" [level=3]
   - text: Bots work while this Mac is on. Running
   - button "Bring your bots over None found on this Mac yet"
-  - button "Move bots They go to the computer this one joined, and keep working here."
+  - button "Move bots They go to office, and keep working on this Mac."
   - heading "Phones and other apps" [level=4]
   - text: Connecting a phone isn't available yet.
   - region "Paired devices":

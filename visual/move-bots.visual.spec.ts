@@ -1,7 +1,7 @@
 // Moving this computer's bots to the engine it joined (#2535), from Settings › Computers. On this
 // computer: Move bots, Choose, a move waiting for that engine to allow it, one going, one stopped
 // with the engine's words and Move again, one that went, and one that went but for a bot removed
-// on the computer this one joined. On the engine the bots go to: letting
+// on the computer it joined. On the engine the bots go to: letting
 // a computer that joined it, linked while its move waits, bring some of its bots. The engine's frames are the test's, shaped as the
 // engine's shell carries them. Every name is made up.
 import { test, type Page } from "@playwright/test";
@@ -17,9 +17,10 @@ import {
   type Theme,
 } from "./fixture.ts";
 
-const CHANGED = "That bot changed while it moved, so it stayed here. Move it again to finish.";
+// As this computer's engine says them, naming its computer and the one it joined.
+const CHANGED = "That bot changed while it moved, so it stayed on studio. Move it again to finish.";
 const TURNED_OFF = "Running a bot on another computer isn't turned on yet.";
-const STOPPED = "The move stopped on this computer. Move the bots again to finish.";
+const STOPPED = "The move stopped on studio. Move the bots again to finish.";
 
 type Fixture = {
   invoke(command: { type: string }): Promise<unknown>;
@@ -87,7 +88,10 @@ async function open(page: Page, theme: Theme, work: EngineWork | null, allow: un
 const said = (page: Page, move: EngineMove) =>
   page.evaluate((move) => {
     const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-    clawtrateFixture.setState((state) => ({ ...state, engineWork: { joined: true, move } }));
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      engineWork: { joined: true, computer: "office.local", move },
+    }));
   }, move);
 
 const asked = (page: Page) =>
@@ -103,11 +107,9 @@ for (const theme of ["dark", "light"] as const) {
       test("F-713 #2535: this computer moves its bots, sees each go, and moves again after a stop", async ({
         page,
       }) => {
-        const settings = await open(page, theme, { joined: true });
+        const settings = await open(page, theme, { joined: true, computer: "office.local" });
         const row = settings.getByRole("button", { name: /^Move bots/ });
-        await expect(row).toContainText(
-          "They go to the computer this one joined, and keep working here.",
-        );
+        await expect(row).toContainText("They go to office, and keep working on this Mac.");
         await picture(page, name("row"));
 
         await row.click();
@@ -133,12 +135,12 @@ for (const theme of ["dark", "light"] as const) {
         await said(page, { id: "move-1", bots, moved: 0, state: "moving", waitsForAllow: true });
         const rows = sheet.getByTestId("move-bot");
         await expect(sheet.getByRole("status")).toHaveText(
-          "Allow it on the computer this one joined, in its Settings › Computers. The move goes on once it does.",
+          "Allow it on office, in its Settings › Computers. The move goes on once it does.",
         );
         await expect(rows.nth(0)).toContainText("Waiting");
         await expect(rows.nth(2)).toContainText("Waiting");
         await expect(settings.getByRole("button", { name: /^Move bots/ })).toContainText(
-          "Waiting for the computer this one joined to allow it.",
+          "Waiting for office to allow it.",
         );
         await picture(page, name("waiting"));
 
@@ -162,10 +164,10 @@ for (const theme of ["dark", "light"] as const) {
           botIds: bots.slice(1).map((bot) => bot.id),
         });
         await said(page, { id: "move-2", bots: bots.slice(1), moved: 2, state: "moved" });
-        await expect(sheet.getByText("2 bots are on the computer this one joined")).toBeVisible();
+        await expect(sheet.getByText("2 bots are on office")).toBeVisible();
         await expect(
           sheet.getByText(
-            "They run on this computer whenever it's connected to the one it joined, and their routines are on.",
+            "They run on this Mac whenever this Mac is connected to office, and their routines are on.",
           ),
         ).toBeVisible();
         await picture(page, name("moved"));
@@ -188,7 +190,11 @@ for (const theme of ["dark", "light"] as const) {
           state: "stopped",
           reason: STOPPED,
         } as const;
-        const settings = await open(page, theme, { joined: true, move: stopped });
+        const settings = await open(page, theme, {
+          joined: true,
+          computer: "office.local",
+          move: stopped,
+        });
         await settings.getByRole("button", { name: /^Move bots/ }).click();
         const sheet = page.getByTestId("move-bots");
         await sheet.getByRole("button", { name: "Move again" }).click();
@@ -197,16 +203,14 @@ for (const theme of ["dark", "light"] as const) {
         // Otto had left here, and a person there removed it since: its move ends, and Pip goes.
         const left = [{ ...bots[1]!, removedThere: true as const }, bots[2]!];
         await said(page, { id: "move-1", bots: left, moved: 2, state: "moved" });
-        await expect(sheet.getByText("1 bot is on the computer this one joined")).toBeVisible();
+        await expect(sheet.getByText("1 bot is on office")).toBeVisible();
         const rows = sheet.getByTestId("move-bot");
-        await expect(rows.nth(0)).toHaveText(
-          "OttoOtto was removed on the computer this one joined.",
-        );
+        await expect(rows.nth(0)).toHaveText("OttoOtto was removed on office.");
         await expect(rows.nth(1)).toHaveText("PipMoved");
         await picture(page, name("removed"));
 
         const reason =
-          "That bot is already on the computer it moved to, but this computer has left that one. Open Clawtrate there, choose the bot's subscription and turn its routines on.";
+          "That bot is already on the computer it moved to, but studio has left that one. Open Clawtrate there, choose the bot's subscription and turn its routines on.";
         await said(page, {
           id: "move-1",
           bots: [{ ...bots[1]!, otherJoin: reason }, bots[2]!],
@@ -215,7 +219,7 @@ for (const theme of ["dark", "light"] as const) {
         });
         await expect(rows.nth(0)).toHaveText("Otto" + reason);
         await expect(rows.nth(1)).toHaveText("PipMoved");
-        await expect(sheet.getByText("1 bot is on the computer this one joined")).toBeVisible();
+        await expect(sheet.getByText("1 bot is on office")).toBeVisible();
         await expect(sheet.getByRole("button", { name: "Move again" })).toHaveCount(0);
       });
 

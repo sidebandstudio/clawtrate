@@ -117,6 +117,8 @@ export interface Joined {
   token: string;
   /** Left here and not yet confirmed there: `work` tells the home when it next reaches it. */
   leaving?: true;
+  /** The home's computer, as its engine named it in its welcome; none from an engine not told. */
+  name?: string;
 }
 
 export interface WorkState {
@@ -479,10 +481,11 @@ function socketUrl(address: string, pin?: string): string {
 }
 
 const isJoined = (kept: Record<string, unknown>): boolean => {
-  const { address, engineId, pin, id, token, leaving } = kept;
+  const { address, engineId, pin, id, token, leaving, name } = kept;
   if (typeof address !== "string" || !isId(engineId) || !isId(id) || !isToken(token)) return false;
   if (pin !== undefined && !(typeof pin === "string" && PIN_PATTERN.test(pin))) return false;
   if (leaving !== undefined && leaving !== true) return false;
+  if (name !== undefined && !isDeviceName(name)) return false;
   try {
     socketUrl(address, pin);
     return true;
@@ -702,12 +705,14 @@ export async function joinHome(
       );
     }
     const { address, engineId, pin } = at;
+    const host = (answer.computer as Record<string, unknown> | undefined)?.host;
     const joined: Joined = {
       address,
       engineId,
       ...(pin !== undefined && { pin }),
       id: machine.id,
       token: machine.token,
+      ...(isDeviceName(host) && { name: host }),
     };
     try {
       prepareHome(home);

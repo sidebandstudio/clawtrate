@@ -22,31 +22,30 @@ import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import {
   UNREADABLE,
   fileTooLarge,
+  FOLDER_GONE,
   MOVE_CHANGED,
   MOVE_LOST,
   MOVE_NOT_ALLOWED,
   MOVE_NOT_JOINED,
+  MOVE_NOT_LINKED,
   MOVE_OTHER_JOIN,
   MOVE_UNKNOWN_JOIN,
   MOVE_NOT_TAKEN,
   MOVE_TOO_MANY,
   MOVE_TOO_OLD,
+  MOVE_UPDATE_THERE,
   MoveRefused,
+  moveOut,
   NOT_OURS,
   OTHER_DISK,
+  OTHER_SIGN_IN,
   type OwnBots,
 } from "../src/move.ts";
 import { createMachineHub, MOVE_ALLOW_MAX_MS, MOVE_ALLOW_MS } from "../src/remote.ts";
 import { noSubscriptionLine } from "../src/turns/commands.ts";
 import { processStartedAt } from "../src/update.ts";
 import type { Payload } from "../src/types.ts";
-import {
-  ASK_AGAIN_MS,
-  keepWork,
-  MOVE_HELD,
-  MOVE_STOPPED,
-  MOVE_UNCONFIRMED,
-} from "../src/keep-work.ts";
+import { ASK_AGAIN_MS, keepWork, moveWords } from "../src/keep-work.ts";
 import {
   HOLDER_FILE,
   JOINED_FILE,
@@ -1236,6 +1235,43 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect((await shellNow(at.mac.me)).work).toEqual({ joined: true });
   });
 
+  it("F-713 #4489: a drop from before joins were recorded that the home refuses, as one from before 0.2.190 does, says to update Clawtrate there", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await cutAfterDrop(at);
+    await at.restartMac((db) =>
+      db.exec(`${BEFORE_ARRIVAL_JOINS} UPDATE meta SET value = '90' WHERE key = 'schema_version';`),
+    );
+    const own = at.mac.running.own!;
+    const parent = join(at.work, "bots", at.home.running.engineId);
+    const sent: Payload[] = [];
+    /** Such a home takes a bot's part only with its settings, and refuses it in words of its own. */
+    const olderHome = (reason: string) => async (body: Payload) => {
+      sent.push(body);
+      throw new Error(reason);
+    };
+    for (const reason of [MOVE_NOT_TAKEN, "The model is one short line of text."]) {
+      await expect(moveOut(own, olderHome(reason), parent, "home/join", [at.wren])).rejects.toThrow(
+        MOVE_UPDATE_THERE,
+      );
+    }
+    expect(sent.map((body) => body.bot)).toEqual([{ agent: "codex" }, { agent: "codex" }]);
+    // A lost link and the home's allowing keep their own words.
+    for (const reason of [MOVE_LOST, MOVE_NOT_ALLOWED, MOVE_TOO_MANY]) {
+      await expect(moveOut(own, olderHome(reason), parent, "home/join", [at.wren])).rejects.toThrow(
+        reason,
+      );
+    }
+    expect(own.unconfirmed()).toEqual([{ id: at.wren, name: "Wren" }]);
+  });
+
+  it("F-713 #4489: the home's refusals keep the words engines of every version match on", () => {
+    expect([MOVE_NOT_ALLOWED, MOVE_TOO_MANY, MOVE_NOT_TAKEN]).toEqual([
+      "The engine this computer joined hasn't allowed it to bring bots.",
+      "The engine this computer joined allowed fewer bots than that. Allow more there, then move them again.",
+      "The engine this computer joined didn't take that.",
+    ]);
+  });
+
   it("F-713 #4495: a bot whose arrival this computer never heard of, and that a person at home moved on since, finishes its move as it is there after a restart", async () => {
     const at = await thisComputerAndHome({ joined: true });
     let stop = (): void => {};
@@ -1403,6 +1439,8 @@ describe("moving this computer's bots to the engine it joined", () => {
 });
 
 describe("moving this computer's bots from the app, on a link held only while the move runs", () => {
+  // Unless a test names them, the engines here are told no computer's name.
+  const words = moveWords();
   type Work = {
     joined: boolean;
     move?: { id: string; bots: Frame[]; moved: number; state: string; waitsForAllow?: true };
@@ -1422,10 +1460,16 @@ describe("moving this computer's bots from the app, on a link held only while th
 
   /**
    * A home with remote turns on, and this computer's engine given its `work` home: joined to the
-   * home before it starts when `joined`.
+   * home before it starts when `joined`. `names` are the hosts each engine is told it runs on.
    */
-  async function fromTheApp(options: { joined: boolean }) {
-    const start = async (more: { remoteTurns?: boolean; workHome?: string }) => {
+  async function fromTheApp(options: { joined: boolean; names?: { mac?: string; home?: string } }) {
+    const on = (host?: string) =>
+      host === undefined ? {} : { computer: { host, os: "macOS 27.3", arch: "arm64" } };
+    const start = async (more: {
+      remoteTurns?: boolean;
+      workHome?: string;
+      computer?: { host: string; os: string; arch: string };
+    }) => {
       const running = await startEngine({
         home: join(tempDir("app-move-"), "home"),
         ownerSecret: SECRET,
@@ -1436,7 +1480,7 @@ describe("moving this computer's bots from the app, on a link held only while th
       onTestFinished(() => running.close());
       return { running, me: await owner(running.port) };
     };
-    const home = await start({ remoteTurns: true });
+    const home = await start({ remoteTurns: true, ...on(options.names?.home) });
     const work = join(tempDir("app-work-"), "work");
     let machineId: string | undefined;
     if (options.joined) {
@@ -1447,7 +1491,7 @@ describe("moving this computer's bots from the app, on a link held only while th
       await joinHome(work, where, (code.value as { code: string }).code, "This Mac");
       machineId = readWork(work).home!.id;
     }
-    const mac = await start({ workHome: work });
+    const mac = await start({ workHome: work, ...on(options.names?.mac) });
     /** A person at home lets `bots` come, while this computer's move waits linked there. */
     const allowed = (bots: number) =>
       settle(async () =>
@@ -1553,7 +1597,7 @@ describe("moving this computer's bots from the app, on a link held only while th
         bots,
         moved: 0,
         state: "stopped",
-        reason: MOVE_HELD,
+        reason: words.said(WORK_HELD),
       }),
     );
     await linked(home.me, false);
@@ -1682,7 +1726,7 @@ describe("moving this computer's bots from the app, on a link held only while th
       expect(kept.shell().move).toMatchObject({
         moved: 0,
         state: "stopped",
-        reason: MOVE_NOT_ALLOWED,
+        reason: words.said(MOVE_NOT_ALLOWED),
       }),
     );
     expect(kept.shell().move).not.toHaveProperty("waitsForAllow");
@@ -1708,7 +1752,7 @@ describe("moving this computer's bots from the app, on a link held only while th
         bots: [{ id: wren, name: "Wren" }],
         moved: 0,
         state: "stopped",
-        reason: MOVE_NOT_JOINED,
+        reason: words.said(MOVE_NOT_JOINED),
       }),
     );
   });
@@ -1725,7 +1769,7 @@ describe("moving this computer's bots from the app, on a link held only while th
     const wren = await readyBot(me, "Wren");
     expect(await workOf(me)).toBeUndefined();
     expect(await ask(me, "call", "bots.move", { botIds: [wren] })).toEqual({
-      refused: MOVE_NOT_JOINED,
+      refused: words.said(MOVE_NOT_JOINED),
     });
   });
 
@@ -1737,7 +1781,7 @@ describe("moving this computer's bots from the app, on a link held only while th
     const bots = [{ id: at.wren, name: "Wren" }];
     expect(await workOf(at.mac.me)).toEqual({
       joined: true,
-      move: { id: expect.any(String), bots, moved: 0, state: "stopped", reason: MOVE_UNCONFIRMED },
+      move: { id: expect.any(String), bots, moved: 0, state: "stopped", reason: words.unconfirmed },
     });
     // Meanwhile Wren works nowhere: dropped here, and starting nothing at home.
     const here = (await shellNow(at.mac.me)).bots.find((bot) => bot.id === at.wren);
@@ -1789,7 +1833,7 @@ describe("moving this computer's bots from the app, on a link held only while th
 
     await at.restartMac(undefined, true);
     const bots = [{ id: at.wren, name: "Wren" }];
-    expect((await workOf(at.mac.me))?.move).toMatchObject({ bots, reason: MOVE_UNCONFIRMED });
+    expect((await workOf(at.mac.me))?.move).toMatchObject({ bots, reason: words.unconfirmed });
     const id = await moving(at.mac.me, [at.wren]);
     await at.allowed();
     await settle(async () =>
@@ -1841,7 +1885,7 @@ describe("moving this computer's bots from the app, on a link held only while th
     expect((await workOf(at.mac.me))?.move).toMatchObject({
       bots,
       state: "stopped",
-      reason: MOVE_UNCONFIRMED,
+      reason: words.unconfirmed,
     });
     const id = await moving(at.mac.me, [at.wren]);
     await at.allowed();
@@ -1889,7 +1933,7 @@ describe("moving this computer's bots from the app, on a link held only while th
     clock.advance(MOVE_ALLOW_MS);
     await settle(() => expect(kept.shell().move?.state).toBe("stopped"));
     clock.advance(MOVE_ALLOW_MS);
-    expect(kept.shell().move).toMatchObject({ bots, reason: MOVE_UNCONFIRMED });
+    expect(kept.shell().move).toMatchObject({ bots, reason: words.unconfirmed });
   });
 
   it("F-713 #4495: a retry tied to a former join leaves the other bots free to finish", async () => {
@@ -1906,7 +1950,7 @@ describe("moving this computer's bots from the app, on a link held only while th
       expect((await workOf(at.mac.me))?.move).toEqual({
         id,
         bots: [
-          { id: at.wren, name: "Wren", otherJoin: MOVE_OTHER_JOIN },
+          { id: at.wren, name: "Wren", otherJoin: words.said(MOVE_OTHER_JOIN) },
           { id: at.otto, name: "Otto" },
         ],
         moved: 2,
@@ -1961,7 +2005,11 @@ describe("moving this computer's bots from the app, on a link held only while th
     await kept.callers["bots.move"]({ botIds: bots.map((bot) => bot.id) }, signal);
     await at.allowed(3);
     await settle(() =>
-      expect(kept.shell().move).toMatchObject({ moved: 1, state: "stopped", reason: MOVE_STOPPED }),
+      expect(kept.shell().move).toMatchObject({
+        moved: 1,
+        state: "stopped",
+        reason: words.stopped,
+      }),
     );
     await linked(at.home.me, false);
     const atHome = async (name: string) =>
@@ -2020,5 +2068,71 @@ describe("moving this computer's bots from the app, on a link held only while th
     await settle(() => expect(kept.shell().move).toMatchObject({ moved: 2, state: "moved" }));
     // Waiting for Allow was Wren's alone: Otto goes on the allowance that came.
     expect(seen).not.toContainEqual(expect.objectContaining({ moved: 1, waitsForAllow: true }));
+  });
+
+  it("F-713 #4489: each sentence a move shows names the computers it is about, and none says this computer", () => {
+    const named = moveWords("studio", "office");
+    expect(named.stopped).toBe("The move stopped on studio. Move the bots again to finish.");
+    expect(named.unconfirmed).toBe(
+      "office hasn't confirmed the move finished. Move the bots again to finish.",
+    );
+    expect(named.said(MOVE_LOST)).toBe(
+      "office stopped answering part way. Move the bots again to finish.",
+    );
+    expect(named.said(MOVE_NOT_ALLOWED)).toBe("office hasn't allowed studio to bring bots.");
+    expect(named.said(WORK_HELD)).toBe(
+      "Clawtrate is already working for office, from another program on studio. Stop that program, then move the bots again.",
+    );
+    // A join kept with no name of the computer joined names it by this one.
+    expect(moveWords("studio").said(MOVE_NOT_TAKEN)).toBe(
+      "The computer studio joined didn't take that.",
+    );
+    // Words it doesn't know, such as another engine's own, are shown as they come.
+    expect(named.said(NOT_OURS)).toBe(NOT_OURS);
+    const said = [
+      ...[MOVE_NOT_JOINED, MOVE_NOT_LINKED, MOVE_LOST, MOVE_NOT_ALLOWED, MOVE_TOO_OLD],
+      ...[MOVE_TOO_MANY, MOVE_NOT_TAKEN, WORK_HELD, MOVE_CHANGED, FOLDER_GONE, OTHER_DISK],
+      ...[OTHER_SIGN_IN, MOVE_OTHER_JOIN, MOVE_UNKNOWN_JOIN, MOVE_UPDATE_THERE],
+    ];
+    for (const words of [named, moveWords("studio"), moveWords()]) {
+      for (const each of [
+        words.stopped,
+        words.unconfirmed,
+        ...said.map((text) => words.said(text)),
+      ])
+        expect(each).not.toMatch(/this (computer|one)|\bhere\b/i);
+    }
+  });
+
+  it("F-713 #4489: the app is told the computer this one joined, as its engine named itself, and a stopped move names it; a join with no name names it by this one", async () => {
+    for (const { names, work, there } of [
+      {
+        names: { mac: "studio.local", home: "office.local" },
+        work: { joined: true, computer: "office.local" },
+        there: "office",
+      },
+      // A home not told its name, or a join an older release kept, records none.
+      {
+        names: { mac: "studio.local" },
+        work: { joined: true },
+        there: "The computer studio joined",
+      },
+    ]) {
+      const { mac, allowed } = await fromTheApp({ joined: true, names });
+      expect(await workOf(mac.me)).toEqual(work);
+      const wren = await readyBot(mac.me, "Wren");
+      const pip = await readyBot(mac.me, "Pip");
+      // The home allows one of the two, and refuses the second in its words on the wire.
+      const id = await moving(mac.me, [wren, pip]);
+      await allowed(1);
+      await settle(async () =>
+        expect((await workOf(mac.me))?.move).toMatchObject({
+          id,
+          moved: 1,
+          state: "stopped",
+          reason: `${there} allowed fewer bots than that. Allow more there, then move them again.`,
+        }),
+      );
+    }
   });
 });
