@@ -12,7 +12,13 @@ import {
 } from "../computer.ts";
 import { macPipe, screenPreview } from "./preview.ts";
 import { CaptureConfirmationRequired, startDriver, type Driver } from "./driver.ts";
-import { outsideClawtrate, type Landing, type OutsideClawtrate } from "./own-window.ts";
+import {
+  keyboardOf,
+  outsideClawtrate,
+  type HeldKeyboard,
+  type Landing,
+  type OutsideClawtrate,
+} from "./own-window.ts";
 
 const target = { kind: "desktop", display_id: "primary" };
 // The keyboard can take a moment to move after a shortcut or a Return. Look again until it has.
@@ -159,17 +165,24 @@ export function macComputer(
   start: (signal: AbortSignal) => Promise<Driver>,
   open?: (permission: "recording" | "accessibility") => Promise<void>,
   viewer = false,
+  keyboard?: ReturnType<typeof keyboardOf>,
 ): ComputerHost {
   let driver: Driver | undefined;
   let picture: Picture | undefined;
   let active: AbortController | undefined;
+  // Set by a run's first action, even one that fails. A driver can start again within the run, so
+  // only the end of the run clears it.
+  let begun = false;
   function close() {
     active?.abort();
     driver?.close();
     driver = picture = undefined;
   }
   return {
-    close,
+    close() {
+      begun = false;
+      close();
+    },
     async perform(action, signal, until): Promise<ComputerResult> {
       if (active || signal.aborted) return { status: "failed" };
       active = new AbortController();
@@ -197,6 +210,8 @@ export function macComputer(
         if (status !== "ready") close();
         if (action.action === "check" || status !== "ready") return { status };
         stop.throwIfAborted();
+        const takeBack = !begun && action.action === "screenshot" ? keyboard?.held() : undefined;
+        begun = true;
         const session = driver ?? (await start(stop));
         if (stop.aborted) {
           session.close();
@@ -270,6 +285,10 @@ export function macComputer(
             across: fullWidth / width / scale,
             down: fullHeight / height / scale,
           };
+          // The person may be writing in Clawtrate. Only the driver in front has the keyboard taken
+          // back from it, never an app the person or the bot has gone to.
+          if (takeBack && (await keyboard!.taken(stop).catch(() => false)) && !stop.aborted)
+            takeBack();
           return { status: "picture", width, height, png };
         }
         const recheck = async (): Promise<ComputerResult | undefined> => {
@@ -351,6 +370,7 @@ export function appComputer(
   accessible: () => boolean,
   open: (url: string) => Promise<void>,
   userStopped?: () => void,
+  held?: HeldKeyboard,
 ): ComputerHost {
   const preview = screenPreview(join(helpers, "ClawtrateConsole"), userStopped);
   const helper = macPipe(join(helpers, "ClawtrateConsole"), "input");
@@ -370,6 +390,8 @@ export function appComputer(
       const pane = permission === "recording" ? "Privacy_ScreenCapture" : "Privacy_Accessibility";
       return open(`x-apple.systempreferences:com.apple.preference.security?${pane}`);
     },
+    false,
+    keyboardOf(held, helper),
   );
   return {
     perform: host.perform,
