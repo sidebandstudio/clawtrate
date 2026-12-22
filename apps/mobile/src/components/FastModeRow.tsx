@@ -1,5 +1,6 @@
 import { FAST_MODE_LABEL } from "@clawtrate/core";
 import * as Haptics from "expo-haptics";
+import { useState } from "react";
 import { Switch, View } from "react-native";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { Txt } from "./ui.tsx";
@@ -22,6 +23,7 @@ export function FastModeRow({
   onSwitch: (on: boolean) => void;
 }) {
   const { c } = useTheme();
+  const [calls, setCalls] = useState("");
   return (
     <View
       style={{
@@ -46,12 +48,13 @@ export function FastModeRow({
       </View>
       <Switch
         testID={id}
-        accessibilityLabel={label}
+        accessibilityLabel={calls ? `${label} [DBG${calls}]` : label}
         accessibilityRole="switch"
         accessibilityState={{ checked: on, disabled }}
         value={on}
         disabled={disabled}
         onValueChange={(next) => {
+          setCalls((was) => `${was} call(${next},on=${on},disabled=${disabled})`);
           if (next !== on) void Haptics.selectionAsync().catch(() => {});
           onSwitch(next);
         }}
