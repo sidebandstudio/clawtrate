@@ -19,6 +19,7 @@ import { COULD_NOT_LOOK } from "../adapter.ts";
 import { ASK_DEADLINE_MS, fieldsOf, questionLines } from "../ask.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
+import { CantAnswerOnlyError } from "../find.ts";
 import { MODELS_READ_MS } from "../models.ts";
 import {
   nameOf,
@@ -29,7 +30,7 @@ import {
   type ProgramResult,
   type StartProgram,
 } from "../name.ts";
-import { readClaudeStatus } from "./status.ts";
+import { readClaudeStatus, versionIn } from "./status.ts";
 import {
   CLAUDE_PERMISSION_MODES,
   CLAUDE_SIGN_IN,
@@ -50,6 +51,7 @@ import {
 } from "./launch.ts";
 import { readClaudeModels } from "./models.ts";
 import { ClaudeSession } from "./session.ts";
+import { answersOnlyOn, stampOf, VERSION_READ_MS } from "./version.ts";
 
 export interface ClaudeAdapterOptions {
   /** Claude Code's program, when not the `claude` on the session's PATH. */
@@ -89,6 +91,7 @@ const CAPABILITIES: AgentCapabilities = {
   canResumeAfterRestart: true,
   permissionModes: CLAUDE_PERMISSION_MODES,
   hasSpeedOption: true,
+  answersOnly: true,
 };
 
 export class ClaudeAdapter implements AgentAdapter {
@@ -105,9 +108,35 @@ export class ClaudeAdapter implements AgentAdapter {
     return CAPABILITIES;
   }
 
-  /** Fails when there is no `claude` to start. */
+  /** Asks `executable` its version now; none when it says none, or its file changed meanwhile. */
+  async #readVersion(executable: string, input: OpenSessionInput): Promise<string | undefined> {
+    const cut = new AbortController();
+    const stop = (): void => cut.abort();
+    void (this.#options.clock ?? SYSTEM_CLOCK).sleep(VERSION_READ_MS).then(stop);
+    const stamp = stampOf(executable);
+    const call = {
+      command: executable,
+      args: ["--version"],
+      cwd: input.cwd,
+      env: claudeEnv(input.env, input.home),
+      stdin: "",
+    };
+    const start = this.#options.startProgram ?? spawnProgram;
+    const said = await runProgram(start, call, "Claude Code", cut.signal).catch(() => undefined);
+    const version = said?.code === 0 ? versionIn(said.stdout) : undefined;
+    return stamp !== undefined && stamp === stampOf(executable) ? version : undefined;
+  }
+
+  /** Fails when there is no `claude` to start, or none that can be held to `answersOnly`. */
   async openSession(input: OpenSessionInput): Promise<AgentSession> {
     const executable = await findClaude(input.env, this.#options.claudePath);
+    if (input.answersOnly === true) {
+      input.beforeActing?.();
+      // An administrator's tool servers start in every session, whatever it is started with.
+      const managed = await hasManagedToolServers(this.#options.managedToolServersPath);
+      if (managed || !answersOnlyOn(await this.#readVersion(executable, input)))
+        throw new CantAnswerOnlyError();
+    }
     const run = this.#options.run ?? (await loadQuery());
     const log = this.#options.log ?? ((line: string) => console.warn(line));
     const newUuid = this.#options.newUuid ?? randomUUID;

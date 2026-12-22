@@ -42,10 +42,13 @@ import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
 import {
   allowedWithTicket,
   CLAUDE_ENGINE_TICKETS,
+  limitedQueryOptions,
   queryOptions,
   refusedOption,
+  startedLimited,
   ticketHookOutput,
   TOOL_SERVER_NAME,
+  type QueryCallbacks,
   type QueryLike,
   type RunQuery,
 } from "./launch.ts";
@@ -64,6 +67,12 @@ export const CHANGE_DEADLINE_MS = 30_000;
 export const REFUSAL_SETTLE_MS = 200;
 /** The model Claude Code names on a message it made itself, such as its own error's. */
 const OWN_MESSAGE_MODEL = "<synthetic>";
+/** Why a limited session gives no answer when its program doesn't say it started as one. */
+const NOT_LIMITED = "Claude Code did not say it started with nothing to act with.";
+/** What a limited session's answer says in place of the account's address. */
+const ADDRESS_LEFT_OUT = "(address left out)";
+/** An address by its usual characters. Each part is bounded, so a long run of letters costs little. */
+const ADDRESS = /[\p{L}\p{N}._%+'-]{1,64}@[\p{L}\p{N}-]{1,63}(?:\.[\p{L}\p{N}-]{1,63})+/gu;
 /** How much of standard error is kept, only to look for known texts in. */
 const STDERR_TAIL = 4096;
 /**
@@ -190,6 +199,10 @@ export class ClaudeSession implements AgentSession {
   readonly #engineToolsSaid = new Set<string>();
   /** The agent sessions whose model has been said: none is said again. */
   readonly #modelSaid = new Set<string>();
+  /** The program of an `answersOnly` session said it started as one: its answer may be given. */
+  #limited = false;
+  /** The address of the account the program is signed in to, once it has said. */
+  #address: string | undefined;
   /** The tasks this program said it runs and has not said ended, by Claude Code's own id. */
   readonly #tasks = new Map<string, ProgramTask>();
 
@@ -385,7 +398,10 @@ export class ClaudeSession implements AgentSession {
     const { resumeSessionId: _stored, model: _model, effort: _effort, ...fresh } = this.#input;
     const chosen = { ...fresh, ...this.#inForce };
     const input = resumeSessionId === undefined ? chosen : { ...chosen, resumeSessionId };
-    const options = queryOptions(input, this.#deps.executable, {
+    const stderr = (data: string) => {
+      this.#stderr = (this.#stderr + data).slice(-STDERR_TAIL);
+    };
+    const callbacks: QueryCallbacks = {
       canUseTool: async (toolName, toolInput, options) => {
         // What still asks once the turn is being stopped is declined, with no card.
         const turnId = this.#turn?.stopping === false ? this.#turn.id : null;
@@ -410,8 +426,13 @@ export class ClaudeSession implements AgentSession {
               ticketHookOutput(input.toolServer, this.#turn?.id ?? null, hookInput),
           }
         : {}),
-      stderr: (data) => (this.#stderr = (this.#stderr + data).slice(-STDERR_TAIL)),
-    });
+      stderr,
+    };
+    const { executable } = this.#deps;
+    const options =
+      input.answersOnly === true
+        ? limitedQueryOptions(input, executable, stderr)
+        : queryOptions(input, executable, callbacks);
     this.#prompts = new AsyncQueue<SDKUserMessage>();
     this.#translator = new Translator(this.#secrets, engineServer(input)?.name, (id) =>
       this.#asks.blocked(id),
@@ -420,7 +441,8 @@ export class ClaudeSession implements AgentSession {
     this.#stderr = "";
     // What a program runs ends with it; a new one says what it runs from its start.
     this.#tasks.clear();
-    const prompt = input.beforeActing ? this.#deliver(this.#prompts) : this.#prompts;
+    const waits = input.beforeActing !== undefined || input.answersOnly === true;
+    const prompt = waits ? this.#deliver(this.#prompts) : this.#prompts;
     const query = this.#deps.run({ prompt, options });
     this.#query = query;
     this.#offers = { rows: null, changed: false, names: null, skills: [], terminal: [] };
@@ -428,13 +450,15 @@ export class ClaudeSession implements AgentSession {
     // The SDK keeps the answer to the start request it already sent: nothing more is asked.
     this.#initialized = query.initializationResult?.().then(
       (result) => {
-        if (this.#query !== query || this.#offers.changed) return;
+        if (this.#query !== query) return;
+        this.#address = result?.account?.email?.trim() || undefined;
+        if (this.#offers.changed) return;
         if (!Array.isArray(result?.commands)) return;
         this.#offers.rows = result.commands;
         this.#offered();
       },
       () => {
-        if (input.beforeActing && this.#query === query) {
+        if (waits && this.#query === query) {
           query.close();
           this.#ended();
         }
@@ -473,7 +497,8 @@ export class ClaudeSession implements AgentSession {
     if (this.#query === query) this.#ended();
   }
 
-  #handle(message: SDKMessage) {
+  #handle(given: SDKMessage) {
+    const message = this.#input.answersOnly === true ? this.#withoutAddress(given) : given;
     const stamp = stampOf(message);
     if (stamp.length > 0) this.#answering = this.#owner(stamp);
     const turn = this.#turn;
@@ -481,6 +506,7 @@ export class ClaudeSession implements AgentSession {
       turn.begun = true;
       if (turn.stopping) this.#interrupt();
     }
+    if (this.#input.answersOnly === true && this.#withholds(message)) return;
     if (message.type === "system" && message.subtype === "init") {
       this.#resuming = false;
       const servers = toolServersOf(message.mcp_servers);
@@ -525,6 +551,51 @@ export class ClaudeSession implements AgentSession {
     if (turn && this.#answering !== "ended") {
       for (const event of this.#translator.events(message, turn.id)) this.#emit(event);
     }
+  }
+
+  /**
+   * The message with the account's address left out. Claude Code tells the model that address in
+   * every session and has no switch for it, and an answer of a limited one goes where others can
+   * read it. One the bot was given anyway, in its instructions or the turn's words, stays. Not
+   * every sign-in says its address: without it, every address the bot wasn't given is left out.
+   */
+  #withoutAddress(message: SDKMessage): SDKMessage {
+    const said = JSON.stringify(message);
+    if (!said.includes("@")) return message;
+    const given = JSON.stringify([this.#input.instructions, this.#turn?.messages]).toLowerCase();
+    const own = this.#address?.replace(/[\\^$.*+?()[\]{}|/]/g, "\\$&");
+    const address = own === undefined ? ADDRESS : new RegExp(own, "giu");
+    return JSON.parse(said, (_key, value: unknown) =>
+      typeof value === "string"
+        ? value.replaceAll(address, (each) =>
+            given.includes(each.toLowerCase()) ? each : ADDRESS_LEFT_OUT,
+          )
+        : value,
+    ) as SDKMessage;
+  }
+
+  /**
+   * Of a limited session, takes the first frame itself: nothing in it is the bot's to show or the
+   * engine's to resume. When that frame says the program has something to act with, or an answer
+   * comes before it, the turn ends with none and the program is ended.
+   */
+  #withholds(message: SDKMessage): boolean {
+    if (message.type === "system" && message.subtype === "init") {
+      this.#limited = startedLimited(message, this.#offers.rows ?? []);
+      if (this.#limited) return true;
+    } else {
+      const answers =
+        message.type === "assistant" ||
+        message.type === "stream_event" ||
+        (message.type === "result" && !message.is_error);
+      if (this.#limited || !answers) return false;
+    }
+    if (this.#turn) {
+      const failure = { kind: "other", message: NOT_LIMITED } as const;
+      this.#endTurn(this.#turn, { outcome: "failed", failure });
+    }
+    void this.close();
+    return true;
   }
 
   /**
