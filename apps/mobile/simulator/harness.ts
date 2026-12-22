@@ -941,7 +941,7 @@ const xcrunSimctl = (args: string[], limitMs: number, input?: string): SimctlRes
  * How long one simctl run may take before it is stopped. CoreSimulator can hang
  * without reporting a timeout of its own, and a synchronous run that never ends
  * also holds vitest's own time limits, so the check would wait for the job's.
- * Each limit is many times what the command takes on a loaded machine.
+ * Each limit is well past what the command usually takes on a loaded machine.
  */
 function simctlLimit(args: string[]): number {
   switch (args[0]) {
@@ -960,7 +960,11 @@ function simctlLimit(args: string[]): number {
     case "ui":
       if (args[3] && (args[2] === "appearance" || args[2] === "content_size")) return 4 * 60_000;
       return 60_000;
-    // A read, a screenshot or a terminate, each answered in seconds.
+    // Seconds, but for the first one after a cold boot: it gave no answer for 60 s in run
+    // 51097572553, before the app had ever opened. Below the five-minute hook limit, as above.
+    case "terminate":
+      return 4 * 60_000;
+    // A read or a screenshot, each answered in seconds.
     default:
       return 60_000;
   }
