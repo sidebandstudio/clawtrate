@@ -150,8 +150,11 @@ export function PageSurface({
 }) {
   const element = useRef<HTMLIFrameElement>(null);
   const [error, setError] = useState("");
+  // Not drawn in its time. It may only be slow (#4288): it goes on starting under the note, which
+  // goes once it draws.
+  const [slow, setSlow] = useState(false);
   const [runtime, setRuntime] = useState<PageRuntime | null>(() => cachedRuntime);
-  // Each Try again: a runtime that didn't load is loaded again.
+  // Each Try again: a runtime that didn't load is loaded again, and the frame starts afresh.
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
   const [carried] = useState(() =>
@@ -239,14 +242,7 @@ export function PageSurface({
     }
     // Whether the page itself has started: an error before then is one it never started with.
     let up = false;
-    const fail = (words: string) => {
-      clearTimeout(timeout);
-      // With another version drawn in its place, what is under the page stays where it is: a press
-      // on Apply lands on it.
-      onHeight((up ? undefined : failed()) ?? 96);
-      setError(words);
-    };
-    const timeout = setTimeout(() => fail("The page didn’t start."), 10000);
+    const timeout = setTimeout(() => setSlow(true), 10000);
     function receive(event: MessageEvent) {
       const data = event.data;
       if (!frame?.contentWindow || event.source !== frame.contentWindow || !data?.clawtratePage)
@@ -296,9 +292,15 @@ export function PageSurface({
         mark({ pinned, lost: new Set(lost.filter(Number.isSafeInteger)) });
         return;
       }
-      if (data.error) fail("This page stopped working.");
-      else if (Number.isFinite(data.height)) {
+      if (data.error) {
         clearTimeout(timeout);
+        // With another version drawn in its place, what is under the page stays where it is: a
+        // press on Apply lands on it.
+        onHeight((up ? undefined : failed()) ?? 96);
+        setError("This page stopped working.");
+      } else if (Number.isFinite(data.height)) {
+        clearTimeout(timeout);
+        setSlow(false);
         onHeight(Math.min(16000, Math.max(80, Math.ceil(data.height))));
       }
     }
@@ -317,32 +319,37 @@ export function PageSurface({
       scheme.removeEventListener("change", update);
       window.removeEventListener("message", receive);
     };
-  }, [source, result, onHeight, error, runtime]);
-  if (error)
-    return (
-      <p className="handed-note" role="status">
-        {error}{" "}
-        <button
-          type="button"
-          className="button"
-          onClick={() => {
-            setError("");
-            setAttempt((count) => count + 1);
-          }}
-        >
-          Try again
-        </button>
-      </p>
-    );
+  }, [source, result, onHeight, error, runtime, attempt]);
+  const note = (words: string) => (
+    <p className="handed-note" role="status">
+      {words}{" "}
+      <button
+        type="button"
+        className="button"
+        onClick={() => {
+          setError("");
+          setSlow(false);
+          setAttempt((count) => count + 1);
+        }}
+      >
+        Try again
+      </button>
+    </p>
+  );
+  if (error) return note(error);
   if (!runtime) return null;
   return (
-    <iframe
-      ref={element}
-      sandbox="allow-scripts"
-      referrerPolicy="no-referrer"
-      title={title}
-      srcDoc={runtime.frame}
-    />
+    <>
+      <iframe
+        key={attempt}
+        ref={element}
+        sandbox="allow-scripts"
+        referrerPolicy="no-referrer"
+        title={title}
+        srcDoc={runtime.frame}
+      />
+      {slow && note("The page didn’t start.")}
+    </>
   );
 }
 
