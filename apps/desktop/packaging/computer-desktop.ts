@@ -36,7 +36,7 @@ export async function trialEntries(
   const define = {
     ...updateDefines(env, new Date(), proof),
     ...engineDefines(env, read, proof),
-    ...computerDefines(proof),
+    ...computerDefines(proof.team),
     __CLAWTRATE_ENGINE_FEED__: JSON.stringify(proof.origin + "/engine/feed.json"),
     __CLAWTRATE_OFFER_UNRELEASED__: "false",
   };

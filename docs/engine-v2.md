@@ -258,17 +258,17 @@ It resolves with `{ port, engineId, close() }` once the socket listens.
 
 ### On a standalone Mac
 
-The standalone Mac engine ships without an app bundle. Only the desktop app carries the computer driver. In ordinary builds, a standalone `serve` reports that computer use is unavailable and offers no Mac controls to paired devices. An engine with no screen to show answers its owner’s `computer.view` with “This view is unavailable.”, and looks at nothing. A paired device is refused.
+The standalone Mac engine ships without an app bundle. Only the desktop app carries the computer driver. In a build without a signing team, a standalone `serve` reports that computer use is unavailable and offers no Mac controls to paired devices. An engine with no screen to show answers its owner’s `computer.view` with “This view is unavailable.”, and looks at nothing. A paired device is refused.
 
-Only a [private Mac trial](development/packaging.md#private-mac-computer-use-trials) connects the [standalone engine](../packages/engine/src/mac/packaged.ts) to the installed app. The engine checks the release team, version and feed before offering computer use. Starting the service leaves the app closed. A request can check the installation without opening it.
+A signed Mac release connects the [standalone engine](../packages/engine/src/mac/packaged.ts) to the installed app, so its bots can use the Mac with the app closed. The engine checks the release team, version and feed before offering computer use. Starting the service leaves the app closed. A request can check the installation without opening it.
 
 The [Mac connection](../apps/desktop/packaging/computer-link.ts) uses a temporary Unix socket to pass one open connection to the installed app. The engine entry must match the release built into the connector, and each side checks the other process’s user and signature before the transfer. Closing the invitation on Stop, timeout or disconnect leaves no listener.
 
 The [engine side](../packages/engine/src/mac/connection.ts) checks the connection program’s signature and file identity. Inspecting the Mac returns one status. A ready result permits one handoff. Only the same live request that found the app missing can pass the verified archive to the installer after Allow. The installer discards a cancelled request. The private stream lasts until Stop or disconnect, even after the program that delivered it exits.
 
-The [upgrade check](../apps/desktop/packaging/mac/retire-host.h) stays out of ordinary builds. Engine releases 0.2.95 through 0.2.112 carried a dormant background app. For an installed engine, the check includes the release kept for rollback. It verifies the old package, signatures and exact bundle contents before renaming the app folder and its identity file. It preserves the engine, the files and both update links. If interrupted, it checks the signed copy again before the second rename. A mismatch stops the connection.
+The [upgrade check](../apps/desktop/packaging/mac/retire-host.h) runs each time the engine looks for the installed app. Engine releases 0.2.95 through 0.2.112 carried a dormant background app. For an installed engine, the check includes the release kept for rollback. It verifies the old package, signatures and exact bundle contents before renaming the app folder and its identity file. It preserves the engine, the files and both update links. If interrupted, it checks the signed copy again before the second rename. A mismatch stops the connection.
 
-The trial requires one installed copy of Clawtrate. A service bot uses the same app even when its window is open on a different engine. If it has quit, an approved request starts it hidden. Only one engine can use the display at a time. Starting the service alone never opens the app.
+The connection requires one installed copy of Clawtrate. A service bot uses the same app even when its window is open on a different engine. If it has quit, an approved request starts it hidden. Only one engine can use the display at a time. Starting the service alone never opens the app.
 
 A paired manager receives both `macComputer` and `macAccessOnly` in the welcome. The existing card and bot switch work. Neither end offers a viewer or remote input. A missing app stops the request. The service has no installer.
 
@@ -280,7 +280,7 @@ Before opening the app, the engine checks whether this Mac has one trusted insta
 
 If the bot already has access in every task, the card asks only whether to install Clawtrate again. Allow and Stop leave the saved switch alone. The engine records the verified installation on that request separately from the answer. A stopped, failed or interrupted installation cannot report success. A closed app cannot tell the engine which Mac permissions changed during consent, so the engine drops waiting input even when the app was already installed.
 
-The [installed app](../packages/engine/src/mac/installed.ts) starts separate drivers for the bot and the person. Its paired console checks that the signed app inside the same bundle started it. A paired preview includes the app’s own windows so the person can see what a click would reach. The regular desktop preview still leaves those windows out. Released builds keep the paired console disabled.
+The [installed app](../packages/engine/src/mac/installed.ts) starts separate drivers for the bot and the person. Its paired console checks that the signed app inside the same bundle started it. A paired preview includes the app’s own windows so the person can see what a click would reach. The regular desktop preview still leaves those windows out. A build without a signing team keeps the paired console disabled.
 
 The full paired view waits for a display event sampled after the request. An unchanged display can confirm the last complete picture. A blank display, a stalled stream or a late callback from before the request cannot make an old picture current.
 
