@@ -11,7 +11,8 @@ import { foldCase } from "../work/reader-find.ts";
 /**
  * The element a search hit's item is drawn as, found by its id and never by its words: the message
  * itself (a bubble, a call's line, a note), or else the item of the record that holds the id, such
- * as a file delivery, by its own row. Null when the chat draws neither.
+ * as a file delivery, by its own row, or the card another bot's message to this task is drawn as
+ * (`data-received`). Null when the chat draws none of them.
  */
 export function foundElement(
   scope: Element,
@@ -27,7 +28,11 @@ export function foundElement(
   const item = itemOf(transcript, messageId);
   if (!item) return null;
   if (item.progress && !notesDrawn && transcript) return noteStandIn(scope, transcript, item);
-  return scope.querySelector<HTMLElement>(`.transcript [data-item="${CSS.escape(item.id)}"]`);
+  const id = CSS.escape(item.id);
+  return (
+    scope.querySelector<HTMLElement>(`.transcript [data-item="${id}"]`) ??
+    scope.querySelector<HTMLElement>(`.transcript [data-received="${id}"]`)
+  );
 }
 
 /**
@@ -124,10 +129,13 @@ export function onScreen(element: Element, scroller: Element): boolean {
 
 /**
  * The parts of an item that hold its message's own words: its Markdown, a passage it quotes, what a
- * draft card says of the draft, a brief's rows, a call's line, and the names of its files.
+ * draft card says of the draft, a brief's rows, a call's line, the names of its files, and another
+ * bot's message where its card draws it: the first line, and the whole once the card is open.
  */
 const OWN_WORDS = [
   "[data-markdown]",
+  "[data-received] .peer-line-first",
+  "[data-received] .exchange-text",
   ".cut-quote",
   ".sent-quote-from",
   ".sent-quote-text",

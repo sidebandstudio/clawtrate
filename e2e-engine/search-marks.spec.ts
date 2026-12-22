@@ -2,8 +2,9 @@
 // own, at 1440 wide and at phone width: in prose, bold, a link, a table, a code block and a
 // footnote, and never in what the chat writes itself, such as "Show all 20 lines". The first is
 // brought into view, sideways too. They are marked again when the message is drawn anew, and the
-// marks go when the ring goes. A sent quote, a draft card, a task's brief and a folded progress note
-// are marked as well. The result's snippet reads as the chat does, with code as it was written.
+// marks go when the ring goes. A sent quote, a draft card, a task's brief, a folded progress note and
+// the card another bot's message is drawn as are marked as well. The result's snippet reads as the
+// chat does, with code as it was written.
 // With CLAWTRATE_SEARCH_PICTURES set to a folder, the marked messages are saved there as pictures.
 import { expect, test } from "@playwright/test";
 import { HEDGE, KESTREL, SAID, startScriptEngine, type ScriptEngine } from "./script-engine.ts";
@@ -15,6 +16,7 @@ import {
   longEnds,
   marked,
   openBot,
+  palette,
   picture,
   rows,
   say,
@@ -23,6 +25,7 @@ import {
   transcript,
 } from "./searching.ts";
 import { seedBot, seedTask } from "./seed.ts";
+import { ANSWER, openMain, send, startedTask, startStopEngine } from "./stop-handoffs-engine.ts";
 
 let own: ScriptEngine;
 
@@ -158,4 +161,90 @@ test("#3972: a result's snippet reads as the chat does, with code as it was writ
   await search(page, "plover");
   await expect(rows(page)).toHaveCount(1);
   await expect(rows(page)).toContainText('Setup def __init__(*args): return "~~~plover" Done now');
+});
+
+test("#4469: a result for a message one bot sent another, or for a reply that came back, lands on its card, ringed, with the words marked where the card draws them", async ({
+  page,
+}) => {
+  const e = await startStopEngine();
+  try {
+    const pip = await e.bot("Pip");
+    const june = await e.bot("June");
+    await openMain(page, e, "Pip");
+    const source = e.mainTask(pip);
+    const said = (words: string) => transcript(page).getByText(words, { exact: true });
+    // June's reply comes back to Pip and starts a run there.
+    await send(
+      page,
+      "Steps: message June about Steps: reply The lantern code is nine.; reply Asked.",
+    );
+    const asked = await startedTask(e, source, june);
+    await expect(said(ANSWER)).toHaveCount(1);
+    // Pip stops waiting for June to read what the person writes, so June's reply starts no run.
+    await send(page, "Steps: message June and wait about hold the harbour gate; reply Not yet.");
+    await expect.poll(() => e.waiting("run")).toBe(1);
+    await send(page, "Never mind the gate");
+    await expect(said(ANSWER)).toHaveCount(2);
+    e.letGo("run");
+    await expect(transcript(page).getByTestId("incoming-line")).toHaveCount(1);
+    // Enough below each card that the chat opens with it out of view.
+    const long = `Steps: reply ${"The tide turns at noon. ".repeat(200)}`;
+    for (const taskId of [source, asked]) {
+      expect((await e.wire.command("message.send", { taskId, text: long })).ok).toBe(true);
+      await expect
+        .poll(async () => (await e.wire.read(taskId)).turns.every((each) => each.endedAt !== null))
+        .toBe(true);
+    }
+
+    const received = transcript(page).getByTestId("received-card");
+    const late = transcript(page).getByTestId("incoming-line");
+    /** Opens the one result for `words` whose name is `name`. */
+    const open = async (words: string, name: RegExp) => {
+      await search(page, words);
+      const row = rows(page).and(page.getByRole("option", { name }));
+      await expect(row).toHaveCount(1);
+      await row.click();
+      await expect(palette(page)).toHaveCount(0);
+    };
+    await expect(received).not.toBeInViewport();
+    for (const reloaded of [false, true]) {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      if (reloaded) await openMain(page, e, "Pip");
+      for (const { width, height } of SIZES) {
+        await page.setViewportSize({ width, height });
+        // What June sent back, in Pip's conversation.
+        await open("lantern code", /^Message in Main, .*: The lantern code is nine\.$/);
+        await expect(found(page)).toHaveCount(1);
+        await expect(received.and(found(page))).toHaveAttribute("data-found", "ring");
+        await expect(received).toBeInViewport();
+        await expect(received).not.toHaveAttribute("open");
+        await expect.poll(() => marked(page)).toEqual(["text: lantern code"]);
+        await expect(page.getByTestId("chat-link-announcer")).toHaveText(/^Opened /);
+        if (!reloaded && width === 1440) await picture(page, "bot-message-back");
+        await page.setViewportSize({ width, height });
+        // Its reply that started no run: its line draws none of the words until it is opened.
+        await open("long job", /^Message in Main, .*: On it\. Finished the long job\.$/);
+        await expect(found(page)).toHaveCount(1);
+        await expect(late.and(found(page))).toHaveAttribute("data-found", "ring");
+        await expect(late).toBeInViewport();
+        await expect(late).not.toHaveAttribute("open");
+        expect(await marked(page)).toEqual([]);
+        if (!reloaded && width === 1440) await picture(page, "bot-message-late");
+        await page.setViewportSize({ width, height });
+        await late.locator(":scope > summary").click();
+        await expect.poll(() => marked(page)).toEqual(["text: long job"]);
+        await late.locator(":scope > summary").click();
+        await expect.poll(() => marked(page)).toEqual([]);
+        // What Pip sent June, in June's task.
+        await open("reply The lantern", /^Message in Steps: reply .*: Steps: reply The lantern/);
+        await expect(found(page)).toHaveCount(1);
+        await expect(received.and(found(page))).toHaveAttribute("data-found", "ring");
+        await expect(received).toBeInViewport();
+        await expect.poll(() => marked(page)).toEqual(["text: reply The lantern"]);
+        await page.setViewportSize({ width, height });
+      }
+    }
+  } finally {
+    await e.remove();
+  }
 });
