@@ -101,7 +101,7 @@ function Step({
   children,
 }: {
   /** None on a card of its own, as on a subscription's page in Settings. */
-  n?: number;
+  n?: number | undefined;
   at: "now" | "done" | "later";
   title: ReactNode;
   line?: ReactNode;
@@ -545,9 +545,9 @@ export function AwaySignIn({
 
 /** What the card's own presses left: as a first-run row's `Done` has it for its sign-in. */
 type Mine = {
-  signIn?: "pending" | "started" | "running" | "failed";
-  signInLine?: string;
-  attempt?: string;
+  signIn?: "pending" | "started" | "running" | "failed" | undefined;
+  signInLine?: string | undefined;
+  attempt?: string | undefined;
 };
 
 /**
