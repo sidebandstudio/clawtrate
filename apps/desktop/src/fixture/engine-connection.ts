@@ -29,6 +29,7 @@ function welcome(engineId: string, tier: EngineTier): Welcome {
     briefs: true,
     briefRoutines: true,
     routineGuards: true,
+    pageRevisions: true,
     protocol: ENGINE_PROTOCOL,
     engineId,
     startId: "start-fixture-0001",

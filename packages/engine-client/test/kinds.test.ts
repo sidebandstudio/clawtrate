@@ -55,7 +55,7 @@ const EVERY: Record<Kind, 0> = {
   setModelDefaults: 0, putBackModelDefaults: 0, changeGatewaySetting: 0, saveGatewaySettings: 0,
   searchGatewaySettings: 0, discardGatewaySettings: 0, settleGatewaySetting: 0, putBackModel: 0,
   setBotEffort: 0, setBotFastMode: 0, setBotPermissions: 0, setBotClosedTo: 0, setBotComputer: 0, setBotUsesProfile: 0, setBotRules: 0, removeAllowedAction: 0, allowBotModel: 0, undoModelAllowed: 0,
-  undoBotName: 0, undoLearnedSkill: 0, undoRunsOn: 0, undoBotSetting: 0, listBotSkills: 0, readBotSkill: 0, addBotSkill: 0,
+  undoBotName: 0, undoLearnedSkill: 0, undoRunsOn: 0, undoBotSetting: 0, undoRoutineChange: 0, listBotSkills: 0, readBotSkill: 0, addBotSkill: 0,
   listBotReferences: 0, readBotReference: 0, addBotReference: 0, removeBotReference: 0,
   saveBotSkill: 0, removeBotSkill: 0, restoreBotSkill: 0, dismissBotName: 0, renameBot: 0, setBotLabel: 0, readBotInstructions: 0,
   writeBotInstruction: 0, startOpenClawUpdate: 0, dismissOpenClawUpdate: 0, checkOpenClawUpdate: 0,

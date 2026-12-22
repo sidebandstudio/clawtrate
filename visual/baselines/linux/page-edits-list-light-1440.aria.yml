@@ -80,6 +80,7 @@
       - img "Edit 1, The heading “Garden club budget”": "1"
       - img "Edit 2, The figure “$190 Spent Tools and soil”": "2"
       - status: Pick a part of the page to mark an edit there.
+      - button "Apply 2 edits"
       - region "Pending edits · 2":
         - heading "Pending edits · 2" [level=3]
         - list:

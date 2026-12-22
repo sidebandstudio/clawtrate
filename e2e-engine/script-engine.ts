@@ -44,6 +44,8 @@ export const SAID = {
   readThenPlanned: "I read this task, then wrote the plan.",
   revised: "I revised the plan.",
   tidied: "I tidied the plan.",
+  /** What a bot says before what its routine tool read back. */
+  routineFound: "Done. I checked:",
 } as const;
 
 /** Why the turn that fails after a step failed. */
@@ -93,6 +95,14 @@ const work = (
  */
 function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
   const { text } = turn;
+  // "Routine tool <tool> <input as JSON>": the bot calls its routine tool with that input, then
+  // says what the call read back, as an agent tells the person what it found.
+  const routine = /^Routine tool (\w+) (\{.*\})$/.exec(text);
+  if (routine)
+    return [
+      { type: "tool", id: "routine", tool: routine[1]!, input: JSON.parse(routine[2]!) },
+      { type: "say", pieces: [`${SAID.routineFound} `], found: true },
+    ];
   if (/\btidy the plan\b/i.test(text))
     return [
       ...(asks

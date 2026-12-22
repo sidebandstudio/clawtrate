@@ -56,6 +56,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "checkin.disable": "manage",
   "checkin.remove": "manage",
   "checkin.restore": "manage",
+  "checkin.line.undo": "manage",
   "checkin.run": "operate",
   // A call is the task's messages, said instead of typed: what sends a message starts and ends one.
   "call.start": "operate",

@@ -398,6 +398,12 @@ export type BridgeCommand =
       replyToId?: string;
       quotes?: ReplyQuote[];
       /**
+       * The id its command goes under, chosen by the caller: its row in the outbox has it while it
+       * goes, and the row or message that takes its place keeps it as `idempotencyKey`. On the
+       * engine, and only for a message with no files.
+       */
+      sendId?: string;
+      /**
        * The keys of the tasks the composer's chips link. A host that lets a message's bot read
        * what it links reads them here, never from the text; a gateway ignores them.
        */
@@ -1154,6 +1160,11 @@ export type BridgeCommand =
    * the setting changed again.
    */
   | { type: "undoBotSetting"; botId: string; changeId: string; stamp: GatewayStamp }
+  /**
+   * On the engine: undo a bot's own change to its routine, its `routine-changed` line's message
+   * `messageId`. Refused once the routine changed again, or a removed one is no longer kept.
+   */
+  | { type: "undoRoutineChange"; messageId: string; stamp: GatewayStamp }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
   | { type: "listBotSkills"; botId: string }
   /** On the engine: one of the bot's own skills, its description and instructions apart. */
@@ -1773,6 +1784,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoLearnedSkill: void;
   undoRunsOn: void;
   undoBotSetting: void;
+  undoRoutineChange: void;
   listBotSkills: BotSkills;
   readBotSkill: BotSkillRead;
   addBotSkill: void;
@@ -3673,6 +3685,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         changeId: id(command.changeId, "change"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "undoRoutineChange":
+      return {
+        type: "undoRoutineChange",
+        messageId: id(command.messageId, "message"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "listBotSkills":
       return { type: command.type, botId: botId(command.botId) };
     case "readBotSkill":
@@ -4127,6 +4145,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? { replyToId: id(command.replyToId, "message id") }
           : {}),
         ...(command.quotes !== undefined && { quotes: replyQuotes(command.quotes) }),
+        ...(command.sendId !== undefined && { sendId: id(command.sendId, "send id") }),
         ...linkKeysOf(command.linkKeys),
       };
     }

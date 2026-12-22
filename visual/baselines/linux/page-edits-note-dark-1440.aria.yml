@@ -78,6 +78,7 @@
       - button "Expand page"
       - iframe
       - group "The heading “Garden club budget”":
+        - text: The heading “Garden club budget”
         - 'textbox "Describe the edit: The heading “Garden club budget”"':
           - /placeholder: Describe the edit
           - text: Call it “Can we buy seedlings?”

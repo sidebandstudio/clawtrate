@@ -9,6 +9,8 @@
 //   scripts try to reach the app. Their outside addresses are never answered by anything real:
 //   the checks answer every request themselves and count it.
 // - `page-budget`: a budget page with one switch, which keeps what the person set on it.
+// - `page-budget-failed`: the budget, then the person's edits and the bot's revision of it, which
+//   doesn't start. `answerBudgetEdits` answers edits sent on `page-budget` while the checks watch.
 // - `page-frames`: five small pages in one message, more than are drawn at once.
 // - `page-heavy`: two pages of the most that is drawn (256 KiB): a form with as many children as
 //   fit, and styles that open an address and never close it, over and over.
@@ -21,6 +23,7 @@ import {
   type ChatFileRead,
   type ClawtrateState,
   type EngineContext,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import {
   ATTACH_CODE as ROUTE_SCRIPT,
@@ -28,13 +31,14 @@ import {
 } from "../../../../tools/scripted-files.ts";
 import { OPEN_TASK } from "./data.ts";
 
-import { budgetHtml } from "../../../../tools/budget-page.ts";
+import { BUDGET, budgetHtml } from "../../../../tools/budget-page.ts";
 import { STUDY_PAGE } from "./study-page.ts";
 export { ROUTE_SCRIPT, TRAIL_PAGE };
 
 export const BOT_PAGE_SCENES = [
   "page-study",
   "page-budget",
+  "page-budget-failed",
   "page-static",
   "bot-pages",
   "page-fence",
@@ -140,6 +144,16 @@ const FILES: Record<
     mimeType: "application/vnd.clawtrate.page",
     text: budgetHtml(),
   },
+  [id(43)]: {
+    name: "Garden club budget.html",
+    mimeType: "application/vnd.clawtrate.page",
+    text: budgetHtml(true),
+  },
+  [id(44)]: {
+    name: "Garden club budget.html",
+    mimeType: "application/vnd.clawtrate.page",
+    text: `<p>Seedlings</p><script>throw new Error("The seedlings don't add up.")</script>`,
+  },
   [id(1)]: { name: "ridge-loop.html", mimeType: "text/html", text: TRAIL_PAGE },
   [id(2)]: { name: "legs.json", mimeType: "application/json", text: ROUTE_SCRIPT },
   // Over the most a frame draws: its size is the gateway's, and nothing is read.
@@ -185,17 +199,39 @@ const attachment = (n: number, sizeBytes?: number) => {
   };
 };
 
-function rows(scene: BotPageScene, start: number) {
+const BUDGET_WORDS = "Here is the budget. The switch counts the deposit the hall owes.";
+
+/** What the bot answers edits sent on the budget: its revision, a reply with none, or a revision that doesn't start. */
+export type BudgetAnswer = "revised" | "no-page" | "failed";
+
+/** Edits sent on the budget, as the bot is given them: `key`, the id they were sent under. */
+type BudgetEdits = { text: string; answer: BudgetAnswer; key?: string };
+
+function rows(scene: BotPageScene, start: number, edits?: BudgetEdits) {
   const meta = (key: string, runId: string | null, seq: number) => ({
     id: key,
     seq,
     ...(runId ? { runId } : {}),
   });
-  const ask = (seq: number, at: number, content: string) => ({
+  const ask = (
+    seq: number,
+    at: number,
+    content: string,
+    reply?: { id: string; text: string; from: string; key?: string },
+  ) => ({
     role: "user",
     content,
     timestamp: start + at * SECOND,
-    __openclaw: meta(`row-${seq}`, null, seq),
+    __openclaw: {
+      ...meta(`row-${seq}`, null, seq),
+      ...(reply
+        ? {
+            replyToId: reply.id,
+            replyToPreview: { text: reply.text, senderLabel: reply.from },
+            ...(reply.key && { idempotencyKey: reply.key }),
+          }
+        : {}),
+    },
   });
   const answer = (seq: number, at: number, content: unknown[]) => ({
     role: "assistant",
@@ -215,13 +251,37 @@ function rows(scene: BotPageScene, start: number) {
         attachment(scene === "page-study" ? 40 : 41),
       ]),
     ];
-  if (scene === "page-budget")
+  if (scene === "page-budget" && !edits)
     return [
       ask(1, 0, "What's left in the garden club budget? Show it with and without the deposit."),
-      answer(2, 3, [
-        { type: "text", text: "Here is the budget. The switch counts the deposit the hall owes." },
-        attachment(42),
-      ]),
+      answer(2, 3, [{ type: "text", text: BUDGET_WORDS }, attachment(42)]),
+    ];
+  if (scene === "page-budget-failed")
+    edits = {
+      text: `Revise “${BUDGET.title}” with this edit:\n1. The heading “${BUDGET.title}”: Call it “Can we buy seedlings?”`,
+      answer: "failed",
+    };
+  if (edits)
+    return [
+      ask(1, 0, "What's left in the garden club budget? Show it with and without the deposit."),
+      answer(2, 3, [{ type: "text", text: BUDGET_WORDS }, attachment(42)]),
+      // The edits go as a reply to the page's message, which the engine previews by its words.
+      ask(3, 60, edits.text, {
+        id: "row-2",
+        text: BUDGET_WORDS,
+        from: "Otto",
+        ...(edits.key && { key: edits.key }),
+      }),
+      answer(
+        4,
+        70,
+        edits.answer === "no-page"
+          ? [{ type: "text", text: "I couldn't make that change." }]
+          : [
+              { type: "text", text: "I've revised the page." },
+              attachment(edits.answer === "revised" ? 43 : 44),
+            ],
+      ),
     ];
   if (scene === "page-heavy")
     return [
@@ -308,7 +368,7 @@ export function botPageScene(
       ...base.transcripts,
       [OPEN_TASK]: {
         ...transcript,
-        items: mapHistory(history),
+        items: revising(mapHistory(history)),
         runs: runsFromHistory(history, null, ctx),
         outbox: [],
         approvals: [],
@@ -317,6 +377,52 @@ export function botPageScene(
     },
   };
 }
+
+/**
+ * The open task of `page-budget` once the bot has answered the edits sent on it, for a check: the
+ * page's own message stays as it was, so its sheet stays where it is.
+ */
+export function answerBudgetEdits(
+  state: ClawtrateState,
+  answer: BudgetAnswer,
+  now: number,
+): ClawtrateState {
+  const transcript = state.transcripts[OPEN_TASK]!;
+  const sent = transcript.outbox.at(-1);
+  const history = rows("page-budget", now - 20 * 60 * SECOND, {
+    text: sent?.text ?? "",
+    answer,
+    ...(sent && { key: sent.id }),
+  });
+  const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
+  return {
+    ...state,
+    transcripts: {
+      ...state.transcripts,
+      [OPEN_TASK]: {
+        ...transcript,
+        items: revising(mapHistory(history)),
+        runs: runsFromHistory(history, null, ctx),
+        outbox: [],
+      },
+    },
+  };
+}
+
+/** The budget's revisions name the page they revise, as the engine records it. */
+const revising = (items: TranscriptItem[]): TranscriptItem[] =>
+  items.map((item) =>
+    item.files?.some((file) => file.artifactId === id(43) || file.artifactId === id(44))
+      ? {
+          ...item,
+          files: item.files.map((file) =>
+            file.artifactId === id(43) || file.artifactId === id(44)
+              ? { ...file, updates: id(42) }
+              : file,
+          ),
+        }
+      : item,
+  );
 
 /** The host's read of a page or script; null when the id is none of these. */
 export function botPageAnswer(command: { artifactId: string }): ChatFileRead | null {
