@@ -614,6 +614,10 @@ h2.wbl-title {
   color: var(--text-faint);
 }
 
+.fr-card + .other-added:not(:has(p:empty)) {
+  margin: 12px 4px 0;
+}
+
 .fr-card + .fr-part,
 .fr-card[data-testid="machine-linger"] {
   margin-top: 12px;

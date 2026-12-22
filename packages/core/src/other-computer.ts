@@ -63,8 +63,11 @@ export type OtherComputerAnswer =
   | { kind: "unreachable"; name: string }
   /** It didn't connect for another reason: the link's computer, and the reason when there is one. */
   | { kind: "failed"; name: string; reason?: string }
-  /** Kept, but it couldn't be switched to as Switch does: by the name it is listed by. */
-  | { kind: "added"; name: string }
+  /**
+   * Kept, but it couldn't be switched to as Switch does, its bots not here yet: by the name it is
+   * listed by, and its bot home, which says how that goes on.
+   */
+  | { kind: "added"; name: string; homeId: string }
   /**
    * For a code pasted on a listed computer's page: the code worked and its new session is kept, but
    * its connection isn't up yet. It goes on trying by itself.

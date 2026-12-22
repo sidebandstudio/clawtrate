@@ -52,5 +52,6 @@
           - listitem:
             - paragraph: Connect This Mac
     - paragraph: You can leave this page. Setup carries on.
+    - status
   - status
 - status

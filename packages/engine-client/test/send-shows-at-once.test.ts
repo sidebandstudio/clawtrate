@@ -23,6 +23,7 @@ import {
   OutcomeUnknownError,
   RETRY_FIRST_MS,
 } from "../src/index.ts";
+import { arrivedSend } from "../src/client.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const PNG = Buffer.from(
@@ -478,6 +479,73 @@ describe("a message on its way", () => {
     const { sending } = await sentOnce(me, key, "Next");
     me.client.disconnect();
     await givenBack(sending);
+  });
+
+  /**
+   * A send whose answer never came, on a client another session then took the place of: `lost`, it
+   * never reached the engine. `reshape` changes what the engine sends that other session.
+   */
+  async function replacedWhileSending(
+    lost: boolean,
+    reshape?: (frame: Record<string, unknown>) => void,
+  ) {
+    const { me, key, server } = await idle({
+      withhold: (frame) => lost && JSON.stringify(frame).includes('"Next"'),
+    });
+    me.hold.when = (frame) => frame.t === "result" || frame.t === "task.events";
+    const sending = sendText(me, key, "Next");
+    sending.catch(() => {});
+    await until(me.client, (state) => going(state.transcripts[key]).length === 1);
+    const sent = () =>
+      me.sockets.some((socket) =>
+        socket.sent.some((frame) => JSON.stringify(frame).includes('"Next"')),
+      );
+    await expect.poll(sent).toBe(true);
+    if (!lost) await answerHeld(me);
+    const next = await peer(server.address, reshape === undefined ? {} : { reshape });
+    await until(next.client, (state) => state.connection.status === "connected");
+    me.client.replacedBy((...asked) => next.client.holds(...asked));
+    me.client.stop();
+    return { me, key, sending };
+  }
+
+  it("#4401: replaced by another session, given back when the engine never got it", async () => {
+    const { me, key, sending } = await replacedWhileSending(true);
+    await givenBack(sending);
+    expect(copies(me, key, "Next")).toBe(0);
+  });
+
+  it("#4401: replaced by another session, never given back when the engine holds it", async () => {
+    const { sending } = await replacedWhileSending(false);
+    expect(arrivedSend(await keptBy(sending))).toBe(true);
+  });
+
+  it("#4401: replaced by another session, never given back when an older engine names no commands", async () => {
+    const { sending } = await replacedWhileSending(false, (frame) => {
+      for (const message of (frame.messages ?? []) as Record<string, unknown>[])
+        delete message.commandId;
+    });
+    expect(arrivedSend(await keptBy(sending))).toBe(false);
+  });
+
+  it("#4401: replaced by another session, never given back when the newest messages don't reach back to it", async () => {
+    const { sending } = await replacedWhileSending(false, (frame) => {
+      if (frame.t === "task.snapshot") Object.assign(frame, { messages: [], earlier: true });
+    });
+    expect(arrivedSend(await keptBy(sending))).toBe(false);
+  });
+
+  it("#4401: replaced by another session that stops before it could look, never given back", async () => {
+    const { me, key, server } = await idle();
+    const { sending } = await sentOnce(me, key, "Next");
+    const next = await peer(server.address);
+    await until(next.client, (state) => state.connection.status === "connected");
+    next.hold.when = (frame) => frame.t === "task.snapshot";
+    me.client.replacedBy((...asked) => next.client.holds(...asked));
+    me.client.stop();
+    await heldUntil(next, () => next.hold.frames.length > 0);
+    next.client.stop();
+    expect(arrivedSend(await keptBy(sending))).toBe(false);
   });
 
   it("F-081: sent and unanswered, given back when this client goes to another engine", async () => {

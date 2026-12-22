@@ -5,14 +5,14 @@
 // Once a run is done the app is on that machine, and the first run goes on there (`FirstRun`).
 import type { FoundMachine, GatewayBefore, MachineRun } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
+  AddedNote,
   isTailscaleHost,
   Line,
-  OTHER_WORDS,
   THIS_WINDOW,
   useOpenOtherComputer,
   useSetupElsewhere,
@@ -539,9 +539,13 @@ export function WhereBotsLive({
     );
   };
   const mine = view.at === "run" && run?.name === view.name ? run : null;
-  // Kept, but not switched to: said here, as Switch says it, and the sheet stays.
+  // Kept, but not switched to, its bots not here yet: said here, and the sheet stays until they are.
   const unopened = mine?.status === "done" && mine.opened === false;
-  const done = adding && mine?.status === "done" && !unopened;
+  const { botHomes } = useClawtrateState();
+  const home = unopened
+    ? botHomes?.find((each) => each.kind === "ssh" && (each.ownName ?? each.name) === mine.name)
+    : undefined;
+  const done = unopened ? home?.connected === true : adding && mine?.status === "done";
   useEffect(() => {
     if (done) onClose();
   }, [done, onClose]);
@@ -615,13 +619,8 @@ export function WhereBotsLive({
                   </h2>
                 </div>
                 <RunSteps run={shown} here={here} />
-                {unopened ? (
-                  <p className="form-error" role="alert">
-                    {OTHER_WORDS.cantOpen(shown.name)}
-                  </p>
-                ) : (
-                  <p className="fr-line wbl-fine">{W.leave}</p>
-                )}
+                {!unopened && <p className="fr-line wbl-fine">{W.leave}</p>}
+                <AddedNote home={home} name={unopened ? (home?.name ?? shown.name) : undefined} />
               </>
             )}
           </div>

@@ -795,10 +795,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     for (const { name } of homes) names.set(name, (names.get(name) ?? 0) + 1);
     const named = homes.map((entry) => {
       const view = sidebars.get(entry.id);
+      const reading = view !== undefined && entry.connected;
       const home = view
         ? {
             ...entry,
             connected: false,
+            ...(reading && { connecting: true as const }),
             gatewayId: view.engineId,
             bots: view.bots,
             tasksByBot: view.tasksByBot,

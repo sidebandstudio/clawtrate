@@ -1,0 +1,58 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Computers":
+  - heading "Computers" [level=3]
+  - button "This MacYour bots Bots here work while This Mac is on."
+  - text: Running
+  - button "studio Setup code"
+  - text: Connected
+  - button "Switch to studio": Switch
+  - button "homelab Over SSH"
+  - text: Connected
+  - button "Switch to homelab": Switch
+  - button "mac-mini Bots here work while mac-mini is on."
+  - text: Connecting…
+  - button "Add a computer Over SSH, or with a setup code"
+  - button "Phones and other apps Connect a phone to This Mac"
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
+  - dialog "Where your bots live":
+    - button "Back"
+    - heading "Where your bots live" [level=2]
+    - list:
+      - listitem:
+        - paragraph: mac-mini
+        - paragraph: Step 4 of 4
+        - list:
+          - listitem:
+            - paragraph: Connected over SSH
+          - listitem:
+            - paragraph: Installed on mac-mini
+            - paragraph: In your own folder there. Nothing needs admin rights.
+          - listitem:
+            - paragraph: Set to keep running
+            - paragraph: It starts with mac-mini and keeps going.
+          - listitem:
+            - paragraph: Connecting This Mac…
+    - status: mac-mini was added. Its bots are still loading.
+  - status
+- status

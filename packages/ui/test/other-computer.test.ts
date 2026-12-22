@@ -4,6 +4,7 @@
 import {
   initialAccountsState,
   initialState,
+  type BotHome,
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
@@ -17,6 +18,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
+  addedNote,
   connectProblem,
   ConnectOtherBody,
   footWords,
@@ -214,6 +216,44 @@ describe("Connect to another computer", () => {
     expect(connectProblem({ kind: "failed", name: "studio" }, "this Mac")).toEqual({
       line: "Couldn't connect to studio.",
     });
+  });
+
+  it("#4401: a computer added whose bots aren't here yet is said to be added and still loading, never a failure", () => {
+    const answer = { kind: "added", name: "studio", homeId: "home-studio" } as const;
+    expect(connectProblem(answer, "this Mac")).toEqual({
+      line: "studio was added. Its bots are still loading.",
+      added: { homeId: "home-studio", name: "studio" },
+    });
+  });
+
+  it("#4401: once it is added, its line follows the computer: loading, offline with Retry, let go with a new code to paste, gone, and none once its bots are here", () => {
+    const home = (now: Partial<BotHome>): BotHome => ({
+      id: "home-studio",
+      name: "studio",
+      current: false,
+      connected: false,
+      bots: [],
+      tasksByBot: {},
+      ...now,
+    });
+    expect(addedNote(home({ connecting: true }), "studio")).toEqual({
+      line: "studio was added. Its bots are still loading.",
+    });
+    expect(addedNote(home({}), "studio")).toEqual({
+      line: "studio was added, but it's offline now.",
+      press: "retry",
+    });
+    expect(addedNote(home({ ended: true }), "studio")).toEqual({
+      line: "studio was added, but it's no longer connected. To use it again, paste a new setup code.",
+      press: "paste",
+    });
+    expect(addedNote(home({ ended: true, kind: "ssh" }), "studio")).toEqual({
+      line: "studio was added, but it's no longer connected. Connect it again from its page in Computers.",
+    });
+    expect(addedNote(undefined, "studio")).toEqual({
+      line: "studio isn't on this list anymore.",
+    });
+    expect(addedNote(home({ connected: true }), "studio")).toBeNull();
   });
 
   it("#4082: says why a code pasted on a computer's page changed nothing: another change runs, or that computer isn't listed", () => {
