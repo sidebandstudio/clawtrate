@@ -157,6 +157,10 @@ export interface LibraryRows {
   /** What was taken out is back, as the bot's own. */
   backAsOwn(skillId: string, botId: string): void;
   /**
+   * Whether why a skill isn't as it should be is kept for the bot.
+   */
+  hasLeft(botId: string): boolean;
+  /**
    * What the run `turnId` began with; `left` is why each skill that isn't as it should be isn't, by
    * skill id, and without it what an earlier run left stands.
    */
@@ -365,6 +369,15 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
         for (const botId of on) addSwitch(skillId, botId, true, who, at);
         // The bot it came from holds this version already, in its own folder.
         if (fromBotId !== undefined) {
+          // A deleted skill of that name may have left it there: it is this one's copy now.
+          const others = db
+            .prepare(
+              `SELECT DISTINCT c.skill_id FROM library_copies c
+               JOIN library_versions v ON v.id IN (c.version_id, c.placing_id)
+               WHERE c.bot_id = ? AND v.name = ?`,
+            )
+            .all(fromBotId, name);
+          for (const other of others) gone(String(other.skill_id), fromBotId);
           db.prepare(
             "INSERT INTO library_copies (skill_id, bot_id, version_id) VALUES (?, ?, ?)",
           ).run(skillId, fromBotId, versionId);
@@ -587,6 +600,7 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
         dropEmpty(skillId, botId);
       });
     },
+    hasLeft: (botId) => readMeta(db, libraryLeftKey(botId)) !== undefined,
     ran(botId, turnId, at, ran, left) {
       transaction(db, () => {
         const set = db.prepare(

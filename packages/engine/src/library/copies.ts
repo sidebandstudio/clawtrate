@@ -336,7 +336,14 @@ export function createCopies(options: {
     const { has, now: next, on } = copy;
     const current = has?.id === next.id;
     let seen = has === null ? "none" : held(botId, has.name, on && current ? room : undefined);
-    if (typeof seen === "object" && !isOneOf(seen, givenOf(copy))) seen = "changed";
+    if (typeof seen === "object" && !isOneOf(seen, givenOf(copy))) {
+      // Newer than its row says, as beside a record put back from an older copy.
+      if (on && has!.name === next.name && isOneOf(seen, [next.hash])) {
+        rows.placed(skillId, botId, next.id);
+        return { skillId, versionId: next.id, changed: false };
+      }
+      seen = "changed";
+    }
     const there = (changed: boolean | null): CopyRan => ({
       skillId,
       versionId: has!.id,
@@ -421,7 +428,10 @@ export function createCopies(options: {
   return {
     place(botId, turnId, beside) {
       const earlier = going.get(botId);
-      if (earlier === undefined && rows.copyIds(botId).length === 0) return undefined;
+      if (earlier === undefined && rows.copyIds(botId).length === 0) {
+        if (!beside && rows.hasLeft(botId)) rows.ran(botId, turnId, now(), [], new Map());
+        return undefined;
+      }
       const work = (async () => {
         await earlier;
         if (closed || !isHere(botId)) return;

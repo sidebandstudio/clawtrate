@@ -467,6 +467,41 @@ describe("a shared skill in the folder of each bot it is on for", () => {
     expect(at.row(at.tide.id)).toBeUndefined();
   });
 
+  it("#4321: a skill shared again from a bot that still has the deleted one: its folder is the new one's, with what is changed in it, its Remove and its Undo", async () => {
+    const at = setUp();
+    valueOf(at.call("library.delete", { skillId: at.tide.id }));
+    const share = { botId: "bot-1", name: "tide", botIds: [] };
+    const { skillId } = valueOf(at.call("library.share", share));
+    expect(at.row(at.tide.id, "bot-1")).toBeUndefined();
+    at.put("skills/tide/SKILL.md", "Mine.\n", 0o644, "bot-1");
+    await at.run("bot-1");
+    expect(at.skills("bot-1")["tide/SKILL.md"]).toBe("Mine.\n");
+    expect(at.archived("bot-1")).toEqual({});
+    const bot = { botId: "bot-1" };
+    const removed = valueOf(at.fromApp("bot.skill.remove", { ...bot, name: "tide" }));
+    expect(at.on(skillId!)).toEqual([]);
+    await at.run("bot-1");
+    expect(at.skills("bot-1")).toEqual({});
+    valueOf(at.fromApp("bot.skill.undo", { ...bot, ...removed }));
+    expect(at.skills("bot-1")["tide/SKILL.md"]).toBe("Mine.\n");
+  });
+
+  it("#4321: a folder with the current version, beside a row that names an older one, is up to date and stays so", async () => {
+    const at = setUp();
+    await at.run();
+    const older = at.tide.version;
+    at.edit("Two.");
+    await at.run();
+    // As after a record put back from a copy made before the edit reached the bot.
+    at.db.prepare("UPDATE library_copies SET version_id = ? WHERE bot_id = 'bot-2'").run(older);
+    await at.run();
+    expect(at.row(at.tide.id)).toMatchObject({ version_id: at.tide.version, ran_changed: 0 });
+    at.edit("Three.");
+    await at.run();
+    expect(at.skills()).toEqual(copy("Three."));
+    expect(at.archived()).toEqual({});
+  });
+
   it("#4321: Undo of a skill the bot made, shared since, archives it and switches it off for that bot alone", async () => {
     const at = setUp();
     const taskId = taskIdOf(createTask(at.record));
@@ -506,6 +541,7 @@ describe("a shared skill in the folder of each bot it is on for", () => {
       at.off();
       await at.run();
       expect(existsSync(join(at.folder(), own, "SKILL.md")), own).toBe(true);
+      expect(at.why(at.tide.id), own).toBeUndefined();
       valueOf(at.call("library.switch", { skillId: at.tide.id, botId: "bot-2", on: true }));
       rmSync(join(at.folder(), own), { recursive: true });
       await at.run();
