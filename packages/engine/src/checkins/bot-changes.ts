@@ -13,6 +13,7 @@ import {
 import { CHECKIN_DECIDERS, clockTime, lineZone, restoreBlocked } from "./commands.ts";
 import {
   BOT_MIN_EVERY_MS,
+  isTooSoonAfter,
   nextRun,
   parseSchedule,
   scheduleKind,
@@ -95,19 +96,85 @@ export function routineLineText(
 const sameSchedule = (a: Schedule, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /**
- * Why the bot's new schedule for `checkIn` is refused: its next run would come less than the bot's
- * minimum after the routine's last run, whoever made it. Undefined when it may.
+ * The run of a routine that led to the turn running in `taskId`: the routine, when its run sent its
+ * message, and whether that message started the turn itself. It leads to a turn through the tasks
+ * its tools start, whichever bot's they are, and through their replies that come back: each such
+ * turn goes back to the one whose call started the task. Undefined when anything else did, such as
+ * the person's message in one of those tasks, when the person spoke in one of those turns as it ran,
+ * or when no turn runs.
  */
-function tooSoon(state: StateView, checkIn: CheckIn, schedule: Schedule, at: number) {
-  const last = state.lastSentRun(checkIn.id)?.firedAt;
+function routineRunOf(state: StateView, taskId: string) {
+  let turn = state.runningTurn(taskId);
+  for (let direct = true; turn !== undefined; direct = false) {
+    const message = state.message(turn.messageId);
+    if (message === undefined || state.personSpokeIn(turn.id)) return undefined;
+    const { checkInId, fromTask, createdAt } = message;
+    if (checkInId !== null) return { checkInId, at: createdAt, direct };
+    const started = state.handoffOf(fromTask ?? turn.taskId);
+    if (started === undefined) return undefined;
+    // Only the brief a task was started with, or a try of it again: never a later message there.
+    const first = started.turnId === null ? undefined : state.turn(started.turnId);
+    if (fromTask === undefined && first?.messageId !== message.id) return undefined;
+    turn = state.turn(started.sourceTurnId);
+  }
+  return undefined;
+}
+
+/**
+ * How a time `next` that the bot `botId` sets in its task `taskId` is too soon after the routine's
+ * run that led to that turn, in `zone`; undefined when it isn't. `within` is where the bot set it.
+ * Another bot's routine is not named to it.
+ */
+export function soonAfterRun(
+  state: StateView,
+  botId: string,
+  taskId: string,
+  next: number,
+  zone: string,
+): { after: string; within: string } | undefined {
+  const ran = routineRunOf(state, taskId);
+  if (ran === undefined || !isTooSoonAfter(next, ran.at)) return undefined;
+  const routine = state.checkIn(ran.checkInId);
+  const run = routine?.botId === botId ? `the run of "${routine.name}"` : "a routine's run";
+  return {
+    after:
+      `less than ${BOT_MIN_EVERY_MS / 60_000} minutes after ${run} that ` +
+      `${ran.direct ? "started" : "led to"} this turn, at ${clockTime(ran.at, zone)}`,
+    within: ran.direct ? "in a routine's run" : "in work a routine's run led to",
+  };
+}
+
+/**
+ * Why the bot's new schedule for `checkIn`, set in its task `taskId`, is refused: its next run would
+ * come less than the bot's minimum after the routine's last run, whoever made it, or after the
+ * routine's run that led to this turn, so two routines can't move each other on and on. Undefined
+ * when it may.
+ */
+function tooSoon(
+  state: StateView,
+  checkIn: CheckIn,
+  taskId: string,
+  schedule: Schedule,
+  at: number,
+) {
   const next = nextRun(schedule, at);
-  if (last === undefined || next === null || next - last >= BOT_MIN_EVERY_MS) return undefined;
+  if (next === null) return undefined;
   const zone = lineZone(schedule);
+  const minutes = BOT_MIN_EVERY_MS / 60_000;
+  const would = `That would run "${checkIn.name}" at ${clockTime(next, zone)}, `;
+  const sooner = "The person can set a sooner time on the Routines page.";
+  const last = state.lastSentRun(checkIn.id)?.firedAt;
+  if (last !== undefined && isTooSoonAfter(next, last)) {
+    return (
+      `${would}less than ${minutes} minutes after its last run at ${clockTime(last, zone)}. A ` +
+      `routine you change runs no sooner than ${minutes} minutes after its last run. ${sooner}`
+    );
+  }
+  const soon = soonAfterRun(state, checkIn.botId, taskId, next, zone);
+  if (soon === undefined) return undefined;
   return (
-    `That would run "${checkIn.name}" at ${clockTime(next, zone)}, less than ` +
-    `${BOT_MIN_EVERY_MS / 60_000} minutes after its last run at ${clockTime(last, zone)}. A ` +
-    `routine you change runs no sooner than ${BOT_MIN_EVERY_MS / 60_000} minutes after its ` +
-    "last run. The person can set a sooner time on the Routines page."
+    `${would}${soon.after}. A routine you change ${soon.within} runs no sooner than ${minutes} ` +
+    `minutes after that run. ${sooner}`
   );
 }
 
@@ -202,7 +269,8 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
     // A schedule that can't be read is refused by the Routines command, in its words.
     const schedule = change === "schedule" ? parseSchedule(command.payload.schedule) : undefined;
     const given = schedule === undefined || "refused" in schedule ? undefined : schedule;
-    const soon = given === undefined ? undefined : tooSoon(state, checkIn, given, command.at);
+    const soon =
+      given === undefined ? undefined : tooSoon(state, checkIn, task.id, given, command.at);
     if (soon !== undefined) return { refused: soon };
     const made = CHECKIN_DECIDERS[MAKES[change]]!(
       state,
