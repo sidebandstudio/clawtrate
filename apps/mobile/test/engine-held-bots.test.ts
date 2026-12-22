@@ -249,6 +249,7 @@ describe("Home on the engine", () => {
           engineSession: {
             host: `machine-${generation}.example`,
             computer: "Garden Mac",
+            named: true,
             name: "iPhone",
             forget: vi.fn(),
           },

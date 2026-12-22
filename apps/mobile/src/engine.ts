@@ -29,6 +29,7 @@ import {
   type HostClient,
   type PairedDevice,
 } from "@clawtrate/engine-client";
+import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
 import { engineProfile, type ProfileReads, type Shown } from "./engine-profile.ts";
 
 /** What the app calls on its client, apart from the session's commands. */
@@ -152,7 +153,12 @@ export function engineClient(
     return open(address);
   };
   // The composer checks a message against the limits `attachments` holds files to.
-  const engine = createEngineClient({ open: gated, ...as, fileLimits: ENGINE_SEND_LIMITS });
+  const engine = createEngineClient({
+    open: gated,
+    ...as,
+    fileLimits: ENGINE_SEND_LIMITS,
+    shownComputer,
+  });
   // A saved address can come to point at another machine. Never publish its welcome
   // to the session, even if it accepts the same device credential.
   if ("device" in as) {

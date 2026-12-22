@@ -119,7 +119,7 @@ import {
   type WorkList,
 } from "./navigation.ts";
 import { chatPane, panes, setupWindowInsets } from "./presentation/panes.ts";
-import { connectingMachine } from "./presentation/gateway-state.ts";
+import { connectingMachine, phoneMachine } from "./presentation/gateway-state.ts";
 import { SEARCH_SCREEN_WORDS } from "./presentation/search.ts";
 import type { ReadingPlace } from "./presentation/reading-place.ts";
 import type { MenuActions } from "./presentation/chat-menu.ts";
@@ -637,7 +637,7 @@ function Screens({
       if (ended && !codeSource)
         return (
           <SessionEnded
-            computer={connection.gatewayName ?? engineSession.computer}
+            computer={phoneMachine(connection, engineSession)}
             onScan={() => setCodeSource("scan")}
           />
         );

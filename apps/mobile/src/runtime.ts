@@ -27,6 +27,7 @@ import {
   ENGINE_ATTACHMENTS,
   type EngineClient,
 } from "@clawtrate/engine-client";
+import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
 import { ENGINE_CODE } from "./host/secrets.ts";
 import { engineUrl, machineOf, savedEngineUrl } from "./engine-link.ts";
 import { sessionScope, type EngineSession } from "./host/engine-session.ts";
@@ -75,6 +76,7 @@ export type Runtime = {
    */
   engineSession?: {
     computer: string;
+    named: boolean;
     host: string;
     name: string;
     engineId?: string;
@@ -274,11 +276,10 @@ function createRuntime(
   let keptName = joined && keptMachine(READS_STORE, scope!);
   if (engine && joined)
     client.store.subscribe(() => {
-      const { status, computer } = client.state.connection;
-      if (ended || status !== "connected" || !computer || computer === "this computer") return;
-      if (computer === keptName) return;
-      keptName = computer;
-      keepMachine(READS_STORE, scope!, computer);
+      const { status, gatewayName } = client.state.connection;
+      if (ended || status !== "connected" || !gatewayName || gatewayName === keptName) return;
+      keptName = gatewayName;
+      keepMachine(READS_STORE, scope!, gatewayName);
     });
   // A fresh code for the same engine replaces just its old session.
   const join: EngineJoin = {
@@ -412,7 +413,10 @@ function createRuntime(
         engineSession: {
           ...(joined.engineId && { engineId: joined.engineId }),
           get computer() {
-            return keptName ?? machineOf(joined.host);
+            return keptName ? shownComputer(keptName) : machineOf(joined.host);
+          },
+          get named() {
+            return keptName !== null;
           },
           host: joined.host,
           name: joined.name,
