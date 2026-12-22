@@ -106,6 +106,11 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // Read the subscriptions and their models as Settings shows them, or read the models again.
   "list_subscriptions",
   "refresh_models",
+  // Change the bot's own job and instructions, with a line in the task the person can undo.
+  "set_job",
+  "set_instructions",
+  // Turns the bot's own asking on, from its next run; it never turns it off.
+  "set_asking",
 ]);
 
 /** A turn's first task of the bot's own runs with no card; any more in that same turn ask. */

@@ -1,5 +1,6 @@
 import { BOT_COMMANDS_READERS } from "./bots/agent-commands.ts";
 import { LEARNED_READERS } from "./bots/learned.ts";
+import { OWN_SETTING_READERS } from "./bots/own-settings.ts";
 import { BRIEF_READERS } from "./briefs/state.ts";
 import { CHECKIN_READERS } from "./checkins/reads.ts";
 import { readAccess } from "./connections/log.ts";
@@ -23,5 +24,6 @@ export const READERS: Record<string, Reader> = {
   ...SUBSCRIPTION_READERS,
   ...IMPORT_STARTED_READERS,
   ...LEARNED_READERS,
+  ...OWN_SETTING_READERS,
   ...WORK_COUNT_READERS,
 };

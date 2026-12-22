@@ -194,6 +194,8 @@ export function useInstructionsEditor({
   const [drafts, setDrafts] = useState<Drafts>(() => keptOf(key) ?? {});
   const [outcomes, setOutcomes] = useState<Partial<Record<InstructionFile, Outcome>>>({});
   const [saving, setSaving] = useState(false);
+  // Read again when the bot changes its job or instructions from a chat, or that is undone.
+  const instructionsRev = state.bots.find((bot) => bot.id === botId)?.instructionsRev ?? 0;
   // An answer counts only while this page stands.
   const live = useRef(true);
   useEffect(() => {
@@ -211,12 +213,20 @@ export function useInstructionsEditor({
         if (!active) return;
         setReads(files);
         setReadError(null);
+        // A file shows what was read now, unless text typed in it waits to be saved: that stays,
+        // held to the read it was typed on.
+        setDrafts((current) => {
+          const typed = Object.entries(current).filter(
+            ([, draft]) => draft.text !== draft.base.text,
+          );
+          return typed.length === Object.keys(current).length ? current : Object.fromEntries(typed);
+        });
       })
       .catch((error: unknown) => active && setReadError(errorText(error)));
     return () => {
       active = false;
     };
-  }, [bridge, botId, stamp, online, visible, revision, missing]);
+  }, [bridge, botId, stamp, online, visible, revision, missing, instructionsRev]);
 
   const draftOf = (read: InstructionRead): Draft =>
     drafts[read.name] ?? { text: read.text, base: read };
