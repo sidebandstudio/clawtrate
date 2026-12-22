@@ -35,6 +35,7 @@ import {
 import { Creature } from "./Avatar.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { Dialog } from "./bots/Dialog.tsx";
+import { useAnnouncer } from "./bots/parts.tsx";
 import { CommandLine } from "./ConnectScreen.tsx";
 import { ENGINE_RESTARTING } from "./engine-update.ts";
 import { usePressOnAsk } from "./PhoneCodeSheet.tsx";
@@ -1201,16 +1202,26 @@ export function WayInRow({ connection }: { connection: ConnectionState }) {
 
 /**
  * Where the window shows a card instead of a chat, the keyboard starts on its one thing to do: once,
- * when the card shows, and never out of a dialog that is open over it.
+ * when the card shows, and never out of a dialog that is open over it. A key the person is still
+ * pressing must not press that: whatever had the keyboard and is still on screen keeps it, and the
+ * card is said by `announce` instead; what went with the chat gives it to the card's title.
  */
-function useFocusOnShow(focus: boolean) {
+function useFocusOnShow(focus: boolean, announce: (text: string) => void) {
   const main = useRef<HTMLButtonElement>(null);
+  const title = useRef<HTMLSpanElement>(null);
+  // Read as the card is first drawn, while the chat it takes the place of is still there.
+  const [held] = useState(() => {
+    const active = focus && typeof document !== "undefined" ? document.activeElement : null;
+    return active === null || active === document.body ? null : active;
+  });
   useEffect(() => {
-    if (!focus || document.activeElement?.closest("dialog, [role=dialog], [role=alertdialog]"))
-      return;
-    main.current?.focus({ preventScroll: true });
-  }, [focus]);
-  return main;
+    if (!focus) return;
+    if (held?.isConnected && held.getClientRects().length > 0)
+      return announce(title.current?.textContent ?? "");
+    if (document.activeElement?.closest("dialog, [role=dialog], [role=alertdialog]")) return;
+    (held ? title : main).current?.focus({ preventScroll: true });
+  }, [focus, held, announce]);
+  return { main, title };
 }
 
 /**
@@ -1447,8 +1458,8 @@ export function EndedCard({
   /** Sets it up again, once Clawtrate isn't there any more; the cover opens its page. */
   onInstall?: (() => void) | undefined;
 }) {
-  const main = useFocusOnShow(cover);
-  const title = useRef<HTMLSpanElement>(null);
+  const [announcer, announce] = useAnnouncer();
+  const { main, title } = useFocusOnShow(cover, announce);
   const bridge = useBridge();
   const { botHomeId } = useClawtrateState();
   const open = useOpenOtherComputer();
@@ -1473,8 +1484,11 @@ export function EndedCard({
       () => {},
     );
   };
-  const pasteCode = () =>
+  const pasteCode = () => {
+    if (busyLine !== null) return turnAway();
+    clear();
     open("", undefined, botHomeId ? { homeId: botHomeId, name: other.name } : undefined);
+  };
   const installs = failed?.button === "installAgain" && onInstall !== undefined;
   const label = installs
     ? cover
@@ -1551,6 +1565,7 @@ export function EndedCard({
           {why}
         </p>
       )}
+      {cover && announcer}
     </div>
   );
 }

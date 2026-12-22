@@ -2160,6 +2160,30 @@ describe("#4082: connect any computer over SSH again from its own page", () => {
     expect(runtime.checkLink(miniId)).toBeNull();
   });
 
+  it("#4281: a computer over SSH whose session ended says so in the window's list, in use or not and after a relaunch, until it is connected again", async () => {
+    const { mini, fakes, files, runtime, boxId, miniId } = await endedAway();
+    // Not in use.
+    expect(homeOf(runtime, boxId)).toMatchObject({ ended: true, connected: false, current: false });
+    expect(homeOf(runtime, miniId)).not.toHaveProperty("ended");
+    // In use.
+    await mini.owner.call("device.revoke", { deviceId: (await mini.devices())[0]!.id });
+    await until(runtime.client.store, () => homeOf(runtime, miniId)?.ended);
+    expect(runtime.client.state.connection.error?.code).toBe("DEVICE_SESSION_ENDED");
+    expect(homeOf(runtime, miniId)).toMatchObject({ ended: true, connected: false, current: true });
+    await runtime.written();
+    await runtime.close();
+
+    const again = await app(await thisMac(), routed(fakes), files);
+    expect(homeOf(again, boxId)).toMatchObject({ ended: true, connected: false });
+    expect(homeOf(again, miniId)).toMatchObject({ ended: true, connected: false });
+    expect(await press(again, { type: "machineConnectAgain", homeId: boxId })).toEqual({
+      state: "started",
+    });
+    expect((await ended(again, "box")).status).toBe("done");
+    await until(again.client.store, () => homeOf(again, boxId)?.connected);
+    expect(homeOf(again, boxId)).not.toHaveProperty("ended");
+  });
+
   it("#4082: a switch made while Connect again of another computer connects stands: it finishes without switching back", async () => {
     const { files, ssh, runtime, boxId } = await endedAway();
     const here = runtime.client.state.botHomes!.find((home) => home.kind === "here")!.id;

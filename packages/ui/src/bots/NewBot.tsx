@@ -238,7 +238,7 @@ export function NewBot({
   // draft as it is now, and whether a Create is being prepared or sent.
   const open = useRef(true);
   const { homeId } = draft;
-  // A computer whose session ended takes no bot until a new code connects it again.
+  // A computer whose session ended takes no bot until it is connected again.
   const homes = botHomes?.filter((each) => !each.ended);
   const home = homes?.find((each) => each.id === homeId);
   const onHome = (now: ClawtrateState) =>

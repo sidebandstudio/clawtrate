@@ -610,13 +610,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     let state = initialState;
     const machineHomes = machines.map((each) => {
       const live = liveOf(each);
-      if (each !== used) {
-        const home = botHome(each.id, shownName(each), "ssh", false, live);
-        // Clawtrate may be gone there: it isn't offered as one that is only offline.
-        return each.unfinished && !home.connected ? { ...home, ended: true as const } : home;
-      }
-      state = savedOver(live, each.revoked || each.mismatch !== null);
-      return botHome(each.id, shownName(each), "ssh", true, state);
+      if (each === used) state = savedOver(live, each.revoked || each.mismatch !== null);
+      const current = each === used;
+      const home = botHome(each.id, shownName(each), "ssh", current, current ? state : live);
+      // It ended the session, or Clawtrate may be gone there: it isn't offered as one that is only
+      // offline.
+      return (each.revoked || (each.unfinished && !current)) && !home.connected
+        ? { ...home, ended: true as const }
+        : home;
     });
     const botHomes = [
       ...homes.map((home) => (used && home.current ? { ...home, current: false } : home)),

@@ -312,14 +312,22 @@
   }
 }
 
-.rail:has(> .rail-cover) > .bot-list {
-  flex: 0 0 auto;
+/* In one pane the card is under the other computers' bots: whole, while a long list scrolls. A very
+   short window scrolls the whole rail instead (app.css). */
+@media (min-height: 551px) {
+  .rail:has(> .rail-cover) > .bot-list,
+  .rail:has(> .rail-cover) .rail-roster-view {
+    flex: 0 1 auto;
+  }
 }
 
 .rail-cover {
   display: grid;
-  flex: 1;
-  min-height: 0;
+  flex: 1 0 auto;
+}
+
+.rail:has(> .rail-settings) > .rail-cover {
+  display: none;
 }
 
 @keyframes other-in {

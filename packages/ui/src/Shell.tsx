@@ -196,7 +196,7 @@ function onSavedMachine({ machine, computer }: ClawtrateState["connection"]): bo
 }
 
 export function Shell({
-  state,
+  state: read,
   info,
   onUnreadCount,
   railTop,
@@ -204,7 +204,7 @@ export function Shell({
   inert = false,
   routinesLinkRef,
   botLinkRef,
-  cover,
+  cover: card,
   settings = null,
   onCloseSettings,
 }: {
@@ -229,10 +229,21 @@ export function Shell({
   botLinkRef?: RefObject<((botId: string) => void) | null>;
   /**
    * What stands where a chat would be while there are no bots to show (another computer that
-   * can't be reached, or let this one go); in one pane, under the rail's top.
+   * can't be reached, or let this one go); in one pane, under the rail's top. The app's frame
+   * stays, with none of that computer's bots listed.
    */
   cover?: ReactNode;
 }) {
+  const [routines, setRoutines] = useState<RoutinesNav | null>(null);
+  // A routine being written stays on screen with its Routines, over the card, until its editor
+  // closes: what was typed in it is nowhere else.
+  const [routineUnsaved, setRoutineUnsaved] = useState(false);
+  const cover = routines && routineUnsaved ? undefined : card;
+  const covered = !!cover;
+  const state = useMemo(
+    () => (covered ? { ...read, bots: [], tasksByBot: {} } : read),
+    [covered, read],
+  );
   const bridge = useBridge();
   const send = useCommand();
   const { botHomeId, botHomes } = state;
@@ -266,7 +277,6 @@ export function Shell({
     return () => document.removeEventListener("focusin", onFocus);
   }, []);
 
-  const [routines, setRoutines] = useState<RoutinesNav | null>(null);
   // The engine or gateway last verified, by its id: kept while Routines is closed and while the
   // connection is away, so Routines opened from a kept list still belongs to it. On a confirmed
   // change of that id Routines is the new one's home, mounted anew: no page, filter, run, editor,
@@ -319,7 +329,8 @@ export function Shell({
   const [workWide, setWorkWide] = useState(false);
   // In the one-pane layout the rail and the conversation take turns.
   const [view, setView] = useState<"list" | "detail">("detail");
-  if (botHomes && !bot && view === "detail" && !routines) setView("list");
+  // The card has the pane without moving the person: the chat they were in is back after it.
+  if (botHomes && !bot && view === "detail" && !routines && !cover) setView("list");
   const shellRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -1291,10 +1302,16 @@ export function Shell({
   const leaveSettings = () => {
     requestAnimationFrame(() => {
       if (document.activeElement && document.activeElement !== document.body) return;
-      (
-        document.querySelector<HTMLElement>(".composer-input") ??
-        document.querySelector<HTMLElement>(".conversation h1")
-      )?.focus();
+      // The first of these on screen: in one pane the chat can be there but hidden.
+      [
+        ".composer-input",
+        ".conversation h1",
+        // The card in the chat's place: its title, so a key still being typed presses nothing.
+        ".other-screen .settings-card-title[tabindex]",
+      ]
+        .map((each) => document.querySelector<HTMLElement>(each))
+        .find(canFocus)
+        ?.focus();
     });
     closeSettingsNow.current?.();
   };
@@ -2124,6 +2141,7 @@ export function Shell({
                 narrow={onePane || layout === "narrow"}
                 phone={onePane}
                 openBot={bot?.id ?? null}
+                onUnsaved={setRoutineUnsaved}
               />
             </PanelBoundary>
           ) : (

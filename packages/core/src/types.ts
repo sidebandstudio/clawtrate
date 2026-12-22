@@ -1623,8 +1623,9 @@ export type BotHome = {
   current: boolean;
   connected: boolean;
   /**
-   * For one added with a setup code: its engine ended this device's session. It is listed as not
-   * connected, with no bots, until a new code connects it again.
+   * Its engine ended this device's session, or its removal there didn't finish. It is listed as
+   * not connected, with no bots and no retry, until it is connected again: over SSH, or by a new
+   * setup code.
    */
   ended?: true;
   gatewayId?: string | null;

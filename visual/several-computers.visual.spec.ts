@@ -20,6 +20,7 @@ import {
   OTTO_DISK,
   picture,
   settingsPage,
+  showList,
   SIZES,
   type Theme,
 } from "./fixture.ts";
@@ -203,7 +204,7 @@ async function endBox(page: Page, { current, checking }: { current: boolean; che
           ...(current ? { botHomeId: "home-box" } : {}),
           botHomes: state.botHomes!.map((home) =>
             home.id === "home-box"
-              ? { ...home, connected: false, current }
+              ? { ...home, connected: false, ended: true as const, current }
               : { ...home, ...(current && { current: false }) },
           ),
           connection: {
@@ -263,6 +264,76 @@ async function setUpElsewhere(page: Page) {
       },
     }));
   });
+}
+
+/** Out of Settings, to the bots and the chat. */
+async function toBots(page: Page) {
+  const settings = settingsPage(page);
+  const back = settings.getByRole("button", { name: "Back to settings" });
+  if (await back.isVisible()) await back.click();
+  await settings.getByRole("button", { name: "Back to chats" }).click();
+  await expect(page.getByTestId("machines")).toHaveCount(0);
+}
+
+/**
+ * The window's card for the computer in use, whose session ended: whole and in view, its one button
+ * `button`, This Mac's bots still listed, and nothing that says it can't be reached or tries again.
+ */
+async function endedInWindow(page: Page, name: string, button: string) {
+  const card = page.getByTestId("other-screen").getByTestId("other-ended");
+  await expect(card).toContainText(`This Mac is no longer connected to ${name}`);
+  await expect(card).toBeInViewport({ ratio: 1 });
+  await expect(card.getByRole("button")).toHaveText([button]);
+  await expect(page.getByRole("button", { name: /^Otto, .*This Mac$/ })).toBeInViewport();
+  await expect(page.getByText(/Can't reach|offline/i).filter({ visible: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Retry/ })).toHaveCount(0);
+  // Its chats fold as it leaves the chat: wait out the fade.
+  await expect(page.getByRole("list", { name: "Otto's tasks, This Mac" })).toHaveCount(0);
+  return card;
+}
+
+/** The card's button says why while a removal runs, and does nothing; once that is done it works. */
+async function pressedWhileRemoving(page: Page, card: Locator) {
+  await removingElsewhere(page);
+  await card.getByRole("button").click();
+  await expect(card.getByTestId("setup-elsewhere")).toHaveText(
+    "A computer is being added or removed. Try again when that's done.",
+  );
+  await expect(page.getByTestId("other-computer")).toHaveCount(0);
+  expect(await calls(page)).toEqual([]);
+  await page.evaluate(() => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    fixture.setState((state) => {
+      const { setup: _, ...machine } = state.connection.machine!;
+      return { ...state, connection: { ...state.connection, machine } };
+    });
+  });
+  await expect(card.getByTestId("setup-elsewhere")).toHaveCount(0);
+  await card.getByRole("button").click();
+}
+
+/** `count` made-up bots on `mini`, listed with the others. */
+async function listed(page: Page, count: number) {
+  await page.evaluate((count) => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    fixture.setState((state) => ({
+      ...state,
+      botHomes: state.botHomes!.map((home) =>
+        home.id === "home-mini"
+          ? {
+              ...home,
+              bots: Array.from({ length: count }, (_, i) => ({
+                ...state.bots[0]!,
+                id: `made-up-${i}`,
+                name: `Made up ${i}`,
+                // One alone is a computer's own, and that one isn't listed beside others.
+                isDefault: false,
+              })),
+            }
+          : home,
+      ),
+    }));
+  }, count);
 }
 
 /** A removal running, pressed in this window or another, as the host says it. */
@@ -331,9 +402,11 @@ async function connectEnded(page: Page, name: string, failed?: MachineResult) {
         });
         return {
           ...state,
-          botHomes: state.botHomes!.map((home) =>
-            home.id === `home-${name}` ? { ...home, connected: failed === undefined } : home,
-          ),
+          botHomes: state.botHomes!.map((home) => {
+            if (home.id !== `home-${name}` || failed) return home;
+            const { ended: _, ...rest } = home;
+            return { ...rest, connected: true };
+          }),
           connection: {
             ...state.connection,
             machine: {
@@ -408,7 +481,7 @@ async function writeFailsOnce(page: Page, name: string) {
         return {
           ...state,
           botHomes: state.botHomes!.map((home) =>
-            home.id === `home-${name}` ? { ...home, connected: false } : home,
+            home.id === `home-${name}` ? { ...home, connected: false, ended: true as const } : home,
           ),
           connection: { ...state.connection, machine: { ...machine, kept: list[0]!, list } },
         };
@@ -446,7 +519,7 @@ async function endStudio(page: Page) {
       botHomes: state.botHomes!.map((home) => ({
         ...home,
         current: home.id === "home-studio",
-        ...(home.id === "home-studio" && { connected: false }),
+        ...(home.id === "home-studio" && { connected: false, ended: true as const }),
       })),
       connection: {
         ...state.connection,
@@ -873,6 +946,34 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("again-failed-in-use"));
       });
 
+      test("#4281: over SSH, the computer in use whose session ended has its card in the window, with Connect again and no retry", async ({
+        page,
+      }) => {
+        await open(page, theme, ["box", "mini"]);
+        await toBots(page);
+        await endBox(page, { current: true, checking: false });
+        const card = await endedInWindow(page, "box", "Connect again");
+        await picture(page, name("ended-window-ssh"));
+        await pressedWhileRemoving(page, card);
+        await expect
+          .poll(() => calls(page))
+          .toEqual([{ type: "machineConnectAgain", by: expect.any(String) }]);
+      });
+
+      test("#4281: by setup code, the computer in use whose session ended has its card in the window, with Paste a setup code and no retry", async ({
+        page,
+      }) => {
+        await open(page, theme, ["mini"]);
+        await toBots(page);
+        await endStudio(page);
+        const card = await endedInWindow(page, "studio", "Paste a setup code");
+        await picture(page, name("ended-window-code"));
+        await pressedWhileRemoving(page, card);
+        await expect(
+          page.getByTestId("other-computer").getByRole("textbox", { name: "Setup code" }),
+        ).toBeVisible();
+      });
+
       test("#4227: Add pressed while a removal runs says so on the form, keeps the name, and starts nothing later", async ({
         page,
       }) => {
@@ -1164,6 +1265,120 @@ for (const theme of ["dark", "light"] as const) {
     });
   });
 }
+
+// The card comes while someone types (#4281): a key still being typed never presses its button.
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`The computer in use ends its session while someone types, dark, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    /** `box` in use, or again in use, connected. */
+    const connected = async (page: Page) => {
+      await connectEnded(page, "box");
+      await inUse(page, "box");
+      await page.evaluate(() =>
+        (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, status: "connected" as const, error: null },
+        })),
+      );
+    };
+    const card = (page: Page) => page.getByTestId("other-screen").getByTestId("other-ended");
+    const title = (page: Page) => card(page).locator(".settings-card-title");
+
+    test("#4281: a message being written: the keyboard goes to the card's title, a Space presses nothing, and the words are back once it is connected again", async ({
+      page,
+    }) => {
+      await open(page, "dark", ["box", "mini"]);
+      await toBots(page);
+      await connected(page);
+      const otto = page.getByRole("button", { name: /^Otto, .*box$/ });
+      const field = page.locator(".composer-input");
+      if (!(await field.isVisible())) await otto.click();
+      await field.fill("Half a sentence");
+      await expect(field).toBeFocused();
+      await endBox(page, { current: true, checking: false });
+      await expect(title(page)).toBeFocused();
+      await page.keyboard.press("Space");
+      await page.keyboard.press("Space");
+      expect(await calls(page)).toEqual([]);
+
+      // The chat is back as it was left, also in one pane, where the card stood in the list.
+      await connected(page);
+      await expect(card(page)).toHaveCount(0);
+      await expect(field).toHaveValue("Half a sentence");
+    });
+
+    test("#4281: the keyboard on a bot in the sidebar stays there, the card is said by a screen reader, and nothing is pressed", async ({
+      page,
+    }) => {
+      await open(page, "dark", ["box", "mini"]);
+      await toBots(page);
+      await connected(page);
+      await showList(page);
+      const otto = page.getByRole("button", { name: /^Otto, .*This Mac$/ });
+      await otto.focus();
+      await endBox(page, { current: true, checking: false });
+      await expect(card(page).getByTestId("b-announcer")).toHaveText(
+        "This Mac is no longer connected to box",
+      );
+      await expect(otto).toBeFocused();
+      expect(await calls(page)).toEqual([]);
+    });
+
+    test("#4281: a routine being written stays open with its words, and the card is there once it closes", async ({
+      page,
+    }) => {
+      await open(page, "dark", ["box", "mini"]);
+      await toBots(page);
+      await connected(page);
+      await showList(page);
+      await page.getByRole("button", { name: "Routines", exact: true }).click();
+      await page.getByTestId("routines-view").getByTestId("new-routine").click();
+      const editor = page.getByTestId("routine-editor");
+      const field = editor.getByLabel("Instruction");
+      await field.fill("Water the plants");
+      await endBox(page, { current: true, checking: false });
+      await expect(page.locator('.app[data-connection="lost"]')).toHaveCount(1);
+      await expect(field).toHaveValue("Water the plants");
+      await expect(field).toBeFocused();
+      await expect(card(page)).toHaveCount(0);
+
+      await editor.getByRole("button", { name: "Close", exact: true }).click();
+      await expect(editor).toHaveCount(0);
+      await expect(card(page)).toBeInViewport({ ratio: 1 });
+      expect(await calls(page)).toEqual([]);
+    });
+
+    test("#4281: a field that stays keeps the keyboard, and the card is said by a screen reader", async ({
+      page,
+    }) => {
+      await open(page, "dark", ["box", "mini"]);
+      await toBots(page);
+      await listed(page, 24);
+      await showList(page);
+      await page.getByRole("button", { name: /^Show all \d+ bots$/ }).click();
+      const field = page.getByRole("searchbox", { name: "Filter bots" });
+      await field.fill("Made");
+      await endBox(page, { current: true, checking: false });
+      await expect(card(page).getByTestId("b-announcer")).toHaveText(
+        "This Mac is no longer connected to box",
+      );
+      await expect(field).toBeFocused();
+      await page.keyboard.press("Space");
+      await expect(field).toHaveValue("Made ");
+      expect(await calls(page)).toEqual([]);
+    });
+
+    test("#4281: with nobody typing, the keyboard starts on the card's button", async ({
+      page,
+    }) => {
+      await open(page, "dark", ["box", "mini"]);
+      await toBots(page);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await endBox(page, { current: true, checking: false });
+      await expect(card(page).getByRole("button", { name: "Connect again" })).toBeFocused();
+    });
+  });
 
 // The computer in use reads only its own check, and Remove's sheet belongs to its entry: at phone
 // width, dark.
@@ -1677,18 +1892,31 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
     expect(await calls(page)).toEqual([cancel, cancel]);
   });
 
+  test("#4281: a long list of the other computers' bots scrolls above the card, and Settings has no card over it", async ({
+    page,
+  }) => {
+    await open(page, "dark", ["box", "mini"]);
+    await toBots(page);
+    await endBox(page, { current: true, checking: false });
+    await listed(page, 24);
+    const card = await endedInWindow(page, "box", "Connect again");
+    const roster = page.getByRole("list", { name: "Bot list" });
+    expect(await roster.evaluate((list) => list.scrollHeight > list.clientHeight)).toBe(true);
+
+    await openComputers(page);
+    await settingsPage(page).getByRole("button", { name: "Back to settings" }).click();
+    await expect(settingsPage(page).getByRole("button", { name: "Back to chats" })).toBeVisible();
+    await expect(card).toBeHidden();
+    await settingsPage(page).getByRole("button", { name: "Back to chats" }).click();
+    await expect(card).toBeInViewport({ ratio: 1 });
+  });
+
   test("#4227: Connect again pressed in the window, over the bots that ended, says why while a removal runs", async ({
     page,
   }) => {
     await open(page, "dark", ["box", "mini"]);
     await endBox(page, { current: true, checking: false });
     await removingElsewhere(page);
-    // The window's own card for it is up only until the host's list of computers comes.
-    await page.evaluate(() =>
-      (window as unknown as Fixture).clawtrateFixture.setState(
-        ({ botHomes: _, ...state }) => state,
-      ),
-    );
     const cover = page.getByTestId("other-screen");
     if (await settingsPage(page).isVisible()) await page.keyboard.press("Escape");
     const again = cover.getByRole("button", { name: "Connect again" });
