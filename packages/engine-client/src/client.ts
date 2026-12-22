@@ -207,10 +207,16 @@ export interface EngineClient extends HostClient {
    */
   commandOnce(kind: string, payload: Payload, id: string): Promise<Committed>;
   call(kind: string, payload: Payload): Promise<unknown>;
-  /** Follows a task for one more opener; the first one asks the engine for it. */
-  follow(taskId: string): void;
-  /** One opener less; the last one stops following it and drops its transcript. */
-  unfollow(taskId: string): void;
+  /**
+   * Follows a task for one more opener; the first one asks the engine for it. An `unseen` opener
+   * only holds it: while every opener is one, a reply there is left unread (#4268).
+   */
+  follow(taskId: string, unseen?: boolean): void;
+  /**
+   * One opener less, `unseen` as it followed; the last one stops following it and drops its
+   * transcript.
+   */
+  unfollow(taskId: string, unseen?: boolean): void;
   /** Reads a followed task again, whole. */
   reload(taskId: string): void;
   /** Joins the page before a followed task's oldest message to what it holds, when there is one. */
@@ -255,6 +261,8 @@ export interface EngineClient extends HostClient {
 /** Sent, in the chat or still on its way: never given back (`unansweredSend`). */
 /** The id of the call that names the agent kinds this app reads; its answer is not waited for. */
 const KINDS_CALL_ID = "kinds-read";
+/** The id of each `task.unseen` call; its answer is not waited for. */
+const UNSEEN_CALL_ID = "task-unseen";
 
 const markUnanswered = (error: unknown) => Object.assign(error as Error, { unanswered: true });
 
@@ -295,6 +303,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const clientId = randomId();
   const requests = createRequests(randomId(), () => store.get().connection);
   const follows = new Map<string, number>();
+  /** Of each followed task's openers, how many only hold it (`follow`'s `unseen`). */
+  const unseenFollows = new Map<string, number>();
+  /** The followed tasks this connection told the engine no one reads. */
+  const toldUnseen = new Set<string>();
   const records = new Map<string, TaskRecord>();
   let bots: readonly ShellBot[] = [];
   let subscriptions: readonly ShellSubscription[] | null = null;
@@ -481,6 +493,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     }
   };
 
+  /** Tells the engine, after the task's follow, when whether anyone reads it changed. */
+  const tellUnseen = (taskId: string) => {
+    const unseen = follows.has(taskId) && unseenFollows.get(taskId) === follows.get(taskId);
+    if (!ready || unseen === toldUnseen.has(taskId)) return;
+    if (unseen) toldUnseen.add(taskId);
+    else toldUnseen.delete(taskId);
+    send({ t: "call", id: UNSEEN_CALL_ID, kind: "task.unseen", payload: { taskId, unseen } });
+  };
+
   const followFrame = (taskId: string): ClientFrame => {
     unanswered.set(taskId, (unanswered.get(taskId) ?? 0) + 1);
     const held = records.get(taskId);
@@ -526,7 +547,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           payload: { agents: [...KNOWN_AGENTS], recovery: true, quotes: true, mail: true },
         });
         send({ t: "follow", stream: "shell" });
-        for (const taskId of follows.keys()) send(followFrame(taskId));
+        toldUnseen.clear();
+        for (const taskId of follows.keys()) {
+          send(followFrame(taskId));
+          tellUnseen(taskId);
+        }
         // What waits goes again before anything sees the connection, so a request a listener of
         // the connected state makes is sent once, never again with it.
         requests.resend(send, frame);
@@ -1083,19 +1108,30 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return tracked(asked.then(reached));
     },
     call: (kind, payload) => tracked(requests.add("call", kind, payload, sender())),
-    follow(taskId) {
+    follow(taskId, unseen = false) {
       const openers = follows.get(taskId) ?? 0;
       follows.set(taskId, openers + 1);
-      if (openers > 0) return;
+      if (unseen) unseenFollows.set(taskId, (unseenFollows.get(taskId) ?? 0) + 1);
+      if (openers > 0) return tellUnseen(taskId);
       // Loading, with what is still on its way to it shown.
       show(taskId);
-      if (ready) send(followFrame(taskId));
+      if (!ready) return;
+      send(followFrame(taskId));
+      tellUnseen(taskId);
     },
-    unfollow(taskId) {
+    unfollow(taskId, unseen = false) {
       const openers = follows.get(taskId) ?? 0;
-      if (openers > 1) return void follows.set(taskId, openers - 1);
       if (openers === 0) return;
+      const held = unseenFollows.get(taskId) ?? 0;
+      if (unseen && held > 1) unseenFollows.set(taskId, held - 1);
+      else if (unseen) unseenFollows.delete(taskId);
+      if (openers > 1) {
+        follows.set(taskId, openers - 1);
+        return tellUnseen(taskId);
+      }
       follows.delete(taskId);
+      unseenFollows.delete(taskId);
+      toldUnseen.delete(taskId);
       records.delete(taskId);
       // What is on its way stays on its way: a send whose answer is lost after its task is closed
       // is still never given back, or its Try again freed, to be sent twice.

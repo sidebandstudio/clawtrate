@@ -354,7 +354,8 @@ export type BridgeCommand =
   | { type: "helpClose" }
   /**
    * Hold a task open for this view. `preview`: only to look at it (Search's preview), never the
-   * task the view has open, which the desktop app keeps as a machine's open chat.
+   * task the view has open, which the desktop app keeps as a machine's open chat. Nobody reads a
+   * task held only so: a reply there is left unread until a view opens it as its own (#4268).
    */
   | { type: "openSession"; key: string; preview?: true }
   | { type: "closeSession"; key: string }
