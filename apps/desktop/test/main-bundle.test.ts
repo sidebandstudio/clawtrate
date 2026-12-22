@@ -5,7 +5,7 @@
 // (electron.vite.config.ts), Electron's own, or Node's.
 
 import { readFileSync } from "node:fs";
-import { builtinModules } from "node:module";
+import { builtinModules, createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -13,8 +13,12 @@ import config from "../electron.vite.config.ts";
 
 const DESKTOP = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-/** Every package a module and its relative imports bring in, type-only imports aside. */
-function importsOf(entry: string) {
+/**
+ * Every package a module and its relative imports bring in, type-only imports aside. With
+ * `startup`, only what loads with the module: an `import()` waits, and the workspace's own packages
+ * are followed too, each by its package's exports, as the build bundles them.
+ */
+function importsOf(entry: string, startup = false) {
   const seen = new Set<string>();
   const found = new Map<string, string>();
   const visit = (file: string) => {
@@ -24,8 +28,11 @@ function importsOf(entry: string) {
     for (const match of source.matchAll(
       /^\s*(?:import|export)\s+(?!type\b)[^;]*?\bfrom\s+"([^"]+)"|^\s*import\s+"([^"]+)"|\bimport\(\s*"([^"]+)"\s*\)/gm,
     )) {
+      if (startup && match[3] !== undefined) continue;
       const specifier = (match[1] ?? match[2] ?? match[3])!;
       if (specifier.startsWith(".")) visit(resolve(dirname(file), specifier));
+      else if (startup && specifier.startsWith("@clawtrate/"))
+        visit(createRequire(file).resolve(specifier));
       else found.set(specifier, file);
     }
   };
@@ -74,6 +81,17 @@ describe("the desktop main bundle", () => {
   it("#3856: the desktop loads its engine without the web preview's gateway client", () => {
     expect(main.modules).toContain(resolve(DESKTOP, "src/host/engine-runtime.ts"));
     expect(main.modules).not.toContain(resolve(DESKTOP, "src/host/runtime.ts"));
+  });
+
+  it("#3860: the window's process starts without the engine, which its own process loads", () => {
+    const engineSource = resolve(DESKTOP, "../../packages/engine/src");
+    const whole = [resolve(engineSource, "index.ts"), resolve(engineSource, "start.ts")];
+    const window = importsOf(resolve(DESKTOP, "src/main/index.ts"), true).modules;
+    // The walk goes into the engine's package: the window's process loads its small entries.
+    expect(window).toContain(resolve(engineSource, "update-keys.ts"));
+    expect(whole.filter((file) => window.has(file))).toEqual([]);
+    const own = importsOf(resolve(DESKTOP, "src/engine/utility.ts"), true).modules;
+    expect(whole.filter((file) => own.has(file))).toEqual(whole);
   });
 
   it("builds the app and its engine as its only entries", () => {
