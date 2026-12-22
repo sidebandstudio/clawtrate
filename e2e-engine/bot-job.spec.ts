@@ -180,7 +180,7 @@ test("F-627: a job saved over a Personality changed since the field opened keeps
 
   // Opened again, the field holds the other edit, and saves over it.
   await field.press("Escape");
-  await jobRow.getByRole("button", { name: "What it's for: Brisk and exact.. Change" }).click();
+  await jobRow.getByRole("button", { name: "What it's for: Brisk and exact. Change" }).click();
   await expect(field).toHaveValue("Brisk and exact.");
   await field.fill(JOB);
   await field.press("Enter");
@@ -207,7 +207,7 @@ test("F-627: a job field left open on one bot stays with that bot", async ({ pag
   await botRow(page, "Rampion").click();
   await expect(jobRow.getByRole("textbox")).toHaveCount(0);
   await expect(
-    jobRow.getByRole("button", { name: "What it's for: Waters the herbs.. Change" }),
+    jobRow.getByRole("button", { name: "What it's for: Waters the herbs. Change" }),
   ).toBeVisible();
 });
 

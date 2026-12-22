@@ -16,6 +16,7 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useMemo, useState } from "react";
 import { useBridge } from "../bridge.tsx";
+import { sentence } from "../format.ts";
 import { personalityExcerpt } from "./Personality.tsx";
 import { InPlaceField } from "./InPlace.tsx";
 import {
@@ -135,7 +136,7 @@ export function JobRow({
               className="b-job-text"
               data-bs-job=""
               data-empty={value === null || undefined}
-              aria-label={`${JOB_ROW}: ${value ?? NOT_SET_YET}. Change`}
+              aria-label={`${JOB_ROW}: ${sentence(value ?? NOT_SET_YET)} Change`}
               onClick={() => setEditing(shown)}
             >
               {value ?? NOT_SET_YET}

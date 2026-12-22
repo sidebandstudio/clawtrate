@@ -54,6 +54,7 @@ describe("F-038, F-039: the Work pane hero", () => {
     const html = hero();
     expect(html).toContain('aria-label="Pip. Rename"');
     expect(html).toContain('data-hero="name"');
+    expect(hero({ bot: { ...pip(), name: "Otto Jr." } })).toContain('aria-label="Otto Jr. Rename"');
   });
 
   it('F-039: on admin an empty label reads "Add a label" in grey, and a label is a button to change it', () => {

@@ -200,7 +200,7 @@ for (const size of [WIDE, PHONE]) {
       await expect(row).toContainText(JOB);
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-job-settings-dark-${size.name}.png`);
-      await row.getByRole("button", { name: `What it's for: ${JOB}. Change` }).click();
+      await row.getByRole("button", { name: `What it's for: ${JOB} Change` }).click();
       const field = page.getByRole("textbox", { name: /^What .* is for$/ });
       await field.fill("Plans my week.");
       await field.press("Enter");
@@ -310,9 +310,7 @@ for (const size of [WIDE, PHONE]) {
         await page.keyboard.press("ControlOrMeta+\\");
       await page.getByRole("button", { name: "Bot settings" }).click();
       const row = page.getByTestId("bot-job");
-      await expect(
-        row.getByRole("button", { name: `What it's for: ${JOB}. Change` }),
-      ).toBeVisible();
+      await expect(row.getByRole("button", { name: `What it's for: ${JOB} Change` })).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`bot-job-settings-dark-${size.name}.png`);
     });

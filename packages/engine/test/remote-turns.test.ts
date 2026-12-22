@@ -11,8 +11,10 @@ import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  AcpAdapter,
   CodexAdapter,
   ENGINE_TICKET_ARGUMENT,
+  OPENCODE,
   ScriptedAgent,
   type AgentAdapter,
   type AgentEvent,
@@ -23,6 +25,7 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ScriptedAcp } from "../../agents/test/acp/scripted.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import {
   carriedOnLine,
@@ -229,6 +232,13 @@ async function machineAndHome(
 const MODES = ["read-only", "ask", "auto-edit", "full-access"] as const;
 const scripted = (...turns: ScriptStep[][]) =>
   new ScriptedAgent({ turns, capabilities: { canSteer: true, permissionModes: [...MODES] } });
+
+const ACP = {
+  agent: OPENCODE,
+  version: "1",
+  host: { platform: "linux", exists: () => false },
+} as const;
+const ACP_THERE = { agent: "opencode", subscription: "opencode" };
 
 const CODEX_THERE = {
   canSteer: false,
@@ -2019,6 +2029,20 @@ describe("a machine's own checks, whatever its home asks", () => {
     expect(await at.open("after")()).toMatchObject({ ok: true });
   });
 
+  it("#2531: a refusal for another engine ends the link but keeps the join", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Never"] }]);
+    const at = await machineAndFakeHome(agent, {}, manualClock());
+    expect(await at.open("s1")()).toMatchObject({ ok: true });
+    const ended = { engineId: OTHER_ENGINE, machineId: SESSION.id };
+    at.socket().send(JSON.stringify({ t: "refused", reason: "revoked", ended }));
+    const input = { turnId: "t1", text: "Hi", files: [] };
+    at.say({ kind: "call", id: "start", sid: "s1", call: "start", input });
+    await settle(() => expect(at.ends.length + agent.started.length).toBeGreaterThan(0));
+    expect(agent.started).toEqual([]);
+    expect(at.ends).toHaveLength(1);
+    expect(readWork(at.work).home).toMatchObject({ engineId: FAKE_ENGINE, ...SESSION });
+  });
+
   it("#2531: a revoked link immediately stops approvals, replies and waiting launches", async () => {
     const program = scripted([
       { type: "ask", id: "a1", kind: "approval", prompt: "Run it?" },
@@ -2239,6 +2263,22 @@ describe("a machine's own checks, whatever its home asks", () => {
     expect(await post()).toBe(200);
   });
 
+  it("#2531: after a limit drops the close notice carries no conversation details", async () => {
+    const program = new ScriptedAcp();
+    const opencode = new AcpAdapter({ ...ACP, start: () => program.process });
+    const at = await machineAndFakeHome(scripted(), { opencode });
+    expect(await at.open("s1", { ...ACP_THERE, permissionMode: "full-access" })()).toMatchObject({
+      ok: true,
+    });
+    const before = at.heard.length;
+    setWork(at.work, { limit: "ask" });
+    program.exit({ status: "success" });
+    await settle(() => expect(at.heard.length).toBeGreaterThan(before));
+    expect(at.heard.slice(before)).toEqual([
+      { kind: "event", sid: "s1", event: { type: "session", status: "closed" } },
+    ]);
+  });
+
   it("#2531: a session opened past the limit its person then lowers runs no more turns", async () => {
     const agent = scripted([{ type: "say", pieces: ["Never"] }]);
     const at = await machineAndFakeHome(agent);
@@ -2424,22 +2464,34 @@ describe("a machine's own checks, whatever its home asks", () => {
     expect(JSON.stringify(at.heard)).not.toContain('"type":"request"');
   });
 
+  it("#2531: a queued ACP opening starts no program after its deadline", async () => {
+    const slow = new ScriptedAcp().on("initialize", undefined);
+    const start = vi.fn(() => new ScriptedAcp().process).mockReturnValueOnce(slow.process);
+    const opencode = new AcpAdapter({ ...ACP, start });
+    const clock = manualClock();
+    const at = await machineAndFakeHome(scripted(), { opencode }, clock);
+    at.open("slow", ACP_THERE);
+    await slow.next("initialize");
+    const queued = at.open("queued", ACP_THERE);
+    // The link stays live while the adapter waits for the first handshake.
+    for (let waited = 0; waited < OPEN_WAIT_MS; waited += 30_000) {
+      expect(await at.call("none", "interrupt")).toMatchObject({ ok: false });
+      clock.advance(30_000);
+    }
+    expect(await queued()).toMatchObject({ ok: false, reason: COULD_NOT_START });
+    expect(start).toHaveBeenCalledOnce();
+    slow.exit({ status: "cancelled" });
+    expect(await at.open("fresh", ACP_THERE)()).toMatchObject({ ok: true });
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+
   it("#2531: frees the place of a program that never opens, and closes it if it opens late", async () => {
-    let opens = (): void => {};
-    let closed = false;
-    const program = scripted();
-    const agent: AgentAdapter = {
-      kind: "scripted",
-      capabilities: () => program.capabilities(),
-      openSession: (input) =>
-        new Promise((resolve) => {
-          opens = () =>
-            void program.openSession(input).then((session) => {
-              const close = () => ((closed = true), session.close());
-              resolve({ ...session, subscribe: (l) => session.subscribe(l), close });
-            });
-        }),
-    };
+    const agent = scripted();
+    // The program already started. Only the adapter's return is late.
+    const session = await agent.openSession();
+    const close = vi.spyOn(session, "close");
+    const pending = Promise.withResolvers<typeof session>();
+    vi.spyOn(agent, "openSession").mockReturnValueOnce(pending.promise);
     const clock = manualClock();
     const at = await machineAndFakeHome(agent, {}, clock);
     const answer = at.open("s1");
@@ -2449,8 +2501,8 @@ describe("a machine's own checks, whatever its home asks", () => {
       clock.advance(30_000);
     }
     expect(await answer()).toMatchObject({ ok: false, reason: COULD_NOT_START });
-    opens();
-    await settle(() => expect(closed).toBe(true));
+    pending.resolve(session);
+    await settle(() => expect(close).toHaveBeenCalledOnce());
   });
 
   it("#2531: ends a link whose home sends a frame larger than a home ever sends", async () => {
