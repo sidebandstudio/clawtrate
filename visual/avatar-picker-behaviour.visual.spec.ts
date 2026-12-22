@@ -8,6 +8,8 @@ import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fi
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin`;
+// The engine hides Back during an unconfirmed Create so retries keep the same choices (#3734).
+const GATEWAY_ADMIN = `${ADMIN}&gateway=on`;
 
 test.use(contextFor(WIDE, "dark"));
 
@@ -588,7 +590,7 @@ test("F-034: a New bot draft closed while its picture was being drawn is never c
 test("F-034: a Create answered after its dialog closed doesn't close or clear the draft opened since", async ({
   page,
 }) => {
-  await openFixture(page, `${ADMIN}&create=release`, "dark");
+  await openFixture(page, `${GATEWAY_ADMIN}&create=release`, "dark");
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("textbox", { name: "Name" }).fill("First");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
@@ -612,7 +614,7 @@ test("F-034: a Create answered after its dialog closed doesn't close or clear th
 test("F-034: a Create refusal is announced only for the draft that was submitted", async ({
   page,
 }) => {
-  await openFixture(page, `${ADMIN}&create=release-failed`, "dark");
+  await openFixture(page, `${GATEWAY_ADMIN}&create=release-failed`, "dark");
   await page.keyboard.press("ControlOrMeta+n");
   const name = page.getByRole("textbox", { name: "Name" });
   await name.fill("First");
@@ -834,7 +836,7 @@ for (const outcome of ["release", "release-failed"] as const)
   test(`F-034: a Create ${outcome === "release" ? "success" : "refusal"} that lands while the gateway's identity is unknown again changes nothing`, async ({
     page,
   }) => {
-    await openFixture(page, `${ADMIN}&create=${outcome}`, "dark");
+    await openFixture(page, `${GATEWAY_ADMIN}&create=${outcome}`, "dark");
     await page.keyboard.press("ControlOrMeta+n");
     await page.getByRole("textbox", { name: "Name" }).fill("First");
     await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
