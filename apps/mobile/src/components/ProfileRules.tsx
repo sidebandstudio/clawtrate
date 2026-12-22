@@ -131,8 +131,18 @@ export function ProfileRules({
       .catch((error: unknown) => setFailure(refusalWords(error, redactExcerpt)))
       .finally(() => setBusy(false));
   };
-  const write = (rules: BotRulesChange | null, said: string) =>
-    change({ type: "setBotRules", rules }, said);
+  // A press can arrive after the engine updated the list but before the buttons redraw.
+  const write = (edit: (current: Bot) => BotRulesChange | null | undefined, said: string) => {
+    const current = client.store.get().bots.find((each) => each.id === bot.id);
+    if (!current) return;
+    const rules = edit(current);
+    if (rules !== undefined) change({ type: "setBotRules", rules }, said);
+  };
+  const remove = (key: string, said: string) =>
+    write(
+      (current) => ruleRows(current.rules, agent, name).find((row) => row.key === key)?.without,
+      said,
+    );
 
   const rows = ruleRows(bot.rules, agent, name);
   const asks = bot.permissions !== "full";
@@ -214,7 +224,7 @@ export function ProfileRules({
                       label="Remove"
                       systemImage="trash"
                       role="destructive"
-                      onPress={() => write(row.without, "Rule removed")}
+                      onPress={() => remove(row.key, "Rule removed")}
                     />
                   </SwipeActions.Actions>
                 </SwipeActions>
@@ -284,7 +294,15 @@ export function ProfileRules({
             <UIButton
               key={choice.pattern}
               testID={`profile-rule-add-${choice.pattern}`}
-              onPress={() => write(withRule(bot.rules, choice.pattern), "Rule added")}
+              onPress={() =>
+                write(
+                  (current) =>
+                    current.rules?.deny.includes(choice.pattern)
+                      ? undefined
+                      : withRule(current.rules, choice.pattern),
+                  "Rule added",
+                )
+              }
               modifiers={[off, accessibilityLabel(`Add ${choice.title}, ${choice.detail}`)]}
             >
               <HStack spacing={12}>
@@ -334,7 +352,7 @@ export function ProfileRules({
           <UIButton
             testID="profile-rules-files-save"
             label={limited ? "Save files" : `Use ${ONLY_FILES_LABEL}`}
-            onPress={() => write(withOnlyFiles(bot.rules, files), "Files saved")}
+            onPress={() => write((current) => withOnlyFiles(current.rules, files), "Files saved")}
             modifiers={[disabled(!shown || busy || (limited && picked === null))]}
           />
           {limited ? (
@@ -342,12 +360,7 @@ export function ProfileRules({
               testID="profile-rules-files-any"
               label="Allow any file"
               role="destructive"
-              onPress={() =>
-                write(
-                  rows.find((row) => row.key === "write-only")?.without ?? null,
-                  "Any file allowed",
-                )
-              }
+              onPress={() => remove("write-only", "Any file allowed")}
               modifiers={[off]}
             />
           ) : null}
