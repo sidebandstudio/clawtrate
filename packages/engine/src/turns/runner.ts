@@ -1679,9 +1679,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? {}
             : { changes: changes.slice(0, ITEM_CHANGES_MAX), changesTotal: changes.length };
         // The files the person gave the bot that this read. One given since it began isn't it, and
-        // a machine bots work on names files of its own.
+        // a machine bots work on names files of its own. A read whose start was never reported
+        // counts from the start of its turn.
         if (status === "running" && !turn.began.has(itemId)) turn.began.set(itemId, clock.now());
-        const began = turn.began.get(itemId) ?? clock.now();
+        const began = turn.began.get(itemId) ?? turn.startedAt ?? clock.now();
         const filesRead =
           status !== "completed" || held.machine !== undefined || event.reads === undefined
             ? []

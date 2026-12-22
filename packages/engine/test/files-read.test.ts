@@ -264,6 +264,23 @@ describe("a turn that reads what the person gave", () => {
     const items = await e.turn("And now?");
     expect(items.at(-1)).toMatchObject({ filesRead: [{ name: "trip.txt", addedAt: later }] });
   });
+
+  it("#4472: keeps nothing for a file given during the turn when the read was never reported running", async () => {
+    const e = await otto({
+      "When does it leave?": [
+        { type: "pause", ms: 1 },
+        work("r1", "Read", { reads: [TRIP_PATH], status: "completed" }),
+        { type: "say", pieces: ["At 9:15."] },
+      ],
+    });
+    await e.say("When does it leave?");
+    await e.paused;
+    // The read may have begun with the turn, before this file was given.
+    await send(e.peer, "call", "bot.reference.remove", { botId: e.botId, name: "trip.txt" });
+    expect(await e.give("trip.txt", "Leaves at noon.\n")).toBeGreaterThan(e.addedAt);
+    e.release();
+    expect((await e.items())[0]).not.toHaveProperty("filesRead");
+  });
 });
 
 describe("how a file an answer read stands now", () => {

@@ -84,6 +84,16 @@ const isName = (name: string): boolean =>
 /** `references/` in `folder`, a bot's own folder its caller opened as one. */
 const folderOf = (folder: string, make: boolean) => walk(folder, [REFERENCES_FOLDER], make);
 
+/** The same, looked at before anything in it: undefined for none, or a link or a file in its place. */
+function ownFolder(folder: string): Folder[] | undefined {
+  try {
+    return folderOf(folder, false);
+  } catch (error) {
+    if (error instanceof BotError) return undefined;
+    throw error;
+  }
+}
+
 /**
  * The bytes of the plain file `name` in `folders`, or undefined for none, a link, one too large,
  * or one the engine can't read for any reason: such a file is no file the bot has, and never stops
@@ -512,7 +522,7 @@ export function givenFilesRead(
     const full = resolve(bot.folder, path);
     if (!homes.includes(dirname(full))) continue;
     const name = basename(full);
-    const theirs = given.find((each) => each.name === name) ?? sameFile(homes[0]!, name, given);
+    const theirs = given.find((each) => each.name === name) ?? sameFile(bot.folder, name, given);
     if (theirs !== undefined) read.add(theirs.name);
   }
   if (read.size === 0) return [];
@@ -523,11 +533,21 @@ export function givenFilesRead(
   });
 }
 
-/** The given file that `name` in `inside` is by another spelling, where the disk takes it so. */
-function sameFile(inside: string, name: string, given: readonly GivenReference[]) {
+/**
+ * The given file that `name` in the `references/` of `folder` is by another spelling, where the disk
+ * takes it so. None with a link in that folder's place.
+ */
+function sameFile(folder: string, name: string, given: readonly GivenReference[]) {
+  let inside: string | undefined;
+  try {
+    inside = folderOf(folder, false)?.at(-1)?.path;
+  } catch {
+    return undefined;
+  }
+  if (inside === undefined) return undefined;
   const stands = standing(join(inside, name))?.stands;
   if (stands === undefined) return undefined;
-  return given.find((each) => standing(join(inside, each.name))?.stands === stands);
+  return given.find((each) => standing(join(inside!, each.name))?.stands === stands);
 }
 
 /**
@@ -553,16 +573,17 @@ export function referencesNow(
 }
 
 /**
- * How `each`, a given file the list calls missing, stands. One already read says it changed. Any
- * other is read once more, since a read that fails says nothing of what the file holds.
+ * How `each`, a given file the list calls missing, stands. The folder is looked at first: with a
+ * link in its place, every file in it is gone. One already read says it changed. Any other is read
+ * once more, since a read that fails says nothing of what the file holds.
  */
 function standsNow(folder: string, each: GivenReference): ReferenceNow["now"] {
   try {
-    const entry = lstatSync(join(folder, REFERENCES_FOLDER, each.name));
+    const folders = ownFolder(folder);
+    if (folders === undefined) return "gone";
+    const entry = lstatSync(join(folders.at(-1)!.path, each.name));
     if (!entry.isFile() || entry.size !== each.size || checked.get(folder)?.has(each.name))
       return "changed";
-    const folders = folderOf(folder, false);
-    if (folders === undefined) return "gone";
     const bytes = readSteadyBytes(folders, each.name, BOT_FILE_MAX_BYTES);
     if (bytes === undefined) return "gone";
     return matches(bytes, each) ? "here" : "changed";
