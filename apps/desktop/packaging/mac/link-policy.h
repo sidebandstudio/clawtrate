@@ -83,6 +83,37 @@ static inline BOOL noOtherDesktop(NSString *selected, NSArray<NSURL *> *known,
     return YES;
 }
 
+// Why the rules above refused, never whether. "copies": a second app is certainly there, beside one
+// in an Applications folder. "outside": none is in one, and one is certainly somewhere else. A link
+// to the same app, a second process of it, an app deleted while it runs, a path that can't be read
+// and a list macOS didn't give say neither.
+static inline const char *whyRefused(NSArray<NSString *> *folders, NSArray<NSURL *> *known,
+                                     NSArray<NSURL *> *running) {
+    if (!known || !running) return "failed";
+    NSMutableArray<NSString *> *paths = [NSMutableArray array];
+    for (NSString *folder in folders)
+        [paths addObject:[folder stringByAppendingPathComponent:@"Clawtrate.app"]];
+    for (NSURL *url in [known arrayByAddingObjectsFromArray:running]) {
+        if (!url.isFileURL || !url.path.isAbsolutePath) return "failed";
+        [paths addObject:url.path];
+    }
+    BOOL installed = NO, other = NO;
+    struct stat app, entry;
+    for (NSUInteger i = 0; i < paths.count; i++) {
+        if (lstat(paths[i].fileSystemRepresentation, &entry)) {
+            if (errno != ENOENT) return "failed";
+        } else if (!S_ISDIR(entry.st_mode)) {
+            return "failed";
+        } else if (i < folders.count && !installed) {
+            app = entry;
+            installed = YES;
+        } else if (!installed || entry.st_dev != app.st_dev || entry.st_ino != app.st_ino) {
+            other = YES;
+        }
+    }
+    return !other ? "failed" : installed ? "copies" : "outside";
+}
+
 static inline bool supportsLink(NSDictionary *info, NSString *identifier) {
     return [info[@"CFBundleIdentifier"] isEqual:identifier] &&
         [info[@"CFBundleExecutable"] isEqual:@"Clawtrate"] &&

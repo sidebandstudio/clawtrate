@@ -33,6 +33,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { listMemory, memoryChange, revert } from "../src/memory/index.ts";
 import { viaMacSession } from "./mac-session.ts";
 import { botComputer } from "../src/computer.ts";
+import { COPY_REFUSALS } from "../src/tools/computer.ts";
 import { installedComputer } from "../src/mac/installed.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
@@ -736,6 +737,54 @@ describe("tools for agents", () => {
       expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(false);
       expect(perform).not.toHaveBeenCalled();
       expect(install).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["copies", "before the card"],
+    ["copies", "at the check before the card"],
+    ["copies", "while the card is open"],
+    ["outside", "before the card"],
+    ["outside", "at the check before the card"],
+    ["outside", "while the card is open"],
+  ] as const)(
+    "#4270: the bot is told why no copy can be used (%s, found %s), with no path, and gets no access",
+    async (status, when) => {
+      const text = COPY_REFUSALS[status];
+      expect(text).not.toMatch(/[/~\\]|\.app/);
+      const inspect = vi
+        .fn<NonNullable<ComputerHost["installation"]>["inspect"]>(async () => status)
+        .mockResolvedValueOnce(when === "before the card" ? status : "ready");
+      const perform = vi.fn<ComputerHost["perform"]>(async () => ({
+        status: when === "at the check before the card" ? status : "ready",
+      }));
+      const e = await engine({
+        computerHost: {
+          installation: { inspect },
+          perform,
+          prepareCapture: vi.fn(),
+          close: vi.fn(),
+        },
+      });
+      const { token, taskId } = await e.working();
+      const { call } = await e.client(token);
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const pending = call("computer", { action: "screenshot" });
+      if (when === "while the card is open") {
+        const { turnId, requestId } = (await asked).payload;
+        e.commit("request.answer", { turnId, requestId, answer: { optionId: "always_allow" } });
+        expect(await pending).toEqual({ error: true, text });
+        const settled = e.record.view((s) => s.request(String(turnId), String(requestId)));
+        expect(settled?.status).toBe("closed");
+      } else {
+        expect(await pending).toEqual({ error: true, text });
+        expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
+        expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(
+          false,
+        );
+      }
+      expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(false);
+      expect(perform.mock.calls.every(([action]) => action.action === "check")).toBe(true);
     },
   );
 

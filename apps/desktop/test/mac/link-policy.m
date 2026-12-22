@@ -11,8 +11,72 @@ static BOOL serves(NSArray<NSString *> *args, NSString *script, BOOL truncate) {
     return servingArguments(block.mutableBytes, block.length - truncate, script);
 }
 
+// The answer a refused choice gets, or "allowed", as engine-link.m reads the same two rules.
+static const char *answer(NSArray *folders, NSArray *known, NSArray *running) {
+    BOOL missing;
+    NSString *path = onlyDesktop(folders, &missing);
+    if (noOtherDesktop(path, known, running) && (path || missing)) return path ? "allowed" : "missing";
+    return whyRefused(folders, known, running);
+}
+
+static int copies(NSString *root) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *(^app)(NSString *) = ^(NSString *folder) {
+        NSString *path = [NSString pathWithComponents:@[root, folder, @"Clawtrate.app"]];
+        assert([files createDirectoryAtPath:path withIntermediateDirectories:YES attributes:nil error:nil]);
+        return path;
+    };
+    NSURL *(^url)(NSString *) = ^(NSString *path) { return [NSURL fileURLWithPath:path isDirectory:YES]; };
+    NSString *(^folder)(NSString *) = ^(NSString *name) { return [root stringByAppendingPathComponent:name]; };
+    NSURL *main = url(app(@"main")), *home = url(app(@"home")), *loose = url(app(@"downloads"));
+    NSURL *gone = url(folder(@"removed/Clawtrate.app"));
+    NSURL *locked = url(app(@"locked")), *link = url(folder(@"link/Clawtrate.app"));
+    assert([files createDirectoryAtPath:folder(@"empty") withIntermediateDirectories:NO attributes:nil error:nil]);
+    assert([files createDirectoryAtPath:folder(@"link") withIntermediateDirectories:NO attributes:nil error:nil]);
+    assert(!symlink(main.fileSystemRepresentation, link.fileSystemRepresentation));
+    assert(!chmod(folder(@"locked").fileSystemRepresentation, 0));
+    NSArray *one = @[folder(@"main"), folder(@"empty")], *both = @[folder(@"main"), folder(@"home")];
+    NSArray *none = @[folder(@"empty")], *linked = @[folder(@"main"), folder(@"link")];
+    NSArray *noList = nil;
+    struct { const char *name; NSArray *folders, *known, *running; const char *expected; } cases[] = {
+        {"one copy, open", one, @[main], @[main], "allowed"},
+        {"a leftover registration for a removed copy", one, @[main, gone], @[], "allowed"},
+        {"no copy anywhere", none, @[gone], @[], "missing"},
+        {"a second copy macOS knows of", one, @[main, loose], @[], "copies"},
+        {"a second copy that is open", one, @[main], @[loose], "copies"},
+        {"both copies open", one, @[main], @[main, loose], "copies"},
+        {"one in each Applications folder", both, @[main, home], @[], "copies"},
+        {"one in each Applications folder, neither registered", both, @[], @[], "copies"},
+        {"a second copy beside a leftover registration", one, @[main, gone, loose], @[], "copies"},
+        {"none in Applications, one elsewhere", none, @[loose], @[], "outside"},
+        {"none in Applications, one open elsewhere", none, @[], @[loose], "outside"},
+        {"none in Applications, two elsewhere", none, @[loose, home], @[loose], "outside"},
+        {"none in Applications, one that can't be read elsewhere", none, @[locked], @[], "failed"},
+        {"none in Applications, a link elsewhere", none, @[link], @[], "failed"},
+        {"the one copy opened twice", one, @[main], @[main, main], "failed"},
+        {"a link to the one copy", one, @[main, link], @[], "failed"},
+        {"a link to it in the other Applications folder", linked, @[main], @[], "failed"},
+        {"a second copy deleted while it runs", one, @[main], @[gone], "failed"},
+        {"a path that can't be read", one, @[main, locked], @[], "failed"},
+        {"a second copy and a path that can't be read", one, @[main, loose, locked], @[], "failed"},
+        {"a registration that is no file", one, @[main, [NSURL URLWithString:@"https://example.com"]], @[], "failed"},
+        {"no list of known copies", one, noList, @[loose], "failed"},
+        {"no list of open copies", one, @[main, loose], noList, "failed"},
+    };
+    int wrong = 0;
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+        const char *got = answer(cases[i].folders, cases[i].known, cases[i].running);
+        if (!strcmp(got, cases[i].expected)) continue;
+        fprintf(stderr, "%s: %s, not %s\n", cases[i].name, got, cases[i].expected);
+        wrong = 1;
+    }
+    assert(!chmod(folder(@"locked").fileSystemRepresentation, 0700));
+    return wrong;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
+        if (argc == 2) return copies([NSString stringWithUTF8String:argv[1]].stringByResolvingSymlinksInPath);
         assert(argc == 3);
         NSString *root = [NSString stringWithUTF8String:argv[1]].stringByResolvingSymlinksInPath;
         NSString *digest = [NSString stringWithUTF8String:argv[2]];

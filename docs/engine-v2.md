@@ -284,7 +284,7 @@ The full paired view waits for a display event sampled after the request. An unc
 
 On a Mac without the app, the first installation uses the desktop updater’s download limits and certificate checks. The test host requires the engine’s version, its own feed address and both Mac ZIPs on the same origin. The engine downloads only the ZIP for this Mac and follows no redirects. It checks the length and SHA-512 of the bytes read back from an unnamed file. The installer receives a read-only file descriptor and must verify the app separately. Stop cancels the download.
 
-The connection checks both Applications folders without starting the app or asking for Mac permissions. An unreadable, incompatible or duplicate app blocks the connection. The installer needs write access to `/Applications`. Even an empty folder at `/Applications/Clawtrate.app` blocks installation.
+The connection checks both Applications folders without starting the app or asking for Mac permissions. An unreadable, incompatible or duplicate app blocks the connection. A second copy, and a copy outside Applications, each get their own answer, so the bot can tell the person what to do. Clawtrate never picks between copies, moves one or removes one. The installer needs write access to `/Applications`. Even an empty folder at `/Applications/Clawtrate.app` blocks installation.
 
 The installer uses the desktop updater’s ZIP reader and checks the app’s identity, version, architecture and signature, including nested code. After looking for other copies one last time, it checks that the Mac is unlocked, the display is awake and the request is still live. Only then can it move the app into place as `Clawtrate.app`. It never replaces an existing copy.
 

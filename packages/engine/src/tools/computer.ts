@@ -22,6 +22,15 @@ const background =
   "This Mac's engine runs in the background, where computer use isn't available. " +
   "System Settings and restarting Clawtrate won't change that.";
 const unavailable = "This Mac couldn't carry out that action.";
+/** Which copy of Clawtrate is in the way. The bot passes it on to the person. Never a path. */
+export const COPY_REFUSALS = {
+  copies:
+    "There is more than one copy of Clawtrate on this Mac. The other one may be in Downloads, or " +
+    "on a disk image that is still open. Keep only the one in Applications, then ask again.",
+  outside:
+    "Clawtrate has to be in the Applications folder before a bot can use this Mac. Move it " +
+    "there, open it, then ask again.",
+};
 
 /** The session guide and the tool listing must give the same fallback rule. */
 export const COMPUTER_RULES =
@@ -37,7 +46,9 @@ export const COMPUTER_RULES =
   "that. " +
   "If computer says this Mac's engine runs in the background, tell the person that plainly in " +
   "one line, and don't send them to permissions, System Settings or a restart: none of them " +
-  "changes it.";
+  "changes it. " +
+  "If computer says where Clawtrate has to be, or that there is more than one copy of it, tell the " +
+  "person that in its own words. Never delete, move or open a copy yourself.";
 
 /** Said first when typing stopped part-way, so the bot types only what is missing. */
 function typedSoFar(action: ComputerAction, { typed }: ComputerResult) {
@@ -69,6 +80,9 @@ function resultOf(result: ComputerResult, typed = "") {
       return refuse("This Mac is locked.");
     case "display":
       return refuse("This Mac has no available display.");
+    case "copies":
+    case "outside":
+      return refuse(COPY_REFUSALS[result.status]);
     case "own-window":
       return refuse(
         "Clawtrate's own window is only for the person. Press cmd+space to open another app.",
@@ -163,6 +177,7 @@ async function inspect(
   stop.abort();
   if (status === "locked") return refuse("This Mac is locked.");
   if (status === "display") return refuse("This Mac has no available display.");
+  if (status === "copies" || status === "outside") return refuse(COPY_REFUSALS[status]);
   return refuse(noHost);
 }
 
@@ -329,6 +344,8 @@ export function computerTool(host: ComputerHost | null) {
           if (
             state?.status === "locked" ||
             state?.status === "display" ||
+            state?.status === "copies" ||
+            state?.status === "outside" ||
             state?.status === "failed"
           ) {
             run.stop.abort();

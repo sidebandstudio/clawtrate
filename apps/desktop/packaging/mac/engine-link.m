@@ -57,17 +57,24 @@ static bool trusted(NSURL *url) {
     return supportsLink(info, @APP_ID);
 }
 
-static BOOL uniqueDesktop(NSString *selected) {
-    NSArray *known = [NSWorkspace.sharedWorkspace URLsForApplicationsWithBundleIdentifier:@APP_ID];
+static NSArray<NSURL *> *knownDesktops(void) {
+    return [NSWorkspace.sharedWorkspace URLsForApplicationsWithBundleIdentifier:@APP_ID];
+}
+
+static NSArray<NSURL *> *runningDesktops(void) {
     NSArray *apps = [NSRunningApplication runningApplicationsWithBundleIdentifier:@APP_ID];
-    if (!apps) return NO;
+    if (!apps) return nil;
     NSMutableArray *running = [NSMutableArray array];
     for (NSRunningApplication *app in apps) {
         NSURL *url = app.bundleURL;
-        if (!url) return NO;
+        if (!url) return nil;
         [running addObject:url];
     }
-    return noOtherDesktop(selected, known, running);
+    return running;
+}
+
+static BOOL uniqueDesktop(NSString *selected) {
+    return noOtherDesktop(selected, knownDesktops(), runningDesktops());
 }
 
 #if LINK_ENABLED
@@ -89,10 +96,12 @@ static const char *inspectDesktop(Connection *connection) {
     })) return "failed";
 #endif
     BOOL missing;
-    NSString *path = onlyDesktop(@[@"/Applications",
-        [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"]], &missing);
-    if (!uniqueDesktop(path)) return "failed";
-    if (!path) return missing && !access("/Applications", W_OK | X_OK) ? "missing" : "failed";
+    NSArray *folders = @[@"/Applications",
+        [NSHomeDirectory() stringByAppendingPathComponent:@"Applications"]];
+    NSString *path = onlyDesktop(folders, &missing);
+    if (!uniqueDesktop(path) || (!path && !missing))
+        return whyRefused(folders, knownDesktops(), runningDesktops());
+    if (!path) return !access("/Applications", W_OK | X_OK) ? "missing" : "failed";
     if (!trusted([NSURL fileURLWithPath:path isDirectory:YES])) return "failed";
     connection->desktop = path;
     return "ready";
