@@ -7,10 +7,16 @@ import { isIP } from "node:net";
 import type { DirectRequest } from "../bots/work.ts";
 import { LAN_HOST, LAN_NO_ADDRESS, type LanShown } from "../lan/lan.ts";
 import type { Payload } from "../types.ts";
-import { isDeviceName, type DeviceSummary, type Scope, type Sharing } from "../wire/frames.ts";
+import {
+  isDeviceName,
+  type DeviceSummary,
+  type JoinRequest,
+  type Scope,
+  type Sharing,
+} from "../wire/frames.ts";
 import { pushKeyFrom, type PushKey } from "./brief.ts";
 import { pushChoicesFrom, type PushChoices } from "./push.ts";
-import type { DeviceRows } from "./rows.ts";
+import type { DeviceRows, Joined } from "./rows.ts";
 
 /** A code is good this long after it is made. */
 export const PAIR_CODE_TTL_MS = 5 * 60_000;
@@ -29,6 +35,10 @@ export const LAST_SEEN_WRITE_MS = 60 * 60_000;
 export const PUSH_ADDRESS_MAX_CHARS = 512;
 /** What every device session has, for now. Never `owner`. */
 export const DEVICE_SCOPES: readonly Scope[] = ["read", "operate", "manage"];
+/** A device that joins with a code from the control socket waits this long for a yes at most. */
+export const JOIN_WAIT_MS = 10 * 60_000;
+/** At most this many devices wait at once; another pushes out the one that waited longest. */
+export const MAX_WAITING_JOINS = MAX_LIVE_CODES;
 /** What a machine's session has: `work` alone. */
 export const WORK_SCOPES: readonly Scope[] = ["work"];
 
@@ -67,6 +77,47 @@ interface Code {
   host: string | null;
   /** A work code: redeemed only by a `join`, for a machine's session. */
   work: boolean;
+  /** Made for the control socket: a device that joins with it may have to wait for a yes. */
+  door: boolean;
+}
+
+/** How a wait for a yes ended without one: a no (or sharing turned off), or its time ran out. */
+export type JoinEnd = "declined" | "expired";
+
+interface Join extends JoinRequest {
+  cancel: () => void;
+  ended: (end: JoinEnd) => void;
+  /** Opens the session and lets the device in. */
+  letIn: () => void;
+}
+
+/** What a device that gives a code says of itself, and how it is told the end of its wait. */
+export interface Asker {
+  /** It runs on the engine's own computer (true), or on another (false); undefined: not said. */
+  here?: boolean;
+  /** It can show a wait for a yes. */
+  waits?: true;
+  ended(end: JoinEnd): void;
+  letIn(session: Redeemed): void;
+}
+
+/** What `redeem` did with a code. */
+export type Redemption = { session: Redeemed } | { waiting: JoinRequest } | { refused: "protocol" };
+
+/**
+ * When a device that gives a code made for the control socket waits for a yes from a device already
+ * connected: never; once a device that runs on the engine's own computer has ever connected; or
+ * once any device has. A code made on a connected device never waits.
+ */
+export type WaitForYes = "never" | "after-here" | "always";
+
+/** A new device session, as `redeem` opens it. */
+export interface Redeemed {
+  id: string;
+  token: string;
+  scopes: Scope[];
+  codeId: string;
+  createdAt: number;
 }
 
 interface Session {
@@ -84,6 +135,8 @@ interface Session {
   activeAt?: number;
   claimed: boolean;
   ownerDevice: boolean;
+  /** Where it said it runs: on the engine's own computer, or on another; undefined: not said. */
+  here: boolean | undefined;
   markVersion?: number;
   /** Where its notifications go while it has no socket open. */
   pushAddress: string | null;
@@ -108,6 +161,10 @@ export interface DevicesOptions {
   ended(ids: readonly string[], machines: readonly string[]): void;
   /** What `sharing()` says has changed. */
   sharingChanged(): void;
+  /** What `joins()` says has changed. */
+  joinsChanged?(): void;
+  /** Read by `redeem` alone. "never" by default. */
+  waitForYes?: WaitForYes;
 }
 
 /** The host a socket came in by, and whether only a device session may use it. */
@@ -124,14 +181,34 @@ export interface Devices {
   makeCode(
     host: string | null,
     work?: boolean,
+    door?: boolean,
   ): { code: string; codeId: string; expiresAt: number };
   /** The live code `given` is, of the kind asked for, when it may be redeemed through `via`. */
   findCode(given: string, via: Via, work?: boolean): Code | undefined;
-  /** Uses `code` up and opens a session for the device that gave it. */
-  redeem(
-    code: Code,
-    name: string,
-  ): { id: string; token: string; scopes: Scope[]; codeId: string; createdAt: number };
+  /**
+   * The one place a code becomes a session, whichever way the device came in: every way in calls
+   * it, and nothing else opens one. It goes by how the code was made, and the start's
+   * `waitForYes`: a device either gets its session now; or waits, its code used up, until a yes
+   * opens it and calls `asker.letIn`, or until `asker.ended` (a no, `JOIN_WAIT_MS` past, sharing
+   * turned off, or pushed out past `MAX_WAITING_JOINS`); or, when it can't show a wait, is refused
+   * `protocol`, a version it doesn't share, with its code still good.
+   */
+  redeem(code: Code, name: string, asker?: Asker): Redemption;
+  /** Whether a device ever connected with its session, and whether one runs on this computer. */
+  joined(): Joined | undefined;
+  /** The device waiting with `id` has gone: its request ends, and nothing is called. */
+  drop(id: string): void;
+  /**
+   * A yes or a no to the request `id`, by a device or, with none, the owner's own app; the first
+   * answer stands. A refusal's sentence, or undefined once answered.
+   */
+  answer(id: string, yes: boolean, by: string | undefined): string | undefined;
+  /** The devices waiting for a yes, the longest waiting first. */
+  joins(): JoinRequest[];
+  /** Whether the device may say yes: it may change settings, and said it runs on another computer. */
+  mayLetIn(id: string): boolean;
+  /** Keeps where the device says it runs. Once on the engine's own computer, it stays there. */
+  setHere(id: string, here: boolean): void;
   /**
    * The session `token` belongs to, while sharing is on, it has not expired and `via` is its
    * host; a use of it.
@@ -206,6 +283,8 @@ export function createDevices(options: DevicesOptions): Devices {
     ]),
   );
   let sharing = rows.sharing();
+  let joined = rows.joined();
+  const waiting = new Map<string, Join>();
   // No count of failed pairings is kept: a 100-bit code cannot be guessed, and dropping codes
   // after failures would let any program on the network keep the owner from pairing at all.
   let codes: Code[] = [];
@@ -296,11 +375,20 @@ export function createDevices(options: DevicesOptions): Devices {
   const fits = (host: string | null, via: Via): boolean =>
     host === null ? !via.deviceHost : host === via.host;
 
+  /** A device counts once it has connected with its session, and runs here once it said so. */
+  const noteJoined = (session: Session): void => {
+    if (isMachine(session)) return;
+    const level: Joined = session.here === true ? "here" : "device";
+    if (joined === "here" || joined === level) return;
+    rows.setJoined((joined = level));
+  };
+
   /** A use of a live session: its last use moves, and is written once in a while. */
   const touch = (session: Session, active = true): void => {
     if (!session.claimed) {
       session.claimed = true;
       rows.claim(session.id);
+      noteJoined(session);
     }
     session.lastUse = now();
     if (active) session.activeAt = session.lastUse;
@@ -309,13 +397,71 @@ export function createDevices(options: DevicesOptions): Devices {
     rows.seen(session.id, session.lastSeenAt);
   };
 
+  /** Takes the request out of those waiting; false when it was not there. */
+  const unwait = (join: Join): boolean => {
+    if (waiting.get(join.id) !== join) return false;
+    waiting.delete(join.id);
+    join.cancel();
+    options.joinsChanged?.();
+    return true;
+  };
+  const endJoin = (join: Join, end: JoinEnd): void => {
+    if (unwait(join)) join.ended(end);
+  };
+  const mayLetIn = (id: string): boolean => {
+    const session = sessions.get(id);
+    return (
+      session !== undefined &&
+      !expired(session) &&
+      !isMachine(session) &&
+      session.here === false &&
+      session.scopes.includes("manage")
+    );
+  };
+
+  const request = ({ id, codeId, name, askedAt, expiresAt }: Join): JoinRequest => ({
+    id,
+    codeId,
+    name,
+    askedAt,
+    expiresAt,
+  });
+
+  /** Opens a session for a device that gave `code`. */
+  const open = (code: Code, name: string, here: boolean | undefined): Redeemed => {
+    codes = codes.filter((each) => each !== code);
+    const token = randomBytes(TOKEN_BYTES).toString("base64url");
+    const at = now();
+    const session: Session = {
+      id: randomUUID(),
+      name,
+      scopes: [...(code.work ? WORK_SCOPES : DEVICE_SCOPES)],
+      hash: digest(token),
+      host: code.host,
+      createdAt: at,
+      lastSeenAt: at,
+      lastUse: at,
+      claimed: false,
+      ownerDevice: false,
+      here,
+      pushAddress: null,
+      pushChoices: null,
+      pushKey: null,
+    };
+    rows.insert({ ...session, tokenHash: session.hash.toString("hex") });
+    sessions.set(session.id, session);
+    schedule();
+    tell();
+    return { id: session.id, token, scopes: [...session.scopes], codeId: code.id, createdAt: at };
+  };
+
   return {
-    makeCode(host, work = false) {
+    makeCode(host, work = false, door = false) {
       const bytes = randomBytes(CODE_CHARS);
       const code = [...bytes].map((byte) => CODE_ALPHABET[byte & 31]).join("");
       const expiresAt = now() + PAIR_CODE_TTL_MS;
       const codeId = randomUUID();
-      const made = { id: codeId, hash: digest(code), expiresAt, host, work };
+      const made = { id: codeId, hash: digest(code), expiresAt, host, work, door };
       codes = [...liveCodes(), made].slice(-MAX_LIVE_CODES);
       if (!sharing) rows.setSharing((sharing = true));
       tell();
@@ -328,30 +474,60 @@ export function createDevices(options: DevicesOptions): Devices {
       for (const code of liveCodes()) if (timingSafeEqual(code.hash, hash)) found = code;
       return found?.work === work && fits(found.host, via) ? found : undefined;
     },
-    redeem(code, name) {
+    redeem(code, name, asker) {
+      const { waitForYes = "never" } = options;
+      const waits =
+        code.door &&
+        (waitForYes === "always"
+          ? joined !== undefined
+          : waitForYes === "after-here" && joined === "here");
+      if (!waits) return { session: open(code, name, asker?.here) };
+      if (asker?.waits !== true) return { refused: "protocol" };
       codes = codes.filter((each) => each !== code);
-      const token = randomBytes(TOKEN_BYTES).toString("base64url");
-      const at = now();
-      const session: Session = {
+      const askedAt = now();
+      const join: Join = {
         id: randomUUID(),
+        codeId: code.id,
         name,
-        scopes: [...(code.work ? WORK_SCOPES : DEVICE_SCOPES)],
-        hash: digest(token),
-        host: code.host,
-        createdAt: at,
-        lastSeenAt: at,
-        lastUse: at,
-        claimed: false,
-        ownerDevice: false,
-        pushAddress: null,
-        pushChoices: null,
-        pushKey: null,
+        askedAt,
+        expiresAt: askedAt + JOIN_WAIT_MS,
+        ended: asker.ended,
+        letIn: () => asker.letIn(open(code, name, asker.here)),
+        cancel: clock.after(JOIN_WAIT_MS, () => endJoin(join, "expired")),
       };
-      rows.insert({ ...session, tokenHash: session.hash.toString("hex") });
-      sessions.set(session.id, session);
-      schedule();
-      tell();
-      return { id: session.id, token, scopes: [...session.scopes], codeId: code.id, createdAt: at };
+      const oldest = waiting.size >= MAX_WAITING_JOINS ? [...waiting.values()][0] : undefined;
+      if (oldest !== undefined) endJoin(oldest, "expired");
+      waiting.set(join.id, join);
+      options.joinsChanged?.();
+      return { waiting: request(join) };
+    },
+    joined: () => joined,
+    drop(id) {
+      const join = waiting.get(id);
+      if (join !== undefined) unwait(join);
+    },
+    answer(id, yes, by) {
+      const join = waiting.get(id);
+      if (join === undefined) return NO_SUCH_REQUEST;
+      if (yes && (by === undefined || !mayLetIn(by))) return LET_IN_ELSEWHERE;
+      if (!yes) {
+        endJoin(join, "declined");
+        return undefined;
+      }
+      unwait(join);
+      join.letIn();
+      return undefined;
+    },
+    joins: () => [...waiting.values()].map(request),
+    mayLetIn,
+    setHere(id, here) {
+      const session = sessions.get(id);
+      if (session === undefined || session.here === true || session.here === here) return;
+      session.here = here;
+      rows.setHere(id, here);
+      noteJoined(session);
+      // It may say yes now, or no longer: what it is shown of those waiting says so.
+      if (waiting.size > 0) options.joinsChanged?.();
     },
     authenticate(token, via) {
       if (!sharing) return undefined;
@@ -461,6 +637,7 @@ export function createDevices(options: DevicesOptions): Devices {
       codes = [];
       rows.setSharing((sharing = false));
       end(all);
+      for (const join of [...waiting.values()]) endJoin(join, "declined");
     },
     hosts() {
       const hosts = [...live(), ...liveCodes()].map((each) => each.host);
@@ -469,6 +646,8 @@ export function createDevices(options: DevicesOptions): Devices {
     sharing: state,
     close() {
       for (const session of sessions.values()) flush(session);
+      for (const join of waiting.values()) join.cancel();
+      waiting.clear();
       timer?.cancel();
       timer = undefined;
     },
@@ -480,6 +659,8 @@ export interface Caller {
   deviceId: string | undefined;
   /** The owner credential on the engine's loopback listener, determined by the server. */
   localOwner?: true;
+  /** The control socket: a code made for it may make the device that gives it wait for a yes. */
+  door?: true;
   /** The name from this authenticated pairing, never from the call's payload. */
   deviceName?: string;
   /** Whether its device session has ended since the call came, for a call that was held. */
@@ -491,6 +672,8 @@ type Answered = ReturnType<DirectRequest>;
 export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promise<Answered>;
 
 const NO_SUCH_DEVICE = "No such device.";
+const NO_SUCH_REQUEST = "That device isn't waiting any more.";
+const LET_IN_ELSEWHERE = "To let it in, answer on another device.";
 const NO_SUCH_MACHINE = "No such machine.";
 const SHARING_TURNED_OFF = "Sharing was turned off. No code was made.";
 const DEVICE_OWN_HOST = "A device can only name the host it came in by.";
@@ -542,15 +725,17 @@ export function deviceCalls(
       }
       // A work code goes with the engine's id, which the joining machine checks in its welcome.
       const own = work ? { engineId } : {};
+      const door = caller.door === true;
       const make = (host: string | null): Answered => ({
-        value: { ...devices.makeCode(host, work), host, ...own },
+        value: { ...devices.makeCode(host, work, door), host, ...own },
       });
       /** A code for the local network, good by whichever of its addresses it is redeemed. */
       const makeLan = (shown: LanShown | undefined): Answered => {
         const first = shown?.addresses[0];
         if (shown === undefined || first === undefined) return { refused: LAN_NO_ADDRESS };
         const host = `${first}:${shown.port}`;
-        return { value: { ...devices.makeCode(LAN_HOST, work), host, pin: shown.pin, ...own } };
+        const made = devices.makeCode(LAN_HOST, work, door);
+        return { value: { ...made, host, pin: shown.pin, ...own } };
       };
       // A code for the local network, asked for on purpose: refused, never made for another host,
       // when the engine does not listen there now.
@@ -602,6 +787,30 @@ export function deviceCalls(
     "machine.remove"(payload) {
       const id = typeof payload.machineId === "string" ? payload.machineId : undefined;
       if (id === undefined || !devices.revoke(id, true)) return { refused: NO_SUCH_MACHINE };
+      return { value: null };
+    },
+    // A yes or a no to a device waiting to join. Only a device on another computer says yes.
+    "device.join.answer"(payload, caller) {
+      const { requestId, yes } = payload;
+      const keys = Object.keys(payload);
+      if (
+        typeof requestId !== "string" ||
+        typeof yes !== "boolean" ||
+        keys.some((key) => key !== "requestId" && key !== "yes")
+      ) {
+        return { refused: "Name the request, and say yes or no." };
+      }
+      const refused = devices.answer(requestId, yes, caller.deviceId);
+      return refused === undefined ? { value: null } : { refused };
+    },
+    // Where the calling socket's own device runs. Said after its welcome and not in its hello, which
+    // an engine from before this would refuse: there the call is unknown, and nothing else changes.
+    "device.here"({ here, ...rest }, caller) {
+      if (typeof here !== "boolean" || Object.keys(rest).length > 0) {
+        return { refused: "Say whether this device runs here." };
+      }
+      if (caller.deviceId === undefined) return { refused: NO_SUCH_DEVICE };
+      devices.setHere(caller.deviceId, here);
       return { value: null };
     },
     "device.rename"(payload) {

@@ -23,6 +23,7 @@ import {
 } from "./bots/work.ts";
 import { PROFILE_FOLDER, watchMemory } from "./memory/index.ts";
 import { createCheckInScheduler, type CheckInScheduler } from "./checkins/scheduler.ts";
+import type { WaitForYes } from "./devices/devices.ts";
 import { pushUrlAllowed, PUSH_URL_UNUSABLE_LINE } from "./devices/push.ts";
 import { startControlSocket, type ControlSocket } from "./control.ts";
 import { prepareHome } from "./home.ts";
@@ -106,6 +107,11 @@ export interface StartEngineOptions {
   runsOnItsOwn?: boolean;
   /** Gives the app that started the engine every scope. */
   ownerSecret: string;
+  /**
+   * When a device that joins with a code from the control socket waits for a yes from a device
+   * already connected (`WaitForYes`); "never" without it.
+   */
+  waitForYes?: WaitForYes;
   /** This engine's version; `ENGINE_VERSION`, but for tests. */
   version?: string;
   /**
@@ -865,6 +871,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       sessionsChanged: settlePort,
       ...(machines && { machines }),
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),
+      ...(options.waitForYes && { waitForYes: options.waitForYes }),
     }).catch((error: unknown) => {
       const taken = (error as NodeJS.ErrnoException).code === "EADDRINUSE";
       const fixed = kept ?? (fixedPort === undefined ? undefined : port);

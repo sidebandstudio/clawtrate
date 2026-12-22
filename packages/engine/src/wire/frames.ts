@@ -2560,6 +2560,22 @@ export interface Shell {
   runsOnItsOwn?: boolean;
   /** This computer's moves to the engine it joined, for the app; absent from an engine without them. */
   work?: ShellWork;
+  /**
+   * The devices waiting for a yes, to a connection with `manage`, and whether it may say yes
+   * itself; absent while none waits. Any of them may say no.
+   */
+  joining?: { letIn: boolean; requests: JoinRequest[] };
+}
+
+/** A device that gave a code and waits for a yes, as connected devices are shown it. */
+export interface JoinRequest {
+  id: string;
+  /** The code it gave: the app that asked for that code knows it. */
+  codeId: string;
+  /** What it calls itself. */
+  name: string;
+  askedAt: number;
+  expiresAt: number;
 }
 
 /**
@@ -2753,10 +2769,22 @@ export type Scope = "read" | "operate" | "manage" | "owner" | "work";
 
 export type StreamName = { stream: "shell" } | { stream: "task"; taskId: string };
 
+/**
+ * What an app says of itself in the hello it gives a code in: `here`, whether it runs on the
+ * engine's own computer, which the engine keeps for its device; and `waits`, that it can show a
+ * wait for a yes. An engine without them refuses a hello with either as malformed, before it looks
+ * at the code, so the app says it again without them. On a later connection a device says `here`
+ * with the call `device.here`, after its welcome.
+ */
+export interface PairSays {
+  here?: boolean;
+  waits?: true;
+}
+
 export type ClientFrame =
   | { t: "hello"; protocol: number; credential: string }
   /** A one-time code the owner made, exchanged for a device session; `name` is the device's own. */
-  | { t: "hello"; protocol: number; pair: { code: string; name: string } }
+  | ({ t: "hello"; protocol: number; pair: { code: string; name: string } } & PairSays)
   /** A work code, exchanged for a session with `work` alone; `name` is the machine's own. */
   | { t: "hello"; protocol: number; join: { code: string; name: string } }
   | { t: "command"; id: string; kind: string; payload: Payload }
@@ -2885,6 +2913,13 @@ export type ServerFrame =
        */
       lan?: { port: number; pin: string; addresses: string[] };
     }
+  /**
+   * The only frame to a device that gave a code from the control socket while it waits for a yes
+   * from a device already connected; then `welcome`, or `join.ended` and the socket closes.
+   */
+  | { t: "join.waiting"; expiresAt: number }
+  /** `declined`: a no, or sharing turned off; `expired`: no answer came in time. */
+  | { t: "join.ended"; end: "declined" | "expired" }
   | {
       t: "refused";
       reason: RefusedReason;
@@ -2963,12 +2998,13 @@ export function decodeClientFrame(text: string): ClientFrame {
   switch (frame.t) {
     case "hello": {
       const way = "pair" in frame ? "pair" : "join" in frame ? "join" : undefined;
+      const says = way === "pair" ? pairSays(frame) : {};
       if (way === undefined) {
         exactKeys(frame, ["t", "protocol", "credential"]);
         if (typeof frame.protocol !== "number") return bad("Bad protocol.");
         return { t: "hello", protocol: frame.protocol, credential: string(frame.credential) };
       }
-      exactKeys(frame, ["t", "protocol", way]);
+      exactKeys(frame, ["t", "protocol", way, ...Object.keys(says)]);
       if (typeof frame.protocol !== "number") return bad("Bad protocol.");
       const given = frame[way];
       if (!isObject(given)) return bad(`Bad ${way}.`);
@@ -2976,7 +3012,7 @@ export function decodeClientFrame(text: string): ClientFrame {
       if (!isDeviceName(given.name)) return bad("Bad device name.");
       const code = { code: name(given.code), name: given.name };
       return way === "pair"
-        ? { t: "hello", protocol: frame.protocol, pair: code }
+        ? { t: "hello", protocol: frame.protocol, pair: code, ...says }
         : { t: "hello", protocol: frame.protocol, join: code };
     }
     case "command":
@@ -3023,6 +3059,20 @@ export function decodeClientFrame(text: string): ClientFrame {
 
 function isObject(value: unknown): value is Members {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The keys of `PairSays` a hello with a code carries, as given. */
+function pairSays(frame: Members): PairSays {
+  const says: PairSays = {};
+  if (Object.hasOwn(frame, "here")) {
+    if (typeof frame.here !== "boolean") return bad("Bad here.");
+    says.here = frame.here;
+  }
+  if (Object.hasOwn(frame, "waits")) {
+    if (frame.waits !== true) return bad("Bad waits.");
+    says.waits = true;
+  }
+  return says;
 }
 
 function exactKeys(frame: Members, keys: readonly string[]): void {

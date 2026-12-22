@@ -209,6 +209,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     home,
     ...(options.google && { google: options.google }),
     ownerSecret: makeSecret(),
+    waitForYes: "never",
     // Its own unit's variable: the one thing that says no app holds this engine up.
     runsOnItsOwn: options.env[SERVICE_ENV] === "1",
     ...(port === undefined ? {} : { port }),

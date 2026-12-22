@@ -1594,6 +1594,18 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // (`move.ts`). A null join predates this record, so only a matching landing can confirm it.
     sql: "ALTER TABLE bots ADD COLUMN arrival_join TEXT;",
   },
+  {
+    version: 92,
+    // Where each device said it runs: 1 on the engine's own computer, 0 on another, NULL not said
+    // yet. And the meta key `joined`, which says a device ever connected with its session. A record
+    // from before it that had one, or where a code was made and that can't be told, has one.
+    sql: `
+      ALTER TABLE devices ADD COLUMN here INTEGER CHECK (here IN (0, 1));
+      INSERT INTO meta (key, value) SELECT 'joined', 'device'
+        WHERE EXISTS (SELECT 1 FROM devices WHERE claimed = 1 AND scopes_json NOT LIKE '%"work"%')
+          OR EXISTS (SELECT 1 FROM meta WHERE key = 'sharing');
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
