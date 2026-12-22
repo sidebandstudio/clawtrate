@@ -1,0 +1,104 @@
+name: line
+
+# Runs just the test files and visual specs named in .line-manifest, pushed on a throwaway
+# ci-try/line-* branch. Nothing on main depends on it; it is never a required check. The unit
+# job runs the test files; the visual job takes the pictures and refreshes the records for the
+# specs, and uploads both so they can be read and committed.
+
+on:
+  push:
+    branches: ["ci-try/line-*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: line-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: m
+        run: |
+          tests=$(sed -n 's/^TESTS=//p' .line-manifest)
+          echo "tests=$tests" >> "$GITHUB_OUTPUT"
+          [ -n "$tests" ] && echo "run=yes" >> "$GITHUB_OUTPUT" || echo "run=no" >> "$GITHUB_OUTPUT"
+      - if: steps.m.outputs.run == 'yes'
+        uses: pnpm/action-setup@v6
+      - if: steps.m.outputs.run == 'yes'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - if: steps.m.outputs.run == 'yes'
+        run: pnpm install --frozen-lockfile
+      - if: steps.m.outputs.run == 'yes'
+        name: Run the test files
+        env:
+          TESTS: ${{ steps.m.outputs.tests }}
+        run: |
+          set -o pipefail
+          read -ra files <<< "$TESTS"
+          node_modules/.bin/vitest run "${files[@]}" 2>&1 | tee result.txt
+      - if: always() && steps.m.outputs.run == 'yes'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unit-result
+          path: result.txt
+          if-no-files-found: ignore
+
+  visual:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: m
+        run: |
+          specs=$(sed -n 's/^SPECS=//p' .line-manifest)
+          echo "specs=$specs" >> "$GITHUB_OUTPUT"
+          [ -n "$specs" ] && echo "run=yes" >> "$GITHUB_OUTPUT" || echo "run=no" >> "$GITHUB_OUTPUT"
+      - if: steps.m.outputs.run == 'yes'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/pnpm-store
+          key: visual-linux-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
+          restore-keys: visual-linux-pnpm-
+      - if: steps.m.outputs.run == 'yes'
+        name: Take the pictures and refresh the records
+        env:
+          SPECS: ${{ steps.m.outputs.specs }}
+          CLAWTRATE_VISUAL_IMAGE: clawtrate-visual
+          CLAWTRATE_VISUAL_STORE: ${{ runner.temp }}/pnpm-store
+          CLAWTRATE_VISUAL_PICTURES: capture
+        run: |
+          docker build -t clawtrate-visual visual/linux
+          read -ra specs <<< "$SPECS"
+          mkdir -p out
+          status=0
+          bash visual/linux/run.sh --retries=0 --reporter=list,github --update-snapshots=changed "${specs[@]}" || status=$?
+          git add -A visual/baselines/linux
+          git diff --cached > out/records.patch || true
+          git diff --cached --name-only > out/records-changed.txt || true
+          echo "$status" > out/visual-exit.txt
+          exit "$status"
+      - if: always() && steps.m.outputs.run == 'yes'
+        uses: actions/upload-artifact@v7
+        with:
+          name: records
+          path: out/
+          if-no-files-found: ignore
+      - if: always() && steps.m.outputs.run == 'yes'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pictures
+          path: test-results/visual/pictures/
+          if-no-files-found: ignore

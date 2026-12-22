@@ -1,0 +1,2 @@
+TESTS=
+SPECS=visual/settings-page-computers.visual.spec.ts visual/machines-settings.visual.spec.ts visual/several-computers.visual.spec.ts visual/background-engine.visual.spec.ts visual/bot-homes.visual.spec.ts visual/work-machines.visual.spec.ts visual/other-computer.visual.spec.ts visual/where-bots-live.visual.spec.ts
