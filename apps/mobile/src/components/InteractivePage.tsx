@@ -24,7 +24,7 @@ export const PAGE_WORDS = {
   close: "Close",
   restart: "Restart",
   loading: "Loading page…",
-  notStarted: "The page didn’t start.",
+  notYet: "This page hasn’t started yet.",
   stopped: "This page stopped working.",
   tryAgain: "Try again",
 } as const;
@@ -77,6 +77,7 @@ export default function InteractivePage({
   const [ready, setReady] = useState(false);
   const [started, setStarted] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [slow, setSlow] = useState(false);
   const web = useRef<WebView>(null);
   const { artifactId } = file;
 
@@ -123,17 +124,19 @@ export default function InteractivePage({
   useEffect(() => {
     if (ready) web.current?.injectJavaScript(`window.page?.look(${colours}); true;`);
   }, [ready, colours]);
-  // A page says how tall it is once it starts. One that hasn't in ten seconds didn't.
+  // A page says how tall it is once it starts. One that hasn't in ten seconds may only be slow
+  // (#4288): it goes on starting under a note that says so, and is shown once it starts.
   useEffect(() => {
     if (!ready || shown === null || failure !== null || started) return;
-    const timer = setTimeout(() => setFailure(PAGE_WORDS.notStarted), 10_000);
+    const timer = setTimeout(() => setSlow(true), 10_000);
     return () => clearTimeout(timer);
   }, [ready, shown, failure, started]);
+  const trouble = failure ?? (slow ? PAGE_WORDS.notYet : null);
   useEffect(() => {
-    if (failure === null) return;
+    if (trouble === null) return;
     setExpanded(false);
-    AccessibilityInfo.announceForAccessibility(failure);
-  }, [failure]);
+    AccessibilityInfo.announceForAccessibility(trouble);
+  }, [trouble]);
 
   // Only this shape comes back from the host document; anything else is dropped. The bridge is
   // the top document's alone, and the page's frame runs only the runtime's own hashed script.
@@ -152,6 +155,7 @@ export default function InteractivePage({
     else if (data.escape === true) setExpanded(false);
     else if (typeof data.height === "number" && Number.isFinite(data.height)) {
       setStarted(true);
+      setSlow(false);
       setHeight(Math.min(16000, Math.max(80, Math.ceil(data.height))));
     }
   };
@@ -168,6 +172,7 @@ export default function InteractivePage({
     }
     // A lost web content process takes the host document with it: load it afresh.
     setFailure(null);
+    setSlow(false);
     setReady(false);
     web.current?.reload();
   };
@@ -224,8 +229,8 @@ export default function InteractivePage({
   const fallback =
     read.status === "failed"
       ? { note: read.note, retry: read.retry }
-      : failure !== null
-        ? { note: failure, retry: true }
+      : trouble !== null
+        ? { note: trouble, retry: true }
         : null;
 
   return (
@@ -274,7 +279,7 @@ export default function InteractivePage({
         <View
           testID="interactive-page-box"
           style={{
-            height: fallback ? 0 : height,
+            height: failure === null ? height : 0,
             opacity: started ? 1 : 0,
             overflow: "hidden",
             marginHorizontal: -12,
