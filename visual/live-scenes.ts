@@ -267,6 +267,12 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("turn-error")).toBeVisible(),
   },
   {
+    scene: "run-too-long",
+    rows: "#4332",
+    ready: (page) =>
+      expect(page.getByTestId("turn-error")).toContainText("This conversation got too long for"),
+  },
+  {
     scene: "run-turn-limit",
     rows: "F-100",
     ready: (page) =>

@@ -211,7 +211,7 @@ export function RoutineEditor({
   const { client, send, redact } = useRuntime();
   const { connection, bots, routines: store } = state;
   const shown = listedBots(state);
-  const admin = connection.status === "connected" && connection.canAdmin;
+  const admin = connection.status === "connected" && connection.canManage;
   const on = redact(machineName(connection));
   const who = atStart(on);
   const [now] = useState(() => openedNow ?? Date.now());

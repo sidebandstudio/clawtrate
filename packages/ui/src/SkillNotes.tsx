@@ -42,12 +42,12 @@ function SkillNoteUndo({
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
   const [phase, setPhase] = useState<UndoPhase>({ status: "ready" });
   // What this viewer may change: a host pinned read-only changes nothing.
-  const readOnly = useContext(ActionEnvContext)?.readOnly ?? !connection.canWrite;
+  const readOnly = useContext(ActionEnvContext)?.readOnly ?? !connection.canOperate;
   const online = connection.status === "connected";
   const { agentId, reviewId } = note.skillNote;
   const byGateway = agentId !== null;
   if (readOnly) return null;
-  if (byGateway && !connection.canAdmin)
+  if (byGateway && !connection.canManage)
     return (
       <p className="skill-note-undo" data-testid="skill-note-undo">
         Undoing it needs admin access to this gateway.

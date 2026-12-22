@@ -477,6 +477,8 @@ export interface Caller {
   localOwner?: true;
   /** The name from this authenticated pairing, never from the call's payload. */
   deviceName?: string;
+  /** Whether its device session has ended since the call came, for a call that was held. */
+  removed?: () => boolean;
   host: string;
 }
 

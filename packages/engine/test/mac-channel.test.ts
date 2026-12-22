@@ -83,6 +83,23 @@ it("#3348: the app's private stream opens only for activity and never resumes a 
   expect(open).toHaveBeenCalledTimes(3);
 });
 
+it.each(["copies", "outside"] as const)(
+  "#4270: the app never sends the engine's own answer %s, and the session stays open",
+  async (status) => {
+    const [socket, peer] = duplexPair();
+    const engine = linkedComputer(vi.fn(), () => socket);
+    const active = actor();
+    onTestFinished(() => engine.activity!(null));
+    engine.activity!(active);
+    const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status }));
+    acceptComputer(peer, () => ({ perform, close: vi.fn() }), vi.fn(), vi.fn());
+    expect(await engine.perform(shot, signal)).toEqual(failed);
+    perform.mockResolvedValue(picture);
+    expect(await engine.perform(shot, signal)).toEqual(picture);
+    expect(active.stop).not.toHaveBeenCalled();
+  },
+);
+
 it("#3348: an unanswered or canceled invitation cannot deliver input when an app arrives late", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => {

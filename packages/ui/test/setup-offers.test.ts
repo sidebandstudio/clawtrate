@@ -363,7 +363,7 @@ describe("#1743: what the offer shows, in the conversation's line", () => {
   });
 
   it("F-627: no Ask where it can't be sent: offline, or without write access", () => {
-    const at = (canWrite: boolean, status: ConnectionState["status"]) => ({ canWrite, status });
+    const at = (canOperate: boolean, status: ConnectionState["status"]) => ({ canOperate, status });
     expect(canAsk(at(true, "connected"))).toBe(true);
     expect(canAsk(at(false, "connected"))).toBe(false);
     expect(canAsk(at(true, "reconnecting"))).toBe(false);

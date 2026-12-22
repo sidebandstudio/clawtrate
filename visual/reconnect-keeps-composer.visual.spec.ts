@@ -62,7 +62,7 @@ async function onEngine(page: Page, scene = "main") {
       ...state.connection,
       engine: true as const,
       computer: "this Mac",
-      requestedScopes: [],
+      gatewayRequestedScopes: [],
     },
   }));
   await expect(page.getByTestId("composer-input")).toBeVisible();
@@ -475,7 +475,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
         ...state.connection,
         engine: true as const,
         computer: "this Mac",
-        requestedScopes: [],
+        gatewayRequestedScopes: [],
       },
     }));
     await expect(page.getByText(READ_ONLY)).toBeVisible();
@@ -496,7 +496,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
         ...state.connection,
         engine: true as const,
         computer: "this Mac",
-        requestedScopes: [],
+        gatewayRequestedScopes: [],
       },
     }));
     await page
@@ -577,7 +577,7 @@ test.describe("a chat on this Mac's engine reconnecting", () => {
         ...state.connection,
         engine: true as const,
         computer: "this Mac",
-        requestedScopes: [],
+        gatewayRequestedScopes: [],
       },
     }));
     await expect(page.getByText(READ_ONLY)).toBeVisible();

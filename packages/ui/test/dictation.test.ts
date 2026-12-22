@@ -14,6 +14,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createDictation,
+  DICTATION_WORDS,
   elapsed,
   FINAL_WAIT_MS,
   LEVEL_BARS,
@@ -404,7 +405,7 @@ describe("refusals and stops", () => {
     while (source.step());
     expect(dictation.view()).toEqual({
       phase: "off",
-      line: { kind: "failed", message: "The microphone was disconnected." },
+      line: { kind: "failed", message: "The microphone was disconnected.", started: true },
     });
     expect(inserted).toEqual(["Clear the cache"]);
     expect(source.cancels).toBe(1);
@@ -416,22 +417,25 @@ describe("refusals and stops", () => {
   });
 
   it("#3471: a source that stops before any words puts nothing in and says why", () => {
-    for (const steps of [
+    for (const [started, steps] of [
       // Listening, no words yet.
       [
-        { after: 0, event: { kind: "ready" } },
-        { after: 0, event: { kind: "level", level: 0.4 } },
-        { after: 0, event: { kind: "failed", message: "Gone." } },
+        true,
+        [
+          { after: 0, event: { kind: "ready" } },
+          { after: 0, event: { kind: "level", level: 0.4 } },
+          { after: 0, event: { kind: "failed", message: "Gone." } },
+        ],
       ],
       // Still starting.
-      [{ after: 0, event: { kind: "failed", message: "Gone." } }],
-    ] satisfies SpeechStep[][]) {
+      [false, [{ after: 0, event: { kind: "failed", message: "Gone." } }]],
+    ] satisfies [boolean, SpeechStep[]][]) {
       const { source, dictation, inserted, ends } = start(steps);
       dictation.start();
       while (source.step());
       expect(dictation.view()).toEqual({
         phase: "off",
-        line: { kind: "failed", message: "Gone." },
+        line: { kind: "failed", message: "Gone.", started },
       });
       expect(inserted).toEqual([]);
       expect(ends()).toBe(1);
@@ -535,5 +539,16 @@ describe("the elapsed time", () => {
     expect(elapsed(2_400)).toBe("0:02");
     expect(elapsed(61_000)).toBe("1:01");
     expect(elapsed(-5)).toBe("0:00");
+  });
+});
+
+describe("the line after a dictation that couldn't go on", () => {
+  it("#3636: one that never started says it couldn't start; one that was listening says it stopped", () => {
+    expect(DICTATION_WORDS.failed("There’s no microphone.", false)).toBe(
+      "Dictation couldn’t start. There’s no microphone.",
+    );
+    expect(DICTATION_WORDS.failed("Nothing was heard.", true)).toBe(
+      "Dictation stopped. Nothing was heard.",
+    );
   });
 });

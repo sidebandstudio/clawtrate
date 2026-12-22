@@ -1,3 +1,4 @@
+import type { UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
@@ -19,6 +20,7 @@ import type {
   Payload,
   RefusalKind,
   StoredEvent,
+  TargetEnd,
   Task,
   Turn,
   WorkItem,
@@ -192,6 +194,11 @@ export interface StateView
    * when its session was opened; null on a default, and for a conversation kept before this was.
    */
   agentHome(taskId: string): string | null;
+  /**
+   * The running total the task's agent conversation was left at, `{}` for one that only began;
+   * undefined when none is known (`turns/usage.ts`).
+   */
+  conversationUsage(taskId: string, conversation: string): UsageCount | undefined;
   /** Every attempt of a message: its own turn, then each retry of it, in order. */
   turnsOfMessage(messageId: string): Turn[];
   /** How many calls the turn holds: its work items but its thinking. */
@@ -208,6 +215,8 @@ export interface StateView
   pendingHandoffsTo(botId: string): Handoff[];
   /** The task's own binding, if a tool started it. */
   handoffOf(taskId: string): Handoff | undefined;
+  /** How the run a `message_bot` call started in `taskId` ended, as the call's item says it. */
+  targetEnd(taskId: string): TargetEnd | undefined;
   /**
    * The call an item's agent program gave, as kept: undefined when none was kept, null when it did
    * not fit.
@@ -249,6 +258,8 @@ export interface StateView
   openRequests(taskId: string): AgentRequest[];
   /** Every email a bot asked to send that the record holds as sending, oldest first. */
   sendingMail(): AgentRequest[];
+  /** Every email card a live call has open on the account, still waiting for the person. */
+  waitingMail(connectionId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */
@@ -269,6 +280,17 @@ export interface StateView
     unfinishedItem: number | undefined;
     lastMessage: number | undefined;
   };
+  /**
+   * Whether the turn did anything, as the record has it: a work item of any kind, its thinking
+   * included, a message of its own, a request, a task it started, or a message its agent was given
+   * while it ran.
+   */
+  didAnything(turnId: string): boolean;
+  /**
+   * The task's messages whose own run is still to come: queued, or sent into a turn that has not
+   * said it took them, which gives them a run of their own when it doesn't.
+   */
+  waitingMessages(taskId: string): Set<string>;
   /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
   turnStart(turnId: string): "pending" | "running" | undefined;
   canUseMac(botId: string, taskId: string): boolean;

@@ -1,7 +1,7 @@
 // Settings › Computers on this Mac's engine with two computers that run its bots: the list, each
 // with its bots and its state; Add a computer with a work code made; a computer's page, connected
-// and away; and Remove, with a bot that has no subscription chosen here, then the line once it is
-// gone. The engine's answers are the test's; every name, address and code is made up.
+// and away; and Remove, whose bots need a subscription chosen here, then the line once it is gone.
+// The engine's shell and answers are the test's; every name, address and code is made up.
 import { test, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, WorkMachine } from "../packages/core/src/index.ts";
 import {
@@ -24,7 +24,10 @@ type Host = {
   workCalls: BridgeCommand[];
 };
 
-/** MacBook Pro, connected, and MacBook Air, away for 71 minutes; Juniper has no subscription. */
+/**
+ * MacBook Pro, connected, and MacBook Air, away for 71 minutes. A bot moved to a machine keeps no
+ * subscription chosen here, so each would need one if its machine went.
+ */
 const MACHINES: WorkMachine[] = [
   {
     id: "machine-pro",
@@ -32,8 +35,8 @@ const MACHINES: WorkMachine[] = [
     lastSeenAt: NOW.getTime(),
     connected: true,
     bots: [
-      { id: "pip", subscription: "codex" },
-      { id: "marlow", subscription: "codex" },
+      { id: "pip", subscription: null },
+      { id: "marlow", subscription: null },
     ],
   },
   {
@@ -43,7 +46,7 @@ const MACHINES: WorkMachine[] = [
     connected: false,
     bots: [
       { id: "clawtrate-main-bot", subscription: null },
-      { id: "otto", subscription: "codex" },
+      { id: "otto", subscription: null },
     ],
   },
 ];
@@ -56,7 +59,10 @@ const CODE = {
   engineId: "engine-pictures-only",
 };
 
-/** This Mac's engine with the computers above, answered here; Settings opens on Computers. */
+/**
+ * This Mac's engine with the computers above in its shell, each bot working on its own, and the
+ * commands answered here; Settings opens on Computers.
+ */
 async function open(page: Page, theme: Theme) {
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin`, theme);
   await page.evaluate(
@@ -64,40 +70,35 @@ async function open(page: Page, theme: Theme) {
       const host = window as unknown as Host;
       const fixture = host.clawtrateFixture;
       host.workCalls = [];
-      let listed = machines;
+      const on = new Map(
+        machines.flatMap((machine) => machine.bots!.map((bot) => [bot.id, machine.id])),
+      );
       const { invoke } = fixture;
       fixture.invoke = async (command) => {
         if (command.type === "machinesFound") return [];
-        if (command.type === "workMachines") return { kind: "listed", machines: listed };
         if (command.type === "workCode") return code;
         if (command.type !== "workMachineRemove") return invoke(command);
         host.workCalls.push(command);
-        listed = listed.filter((each) => each.id !== command.machineId);
+        // As the engine's next shell says it: the machine gone, its bots back here, none chosen.
+        const { machineId } = command;
+        fixture.setState((state) => ({
+          ...state,
+          workMachines: state.workMachines!.filter((each) => each.id !== machineId),
+          bots: state.bots.map(({ worksOn, ...bot }) =>
+            worksOn === machineId
+              ? { ...bot, needsSubscription: true as const }
+              : { ...bot, ...(worksOn && { worksOn }) },
+          ),
+        }));
         return { kind: "removed" };
       };
       fixture.setState((state) => ({
         ...state,
         connection: { ...state.connection, engine: true, computer: "This Mac" },
-        // Otto's subscription here, by the name the person knows it by.
-        accounts: {
-          ...state.accounts,
-          status: "ready",
-          accounts: [
-            {
-              id: "codex:codex",
-              provider: "codex",
-              label: "Default",
-              type: null,
-              status: "ok",
-              expiresAt: null,
-              kind: "subscription",
-              made: null,
-              keptBy: null,
-              logoutSupported: false,
-              title: "Your ChatGPT plan",
-            },
-          ],
-        },
+        workMachines: machines,
+        bots: state.bots.map((bot) =>
+          on.has(bot.id) ? { ...bot, worksOn: on.get(bot.id)! } : bot,
+        ),
       }));
     },
     { machines: MACHINES, code: CODE },
@@ -195,11 +196,11 @@ for (const theme of ["dark", "light"] as const) {
           sheet.getByRole("heading", { name: "Remove MacBook Air from This Mac?" }),
         ).toBeVisible();
         await expect(sheet).toContainText(
-          "Juniper needs a subscription on This Mac before it can work there. Their working folders stay on MacBook Air.",
+          "Juniper and Otto need a subscription on This Mac before they can work there. Their working folders stay on MacBook Air.",
         );
         const bots = sheet.getByTestId("work-remove-bots");
         await expect(bots).toContainText("JuniperNo subscription chosen");
-        await expect(bots).toContainText("OttoYour ChatGPT plan");
+        await expect(bots).toContainText("OttoNo subscription chosen");
         await picture(page, name("remove"));
         await sheet.getByRole("button", { name: "Remove", exact: true }).click();
         await expect(sheet).toHaveCount(0);

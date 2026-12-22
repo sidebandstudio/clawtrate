@@ -59,6 +59,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-names.ts:CONVERSATION_TOOLS":
     "static, the tools that return another conversation's history or results",
   "packages/core/src/bot-names.ts:NAME_WRITES": "static, the tools that write the name line",
+  "packages/core/src/approvals.ts:JOINING_SCRIPTS": "static, the scripts whose letters join",
   "packages/core/src/send-marker.ts:ABORT_WORDS": "static, the gateway's 43 stop words",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
@@ -125,6 +126,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-file.ts:TOP_FIELDS": "static, a Clawtrate file's four fields",
   "packages/core/src/bot-file.ts:BOT_FIELDS": "static, the six fields of a file's bot",
   "packages/core/src/bot-file.ts:FILE_FIELDS": "static, the two instruction files a file can hold",
+  "packages/core/src/bot-file.ts:GIVEN_FIELDS": "static, the two fields of a file given to the bot",
   "packages/core/src/scopes.ts:IMPLIED_BY_WRITE": "static, the scopes write implies",
   // Static templates: initial or empty values inside plain objects, copied, never grown.
   "packages/core/src/approvals.ts:DEFAULT_DECISIONS.exec": "static, three decisions",
@@ -137,7 +139,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/types.ts:initialScopeUpgrade.scopes": "static, an empty list copied on write",
   "packages/core/src/types.ts:initialConnectionState.scopes":
     "static, an empty list copied on write",
-  "packages/core/src/types.ts:initialConnectionState.requestedScopes":
+  "packages/core/src/types.ts:initialConnectionState.gatewayRequestedScopes":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialState.bots": "static, an empty list copied on write",
   "packages/core/src/types.ts:GOOGLE_ABILITIES":
@@ -170,15 +172,17 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
     "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":
-    "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed, closed or its request no longer waits, but on Windows a closed one stays as it stays in Action Center",
+    "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed, closed or its request no longer waits, but on Windows a closed one stays as it stays in Action Center; on macOS also at most `MAX_REQUESTS_KEPT` questions' and approvals', an earlier launch's included",
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>ending":
     "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, the oldest let go first; each goes when made and closed, failed or closed, a home's when that home goes, and all at stop",
+  "apps/desktop/src/main/notifications.ts:startNotifications>late":
+    "on macOS, the ids of questions' and approvals' notifications closed lately, each dropped after its `LATE_LOOKS` looks, one every `LATE_LOOK_MS`",
   "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":
     "one notifier per home client, stopped and dropped when that home goes away or the host stops",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
-  "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the four reasons an engine skips a run",
+  "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the five reasons an engine skips a run",
   "packages/core/src/routines.ts:ROUTINE_FAILURES": "static, the eleven kinds of failed run",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
     "the empty list before the first read; the state replaces it, never grows it",

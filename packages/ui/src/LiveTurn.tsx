@@ -51,6 +51,7 @@ import {
 import { useReasonInView } from "./actions/feed.tsx";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
+import { WithLinkSites } from "./LinkSites.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { useMessageEnv, useMessageTranscript } from "./Messages.tsx";
 import { BriefReply } from "./brief/BriefReply.tsx";
@@ -211,14 +212,16 @@ export function RunReply({ run }: { run: Run }) {
   );
   return (
     <WholeReply id={id}>
-      {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
-          gateway cut short is drawn as text, as its saved row is. */}
-      {gatewayCut ? (
-        bubble(run.text)
-      ) : (
-        <WithDrafts text={run.text} messageId={null} bubble={bubble} />
-      )}
-      {gatewayCut && <LiveCutNotice />}
+      <WithLinkSites>
+        {/* A finished draft is a card already; Discard waits for the saved reply. A reply the
+            gateway cut short is drawn as text, as its saved row is. */}
+        {gatewayCut ? (
+          bubble(run.text)
+        ) : (
+          <WithDrafts text={run.text} messageId={null} bubble={bubble} />
+        )}
+        {gatewayCut && <LiveCutNotice />}
+      </WithLinkSites>
       {cut && <IncompleteCaption />}
     </WholeReply>
   );
@@ -606,6 +609,16 @@ function RunEndingCard({
       </div>
     );
   }
+  // On the engine, a run its machine dropped before its end was known: the engine's own line, and
+  // nothing offered, since it never restarts by itself.
+  if (connection?.engine === true && run.error?.kind === "machine-away") {
+    return (
+      <div className="turn-note" data-testid="cut-off-note" data-run={run.id}>
+        <span aria-hidden="true" />
+        <p>{run.error.message}</p>
+      </div>
+    );
+  }
   if (folderExplains(folderWords(bot), run.error?.message)) return null;
   // A send the gateway refused already says so under your message.
   if (run.error?.kind === "not-started") return null;
@@ -726,7 +739,7 @@ function RunEndingCard({
             {retryError}
           </p>
         )}
-        {(ready ? resend !== null : connection.canAdmin) && (
+        {(ready ? resend !== null : connection.canManage) && (
           <div className="fr-acts">
             <button
               type="button"
@@ -760,7 +773,7 @@ function RunEndingCard({
     );
   }
   const computerUse = cause?.kind === "computer-use-timeout";
-  const canAdmin = connection?.status === "connected" && connection.canAdmin;
+  const canManage = connection?.status === "connected" && connection.canManage;
   const canAsk = connection?.status === "connected" && !connection.fullPairing;
   const undo = undoExpiresAt !== null && undoExpiresAt > undoClock;
   const readback =
@@ -817,7 +830,7 @@ function RunEndingCard({
   // Like the card's other ways, never on a card whose gateway has since been replaced.
   const connectAccount =
     !run.retryGatewayChanged &&
-    connection?.canAdmin &&
+    connection?.canManage &&
     connection.status === "connected" &&
     ending.kind === "not-run" &&
     (ending.cause?.kind === "no-account" || ending.cause?.kind === "account-missing");
@@ -956,7 +969,7 @@ function RunEndingCard({
       )}
       {repair && (
         <p className="turn-error-reason">
-          {canAdmin
+          {canManage
             ? "This skips the Computer Use check at startup and automatic installation. Native tools set up separately can still work."
             : "Turning off Computer Use needs full control of the gateway."}
         </p>
@@ -966,7 +979,7 @@ function RunEndingCard({
           The Computer Use startup check is off on this gateway.
         </p>
       )}
-      {turnBackOn && !canAdmin && (
+      {turnBackOn && !canManage && (
         <p className="turn-error-reason">
           A device with full control of the gateway can turn it back on.
         </p>
@@ -1033,7 +1046,7 @@ function RunEndingCard({
         ways.length > 0 ||
         repair ||
         undo ||
-        (turnBackOn && canAdmin)) && (
+        (turnBackOn && canManage)) && (
         <div className="turn-error-actions">
           {connectAccount && (
             <button
@@ -1045,7 +1058,7 @@ function RunEndingCard({
               Connect an account
             </button>
           )}
-          {repair && canAdmin && (
+          {repair && canManage && (
             <button
               ref={recoveryRef}
               type="button"
@@ -1057,7 +1070,7 @@ function RunEndingCard({
               Turn off Computer Use on this gateway
             </button>
           )}
-          {repair && !canAdmin && canAsk && (
+          {repair && !canManage && canAsk && (
             <button
               type="button"
               className="button"
@@ -1092,7 +1105,7 @@ function RunEndingCard({
             </button>
           )}
           {(tryFirst ? ways : repeated ? ways.slice(1) : []).map(wayButton)}
-          {undo && canAdmin && (
+          {undo && canManage && (
             <button
               ref={undoRef}
               type="button"
@@ -1104,7 +1117,7 @@ function RunEndingCard({
               Put back
             </button>
           )}
-          {turnBackOn && canAdmin && (
+          {turnBackOn && canManage && (
             <button
               ref={turnOnRef}
               type="button"

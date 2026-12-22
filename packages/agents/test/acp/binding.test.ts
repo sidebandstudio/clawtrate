@@ -137,6 +137,41 @@ describe("the program", () => {
     expect(OPENCODE_PERMISSIONS.ask).not.toHaveProperty("clawtrate_*");
   });
 
+  it("#4168: a tool that isn't Clawtrate's own still asks", async () => {
+    const mode = {
+      permissionMode: "ask",
+      engineAsks: { tools: ["message_bot", "make_bot", "computer"], own: () => true },
+    } as const;
+    const { launched } = await open(mode);
+    const { permission } = JSON.parse(launched[0]!.env[OPENCODE_BINDING_VARIABLE]!) as {
+      permission: Record<string, string>;
+    };
+    expect(permission).toEqual({
+      ...OPENCODE_PERMISSIONS.ask,
+      clawtrate_message_bot: "allow",
+      clawtrate_make_bot: "allow",
+      clawtrate_computer: "allow",
+    });
+    /** As OpenCode decides: the last rule whose pattern the tool's whole name matches. */
+    const decided = (tool: string) =>
+      Object.entries(permission)
+        .filter(([rule]) => new RegExp(`^${rule.replaceAll("*", ".*")}$`).test(tool))
+        .at(-1)?.[1];
+    expect(decided("clawtrate_message_bot")).toBe("allow");
+    // The engine's one card for its access is the only one.
+    expect(decided("clawtrate_computer")).toBe("allow");
+    for (const other of [
+      "notes_message_bot",
+      "notes_computer",
+      "clawtrate_notes_message_bot",
+      "clawtrate_message_bot_twice",
+      "clawtrate_notes_send",
+      "clawtrate_set_effort",
+    ]) {
+      expect(decided(other), other).toBe("ask");
+    }
+  });
+
   it("is not held to anything with no model chosen", async () => {
     const { launched } = await open({ model: "local/small" });
     const none = await open({ model: null });

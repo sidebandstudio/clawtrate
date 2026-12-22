@@ -73,7 +73,7 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group: 2 actions · 1 unknown
     - region "Subscription":
-      - status: "Otto added Claude Code: signed in, 3 models listed."
+      - status: Claude Code is signed in. 3 models available.
     - region "Otto's model":
       - status: Otto moved back to Codex.
     - region "Subscription":

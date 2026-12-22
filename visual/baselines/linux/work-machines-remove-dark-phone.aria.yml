@@ -8,8 +8,8 @@
   - button "Remove MacBook Air from This Mac…"
   - alertdialog "Remove MacBook Air from This Mac?":
     - heading "Remove MacBook Air from This Mac?" [level=2]
-    - paragraph: Juniper needs a subscription on This Mac before it can work there. Their working folders stay on MacBook Air.
-    - text: Juniper No subscription chosen Otto Your ChatGPT plan
+    - paragraph: Juniper and Otto need a subscription on This Mac before they can work there. Their working folders stay on MacBook Air.
+    - text: Juniper No subscription chosen Otto No subscription chosen
     - button "Cancel"
     - button "Remove"
   - status

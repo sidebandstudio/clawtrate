@@ -58,7 +58,7 @@ const reply = "Remote reply 5f0c9a2e";
 function drawn(task: Task, transcript: Transcript): string {
   const state: ClawtrateState = {
     ...initialState,
-    connection: { ...initialState.connection, status: "connected", engine: true, canWrite: true },
+    connection: { ...initialState.connection, status: "connected", engine: true, canOperate: true },
     discovery: { status: "ready", error: null, detail: null, partial: false, tasksRead: null },
     bots: [bot],
     tasksByBot: { [bot.id]: [task] },

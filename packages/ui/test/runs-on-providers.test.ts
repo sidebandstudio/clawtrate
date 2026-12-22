@@ -71,8 +71,8 @@ const connection: ConnectionState = {
   gatewayId: "gw",
   target: 1,
   connectedAt: 9,
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   engine: true,
   computer: "this Mac",
 };
@@ -533,7 +533,7 @@ describe("Settings › Providers", () => {
   it("offers Sign in on the signed-out row alone, first run's, to a connection that may", () => {
     // Codex's own is signed out; the rest are not.
     expect(signIns(providersOf(codexOut()))).toEqual([null, null, "filled", null]);
-    const html = providersOf(codexOut(), { ...connection, canAdmin: false });
+    const html = providersOf(codexOut(), { ...connection, canManage: false });
     expect(html).toContain("Signed out. Its bot waits.");
     expect(signIns(html)).toEqual([null, null, null, null]);
   });
@@ -1128,7 +1128,7 @@ describe("a bot whose subscription is used up", () => {
   it("no other of the agent's, or a connection that can't move a bot: the line alone", () => {
     expect(buttons(card(recordWith({ work: UNTIL, claude: UNTIL + MIN })))).toEqual([]);
     expect(
-      buttons(card(recordWith({ work: UNTIL }), { on: { ...connection, canAdmin: false } })),
+      buttons(card(recordWith({ work: UNTIL }), { on: { ...connection, canManage: false } })),
     ).toEqual([]);
   });
 
@@ -1172,7 +1172,7 @@ describe("a bot whose subscription is used up", () => {
       ["claude:work", "View in Subscriptions"],
     ]);
     // A way there, not a write: on a connection that can't write, or away, it stays.
-    expect(view(card(state, { on: { ...connection, canAdmin: false } }))).toHaveLength(1);
+    expect(view(card(state, { on: { ...connection, canManage: false } }))).toHaveLength(1);
     expect(view(card(state, { on: { ...connection, status: "disconnected" } }))).toHaveLength(1);
   });
 

@@ -254,7 +254,7 @@ test.describe("on a read-only device", () => {
     page,
     browser,
   }) => {
-    await seedBot(own.url, "Fulmar");
+    await seedBot(own.url, "Fulmar", "full");
     await seedBot(own.url, "Gannet");
     const { reader, writes } = await readerOn(browser, "Fulmar");
     try {
@@ -272,7 +272,10 @@ test.describe("on a read-only device", () => {
         await expect(said(reader, "I messaged Gannet.")).toHaveCount(1);
         await expect(messaged).toHaveCount(1);
         // The call did not wait: Gannet's reply came back to this task.
-        await expect(summary).toHaveAttribute("aria-label", "Messaged Gannet. Replied.");
+        await expect(summary).toHaveAttribute(
+          "aria-label",
+          "Messaged Gannet: the gate code by the shed. Replied.",
+        );
       }
       // The reply has evidence of its own: in Gannet's task, the message from Fulmar and the
       // answer Gannet's agent gave it, read on the read-only device.

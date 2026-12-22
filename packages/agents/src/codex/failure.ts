@@ -8,10 +8,14 @@ import { RpcError } from "./rpc.ts";
 /** The id of Codex's default quota; an update that names none is of it. */
 export const DEFAULT_QUOTA = "codex";
 
-/** `quotas`: what Codex last said of each of its quotas (`limitId`), each kept apart. */
+/**
+ * `quotas`: what Codex last said of each of its quotas (`limitId`), each kept apart. `acted`: the
+ * turn did something its events don't show (`Turn.acted`).
+ */
 export function turnFailure(
   error: TurnError | null,
   quotas: readonly RateLimitSnapshot[],
+  acted = false,
 ): TurnFailure {
   const message = error?.additionalDetails?.trim() || error?.message;
   const said = message ? { message } : {};
@@ -22,6 +26,9 @@ export function turnFailure(
   if (info === "usageLimitExceeded" || info === "rateLimitExceeded" || httpStatus(info) === 429) {
     const resetsAt = limitResetsAt(quotas);
     return { kind: "usage_limit", ...(resetsAt ? { resetsAt } : {}), ...said };
+  }
+  if (info === "contextWindowExceeded") {
+    return { kind: "other", tooLong: true, ...(acted ? { acted: true as const } : {}), ...said };
   }
   return { kind: "other", ...said };
 }

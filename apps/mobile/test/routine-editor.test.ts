@@ -132,7 +132,7 @@ function fixture(options: { admin?: boolean; routines?: Routine[] } = {}): Clawt
       engine: true,
       computer: "this Mac",
       scopes: admin ? ["operator.admin"] : ["operator.read"],
-      canAdmin: admin,
+      canManage: admin,
       target: 7,
       connectedAt: NOW,
       gatewayId: "engine-alder",

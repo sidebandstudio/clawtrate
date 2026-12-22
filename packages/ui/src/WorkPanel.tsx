@@ -189,7 +189,7 @@ export const WorkPanel = memo(function WorkPanel({
   const [pictureSession, setPictureSession] = useState<PictureSession | null>(null);
   const tokens = useRef(0);
   const current = useRef<number | null>(null);
-  const canEditPicture = connection.canAdmin && online;
+  const canEditPicture = connection.canManage && online;
   const gatewayKey = connection.gatewayUrl;
   // The name and the label (F-038, F-039): edited in place on a live admin connection of a host
   // that writes, and only on the bot list's own read of that connection (`botListStamp`). Below
@@ -201,7 +201,7 @@ export const WorkPanel = memo(function WorkPanel({
   // Nothing the pane said on another machine is left to be read, or said late (#2652).
   const stillOn = useMachineChange(machine, () => setAnnouncement(null));
   const botsShown = botListStamp(connection, discovery);
-  const mayEditHero = connection.canAdmin && online;
+  const mayEditHero = connection.canManage && online;
   const canEditHero = mayEditHero && botsShown !== null;
   const [heroEdit, setHeroEdit] = useState<HeroEdit | null>(null);
   // A field already open stays when that read goes stale; its press then sends nothing.

@@ -688,7 +688,7 @@ test.describe("the status line", () => {
           ...state,
           connection: {
             ...state.connection,
-            canWrite: false,
+            canOperate: false,
             canApprove: false,
             canAnswer: true,
             scopes: ["operator.read", "operator.questions"],
@@ -766,7 +766,7 @@ test.describe("the status line", () => {
             ...state.connection,
             fullPairing: true,
             scopes: ["operator.read", "operator.questions"],
-            canWrite: false,
+            canOperate: false,
             canApprove: false,
             canAnswer: true,
           },

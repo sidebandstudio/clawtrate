@@ -1429,11 +1429,11 @@ export function withAccess(state: ClawtrateState, params: AccountParams): Clawtr
     connection: {
       ...state.connection,
       scopes,
-      requestedScopes: scopes,
-      canWrite: params.access !== "read",
+      gatewayRequestedScopes: scopes,
+      canOperate: params.access !== "read",
       canAnswer: params.access !== "read",
       canApprove: params.access !== "read",
-      canAdmin: params.access === "admin",
+      canManage: params.access === "admin",
     },
   };
 }

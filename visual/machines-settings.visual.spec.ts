@@ -395,7 +395,7 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("remove"));
       });
 
-      for (const at of ["reach", "running"]) {
+      for (const at of ["reach", "running", "program"]) {
         test(`a removal that failed at ${at}`, async ({ page }) => {
           const settings = await open(page, theme, onBox(), { state: "remove-failed", at });
           await machinePage(page, settings, "ssh");
@@ -403,9 +403,13 @@ for (const theme of ["dark", "light"] as const) {
           await sheet.getByRole("button", { name: "Remove", exact: true }).click();
           await expect(
             sheet.getByText(
-              at === "reach"
-                ? "Couldn't reach homelab to remove Clawtrate."
-                : "Couldn't remove Clawtrate from homelab. It's still installed there, and your bots keep running.",
+              {
+                reach: "Couldn't reach homelab to remove Clawtrate.",
+                running:
+                  "Couldn't remove Clawtrate from homelab. It's still installed there, and your bots keep running.",
+                program:
+                  "Clawtrate was stopped on homelab but couldn't be deleted. Bots there aren't running.",
+              }[at]!,
             ),
           ).toBeVisible();
           await expect(sheet.getByRole("button", { name: "Try again" })).toBeVisible();

@@ -53,7 +53,7 @@ const owner = (
     computer: "this Mac",
     gatewayName: "homelab.local",
     scopes: ["read", "operate", "manage", "owner"],
-    canAdmin: true,
+    canManage: true,
     lan: { on: false, listening: false },
     ...extra,
   };

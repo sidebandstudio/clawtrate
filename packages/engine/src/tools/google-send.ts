@@ -101,6 +101,7 @@ export function sendGmail(use: GoogleUse) {
 
   return defineTool({
     name: "send_gmail",
+    ownCard: true,
     description:
       "Asks to send one plain-text email from a connected Google account, if the owner set " +
       "sending Gmail from it to ask first. The person who connected the account sees the exact " +
@@ -151,8 +152,9 @@ export function sendGmail(use: GoogleUse) {
       const renamed = () =>
         record.view((state) => state.connection(connectionId))?.address !== from;
       const replaced = new AbortController();
-      // The owner disconnected the account while the card waited: the engine closed the card.
-      const disconnected = new AbortController();
+      // The engine closed the card while it waited: the owner disconnected the account, or turned
+      // sending off for this bot on it. The reason is read as it closes.
+      const closed = new AbortController();
       let requestId: string | undefined;
       let turnId = "";
       // What an approved email ends as if anything fails from here: not sent before Gmail has it,
@@ -166,6 +168,8 @@ export function sendGmail(use: GoogleUse) {
         "The account's address changed after the person saw the email, so it was not sent. Ask again if it should still go.";
       const halted = "This was stopped before the email went, so it was not sent.";
       const gone = `${from} is not connected any more, so this email was not sent.`;
+      const turnedOff = () =>
+        `Not sent. Sending was turned off for ${record.view((state) => state.bot(botId))?.name ?? "this bot"}.`;
       // Someone stopped it since the approval: the call ended, the turn or its task was stopped,
       // archived or deleted, or the record no longer holds this email as sending.
       const stopped = () =>
@@ -195,7 +199,12 @@ export function sendGmail(use: GoogleUse) {
           turnId,
           connectionId,
           digest: mail.digest,
-          stop: () => disconnected.abort(),
+          stop: () =>
+            closed.abort(
+              record.view((state) => state.connection(connectionId))?.revokePending
+                ? "disconnected"
+                : "off",
+            ),
         });
         const request = {
           turnId,
@@ -225,13 +234,17 @@ export function sendGmail(use: GoogleUse) {
             turnId,
             requestId,
             () => (opened = context.commit("turn.request", request).events.length > 0),
-            AbortSignal.any([signal, replaced.signal, disconnected.signal]),
+            AbortSignal.any([signal, replaced.signal, closed.signal]),
           )
           .finally(() => {
             others.delete(replace);
             if (others.size === 0 && waiting.get(taskId) === others) waiting.delete(taskId);
           });
-        if (disconnected.signal.aborted) {
+        if (closed.signal.aborted) {
+          if (closed.signal.reason === "off") {
+            log("blocked");
+            return refuse(turnedOff());
+          }
           log("denied");
           return refuse(`The owner disconnected ${from}, so this email was not sent.`);
         }
@@ -262,7 +275,8 @@ export function sendGmail(use: GoogleUse) {
         if (now !== "ask") {
           mark("refused");
           if (now === "disconnected") return refuse(gone);
-          return refuse(refusal(now === "off" || now === "stale" ? "changed" : now, from));
+          if (now === "off") return refuse(turnedOff());
+          return refuse(refusal(now === "stale" ? "changed" : now, from));
         }
         if (renamed()) {
           mark("voided");
@@ -300,6 +314,7 @@ export function sendGmail(use: GoogleUse) {
         const last = grantNow(since);
         if (last !== "ask") {
           mark("refused");
+          if (last === "off") return refuse(turnedOff());
           return refuse(last === "disconnected" ? gone : refusal("changed", from));
         }
         if (renamed()) {

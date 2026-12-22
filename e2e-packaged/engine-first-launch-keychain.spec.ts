@@ -744,18 +744,33 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
           message: `${label}: the kept exchange, once each`,
         })
         .toEqual([1, 1]);
-      await expect(
-        view.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${control}(,|$)`) }),
-        `${label}: nothing of This Mac in the paired computer's view`,
-      ).toHaveCount(0);
-      // In one pane the chat title says it is syncing. In the wide rail the computer's button
-      // says it is connecting and gives the time of the last sync.
       const { connection } = (await shownState(view)).state;
       const computer = connection.computer ?? "";
+      const here = connection.otherComputer?.here ?? "";
       expect(computer, `${label}: named by the paired computer`).toBe(
         connection.otherComputer?.name,
       );
-      expect(computer, `${label}: not This Mac's name`).not.toBe(connection.otherComputer?.here);
+      expect(computer, `${label}: not This Mac's name`).not.toBe(here);
+      // The sidebar lists every computer's bots, each once, under its own computer's name: the
+      // paired one's offline, This Mac's not. The chat open is the paired computer's.
+      for (const [bot, words] of [
+        [remoteBot, `${computer}, offline`],
+        [control, here],
+      ] as const) {
+        const row = view.getByTestId("bot-list").getByTestId("bot").filter({ hasText: bot });
+        await expect(row, `${label}: one row for the bot on ${words}`).toHaveCount(1);
+        await expect(row, `${label}: that bot is listed under ${words}`).toHaveAttribute(
+          "aria-label",
+          new RegExp(`^${bot}(, .+)?, ${escaped(words)}$`),
+          { timeout: MS.connected },
+        );
+      }
+      await expect(
+        view.getByRole("region", { name: "Conversation" }).locator(".title-pill"),
+        `${label}: the chat open is the paired computer's`,
+      ).toHaveAttribute("aria-label", new RegExp(`^${remoteBot}, ${escaped(computer)}, `));
+      // In one pane the chat title says it is syncing. In the wide rail the computer's button
+      // says it is connecting and gives the time of the last sync.
       const onePane = await view.evaluate(
         (below) => (document.querySelector(".app")?.clientWidth ?? 0) < below,
         ONE_PANE_BELOW,
@@ -837,7 +852,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         "B: the local control is listed",
       ).toBeVisible({ timeout: MS.connected });
       const body = await view.locator("body").innerText();
-      for (const plain of [question, reply, remoteBot])
+      for (const plain of [question, reply, remoteBot, "keychain-check-studio"])
         expect(body.includes(plain), "B: nothing of the paired computer is shown").toBe(false);
       // With no saved view, the rail never gives a last sync time, whatever the connection stage.
       // In one pane the chat title has no syncing label either.
@@ -855,7 +870,7 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         0,
       );
       await expect(
-        view.getByRole("button", { name: /^(Try now|Reconnect|Connect again)$/ }),
+        view.getByRole("button", { name: /^(Try now|Reconnect|Connect again|Retry .+)$/ }),
         "B: no prompt to reconnect a paired computer",
       ).toHaveCount(0);
     });

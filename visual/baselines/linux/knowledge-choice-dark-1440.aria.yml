@@ -159,6 +159,8 @@
       - textbox "Or paste text":
         - /placeholder: Paste a passage
         - text: "Trip: Harbour Line. Departs 9:15 AM from platform 4. Seat: coach C, aisle."
+      - text: File name
+      - textbox "File name": trip.txt
       - paragraph: Otto may use what it says. It can't change what Otto is allowed to do.
       - button "Add to Otto"
     - region "What Otto has":

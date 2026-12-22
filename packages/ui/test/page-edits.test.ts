@@ -145,6 +145,26 @@ describe("page edits", () => {
     expect(edits.partLabel("x".repeat(200)).endsWith("…")).toBe(true);
   });
 
+  it("#4210: a part or a page whose name has quotation marks is named with single ones inside, in the list and in the message", () => {
+    for (const [words, named] of [
+      ["Say “hello” to “Bob”", "Say ‘hello’ to ‘Bob’"],
+      ['"Can we buy seedlings?"', "‘Can we buy seedlings?’"],
+      ['Ask for "Room 5" ("the big one")', "Ask for ‘Room 5’ (‘the big one’)"],
+      ['A 5" pot and a 7" pot', "A 5″ pot and a 7″ pot"],
+      ["Sag „ja“ dazu", "Sag ‚ja‘ dazu"],
+      ['Say “hello" to "Bob”', "Say ‘hello’ to ‘Bob’"],
+      ["＂Plan＂ and ‟Plot”", "‘Plan’ and ‛Plot’"],
+      ["The club's own «plan»", "The club's own «plan»"],
+    ] as const) {
+      const part = { id: 3, kind: "heading" as const, label: words };
+      expect(edits.partName(part)).toBe(`The heading “${named}”`);
+      // What the person wrote stays as they wrote it.
+      expect(edits.editRequest(words, [{ part, text: 'Call it "Plan"' }])).toBe(
+        `Revise “${named}” with this edit:\n1. The heading “${named}”: Call it "Plan"`,
+      );
+    }
+  });
+
   it("#3866 sends one message of the person's own words: the page, then each part and its edit", () => {
     expect(
       edits.editRequest("Garden club budget", [
@@ -549,6 +569,40 @@ describe("page edits", () => {
 
   for (const back of [false, true]) {
     const where = back ? "after the chat is left and opened again" : "with the chat open";
+    it(`#4210: a request taken back that had reached the bot applies the edits still listed once its answer starts, ${where}`, async () => {
+      for (const since of ["nothing", "removed", "applied again"] as const) {
+        edits = await load();
+        const before = [item("assistant", [page("a")])];
+        edits.meetVersions([page("a")]);
+        edits.startVersion("a");
+        edits.addEdit("a", heading, "Shorter");
+        edits.addEdit("a", figure, "In euros");
+        const run = applyOn("a", before);
+        edits.followEditRuns("a", talk(before, {}, [run.sendId]));
+        // Taken back: it is no longer waiting, and isn't in the record.
+        edits.followEditRuns("a", talk(before), back);
+        expect(edits.editRunOf("a")).toBeNull();
+        expect(words("a")).toEqual(["Shorter", "In euros"]);
+        if (since === "removed") edits.removeEdit(edits.editsOf("a")[0]!.id);
+        const again = since === "applied again" ? edits.startEditRun("a", talk(before)) : null;
+        if (again) edits.settleEditRun(again, { messageId: "n" });
+        const waiting = again ? ["n"] : [];
+        // The bot had it after all, and answers.
+        const reached = [...before, asked("m")];
+        edits.followEditRuns("a", talk(reached, { m: "running" }, waiting), back);
+        expect(edits.heldEdits("a")).toBe(since === "removed" ? 1 : 2);
+        edits.meetVersions([page("a2", "a", "a")]);
+        edits.startVersion("a2");
+        const answered = [...reached, published("m", "a2", "a", "a")];
+        edits.followEditRuns("a2", talk(answered, { m: "completed" }, waiting), back);
+        expect(edits.editRunOf("a2")).toBe(again);
+        expect(words("a2")).toEqual(again ? ["Shorter", "In euros"] : []);
+        expect(edits.editOutcomeOf("a2")).toEqual(
+          again ? null : { kind: "applied", count: since === "nothing" ? 2 : 1 },
+        );
+      }
+    });
+
     /**
      * Two requests on one page, from an engine that doesn't name a page's first version: `x` from
      * `a`, and `y` from `b`, met first with only it loaded, so `x` was not yet known as its page's.

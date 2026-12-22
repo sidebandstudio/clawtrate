@@ -32,6 +32,8 @@ export type MessageHit = {
    * message without the marker Clawtrate sends it with (`personSnippet`).
    */
   snippet: string;
+  /** The snippet is the message's words as the chat draws them, with no Markdown to take out. */
+  plain?: true;
 };
 
 export type MessageSearch = {

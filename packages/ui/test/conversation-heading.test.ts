@@ -108,7 +108,7 @@ function drawn(options: Drawn): string {
   const connection: ConnectionState = {
     ...initialState.connection,
     status: "connected",
-    canWrite: true,
+    canOperate: true,
     ...options.connection,
   };
   const transcript = options.transcript;

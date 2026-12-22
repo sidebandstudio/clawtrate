@@ -38,6 +38,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.run-setting.undo": "manage",
   "bot.make.undo": "manage",
   "bot.update": "manage",
+  // Where a bot works, and on what there: as `bot.update` changes what it runs on.
+  "bot.relocate": "manage",
   "bot.picture": "manage",
   "bot.remove": "manage",
   "bot.restore": "manage",
@@ -145,6 +147,8 @@ const MAC_CALLS = {
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // What this connection's app understands, said before a task is sent to it: it gives nothing.
   "connection.understands": "read",
+  // That a task this connection follows is only held, not read: a reply there is left unread.
+  "task.unseen": "read",
   "connection.connect": "owner",
   "connection.reconnect": "owner",
   "connection.scope.add": "owner",

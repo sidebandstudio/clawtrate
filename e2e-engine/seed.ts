@@ -39,8 +39,11 @@ export function command<T>(url: string, make: (state: ClawtrateState) => object)
   }).finally(() => socket.close());
 }
 
-/** A bot named `name`, made as New bot makes one. */
-export async function seedBot(url: string, name: string): Promise<string> {
+/**
+ * A bot named `name`, made as New bot makes one: it asks before changes, or with `full` works
+ * without asking.
+ */
+export async function seedBot(url: string, name: string, permissions?: "full"): Promise<string> {
   const { botId } = await command<{ botId: string }>(url, ({ connection }) => ({
     type: "createBot",
     name,
@@ -50,6 +53,7 @@ export async function seedBot(url: string, name: string): Promise<string> {
     model: "gpt-5",
     effort: null,
     job: "Looks after the garden.",
+    ...(permissions && { permissions }),
     stamp: { gatewayId: connection.gatewayId, target: connection.target },
   }));
   return botId;

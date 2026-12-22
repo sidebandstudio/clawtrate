@@ -102,6 +102,8 @@ export {
 export {
   DEFAULT_PAGE,
   EXCERPT_CHARS,
+  EXCERPT_MESSAGE_CHARS,
+  EXCERPT_READ_CHARS,
   ITEM_DETAIL_MAX_BYTES,
   MAX_PAGE,
   PREVIEW_MAX_CHARS,
@@ -117,6 +119,7 @@ export {
   TURN_LIMIT_CHECK_MS,
   SESSION_OPEN_WAIT_MS,
   STREAM_WRITE_MS,
+  tooLongLine,
   type BotSetup,
   type BotSkills,
   type ToolGrants,
@@ -195,6 +198,7 @@ export {
   type ShellOpenRequest,
   type WorkCountRow,
   type WorkCounts,
+  type WorkUseRow,
 } from "./wire/frames.ts";
 export type { AgentState, ShellAgent, SignInEnd } from "./wire/frames.ts";
 export { MODELS_EMPTY_KEEP_MS, MODELS_KEEP_MS, whyReadModels } from "./agents/models.ts";

@@ -105,7 +105,7 @@ function replies(transcript: Transcript): string[] {
 function renderConversation(transcript: Transcript): string {
   const state: ClawtrateState = {
     ...initialState,
-    connection: { ...initialState.connection, status: "connected", canWrite: true },
+    connection: { ...initialState.connection, status: "connected", canOperate: true },
     discovery: { status: "ready", error: null, detail: null, partial: false, tasksRead: null },
     bots: [bot],
     tasksByBot: { otto: [task] },

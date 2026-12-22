@@ -485,7 +485,7 @@ async function engineHome() {
       engine: true,
       status: "connected",
       gatewayId: "garden",
-      canWrite: true,
+      canOperate: true,
     },
     discovery: { ...initialState.discovery, status: "ready" },
     bots: [bot],
@@ -666,7 +666,7 @@ it("F-707: waiting work stays followed through opening a chat and Back, then rel
   const renderer = await engineHome();
   const root = renderer.root;
   const home = shown(root, "Home").props.work;
-  expect(work.follow).toHaveBeenCalledExactlyOnceWith(first.key);
+  expect(work.follow).toHaveBeenCalledExactlyOnceWith(first.key, true);
   await act(async () => home.open(home.all.find((row: Task) => row.key === first.key)));
   expect(shown(root, "Chat").props.name).toBe(first.key);
   expect(work.unfollow).not.toHaveBeenCalled();
@@ -677,7 +677,7 @@ it("F-707: waiting work stays followed through opening a chat and Back, then rel
     client.store.update((state) => ({ ...state, tasksByBot: { [bot.id]: [first, second] } }));
     renderer.update(createElement(App, {}));
   });
-  expect(work.unfollow).toHaveBeenCalledExactlyOnceWith(first.key);
+  expect(work.unfollow).toHaveBeenCalledExactlyOnceWith(first.key, true);
 });
 
 it("F-708: typing a new task does not rebuild Home, and Back picks up its draft", async () => {
@@ -910,7 +910,7 @@ describe("F-207: a tapped notification", () => {
           engine: true,
           status: "connected" as const,
           computer: "Forge",
-          canWrite: true,
+          canOperate: true,
         },
         discovery: { ...initialState.discovery, status: "ready" as const, tasksRead: stamp },
         bots: [bot],
@@ -1196,8 +1196,8 @@ it("F-005: unfolding keeps the first bot form in Home beside the empty chat", as
       ...stamp,
       engine: true,
       status: "connected",
-      canWrite: true,
-      canAdmin: true,
+      canOperate: true,
+      canManage: true,
     },
     discovery: { ...initialState.discovery, status: "ready", botsRead: stamp, tasksRead: stamp },
   });

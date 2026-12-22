@@ -177,6 +177,9 @@ export function stripFor(
       };
     }
     case "error":
+      // Another computer that ended its session: the window's card says so, and no retry can work.
+      if (connection.otherComputer?.current && connection.error?.code === "DEVICE_SESSION_ENDED")
+        return null;
       if (connection.wait?.stopped && connection.otherComputer?.current) {
         const name = connection.otherComputer.name;
         return {

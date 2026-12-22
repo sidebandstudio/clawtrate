@@ -143,6 +143,7 @@ const SKIPS: Record<string, RoutineSkip> = {
   "skipped-busy": "busy",
   "skipped-too-soon": "too-soon",
   "skipped-no-subscription": "no-subscription",
+  "skipped-away": "away",
 };
 const skipOf = (status: string | null): { lastSkip: RoutineSkip } | Record<string, never> => {
   const skip = own(SKIPS, status);
@@ -447,7 +448,7 @@ type NotSent = { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "
 function notSent(
   client: EngineClient,
   stamp: GatewayStamp,
-  need: "canAdmin" | "canWrite",
+  need: "canManage" | "canOperate",
   listed?: number,
 ): NotSent | null {
   const { connection } = client.state;
@@ -670,7 +671,7 @@ export const ROUTINE_COMMANDS = {
   },
 
   async createRoutine(command, { client }) {
-    const held = notSent(client, command.stamp, "canAdmin");
+    const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
     let made: string;
     try {
@@ -686,11 +687,13 @@ export const ROUTINE_COMMANDS = {
     return readBack(client, made);
   },
   async readRoutineCreate({ commandId, stamp }, { client }) {
-    if (client.state.connection.routineGuards !== true || notSent(client, stamp, "canAdmin"))
+    if (client.state.connection.routineGuards !== true || notSent(client, stamp, "canManage"))
       return null;
     try {
       const id = await client.readNow("checkin.created", { commandId });
-      return typeof id === "string" && id !== "" && !notSent(client, stamp, "canAdmin") ? id : null;
+      return typeof id === "string" && id !== "" && !notSent(client, stamp, "canManage")
+        ? id
+        : null;
     } catch {
       return null;
     }
@@ -700,7 +703,7 @@ export const ROUTINE_COMMANDS = {
   // takes one (`briefRoutines`); any other would ignore it, so it is left out.
   async createBriefRoutine(command, { client }) {
     briefing(client);
-    const held = notSent(client, command.stamp, "canAdmin");
+    const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
     // A press on a proposal's card goes only to an engine that writes its receipt with it.
     if (command.proposal !== undefined && client.state.connection.proposalReceipts !== true)
@@ -732,7 +735,7 @@ export const ROUTINE_COMMANDS = {
   // Only the fields the edit gives are sent: the engine keeps the rest, a brief's reads included.
   async updateBriefRoutine(command, { client }) {
     briefing(client);
-    const held = notSent(client, command.stamp, "canAdmin");
+    const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
     // A press on a proposal's card goes only to an engine that writes its receipt with it.
     if (command.proposal !== undefined && client.state.connection.proposalReceipts !== true)
@@ -792,7 +795,7 @@ export const ROUTINE_COMMANDS = {
   // Only what differs from what the editor opened with is written, and only while the routine
   // still reads as it did then.
   async updateRoutine(command, { client }) {
-    const held = notSent(client, command.stamp, "canAdmin");
+    const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
     try {
       const current = await readOne(client, command.id);
@@ -809,7 +812,7 @@ export const ROUTINE_COMMANDS = {
     return readBack(client, command.id);
   },
   async setRoutineEnabled(command, { client }) {
-    const held = notSent(client, command.stamp, "canAdmin", command.listedOn);
+    const held = notSent(client, command.stamp, "canManage", command.listedOn);
     if (held !== null) return held;
     // An Undo of a pause or resume that changed nothing does nothing.
     if (command.ifChange === null) return changedSince(await readBack(client, command.id));
@@ -832,7 +835,7 @@ export const ROUTINE_COMMANDS = {
     return { ...back, change: made[0] ?? null };
   },
   async runRoutineNow(command, { client }) {
-    const held = notSent(client, command.stamp, "canWrite", command.listedOn);
+    const held = notSent(client, command.stamp, "canOperate", command.listedOn);
     if (held !== null) return held;
     try {
       await client.command("checkin.run", { checkInId: command.id });
@@ -843,7 +846,7 @@ export const ROUTINE_COMMANDS = {
     }
   },
   async removeRoutine(command, { client }) {
-    const held = notSent(client, command.stamp, "canAdmin", command.listedOn);
+    const held = notSent(client, command.stamp, "canManage", command.listedOn);
     if (held !== null) return held;
     const { ifChange } = command;
     if (ifChange !== undefined && client.state.connection.routineGuards !== true)
@@ -875,7 +878,7 @@ export const ROUTINE_COMMANDS = {
   },
   // Undo of a delete: the routine as it was, with its runs, while the engine still keeps it.
   async restoreRoutine(command, { client }) {
-    const held = notSent(client, command.stamp, "canAdmin", command.listedOn);
+    const held = notSent(client, command.stamp, "canManage", command.listedOn);
     if (held !== null) return held;
     let made: string[];
     try {

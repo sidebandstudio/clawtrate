@@ -57,6 +57,7 @@ export const LIVE_SCENES = [
   "run-stopped-elsewhere",
   "run-finished-before-stop",
   "run-failed",
+  "run-too-long",
   "not-run-api-key",
   "not-run-no-account",
   "not-run-other",
@@ -876,6 +877,25 @@ function engineScene(
           { messages: [engineReply(at(8))] },
         ),
       );
+    case "run-too-long":
+      // It had read a file, so it isn't given again by itself: the next message carries on.
+      return onEngine(
+        base,
+        now,
+        engineRun(
+          now,
+          {
+            status: "failed",
+            endedAt: at(2),
+            failureKind: "other",
+            failureMessage:
+              "This conversation got too long for Codex. Your next message carries on from what was said so far.",
+            failureDetail:
+              "Codex ran out of room in the model's context window. Start a new thread or clear earlier history before retrying.",
+          },
+          { items: [engineRead(at(12))] },
+        ),
+      );
     case "run-turn-limit":
       // The engine stopped the turn at its limit, 50 minutes.
       return onEngine(base, now, engineRun(now, { ...stopped, stopReason: "limit" }), 50);
@@ -1369,6 +1389,8 @@ export function liveScene(
         }),
         steps: [],
       };
+    // The engine's own card: a gateway's run fails as any other.
+    case "run-too-long":
     case "run-failed":
       return {
         initial: withRun(base, now, {
@@ -1518,7 +1540,7 @@ export function liveScene(
         kind: null,
       };
       const earlier = name !== "not-run-computer-use";
-      const canAdmin =
+      const canManage =
         name !== "not-run-computer-use-access" &&
         name !== "not-run-computer-use-unreceipted-access";
       const first = withRun(base, now, {
@@ -1559,7 +1581,7 @@ export function liveScene(
       return {
         initial: {
           ...state,
-          connection: { ...state.connection, canAdmin },
+          connection: { ...state.connection, canManage },
           ...(name.startsWith("not-run-computer-use-off")
             ? {
                 computerUseUndo: {

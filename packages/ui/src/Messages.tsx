@@ -37,10 +37,12 @@ import { copyText } from "./clipboard.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
-import { readDraft, ShelfRow, writeDraft } from "./Composer.tsx";
+import { ShelfRow } from "./Composer.tsx";
+import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import { NewerNote } from "./search/found.tsx";
 import {
   CUT_WORDS,
   CutMarkdown,
@@ -58,6 +60,7 @@ import {
   reactionRefused,
   reactionSaid,
   questionQuoteWords,
+  replyLineName,
   replyQuoteWords,
   userCut,
   type CutRef,
@@ -77,7 +80,7 @@ type MessageEnv = {
   transcript: Transcript;
   botName: string;
   /** The connection may write: reacting and replying are offered. */
-  canWrite: boolean;
+  canOperate: boolean;
   /** Connected and caught up: a reply on its way is not waiting for a reconnect. */
   connected: boolean;
   openThread: (messageId: string, from: HTMLElement | null) => void;
@@ -97,14 +100,14 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
   const {
     taskKey,
     botName,
-    canWrite,
+    canOperate,
     openThread,
     announce,
     transcript: { reactions },
   } = env;
   const controls = useMemo(
-    () => ({ taskKey, botName, canWrite, openThread, announce, reactions }),
-    [taskKey, botName, canWrite, openThread, announce, reactions],
+    () => ({ taskKey, botName, canOperate, openThread, announce, reactions }),
+    [taskKey, botName, canOperate, openThread, announce, reactions],
   );
   // Most chats have no threads. Leave their links asleep as each token arrives.
   const threads = threadsOf(env.transcript);
@@ -150,7 +153,7 @@ export const MessageUnit = memo(function MessageUnit({
   // focus is on that message.
   const [inside, setInside] = useState(false);
   if (!message) return <>{children}</>;
-  return (
+  const unit = (
     <div
       className="msg-unit"
       data-message={message.messageId}
@@ -167,6 +170,12 @@ export const MessageUnit = memo(function MessageUnit({
       <RepliesLink message={message} inside={inside} />
       <MessageActions message={message} unitRef={ref} inside={inside} />
     </div>
+  );
+  return (
+    <>
+      {unit}
+      <NewerNote message={message.messageId} user={message.role === "user"} />
+    </>
   );
 });
 
@@ -711,7 +720,7 @@ export function MessageActions({
 
   if (!env) return null;
   const messageId = message.messageId;
-  const order = env.canWrite ? ["react", "reply", "more"] : ["more"];
+  const order = env.canOperate ? ["react", "reply", "more"] : ["more"];
   // The tab stop stays on a button that is there when write access comes or goes.
   const at = Math.min(current, order.length - 1);
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -783,7 +792,7 @@ export function MessageActions({
       onFocus={measure}
       onKeyDown={onKey}
     >
-      {env.canWrite && (
+      {env.canOperate && (
         <button
           ref={reactRef}
           type="button"
@@ -801,7 +810,7 @@ export function MessageActions({
           <SmileIcon />
         </button>
       )}
-      {env.canWrite && (
+      {env.canOperate && (
         <button
           type="button"
           className="icon-button"
@@ -866,7 +875,7 @@ function Reactions({ message, inside }: { message: MessageRef; inside: boolean }
       aria-label="Reactions"
     >
       {list.map((reaction) =>
-        env.canWrite ? (
+        env.canOperate ? (
           <button
             key={reaction.emoji}
             type="button"
@@ -1006,7 +1015,7 @@ export function ReplyQuote({ item }: { item: TranscriptItem }) {
       data-side={item.role === "user" ? "user" : "bot"}
       data-testid="reply-quote"
       disabled={!open}
-      aria-label={`Replying to ${words}. ${open ? "Open the thread" : "Not in the loaded history"}`}
+      aria-label={replyLineName(words, open)}
       onClick={(event) => env.openThread(id, event.currentTarget)}
     >
       <ReplyIcon />
@@ -1121,7 +1130,7 @@ export function ThreadView({
   const setError = (next: string | null) => setErrors((all) => ({ ...all, [draftKey]: next }));
   const field = useRef<HTMLTextAreaElement>(null);
   const panel = useRef<HTMLDivElement>(null);
-  const writable = env?.canWrite;
+  const writable = env?.canOperate;
   useEffect(() => {
     // With no field to reply from (a read-only connection), the thread itself takes focus, so
     // Escape reaches it. Write access ending removes the field, and the focus it held with it.
@@ -1337,7 +1346,7 @@ export function ThreadView({
           )}
         </div>
       </div>
-      {env.canWrite && (
+      {env.canOperate && (
         <div className="thread-reply">
           {error && (
             <p className="thread-error" role="alert">

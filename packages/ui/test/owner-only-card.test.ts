@@ -1,0 +1,152 @@
+// A card only the owner can allow, such as an agent's sign-in page (#4299), in the desktop app and
+// the web preview: the engine's mark comes through its fold, never the card's words. How the card
+// looks is in visual/owner-only-card-engine.visual.spec.ts.
+import { initialState } from "@clawtrate/core";
+import { createRequire } from "node:module";
+import { createElement } from "react";
+import { expect, it } from "vitest";
+import { approvalCard } from "../../engine-client/src/fold/cards.ts";
+import type { AgentRequest } from "../../engine/src/wire/frames.ts";
+import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
+import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
+
+type Instance = {
+  type: unknown;
+  props: Record<string, unknown>;
+  children: (Instance | string)[];
+  findAll(test: (node: Instance) => boolean): Instance[];
+};
+type Renderer = { root: Instance; unmount(): void };
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown): Renderer;
+  act(work: () => Promise<void> | void): Promise<void>;
+};
+
+const OWNER = ["read", "operate", "manage", "owner"];
+const DEVICE = ["read", "operate", "manage"];
+const ALLOWED_ON = "This can only be allowed in Clawtrate on ";
+const note = (computer: string) => `${ALLOWED_ON}${computer}.`;
+
+const request = (change: Partial<AgentRequest>): AgentRequest => ({
+  id: "r1",
+  turnId: "t1",
+  taskId: "task-1",
+  kind: "approval",
+  prompt: "Open Codex's sign-in page on this computer",
+  options: [
+    { id: "allow_once", label: "Allow" },
+    { id: "decline", label: "Decline" },
+  ],
+  status: "open",
+  answer: null,
+  createdAt: 1,
+  itemId: "sign-in-1",
+  ...change,
+});
+
+/** The card of `asked` on a connection with `scopes`: its buttons, its note, and what it sends. */
+async function shown(
+  asked: AgentRequest,
+  scopes: string[],
+  connected = true,
+  computer: string | null = scopes.includes("owner") ? "this Mac" : "studio",
+) {
+  const sent: unknown[] = [];
+  const env = {
+    taskKey: "task-1",
+    bot: undefined,
+    bots: [],
+    connection: {
+      ...initialState.connection,
+      status: connected ? "connected" : "reconnecting",
+      engine: true,
+      computer: computer ?? undefined,
+      scopes,
+      canApprove: scopes.includes("operate"),
+    },
+    connected,
+    runOf: () => undefined,
+    invoke: async (command: { decision?: unknown }) => void sent.push(command.decision),
+  } as unknown as CardEnv;
+  let view!: Renderer;
+  await act(() => {
+    view = create(
+      createElement(
+        CardEnvContext.Provider,
+        { value: env },
+        createElement(ApprovalCardView, { card: approvalCard(asked, null), domId: "card" }),
+      ),
+    );
+  });
+  const all = (test: (node: Instance) => boolean) => view.root.findAll(test);
+  const decisions = all((node) => node.type === "button" && "data-decision" in node.props);
+  const press = (decision: string) =>
+    act(() =>
+      (
+        decisions.find((node) => node.props["data-decision"] === decision)!.props
+          .onClick as () => void
+      )(),
+    );
+  /** ⌘↵ with the card in focus, which allows once where the card offers it. */
+  const commandEnter = () =>
+    act(() => {
+      const card = all((node) => node.props["data-testid"] === "approval-card")[0]!;
+      (card.props.onKeyDown as (event: unknown) => void)({
+        key: "Enter",
+        metaKey: true,
+        preventDefault() {},
+        stopPropagation() {},
+      });
+    });
+  return {
+    buttons: decisions.map((node) => node.props["data-decision"]),
+    note: all((node) => node.type === "p" && node.children[0] === ALLOWED_ON)[0]?.children.join(""),
+    sent,
+    press,
+    commandEnter,
+    close: () => act(() => view.unmount()),
+  };
+}
+
+it("#4299: on another device a card only the owner can allow offers Deny alone, says where it can be allowed, and ⌘↵ sends nothing", async () => {
+  const card = await shown(request({ ownerOnly: true }), DEVICE);
+  expect(card).toMatchObject({ buttons: ["deny"], note: note("studio") });
+  await card.commandEnter();
+  expect(card.sent).toEqual([]);
+  await card.press("deny");
+  expect(card.sent).toEqual(["deny"]);
+  await card.close();
+});
+
+it.each([["this computer"], [null]])(
+  "#4299: with no name for that computer (%s) the card says the bot's computer",
+  async (computer) => {
+    const card = await shown(request({ ownerOnly: true }), DEVICE, true, computer);
+    expect(card.note).toBe(note("the bot's computer"));
+    await card.close();
+  },
+);
+
+it("#4299: an exact action only the owner can allow offers no Always allow on another device", async () => {
+  const action = { kind: "command", command: "ls", exact: true } as const;
+  const marked = await shown(request({ ownerOnly: true, action }), DEVICE);
+  expect(marked).toMatchObject({ buttons: ["deny"], note: note("studio") });
+  await marked.close();
+  const plain = await shown(request({ action }), DEVICE);
+  expect(plain).toMatchObject({ buttons: ["allow-once", "allow-always", "deny"], note: undefined });
+  await plain.close();
+});
+
+it.each([
+  ["the owner's own app", { ownerOnly: true } as const, OWNER, true],
+  ["the owner's own app while it reconnects", { ownerOnly: true } as const, OWNER, false],
+  ["another device, for a card without the mark", {}, DEVICE, true],
+])("#4299: both buttons and no note on %s", async (_, mark, scopes, connected) => {
+  const card = await shown(request(mark), scopes, connected);
+  expect(card).toMatchObject({ buttons: ["allow-once", "deny"], note: undefined });
+  await card.commandEnter();
+  expect(card.sent).toEqual(connected ? ["allow-once"] : []);
+  await card.close();
+});

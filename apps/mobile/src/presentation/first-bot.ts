@@ -64,8 +64,8 @@ function canMake(state: ClawtrateState) {
   const { connection, discovery } = state;
   return (
     connection.engine &&
-    connection.canAdmin &&
-    connection.canWrite &&
+    connection.canManage &&
+    connection.canOperate &&
     discovery.status === "ready" &&
     botListStamp(connection, discovery)
   );

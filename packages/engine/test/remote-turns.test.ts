@@ -35,6 +35,7 @@ import {
   INPUT_UNCONFIRMED,
   STOP_CONFIRM_MS,
   STOP_UNCONFIRMED,
+  tooLongLine,
 } from "../src/turns/runner.ts";
 import {
   APPROVAL_CHARS,
@@ -675,6 +676,14 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(JSON.stringify(tools)).not.toMatch(/list_subscriptions|refresh_models/);
   });
 
+  it("#4127: a remote session can't open a sign-in on this engine's computer, and isn't told of it", async () => {
+    const { client, instructions } = await reading();
+    const tools = (await client.listTools()).tools;
+    expect(tools.map((tool) => tool.name)).toContain("set_bot_model");
+    expect(JSON.stringify(tools)).not.toContain("sign_in_agent");
+    expect(instructions).not.toContain("sign_in_agent");
+  });
+
   it("#2531: a remote set_bot_model naming another bot is refused, and that bot keeps its model", async () => {
     const { call, me } = await reading();
     const ada = await botNow(me, "Ada");
@@ -702,7 +711,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
   });
 
   it("#2531: at home a bot keeps list_subscriptions, refresh_models and set_bot_model for another bot", async () => {
-    const { call, me, client, instructions } = await reading(true);
+    const { call, me, client, instructions, botId } = await reading(true);
     expect(instructions).toContain(TOOLS_RULES);
     const tools = (await client.listTools()).tools;
     expect(tools.map((tool) => tool.name)).toEqual(
@@ -713,6 +722,9 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
     const ada = await botNow(me, "Ada");
     expect(await command(me, "bot.update", { botId: ada.id, model: "gpt-x" })).toMatchObject({
+      ok: true,
+    });
+    expect(await command(me, "bot.update", { botId, permissions: "full" })).toMatchObject({
       ok: true,
     });
     expect(
@@ -1562,6 +1574,8 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(closed).toMatchObject({ ok: true });
     await at.send("Hello.");
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    // The program there asks itself, as before (#4168): the engine asks only for a bot of its own.
+    expect(agent.opened[0]).not.toHaveProperty("engineAsks");
     const card = agent.opened[0]!.engineToolCard!;
     expect(card("message_bot", { bot: "Otto", message: "Hi" })).toContain("Otto");
     expect(card("message_bot", { bot: "Ada", message: "Hi" })).toBeUndefined();
@@ -1635,6 +1649,58 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       .filter((message) => message.role === "system")
       .map((message) => message.text);
     expect(lines).toEqual([carriedOnLine("codex")]);
+  });
+
+  it("#4332: a turn there whose conversation is too long goes on in a new one there, handed what was said", async () => {
+    const capabilities = { permissionModes: [...MODES] };
+    const full = new ScriptedAgent({
+      turns: [
+        [{ type: "say", pieces: ["Noted."] }],
+        [{ type: "end", outcome: "failed", failure: { kind: "other", tooLong: true } }],
+      ],
+      sessionId: "conversation-full",
+      capabilities,
+    });
+    const fresh = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["On Friday."] }]],
+      sessionId: "conversation-new",
+      capabilities,
+    });
+    const at = await machineAndHome({
+      kind: full.kind,
+      capabilities: () => full.capabilities(),
+      openSession: (input) => (full.opened.length === 0 ? full : fresh).openSession(input),
+    });
+    await at.send("Remember the launch is on Friday.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    await at.send("When is the launch?");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "finished" }, { status: "finished" }]),
+    );
+    expect(fresh.opened).toHaveLength(1);
+    expect(fresh.opened[0]).not.toHaveProperty("resumeSessionId");
+    expect(fresh.prompts[0]).toContain("Remember the launch is on Friday.");
+    expect(fresh.prompts[0]?.endsWith("When is the launch?")).toBe(true);
+  });
+
+  it("#4332: a turn there whose program says it acted is never run again", async () => {
+    const failure = { kind: "other", tooLong: true, acted: true } as const;
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["Noted."] }], [{ type: "end", outcome: "failed", failure }]],
+      capabilities: { permissionModes: [...MODES] },
+    });
+    const at = await machineAndHome(agent);
+    await at.send("Remember the launch is on Friday.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    await at.send("When is the launch?");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "finished" },
+        { status: "failed", failureKind: "other", failureMessage: tooLongLine("codex", true) },
+      ]),
+    );
+    expect(agent.opened).toHaveLength(1);
+    expect(agent.started).toHaveLength(2);
   });
 
   it("#2531: the bot's rules go with its session, for the machine's own program to hold", async () => {
@@ -1735,6 +1801,46 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
   });
 
+  it("#4318: what a run there used is kept at home under its machine, and what isn't a count is dropped", async () => {
+    const used = (count: object): ScriptStep => ({
+      type: "usage",
+      of: "conversation",
+      count: count as never,
+    });
+    const agent = new ScriptedAgent({
+      sessionId: "conversation-there",
+      capabilities: { permissionModes: [...MODES] },
+      turns: [
+        [
+          used({ tokens: { read: 40, reread: 200, written: 6 }, note: "said along with it" }),
+          used({ tokens: { read: -5, reread: 0, written: 9 } }),
+          used({ cost: { amount: "9", unit: "USD" } }),
+          { type: "say", pieces: ["Planned."] },
+        ],
+      ],
+    });
+    const at = await machineAndHome(agent);
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const counts = await ask(at.me, "read", "work.counts", { since: 0, use: true });
+    expect((counts.value as { rows: Frame[] }).rows).toEqual([
+      {
+        botId: at.botId,
+        taskId: at.taskId,
+        taskTitle: expect.any(String),
+        checkInId: null,
+        source: "person",
+        subscriptionId: "codex",
+        worksOn: at.machineId,
+        runs: 1,
+        counted: 1,
+        partly: 0,
+        unreported: 0,
+        used: { tokens: { read: 40, reread: 200, written: 6 } },
+      },
+    ]);
+  });
+
   it("#2531: nothing runs on a machine whose own switch is off, whatever the home asks", async () => {
     const agent = scripted(
       [{ type: "say", pieces: ["First"] }],
@@ -1778,6 +1884,9 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       }),
     );
     expect(agent.started).toHaveLength(1);
+    // The task's row says so, for a notification that says no more.
+    const row = (await shellNow(at.me)).tasks.find((task) => task.id === at.taskId);
+    expect(row).toMatchObject({ status: "failed", cutOff: true });
   });
 
   it("#2531: a machine that loses its home ends the turn it ran for it", async () => {

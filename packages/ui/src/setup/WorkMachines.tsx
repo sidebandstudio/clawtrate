@@ -1,9 +1,9 @@
-// Settings › Computers: the computers that joined the engine in use to run its bots, as the engine
-// lists them (`machines.list`). Each row names the bots that work there and says Connected, or when
-// the engine last heard from it; its page lists those bots and ends in Remove, whose sheet says
+// Settings › Computers: the computers that joined the engine in use to run its bots, as its shell
+// carries them (`workMachines`). Each row names the bots that work there and says Connected, or
+// when the engine last heard from it; its page lists those bots and ends in Remove, whose sheet says
 // which bots need a subscription chosen on the engine's computer. Add a computer makes the code
 // another computer joins with.
-import type { WorkCode, WorkMachine, WorkMachinesRead } from "@clawtrate/core";
+import type { WorkCode, WorkMachine } from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { subscriptionName } from "../bots/runs-on-words.ts";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -23,28 +23,10 @@ export const workState = (machine: WorkMachine): { tone?: "ok"; word: string } =
     ? { tone: "ok", word: W.connectedWord }
     : { word: lastSeen(machine.lastSeenAt) };
 
-/** The engine's computers that run its bots, read while `on`, again each time `again` changes. */
-export function useWorkMachines(on: boolean, again: unknown): WorkMachinesRead | null {
-  const bridge = useBridge();
-  const [read, setRead] = useState<WorkMachinesRead | null>(null);
-  useEffect(() => {
-    if (!on) return setRead(null);
-    let current = true;
-    bridge.invoke({ type: "workMachines" }).then(
-      (answer) => current && setRead(answer),
-      () => current && setRead({ kind: "failed" }),
-    );
-    return () => {
-      current = false;
-    };
-  }, [bridge, on, again]);
-  return read;
-}
-
 /** The bots that work on `machine`, in the app's order. */
 function useBotsOn(machine: WorkMachine) {
   const { bots } = useClawtrateState();
-  return bots.filter((bot) => machine.bots.some((each) => each.id === bot.id));
+  return bots.filter((bot) => bot.worksOn === machine.id);
 }
 
 function State({ tone, word }: { tone?: "ok"; word: string }) {
@@ -156,16 +138,15 @@ export function WorkRemoveSheet({
   onClose: () => void;
 }) {
   const bridge = useBridge();
-  const { bots, accounts } = useClawtrateState();
+  const { accounts } = useClawtrateState();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     void bridge.send({ type: "refreshAccounts" }).catch(() => {});
   }, [bridge]);
-  const rows = bots.flatMap((bot) => {
-    const listed = machine.bots.find((each) => each.id === bot.id);
-    if (!listed) return [];
-    const { subscription } = listed;
+  const rows = useBotsOn(machine).map((bot) => {
+    // What the engine says each keeps here; an engine that says nothing keeps none chosen.
+    const subscription = machine.bots?.find((each) => each.id === bot.id)?.subscription ?? null;
     const account =
       subscription === null
         ? null
@@ -176,7 +157,7 @@ export function WorkRemoveSheet({
         : account
           ? subscriptionName(account, accounts.accounts)
           : subscription;
-    return [{ id: bot.id, name: bot.name, runsOn }];
+    return { id: bot.id, name: bot.name, runsOn };
   });
   const lacking = rows.filter((row) => row.runsOn === null).map((row) => row.name);
   const line =

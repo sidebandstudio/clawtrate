@@ -145,7 +145,7 @@ export function useModelsSection({
 }): SectionView {
   const bridge = useBridge();
   const granted = useGranted(connection);
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   // Where the values shown were read: a change made from them goes only to that gateway.
   const shownOn = accounts.readOn ?? shownStamp(connection);
   const [busy, setBusy] = useState(false);

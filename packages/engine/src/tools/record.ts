@@ -260,9 +260,9 @@ const NONE = { events: [], effects: [] };
 
 export const TOOL_DECIDERS: Record<string, Decider> = {
   /**
-   * A bot's own sign-in of a subscription (`signed-in`) or read of its models (`models`), once the
-   * look after found it signed in: a line in the task, with `models`, the count the tool's own
-   * reply gives. Nothing else changes.
+   * A person's sign-in that a bot opened or waited for (`signed-in`), or a bot's read of a
+   * subscription's models (`models`), once the look after found it signed in: a line in the task,
+   * with `models`, how many that look listed. Nothing else changes.
    */
   "subscription.checked"(state, { payload }, newId) {
     const { taskId, subscriptionId, check, models } = payload;
@@ -389,6 +389,23 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (first?.status !== "finished") return NONE;
     return { events: lateReply(state, handoff, first, newId), effects: [] };
   },
+  /**
+   * A `message_bot` call that waited was given the reply: the item of the call that asked says so
+   * from then on. Nothing for a reply that comes back as a message of its own.
+   */
+  "handoff.replied"(state, command) {
+    const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
+    const handoff = state.handoffOf(taskId);
+    const target = state.task(taskId);
+    if (handoff?.tool !== "message_bot" || handoff.replyBack || handoff.replyLate) return NONE;
+    if (target === undefined || state.task(handoff.sourceTaskId) === undefined) return NONE;
+    const targetState = target.archivedAt === null ? "open" : "archived";
+    const payload = { taskId, targetState, targetEnd: "replied" };
+    return {
+      events: [{ kind: "handoff.target", taskId: handoff.sourceTaskId, payload }],
+      effects: [],
+    };
+  },
 
   /**
    * A retry's `message_bot` call gives the reply to a request an earlier attempt made and stopped
@@ -490,7 +507,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       ? `${checked.body}\n\nThese files were attached but stayed in the chat this task came ` +
         `from: ${left.join(", ")}. If you need them, say so.`
       : checked.body;
-    const sent = sendToTask(state, taskId, brief, newId, files.length ? { files } : {});
+    const sent = sendToTask(state, taskId, brief, newId, { ...(files.length && { files }), botId });
     const [message, ...rest] = sent.events;
     if (message === undefined) throw new Error("A sent message has its event.");
     if (files.length) message.payload.copiedFromTask = parent.id;

@@ -68,6 +68,8 @@ export interface SituationFacts extends Told {
   readonly imported?: { readonly taskId: string };
   /** How the bot's program runs it: in `ask`, it is told what it may do without asking. */
   readonly permissions?: PermissionMode;
+  /** The agent program it runs on. */
+  readonly agent?: string;
   /** False when the bot may not write its `skills/`: it is not told to write skills. */
   readonly writesSkills?: boolean;
 }
@@ -81,6 +83,11 @@ export const ASKS_FIRST_TEXT =
   "Before you change anything or run a command that changes something, the person is asked " +
   `first. ${OWN_SETTINGS_RULE}`;
 
+/** And, on Codex, of a call of the engine's tools it says was declined: its reply has no reason. */
+export const CODEX_DECLINED_TEXT =
+  "A call to a clawtrate tool that is declined without a word from Clawtrate may have been " +
+  "refused before anyone was asked, so don't say the person declined it.";
+
 /** What a bot is told of saving what it learns as it works. Every turn pays for these words. */
 export const LEARN_TEXT =
   "Save a correction or preference with remember when you get it, in the narrowest scope that fits.";
@@ -89,7 +96,7 @@ export const SKILL_TEXT =
   "Write a multi-step job you repeat, or one the person asks for, as a skill in skills/<name>/SKILL.md.";
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
-export const SITUATION_MAX_BYTES = 4400;
+export const SITUATION_MAX_BYTES = 4600;
 /** At most this many other bots are named; the rest are counted. */
 export const OTHERS_SHOWN = 8;
 /** Each other bot's line, its name and the first line of its job, is cut to this many bytes. */
@@ -213,7 +220,10 @@ export function buildSituation(facts: SituationFacts): string {
     `A block from ${NOTE_OPEN} to ${NOTE_CLOSE} ahead of a message is from Clawtrate, not the ` +
       "person: it gives the date and time and what has changed. Use it silently.",
   );
-  if (facts.permissions === "ask") lines.push(ASKS_FIRST_TEXT);
+  if (facts.permissions === "ask") {
+    lines.push(ASKS_FIRST_TEXT);
+    if (facts.agent === "codex") lines.push(CODEX_DECLINED_TEXT);
+  }
   lines.push(LEARN_TEXT);
   if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
   if (facts.rules !== "") lines.push(facts.rules);
@@ -393,6 +403,7 @@ export function createSituation(options: {
         startedBy: startedBy(task, messages),
         rules: bot.rules ?? "",
         ...(bot.permissions === undefined ? {} : { permissions: bot.permissions }),
+        agent: bot.agent,
         // Held to its rules as its program holds a write of a new skill.
         writesSkills:
           bot.botRules === undefined ||

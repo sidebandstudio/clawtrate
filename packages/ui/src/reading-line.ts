@@ -41,16 +41,72 @@ export function scrollToMessage(target: Element, block: ScrollLogicalPosition): 
   target.scrollIntoView({ block });
 }
 
+/** What a scroller that keeps a place (`useHoldPlace`) is told of where the reader was taken in it. */
+interface PlaceHolder {
+  /** What to keep in place, the closest to the words looked for first, or nothing. */
+  landed(items: Element[]): void;
+  /** Find opened a fold and has put the view at its match. */
+  revealed(): void;
+}
+const holders = new WeakMap<Element, PlaceHolder>();
+
+export function onPlaced(scroller: Element, holder: PlaceHolder): () => void {
+  holders.set(scroller, holder);
+  return () => void holders.delete(scroller);
+}
+
+/** The reader goes to something else in the chat: what a search landed on no longer holds the view. */
+export function leaveLanding(scroller: Element): void {
+  holders.get(scroller)?.landed([]);
+}
+
+/** The view stays at the match Find opened a fold for, even in a chat that was following its end. */
+export function keepRevealed(scroller: Element): void {
+  holders.get(scroller)?.revealed();
+}
+
 /**
  * An item landed on, with room above and below it: centred while it takes up to two thirds of
- * the chat; a taller one at its top, with its scroll margin above it (search.css).
+ * the chat; a taller one at its top, with its scroll margin above it (search.css). `words`, the
+ * first of the words looked for in it, are then brought into view where that left them out. What
+ * loads above it afterwards leaves it there (#4266).
  */
-export function landOn(target: Element): void {
+export function landOn(target: Element, words?: Range): void {
   prepareHistoryJump(target);
   const scroller = target.closest<HTMLElement>(".transcript");
   const fits =
     !scroller || target.getBoundingClientRect().height <= (scroller.clientHeight * 2) / 3;
   target.scrollIntoView({ block: fits ? "center" : "start" });
+  if (!scroller) return;
+  if (words) showWords(words, scroller);
+  const said = words?.startContainer.parentElement?.closest(TEXT_BLOCKS);
+  holders.get(scroller)?.landed(said && target.contains(said) ? [said, target] : [target]);
+}
+
+/** Room left beside words brought into view sideways, in pixels. */
+const BESIDE_WORDS_PX = 24;
+
+/** Brings `words` into view: sideways in a code block or table that scrolls, then in the chat. */
+function showWords(words: Range, scroller: HTMLElement): void {
+  for (
+    let box = words.startContainer.parentElement;
+    box && box !== scroller;
+    box = box.parentElement
+  ) {
+    if (box.scrollWidth <= box.clientWidth || !/auto|scroll/.test(getComputedStyle(box).overflowX))
+      continue;
+    const view = box.getBoundingClientRect();
+    const at = words.getBoundingClientRect();
+    if (at.right > view.right) box.scrollLeft += at.right - view.right + BESIDE_WORDS_PX;
+    else if (at.left < view.left) box.scrollLeft += at.left - view.left - BESIDE_WORDS_PX;
+  }
+  const at = words.getBoundingClientRect();
+  if (at.height === 0) return;
+  const style = getComputedStyle(scroller);
+  const view = scroller.getBoundingClientRect();
+  const top = view.top + (Number.parseFloat(style.scrollPaddingTop) || 0);
+  const bottom = view.bottom - (Number.parseFloat(style.scrollPaddingBottom) || 0);
+  if (at.top < top || at.bottom > bottom) scroller.scrollTop += at.top - top - (bottom - top) / 3;
 }
 
 /**

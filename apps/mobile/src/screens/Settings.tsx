@@ -778,7 +778,7 @@ export function Settings({
   if (!visible && laidOut) setLaidOut(0);
   const update = state.engineUpdate;
   const phase = update?.phase;
-  const manage = engine === true && !sample && connection.canAdmin;
+  const manage = engine === true && !sample && connection.canManage;
   const asked = updateAsked(update);
   const result = updateEnded(update);
   const machine = engine

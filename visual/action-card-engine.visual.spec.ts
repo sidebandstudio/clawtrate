@@ -417,6 +417,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         exact: true,
       });
       const closed = transcript(page).getByText("Mac access closed", { exact: true });
+      const ready = transcript(page).getByText("Getting Studio Mac ready…", { exact: true });
       // The answer can arrive well before a download or final inspection finishes.
       for (const status of ["answered", "closed"] as const) {
         await turnIs(page, {
@@ -425,6 +426,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         });
         await expect(success).toHaveCount(0);
         await expect(closed).toHaveCount(status === "closed" ? 1 : 0);
+        await expect(ready).toHaveCount(status === "answered" ? 1 : 0);
+        if (status === "answered") await picture(ready, `mac-paired-ready-dark-${size.name}.png`);
       }
       await turnIs(page, {
         ...held,
@@ -438,6 +441,58 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ],
       });
       await expect(success).toBeVisible();
+    });
+
+    test("#4292: focus on Allow goes to the line that says the Mac is getting ready, and stays", async ({
+      page,
+    }) => {
+      const held = record(false);
+      held.items = [];
+      held.messages = [message({ id: "asked", role: "person", text: "Write a note in TextEdit." })];
+      const request: TaskRecord["requests"][number] = {
+        id: "consent",
+        taskId: TASK,
+        turnId: "turn-1",
+        kind: "approval",
+        status: "open",
+        createdAt: AT,
+        prompt: "Otto wants to use this Mac",
+        answer: null,
+        action: { kind: "access", computer: "consent", macAccess: "checking" },
+        options: [
+          { id: "allow_once", label: "Allow for this task" },
+          { id: "always_allow", label: "Always allow" },
+        ],
+      };
+      await openFixture(page, OPEN);
+      await onEngine(page);
+      await turnIs(page, { ...held, requests: [request] });
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: Fixture & { invoke: (command: { type: string }) => Promise<unknown> };
+        };
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "manage", "operate", "owner"] },
+        }));
+        // The press stays out: the engine's record of the answer comes before the answer to it.
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = (command) =>
+          command.type === "resolveApproval" ? new Promise(() => {}) : invoke(command);
+      });
+      const allow = transcript(page).getByRole("button", { name: "Allow for this task" });
+      await allow.focus();
+      await page.keyboard.press("Enter");
+      await expect(allow).toBeDisabled();
+      // Time for the browser to drop the focus of a button that can't hold it.
+      await settle(page);
+      const answered = { ...request, status: "answered", answer: { optionId: "allow_once" } };
+      await turnIs(page, { ...held, requests: [answered as typeof request] });
+      const line = (words: string) => transcript(page).getByText(words, { exact: true });
+      await expect(line("Getting this Mac ready…")).toBeFocused();
+      const granted = { ...answered, action: { ...request.action!, macAccess: "granted" } };
+      await turnIs(page, { ...held, requests: [granted as typeof request] });
+      await expect(line("Mac access allowed for this task")).toBeFocused();
     });
 
     test("#3348: reinstalling on a Mac preserves access and waits for confirmation", async ({
@@ -503,6 +558,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           await expect(
             transcript(page).getByText("Computer use stopped.", { exact: true }),
           ).toHaveCount(status === "skipped" ? 1 : 0);
+          await expect(
+            transcript(page).getByText(`Getting ${mac} ready…`, { exact: true }),
+          ).toHaveCount(status === "answered" ? 1 : 0);
           await expect(done).toHaveCount(0);
         }
         await show({

@@ -2046,6 +2046,33 @@ it("says nothing about a quit for an attempt written by a build that didn't reco
   });
 });
 
+const HANDOFFS: [string, boolean, "stop" | "keep", UpdateInstaller["launch"]][] = [
+  ["restarted into", true, "stop", async (_file, _signal, handed) => (handed(), null)],
+  ["put off to a later quit", true, "keep", async (_file, _signal, handed) => (handed(), null)],
+  [
+    "sent to macOS with no answer",
+    true,
+    "stop",
+    async (_file, _signal, _handed, submitted) => (submitted?.(), null),
+  ],
+  ["refused before it was sent", false, "stop", async () => "mac-updater-refused"],
+];
+it.each(HANDOFFS)(
+  "#3938: at a quit the app knows whether an update was handed to the system: one %s, %s",
+  async (_name, handedOff, choice, launch) => {
+    const service = await start({
+      installer: { ...installStandIn(), completesOnQuit: true, launch },
+    });
+    const id = await offer(service);
+    await service.download(id);
+    expect(service.handedOff).toBe(false);
+    await service.restart(id, () => choice);
+    service.quitting();
+    service.shutdown();
+    expect(service.handedOff).toBe(handedOff);
+  },
+);
+
 it("a quit with no handoff in this run records nothing", async () => {
   const markQuit = vi.fn();
   const service = await start({ store: { ...store(), markQuit } });

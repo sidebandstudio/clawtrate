@@ -16,8 +16,7 @@ import { stageComputer } from "./computer.ts";
 import { buildConnections } from "./connections.ts";
 import { buildLinkModule, LINK_MODULE } from "./computer-link.ts";
 import { checkDesktopTrial, type ComputerProof } from "./computer-proof.ts";
-import { buildHaptics } from "./haptics.ts";
-import { HAPTICS_FILE } from "../src/main/haptics.ts";
+import { buildModules, MODULE_FILES } from "./haptics.ts";
 import { APP_ID, PRODUCT_NAME } from "../src/main/identity.ts";
 import { APP_ENTITLEMENTS, electronBuilderSign, signAdHoc, signDeveloperId } from "./mac-sign.ts";
 import { packageOutput } from "./output.ts";
@@ -63,7 +62,7 @@ export function afterPack(env: Env, proof?: ComputerProof) {
     // Built before the app is signed, so its signature covers the modules and the speech helper too.
     if (platform === "darwin") {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
-      buildHaptics(helpers);
+      buildModules(helpers);
       buildConnections(join(helpers, "connections.node"), env);
       buildSpeech(helpers);
       // The release passes the team it pinned for this engine. Other builds have no trusted peer.
@@ -98,7 +97,7 @@ export function afterPack(env: Env, proof?: ComputerProof) {
     if (platform === "darwin" && !macSigningRequested(env))
       // Every file put in Helpers above; an unsigned build has no update inspection helper.
       signAdHoc(join(context.appOutDir, `${PRODUCT_NAME}.app`), [
-        HAPTICS_FILE,
+        ...MODULE_FILES,
         "connections.node",
         SPEECH_FILE,
         LINK_MODULE,

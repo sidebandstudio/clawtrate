@@ -1667,7 +1667,8 @@ button.status-line[data-tool]:hover > .status-meter {
 }
 
 /* Jump to latest, with the states a run needs. */
-.jump-latest {
+.jump-latest,
+.way-back {
   max-width: min(380px, calc(100% - 32px));
   color: var(--text);
   --presence-surface: var(--bg-raised);
@@ -1685,11 +1686,31 @@ button.status-line[data-tool]:hover > .status-meter {
   inset: -3px;
 }
 
-.jump-latest > span:not(.presence, .glyph) {
+.jump-latest > span:not(.presence, .glyph),
+.way-back > span {
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
+}
+
+/* In the band the transcript keeps clear at its top, just under the header; under the status
+   strip or a call's, while one is there. */
+.way-back {
+  top: calc(var(--header-height) - 2px);
+  bottom: auto;
+}
+
+.way-back .icon {
+  flex: none;
+}
+
+.conversation[data-strip="true"] .way-back {
+  top: calc(var(--header-height) + var(--strip-band));
+}
+
+.transcript-wrap:has(> .call-top) > .way-back {
+  top: calc(var(--call-top) + var(--call-height) + 8px);
 }
 
 .jump-latest[data-state="needs-you"] {
@@ -1711,7 +1732,8 @@ button.status-line[data-tool]:hover > .status-meter {
   font-size: var(--text-base);
 }
 
-[data-input="touch"] .jump-latest {
+[data-input="touch"] .jump-latest,
+[data-input="touch"] .way-back {
   height: 44px;
 }
 
@@ -2952,6 +2974,54 @@ button.reaction {
 .bot-file > svg {
   flex: none;
   color: var(--text-muted);
+}
+
+/* The sites a bot's reply links (#4314), under it: small cards on the file card's own surface,
+   each one link named by its site. */
+.link-sites {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 2px;
+}
+
+.link-site {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(100%, 420px);
+  min-height: 34px;
+  padding: 6px 12px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+  color: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-strong);
+  text-decoration: none;
+}
+
+.link-site:hover {
+  background: var(--bg-hover);
+}
+
+.link-site > svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.link-site > bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+[data-input="touch"] .link-site {
+  min-height: var(--tap-min);
+}
+
+/* A reaction's 44 px area reaches 10 px up, so the cards above it keep clear of that. */
+[data-input="touch"] .link-sites {
+  margin-bottom: 8px;
 }
 
 .bot-file-text {

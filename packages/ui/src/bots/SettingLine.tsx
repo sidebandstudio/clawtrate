@@ -86,7 +86,7 @@ export function RunsOnLine({
   );
 }
 
-/** A subscription a bot signed in, or whose models it read again: nothing to undo. */
+/** A subscription signed in on the page a bot opened, or whose models it read again: nothing to undo. */
 export function SubscriptionLine({
   line,
   bot,

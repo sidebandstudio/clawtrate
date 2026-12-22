@@ -27,7 +27,7 @@ function host(params: Partial<RoutineParams> = {}) {
   const all: RoutineParams = { state: "ready", ...params };
   let state: ClawtrateState = {
     ...initialState,
-    connection: { ...initialConnectionState, canAdmin: true, gatewayId: GATEWAY },
+    connection: { ...initialConnectionState, canManage: true, gatewayId: GATEWAY },
     routines: fixtureRoutines(now, all),
   };
   const commands = routineCommands(now, all);

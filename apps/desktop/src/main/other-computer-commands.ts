@@ -3,7 +3,14 @@
 // there (`caller`), and always as a value. Nothing is thrown out of the IPC handler.
 
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
-import { computerOf, engineLink, isEngineLink, parseEngineLink } from "@clawtrate/engine-client";
+import {
+  computerOf,
+  engineLink,
+  isEngineLink,
+  isNewerLink,
+  NEWER_LINK,
+  parseEngineLink,
+} from "@clawtrate/engine-client";
 import type { OtherComputerRuntime } from "../host/other-computer.ts";
 
 export type OtherComputerCommand = Extract<
@@ -16,6 +23,7 @@ export type OtherComputerCommand = Extract<
       | "otherComputerConnect"
       | "otherComputerUse"
       | "otherComputerForget"
+      | "otherComputerRename"
       | "otherComputerPhoneCode";
   }
 >;
@@ -28,9 +36,11 @@ const nameOf = (text: string) => {
 
 /**
  * What Paste in Connect to another computer gets of the clipboard: a setup link, as the host writes
- * it again, and nothing else, so the page never reads anything else the clipboard holds.
+ * it again, and nothing else, so the page never reads anything else the clipboard holds. Of a link
+ * for a newer Clawtrate it gets the start alone, which says so.
  */
 export function pastedSetupLink(clipboard: string): string | null {
+  if (isNewerLink(clipboard)) return NEWER_LINK;
   const link = isEngineLink(clipboard) ? parseEngineLink(clipboard) : null;
   return link === null ? null : engineLink(link.host, link.code);
 }
@@ -57,8 +67,8 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
           ? { kind: "failed", name: nameOf(command.text) }
           : command.type === "otherComputerPhoneCode"
             ? { kind: "failed" }
-            : command.type === "otherComputerForget"
-              ? { state: "removed" }
+            : command.type === "otherComputerForget" || command.type === "otherComputerRename"
+              ? { state: "unconfirmed" }
               : undefined) as Answer;
   if (computers === null || !caller()) return refused();
   try {
@@ -70,11 +80,13 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
       case "otherComputerRead":
         return computers.read(command.text) as Answer;
       case "otherComputerConnect":
-        return (await computers.connect(command.text, command.by)) as Answer;
+        return (await computers.connect(command.text, command.by, command.homeId)) as Answer;
       case "otherComputerUse":
         return (await computers.use(command.computer)) as Answer;
       case "otherComputerForget":
         return (await computers.forget(command.homeId)) as Answer;
+      case "otherComputerRename":
+        return (await computers.rename(command.homeId, command.name)) as Answer;
       default:
         return (await computers.phoneCode(command.retry === true)) as Answer;
     }

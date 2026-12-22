@@ -134,7 +134,7 @@ export const phoneSheetKey = (connection: ConnectionState, machine: string) =>
     connection.gatewayId,
     connection.target,
     connection.hello,
-    connection.canAdmin,
+    connection.canManage,
     machine,
   ]);
 
@@ -143,7 +143,7 @@ export const phoneSheetKey = (connection: ConnectionState, machine: string) =>
  * engine, so its Make a code keeps focus; another engine, address, grant or machine is another row.
  */
 export const phoneRowKey = (connection: ConnectionState, machine: string) =>
-  JSON.stringify([connection.gatewayId, connection.target, connection.canAdmin, machine]);
+  JSON.stringify([connection.gatewayId, connection.target, connection.canManage, machine]);
 
 /**
  * The phone that joined with the code on a sheet (F-506): named by the engine's notice for that

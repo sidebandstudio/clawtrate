@@ -77,6 +77,7 @@ import {
   referenceOrigin,
   removeReferenceFile,
   skillFrom,
+  type ListedReference,
 } from "./references.ts";
 import {
   addItem,
@@ -197,10 +198,16 @@ export function botEffectHandlers(
       // still has. They are given from when the copy was made: what its own folder holds, so its
       // list and its files always match, also for one made before the engine stopped, or whose
       // folder is in place when the copy fails: that one is made.
-      const whole = async (made: Bot) => ({
-        bot: made,
-        references: await inTurns(copiedFiles(join(botsRoot, made.id))),
-      });
+      const whole = async (made: Bot) => {
+        const files = await inTurns(copiedFiles(join(botsRoot, made.id)));
+        // Its folder can't say that one came with an import: the source's row still does.
+        const references = files.map((file) =>
+          record.cameWithImport(copyOf, file.name, file.hash)
+            ? { ...file, imported: true as const }
+            : file,
+        );
+        return { bot: made, references };
+      };
       const { bot, references } =
         before === undefined
           ? await copyBot(botsRoot, {
@@ -492,6 +499,15 @@ function aboutReadyBot(
   };
 }
 
+/** How the person saw the file listed that a removal names, or undefined when it doesn't say. */
+function listedOf({ listed }: Payload): ListedReference | undefined {
+  if (listed === undefined) return undefined;
+  const { addedAt, missing } = (listed ?? {}) as Partial<Record<string, unknown>>;
+  if (typeof addedAt !== "number" || typeof missing !== "boolean")
+    throw new BotError("invalid", asMessage(LISTED_REFUSED));
+  return { addedAt, missing };
+}
+
 /** Why the file work refused, as a request's answer; any other failure is thrown again. */
 function refusalOf(error: unknown): { refused: string; kind?: RefusalKind } {
   if (error instanceof UndoUnfinished) {
@@ -511,6 +527,7 @@ const NOT_A_QUERY = `a search is one line of 1 to ${WORKSPACE_SEARCH_QUERY_MAX_C
 export const SEARCH_QUERY_REFUSED = sentence(NOT_A_QUERY);
 
 const BAD_READ = "Bad read.";
+const LISTED_REFUSED = "The file's listing is when it was given and whether it is missing.";
 const NO_SUCH_TASK = "No such task.";
 /**
  * What stands where an untitled task's name goes in its preview: its next message names it, and
@@ -976,22 +993,25 @@ export function botCallers(options: {
         left.length >= REFERENCE_FILES_MAX ? left.filter((file) => file.missing).slice(0, 1) : [];
       const dropped = [...alike, ...slot].map((file) => file.name);
       // Given once it is there, as written: a file of that name put there before was no reference.
-      record.giveReference(botId, name, Date.now(), hash, size, dropped);
+      const imported = payload.imported === true;
+      record.giveReference(botId, name, Date.now(), hash, size, dropped, imported);
       const id = `bot-file-written:${randomUUID()}`;
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return {};
     }),
-    // Takes a file out of the bot's `references/`: what it remembered from it stays.
+    // Takes a file out of the bot's `references/`: what it remembered from it stays. With `listed`,
+    // how the person saw it listed, one that isn't so any more is refused and stays.
     "bot.reference.remove": aboutReadyBot(record, (botId, payload) => {
       readBot(botsRoot, botId);
       const name = payloadText(payload, "name");
+      const listed = listedOf(payload);
       const given = record.referencesGiven(botId);
       // No longer given before it goes, and given again when the file couldn't be deleted. One
       // that isn't what the person gave any more is left in the folder; only the record lets it go.
       const at = Date.now();
       if (given.some((each) => each.name === name)) record.takeReference(botId, name, at);
       try {
-        removeReferenceFile(join(botsRoot, botId), name, given);
+        removeReferenceFile(join(botsRoot, botId), name, given, listed);
       } catch (error) {
         record.untakeReference(botId, name, at);
         throw error;

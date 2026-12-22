@@ -118,15 +118,18 @@ function filesOf(item: WorkItem): Pick<Step, "files" | "details"> {
 }
 
 /**
- * The bot a call messaged, by its id and its name, the task the call started and that task's first
- * turn when the engine named it (`messagedOf`).
+ * The bot a call messages, by its id and its name, what it asked, and once it started a task that
+ * task and its first turn when the engine named it (`messagedOf`).
  */
 export type Messaged = NonNullable<Step["messaged"]> & { name: string };
 
+const messagedStep = ({ name: _name, ...messaged }: Messaged): NonNullable<Step["messaged"]> =>
+  messaged;
+
 /**
- * `messaged`: the bot and task a `message_bot` call reached. The call is then the Messaged card's
- * (`Step.messaged`), and its line names the bot (`label`). `startedTask`: the task of the bot's own
- * a `start_task` call started, which makes the call the "Started a task" card's
+ * `messaged`: the bot a `message_bot` call messages, and the task it started. The call is then the
+ * Messaged card's (`Step.messaged`), and its line names the bot (`label`). `startedTask`: the task
+ * of the bot's own a `start_task` call started, which makes the call the "Started a task" card's
  * (`Step.startedTask`). Either one's Raw is the engine's record alone: its tool, its result and the
  * task it started; the engine keeps no input.
  */
@@ -184,13 +187,7 @@ export function stepOf(
     ...(messaged === null
       ? {}
       : {
-          messaged: {
-            botId: messaged.botId,
-            taskId: messaged.taskId,
-            ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
-            ...(messaged.turnId === undefined ? {} : { turnId: messaged.turnId }),
-            ...(messaged.replied ? { replied: true as const } : {}),
-          },
+          messaged: messagedStep(messaged),
         }),
     ...(startedTask === null ? {} : { startedTask }),
     // Only the engine's record says a call was its own: the fold kept it as the engine sent it.
@@ -346,7 +343,9 @@ export function runOf(
             turn.failureChoice !== ""
               ? { choice: turn.failureChoice }
               : {}),
-            ...((turn.failureKind === "model-refused" || turn.failureKind === "busy") &&
+            ...((turn.failureKind === "model-refused" ||
+              turn.failureKind === "busy" ||
+              turn.failureKind === "other") &&
             typeof turn.failureDetail === "string" &&
             turn.failureDetail !== ""
               ? { detail: turn.failureDetail }

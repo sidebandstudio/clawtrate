@@ -13,6 +13,7 @@
 // Nothing else changes: not the record, not a real message's id, not a receipt, and not an
 // ordinary queued message.
 import { withQuotes } from "./turns/quotes.ts";
+import { withoutUsed } from "./turns/usage.ts";
 import type { StoredEvent } from "./types.ts";
 import type { AgentRequest, Message, RequestAction, Turn } from "./wire/frames.ts";
 
@@ -114,7 +115,8 @@ function withoutQuotes<T extends { text?: unknown; quotes?: unknown }>(message: 
 
 /** An event as a connection with `view` is sent it. */
 export function viewEvent(event: StoredEvent, view: View): StoredEvent {
-  const retried = view.retries ? event : olderEvent(event);
+  const kept = withoutUsed(event);
+  const retried = view.retries ? kept : olderEvent(kept);
   const recovered = view.recovery ? retried : eventWithoutRecovery(retried);
   const mailed =
     view.mail || recovered.kind !== "request.changed"

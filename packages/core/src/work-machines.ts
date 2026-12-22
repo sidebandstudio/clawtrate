@@ -1,19 +1,5 @@
-// Settings › Computers on the engine in use: the computers that joined it to run its bots, a code
-// for another to join, and Remove. Read when the screen asks; nothing here is kept in the state.
-
-/**
- * A computer that runs the engine's bots, as `machines.list` gives it: each bot that works there,
- * with the subscription it would run on at home if the computer went now (null: none chosen).
- */
-export type WorkMachine = {
-  id: string;
-  name: string;
-  lastSeenAt: number;
-  connected: boolean;
-  bots: { id: string; subscription: string | null }[];
-};
-
-export type WorkMachinesRead = { kind: "listed"; machines: WorkMachine[] } | { kind: "failed" };
+// Settings › Computers on the engine in use: a code for another computer to join it and run its
+// bots, and Remove. The computers themselves are the shell's (`ClawtrateState.workMachines`).
 
 /**
  * A work code as `machine.code.create` made it, good once until `expiresAt`, with what the joining

@@ -2,14 +2,20 @@
 // Off for a bot's abilities, or all of a bot's access removed. On an engine of the test's own with
 // a stand-in Google; no account is real.
 import { randomUUID } from "node:crypto";
-import { initialState, MAX_BOTS, type Bot, type ClawtrateState } from "@clawtrate/core";
+import {
+  initialState,
+  MAX_BOTS,
+  type Bot,
+  type ClawtrateState,
+  type HelloStamp,
+} from "@clawtrate/core";
 import type { Shell, ShellConnection } from "@clawtrate/engine/wire";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { googleServer } from "../../engine/test/google-server.ts";
 import { connectionsOf } from "../src/fold/connections.ts";
 import { NotAvailable, RETRY_FIRST_MS } from "../src/index.ts";
-import { bot, connected, engine, peer, until } from "./engine.ts";
+import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 
 const account = (more: Partial<ShellConnection> = {}): ShellConnection => ({
   id: "desk",
@@ -132,6 +138,58 @@ describe("the owner's Google accounts in the state", () => {
     expect(bots).toHaveLength(MAX_BOTS);
     expect(bots.at(-1)).toEqual({ botId: last, allowed: ["read"], renew: [], stored: true });
     expect(bots.some((each) => each.botId === "not-listed")).toBe(false);
+  });
+});
+
+describe("#4244: a bot's sending in the state", () => {
+  const SENDS = ["gmail.readonly", "gmail.compose"] as ShellConnection["scopes"];
+  const bots = listed("a", "b", "c", "d");
+  const seen = (row: ShellConnection) =>
+    connectionsOf(as(["owner"]), shellWith([row]), bots)!.accounts[0]!;
+  const ask = { capability: "send", mode: "ask" } as const;
+
+  it("#4244: Ask, a stale Ask and Off read from the recorded grant, never as an allowed ability", () => {
+    const held = seen(
+      account({
+        scopes: SENDS,
+        grants: [
+          { botId: "a", capability: "draft", mode: "ask" },
+          { botId: "a", ...ask },
+          { botId: "b", capability: "read", mode: "allow" },
+          { botId: "b", ...ask, stale: true },
+          { botId: "c", capability: "read", mode: "allow" },
+          // No engine writes this. It gives nothing.
+          { botId: "d", capability: "send", mode: "allow" },
+        ],
+      }),
+    );
+    expect(held.offered).toEqual(["read", "draft"]);
+    expect(held.bots).toEqual([
+      { botId: "a", allowed: [], renew: [], send: "ask", stored: true },
+      { botId: "b", allowed: ["read"], renew: [], send: "stale", stored: true },
+      { botId: "c", allowed: ["read"], renew: [], stored: true },
+      { botId: "d", allowed: [], renew: [], stored: true },
+    ]);
+  });
+
+  it("#4244: an account that isn't connected, confirmed and permitted to send shows every bot's sending off", () => {
+    const row = account({
+      scopes: SENDS,
+      grants: [
+        { botId: "a", ...ask },
+        { botId: "b", ...ask, stale: true },
+      ],
+    });
+    const off = [
+      unconfirmed(row),
+      fromBefore(row),
+      { ...row, state: "needs-reconnect" as const },
+      { ...row, state: "disconnected" as const },
+      { ...row, scopes: ["gmail.readonly"] as ShellConnection["scopes"] },
+    ];
+    for (const each of off)
+      expect(seen(each).bots.map(({ send }) => send)).toEqual([undefined, undefined]);
+    expect(seen(row).bots.map(({ send }) => send)).toEqual(["ask", "stale"]);
   });
 });
 
@@ -542,5 +600,600 @@ describe("#3881 review: a grant write goes on one connection, once", () => {
       expect(
         viewer.sockets[1]!.sent.filter((frame) => String(frame.kind).startsWith("grant.")),
       ).toEqual([]);
+    });
+});
+
+describe("the owner's Ask for sending, and Remove", () => {
+  /** What the app sent to change a grant, in order, on every connection. */
+  const grantsSent = (viewer: Peer) =>
+    viewer.sockets
+      .flatMap((each) => each.sent)
+      .filter((frame) => String(frame.kind).startsWith("grant."))
+      .map((frame) => frame.payload as Record<string, unknown>);
+
+  /**
+   * The owner's viewer with two bots, Ledger and Harbour, and one account signed in with `groups`,
+   * on an engine that offers mail and Calendar. `reshape` changes what the engine says.
+   */
+  async function desk(
+    options: Parameters<typeof peer>[1] = {},
+    groups: ("mail" | "calendar")[] = ["mail", "calendar"],
+  ) {
+    const remote = await googleServer();
+    onTestFinished(remote.close);
+    const google = { ...remote.google, groups: ["mail", "calendar"] as ("mail" | "calendar")[] };
+    const host = await engine([], { google });
+    const viewer = await peer(host.address, options);
+    const ledger = await bot(viewer, "Ledger");
+    const harbour = await bot(viewer, "Harbour");
+    const { client } = viewer;
+    await until(client, () => [ledger, harbour].every((id) => client.bot(id)?.status === "ready"));
+    const signIn = async (address: string) => {
+      remote.fake.address = address;
+      remote.fake.subject = randomUUID();
+      const result = await signInGoogle(
+        client,
+        { kind: "connection.connect", groups },
+        { remote: false },
+        new AbortController().signal,
+        remote.browser,
+      );
+      if (result.kind !== "connected") throw new Error(result.kind);
+      await until(client, (state) =>
+        state.connections?.accounts.some((each) => each.id === result.connectionId),
+      );
+      return result.connectionId;
+    };
+    const connectionId = await signIn("desk@example.com");
+    const stamp = () => {
+      const { gatewayId, target, hello } = client.state.connection;
+      return { gatewayId, target, hello };
+    };
+    const reviewed = () => client.state.connections!.reviewed;
+    const accessOf = (botId: string, id = connectionId) =>
+      client.state.connections?.accounts
+        .find((each) => each.id === id)
+        ?.bots.find((each) => each.botId === botId);
+    const send = (
+      mode: "off" | "ask",
+      more: { connectionId?: string; botId?: string; reviewed?: number } = {},
+    ) =>
+      viewer.apply({
+        type: "setGoogleSend",
+        connectionId,
+        botId: ledger,
+        mode,
+        reviewed: reviewed(),
+        stamp: stamp(),
+        ...more,
+      });
+    const access = (
+      mode: "off" | "allow",
+      ability: "read" | "draft" | "calendar-read",
+      botId = ledger,
+    ) =>
+      viewer.apply({
+        type: "setGoogleAccess",
+        connectionId,
+        botId,
+        abilities: [ability],
+        mode,
+        reviewed: reviewed(),
+        stamp: stamp(),
+      });
+    const remove = (
+      more: { connectionId?: string; botId?: string; reviewed?: number; stamp?: HelloStamp } = {},
+    ) =>
+      viewer.apply({
+        type: "removeGoogleAccess",
+        connectionId,
+        botId: ledger,
+        reviewed: reviewed(),
+        stamp: stamp(),
+        ...more,
+      });
+    return {
+      host,
+      google,
+      viewer,
+      ledger,
+      harbour,
+      connectionId,
+      signIn,
+      stamp,
+      reviewed,
+      accessOf,
+      send,
+      access,
+      remove,
+    };
+  }
+  type Desk = Awaited<ReturnType<typeof desk>>;
+  const shows = (d: Desk, send: "ask" | "stale" | undefined, botId = d.ledger) =>
+    until(d.viewer.client, () => d.accessOf(botId)?.send === send);
+
+  it("#4244: Ask and Off reach one bot on one account, and never turn on a draft or change another ability", async () => {
+    const d = await desk();
+    const club = await d.signIn("club@example.com");
+    await d.access("allow", "calendar-read");
+    await d.access("allow", "read");
+    await until(d.viewer.client, () => d.accessOf(d.ledger)?.allowed.length === 2);
+    const before = grantsSent(d.viewer).length;
+    await d.send("ask");
+    await shows(d, "ask");
+    expect(grantsSent(d.viewer).slice(before)).toEqual([
+      {
+        connectionId: d.connectionId,
+        botId: d.ledger,
+        capability: "send",
+        mode: "ask",
+        reviewed: expect.any(Number),
+      },
+    ]);
+    // The draft row the engine keeps with it is Ask, which allows nothing.
+    expect(d.accessOf(d.ledger)?.allowed).toEqual(["read", "calendar-read"]);
+    expect(d.accessOf(d.harbour)).toBeUndefined();
+    expect(d.accessOf(d.ledger, club)).toBeUndefined();
+
+    await d.send("off");
+    await shows(d, undefined);
+    expect(d.accessOf(d.ledger)?.allowed).toEqual(["read", "calendar-read"]);
+    // And back: Ask again, then Draft's own Allow and Off, which takes sending with it.
+    await d.send("ask");
+    await shows(d, "ask");
+    await d.access("allow", "draft");
+    await until(d.viewer.client, () => d.accessOf(d.ledger)?.allowed.includes("draft"));
+    expect(d.accessOf(d.ledger)?.send).toBe("ask");
+    await d.access("off", "draft");
+    await shows(d, undefined);
+    expect(d.accessOf(d.ledger)?.allowed).toEqual(["read", "calendar-read"]);
+  });
+
+  it("#4244: Allow, an unknown mode and a mixed update are refused by the app before anything is sent", async () => {
+    const d = await desk();
+    const before = grantsSent(d.viewer).length;
+    for (const mode of ["allow", "on", "", null, undefined])
+      await expect(d.send(mode as "ask"), String(mode)).rejects.toBeInstanceOf(NotAvailable);
+    for (const [mode, abilities] of [
+      ["allow", ["send"]],
+      ["ask", ["send"]],
+      ["off", ["send"]],
+      ["off", ["read", "send"]],
+      ["ask", ["draft"]],
+    ] as const)
+      await expect(
+        d.viewer.apply({
+          type: "setGoogleAccess",
+          connectionId: d.connectionId,
+          botId: d.ledger,
+          abilities: [...abilities] as unknown as ["read"],
+          mode: mode as "off",
+          reviewed: d.reviewed(),
+          stamp: d.stamp(),
+        }),
+      ).rejects.toBeInstanceOf(NotAvailable);
+    expect(grantsSent(d.viewer)).toHaveLength(before);
+    // The engine refuses it on its own too, from any client.
+    await expect(
+      d.viewer.client.command("grant.set", {
+        connectionId: d.connectionId,
+        botId: d.ledger,
+        capability: "send",
+        mode: "allow",
+        reviewed: d.reviewed(),
+      }),
+    ).rejects.toThrow("Invalid grant.");
+    expect(d.accessOf(d.ledger)).toBeUndefined();
+  });
+
+  it("#4244: Ask on an account whose sign-in may not send is refused before anything is sent", async () => {
+    const d = await desk({}, ["calendar"]);
+    await expect(d.send("ask")).rejects.toBeInstanceOf(NotAvailable);
+    expect(grantsSent(d.viewer)).toEqual([]);
+    // Taking away what isn't there still goes.
+    await d.send("off");
+    expect(grantsSent(d.viewer).map(({ mode }) => mode)).toEqual(["off"]);
+  });
+
+  for (const [what, mail, reshape] of [
+    [
+      "an engine from before it said what it offers",
+      false,
+      (frame: Record<string, unknown>) => {
+        if (frame.t === "welcome") delete frame.google;
+      },
+    ],
+    [
+      "an engine that doesn't offer mail",
+      false,
+      (frame: Record<string, unknown>) => {
+        if (frame.t === "welcome") frame.google = { groups: ["calendar"], disconnect: true };
+      },
+    ],
+    [
+      "an account the engine never confirmed",
+      true,
+      (frame: Record<string, unknown>) => {
+        if (frame.t !== "shell") return;
+        for (const row of (frame.connections ?? []) as Record<string, unknown>[])
+          row.confirmed = false;
+      },
+    ],
+  ] as const)
+    it(`#4244: ${what} takes no Ask, even with a saved permission, and still takes Off`, async () => {
+      let changed = false;
+      const d = await desk({
+        reshape: (frame) => {
+          if (changed) reshape(frame);
+        },
+      });
+      const reconnect = async () => {
+        d.viewer.sockets.at(-1)!.socket.terminate();
+        await until(d.viewer.client, (state) => state.connection.status === "reconnecting");
+        d.viewer.clock.advance(RETRY_FIRST_MS);
+        await until(d.viewer.client, (state) => state.connection.status === "connected");
+        await until(d.viewer.client, (state) => state.connections?.accounts[0]);
+      };
+      expect(d.viewer.client.state.connection.googleMail).toBe(true);
+      await d.send("ask");
+      await shows(d, "ask");
+      changed = true;
+      await reconnect();
+      expect(d.viewer.client.state.connection.googleMail).toBe(mail);
+      const before = grantsSent(d.viewer).length;
+      await expect(d.send("ask")).rejects.toBeInstanceOf(NotAvailable);
+      expect(grantsSent(d.viewer)).toHaveLength(before);
+      await d.send("off");
+      await shows(d, undefined);
+      // Offered again on a later connection, Ask is taken again.
+      changed = false;
+      await reconnect();
+      await d.send("ask");
+      await shows(d, "ask");
+    });
+
+  it("#4244: a build without the mail group refuses Ask itself, and Off still takes a saved one away", async () => {
+    const d = await desk();
+    await d.send("ask");
+    await shows(d, "ask");
+    await d.host.close();
+    const host = await engine([], {
+      home: d.host.home,
+      google: { ...d.google, groups: ["calendar"] },
+    });
+    const viewer = await peer(host.address);
+    await until(viewer.client, (state) => state.connections?.accounts[0]);
+    expect(viewer.client.state.connection.googleMail).toBe(false);
+    const command = (mode: string) =>
+      viewer.client.command("grant.set", {
+        connectionId: d.connectionId,
+        botId: d.ledger,
+        capability: "send",
+        mode,
+        reviewed: viewer.client.state.connections!.reviewed,
+      });
+    await expect(command("ask")).rejects.toMatchObject({ kind: "group-unavailable" });
+    const { gatewayId, target, hello } = viewer.client.state.connection;
+    const choice = {
+      type: "setGoogleSend",
+      connectionId: d.connectionId,
+      botId: d.ledger,
+      stamp: { gatewayId, target, hello },
+    } as const;
+    const reviewed = () => viewer.client.state.connections!.reviewed;
+    await expect(
+      viewer.apply({ ...choice, mode: "ask", reviewed: reviewed() }),
+    ).rejects.toBeInstanceOf(NotAvailable);
+    await viewer.apply({ ...choice, mode: "off", reviewed: reviewed() });
+    await until(
+      viewer.client,
+      (state) => !state.connections!.accounts[0]!.bots.some((each) => each.send !== undefined),
+    );
+  });
+
+  it("#4244: a choice made on an older look is refused, and the recorded Ask stays", async () => {
+    const d = await desk();
+    await d.send("ask");
+    await shows(d, "ask");
+    const old = d.reviewed();
+    // A later change on the same account makes that look an old one.
+    await d.access("allow", "read", d.harbour);
+    await until(d.viewer.client, () => d.accessOf(d.harbour)?.allowed.includes("read"));
+    await expect(d.send("off", { reviewed: old })).rejects.toThrow(
+      "The bot or account has changed.",
+    );
+    expect(d.accessOf(d.ledger)?.send).toBe("ask");
+  });
+
+  it("#4244: a paired device, and a choice drawn on another connection, change nothing", async () => {
+    const d = await desk();
+    const { code } = (await d.viewer.client.call("device.code.create", {})) as { code: string };
+    const phone = await peer(d.host.address, { pair: { code, name: "Phone" } });
+    await until(phone.client, (state) => state.connection.status === "connected");
+    const { gatewayId, target, hello } = phone.client.state.connection;
+    const choice = {
+      type: "setGoogleSend",
+      connectionId: d.connectionId,
+      botId: d.ledger,
+      mode: "ask",
+      reviewed: d.reviewed(),
+    } as const;
+    await expect(
+      phone.apply({ ...choice, stamp: { gatewayId, target, hello } }),
+    ).rejects.toBeInstanceOf(NotAvailable);
+    await expect(
+      phone.client.command("grant.set", {
+        connectionId: d.connectionId,
+        botId: d.ledger,
+        capability: "send",
+        mode: "ask",
+        reviewed: d.reviewed(),
+      }),
+    ).rejects.toThrow("not allowed");
+    const before = grantsSent(d.viewer).length;
+    const stamp = { ...d.stamp(), hello: d.stamp().hello - 1 };
+    await expect(d.viewer.apply({ ...choice, stamp })).rejects.toThrow();
+    await expect(d.send("ask", { botId: "no-such-bot" })).rejects.toBeInstanceOf(NotAvailable);
+    await expect(d.send("ask", { connectionId: "gone" })).rejects.toThrow(
+      "That account isn't shown here anymore.",
+    );
+    expect(grantsSent(d.viewer)).toHaveLength(before);
+    expect(d.accessOf(d.ledger)).toBeUndefined();
+  });
+
+  for (const mode of ["ask", "off"] as const)
+    it(`#4244: ${mode === "ask" ? "an Ask" : "an Off"} whose answer is lost is never sent again, and the next connection shows what was recorded`, async () => {
+      const d = await desk();
+      const start = mode === "ask" ? "off" : "ask";
+      if (start === "ask") {
+        await d.send("ask");
+        await shows(d, "ask");
+      }
+      const before = grantsSent(d.viewer).length;
+      // The engine takes it, and the connection drops before the app reads the answer.
+      d.viewer.hold.when = (frame) => frame.t === "result";
+      d.viewer.hold.onHeld = () => d.viewer.sockets.at(-1)!.socket.terminate();
+      await expect(d.send(mode)).rejects.toMatchObject({ name: "OutcomeUnknownError" });
+      d.viewer.hold.when = null;
+      delete d.viewer.hold.onHeld;
+      await until(d.viewer.client, (state) => state.connection.status === "reconnecting");
+      d.viewer.clock.advance(RETRY_FIRST_MS);
+      await until(d.viewer.client, (state) => state.connection.status === "connected");
+      await until(d.viewer.client, (state) => state.connections?.accounts[0]);
+      await shows(d, mode === "ask" ? "ask" : undefined);
+      expect(grantsSent(d.viewer).slice(before)).toHaveLength(1);
+      // The other way goes on the new connection, once.
+      await d.send(start);
+      await shows(d, start === "ask" ? "ask" : undefined);
+      expect(grantsSent(d.viewer).slice(before)).toHaveLength(2);
+    });
+
+  it("#4244: the emails a bot asked to send are read with their recorded outcomes, apart from its other attempts", async () => {
+    const outcomes = ["ok", "failed", "denied", "asked", "blocked", "pending"];
+    const tried = { connectionId: "", botId: "", botSequence: 0 };
+    const d = await desk({
+      reshape: (frame) => {
+        const value = frame.value as { entries?: Record<string, unknown>[] } | undefined;
+        if (frame.t !== "answer" || !value?.entries) return;
+        const entry = {
+          ...tried,
+          at: 50,
+          agent: "codex",
+          count: 0,
+          itemIds: [],
+        };
+        value.entries = [
+          ...outcomes.map((outcome, at) => ({
+            ...entry,
+            id: 20 - at,
+            capability: "send",
+            outcome,
+          })),
+          // Another bot has this one's id now: it is never named.
+          { ...entry, id: 9, capability: "send", outcome: "ok", botSequence: -1 },
+          { ...entry, id: 8, capability: "read", outcome: "ok" },
+          { ...entry, id: 7, capability: "bot.remove", outcome: "ok" },
+          { ...entry, id: 6, capability: "send", outcome: "ok", at: 10 },
+        ];
+      },
+    });
+    const { botSequence } = d.viewer.client.bot(d.ledger)!;
+    Object.assign(tried, { connectionId: d.connectionId, botId: d.ledger, botSequence });
+    const before = grantsSent(d.viewer).length;
+    const asked = { connectionId: d.connectionId, since: 20, stamp: d.stamp() };
+    const sends = await d.viewer.apply({ type: "readGoogleSendActivity", ...asked });
+    expect(sends.map(({ id, outcome }) => [id, outcome])).toEqual([
+      ...outcomes.map((outcome, at) => [20 - at, outcome]),
+      [9, "ok"],
+    ]);
+    expect(sends.every((each) => each.ability === "send")).toBe(true);
+    expect(sends.map((each) => each.botName)).toEqual([...outcomes.map(() => "Ledger"), null]);
+    // The other read never carries one, so a screen drawn before it shows what it did.
+    const others = await d.viewer.apply({ type: "readGoogleActivity", ...asked });
+    expect(others.map(({ id, ability }) => [id, ability])).toEqual([[8, "read"]]);
+    expect(grantsSent(d.viewer)).toHaveLength(before);
+  });
+
+  /** Each `grant.remove` the app sent, on every connection. */
+  const removesSent = (viewer: Peer) =>
+    viewer.sockets
+      .flatMap((each) => each.sent)
+      .filter((frame) => frame.kind === "grant.remove")
+      .map((frame) => frame.payload);
+  /** The next connection after a drop, once its own shell has the accounts. */
+  const redial = async ({ client, clock }: Peer) => {
+    await until(client, (state) => state.connection.status === "reconnecting");
+    clock.advance(RETRY_FIRST_MS);
+    await until(client, (state) => state.connection.status === "connected");
+    await until(client, (state) => state.connections?.accounts[0]);
+  };
+
+  it("#4026: Remove takes everything one bot has on one account, Ask included, in one command, and says what went", async () => {
+    const d = await desk();
+    const club = await d.signIn("club@example.com");
+    await d.access("allow", "read");
+    await d.access("allow", "calendar-read");
+    await d.send("ask");
+    await d.send("ask", { botId: d.harbour });
+    await d.send("ask", { connectionId: club });
+    await until(d.viewer.client, () => d.accessOf(d.ledger, club)?.send === "ask");
+    const others = () => [d.accessOf(d.harbour), d.accessOf(d.ledger, club)];
+    const kept = others();
+    expect(kept.map((each) => each?.send)).toEqual(["ask", "ask"]);
+    const before = grantsSent(d.viewer).length;
+    const reviewed = d.reviewed();
+
+    const went = await d.remove();
+    expect([...went].sort()).toEqual(["calendar-read", "draft", "read", "send"]);
+    await until(d.viewer.client, () => d.accessOf(d.ledger) === undefined);
+    expect(grantsSent(d.viewer)).toHaveLength(before + 1);
+    expect(removesSent(d.viewer)).toEqual([
+      { connectionId: d.connectionId, botId: d.ledger, reviewed },
+    ]);
+    // The same account's other bot, and this bot's other account, keep what they had.
+    expect(others()).toEqual(kept);
+    // With nothing left, the engine's answer names nothing.
+    expect(await d.remove()).toEqual([]);
+  });
+
+  it("#4026: after the bot changes, a Remove on the older look is refused, and one on the new look takes its stale Ask", async () => {
+    const d = await desk();
+    await d.access("allow", "read");
+    await d.send("ask");
+    await shows(d, "ask");
+    const old = d.reviewed();
+    await d.viewer.client.command("bot.update", { botId: d.ledger, agent: "claude" });
+    await shows(d, "stale");
+    await expect(d.remove({ reviewed: old })).rejects.toThrow("The bot or account has changed.");
+    expect(d.accessOf(d.ledger)).toMatchObject({ renew: ["read"], send: "stale", stored: true });
+    expect([...(await d.remove())].sort()).toEqual(["draft", "read", "send"]);
+    await until(d.viewer.client, () => d.accessOf(d.ledger) === undefined);
+  });
+
+  it("#4026: a Remove on a look from before the account changed, or for a bot that isn't there, takes nothing", async () => {
+    const d = await desk();
+    await d.send("ask");
+    await shows(d, "ask");
+    const old = d.reviewed();
+    await d.access("allow", "read", d.harbour);
+    await until(d.viewer.client, () => d.accessOf(d.harbour)?.allowed.includes("read"));
+    await expect(d.remove({ reviewed: old })).rejects.toThrow("The bot or account has changed.");
+    await expect(d.remove({ botId: "no-such-bot" })).rejects.toThrow(
+      "The account or bot is unavailable.",
+    );
+    expect(d.accessOf(d.ledger)?.send).toBe("ask");
+    expect(d.accessOf(d.harbour)?.allowed).toEqual(["read"]);
+  });
+
+  it("#4026: a paired device, another connection's look, an account not shown and an engine that says nothing of grants send no Remove", async () => {
+    let older = false;
+    const d = await desk({
+      reshape: (frame) => {
+        if (!older || frame.t !== "shell") return;
+        for (const row of (frame.connections ?? []) as Record<string, unknown>[])
+          delete row.confirmed;
+      },
+    });
+    await d.send("ask");
+    await shows(d, "ask");
+    const { code } = (await d.viewer.client.call("device.code.create", {})) as { code: string };
+    const phone = await peer(d.host.address, { pair: { code, name: "Phone" } });
+    await until(phone.client, (state) => state.connection.status === "connected");
+    const { gatewayId, target, hello } = phone.client.state.connection;
+    await expect(
+      phone.apply({
+        type: "removeGoogleAccess",
+        connectionId: d.connectionId,
+        botId: d.ledger,
+        reviewed: d.reviewed(),
+        stamp: { gatewayId, target, hello },
+      }),
+    ).rejects.toBeInstanceOf(NotAvailable);
+    expect(removesSent(phone)).toEqual([]);
+
+    const drawn = d.stamp();
+    await expect(d.remove({ stamp: { ...drawn, hello: drawn.hello - 1 } })).rejects.toThrow();
+    await expect(d.remove({ connectionId: "gone" })).rejects.toThrow(
+      "That account isn't shown here anymore.",
+    );
+    older = true;
+    d.viewer.sockets.at(-1)!.socket.terminate();
+    await redial(d.viewer);
+    await expect(d.remove({ stamp: drawn })).rejects.toThrow();
+    await expect(d.remove()).rejects.toBeInstanceOf(NotAvailable);
+    expect(removesSent(d.viewer)).toEqual([]);
+    expect(d.accessOf(d.ledger)?.stored).toBe(true);
+  });
+
+  it("#4026: Remove still works in a build that offers no sign-in group, on an account shown as unconfirmed and signed out", async () => {
+    const d = await desk();
+    await d.access("allow", "calendar-read");
+    await d.send("ask");
+    await shows(d, "ask");
+    await d.host.close();
+    const host = await engine([], { home: d.host.home, google: { ...d.google, groups: [] } });
+    const viewer = await peer(host.address, {
+      reshape: (frame) => {
+        if (frame.t !== "shell") return;
+        for (const row of (frame.connections ?? []) as Record<string, unknown>[])
+          Object.assign(row, { confirmed: false, state: "needs-reconnect" });
+      },
+    });
+    const { client } = viewer;
+    const account = await until(client, (state) => state.connections?.accounts[0]);
+    expect(account).toMatchObject({
+      confirmed: false,
+      state: "needs-reconnect",
+      grantsKnown: true,
+    });
+    expect(client.state.connection.googleMail).toBe(false);
+    const { gatewayId, target, hello } = client.state.connection;
+    const went = await viewer.apply({
+      type: "removeGoogleAccess",
+      connectionId: d.connectionId,
+      botId: d.ledger,
+      reviewed: client.state.connections!.reviewed,
+      stamp: { gatewayId, target, hello },
+    });
+    expect([...went].sort()).toEqual(["calendar-read", "draft", "send"]);
+    await until(client, (state) => state.connections?.accounts[0]?.bots.length === 0);
+  });
+
+  for (const recorded of [true, false])
+    it(`#4026: a Remove cut off ${recorded ? "after" : "before"} the engine took it is unknown and never sent again, and the next connection shows what the engine holds`, async () => {
+      const waiting = Promise.withResolvers<void>();
+      let withheld = recorded;
+      const d = await desk({
+        withhold: (frame) => {
+          if (withheld || frame.kind !== "grant.remove") return false;
+          withheld = true;
+          waiting.resolve();
+          return true;
+        },
+      });
+      await d.send("ask");
+      await shows(d, "ask");
+      const { hold, sockets } = d.viewer;
+      if (recorded) {
+        hold.when = (frame) => frame.t === "result";
+        hold.onHeld = () => waiting.resolve();
+      }
+      const removing = d.remove();
+      void removing.catch(() => {});
+      await waiting.promise;
+      sockets.at(-1)!.socket.terminate();
+      await expect(removing).rejects.toMatchObject({ name: "OutcomeUnknownError" });
+      hold.when = null;
+      delete hold.onHeld;
+      await redial(d.viewer);
+      // The first connection's answer, arriving now, changes nothing.
+      const late = hold.frames.splice(0);
+      expect(late).toHaveLength(recorded ? 1 : 0);
+      for (const frame of late) frame.deliver();
+      await shows(d, recorded ? undefined : "ask");
+      expect(removesSent(d.viewer)).toHaveLength(1);
+      // Pressed again on the new look, it goes once more, and the answer is what was left to take.
+      expect([...(await d.remove())].sort()).toEqual(recorded ? [] : ["draft", "send"]);
+      expect(removesSent(d.viewer)).toHaveLength(2);
     });
 });

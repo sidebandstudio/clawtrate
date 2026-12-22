@@ -3,12 +3,14 @@ import {
   callFromStep,
   cutRow,
   engineRowTitle,
+  firstUnseen,
   jsonTextLength,
   HELD_MARK,
   initialState,
   isPersonsOwn,
   kindPhrase,
   lineOf,
+  MAX_PLUGIN_DETAIL_CHARS,
   recentActions,
   replyRow,
   retryPlan,
@@ -27,7 +29,12 @@ import {
   type StoredEvent,
   type WorkItem,
 } from "@clawtrate/engine/wire";
-import type { AgentEvent, WorkItemEvent } from "@clawtrate/agents";
+import {
+  CARD_TEXT_MAX_CHARS,
+  cardText,
+  type AgentEvent,
+  type WorkItemEvent,
+} from "@clawtrate/agents";
 import { describe, expect, it } from "vitest";
 import { TurnUpdates } from "../../agents/src/acp/updates.ts";
 import { Translator } from "../../agents/src/claude/events.ts";
@@ -1029,6 +1036,43 @@ describe("approvals", () => {
       );
     }
   });
+
+  it("#4168: an engine tool's card carries the whole text the engine kept, and says when it was cut", () => {
+    const text = "Water the beds.\nThen the pots.";
+    expect(approvalCard(ask(o("accept", "decline"), { text }), null).plugin).toMatchObject({
+      detail: text,
+    });
+    expect(approvalCard(ask(o("accept", "decline")), null).plugin).toMatchObject({
+      detail: null,
+    });
+    expect(approvalCard(ask(o("accept", "decline")), null).plugin).not.toHaveProperty("detailCut");
+    const cut = ask(o("accept", "decline"), { text: "x".repeat(20_000), textCut: true });
+    expect(approvalCard(cut, null).plugin).toMatchObject({ detailCut: true });
+    // A card holds all the engine keeps.
+    expect(MAX_PLUGIN_DETAIL_CHARS).toBe(CARD_TEXT_MAX_CHARS);
+  });
+
+  it("#4168: a card carries a message of any length whenever the app would write part of it as a code", () => {
+    for (const char of [
+      "\u0007",
+      "\u00AD",
+      "\u034F",
+      "\u200B",
+      "\u200D\u200D",
+      "\u202E",
+      "\u2028",
+      "\u2800",
+      "\u3164",
+      "\uFE0F\uFE0F",
+      "\u{E0041}",
+      "\u{E0100}\u{E0100}",
+    ]) {
+      const message = `Hi${char}Bo`;
+      expect(firstUnseen(message)).toBeDefined();
+      expect(cardText("message_bot", { bot: "Bo", message })).toEqual({ text: message });
+    }
+    expect(cardText("message_bot", { bot: "Bo", message: "Hi Bo" })).toBeUndefined();
+  });
 });
 
 describe("the shell and the connection", () => {
@@ -1157,8 +1201,8 @@ describe("the shell and the connection", () => {
     expect(connection).toMatchObject({
       status: "connected",
       gatewayId: "engine",
-      canWrite: true,
-      canAdmin: false,
+      canOperate: true,
+      canManage: false,
       connectedAt: 9,
       hello: 1,
       pushKinds: false,

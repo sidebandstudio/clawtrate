@@ -1,5 +1,5 @@
-// Settings › Computers on the engine: the computers that run its bots, read from a real engine in
-// this process, a code for another to join, and Remove.
+// Settings › Computers on the engine: the computers that run its bots, as a real engine in this
+// process sends them with the shell, a code for another to join, and Remove.
 import { ENGINE_PROTOCOL } from "@clawtrate/engine";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -24,7 +24,7 @@ describe("the computers that run the engine's bots", () => {
     const { address } = await engine([]);
     const me = await peer(address);
     await connected(me.client);
-    expect(await me.apply({ type: "workMachines" })).toEqual({ kind: "listed", machines: [] });
+    await vi.waitFor(() => expect(me.client.state.workMachines).toEqual([]));
 
     const made = await me.apply({ type: "workCode" });
     expect(made).toMatchObject({
@@ -35,10 +35,8 @@ describe("the computers that run the engine's bots", () => {
     const { socket, welcome } = await join(address, made.kind === "made" ? made.code : "");
     expect(welcome).toMatchObject({ t: "welcome", scopes: ["work"] });
 
-    const listed = await me.apply({ type: "workMachines" });
-    expect(listed).toEqual({
-      kind: "listed",
-      machines: [
+    await vi.waitFor(() =>
+      expect(me.client.state.workMachines).toEqual([
         {
           id: expect.any(String),
           name: "MacBook Air",
@@ -46,14 +44,14 @@ describe("the computers that run the engine's bots", () => {
           connected: true,
           bots: [],
         },
-      ],
-    });
+      ]),
+    );
 
-    const machineId = listed.kind === "listed" ? listed.machines[0]!.id : "";
+    const machineId = me.client.state.workMachines![0]!.id;
     const closed = new Promise((resolve) => socket.once("close", resolve));
     expect(await me.apply({ type: "workMachineRemove", machineId })).toEqual({ kind: "removed" });
     await closed;
-    expect(await me.apply({ type: "workMachines" })).toEqual({ kind: "listed", machines: [] });
+    await vi.waitFor(() => expect(me.client.state.workMachines).toEqual([]));
     // One that is gone already changes nothing, and says so.
     expect(await me.apply({ type: "workMachineRemove", machineId })).toEqual({ kind: "failed" });
   });
@@ -65,11 +63,10 @@ describe("the computers that run the engine's bots", () => {
     const made = await me.apply({ type: "workCode" });
     const { socket } = await join(address, made.kind === "made" ? made.code : "");
     socket.terminate();
-    await vi.waitFor(async () =>
-      expect(await me.apply({ type: "workMachines" })).toMatchObject({
-        kind: "listed",
-        machines: [{ name: "MacBook Air", connected: false, lastSeenAt: expect.any(Number) }],
-      }),
+    await vi.waitFor(() =>
+      expect(me.client.state.workMachines).toMatchObject([
+        { name: "MacBook Air", connected: false, lastSeenAt: expect.any(Number) },
+      ]),
     );
   });
 });

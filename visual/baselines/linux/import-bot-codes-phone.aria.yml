@@ -1,0 +1,97 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "More for Otto"
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+              - button "More for Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+              - button "More for Rotate the logs on every machine in the rack before the disks fill up again"
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+              - button "More for Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+              - button "More for Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "More for Juniper"
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "More for Marlow"
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "More for Pip"
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "More for Quartermaster of the Family Calendar and Errands"
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- dialog "Add Wren?":
+  - banner:
+    - heading "Add Wren?" [level=2]
+    - button "Close"
+  - text: Name
+  - textbox "Name": Wren
+  - text: What is it for?
+  - paragraph: This has characters that don't show, or that change the order of the text. Each is written here as its code, such as [U+202E]. Wren gets the text as it is.
+  - text: Keeps the [U+202E]garden[U+202C] notes.
+  - paragraph: "Label: Gar[U+202E]den · wren.clawtrate-bot.json. The file says it was written by Clawtrate 0.4.0."
+  - paragraph: "What it's for and How it works will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot."
+  - paragraph:
+    - text: How it works · 1 line
+    - button "Hide" [expanded]
+    - button "About How it works"
+  - paragraph: This has characters that don't show, or that change the order of the text. Each is written here as its code, such as [U+202E]. Wren gets the text as it is.
+  - text: Water on [U+202E]Tuesdays[U+202C].
+  - heading "Files it comes with" [level=3]
+  - paragraph: Wren reads these when they help, so look through them first. They can't change what Wren is allowed to do.
+  - paragraph:
+    - text: order.txt · 24 bytes
+    - button "Hide order.txt" [expanded]: Hide
+  - paragraph: This has characters that don't show, or that change the order of the text. Each is written here as its code, such as [U+202E]. Wren gets the text as it is.
+  - text: Pay [U+202E]001[U+202C] euros.[U+200B]
+  - paragraph:
+    - text: packing-notes.md · 36 bytes
+    - button "Show packing-notes.md": Show
+  - group: Settings · 3 to write
+  - group: Not created · a Clawtrate file never carries these
+  - contentinfo:
+    - button "Cancel"
+    - button "Add Bot"
+  - status: Showing what the file would create
+- status

@@ -82,8 +82,8 @@ const connection: ConnectionState = {
   gatewayId: "gw",
   target: 1,
   connectedAt: 9,
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   engine: true,
   computer: "this Mac",
 };

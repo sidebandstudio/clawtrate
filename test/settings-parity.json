@@ -10,6 +10,7 @@
     "setBotJob": "set_job",
     "setBotModel": "set_bot_model",
     "setBotPermissions": "set_asking",
+    "signInAgent": "sign_in_agent",
     "writeBotInstruction": "set_instructions"
   },
   "notYet": [
@@ -41,6 +42,7 @@
     "otherComputerForget",
     "otherComputerPhoneCode",
     "otherComputerRead",
+    "otherComputerRename",
     "otherComputerUse",
     "pairedDeviceRemove",
     "pairedDeviceRename",
@@ -65,7 +67,6 @@
     "setNewBotsStart",
     "setTurnLimit",
     "sharingOff",
-    "signInAgent",
     "stopAgentSignIn",
     "updateEngine",
     "useBotHome",
@@ -97,6 +98,7 @@
   ],
   "person": [
     "addBotReference",
+    "moveBot",
     "removeBotReference",
     "sendAgentSignInCode",
     "setGoogleAccess",

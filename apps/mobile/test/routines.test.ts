@@ -103,7 +103,7 @@ function fixture(admin = false): ClawtrateState {
       ...initialState.connection,
       status: "connected",
       scopes: admin ? ["operator.admin"] : ["operator.read"],
-      canAdmin: admin,
+      canManage: admin,
       target: 5,
       connectedAt: NOW,
       gatewayId: "notes-gateway",
@@ -282,7 +282,7 @@ it("F-351: a read-only, stale or moved routine cannot start and a late answer st
   const start = labels("Run now")[0]!.props.onPress;
   send.mockClear();
   for (const patch of [
-    { canAdmin: false },
+    { canManage: false },
     { gatewayId: "other" },
     { target: 6 },
     { connectedAt: NOW + 1 },
@@ -908,7 +908,7 @@ it("F-252: a stale switch sends nothing after the grant, gateway, target or list
   await render(state);
   const flip = switchNode().props.onIsOnChange;
   for (const patch of [
-    { canAdmin: false },
+    { canManage: false },
     { gatewayId: "other" },
     { target: 6 },
     { connectedAt: NOW + 1 },

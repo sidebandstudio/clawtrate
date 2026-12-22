@@ -46,7 +46,6 @@ import {
   type PhoneCodeAnswer,
   type PhoneCodeRead,
   type PairedDevicesRead,
-  type WorkMachinesRead,
   type PhoneCodeRemoval,
   type RunRawRead,
   type TaskActivity,
@@ -1040,7 +1039,7 @@ export function createFixtureBridge(
             scopes: write
               ? ["operator.read", "operator.write", "operator.approvals", "operator.questions"]
               : ["operator.read"],
-            canWrite: write,
+            canOperate: write,
             canAnswer: write,
             canApprove: write,
           },
@@ -1231,7 +1230,7 @@ export function createFixtureBridge(
       sent.push(command);
       if (!sameStamp(command.stamp, gatewayStamp(state.connection)))
         throw new Error("This change was made for another gateway, so nothing was sent.");
-      if (!state.connection.canAdmin) throw new Error("Changing a bot's job needs admin access.");
+      if (!state.connection.canManage) throw new Error("Changing a bot's job needs admin access.");
       const job = cleanJob(command.job);
       if (!job) throw new Error(NEEDS_A_JOB);
       jobs = { ...jobs, [command.botId]: job };
@@ -1339,7 +1338,7 @@ export function createFixtureBridge(
     // A skill note's undo (F-560): the gateway's answer, for a connection with admin access.
     if (command.type === "undoSkillChange") {
       sent.push(command);
-      if (!state.connection.canAdmin) throw new Error("missing scope: operator.admin");
+      if (!state.connection.canManage) throw new Error("missing scope: operator.admin");
       return { undone: true };
     }
     if (
@@ -1348,7 +1347,7 @@ export function createFixtureBridge(
       command.type === "writeMemory"
     ) {
       sent.push(command);
-      if (command.type === "writeMemory" && !state.connection.canAdmin)
+      if (command.type === "writeMemory" && !state.connection.canManage)
         throw new Error("Changing memory requires admin access.");
       return memory(command);
     }
@@ -1363,14 +1362,14 @@ export function createFixtureBridge(
       command.type === "addMemoryItem"
     ) {
       sent.push(command);
-      if (command.type !== "listMemoryItems" && !state.connection.canAdmin)
+      if (command.type !== "listMemoryItems" && !state.connection.canManage)
         throw new Error("Changing memory requires admin access.");
       return memoryItems(command);
     }
     if (SKILL_COMMANDS.includes(command.type)) {
       sent.push(command);
       const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";
-      if (writes && !state.connection.canAdmin)
+      if (writes && !state.connection.canManage)
         throw new Error("Changing skills requires admin access.");
       const answer = await skills(command as Parameters<typeof skills>[0]);
       if (command.type === "addBotSkill" || command.type === "removeBotSkill")
@@ -1380,7 +1379,7 @@ export function createFixtureBridge(
     if (REFERENCE_COMMANDS.includes(command.type)) {
       sent.push(command);
       const writes = command.type === "addBotReference" || command.type === "removeBotReference";
-      if (writes && !state.connection.canAdmin)
+      if (writes && !state.connection.canManage)
         throw new Error("Changing a bot's files requires admin access.");
       return references.run(command as Parameters<typeof references.run>[0]);
     }
@@ -1492,8 +1491,11 @@ export function createFixtureBridge(
     // scene with some answers it itself.
     if (command.type === "importHomes") return [];
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
-    if (command.type === "readChatPicture")
-      return pictureAnswer(command.artifactId, command.offset);
+    if (command.type === "readChatPicture") {
+      // At once, as many checks draw a picture and never wait for it, unless a test holds it.
+      const read = pictureAnswer(command.artifactId, command.offset);
+      return new Promise((resolve) => timers.atOnce(() => resolve(read)));
+    }
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
     if (command.type === "readChatFile") {
       // After a deferred step, so a test can hold a file's read and see it loading.
@@ -2188,12 +2190,6 @@ export function createFixtureBridge(
       case "pairedDeviceRemove": {
         sent.push({ ...command });
         return { kind: "done" } as unknown as BridgeResultFor<C>;
-      }
-      // No computer runs this engine's bots. A scene with its own answers these itself.
-      case "workMachines": {
-        sent.push({ ...command });
-        const read: WorkMachinesRead = { kind: "listed", machines: [] };
-        return read as unknown as BridgeResultFor<C>;
       }
       default:
         // The live scenes answer their own commands (takeBackMessage, sendAgain, sendMessage).

@@ -3,6 +3,8 @@
 import {
   MAX_MESSAGE_COMMAND_ID_CHARS,
   ENGINE_TOOL_NAME,
+  MAX_ASKED_BOT_CHARS,
+  MAX_ASKED_CHARS,
   MAX_ENGINE_TITLE_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
   recoveryOf,
@@ -63,26 +65,48 @@ const startedId = (value: unknown): value is string =>
 const isTargetState = (value: unknown): value is NonNullable<WorkItem["targetState"]> =>
   value === "open" || value === "archived" || value === "gone";
 
+const isTargetEnd = (value: unknown): value is NonNullable<WorkItem["targetEnd"]> =>
+  value === "replied" || value === "failed" || value === "stopped";
+
 /** An item's started task and that task's first turn as an event names them; nothing for others. */
 const startedTask = (
   payload: Payload,
-): Pick<WorkItem, "startedTaskId" | "startedTurnId" | "messagedBotId" | "targetState"> =>
+): Pick<
+  WorkItem,
+  "startedTaskId" | "startedTurnId" | "messagedBotId" | "targetState" | "targetEnd"
+> =>
   startedId(payload.startedTaskId)
     ? {
         startedTaskId: payload.startedTaskId,
         ...(startedId(payload.messagedBotId) ? { messagedBotId: payload.messagedBotId } : {}),
         ...(isTargetState(payload.targetState) ? { targetState: payload.targetState } : {}),
+        ...(isTargetEnd(payload.targetEnd) ? { targetEnd: payload.targetEnd } : {}),
         ...(startedId(payload.startedTurnId) ? { startedTurnId: payload.startedTurnId } : {}),
       }
     : {};
 
 /**
- * An item's call of the engine's own tool, its title and whether it found its item already there,
- * as an event names them; nothing for any other, and a title or `existed` only with its tool.
+ * `item` with what a `message_bot` call asked as this event says it. Each event says it anew: the
+ * bot it named goes once a task is started, and an event that says nothing leaves nothing.
+ */
+const asking = (item: WorkItem, { asked, askedBot }: Payload): WorkItem => {
+  const next = { ...item };
+  delete next.asked;
+  delete next.askedBot;
+  if (typeof asked !== "string" || asked === "" || asked.length > MAX_ASKED_CHARS) return next;
+  const named =
+    typeof askedBot === "string" && askedBot !== "" && askedBot.length <= MAX_ASKED_BOT_CHARS;
+  return { ...next, asked, ...(named ? { askedBot } : {}) };
+};
+
+/**
+ * An item's call of the engine's own tool, its title, whether it found its item already there and
+ * whether it was refused, as an event names them; nothing for any other, and the rest only with its
+ * tool.
  */
 const engineCallOf = (
   payload: Payload,
-): Pick<WorkItem, "engineTool" | "engineTitle" | "existed"> => {
+): Pick<WorkItem, "engineTool" | "engineTitle" | "existed" | "refused"> => {
   const tool = payload.engineTool;
   if (typeof tool !== "string" || !ENGINE_TOOL_NAME.test(tool)) return {};
   const title = payload.engineTitle;
@@ -92,6 +116,7 @@ const engineCallOf = (
     engineTool: tool,
     ...(titled ? { engineTitle: title } : {}),
     ...(payload.engineExisted === true ? { existed: true } : {}),
+    ...(payload.engineRefused === true ? { refused: true } : {}),
   };
 };
 
@@ -128,6 +153,8 @@ function queuedTurn(event: StoredEvent, id: string, messageId: string): Turn {
     resetsAt: null,
     stopReason: null,
     handed: event.payload.handed === true,
+    // Bound as it was queued: what it waits for, whatever its bot moves to since.
+    ...(typeof event.payload.worksOn === "string" && { worksOn: event.payload.worksOn }),
   };
 }
 
@@ -487,6 +514,15 @@ export const PROJECT: Record<string, Projector> = {
       ...(typeof event.payload.model === "string" ? { model: event.payload.model } : {}),
       handed: handedBy(event.payload, turn),
     })),
+  // Begun on a machine whose link went before its message was given: it waits for that machine
+  // again, as a message sent while it was away does, and nothing of it ran.
+  "turn.requeued": (record, event) =>
+    editTurn(record, text(event.payload, "turnId"), (turn) => ({
+      ...turn,
+      status: "queued",
+      startedAt: null,
+      canSteer: false,
+    })),
   // A put-back turn's new attempt began: nothing an earlier attempt streamed stays, as its replies
   // are under ids of the attempt's own (`<turn>~<attempt>/…`, the first attempt's `<turn>/…`).
   "turn.resumed"(record, event) {
@@ -517,7 +553,13 @@ export const PROJECT: Record<string, Projector> = {
     const items = change(
       record.items,
       (item) => item.startedTaskId === payload.taskId,
-      (item): WorkItem => ({ ...item, targetState }),
+      (item): WorkItem => {
+        const next = { ...item, targetState };
+        // Deleted, its run goes with it, as a reread says.
+        if (targetState === "gone") delete next.targetEnd;
+        else if (isTargetEnd(payload.targetEnd)) next.targetEnd = payload.targetEnd;
+        return next;
+      },
     );
     return items === record.items ? record : { ...record, items };
   },
@@ -525,19 +567,28 @@ export const PROJECT: Record<string, Projector> = {
    * What a person's Stop of the turn did to a run its `message_bot` call started: kept in the
    * order first told, each later word replacing its own.
    */
-  "handoff.stop": (record, event) =>
-    editTurn(record, text(event.payload, "turnId"), (turn) => {
-      const told = {
-        taskId: text(event.payload, "taskId"),
-        botId: text(event.payload, "botId"),
-        stop: event.payload.stop as HandoffStop,
-      };
+  "handoff.stop"(record, event) {
+    const told = {
+      taskId: text(event.payload, "taskId"),
+      botId: text(event.payload, "botId"),
+      stop: event.payload.stop as HandoffStop,
+    };
+    const next = editTurn(record, text(event.payload, "turnId"), (turn) => {
       const known = turn.handoffs ?? [];
       const handoffs = known.some((each) => each.taskId === told.taskId)
         ? known.map((each) => (each.taskId === told.taskId ? told : each))
         : [...known, told];
       return { ...turn, handoffs };
-    }),
+    });
+    if (told.stop !== "cancelled") return next;
+    // Cancelled before it began, that run has no end of its own to be told.
+    const items = change(
+      next.items,
+      (item) => item.startedTaskId === told.taskId,
+      (item): WorkItem => ({ ...item, targetEnd: "stopped" }),
+    );
+    return items === next.items ? next : { ...next, items };
+  },
   /** With `reason` `limit` when the engine stopped it at its turn limit, not a person. */
   "turn.stopping": (record, event) =>
     editTurn(record, text(event.payload, "turnId"), (turn) => ({
@@ -573,7 +624,11 @@ export const PROJECT: Record<string, Projector> = {
       items: change(
         ended.items,
         (item) => item.turnId === turnId && item.status === "running",
-        (item) => ({ ...item, status: "interrupted", endedAt: event.occurredAt }),
+        // What it asked goes with it unless it had started the bot's task, as a reread says.
+        (item) => {
+          const next = { ...item, status: "interrupted", endedAt: event.occurredAt };
+          return item.startedTaskId === undefined ? asking(next, {}) : next;
+        },
       ),
       requests: change(
         ended.requests,
@@ -740,7 +795,7 @@ export const PROJECT: Record<string, Projector> = {
         record.items,
         (item) => item === known,
         (item) => ({
-          ...item,
+          ...asking(item, payload),
           ...fields,
           ...(item.engineTool === undefined ? engine : {}),
           ...(item.engineTool !== undefined &&
@@ -754,6 +809,11 @@ export const PROJECT: Record<string, Projector> = {
           engine.existed === true
             ? { existed: true as const }
             : {}),
+          ...(item.engineTool !== undefined &&
+          engine.engineTool === item.engineTool &&
+          engine.refused === true
+            ? { refused: true as const }
+            : {}),
           ...(item.endedAt === undefined ? ended : {}),
         }),
       );
@@ -763,15 +823,18 @@ export const PROJECT: Record<string, Projector> = {
       0,
       ...record.items.filter((i) => i.turnId === turnId).map((i) => i.ordinal),
     );
-    const item: WorkItem = {
-      id,
-      turnId,
-      taskId: event.taskId ?? "",
-      ...fields,
-      ...engine,
-      ordinal: last + 1,
-      ...(running ? { startedAt: event.occurredAt } : ended),
-    };
+    const item = asking(
+      {
+        id,
+        turnId,
+        taskId: event.taskId ?? "",
+        ...fields,
+        ...engine,
+        ordinal: last + 1,
+        ...(running ? { startedAt: event.occurredAt } : ended),
+      },
+      payload,
+    );
     return { ...record, items: [...record.items, item] };
   },
   "request.changed"(record, event) {
@@ -797,6 +860,8 @@ export const PROJECT: Record<string, Projector> = {
         createdAt: event.occurredAt,
         ...(payload.action === undefined ? {} : { action: payload.action as RequestAction }),
         ...(typeof payload.itemId === "string" ? { itemId: payload.itemId } : {}),
+        ...(typeof payload.text === "string" ? { text: payload.text } : {}),
+        ...(payload.textCut === true ? { textCut: true as const } : {}),
       };
       next = { ...record, requests: [...record.requests, request] };
     } else if (action?.mail !== undefined) {

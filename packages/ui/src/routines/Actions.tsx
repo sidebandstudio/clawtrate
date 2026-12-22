@@ -36,8 +36,8 @@ export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore"
   return connection.routineRestore === true;
 }
 
-export function canAdmin(connection: ConnectionState): boolean {
-  return connection.status === "connected" && connection.canAdmin;
+export function canManage(connection: ConnectionState): boolean {
+  return connection.status === "connected" && connection.canManage;
 }
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));

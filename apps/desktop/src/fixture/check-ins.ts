@@ -190,7 +190,7 @@ export function checkInCommands(params: CheckInParams) {
         );
         return Promise.resolve();
       case "saveCheckIn": {
-        if (!get().connection.canAdmin)
+        if (!get().connection.canManage)
           return Promise.reject(new Error("Changing check-ins needs admin access."));
         if (!sameStamp(command.stamp, gatewayStamp(get().connection)))
           return Promise.reject(

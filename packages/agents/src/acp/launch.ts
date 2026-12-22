@@ -29,11 +29,13 @@ export interface AcpAgent {
   readonly canResumeAfterRestart: boolean;
   /**
    * The environment that binds every model call of the program to `model`, for this process only;
-   * undefined when `model` cannot be bound. An agent without one is not bound.
+   * undefined when `model` cannot be bound. An agent without one is not bound. `engineAsks`: the
+   * engine's own tools it asks about itself, so the program doesn't.
    */
   readonly bind?: (
     model: string,
     permissionMode?: PermissionMode,
+    engineAsks?: readonly string[],
   ) => Readonly<Record<string, string>> | undefined;
   /**
    * The permission modes the binding holds the program to: given one, every call asks as it says,

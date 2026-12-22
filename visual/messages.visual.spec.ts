@@ -735,7 +735,7 @@ test.describe("message actions", () => {
       ).clawtrateFixture;
       fixture.setState((state) => ({
         ...state,
-        connection: { ...(state.connection as object), canWrite: false },
+        connection: { ...(state.connection as object), canOperate: false },
       }));
     });
     await expect(actions.getByRole("button")).toHaveCount(1);
@@ -1037,7 +1037,7 @@ test.describe("message actions", () => {
       ).clawtrateFixture;
       fixture.setState((state) => ({
         ...state,
-        connection: { ...(state.connection as object), canWrite: false },
+        connection: { ...(state.connection as object), canOperate: false },
       }));
     });
     const quote = page.getByTestId("reply-quote");
@@ -1069,7 +1069,7 @@ test.describe("message actions", () => {
       ).clawtrateFixture;
       fixture.setState((state) => ({
         ...state,
-        connection: { ...(state.connection as object), canWrite: false },
+        connection: { ...(state.connection as object), canOperate: false },
       }));
     });
     await expect(thread.getByTestId("thread-input")).toHaveCount(0);
@@ -1887,7 +1887,7 @@ for (const width of [320, 390]) {
         ).clawtrateFixture;
         fixture.setState((state) => ({
           ...state,
-          connection: { ...state.connection, canWrite: true },
+          connection: { ...state.connection, canOperate: true },
         }));
       });
       const buttons = actions.getByRole("button");
@@ -2061,8 +2061,8 @@ for (const width of [320, 390]) {
         await settle(page);
 
         const links = [
-          message.getByRole("link"),
-          page.locator('[data-message="row-next"]').getByRole("link"),
+          message.locator(".bubble").getByRole("link"),
+          page.locator('[data-message="row-next"] .bubble').getByRole("link"),
         ];
         const points = await Promise.all(links.map(ownedLinkPoints));
         for (const owned of points) expect(owned.length).toBeGreaterThan(0);
@@ -2364,7 +2364,7 @@ for (const width of [320, 390]) {
           message,
           actions,
           buttons,
-          link: page.locator('[data-message="row-next"]').getByRole("link"),
+          link: page.locator('[data-message="row-next"] .bubble').getByRole("link"),
         };
       };
       /** The reply's next words: a link on its first line, then a paragraph. */

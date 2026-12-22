@@ -64,8 +64,8 @@ const connectionOf = (engine: boolean): ConnectionState => ({
   target: 1,
   connectedAt: 9,
   serverVersion: "2026.10.6",
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
 });
 
@@ -189,18 +189,18 @@ describe("Settings on the engine", () => {
     expect(groups(draw("updates", true))).toEqual(["Clawtrate on this device"]);
   });
 
-  it("Usage: the limits, and apart from them the runs counted, with no tokens or budgets", () => {
+  it("Usage: the limits, and apart from them what used the plans, with no tokens or budgets", () => {
     const gateway = draw("usage", false);
     for (const part of ["Provider limits", "By bot", "Budgets"]) expect(gateway).toContain(part);
     expect(gateway).toContain('id="limits-note"');
 
     const html = draw("usage", true, [CODEX], info, LIMITS);
     expect(groups(html)).toEqual(["Limits"]);
-    // Apart from them, the runs counted: closed until a press, so Settings asks for no count itself.
+    // Apart from them, what used the plans: closed until a press, so Settings asks for none of it itself.
     expect(html).toMatch(
-      /<h4 class="b-group c-group"[^>]*><button[^>]*class="c-runs-toggle"[^>]*aria-expanded="false"[^>]*>[\s\S]*?Recorded runs<\/button><\/h4>/,
+      /<h4 class="b-group c-group"[^>]*><button[^>]*class="c-runs-toggle"[^>]*aria-expanded="false"[^>]*>[\s\S]*?What used your plans<\/button><\/h4>/,
     );
-    expect(html).not.toContain('data-testid="run-row"');
+    expect(html).not.toMatch(/data-testid="(run|use)-row"/);
     expect(html).not.toContain("Budget");
     expect(html).not.toContain("gateway");
     expect(html).not.toContain("Tokens");

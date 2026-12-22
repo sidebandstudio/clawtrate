@@ -95,7 +95,7 @@ export const TASK_COMMANDS = {
   },
 
   async openSession(command, viewer) {
-    viewer.open(command.key);
+    viewer.open(command.key, command.preview === true, command.spare === true);
   },
   async closeSession(command, viewer) {
     viewer.close(command.key);

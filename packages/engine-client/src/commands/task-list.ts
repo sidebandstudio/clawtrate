@@ -44,6 +44,7 @@ type Hit = {
   checkInId?: string;
   createdAt: number;
   excerpt: string;
+  excerptPlain?: true;
 };
 
 /** The task as the list holds it now. */
@@ -86,7 +87,8 @@ export const TASK_LIST_COMMANDS = {
   async markTask(command, { client }) {
     if (command.opened) {
       // The read of opening a task: only while this connection writes, and only of an unread one.
-      if (!client.state.connection.canWrite || listed(client, command.key)?.unread !== true) return;
+      if (!client.state.connection.canOperate || listed(client, command.key)?.unread !== true)
+        return;
     } else heldTo(client, command.stamp);
     await client.command("task.mark", { taskId: command.key, unread: command.unread });
   },
@@ -180,6 +182,7 @@ export const TASK_LIST_COMMANDS = {
           ...(hit.checkInId === undefined ? {} : { routine: true as const }),
           timestamp: hit.createdAt,
           snippet: client.hideOwnExcerpt(hit.excerpt),
+          ...(hit.excerptPlain ? { plain: true as const } : {}),
         });
         found.titles[hit.taskId] = titleOf(hit.title);
       }

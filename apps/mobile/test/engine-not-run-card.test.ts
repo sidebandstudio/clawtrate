@@ -140,7 +140,7 @@ function stateWith(handed: boolean, on: typeof OPENED = OPENED): ClawtrateState 
       ...initialState.connection,
       ...now,
       status: "connected",
-      canWrite: true,
+      canOperate: true,
       engine: true,
     },
     discovery: { ...initialState.discovery, tasksRead: now },

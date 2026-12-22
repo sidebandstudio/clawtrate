@@ -25,6 +25,7 @@ import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
 import { rulesOffered } from "./rule-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
+import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
 import { ManageGroup } from "./DeleteBot.tsx";
@@ -122,7 +123,7 @@ export function BotSettings({
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
-  const { engineAgents } = state;
+  const { engineAgents, workMachines = [] } = state;
   const [view, setView] = useState<View>("main");
   // The instructions' page was opened by "View personality": its sheet starts on the preview.
   const [previewAsked, setPreviewAsked] = useState(false);
@@ -150,7 +151,7 @@ export function BotSettings({
     };
   }, [visible, connection.status, connection.connectedAt]);
   const rootRef = useRef<HTMLDivElement>(null);
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   const computer = connection.computer ?? "this computer";
   const binding = accounts.bindings.find((each) => each.botId === bot.id) ?? null;
   // The bot's model, and Change account's provider: each read when opened and held by this
@@ -288,7 +289,7 @@ export function BotSettings({
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
     setView(
-      request.part === "model" || request.part === "job"
+      request.part === "model" || request.part === "job" || request.part === "runs-on"
         ? "main"
         : request.part === "rules"
           ? "rules"
@@ -357,6 +358,7 @@ export function BotSettings({
           botId={bot.id}
           name={name}
           usesProfile={bot.usesProfile === true}
+          visible={visible}
           activity={tasks
             .map((task) => `${task.key}:${task.status}:${task.updatedAt ?? ""}`)
             .join("\n")}
@@ -682,6 +684,14 @@ export function BotSettings({
       }
     };
     const row = rowFor(accounts, provider, model);
+    const runsOnRow = (
+      <SubscriptionRow
+        account={account}
+        bindings={accounts.bindings}
+        siblings={accounts.accounts}
+        onOpen={() => setMoving(true)}
+      />
+    );
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         {instructions}
@@ -727,18 +737,25 @@ export function BotSettings({
             {rulesShown && <RulesRow bot={bot} onOpen={() => go("rules")} />}
           </section>
         )}
+        {workMachines.length > 0 && (
+          <WhereItWorks
+            bot={bot}
+            machines={workMachines}
+            accounts={accounts}
+            connection={connection}
+            announce={announce}
+            homeRunsOn={runsOnRow}
+          />
+        )}
         <section className="b-section" aria-label={MODEL}>
           <h3 className="b-tabgroup">{MODEL}</h3>
           {/* What it runs on and what is left there; pressing it moves the bot. A request for the
               model menu (`settlement`) waits for this group to be drawn. */}
-          <dl className="facts" data-bs="account">
-            <SubscriptionRow
-              account={account}
-              bindings={accounts.bindings}
-              siblings={accounts.accounts}
-              onOpen={() => setMoving(true)}
-            />
-          </dl>
+          {workMachines.length === 0 && (
+            <dl className="facts" data-bs="account">
+              {runsOnRow}
+            </dl>
+          )}
           {moving && (
             <RunsOnSheet
               botId={bot.id}
@@ -749,6 +766,7 @@ export function BotSettings({
               admin={admin}
               announce={announce}
               onClose={() => setMoving(false)}
+              chosen={bot.needsSubscription !== true}
             />
           )}
           {provider && model && (

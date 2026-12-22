@@ -652,27 +652,30 @@ const RUN_SOURCE_NAMES: Record<WorkCounts["rows"][number]["source"], string> = {
   other: "Other work",
 };
 
-/**
- * The counted runs summed by one grouping, the most first: each bot by its name, each routine by
- * its name (work no routine started together), or each source.
- */
+/** What bots and routines are called; null for one that was removed. */
+export type RunNames = {
+  bot: (id: string) => string | null;
+  routine: (id: string) => string | null;
+};
+
+/** The group a row of runs is in: its bot, its routine (work no routine started together), or its source. */
+export function runGroup(row: WorkCounts["rows"][number], by: RunGrouping, names: RunNames) {
+  if (by === "bot") return { key: row.botId, name: names.bot(row.botId) ?? "A removed bot" };
+  if (by === "source") return { key: row.source, name: RUN_SOURCE_NAMES[row.source] };
+  return row.routineId === null
+    ? { key: "\n none", name: "Not from a routine" }
+    : { key: row.routineId, name: names.routine(row.routineId) ?? "A removed routine" };
+}
+
+/** The counted runs summed by one grouping, the most first. */
 export function groupRuns(
   rows: WorkCounts["rows"],
   by: RunGrouping,
-  names: { bot: (id: string) => string | null; routine: (id: string) => string | null },
+  names: RunNames,
 ): { key: string; name: string; runs: number }[] {
   const groups = new Map<string, { key: string; name: string; runs: number }>();
   for (const row of rows) {
-    const key =
-      by === "bot" ? row.botId : by === "source" ? row.source : (row.routineId ?? "\n none");
-    const name =
-      by === "bot"
-        ? (names.bot(row.botId) ?? "A removed bot")
-        : by === "source"
-          ? RUN_SOURCE_NAMES[row.source]
-          : row.routineId === null
-            ? "Not from a routine"
-            : (names.routine(row.routineId) ?? "A removed routine");
+    const { key, name } = runGroup(row, by, names);
     const group = groups.get(key) ?? { key, name, runs: 0 };
     group.runs += row.runs;
     groups.set(key, group);

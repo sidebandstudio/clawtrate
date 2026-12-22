@@ -9,6 +9,7 @@ import { createContext, useContext, useId, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { CALL_WORDS, callLength, callSubject, callTime, heardSplit, saidWords } from "./calls.ts";
 import { ChevronIcon, HangUpIcon, ThumbDownIcon, ThumbUpIcon, WaveIcon } from "./icons.tsx";
+import { NewerNote } from "./search/found.tsx";
 
 /**
  * The calls opened in one task's transcript, by id: a row drawn anew (an earlier page moving it
@@ -35,7 +36,7 @@ export function CallRow({
   said,
   taskKey,
   bot,
-  canWrite,
+  canOperate,
   announce,
   opened,
 }: {
@@ -44,7 +45,7 @@ export function CallRow({
   taskKey: string;
   bot: string;
   /** The connection may operate the task: Good call and Bad call can be pressed. */
-  canWrite: boolean;
+  canOperate: boolean;
   /** Says a refused write, as the chat's announcer does. */
   announce: (text: string) => void;
   opened: OpenedCalls;
@@ -56,7 +57,7 @@ export function CallRow({
       said={said}
       taskKey={taskKey}
       bot={bot}
-      canWrite={canWrite}
+      canOperate={canOperate}
       announce={announce}
       opened={opened}
     />
@@ -115,7 +116,7 @@ function EndedRow({
   said,
   taskKey,
   bot,
-  canWrite,
+  canOperate,
   announce,
   opened,
 }: {
@@ -123,7 +124,7 @@ function EndedRow({
   said: readonly TranscriptItem[];
   taskKey: string;
   bot: string;
-  canWrite: boolean;
+  canOperate: boolean;
   announce: (text: string) => void;
   opened: OpenedCalls;
 }) {
@@ -190,7 +191,7 @@ function EndedRow({
           aria-label={CALL_WORDS.good}
           title={CALL_WORDS.good}
           aria-pressed={call.feedback === "good"}
-          disabled={!canWrite}
+          disabled={!canOperate}
           onClick={() => rate("good")}
         >
           <ThumbUpIcon />
@@ -201,7 +202,7 @@ function EndedRow({
           aria-label={CALL_WORDS.bad}
           title={CALL_WORDS.bad}
           aria-pressed={call.feedback === "bad"}
-          disabled={!canWrite}
+          disabled={!canOperate}
           onClick={() => rate("bad")}
         >
           <ThumbDownIcon />
@@ -273,6 +274,7 @@ export function CallLines({ said, bot }: { said: readonly TranscriptItem[]; bot:
                 </span>
               )}
             </span>
+            <NewerNote message={item.messageId} />
           </li>
         );
       })}

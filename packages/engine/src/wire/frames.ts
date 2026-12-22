@@ -636,9 +636,10 @@ export type TaskLine =
       replacedBy?: string;
     }
   /**
-   * `subscription-checked`: the task's bot signed in the agent `agent`'s subscription (`signed-in`,
-   * which no tool writes yet) or read its models again (`models`, with `refresh_models`), and the
-   * look after found it signed in and listing `models` models, the count the tool's answer gave.
+   * `subscription-checked`: the agent `agent`'s subscription was signed in while the task's bot
+   * waited, on a page the bot opened or on one already open (`signed-in`, with `sign_in_agent`), or
+   * the bot read its models again (`models`, with `refresh_models`), and the look after found it
+   * signed in and listing `models` models, 0 when a sign-in's look read no list.
    * `subscription` is a named one's name, one line; null for the agent's own. Nothing to undo.
    */
   | {
@@ -1027,7 +1028,9 @@ export interface Turn {
   /**
    * For `model-refused` or `busy`, the program's own words beside `failureMessage`, which is the line a person
    * reads: one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS`. Not there
-   * when it gave none.
+   * when it gave none. For `other` it is there only when `failureMessage` is such a line, which says
+   * what to do instead of sending the same again: a conversation too long to go on. An app that
+   * doesn't read it there shows that line under its Details.
    */
   failureDetail?: string;
   /**
@@ -1133,6 +1136,9 @@ export interface HandoffOutcome {
   stop: HandoffStop;
 }
 
+/** How the run a `message_bot` call's message started ended (`WorkItem.targetEnd`). */
+export type TargetEnd = "replied" | "failed" | "stopped";
+
 /** A work item's started task and turn ids are at most this long; a client drops a longer one. */
 export const MAX_STARTED_TASK_ID_CHARS = 128;
 
@@ -1178,6 +1184,13 @@ export interface WorkItem {
   messagedBotId?: string;
   targetState?: "open" | "archived" | "gone";
   /**
+   * How the message's own run, that task's first turn, ended: `failed`, `stopped`, or `replied` when
+   * a call that waited was given its reply. None while it runs, for a reply no call was given (one
+   * that comes back is a message of its own, `fromTask`), once the task is deleted, or from an engine
+   * before it said so.
+   */
+  targetEnd?: TargetEnd;
+  /**
    * On a call of the engine's `message_bot`: what it asked, word for word. Once it started a task,
    * the message that task was given; before that, or when it was refused, the message the call
    * named. At most `MAX_ASKED_CHARS`; a client drops a longer one.
@@ -1185,6 +1198,11 @@ export interface WorkItem {
   asked?: string;
   /** With `asked`, on such a call that started no task: the bot as the call named it. */
   askedBot?: string;
+  /**
+   * On a call of the engine's `message_bot`: the engine refused it, so no bot was given the message.
+   * A failed call without it may have reached the bot, or is from an engine before it said so.
+   */
+  refused?: true;
   /**
    * When the engine recorded the item's first event, running, by its own clock; none on an item
    * first reported already done, or from an engine before it kept one.
@@ -1303,6 +1321,15 @@ export interface AgentRequest {
    * Codex's command or file change, Claude Code's tool call. None on any other request.
    */
   itemId?: string;
+  /**
+   * The whole of the text an approval's prompt shows only the first words of, exactly as the call
+   * gives it, up to `CARD_TEXT_MAX_CHARS`; `textCut` when the call's is longer. None when the
+   * prompt shows it all, and on a request kept before the engine kept it.
+   */
+  text?: string;
+  textCut?: true;
+  /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
+  ownerOnly?: true;
 }
 
 /**
@@ -1588,7 +1615,7 @@ export interface TurnContext {
  * and its own skills made from one, each from what is there now.
  */
 export interface BotReferences {
-  files: { name: string; size: number; addedAt: number; missing?: true }[];
+  files: { name: string; size: number; addedAt: number; missing?: true; imported?: true }[];
   memory: {
     id: string;
     scope: MemoryScope;
@@ -1724,6 +1751,16 @@ export interface ShellBot {
   instructionsRev?: number;
   /** How many archived tasks this bot has; present only when at least one. */
   archivedTasks?: number;
+  /**
+   * The machine bots work on it works on, by its session's id (`Shell.machines`), to a connection
+   * with `manage` alone; not there for one that works on the engine's own computer.
+   */
+  worksOn?: string;
+  /**
+   * There only for a bot back from a machine with no subscription chosen here: it starts nothing
+   * until a `bot.update` or `bot.relocate` names one.
+   */
+  needsSubscription?: true;
 }
 
 /**
@@ -2113,6 +2150,16 @@ export interface ShellTask extends Task {
    */
   asking?: ShellAsking;
   /**
+   * While it is `failed` because its latest run's machine disconnected before that run's end was
+   * known (`machine-away`): a notification says only that.
+   */
+  cutOff?: true;
+  /**
+   * The machine bots work on its next queued run is bound to, by its session's id, to a connection
+   * with `manage` alone (`Shell.machines`): that run waits for it there, and runs nowhere else.
+   */
+  waitsFor?: string;
+  /**
    * While it waits, runs or is queued: every request of it still open, oldest first, empty when
    * none is. Absent at any other time, from an engine before it, and when it has more open than
    * `OPEN_REQUESTS_MAX`: a request it doesn't list may still be open.
@@ -2165,10 +2212,40 @@ export interface WorkCountRow {
   runs: number;
 }
 
+/**
+ * A row of `work.counts` asked with `use`: also by task, by the subscription its runs ran on, by
+ * the machine bots work on they ran on, and by what a cost is counted in.
+ */
+export interface WorkUseRow extends WorkCountRow {
+  taskId: string;
+  /** The task's title, empty while it has none: an archived task is in no client's list. */
+  taskTitle: string;
+  /** Null for a run kept before the engine kept which. */
+  subscriptionId: string | null;
+  /** The machine's id; not there for the engine's own computer. */
+  worksOn?: string;
+  /** Of `runs`, those whose program said what they used: `used` sums these alone. */
+  counted: number;
+  /** Of `counted`, those known to have used more than their program said. */
+  partly: number;
+  /** Of `runs`, those given to their program since counting began that ended with nothing said. */
+  unreported: number;
+  /** Tokens where the program counts them, and its own reckoning of the cost where it gives one. */
+  used: {
+    tokens?: { read: number; reread: number; written: number };
+    cost?: { amount: number; unit: string };
+  };
+}
+
 /** What `work.counts` answers: the rows since `since`, an engine time in milliseconds. */
-export interface WorkCounts {
+export interface WorkCounts<Row extends WorkCountRow = WorkCountRow> {
   since: number;
-  rows: WorkCountRow[];
+  rows: Row[];
+  /**
+   * Asked with `use`: when the engine began to keep what runs use, an engine time. Only there when
+   * a run since `since` ended before it.
+   */
+  countedFrom?: number;
 }
 
 /** An agent program as `help.check` tells it: as last looked at, never looked at again for it. */
@@ -2268,6 +2345,16 @@ export interface ConnectionAccess {
 }
 
 /**
+ * A machine bots work on, as the shell carries it to a connection with `manage`: as
+ * `machines.list` gives it, and while it is linked, each agent its build offers with the state of
+ * that agent's own sign-in there, once it has said them: absent before, and always from a machine
+ * on an older build. Only one signed in there runs a bot there.
+ */
+export interface ShellMachine extends MachineSummary {
+  agents?: { agent: BotAgent; state: Exclude<AgentState, "looking"> }[];
+}
+
+/**
  * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
  * message first, without their messages; and the bots.
  */
@@ -2295,6 +2382,12 @@ export interface Shell {
   offered?: BotAgent[];
   /** Whether other devices may connect, and how many hold a session; the server adds it. */
   sharing?: Sharing;
+  /**
+   * The machines bots work on, to a connection with `manage` alone, even with remote turns off, so
+   * a bot on one can still be brought back; the server adds it, and sends the shell again when one
+   * connects, leaves or says something new of its agents.
+   */
+  machines?: ShellMachine[];
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
   tunnel?: ShellTunnel;
   /** The engine on the local network; absent from an engine that cannot listen there. */
@@ -2395,7 +2488,8 @@ export interface MachineSummary extends DeviceSummary {
 
 /**
  * A bot that works on a machine, and the subscription it would run on here if that machine went
- * now: the one chosen for it here, while that is signed in here; null when it would need one chosen.
+ * now, by `machine.gone`'s rule: the one chosen for it here, while that is signed in here; null
+ * when it would need one chosen.
  */
 export interface MachineBot {
   id: string;
@@ -2611,7 +2705,20 @@ export type ServerFrame =
       /** To a machine whose session has ended: this engine, and that session. */
       ended?: { engineId: string; machineId: string };
     }
-  | { t: "result"; id: string; ok: true; committed: boolean; sequence: number; made: string[] }
+  | {
+      t: "result";
+      id: string;
+      ok: true;
+      committed: boolean;
+      sequence: number;
+      made: string[];
+      /**
+       * When the engine took the command; a repeat under its id is answered with the first one's.
+       * A bot `bot.create` made has it as its `createdAt`, which a bot made later under the same
+       * id never has. Absent from an engine before it.
+       */
+      at?: number;
+    }
   /**
    * A refused command. `taskId`, when it was refused for one task it named (a link of
    * `message.send` that cannot be made), is that task's id as the command sent it. `kind`, when the

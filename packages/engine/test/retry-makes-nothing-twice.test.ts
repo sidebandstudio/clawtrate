@@ -8,6 +8,8 @@ import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/ag
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
+import { scheduleCheckIn } from "../src/tools/schedule-check-in.ts";
+import type { ToolContext } from "../src/tools/tool.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
@@ -95,7 +97,9 @@ async function engine() {
   const read = async (kind: string, payload: Frame) => (await asked("read", kind, payload)).value;
 
   peer.send({ t: "follow", stream: "shell" });
-  const [botId] = await command("bot.create", { name: "Ada", job: "", agent: "codex" });
+  // Nothing here waits for a card: what a call finds is the same whatever its bot asks.
+  const ada = { name: "Ada", job: "", agent: "codex", permissions: "full" };
+  const [botId] = await command("bot.create", ada);
   await until(
     peer,
     (frame) =>
@@ -630,4 +634,32 @@ describe("a brief on a schedule a retried turn proposed before (#4233)", () => {
     await e.retry(first, call("propose_brief", { ...PROPOSAL, time: "07:30" }));
     expect(await e.proposals(first.taskId)).toHaveLength(2);
   });
+});
+
+it("#4168: a routine an earlier attempt made isn't refused before its card, however often that is checked", () => {
+  const found = new Set<string>();
+  /** A call in the turn `now`, whose bot may schedule no more, after `before` scheduled the plan. */
+  const check = (now: { id: string; retryOf?: string }) => {
+    const state = {
+      runningTurn: () => now,
+      turn: () => undefined,
+      receipt: (id: string) =>
+        /:before:[0-9a-f]+:1$/.test(id) ? { status: "accepted", made: ["plan"] } : undefined,
+    };
+    const context = {
+      botId: "ada",
+      taskId: "task",
+      record: { view: (read: (given: unknown) => unknown) => read(state) },
+      startedThisTurn: () => ({ count: 0, found }),
+      refusal: () => "No more routines.",
+    };
+    return scheduleCheckIn.refusal?.(PLAN, context as unknown as ToolContext);
+  };
+  const retry = { id: "retry", retryOf: "before" };
+  expect(check(retry)).toBeUndefined();
+  expect(check(retry)).toBeUndefined();
+  expect(check({ id: "other" })).toBe("No more routines.");
+  // Found by a call that ran: the next one asks for a second routine.
+  found.add("plan");
+  expect(check(retry)).toBe("No more routines.");
 });

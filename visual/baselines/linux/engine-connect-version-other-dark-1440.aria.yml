@@ -4,5 +4,5 @@
   - paragraph: Your agents, orchestrated.
   - region "studio runs another version":
     - heading "studio runs another version" [level=2]
-    - paragraph: Update Clawtrate there, then press Try again.
+    - paragraph: Update Clawtrate on both computers, then press Try again.
     - button "Try again"
