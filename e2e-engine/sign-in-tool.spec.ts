@@ -76,7 +76,7 @@ test("#4127: a bot opens Codex's sign-in from its chat, waits for the person, an
     const allow = async () => {
       const opened = engine.here.length;
       const card = page.locator('[data-testid="approval-card"][data-state="pending"]');
-      await expect(card).toContainText("Open Codex's sign-in page on this computer");
+      await expect(card).toContainText("Open Codex's sign-in page on the bot's computer");
       expect(engine.here).toHaveLength(opened);
       await card.getByRole("button", { name: "Allow", exact: true }).click();
     };
@@ -86,8 +86,8 @@ test("#4127: a bot opens Codex's sign-in from its chat, waits for the person, an
     await botRow(second, "Ostrel").click();
     await send(second, ASK);
     const refused =
-      "A sign-in page opens only when the owner asks for it in Clawtrate on the computer this bot " +
-      "runs on. Ask there, or use Settings › Subscriptions.";
+      "A sign-in page opens only when the owner asks for it in Clawtrate on the bot's computer. " +
+      "Ask there, or use Settings › Subscriptions.";
     await expect(said(second, refused)).toBeVisible();
     await expect(said(page, refused)).toBeVisible();
     expect(engine.here).toEqual([]);

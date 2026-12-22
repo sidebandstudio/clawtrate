@@ -40,8 +40,9 @@ import {
 } from "../src/index.ts";
 import { subscriptionDeciders } from "../src/subscriptions/record.ts";
 import { CHANGED } from "../src/tools/asking.ts";
+import { SETTINGS_RULES } from "../src/tools/index.ts";
 import { createTurnSignIns, SIGN_IN_WORDS, signInAgent, signInFor } from "../src/tools/sign-in.ts";
-import { SUBSCRIPTION_REFUSALS } from "../src/tools/subscriptions.ts";
+import { ADD_TOOL_REFUSALS, SUBSCRIPTION_REFUSALS } from "../src/tools/subscriptions.ts";
 import { ToolRefusal, type ToolContext, type ToolPrograms } from "../src/tools/tool.ts";
 import { briefTurnText } from "../src/turns/handoff.ts";
 import { createOwnerMarks, MAX_OWNER_MARKS } from "../src/turns/owner-marks.ts";
@@ -53,8 +54,8 @@ import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } fro
 
 const ASK = "Sign in to Codex";
 const NOT_THE_OWNER =
-  "A sign-in page opens only when the owner asks for it in Clawtrate on the computer this bot " +
-  "runs on. Ask there, or use Settings › Subscriptions.";
+  "A sign-in page opens only when the owner asks for it in Clawtrate on the bot's computer. " +
+  "Ask there, or use Settings › Subscriptions.";
 const STOPPED = "The Codex sign-in was stopped.";
 
 const MODELS = [1, 2, 3, 4, 5].map((n) => ({
@@ -908,7 +909,7 @@ describe("#4119: a bot signs in a named subscription", () => {
     const up = openCard(shown)!;
     expect(up).toMatchObject({
       kind: "approval",
-      prompt: `Open Codex (${name})'s sign-in page on this computer`,
+      prompt: `Open Codex (${name})'s sign-in page on the bot's computer`,
       ownerOnly: true,
     });
     const allow = { turnId: up.turnId, requestId: up.id, answer: { optionId: "allow_once" } };
@@ -1042,7 +1043,7 @@ describe("#4127: a sign-in that didn't finish is a failed card with its reason",
     e.stand.args = [...CODEX_SIGN_IN, "--else"];
     await ask();
     expect(said).toEqual([
-      "Codex isn't on this computer.",
+      "Codex isn't on the bot's computer.",
       "This sign-in needs a code. Use Settings › Subscriptions.",
       "The Codex sign-in couldn't start.",
     ]);
@@ -1055,8 +1056,8 @@ describe("#4127: a sign-in that didn't finish is a failed card with its reason",
     });
     await e.say(ASK);
     expect(replies(await e.ended(1))).toEqual([
-      "Only the person can sign in to OpenCode, from Terminal on this computer.",
-      "Only the person can sign in to Kiro, from Terminal on this computer.",
+      "Only the person can sign in to OpenCode, from Terminal on the bot's computer.",
+      "Only the person can sign in to Kiro, from Terminal on the bot's computer.",
       "That agent isn't listed. Call list_subscriptions for the ids.",
     ]);
     expect(e.stand.launches).toEqual([]);
@@ -1231,6 +1232,32 @@ describe("#4127: a refusal before the card", () => {
   });
 });
 
+it("#4442: every sentence of a sign-in says the bot's computer, never this computer", () => {
+  const said = Object.values(SIGN_IN_WORDS).map((words) =>
+    typeof words === "string" ? words : words("Codex"),
+  );
+  expect(SIGN_IN_WORDS.card("Codex")).toBe("Open Codex's sign-in page on the bot's computer");
+  for (const words of [
+    ...said,
+    SUBSCRIPTION_REFUSALS.noPrograms,
+    ADD_TOOL_REFUSALS.notHere("codex"),
+    ADD_TOOL_REFUSALS.noSignIn("codex"),
+    signInAgent.description,
+    SETTINGS_RULES,
+  ]) {
+    expect(words).not.toMatch(/this computer|computer this bot/u);
+  }
+});
+
+it("#4442: a bot that lists the subscriptions reads that a program isn't on the bot's computer", async () => {
+  const e = await engineWith({ [ASK]: [tool("list", "list_subscriptions", {})] });
+  e.stand.looks.codex = { found: false };
+  await e.say(ASK);
+  const [list] = replies(await e.ended(1));
+  expect(list).toContain("its program isn't on the bot's computer");
+  expect(list).not.toContain("this computer");
+});
+
 describe("#4127: what the sign-in shows stays on its page", () => {
   it("#4127: a bot that asks first has a card that names the agent, and none for a call that will be refused", async () => {
     const calls = [
@@ -1247,7 +1274,7 @@ describe("#4127: what the sign-in shows stays on its page", () => {
     expect(refusal(shown, "kiro")).toBe(SIGN_IN_WORDS.inTerminal("Kiro"));
     expect(refusal(shown, "other")).toBe(SIGN_IN_WORDS.noAgent);
     expect(shown.requests).toMatchObject([
-      { status: "open", prompt: "Open Codex's sign-in page on this computer" },
+      { status: "open", prompt: "Open Codex's sign-in page on the bot's computer" },
     ]);
     // A device's words join while the card is up: refused from now on, after the yes and with no
     // other card.
