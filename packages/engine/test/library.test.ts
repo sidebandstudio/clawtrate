@@ -1,5 +1,5 @@
-// The record of the skills bots share: what `library.*` keeps, refuses and cleans, and that nothing
-// of it reaches a bot's folder yet.
+// The record of the skills bots share: what `library.*` keeps, refuses and cleans, and that none of
+// it writes in a bot's folder: `library-copies.test.ts` has what does.
 import { chmodSync, existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";

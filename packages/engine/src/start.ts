@@ -836,7 +836,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       callers: {
         ...accounts.callers,
-        ...botCallers({ record, botsRoot, profile }),
+        ...botCallers({ record, botsRoot, profile, shared: library.copies }),
         ...library.callers,
         // A host may come without a view, so one that has it, or a virtual screen, takes this over.
         ...VIEW_UNAVAILABLE_CALLERS,
@@ -906,9 +906,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     }
     // Last, once nothing else can fail, and only on the engine an update ends on: what changes the
     // record and starts agents, a restart's turns put back first (`activation.ts`).
-    const made = { record, namer, tools };
+    const made = { record, namer, tools, shared: library.copies };
     const runWork = (): void => {
-      const { record, namer, tools } = made;
+      const { record, namer, tools, shared } = made;
       removeHalfMade(botsRoot);
       if (!checked) checkBots({ record, botsRoot, at: clock.now() });
       retireGatewayGuides(record, botsRoot, clock.now());
@@ -946,6 +946,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         skills: {
           link: (botId) => linkBotSkills(botsRoot, botId),
           read: (botId) => readSkills(botsRoot, botId),
+          place: shared.place,
         },
         ...(machines && { machines, machineName: names.machine }),
       });

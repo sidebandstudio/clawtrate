@@ -462,11 +462,7 @@ function undoOf(root: string, id: string, change: LearnedSkill, at: number): () 
     return () => {
       unchanged();
       renameSync(skill.at(-1)!.path, join(archive.at(-1)!.path, kept));
-      // The links the engine made to it, where the agents' programs look, go with it.
-      for (const place of SKILL_PLACES) {
-        const at = join(folder, ...place);
-        if (isEngineSkillEntry(at, place, change.name)) unlinkSync(join(at, change.name));
-      }
+      unlinkSkill(folder, change.name);
     };
   }
   return () => {
@@ -475,6 +471,14 @@ function undoOf(root: string, id: string, change: LearnedSkill, at: number): () 
     writeFile(walk(folder, ["archive", "skills", kept], true)!, "SKILL.md", replaced);
     writeFile(skill, "SKILL.md", before, unchanged);
   };
+}
+
+/** The links the engine made to a skill that left, where the agents' programs look, go with it. */
+export function unlinkSkill(folder: string, name: string): void {
+  for (const place of SKILL_PLACES) {
+    const at = join(folder, ...place);
+    if (isEngineSkillEntry(at, place, name)) unlinkSync(join(at, name));
+  }
 }
 
 const justArchived = () => new BotError("invalid", "that skill was just archived");

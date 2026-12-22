@@ -327,6 +327,11 @@ export interface BotSkills {
   link(botId: string): readonly LeftSkill[];
   /** The bot's own skills now, as a turn begins and ends: one made or changed between is its. */
   read?(botId: string): ReadonlyMap<string, SeenSkill | null>;
+  /**
+   * Before a run's session opens: puts the skills shared with the bot in its folder, unless another
+   * run of the bot is going (`beside`). Undefined when none is; it never fails a run.
+   */
+  place?(botId: string, turnId: string, beside: boolean): Promise<void> | undefined;
 }
 
 /**
@@ -2290,9 +2295,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         event.payload.turnId === turn.id,
     );
     if (began !== true) return;
+    const beside = [...active.values()].some(
+      (each) => record.view((state) => state.task(each.taskId)?.botId) === task.botId,
+    );
     active.set(turn.taskId, turn);
-    const seen = readSkills(task.botId);
-    if (seen !== undefined) turn.skillsBefore = { botId: task.botId, skills: seen };
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
     watchLimits();
@@ -2304,6 +2310,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         mustCommit(turn.taskId, `${turn.prefix}:brief`, "brief.hand", payload),
       );
     }
+    // Before its skills are looked at: what is put there now is nothing the turn learned.
+    const placing = machine === undefined && skills?.place?.(task.botId, turn.id, beside);
+    if (placing) {
+      await placing;
+      if (closing) throw new EngineClosingError();
+      if (turn.ended) return;
+    }
+    const seen = readSkills(task.botId);
+    if (seen !== undefined) turn.skillsBefore = { botId: task.botId, skills: seen };
     return give(turn, {
       task,
       messages,
