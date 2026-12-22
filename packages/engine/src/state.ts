@@ -19,7 +19,14 @@ import { chainOf } from "./tasks/chain.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
-import { queueTurn, refreshTask, toRequest, TURN_PROJECTORS, turnView } from "./turns/state.ts";
+import {
+  givenLate,
+  queueTurn,
+  refreshTask,
+  toRequest,
+  TURN_PROJECTORS,
+  turnView,
+} from "./turns/state.ts";
 import { RETRY_PROJECTORS, retryView } from "./turns/retry.ts";
 import { runLimitView } from "./turns/run-limit.ts";
 import { speakerColumns, speakerFrom } from "./turns/speaker.ts";
@@ -278,13 +285,12 @@ const SQL_GIVEN = "SELECT handed_at FROM messages WHERE id = ?";
 // retry finds those the attempt before it was given by its own message's mark. An answer goes too
 // once it is in no turn at all: one an archive set aside (`setAside`), never one given in its turn.
 // So does a person's message handed from the task straight to another bot, which no turn had.
+// `givenLate` is the one condition for this and for whose words count in the turn (`SQL_WORDS_OF`).
 const SQL_LATE_REPLIES = `SELECT late.* FROM turns
              JOIN messages AS asked ON asked.id = turns.message_id
              JOIN messages AS late ON late.task_id = turns.task_id
-               AND (late.from_task IS NOT NULL OR late.handed_to_json IS NOT NULL
-                 OR (late.answers_json IS NOT NULL AND late.turn_id IS NULL))
            WHERE turns.id = ?
-             AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = late.id)
+             AND ${givenLate("late")}
              AND CASE WHEN EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)
                THEN late.handed_at IS NULL OR late.handed_at = asked.handed_at
                ELSE late.handed_at IS NULL AND late.ordinal < asked.ordinal END
@@ -294,14 +300,13 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
 const SQL_SPEAKER = "SELECT person_id, allowed FROM messages WHERE id = ?";
-// The turn's own message, every person's message in the turns given, and the replies that came back
-// late and were given with it, by the mark they share (`SQL_LATE_REPLIES`).
+// The turn's own message, every person's message in the turns given, and all that was given late
+// with it, by the mark they share (`SQL_LATE_REPLIES`).
 const SQL_WORDS_OF = `SELECT person_id, allowed, id <> ?2 AND turn_id IS NULL AS late FROM messages
            WHERE task_id = ?1 AND (id = ?2
              OR (role = 'person' AND turn_id IN (SELECT value FROM json_each(?3)))
-             OR (from_task IS NOT NULL
-               AND handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
-               AND NOT EXISTS (SELECT 1 FROM turns AS own WHERE own.message_id = messages.id)))`;
+             OR (handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
+               AND ${givenLate("messages")}))`;
 // A message sent into a turn stays `steered` in it once given; an answer given in one never is.
 const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM messages
            WHERE task_id = ?1 AND (id = ?2

@@ -30,7 +30,12 @@ import type {
 import { isFileInside, isPathInside } from "../paths.ts";
 import { ruleRefusal, WRITE_TOOLS } from "../rule-check.ts";
 import { type Blocked, type BotRules, refusalText, SOMETIMES_ONLINE } from "../rules.ts";
-import { OWN_SETTINGS_REFUSAL, WORK_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
+import {
+  OWN_SETTINGS_FOLDERS,
+  OWN_SETTINGS_REFUSAL,
+  WORK_SETTINGS_REFUSAL,
+  OwnSettings,
+} from "../settings-files.ts";
 import {
   cardDetails,
   engineCard,
@@ -129,10 +134,11 @@ export class Asks {
     this.#engine = engine;
     this.#rules = rules;
     this.#working = workSettings !== undefined;
+    // The folders listed whole only when asking: with rules alone, the listed files.
     this.#own =
       workSettings ??
       ((asking || rules !== undefined) && folder !== undefined
-        ? new OwnSettings(folder)
+        ? new OwnSettings(folder, undefined, [], undefined, asking ? OWN_SETTINGS_FOLDERS : [])
         : undefined);
   }
 

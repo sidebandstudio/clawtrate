@@ -3,7 +3,7 @@
 // be put to the person, who is told nothing, and the bot is told `OWN_SETTINGS_REFUSAL`. A file is
 // one of them by where it really is, not by how a path spells it (`systemPath` in `paths.ts`).
 
-import { basename, dirname, isAbsolute, join, normalize, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, normalize, parse, sep } from "node:path";
 import { type Lookups, SYSTEM_LOOKUPS, sameEntry, systemPath } from "./paths.ts";
 
 /** What the bot is told when it tries. */
@@ -16,8 +16,7 @@ export const WORK_SETTINGS_REFUSAL =
 /**
  * Each kind, by its place in the bot's folder. One that does not exist yet is listed too: making
  * it is the case. The bot's instructions, soul, memory, skills and commands are its own content,
- * not on the list. Codex has none: its protocol (`codex/protocol/`) names no settings file it reads
- * from the folder it works in, and the adapter gives it none.
+ * not on the list. Codex's settings are a whole folder (`OWN_SETTINGS_FOLDERS`).
  */
 export const OWN_SETTINGS: readonly (readonly string[])[] = [
   // The engine's file of the bot, at the top of its folder: the engine reads the bot from it, so a
@@ -34,6 +33,17 @@ export const OWN_SETTINGS: readonly (readonly string[])[] = [
   // The folder of Claude Code's two settings files: moving or replacing it replaces them. What
   // else is in it (the bot's linked skills) is not on the list.
   [".claude"],
+];
+
+/**
+ * Folders listed whole, by their place in the bot's folder: the folder itself, and everything in
+ * it at any depth, whatever it is called, made or not yet.
+ */
+export const OWN_SETTINGS_FOLDERS: readonly (readonly string[])[] = [
+  // Codex's project folder, which Codex loads from a folder it trusts: its `config.toml`, hooks
+  // and rules. Nothing in it is the bot's own content: a Codex bot's skills are in
+  // `.agents/skills`.
+  [".codex"],
 ];
 
 /** `path` read from `cwd`, kept as written (`..`, `.` and links are for `systemPath`). */
@@ -58,6 +68,65 @@ const folded = (name: string): string => name.normalize("NFC").toLowerCase();
 /** Thrown when a command's look-ups run out. */
 const SPENT = Symbol("spent");
 
+/** The parts of the absolute `path` after its root. */
+const partsOf = (path: string): string[] =>
+  path.slice(parse(path).root.length).split(sep).filter(Boolean);
+
+/**
+ * Whether the absolute `path` is `folder` or in it: its first parts, as many as the folder has, are
+ * the folder (`sameEntry`). Both are spelled alike: as `systemPath` gave them, or both as written.
+ */
+function within(path: string, folder: string, look: Lookups): boolean {
+  const depth = partsOf(folder).length;
+  const parts = partsOf(path);
+  if (parts.length < depth) return false;
+  return sameEntry(join(parse(path).root, ...parts.slice(0, depth)), folder, look);
+}
+
+/**
+ * `path` spelled from `place`'s own start: where it, or a folder above it, is by the file system's
+ * id the nearest entry at or above `place` that exists, what is below that is kept and what leads
+ * to it is written as in `place`. Any other path is given back as it is.
+ */
+function spelledAs(path: string, place: string, look: Lookups): string {
+  let known = place;
+  let there = look.entry(known);
+  while (there === undefined && dirname(known) !== known) {
+    known = dirname(known);
+    there = look.entry(known);
+  }
+  if (there === undefined) return path;
+  for (let up = path; ; up = dirname(up)) {
+    const here = look.entry(up);
+    if (here !== undefined && here.dev === there.dev && here.ino === there.ino)
+      return join(known, path.slice(up.length));
+    if (dirname(up) === up) return path;
+  }
+}
+
+/** `look`, each path looked at once: what it gave the first time is given again. */
+function remembered(look: Lookups): Lookups {
+  const entries = new Map<string, ReturnType<Lookups["entry"]>>();
+  const targets = new Map<string, string>();
+  return {
+    entry: (path) => {
+      if (!entries.has(path)) entries.set(path, look.entry(path));
+      return entries.get(path);
+    },
+    target: (path) => {
+      const target = targets.get(path) ?? look.target(path);
+      targets.set(path, target);
+      return target;
+    },
+  };
+}
+
+/** A listed folder's place: as `systemPath` gave it, and as written from the bot's folder. */
+interface Whole {
+  readonly place: string;
+  readonly written: string;
+}
+
 /**
  * The listed places of one bot's folder, looked up once and checked against paths and commands.
  * The places are looked up again by `refresh`, which each adapter calls at a turn's first check: a
@@ -66,8 +135,12 @@ const SPENT = Symbol("spent");
 export class OwnSettings {
   readonly #folder: string;
   readonly #look: Lookups;
+  /** The folders listed whole. */
+  readonly #wholeParts: readonly (readonly string[])[];
   /** The listed places as `systemPath` gave them, and the bot's folder. */
   #places: readonly string[] = [];
+  /** The folders listed whole, each as resolved and as written. */
+  #wholes: readonly Whole[] = [];
   #home = "";
   /** The file system's ids of the listed places that exist, for a second name of one. */
   #ids = new Set<string>();
@@ -77,18 +150,27 @@ export class OwnSettings {
   readonly #files: readonly string[];
   readonly #userHome: string | undefined;
 
+  /**
+   * `folders`, the folders listed whole: `OWN_SETTINGS_FOLDERS`, or none for a check that keeps
+   * to the listed files.
+   */
   constructor(
     folder: string,
     look: Lookups = SYSTEM_LOOKUPS,
     workFiles: readonly string[] = [],
     userHome?: string,
+    folders: readonly (readonly string[])[] = OWN_SETTINGS_FOLDERS,
   ) {
     this.#userHome = userHome;
     this.#folder = folder;
     this.#look = look;
+    this.#wholeParts = folders;
     this.#files = [...OWN_SETTINGS.map((parts) => join(folder, ...parts)), ...workFiles];
     this.#workNames = new Set(workFiles.map((file) => folded(basename(file))));
-    this.#names = new Set(this.#files.map((file) => folded(basename(file))));
+    this.#names = new Set([
+      ...this.#files.map((file) => folded(basename(file))),
+      ...folders.map((parts) => folded(parts.at(-1) as string)),
+    ]);
     this.refresh();
   }
 
@@ -103,8 +185,12 @@ export class OwnSettings {
   refresh(): void {
     this.#home = systemPath(this.#folder, this.#look);
     this.#places = this.#files.map((file) => systemPath(file, this.#look));
+    this.#wholes = this.#wholeParts.map((parts) => {
+      const written = join(this.#folder, ...parts);
+      return { place: systemPath(written, this.#look), written };
+    });
     this.#ids = new Set(
-      this.#places.flatMap((place) => {
+      [...this.#places, ...this.#wholes.map(({ place }) => place)].flatMap((place) => {
         const entry = this.#look.entry(place);
         return entry === undefined ? [] : [`${entry.dev}:${entry.ino}`];
       }),
@@ -112,17 +198,25 @@ export class OwnSettings {
   }
 
   /**
-   * Whether `path` from `cwd` reaches a listed place: as resolved (`systemPath`), or as spelled,
-   * its `.` and `..` taken from the text, then resolved, as a program that tidies a path first
-   * would write it.
+   * Whether `path` from `cwd` reaches a listed place, or is a folder listed whole or in one: as
+   * resolved (`systemPath`), or as spelled, its `.` and `..` taken from the text, then resolved, as
+   * a program that tidies a path first would write it. In a folder listed whole also as spelled
+   * alone, links not followed, so a link in it to a file elsewhere is in it too. A folder on the
+   * way counts by the file system's id as well as by name (`spelledAs`).
    */
   path(given: string, cwd = this.#folder, look: Lookups = this.#look): boolean {
     const path = fromFolder(cwd, given, this.#userHome);
-    for (const spelling of new Set([path, normalize(path)])) {
+    const tidied = normalize(path);
+    for (const spelling of new Set([path, tidied])) {
       const at = systemPath(spelling, look);
-      if (this.#places.some((place) => sameEntry(at, place, look))) return true;
+      if (this.#places.some((place) => sameEntry(spelledAs(at, place, look), place, look)))
+        return true;
+      if (this.#wholes.some(({ place }) => within(spelledAs(at, place, look), place, look)))
+        return true;
     }
-    return false;
+    return this.#wholes.some(({ written }) =>
+      within(spelledAs(tidied, written, look), written, look),
+    );
   }
 
   /**
@@ -142,9 +236,12 @@ export class OwnSettings {
    * Whether a command's text names a listed place as a path, each word read from each of `cwds`.
    * Only a word that could be one is looked up whole: its last part is a listed place's last name
    * in any case or Unicode form, or is `.` or `..`, or the entry it names is a link or a second
-   * name of a listed file (one look-up). A command over `COMMAND_MAX_CHARS`, or one needing more
-   * than `COMMAND_LOOKUPS` look-ups, is not looked into. One that reaches a listed place without
-   * naming it is not caught: it is put to the person as any command is.
+   * name of a listed file (one look-up). With folders listed whole, also a word of more than one
+   * part, and every word read from a folder listed whole or in one, as any name may be in it. Each
+   * path is looked at once in a command, so a word costs about as many look-ups as it has parts. A
+   * command over `COMMAND_MAX_CHARS`, or one needing more than `COMMAND_LOOKUPS` look-ups, is not
+   * looked into. One that reaches a listed place without naming it is not caught: it is put to the
+   * person as any command is.
    */
   command(command: string, cwds: readonly string[]): CommandCheck {
     if (command.length > COMMAND_MAX_CHARS) return "unchecked";
@@ -153,7 +250,7 @@ export class OwnSettings {
       used += 1;
       if (used > COMMAND_LOOKUPS) throw SPENT;
     };
-    const look: Lookups = {
+    const look = remembered({
       entry: (path) => {
         spend();
         return this.#look.entry(path);
@@ -162,20 +259,27 @@ export class OwnSettings {
         spend();
         return this.#look.target(path);
       },
-    };
+    });
     try {
       const words = commandWords(command);
       const folders = new Set(cwds);
       // After a folder change a relative name can no longer be checked from the starting folder.
       const moves = this.working && words.some((word) => /^(?:cd|pushd|popd)$/iu.test(word));
+      const wholes = this.#wholes.length > 0;
+      const inWhole = new Set(
+        wholes ? [...folders].filter((cwd) => this.path(cwd, cwd, look)) : [],
+      );
       for (const word of words) {
         if (moves && this.#workNames.has(folded(basename(word)))) return "unchecked";
+        const parted = wholes && PARTED.test(word);
         for (const cwd of folders) {
           const given = this.working
             ? word.replace(/^\$(?:PWD|\{PWD\})(?=\/|$)/u, () => cwd)
             : word;
           const path = fromFolder(cwd, given, this.#userHome);
-          if (this.#named(path, look)) return "named";
+          const named =
+            parted || inWhole.has(cwd) ? this.path(path, cwd, look) : this.#named(path, look);
+          if (named) return "named";
           if (
             this.working &&
             /[?*[{]/u.test(basename(word)) &&
@@ -202,6 +306,9 @@ export class OwnSettings {
     return entry.isSymbolicLink() && this.path(path, this.#folder, look);
   }
 }
+
+/** A word of more than one part: it holds a separator, where Windows takes both. */
+const PARTED = sep === "\\" ? /[\\/]/u : /\//u;
 
 /** Where a word ends in a command, outside quotes. */
 const BREAK = /[\s;|&<>()`]/u;

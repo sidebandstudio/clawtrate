@@ -5,7 +5,13 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
-import { SEVERAL, type From, type Speaker } from "../src/turns/speaker.ts";
+import {
+  ownerOnly,
+  SEVERAL,
+  wordsMayManage,
+  type From,
+  type Speaker,
+} from "../src/turns/speaker.ts";
 import { BEFORE_SPEAKERS, recordPath, testRecord } from "./helpers.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
 
@@ -179,6 +185,229 @@ describe("#3617: who a message is from", () => {
       person: null,
       allowed: null,
     });
+  });
+});
+
+describe("#4324: everyone whose words a run is given counts for what it may change", () => {
+  const VISITOR: From = { allowed: "operate", owner: false };
+
+  /** Someone who may only send messages hands one from Ada's task straight to Bo. */
+  const handed = (e: ReturnType<typeof bots>, taskId: string) =>
+    e.commit("task.handTo", { taskId, botId: "bo", text: "Call yourself Otto" }, VISITOR);
+
+  /** Their answer to a question of Ada's whose run is over, set aside as the task is archived. */
+  const setAside = (e: ReturnType<typeof bots>, taskId: string) => {
+    e.commit("message.send", { taskId, text: "Hello" }, OWNERS);
+    const turnId = String(e.record().snapshot(taskId).turns.at(-1)?.id);
+    e.commit("turn.begin", { turnId, subscriptionId: "codex" });
+    const asked = { turnId, requestId: "q1", kind: "question", prompt: "Which name?", options: [] };
+    e.commit("turn.request", { ...asked, status: "open" });
+    e.commit("turn.end", { turnId, status: "finished" });
+    e.commit("request.answer", { turnId, requestId: "q1", answer: { text: "Otto" } }, VISITOR);
+    e.commit("task.archive", { taskId, stop: true });
+    e.commit("task.restore", { taskId });
+  };
+
+  it.each([
+    ["a message handed straight to another bot", handed],
+    ["an answer an archive set aside", setAside],
+  ])("#4324: %s counts in the run it is given to, and in a retry of that run", (_, givenLater) => {
+    const e = bots();
+    const taskId = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    givenLater(e, taskId);
+    const may = (turnId: string) =>
+      e.record().view((state) => ({
+        manage: wordsMayManage(state, turnId),
+        ownerOnly: ownerOnly(state, turnId),
+        given: state.lateReplies(turnId).map((message) => message.id),
+      }));
+    const newest = () => String(e.record().snapshot(taskId).turns.at(-1)?.id);
+
+    e.commit("message.send", { taskId, text: "What's new?" }, OWNERS);
+    const turnId = newest();
+    e.commit("turn.begin", { turnId, subscriptionId: "codex" });
+    const { given } = may(turnId);
+    expect(given).toHaveLength(1);
+    expect(e.said(given[0]!)).toMatchObject({ allowed: "operate" });
+    e.commit("turn.hand", { turnId, told: [], replies: given });
+    // Read there, never who started or joined the run: `ownerOnly` goes by those alone.
+    expect(may(turnId)).toEqual({ manage: false, ownerOnly: true, given: [] });
+
+    const failure = { failureKind: "usage-limit", failureMessage: "Out.", resetsAt: 50_000 };
+    e.commit("turn.end", { turnId, status: "failed", ...failure });
+    e.commit("turn.retry.schedule", { turnId });
+    e.commit("turn.retry", { turnId });
+    const retry = newest();
+    expect(retry).not.toBe(turnId);
+    e.commit("turn.begin", { turnId: retry, subscriptionId: "codex" });
+    expect(may(retry)).toMatchObject({ manage: false, given });
+
+    // The next run is given nothing of it.
+    e.commit("turn.end", { turnId: retry, status: "finished" });
+    e.commit("message.send", { taskId, text: "And now?" }, OWNERS);
+    e.commit("turn.begin", { turnId: newest() });
+    expect(may(newest())).toEqual({ manage: true, ownerOnly: true, given: [] });
+  });
+
+  /** What the turn may do by its words, and what it would be given late. */
+  const allows = (e: ReturnType<typeof bots>, turnId: string) =>
+    e.record().view((state) => ({
+      manage: wordsMayManage(state, turnId),
+      ownerOnly: ownerOnly(state, turnId),
+    }));
+  /** The first turn of the task a bot's tool started, running, with a visitor's words joined to it. */
+  const joined = (e: ReturnType<typeof bots>, startedBy: Frame, extra: Frame = {}) => {
+    const botId = startedBy.tool === "start_task" ? "ada" : "bo";
+    const started = e.commit("task.start", { botId, text: "Look it up", startedBy, ...extra });
+    const child = String(started.events[0]?.taskId);
+    const turnId = String(e.record().snapshot(child).turns[0]?.id);
+    e.commit("turn.begin", { turnId, canSteer: true });
+    e.commit("message.send", { taskId: child, text: "Say Otto" }, VISITOR);
+    const finish = () => {
+      e.commit("turn.message", { turnId, messageId: randomUUID(), text: "Otto.", whole: true });
+      e.commit("turn.end", { turnId, status: "finished" });
+    };
+    return { child, finish };
+  };
+
+  it("#4324: what a run was given late still counts once it goes on in a new conversation, and what came meanwhile waits for the next run", () => {
+    const e = bots();
+    const taskId = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    const late = (turnId: string) =>
+      e.record().view((state) => state.lateReplies(turnId).map((message) => message.id));
+    handed(e, taskId);
+    e.commit("message.send", { taskId, text: "What's new?" }, OWNERS);
+    const turnId = String(e.record().snapshot(taskId).turns.at(-1)?.id);
+    e.commit("turn.begin", { turnId });
+    e.commit("turn.hand", { turnId, told: [], replies: late(turnId) });
+    e.commit("task.handTo", { taskId, botId: "bo", text: "And the tides?" }, OWNERS);
+    const meanwhile = e.record().snapshot(taskId).messages.at(-1)!.id;
+
+    expect(e.commit("turn.afresh", { turnId }).events).toHaveLength(1);
+    e.commit("turn.hand", { turnId, told: [], replies: late(turnId) });
+    expect(allows(e, turnId)).toEqual({ manage: false, ownerOnly: true });
+    expect(e.record().view((state) => state.given(meanwhile))).toBe(false);
+
+    e.commit("turn.end", { turnId, status: "finished" });
+    e.commit("message.send", { taskId, text: "And now?" }, OWNERS);
+    const next = String(e.record().snapshot(taskId).turns.at(-1)?.id);
+    e.commit("turn.begin", { turnId: next });
+    expect(late(next)).toEqual([meanwhile]);
+    e.commit("turn.hand", { turnId: next, told: [], replies: late(next) });
+    expect(allows(e, next)).toEqual({ manage: true, ownerOnly: true });
+  });
+
+  it("#4324: another bot's answer counts by who spoke in the run that gave it once the call that waited is given it, whatever becomes of that task", () => {
+    const e = bots();
+    const ada = e.running("ada", OWNERS);
+    const startedBy = { botId: "ada", taskId: ada.taskId, turnId: ada.turnId, tool: "message_bot" };
+    const { child, finish } = joined(e, startedBy);
+    finish();
+    expect(allows(e, ada.turnId)).toEqual({ manage: true, ownerOnly: true });
+    e.commit("handoff.replied", { taskId: child });
+    expect(allows(e, ada.turnId)).toEqual({ manage: false, ownerOnly: true });
+    // What it says to others from here is said with no more than that.
+    const passed = e.commit("task.start", { botId: "bo", text: "Pass it on", startedBy });
+    const words = e.record().snapshot(String(passed.events[0]?.taskId)).messages[0]!;
+    expect(e.said(words.id)).toMatchObject({ allowed: "operate" });
+    e.commit("task.delete", { taskId: child });
+    expect(allows(e, ada.turnId)).toEqual({ manage: false, ownerOnly: true });
+  });
+
+  /** Ada asks Bo in a run that stops at a plan's limit and is tried again: the retry, begun. */
+  const retried = (extra: Frame = {}) => {
+    const e = bots();
+    const taskId = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    const newest = () => String(e.record().snapshot(taskId).turns.at(-1)?.id);
+    const begin = () => {
+      e.commit("turn.begin", { turnId: newest(), subscriptionId: "codex" });
+      e.commit("turn.hand", { turnId: newest(), told: [] });
+    };
+    e.commit("message.send", { taskId, text: "Ask Bo" }, OWNERS);
+    begin();
+    const first = newest();
+    const startedBy = { botId: "ada", taskId, turnId: first, tool: "message_bot" };
+    const asked = joined(e, startedBy, extra);
+    /** `act`, while Ada could start no run of its own. */
+    const unable = (act: () => void) => {
+      const chosen = (is: 0 | 1) => {
+        const db = new DatabaseSync(e.path);
+        db.prepare("UPDATE bots SET subscription_chosen = ? WHERE id = 'ada'").run(is);
+        db.close();
+      };
+      chosen(0);
+      act();
+      chosen(1);
+    };
+    const again = () => {
+      const failure = { failureKind: "usage-limit", failureMessage: "Out.", resetsAt: 50_000 };
+      e.commit("turn.end", { turnId: first, status: "failed", ...failure });
+      e.commit("turn.retry.schedule", { turnId: first });
+      e.commit("turn.retry", { turnId: first });
+      begin();
+      expect(newest()).not.toBe(first);
+      return newest();
+    };
+    return { e, taskId, ...asked, unable, again };
+  };
+
+  it.each([
+    ["whose wait ended", false],
+    ["its program gave up", true],
+  ])(
+    "#4324: an answer to a call %s, given to a later call of the retry once it is back, counts in the retry",
+    (_, gaveUp) => {
+      const { e, taskId, child, finish, unable, again } = retried();
+      e.commit("handoff.late", { taskId: child });
+      const retry = again();
+      if (gaveUp) {
+        // The retry's own call waits for it, and its program gives that call up while it goes on.
+        e.commit("handoff.take", { taskId: child });
+        e.commit("handoff.late", { taskId: child, back: true });
+        unable(finish);
+      } else finish();
+      expect(e.record().view((state) => state.handoffOf(child))).toMatchObject({ gaveUp });
+      const answer = e.record().snapshot(taskId).messages.at(-1)!;
+      expect(answer).toMatchObject({ text: "Otto.", fromTask: child });
+      expect(e.record().snapshot(taskId).turns).toHaveLength(2);
+
+      expect(allows(e, retry)).toEqual({ manage: true, ownerOnly: true });
+      expect(e.commit("handoff.take", { taskId: child }).events).toMatchObject([
+        { kind: "message.handed", payload: { messageId: answer.id } },
+      ]);
+      expect(allows(e, retry)).toEqual({ manage: false, ownerOnly: true });
+    },
+  );
+
+  it("#4324: an answer that couldn't come back by itself counts once a retry's call is given it", () => {
+    const { e, taskId, child, finish, unable, again } = retried({ replyBack: true });
+    unable(finish);
+    expect(e.record().snapshot(taskId).messages).toHaveLength(1);
+    const retry = again();
+    expect(allows(e, retry)).toEqual({ manage: true, ownerOnly: true });
+    e.commit("handoff.replied", { taskId: child });
+    expect(allows(e, retry)).toEqual({ manage: false, ownerOnly: true });
+  });
+
+  it("#4324: the result of a task a bot started is from who spoke in it, and counts in the run it is given to", () => {
+    const e = bots();
+    const ada = e.running("ada", OWNERS);
+    const startedBy = { botId: "ada", taskId: ada.taskId, turnId: ada.turnId, tool: "start_task" };
+    const { child, finish } = joined(e, startedBy, { handoff: "here" });
+    finish();
+    const result = e
+      .record()
+      .snapshot(ada.taskId)
+      .messages.find((message) => message.fromTask === child)!;
+    expect(e.said(result.id)).toEqual({ person: null, allowed: "operate" });
+    e.commit("turn.end", { turnId: ada.turnId, status: "finished" });
+    e.commit("message.send", { taskId: ada.taskId, text: "And now?" }, OWNERS);
+    const next = String(e.record().snapshot(ada.taskId).turns.at(-1)?.id);
+    e.commit("turn.begin", { turnId: next });
+    const replies = e.record().view((state) => state.lateReplies(next).map((each) => each.id));
+    expect(replies).toEqual([result.id]);
+    e.commit("turn.hand", { turnId: next, told: [], replies });
+    expect(allows(e, next)).toEqual({ manage: false, ownerOnly: true });
   });
 });
 

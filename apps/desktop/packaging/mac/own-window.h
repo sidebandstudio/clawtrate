@@ -148,11 +148,19 @@ static const char *keyFocus(void) {
     return mayType(windows.bytes, windows.length / sizeof(ScreenWindow), focus) ? "clear" : "clawtrate";
 }
 
-// `k` asks about a key. `p` and a point in screen points ask about a press. NO for anything else.
+// Whether the app in front is the driver packaged beside this helper.
+static BOOL driverInFront(void) {
+    NSString *app = ownApp(), *program = programOf(frontApp());
+    return app && [program hasPrefix:app] && [program.lastPathComponent isEqualToString:@"cua-driver"];
+}
+
+// `k` asks about a key. `p` and a point in screen points ask about a press. `f` asks whether the
+// driver is in front. NO for anything else.
 static BOOL answerInput(int command) {
     double x, y;
     if (command == 'k') puts(keyFocus());
     else if (command == 'p') puts(scanf("%lf %lf%*c", &x, &y) == 2 ? pressAt(x, y) : "unknown");
+    else if (command == 'f') puts(driverInFront() ? "driver" : "other");
     else return NO;
     fflush(stdout);
     return YES;

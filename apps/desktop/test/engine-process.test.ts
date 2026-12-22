@@ -1100,10 +1100,12 @@ function refuseRemoving(path: string): { end(): void } {
   };
 }
 
-describe("the desktop app on an engine whose kept port is taken", () => {
-  it("says so, and on Try again starts again in the same home with a new secret", async () => {
-    quietErrors();
-    // An engine that kept its port, as it does once a tunnel entry is on record.
+/**
+ * A home whose engine kept its port, as it does once a tunnel entry is on record, that port, and
+ * another program of the test's on it.
+ */
+async function homeWithHeldPort() {
+  for (let round = 1; ; round += 1) {
     const home = join(tempDir("engine-process-"), "home");
     mkdirSync(home, { recursive: true });
     const added = { httpsPort: 443, target: "http://127.0.0.1:1", confirmed: true, writtenAt: 0 };
@@ -1116,8 +1118,30 @@ describe("the desktop app on an engine whose kept port is taken", () => {
     });
     const { port } = kept;
     await kept.close();
-    const holder: Server = createServer();
-    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
+    const holder = await listenOn(port);
+    if (holder !== undefined) return { home, port, holder };
+    // A test running beside this one took the port as the engine let it go, and won't free it
+    // when told: start over on another port. Five in a row is the engine keeping them.
+    if (round === 5)
+      throw new Error(`Port ${port} stayed taken after its engine closed, five in a row.`);
+  }
+}
+
+/** A server on `port`, or undefined when another program has it. */
+function listenOn(port: number) {
+  const server = createServer();
+  return new Promise<Server | undefined>((resolve, reject) => {
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      error.code === "EADDRINUSE" ? resolve(undefined) : reject(error),
+    );
+    server.listen(port, "127.0.0.1", () => resolve(server));
+  });
+}
+
+describe("the desktop app on an engine whose kept port is taken", () => {
+  it("says so, and on Try again starts again in the same home with a new secret", async () => {
+    quietErrors();
+    const { home, port, holder } = await homeWithHeldPort();
     let freed: Promise<void> | undefined;
 
     const engine = inProcessEngine(home);

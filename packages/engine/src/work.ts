@@ -24,7 +24,13 @@ import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
-import { checkRules, engineToolPrompt, OwnSettings, RulesNotHeldError } from "@clawtrate/agents";
+import {
+  checkRules,
+  engineToolPrompt,
+  OWN_SETTINGS_FOLDERS,
+  OwnSettings,
+  RulesNotHeldError,
+} from "@clawtrate/agents";
 import type {
   AgentAdapter,
   BotRules,
@@ -1493,7 +1499,6 @@ export function startWork(options: WorkOptions): Work {
       // its conversations. The engine's id is a UUID, which a folder's name takes as it is.
       const { engineId } = state.home;
       const cwd = walk(botsRoot, [engineId, asked.botId], true)!.at(-1)!.path;
-      const workSettings = new OwnSettings(cwd, undefined, workFiles, env.HOME);
       const whose = `${engineId}/${asked.botId}`;
       const most = stricter(asked.permissionMode, state.limit);
       // The most the agent offers within it: an agent is never given a mode it doesn't enforce.
@@ -1505,6 +1510,9 @@ export function startWork(options: WorkOptions): Work {
           `"${asked.agent}" on the machine this bot works on offers no mode within ${most}.`,
         );
       }
+      // The folders listed whole only for a bot that asks first.
+      const folders = permissionMode === "ask" ? OWN_SETTINGS_FOLDERS : [];
+      const workSettings = new OwnSettings(cwd, undefined, workFiles, env.HOME, folders);
       const { subscription, resumeSessionId, model, effort, mode, fast, rules } = asked;
       if (subscription !== undefined && subscription !== asked.agent) {
         throw new Said(NO_SUCH_SUBSCRIPTION);
