@@ -167,6 +167,8 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_REQUESTS_TOLD` requests told of, each with its engine and task, the oldest let go first; cleared on stop",
   "packages/core/src/notifications.ts:createNotifier>held":
     "at most `MAX_NOTICES_HELD` task keys with a timer and their notice each, until the timer fires or the task's status changes",
+  "apps/desktop/src/main/call-listen.ts:listenCall>answers":
+    "the pauses and resumes a call's helper has not answered yet: one it doesn't answer within `QUIET_MS` ends the listening, and all go with it",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
     "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":

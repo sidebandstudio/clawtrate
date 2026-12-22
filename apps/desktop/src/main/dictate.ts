@@ -22,7 +22,7 @@ const CHECK_MS = 10_000;
 const MAX_WORDS = 32_000;
 // A UTF-16 code unit may need six bytes as a JSON escape. Limit even an unfinished line.
 const MAX_LINE = MAX_WORDS * 6 + 64;
-const problem = (): SpeechEvent => ({
+export const problem = (): SpeechEvent => ({
   kind: "failed",
   message: "Speech recognition ran into a problem.",
 });
@@ -126,9 +126,31 @@ export function dictateSwitch(file: string) {
   };
 }
 
+/** Hand over each whole line a helper prints, read as JSON, for as long as `take` says to go on. */
+export function eachLine(take: (value: unknown) => boolean, fail: () => void) {
+  const pending = Buffer.allocUnsafe(MAX_LINE);
+  let used = 0;
+  return (chunk: Buffer) => {
+    try {
+      for (let offset = 0, open = true; open && offset < chunk.length;) {
+        const newline = chunk.indexOf(10, offset);
+        const piece = chunk.subarray(offset, newline < 0 ? chunk.length : newline);
+        if (used + piece.length > MAX_LINE) return fail();
+        used += piece.copy(pending, used);
+        if (newline < 0) return;
+        const line = pending.subarray(0, used);
+        used = 0;
+        offset = newline + 1;
+        open = take(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(line)));
+      }
+    } catch {
+      fail();
+    }
+  };
+}
+
 /** Reject unknown fields, impossible transitions, bad levels and broken or excessive text. */
-function parse(line: Buffer, ready: boolean, finishing: boolean): SpeechEvent | null {
-  const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(line));
+export function parse(value: unknown, ready: boolean, finishing: boolean): SpeechEvent | null {
   if (
     !value ||
     typeof value !== "object" ||
@@ -161,6 +183,59 @@ function parse(line: Buffer, ready: boolean, finishing: boolean): SpeechEvent | 
   return { kind: "words", text, final: final !== undefined };
 }
 
+/** What the system has answered so far: a press may still have it ask. */
+export type Granted = { microphone: string; speech: string };
+
+/**
+ * The check before a listening, which asks the system for nothing. `done` gets why this Mac can't
+ * listen, or null, and what the system has answered. The function it returns ends the check.
+ */
+export function check(
+  start: () => Helper,
+  done: (why: SpeechEvent | null, granted?: Granted) => void,
+): () => void {
+  let child: Helper | undefined;
+  let over = false;
+  let line = Buffer.alloc(0);
+  const end = () => {
+    if (over) return;
+    over = true;
+    clearTimeout(timer);
+    child?.stdin.end();
+    child?.kill();
+  };
+  const fail = (why = problem()) => {
+    if (over) return;
+    end();
+    done(why);
+  };
+  const lost = () => fail();
+  const timer = setTimeout(lost, CHECK_MS);
+  try {
+    child = start();
+    child.once("error", lost);
+    child.stdin.on("error", lost);
+    child.stdout.on("error", lost);
+    child.stdout.on("data", (chunk: Buffer) => {
+      if (over) return;
+      if (line.length + chunk.length > 4096) return fail();
+      line = Buffer.concat([line, chunk]);
+    });
+    child.once("close", (code) => {
+      if (over) return;
+      const why = code === 0 ? unavailable(line) : problem();
+      if (why) return fail(why);
+      over = true;
+      clearTimeout(timer);
+      done(null, JSON.parse(line.toString()) as Granted);
+    });
+    child.stdin.end();
+  } catch {
+    fail();
+  }
+  return end;
+}
+
 export type Report = SpeechEvent | { kind: "hidden" };
 export type Dictate = { finish(): void; cancel(): void; hide(): void; received(): void };
 
@@ -174,18 +249,16 @@ export function listen(start: StartHelper, send: (event: Report) => void): Dicta
   let child: Helper | undefined;
   let ready = false;
   let closed = false;
-  let checking: ReturnType<typeof setTimeout> | undefined;
+  let stopCheck: (() => void) | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let waiting = false;
   let words: Extract<SpeechEvent, { kind: "words" }> | undefined;
   let level: Extract<SpeechEvent, { kind: "level" }> | undefined;
-  const pending = Buffer.allocUnsafe(MAX_LINE);
-  let used = 0;
   let heard = false;
   const end = (last?: Report) => {
     if (closed) return;
     closed = true;
-    clearTimeout(checking);
+    stopCheck?.();
     clearTimeout(timer);
     child?.stdin.end();
     child?.kill();
@@ -225,23 +298,10 @@ export function listen(start: StartHelper, send: (event: Report) => void): Dicta
     }
     flush();
   };
-  const data = (chunk: Buffer) => {
-    try {
-      for (let offset = 0; !closed && offset < chunk.length;) {
-        const newline = chunk.indexOf(10, offset);
-        const piece = chunk.subarray(offset, newline < 0 ? chunk.length : newline);
-        if (used + piece.length > MAX_LINE) return fail();
-        used += piece.copy(pending, used);
-        if (newline < 0) return;
-        const line = pending.subarray(0, used);
-        used = 0;
-        offset = newline + 1;
-        take(parse(line, ready, !!timer));
-      }
-    } catch {
-      fail();
-    }
-  };
+  const data = eachLine((value) => {
+    if (!closed) take(parse(value, ready, !!timer));
+    return !closed;
+  }, fail);
   const begin = () => {
     try {
       child = start("--listen");
@@ -255,32 +315,10 @@ export function listen(start: StartHelper, send: (event: Report) => void): Dicta
       fail();
     }
   };
-  try {
-    const check = start("--probe");
-    child = check;
-    let line = Buffer.alloc(0);
-    // Once the listening has begun, the finished check can no longer end it.
-    const lost = () => child === check && fail();
-    checking = setTimeout(fail, CHECK_MS);
-    check.once("error", lost);
-    check.stdin.on("error", lost);
-    check.stdout.on("error", lost);
-    check.stdout.on("data", (chunk: Buffer) => {
-      if (closed || child !== check) return;
-      if (line.length + chunk.length > 4096) return fail();
-      line = Buffer.concat([line, chunk]);
-    });
-    check.once("close", (code) => {
-      if (closed || child !== check) return;
-      clearTimeout(checking);
-      const why = code === 0 ? unavailable(line) : problem();
-      if (why) end(why);
-      else begin();
-    });
-    check.stdin.end();
-  } catch {
-    fail();
-  }
+  stopCheck = check(
+    () => start("--probe"),
+    (why) => (why ? end(why) : begin()),
+  );
   return {
     received() {
       waiting = false;

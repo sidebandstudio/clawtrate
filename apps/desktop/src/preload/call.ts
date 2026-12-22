@@ -1,0 +1,124 @@
+import type { CallSpeechSource, SpeechEvent, VoiceEvent, VoiceSource } from "@clawtrate/core";
+import type { IpcRenderer } from "electron";
+import type { CallReport } from "../main/call-listen.ts";
+
+/**
+ * A call's listening and voice, in the isolated world. The page never sees an IPC event. The
+ * microphone first opens on a real press of Call or Call again (`pressed`); while that call is on it
+ * may come back without one.
+ */
+export function desktopCall(
+  ipc: IpcRenderer,
+  pressed: () => boolean,
+): { speech: CallSpeechSource; voice: VoiceSource } {
+  const send = (command: string, ...args: unknown[]) =>
+    ipc.send("clawtrate:call", command, ...args);
+  let sequence = 0;
+  let on = false;
+  let hearing:
+    | { id: number; report: (event: SpeechEvent) => void; paused?: (() => void) | undefined }
+    | undefined;
+  let reading:
+    | { id: number; upTo: number; length: number; report: (event: VoiceEvent) => void }
+    | undefined;
+  let stopped: ((why: string | null) => void) | undefined;
+  const over = () => {
+    on = false;
+    hearing = undefined;
+    reading = undefined;
+  };
+  ipc.on("clawtrate:call-heard", (_event, id: number, update: CallReport) => {
+    const mine = hearing;
+    if (mine?.id !== id) return;
+    if (update.kind === "paused") {
+      const { paused } = mine;
+      mine.paused = undefined;
+      return paused?.();
+    }
+    if (update.kind === "refused" || update.kind === "failed") hearing = undefined;
+    mine.report(update);
+  });
+  ipc.on("clawtrate:call-read", (_event, id: number, update: VoiceEvent) => {
+    const mine = reading;
+    if (mine?.id !== id) return;
+    if (update.kind === "spoken") mine.upTo = update.upTo;
+    if (update.kind === "done") mine.upTo = mine.length;
+    if (update.kind === "done" || update.kind === "failed") reading = undefined;
+    mine.report(update);
+  });
+  ipc.on("clawtrate:call-stopped", (_event, why: string | null) => {
+    over();
+    stopped?.(why);
+  });
+  return {
+    speech: {
+      listen(report) {
+        // Read even during a call, so one press never counts twice.
+        const press = pressed();
+        if (!on && !press) {
+          report({ kind: "failed", message: "The microphone didn’t start." });
+          return { finish() {}, cancel() {}, pause() {}, resume() {} };
+        }
+        const mine: NonNullable<typeof hearing> = { id: ++sequence, report };
+        hearing = mine;
+        const first = !on;
+        on = true;
+        send(first ? "start" : "listen", mine.id);
+        const cancel = () => {
+          if (hearing !== mine) return;
+          hearing = undefined;
+          send("cancel", mine.id);
+        };
+        return {
+          finish: cancel,
+          cancel,
+          pause(paused) {
+            if (hearing !== mine) return;
+            mine.paused = paused;
+            send("pause", mine.id);
+          },
+          resume() {
+            if (hearing !== mine) return;
+            mine.paused = undefined;
+            send("resume", mine.id);
+          },
+        };
+      },
+      openSettings(what) {
+        if (what === "speech" || what === "microphone") send("settings", what);
+      },
+      over() {
+        if (!on) return;
+        over();
+        send("over");
+      },
+      onStopped(listener) {
+        stopped = listener;
+        return () => {
+          if (stopped === listener) stopped = undefined;
+        };
+      },
+    },
+    voice: {
+      speak(text, settings, report) {
+        const mine: NonNullable<typeof reading> = {
+          id: ++sequence,
+          upTo: 0,
+          length: text.length,
+          report,
+        };
+        reading = mine;
+        send("speak", mine.id, text, settings.voice, settings.pace);
+        return {
+          stop() {
+            if (reading === mine) {
+              reading = undefined;
+              send("quiet", mine.id);
+            }
+            return mine.upTo;
+          },
+        };
+      },
+    },
+  };
+}

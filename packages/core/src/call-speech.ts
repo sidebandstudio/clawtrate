@@ -27,6 +27,16 @@ export type CallListening = SpeechListening & {
 export type CallSpeechSource = Pick<SpeechSource, "openSettings"> & {
   /** Ask the system for the microphone and speech recognition, the first time only, then listen. */
   listen(report: (event: SpeechEvent) => void): CallListening;
+  /**
+   * The call is over, also one that was muted: nothing listens or reads again before the next press
+   * of Call. Only a host that keeps the call itself needs to hear it.
+   */
+  over?(): void;
+  /**
+   * Hears the host end the call itself, with why, or null when there is nothing to say: the Mac was
+   * locked, or the app is quitting. The microphone and the voice have stopped by then.
+   */
+  onStopped?(listener: (why: string | null) => void): () => void;
 };
 
 /** What a voice reports while it reads words aloud, in order. */

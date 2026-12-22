@@ -20,6 +20,8 @@ import type {
   SaveResult,
   StatePatch,
   SpeechSource,
+  CallSpeechSource,
+  VoiceSource,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
 import { desktopSpeech, dictatePress } from "./dictate.ts";
@@ -29,6 +31,8 @@ export type DesktopHostApi = {
   desktopUpdates: DesktopUpdates;
   platform: string;
   speech?: SpeechSource;
+  /** A call's listening and voice. Absent unless this launch offers calls. */
+  call?: { speech: CallSpeechSource; voice: VoiceSource };
   /** The page's zoom: 2 after zooming in to 200%. */
   zoomFactor(): number;
   hello(): Promise<{ info: HostInfo; state: ClawtrateState }>;
