@@ -10,7 +10,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   ScriptedAgent,
@@ -73,7 +73,7 @@ const identityAt = (path: string, ino?: bigint): string => {
 };
 /** The same path with the case of its last part flipped. */
 const flipped = (path: string): string => {
-  const at = path.lastIndexOf("/") + 1;
+  const at = path.lastIndexOf(sep) + 1;
   const last = path.slice(at);
   const swapped = [...last].map((c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase()));
   return path.slice(0, at) + swapped.join("");
@@ -177,7 +177,7 @@ describe("subscriptions in the record", () => {
     const links = folder("links-");
     const link = (name: string, target: string) => {
       const path = join(links, name);
-      symlinkSync(target, path);
+      symlinkSync(target, path, "junction");
       return path;
     };
     mkdirSync(join(engineHome, "bots"));
@@ -207,16 +207,28 @@ describe("subscriptions in the record", () => {
       return refusal(result);
     };
     const cannot = "That folder cannot be opened.";
-    expect(refused(join(base, "x".repeat(5000)))).toBe(cannot);
-    symlinkSync(join(base, "loop-b"), join(base, "loop-a"));
-    symlinkSync(join(base, "loop-a"), join(base, "loop-b"));
+    // A 5,000-character path is still within Windows' path limit and can report ENOENT.
+    const tooLong = process.platform === "win32" ? 40_000 : 5000;
+    expect(refused(join(base, "x".repeat(tooLong)))).toBe(cannot);
+    symlinkSync(join(base, "loop-b"), join(base, "loop-a"), "junction");
+    symlinkSync(join(base, "loop-a"), join(base, "loop-b"), "junction");
     expect(refused(join(base, "loop-a"))).toBe(cannot);
     const closed = join(base, "closed");
     mkdirSync(join(closed, "inner"), { recursive: true });
-    chmodSync(closed, 0o000);
-    onTestFinished(() => chmodSync(closed, 0o700));
-    // Nothing is closed to the superuser.
-    if (process.getuid?.() !== 0) expect(refused(join(closed, "inner"))).toBe(cannot);
+    const inner = join(closed, "inner");
+    if (process.platform === "win32") {
+      // Mode bits cannot deny access on Windows. Stand in for the failed lookup alone.
+      using lookup = vi.spyOn(realpathSync, "native").mockImplementationOnce(() => {
+        throw Object.assign(new Error("Access denied"), { code: "EACCES" });
+      });
+      expect(refused(inner)).toBe(cannot);
+      expect(lookup).toHaveBeenNthCalledWith(1, inner);
+    } else {
+      chmodSync(closed, 0o000);
+      onTestFinished(() => chmodSync(closed, 0o700));
+      // Nothing is closed to the superuser.
+      if (process.getuid?.() !== 0) expect(refused(inner)).toBe(cannot);
+    }
   });
 
   it("renames one to a free name", () => {
@@ -480,7 +492,7 @@ describe("subscriptions in the record", () => {
     writeFileSync(home, "");
     expect(confirm(work)).toBe("That is not a folder.");
     rmSync(home);
-    symlinkSync(folder("codex-elsewhere-"), home);
+    symlinkSync(folder("codex-elsewhere-"), home, "junction");
     expect(confirm(work)).toBe("That path leads to another folder now.");
   });
 
@@ -701,7 +713,7 @@ describe("a bot behind a subscription", () => {
     };
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
     // A link where the folder was is not the folder it was.
-    symlinkSync(`${work.home}-moved`, work.home);
+    symlinkSync(`${work.home}-moved`, work.home, "junction");
     await e.turn(taskId);
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
     expect(e.opened).toEqual([]);

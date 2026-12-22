@@ -887,9 +887,11 @@ describe("a retry and its folder's first failed check (B76)", () => {
   });
 
   for (const stage of ["scheduled", "queued"] as const) {
-    it(`is kept ${stage} by a confirm of that same folder after a file is written in it, a restart included`, async () => {
-      // Its folders' birth times their own, as on a Mac or on Linux with statx.
-      const deciders = subscriptionDeciders({ birthTimesOwn: true });
+    it(`#2985: stays ${stage} when the same folder is confirmed after a file write and a restart`, async () => {
+      // Use Windows' own reading. Elsewhere simulate a system with creation times.
+      const deciders = subscriptionDeciders(
+        process.platform === "win32" ? {} : { birthTimesOwn: true },
+      );
       const { e, f, g, work } = twoFolders(stage, { deciders });
       const kept = identityOf(e.path, work.id);
       writeFileSync(join(work.home, "auth.json"), "sample");
