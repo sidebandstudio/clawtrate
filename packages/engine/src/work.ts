@@ -24,7 +24,7 @@ import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { parseArgs } from "node:util";
 import { WebSocket, type RawData } from "ws";
-import { checkRules } from "@clawtrate/agents";
+import { checkRules, engineToolPrompt } from "@clawtrate/agents";
 import type {
   AgentAdapter,
   BotRules,
@@ -46,6 +46,7 @@ import { Refusal } from "./refusal.ts";
 import { HARD_FRAME_BYTES, PING_INTERVAL_MS } from "./server.ts";
 import { startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
 import { engineCard } from "./tools/message-bot.ts";
+import { setEffort } from "./tools/run-settings.ts";
 import { ENGINE_PROTOCOL, isDeviceName, isOffered } from "./wire/frames.ts";
 import { MAX_CLIENT_FRAME_BYTES } from "./wire/protocol.ts";
 
@@ -174,6 +175,8 @@ interface Serving {
   turnId: string | undefined;
   /** The mode it opened at, held to the limit as it is now before each turn. */
   mode?: PermissionMode | undefined;
+  /** Its bot's name, as the home sent it with its last turn; none from a home before that. */
+  botName?: string;
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -881,7 +884,13 @@ export function startWork(options: WorkOptions): Work {
               },
             },
             secrets: [proxy.server.bearerToken],
-            engineToolCard: (tool, input) => engineCard(names!, tool, input),
+            // A change to the bot's own effort names it, as at home (`card` in `tools/server.ts`).
+            engineToolCard: (tool, input) =>
+              tool === setEffort.name
+                ? held.botName === undefined
+                  ? undefined
+                  : engineToolPrompt(tool, input, { botName: held.botName })
+                : engineCard(names!, tool, input),
           },
           { joined, alive: () => !ended, held },
         );
@@ -961,6 +970,8 @@ export function startWork(options: WorkOptions): Work {
         case "start": {
           const turn = turnInputOf(input);
           held.turnId = turn.turnId;
+          const { botName } = input as Record<string, unknown>;
+          if (isText(botName)) held.botName = botName;
           try {
             await session.startTurn(turn);
           } catch (error) {

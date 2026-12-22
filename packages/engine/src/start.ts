@@ -671,6 +671,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const machines =
       options.remoteTurns === true &&
       createMachineHub({
+        name: (botId) => held.view((state) => state.bot(botId)?.name),
         // The bots it is told of (situation.ts), so its cards name no bot it can't message.
         names: (botId) =>
           held

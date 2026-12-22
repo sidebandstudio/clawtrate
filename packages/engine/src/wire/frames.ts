@@ -661,9 +661,11 @@ export type TaskLine =
    * `run-setting-changed`: the task's bot changed its own effort with `set_effort`, or turned its
    * own fast mode off with `set_fast_mode`, in the one `bot.update` the bot's settings send. It
    * keeps what was there (`from`) and what the change set (`to`). An effort's `from` is null where
-   * none was set, and `fromShown` is the level the effort menu showed then, which the line names.
-   * `bot.run-setting.undo` naming `changeId` puts `from` back while the setting is still `to`;
-   * `undone` once it has.
+   * none was set, and `fromShown` is the level the line names: `from`, or, with none set, the one
+   * the effort menu showed then. `bot.run-setting.undo` naming `changeId` puts `from` back while no
+   * newer change stands; `undone` once it has, and `fromShown` is then the level that applies from
+   * the Undo, null where the model offers none. `replacedBy` is the engine's own: the command that
+   * changed the setting after this change, which Undo never replaces.
    */
   | {
       kind: "run-setting-changed";
@@ -671,9 +673,10 @@ export type TaskLine =
       changeId: string;
       setting: "effort";
       from: string | null;
-      fromShown: string;
+      fromShown: string | null;
       to: string;
       undone: boolean;
+      replacedBy?: string;
     }
   | {
       kind: "run-setting-changed";
@@ -683,6 +686,7 @@ export type TaskLine =
       from: true;
       to: false;
       undone: boolean;
+      replacedBy?: string;
     }
   /**
    * `skill-left`: the engine left something in a place of the bot's skills as it was. `reason` is

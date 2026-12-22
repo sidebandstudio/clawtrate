@@ -211,6 +211,20 @@ describe("the words of the engine's lines", () => {
     );
   });
 
+  it("#4240: an undone change of how hard a bot thinks names the level that applies since, or none where its model offers none", () => {
+    const line = {
+      kind: "run-setting-changed",
+      botId: "pip",
+      changeId: "c1",
+      setting: "effort",
+      to: "high",
+      undone: true,
+    };
+    const words = (each: object) => engineLineWords(each as EngineLine, "Pip")?.before;
+    expect(words({ ...line, from: "low" })).toBe("Pip thinks at Low again.");
+    expect(words(line)).toBe("How hard Pip thinks is back as it was.");
+  });
+
   it("gives nothing for a kind it doesn't know", () => {
     expect(engineLineWords({ kind: "made-up" } as unknown as EngineLine, "Ada")).toBeNull();
   });

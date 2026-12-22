@@ -1426,9 +1426,10 @@ export type EngineLine =
     }
   /**
    * `run-setting-changed`: the task's bot changed how hard it thinks (`effort`), from the level
-   * the effort menu showed then (`from`) to `to`, or turned its own fast mode off (`fast`, with
-   * neither); `undoRunSetting` naming `changeId` puts back what was there. `undone` once the
-   * record says so.
+   * it had or the effort menu showed then (`from`) to `to`, or turned its own fast mode off
+   * (`fast`, with neither); `undoRunSetting` naming `changeId` puts back what was there. `undone`
+   * once the record says so: `from` is then the level that applies since, left out where its model
+   * offers none.
    */
   | {
       kind: "run-setting-changed";

@@ -166,6 +166,8 @@ export function runSettingLineWords(line: RunSettingChanged, bot: string, workin
     if (working) return "Turning fast mode back on…";
     return `${bot} turned off fast mode.`;
   }
+  // None was set before, and its model offers no level to name now.
+  if (line.undone && line.from === undefined) return `How hard ${bot} thinks is back as it was.`;
   const from = levelWord(line.from ?? null);
   if (line.undone) return `${bot} thinks at ${from} again.`;
   if (working) return `Putting back how hard ${bot} thinks…`;

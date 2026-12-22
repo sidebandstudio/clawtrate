@@ -1418,6 +1418,41 @@ function setColumns(db: DatabaseSync, id: string, set: Payload, sequence: number
 const TASKS = "SELECT id FROM tasks WHERE bot_id = ?";
 
 /**
+ * Marks the lines of the bot's own changes to its effort and fast mode (`bots/run-settings.ts`)
+ * that the write `commandId` of `set` comes after, so their Undo never replaces it, even once the
+ * setting is again as a change left it. A new model that keeps the effort or fast mode as it was
+ * chose none. Read before `set` is written; a change's own line comes after its write.
+ */
+function markReplaced(db: DatabaseSync, id: string, set: Payload, commandId: string): void {
+  const was = db.prepare("SELECT effort, fast FROM bots WHERE id = ?").get(id);
+  for (const setting of ["effort", "fast"]) {
+    if (!(setting in set)) continue;
+    if ("model" in set && SETTING_COLUMNS[setting]!(set[setting]) === was?.[setting]) continue;
+    db.prepare(
+      `UPDATE messages SET line_json = json_set(line_json, '$.replacedBy', ?)
+       WHERE task_id IN (${TASKS}) AND line_json IS NOT NULL
+         AND json_extract(line_json, '$.kind') = 'run-setting-changed'
+         AND json_extract(line_json, '$.setting') = ?
+         AND json_extract(line_json, '$.undone') = 0
+         AND json_extract(line_json, '$.replacedBy') IS NULL`,
+    ).run(commandId, id, setting);
+  }
+}
+
+/**
+ * The change `changeId` was undone by the command `undoId`: a line it alone came after can be
+ * undone again. A line kept before these marks has none until the Undo's own write marks it, which
+ * is no newer choice.
+ */
+export const changeTakenBack = (db: DatabaseSync, changeId: string, undoId: string): void =>
+  void db
+    .prepare(
+      `UPDATE messages SET line_json = json_remove(line_json, '$.replacedBy')
+       WHERE line_json IS NOT NULL AND json_extract(line_json, '$.replacedBy') IN (?, ?)`,
+    )
+    .run(changeId, undoId);
+
+/**
  * A model chosen now is kept with the subscription the bot runs on now (its agent's default when
  * the row names none, as `toBot` reads it); no model, none.
  */
@@ -1460,6 +1495,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare(
       "UPDATE messages SET line_json = json_set(line_json, '$.undone', json('true')) WHERE id = ?",
     ).run(String(event.payload.messageId));
+    changeTakenBack(db, String(event.payload.changeId), event.commandId);
     db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
       event.occurredAt,
       event.sequence,
@@ -1496,6 +1532,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.set"(db, event) {
     const id = String(event.payload.botId);
     const set = event.payload.set as Payload;
+    markReplaced(db, id, set, event.commandId);
     setColumns(db, id, set, event.sequence);
     const { chosen } = event.payload;
     if (typeof chosen === "boolean") {
