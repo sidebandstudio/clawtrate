@@ -45,7 +45,7 @@ export function WhereItWorks({
   const [moved, setMoved] = useState<{ botId: string; machine: string } | null>(null);
   const home = computerLabel(connection.computer);
   const here = machines.find((each) => each.id === bot.worksOn);
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   return (
     <section className="b-section" aria-label={W.group}>
       <h3 className="b-tabgroup">{W.group}</h3>
@@ -220,7 +220,7 @@ function MoveSheet({
           : target?.agents?.length
             ? target.agents.map(({ agent }) => W.notSignedIn(agentWord(agent), name))
             : [W.nothingSignedIn(name)];
-  const canMove = chosen !== null && chosen !== current && !busy && connection.canAdmin;
+  const canMove = chosen !== null && chosen !== current && !busy && connection.canManage;
   const move = async () => {
     if (!canMove) return;
     setBusy(true);
@@ -341,7 +341,7 @@ export function NeedsSubscriptionLine({
         data-testid="needs-subscription-line"
       >
         <p className="name-line-words">{W.needsSubscription(bot.name, machineName(connection))}</p>
-        {connection.canAdmin && (
+        {connection.canManage && (
           <div className="name-line-actions">
             <button
               type="button"
