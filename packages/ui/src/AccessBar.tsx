@@ -91,7 +91,13 @@ export function AccessBar({ bot, connection }: { bot: string; connection: Connec
         );
         break;
       case "idle":
-        body = (
+        // The engine sends a read-only device the requests; the gateway doesn't.
+        body = connection.engine ? (
+          <>
+            <b>Read-only.</b> You can follow {bot}'s work and read its approvals and questions here,
+            but not answer them.
+          </>
+        ) : (
           <>
             <b>Read-only.</b> You can follow {bot}'s work here. Approvals and questions aren't shown
             on this connection.

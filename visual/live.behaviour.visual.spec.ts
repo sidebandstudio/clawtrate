@@ -1968,6 +1968,20 @@ test.describe("access", () => {
       "Waiting for the gateway's owner.",
     );
   });
+
+  test("#4212: on the engine, a read-only device is told it can read a bot's approvals and questions but not answer them", async ({
+    page,
+  }) => {
+    await open(page, "read-wait");
+    await expect(page.getByTestId("read-only-wait")).toHaveText(
+      "Otto is waiting for an approval or an answer. This device can read it but not answer it.",
+    );
+    const bar = page.getByRole("region", { name: "Access" });
+    await expect(bar).toHaveText(
+      "Read-only. You can follow Otto's work and read its approvals and questions here, but not answer them.",
+    );
+    await expect(bar.getByRole("button")).toHaveCount(0);
+  });
 });
 
 test.describe("errors and resync", () => {
