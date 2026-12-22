@@ -63,7 +63,7 @@ import { checkMainTasks } from "./tasks/main.ts";
 import { recoverQuestionFolders } from "./tasks/question-folders.ts";
 import { createAsker, type Asker, type AskerOptions } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
-import { TOOLS_RULES } from "./tools/index.ts";
+import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
@@ -614,8 +614,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       });
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
+    const elsewhereRules = `${ENGINE_RULES}\n${TOOLS_RULES_ELSEWHERE}`;
     const profile = join(folder, PROFILE_FOLDER);
-    const resolveBot = createBotResolver({ record, botsRoot, rules, profile });
+    const resolveBot = createBotResolver({ record, botsRoot, rules, elsewhereRules, profile });
     // Ends with the record: what a turn changed in its bot's memory files is that turn's.
     watchMemory({ record, botsRoot, profile }, clock.now);
     namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });

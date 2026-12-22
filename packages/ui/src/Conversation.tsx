@@ -1873,7 +1873,7 @@ export function buildLive(
     // Read as the status line reads it: with what the gateway said of the task's tools.
     const reading = { ...options.reading, ...readingContextOf(transcript) };
     const running = status.callId;
-    // The gateway reports a wait this tier is not sent: say so, and how to see it.
+    // A wait this tier can't answer. The gateway doesn't send it the request; the engine does.
     if (
       active.state === "waiting" &&
       options.connected &&
@@ -1885,8 +1885,10 @@ export function buildLive(
         <div className="turn-note" data-testid="read-only-wait" key={`wait-${active.id}`}>
           <span className="glyph" data-state="blocked" aria-hidden="true" />
           <p>
-            {bot.name} is waiting for an approval or an answer. This device can't see it on a
-            read-only connection.
+            {bot.name} is waiting for an approval or an answer.{" "}
+            {options.engine
+              ? "This device can read it but not answer it."
+              : "This device can't see it on a read-only connection."}
           </p>
         </div>,
       );

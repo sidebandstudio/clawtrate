@@ -7,6 +7,7 @@ import type { Message } from "../types.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { defineTool, refuse } from "./tool.ts";
 import { askedFrom } from "./asked.ts";
+import { wordsElsewhere } from "../briefs/commands.ts";
 
 /** `read_task` returns at most this many of a task's messages at a call. */
 export const READ_TASK_MESSAGES = 20;
@@ -119,13 +120,9 @@ export const readTask = defineTool({
     // Only a reply already given to this task can be expanded, and only from its bound first turn.
     const messages = read.messages.map((message) => {
       const { fromTask } = message;
-      if (
-        !context.elsewhere ||
-        fromTask === undefined ||
-        message.role !== "person" ||
-        !message.text.endsWith("…")
-      )
-        return message;
+      if (!context.elsewhere) return message;
+      if (fromTask === undefined || message.role !== "person" || !message.text.endsWith("…"))
+        return { ...message, text: wordsElsewhere(message, botId) };
       const reply = context.record.view((state) => state.messageBotReply(id, fromTask));
       return reply.length === 0 ? message : { ...message, text: replyWords(reply) };
     });

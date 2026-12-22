@@ -10,6 +10,7 @@
 // left out, and the tool that reads the rest.
 
 import { graphemes, guardMarks, mark } from "@clawtrate/agents";
+import { wordsElsewhere } from "../briefs/commands.ts";
 import type { EngineRecord } from "../record.ts";
 import { withQuotes } from "./quotes.ts";
 import { readTask } from "../tools/read-task.ts";
@@ -236,10 +237,17 @@ interface ChangeRow {
  * The handoff for a new conversation of `taskId`'s agent: what was said in the task before the
  * message `before`, as its agent's programs were given it, after the last line that says a
  * conversation was brought over (which the bot starts fresh from); undefined when nothing was.
+ * `elsewhere`: the conversation is on another machine, given each message as `wordsElsewhere` says.
  */
 export function taskHandoff(
   record: EngineRecord,
-  input: { taskId: string; before: string; timeZone: string; readTask: boolean },
+  input: {
+    taskId: string;
+    before: string;
+    timeZone: string;
+    readTask: boolean;
+    elsewhere?: boolean;
+  },
 ): string | undefined {
   const { taskId } = input;
   const task = record.view((state) => state.task(taskId));
@@ -259,7 +267,10 @@ export function taskHandoff(
   const entryOf = (message: Message): HandoffEntry => ({
     id: message.id,
     who: whoOf(record, task.botId, message),
-    text: withQuotes(message.text, message.quotes),
+    text: withQuotes(
+      input.elsewhere ? wordsElsewhere(message, task.botId) : message.text,
+      message.quotes,
+    ),
     at: message.createdAt,
     files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
       (file) => file.name,
