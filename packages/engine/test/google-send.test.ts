@@ -1526,8 +1526,10 @@ it("#4108: a refusal from Gmail reads Not sent and an answer without its receipt
   const s = await setup();
   expect(s.grant("ask").status).toBe("accepted");
   const { taskId, call } = await s.working();
-  const email = { to: ["ferry@example.com"], subject: "Hi", body: "Hello." };
+  let attempts = 0;
   const attempt = async () => {
+    // Another email each time: one Gmail never confirmed is not asked about again.
+    const email = { to: ["ferry@example.com"], subject: `Hi ${++attempts}`, body: "Hello." };
     const opened = s.asked(taskId);
     const reply = call(email);
     const request = await opened;

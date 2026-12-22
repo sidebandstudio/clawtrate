@@ -295,6 +295,8 @@ export interface StateView
   stopAskingRefused(taskId: string): boolean;
   /** The task's requests still open, oldest first. */
   openRequests(taskId: string): AgentRequest[];
+  /** The cards of the emails the turn's calls asked to send, oldest first. */
+  mailAsked(turnId: string): AgentRequest[];
   /** Every email a bot asked to send that the record holds as sending, oldest first. */
   sendingMail(): AgentRequest[];
   /** Every email card a live call has open on the account, still waiting for the person. */
