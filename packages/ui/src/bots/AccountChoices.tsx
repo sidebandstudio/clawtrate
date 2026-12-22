@@ -198,6 +198,7 @@ export function AccountChoices({
       ref={ref}
       onKeyDown={onKey}
       data-testid="account-choices"
+      data-plans={plans ? "" : undefined}
     >
       {groups.map((group) => (
         <div key={group.title}>

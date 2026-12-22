@@ -1,0 +1,38 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Add a subscription":
+  - button "Back to Subscriptions"
+  - heading "Add a subscription" [level=3]
+  - group "Add a subscription":
+    - radiogroup "Agent":
+      - listitem:
+        - radio "Claude plan Claude Code"
+      - listitem:
+        - radio "ChatGPT plan Codex" [checked]
+    - term: Name
+    - definition:
+      - textbox "Name":
+        - /placeholder: Work
+        - text: Personal 2
+    - paragraph: You sign in next. Your other subscriptions stay as they are.
+    - button "Add"
+  - status
+- status

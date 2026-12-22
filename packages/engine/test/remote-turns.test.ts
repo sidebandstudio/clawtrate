@@ -675,7 +675,8 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(names).toContain("set_bot_model");
     expect(names).not.toContain("list_subscriptions");
     expect(names).not.toContain("refresh_models");
-    expect(JSON.stringify(tools)).not.toMatch(/list_subscriptions|refresh_models/);
+    expect(names).not.toContain("add_subscription");
+    expect(JSON.stringify(tools)).not.toMatch(/list_subscriptions|refresh_models|add_subscription/);
   });
 
   it("#4127: a remote session can't open a sign-in on this engine's computer, and isn't told of it", async () => {
@@ -830,6 +831,7 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       "make_bot",
       "list_subscriptions",
       "refresh_models",
+      "add_subscription",
       "the person's profile",
       "remember it as personal",
       "computer tool",

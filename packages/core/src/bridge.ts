@@ -1015,6 +1015,11 @@ export type BridgeCommand =
   | { type: "setNewBotsStart"; profileId: string }
   /** On the engine, the owner's own app: the account's moved or changed folder is still theirs. */
   | { type: "confirmAccountHome"; profileId: string }
+  /**
+   * On the engine, from Settings › Subscriptions: a named subscription of `agent`, in a new, empty
+   * folder the engine makes for it. `stamp` is where the page was read.
+   */
+  | { type: "addSubscription"; agent: "claude" | "codex"; name: string; stamp: GatewayStamp }
   /** New bot: its name and picture, and the account it runs on (null: the gateway chooses). */
   | {
       type: "createBot";
@@ -1197,6 +1202,12 @@ export type BridgeCommand =
    * again, or any of it was chosen again.
    */
   | { type: "undoRunsOn"; botId: string; changeId: string; stamp: GatewayStamp }
+  /**
+   * On the engine: remove a named subscription a bot added with its Clawtrate tool, its
+   * `subscription-added` line's `addId`, with its folder while still empty. Refused once it is
+   * signed in, a bot is on it or one has run on it.
+   */
+  | { type: "undoSubscriptionAdd"; addId: string; stamp: GatewayStamp }
   /**
    * On the engine: undo a change the bot made to its own job, instructions or Ask before changes,
    * its `bot-setting-changed` line's `changeId`: what was there before is put back. Refused once
@@ -1829,6 +1840,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   disconnectAccount: { folder?: FolderRemoval } | void;
   setNewBotsStart: void;
   confirmAccountHome: void;
+  /** The account the new subscription is. */
+  addSubscription: { profileId: string };
   createBot: CreatedBot;
   dismissBotCreation: void;
   sendSetupMessage: { messageId: string; sent?: false };
@@ -1865,6 +1878,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoMemoryChange: void;
   undoLearnedSkill: void;
   undoRunsOn: void;
+  undoSubscriptionAdd: void;
   undoBotSetting: void;
   undoRunSetting: void;
   undoRoutineChange: void;
@@ -3822,6 +3836,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         changeId: id(command.changeId, "change"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "undoSubscriptionAdd":
+      return {
+        type: "undoSubscriptionAdd",
+        addId: id(command.addId, "add"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "undoRoutineChange":
       return {
         type: "undoRoutineChange",
@@ -4007,6 +4027,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "setNewBotsStart", profileId: profileId(command.profileId) };
     case "confirmAccountHome":
       return { type: "confirmAccountHome", profileId: profileId(command.profileId) };
+    case "addSubscription":
+      if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
+      return {
+        type: "addSubscription",
+        agent: command.agent,
+        name: shortText(command.name, 128, "name"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "createBot":
       return {
         type: "createBot",

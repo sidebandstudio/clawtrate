@@ -2228,6 +2228,7 @@ if (process.argv[2] === "serve") {
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
+      "add_subscription",
       "sign_in_agent",
     ]);
     for (const tool of TOOLS) {
@@ -2248,6 +2249,7 @@ if (process.argv[2] === "serve") {
       "make_bot",
       "set_effort",
       "set_bot_model",
+      "add_subscription",
       "sign_in_agent",
     ]);
     // Each says before its card why its call would be refused (#4168).

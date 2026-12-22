@@ -542,9 +542,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   try {
     const { botsRoot } = prepareHome(folder);
-    // A subscription's home is never the engine's own folder or inside it.
+    // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
+    // only while its own last look hasn't found it signed in.
     const deciders = {
-      ...subscriptionDeciders({ engineHome: folder }),
+      ...subscriptionDeciders({
+        engineHome: folder,
+        signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
+      }),
       "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
       "bot.setting.change": settingChange((agent) => canAskFirst(agents, agent)),
       // A new grant only for a group this build offers, never on an account being disconnected.

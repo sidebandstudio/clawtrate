@@ -1,17 +1,19 @@
 // The Clawtrate tools of Settings › Subscriptions and a bot's model, run as the tool endpoint runs
 // them, on a record of their own and the engine's agents' programs over stand-ins: scripted agents
 // whose looks answer what the check says. Nothing is signed in, looked at or started for real.
-import { chmodSync, realpathSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type AgentModel } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createAgentWork } from "../src/agents/setup.ts";
-import { botEffectHandlers } from "../src/index.ts";
+import { botEffectHandlers, COMMAND_SCOPES } from "../src/index.ts";
 import { TOOLS_RULES } from "../src/tools/index.ts";
 import { TOOLS } from "../src/tools/server.ts";
 import {
+  ADD_TOOL_REFUSALS,
+  addSubscription,
   listSubscriptions,
   refreshModels,
   setBotModel,
@@ -20,7 +22,11 @@ import {
 } from "../src/tools/subscriptions.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import { RUNS_ON_CHANGED_SINCE, RUNS_ON_NOTHING_TO_UNDO } from "../src/bots/record.ts";
-import { subscriptionDeciders } from "../src/subscriptions/record.ts";
+import {
+  ADD_REFUSALS,
+  ADD_UNDO_REFUSALS,
+  subscriptionDeciders,
+} from "../src/subscriptions/record.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
@@ -39,6 +45,7 @@ const model = (id: string, name: string, more: Partial<AgentModel> = {}): AgentM
 /**
  * A record with Ada and Bo on Claude Code and a named Codex subscription, Work; the agents'
  * programs over stand-ins (Kiro's too with `kiro`); and a call of a tool as Ada in a task of hers.
+ * The engine can start the sign-in of the agents in `canSign` only.
  */
 async function settings(
   signedIn: Partial<Record<Agent, boolean>> = { claude: true, codex: true },
@@ -46,7 +53,13 @@ async function settings(
 ) {
   const cwd = tempDir("engine-home-");
   const path0 = recordPath();
-  const record = testRecord(path0, { deciders: subscriptionDeciders({ engineHome: cwd }) });
+  // As the engine starts it: an Undo asks the programs' own looks, inside its own commit.
+  const record = testRecord(path0, {
+    deciders: subscriptionDeciders({
+      engineHome: cwd,
+      signedIn: (subscription) => programs.foundSignedIn(subscription),
+    }),
+  });
   const db = new DatabaseSync(path0);
   db.exec(
     `DELETE FROM bots;
@@ -73,6 +86,8 @@ async function settings(
   const failing = new Set<Agent>();
   /** The agents whose looks say who is signed in but no models, as a model read that failed does. */
   const unlisted = new Set<Agent>();
+  /** What happens while the next look is under way, once. */
+  const during: { look?: () => void } = {};
   const adapterFor = (kind: Agent): AgentAdapter => {
     const scripted = new ScriptedAgent({ turns: [] });
     return {
@@ -81,6 +96,9 @@ async function settings(
       capabilities: () => ({ ...scripted.capabilities(), ownPermissions: kind === "kiro" }),
       openSession: (input) => scripted.openSession(input),
       look: async (input) => {
+        const happens = during.look;
+        delete during.look;
+        happens?.();
         if (failing.has(kind)) throw new Error("The stand-in couldn't be looked at.");
         const answer = { found: true as const, signedIn: signed[kind] === true };
         if (unlisted.has(kind)) return answer;
@@ -99,9 +117,16 @@ async function settings(
     clock,
   });
   onTestFinished(() => programs.close());
+  const canSign = new Set<string>();
+  const signing = {
+    ...programs,
+    list: () => programs.list().map((row) => ({ ...row, canSignIn: canSign.has(row.agent) })),
+  };
   let n = 0;
+  // What the clock says: each turn `asked` begins later than the one before.
+  let at = 5000;
   const commit = (kind: string, payload: Record<string, unknown>, id = `test-${++n}`) =>
-    record.commit({ id, kind, payload, at: 5000 });
+    record.commit({ id, kind, payload, at });
   const home = realpathSync(tempDir("work-home-"));
   const work = String(
     commit("subscription.add", { agent: "codex", name: "Work", home }).receipt.made[0],
@@ -113,12 +138,14 @@ async function settings(
     ({
       botId: "ada",
       taskId,
+      // As the endpoint gives it: the turn running when the call came.
+      turnId: record.view((state) => state.runningTurn(taskId)?.id),
       record,
-      ...(own ? { programs } : {}),
+      ...(own ? { programs: signing } : {}),
       signal,
       commit(kind: string, payload: Record<string, unknown>) {
         committed.push({ kind, payload });
-        return record.commit({ id: `effect:tool:${++n}`, kind, payload, at: 6000 });
+        return record.commit({ id: `effect:tool:${++n}`, kind, payload, at: Math.max(at, 6000) });
       },
     }) as unknown as ToolContext;
   /** A tool's answer as the agent reads it: its text, or its refusal as `refused`. */
@@ -137,9 +164,33 @@ async function settings(
       .snapshot(taskId)
       .messages.flatMap((message) => (message.line == null ? [] : [message.line]));
   const bot = (id: string) => record.view((state) => state.bot(id))!;
+  /**
+   * The person's own message in Ada's task, and its turn running, on `subscriptionId` when given;
+   * the turn's id. Its turn ends with `ended`.
+   */
+  const asked = (subscriptionId?: string): string => {
+    at += 1000;
+    const text = "Add a subscription for my work account.";
+    expect(commit("message.send", { taskId, text }).receipt.error).toBeNull();
+    const turn = record.snapshot(taskId).turns.at(-1)!;
+    const on = subscriptionId === undefined ? {} : { subscriptionId };
+    expect(commit("turn.begin", { turnId: turn.id, ...on }).receipt.error).toBeNull();
+    at += 1;
+    return turn.id;
+  };
+  const ended = (turnId: string) =>
+    expect(commit("turn.end", { turnId, status: "finished" }).receipt.error).toBeNull();
+  /** The record opened again, as the engine starts on it, before any look of the programs. */
+  const restarted = () => {
+    record.close();
+    return testRecord(path0, {
+      deciders: subscriptionDeciders({ engineHome: cwd, signedIn: () => false }),
+    });
+  };
   return {
-    ...{ record, programs, signed, models, named, failing, unlisted, commit, committed },
-    ...{ context, run },
+    ...{ restarted },
+    ...{ record, programs, signed, models, named, failing, unlisted, during, commit, committed },
+    ...{ context, run, canSign, cwd, asked, ended },
     ...{ lines, bot, work, taskId },
   };
 }
@@ -549,6 +600,301 @@ describe("a bot's tools for Settings › Subscriptions", () => {
     );
     expect(TOOLS_RULES).toContain("typing a password or key (never in the chat)");
     expect(TOOLS_RULES).toContain("tell the person what it found.");
-    expect(TOOLS_RULES).not.toContain("add_subscription");
+    expect(TOOLS_RULES).toContain("add_subscription adds a named one of Claude Code or Codex");
+  });
+});
+
+describe("a bot adds a named subscription", () => {
+  /** The `subscription-added` lines in Ada's task. */
+  const added = (s: Awaited<ReturnType<typeof settings>>) =>
+    s.lines().filter((line) => line.kind === "subscription-added");
+
+  it("#4119: add_subscription adds a named subscription in a new, empty folder the engine makes, with its line, and moves no bot", async () => {
+    const s = await settings();
+    s.canSign.add("codex");
+    const startsBefore = s.record.view((state) => state.newBotSubscription("codex"));
+    const turnId = s.asked();
+    const text = await s.run(addSubscription, { agent: "codex", name: "Side" });
+    const id = String(/, id (\S+), /.exec(String(text))?.[1]);
+    expect(text).toBe(
+      `Added Codex (Side), id ${id}, in a new, empty folder Clawtrate made for it. It isn't ` +
+        "signed in yet: the person signs it in from Settings › Subscriptions. No bot runs on it.",
+    );
+    // The one write, as Settings' Add sends it, but with the bot and its task.
+    expect(s.committed).toEqual([
+      {
+        kind: "subscription.add.bot",
+        payload: { botId: "ada", taskId: s.taskId, turnId, agent: "codex", name: "Side" },
+      },
+    ]);
+    const subscription = s.record.view((state) => state.subscription(id))!;
+    expect(subscription).toMatchObject({ agent: "codex", name: "Side", isDefault: false });
+    // Its folder is the engine's own new one, and empty.
+    const folder = realpathSync(join(s.cwd, "subscriptions", id));
+    expect(subscription.home).toBe(folder);
+    expect(statSync(folder).mode & 0o777).toBe(0o700);
+    expect(readdirSync(folder)).toEqual([]);
+    // Its line, with Undo by its add's id.
+    expect(added(s)).toEqual([
+      {
+        kind: "subscription-added",
+        subscriptionId: id,
+        addId: expect.stringMatching(/^effect:tool:/),
+        agent: "codex",
+        name: "Side",
+        undone: false,
+      },
+    ]);
+    const said = s.record.snapshot(s.taskId).messages.at(-1);
+    expect(said).toMatchObject({ role: "system", text: "Ada added Codex (Side)." });
+    // No bot moved, and new bots start where they did.
+    expect(s.bot("ada")).toMatchObject({ agent: "claude", subscription: "claude" });
+    expect(s.bot("bo")).toMatchObject({ agent: "claude", subscription: "claude" });
+    expect(s.record.view((state) => state.newBotSubscription("codex"))).toBe(startsBefore);
+  });
+
+  it("#4119: add_subscription adds at most one a turn, only in a turn the person's own message started", async () => {
+    const s = await settings();
+    s.canSign.add("codex");
+    // No turn of the person's running: refused, with nothing added.
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toEqual({
+      refused: ADD_REFUSALS.notAsked,
+    });
+    const turn = s.asked();
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toContain(
+      "Added Codex (Side)",
+    );
+    // Again in the same turn, by another name: refused.
+    expect(await s.run(addSubscription, { agent: "codex", name: "Other" })).toEqual({
+      refused: ADD_REFUSALS.oneATurn,
+    });
+    s.ended(turn);
+    // The next message's turn: a name another of that agent has, any case, is the engine's own
+    // refusal, and adds nothing, so another name still can.
+    s.asked();
+    for (const name of ["side", "work"]) {
+      expect(await s.run(addSubscription, { agent: "codex", name })).toEqual({
+        refused: "Another subscription of that agent has that name.",
+      });
+    }
+    expect(await s.run(addSubscription, { agent: "codex", name: "Other" })).toContain(
+      "Added Codex (Other)",
+    );
+    const names = s.record.view((state) =>
+      state
+        .subscriptions()
+        .filter((each) => each.agent === "codex")
+        .map((each) => each.name),
+    );
+    expect(names.toSorted()).toEqual(["Default", "Other", "Side", "Work"].toSorted());
+    expect(added(s).map((line) => line.kind === "subscription-added" && line.name)).toEqual([
+      "Side",
+      "Other",
+    ]);
+  });
+
+  it("#4119: add_subscription adds nothing once its turn is over, though the person's next message began another", async () => {
+    const s = await settings();
+    s.canSign.add("codex");
+    const before = s.record.view((state) => state.subscriptions());
+    const turn = s.asked();
+    let next = "";
+    s.during.look = () => {
+      s.ended(turn);
+      next = s.asked();
+    };
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toEqual({
+      refused: ADD_REFUSALS.turnOver,
+    });
+    expect(ADD_REFUSALS.turnOver).toBe(
+      "The turn that asked for this is over or was stopped, so no subscription was added. Add " +
+        "one only if the person asks again.",
+    );
+    expect(s.record.view((state) => state.runningTurn(s.taskId)?.id)).toBe(next);
+    expect(s.record.view((state) => state.subscriptions())).toEqual(before);
+    expect(added(s)).toEqual([]);
+    // The late call spent nothing of the turn running now: its own add still goes.
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toContain(
+      "Added Codex (Side)",
+    );
+  });
+
+  it("#4119: add_subscription adds nothing once the person stopped its turn", async () => {
+    const s = await settings();
+    s.canSign.add("codex");
+    const before = s.record.view((state) => state.subscriptions());
+    const turnId = s.asked();
+    s.during.look = () => {
+      expect(s.commit("turn.stop", { turnId }).receipt.error).toBeNull();
+    };
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toEqual({
+      refused: ADD_REFUSALS.turnOver,
+    });
+    // Stopping, and still the running one until its program ends.
+    expect(s.record.view((state) => state.runningTurn(s.taskId))).toMatchObject({
+      id: turnId,
+      stopRequested: true,
+    });
+    expect(s.record.view((state) => state.subscriptions())).toEqual(before);
+    expect(added(s)).toEqual([]);
+  });
+
+  it("#4119: add_subscription refuses where Clawtrate can't start the agent's sign-in, and on another computer", async () => {
+    const s = await settings();
+    // The engine can't start Codex's sign-in here, as on a Windows engine.
+    s.asked();
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toEqual({
+      refused: ADD_TOOL_REFUSALS.noSignIn("codex"),
+    });
+    expect(ADD_TOOL_REFUSALS.noSignIn("codex")).toBe(
+      "Clawtrate can't start Codex's sign-in on this computer, so a subscription can't be added " +
+        "for it here.",
+    );
+    // Claude Code's it can; Codex's still not.
+    s.canSign.add("claude");
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" })).toEqual({
+      refused: ADD_TOOL_REFUSALS.noSignIn("codex"),
+    });
+    // On another computer, never.
+    s.canSign.add("codex");
+    const away = { ...s.context(), elsewhere: true } as ToolContext;
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" }, away)).toEqual({
+      refused: ADD_TOOL_REFUSALS.elsewhere,
+    });
+    expect(s.committed).toEqual([]);
+    expect(added(s)).toEqual([]);
+  });
+
+  it("#4119: add_subscription says before its card why it would be refused, and asking makes no folder", async () => {
+    const s = await settings();
+    const subscriptions = join(s.cwd, "subscriptions");
+    const why = (name: string, agent = "codex", given = s.context()) =>
+      addSubscription.refusal!({ agent, name } as never, given);
+    // No turn the person's message started; one that did may be asked, before any look too.
+    s.canSign.add("codex");
+    expect(why("Side")).toBe(ADD_REFUSALS.notAsked);
+    const turn = s.asked();
+    expect(why("Side")).toBeUndefined();
+    // A name in use or not one line, and an agent whose sign-in the engine can't start here.
+    expect(why("work")).toBe("Another subscription of that agent has that name.");
+    expect(why("Si\nde")).toContain("A subscription's name is one line");
+    s.canSign.delete("codex");
+    expect(why("Side")).toBe(ADD_TOOL_REFUSALS.noSignIn("codex"));
+    s.canSign.add("codex");
+    expect(why("Side", "codex", s.context(undefined, false))).toBe(
+      SUBSCRIPTION_REFUSALS.noPrograms,
+    );
+    // Asking wrote nothing and made no folder.
+    expect(existsSync(subscriptions)).toBe(false);
+    expect(s.committed).toEqual([]);
+    // One a turn, and none once its turn is over.
+    await s.run(addSubscription, { agent: "codex", name: "Side" });
+    expect(readdirSync(subscriptions)).toHaveLength(1);
+    expect(why("Other")).toBe(ADD_REFUSALS.oneATurn);
+    const late = s.context();
+    s.ended(turn);
+    expect(why("Other", "codex", late)).toBe(ADD_REFUSALS.turnOver);
+    expect(readdirSync(subscriptions)).toHaveLength(1);
+  });
+
+  it("#4119: a client can't send the tool's own add, which names a bot and its task", async () => {
+    expect(COMMAND_SCOPES["subscription.add.bot"]).toBeUndefined();
+    expect(COMMAND_SCOPES["subscription.add.undo"]).toBe("manage");
+    expect(COMMAND_SCOPES["subscription.add"]).toBe("manage");
+  });
+
+  it("#4119: Undo of a bot's add removes the subscription and marks its line, once", async () => {
+    const s = await settings();
+    s.canSign.add("codex");
+    s.asked();
+    await s.run(addSubscription, { agent: "codex", name: "Side" });
+    const [line] = added(s);
+    if (line?.kind !== "subscription-added") throw new Error("no line");
+    const undo = () => s.commit("subscription.add.undo", { addId: line.addId });
+    expect(undo().receipt.error).toBeNull();
+    expect(s.record.view((state) => state.subscription(line.subscriptionId))).toBeUndefined();
+    expect(added(s)).toEqual([{ ...line, undone: true }]);
+    expect(undo().receipt).toMatchObject({ status: "refused", error: ADD_UNDO_REFUSALS.nothing });
+    expect(s.commit("subscription.add.undo", { addId: "none" }).receipt).toMatchObject({
+      status: "refused",
+      error: ADD_UNDO_REFUSALS.nothing,
+    });
+  });
+
+  it("#4119: Undo of a bot's add works after a look found it signed out, and while a look of it runs", async () => {
+    for (const looking of [false, true]) {
+      const s = await settings({ claude: true, codex: false });
+      s.canSign.add("codex");
+      s.asked();
+      await s.run(addSubscription, { agent: "codex", name: "Side" });
+      const [line] = added(s);
+      if (line?.kind !== "subscription-added") throw new Error("no line");
+      const id = line.subscriptionId;
+      const undo = () => s.commit("subscription.add.undo", { addId: line.addId }).receipt;
+      let undone: ReturnType<typeof undo> | undefined;
+      if (looking) s.during.look = () => (undone = undo());
+      await s.run(refreshModels, { subscription: id });
+      undone ??= undo();
+      expect(undone.error).toBeNull();
+      expect(s.record.view((state) => state.subscription(id))).toBeUndefined();
+      expect(added(s)).toEqual([{ ...line, undone: true }]);
+    }
+  });
+
+  it("#4119: Undo of a bot's add is refused once a bot is on it, it is signed in, or a turn ran on it", async () => {
+    const s = await settings();
+    s.canSign.add("codex");
+    const turn = s.asked();
+    await s.run(addSubscription, { agent: "codex", name: "Side" });
+    const [line] = added(s);
+    if (line?.kind !== "subscription-added") throw new Error("no line");
+    const id = line.subscriptionId;
+    const undo = () => s.commit("subscription.add.undo", { addId: line.addId }).receipt;
+    const inUse = { status: "refused", error: ADD_UNDO_REFUSALS.inUse("Side") };
+    expect(ADD_UNDO_REFUSALS.inUse("Side")).toBe(
+      "Side is signed in or a bot has run on it since, so this can't be undone. Remove it in " +
+        "Settings › Subscriptions instead.",
+    );
+    // A bot on it.
+    const moved = s.commit("bot.update", { botId: "bo", agent: "codex", subscription: id });
+    expect(moved.receipt.error).toBeNull();
+    expect(undo()).toMatchObject(inUse);
+    const back = s.commit("bot.update", { botId: "bo", agent: "claude", subscription: "claude" });
+    expect(back.receipt.error).toBeNull();
+    // A turn ran on it.
+    s.ended(turn);
+    s.asked(id);
+    expect(undo()).toMatchObject(inUse);
+    // Each time, nothing was removed or marked.
+    expect(s.record.view((state) => state.subscription(id))).toMatchObject({ name: "Side" });
+    expect(added(s)).toEqual([line]);
+  });
+
+  it("#4119: Undo of a bot's add is refused once it was signed in, though its look listed no models, a later one found it signed out, or the engine started again", async () => {
+    for (const after of ["signed in", "signed out", "restarted"]) {
+      const s = await settings();
+      s.canSign.add("codex");
+      s.asked();
+      await s.run(addSubscription, { agent: "codex", name: "Side" });
+      const [line] = added(s);
+      if (line?.kind !== "subscription-added") throw new Error("no line");
+      const id = line.subscriptionId;
+      // The looks list no models: kept ones would refuse it by themselves.
+      s.unlisted.add("codex");
+      await s.run(refreshModels, { subscription: id });
+      if (after === "signed out") {
+        s.signed.codex = false;
+        await s.run(refreshModels, { subscription: id });
+      }
+      const record = after === "restarted" ? s.restarted() : s.record;
+      const undo = { id: "undo", kind: "subscription.add.undo", payload: { addId: line.addId } };
+      expect(record.commit({ ...undo, at: 9000 }).receipt, after).toMatchObject({
+        status: "refused",
+        error: ADD_UNDO_REFUSALS.inUse("Side"),
+      });
+      // Its folder, and any sign-in in it, is still one the record names.
+      const { home } = record.view((state) => state.subscription(id))!;
+      expect(existsSync(home!), after).toBe(true);
+    }
   });
 });

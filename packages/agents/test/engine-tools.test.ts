@@ -51,6 +51,11 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
     { bot: "Bo", subscription: "codex", model: "gpt-b" },
     'Change what "Bo" runs on: gpt-b on codex',
   ],
+  [
+    "add_subscription",
+    { agent: "codex", name: "Work" },
+    'Add a subscription of Codex named "Work"',
+  ],
   ["resume_routine", { routine_id: "routine-1" }, "Turn a routine back on"],
   [
     "change_routine_schedule",
@@ -184,6 +189,7 @@ describe("a card for one of the engine's tools", () => {
     expect(engineToolPrompt("sign_in_agent", {})).toBe(
       "Open an agent's sign-in page on this computer",
     );
+    expect(engineToolPrompt("add_subscription", {})).toBe("Add a subscription");
     expect(engineToolPrompt("tidy_folder", {})).toBe("Tidy folder, with nothing given");
     for (const tool of [...ASKING.map(([name]) => name), ...OWN_TOOLS, "tidy_folder"]) {
       for (const input of [{}, { x: 1 }, { text: "" }]) {

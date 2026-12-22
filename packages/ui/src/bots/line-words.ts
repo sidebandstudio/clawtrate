@@ -2,7 +2,7 @@
 // parts shows, for any screen: plain text and rules, no React and no DOM, so the phone takes them
 // too. The sentences themselves are `engineLineWords`'s; the desktop's lines are `MadeLine` and
 // `OwnRenameLine`.
-import type { Bot, BotBinding, ConnectionState, EngineLine } from "@clawtrate/core";
+import type { Bot, BotBinding, ConnectionState, EngineLine, GatewayAccount } from "@clawtrate/core";
 
 export const OPEN = "Open";
 export const UNDO = "Undo";
@@ -109,6 +109,43 @@ export function levelGone(
 ): boolean {
   const levels = bindings.find((each) => each.botId === line.botId)?.levels;
   return line.back !== undefined && levels !== undefined && !levels.includes(line.back);
+}
+
+/**
+ * What a bot's added subscription's line shows. `pressed` is this view's Undo of this line, or
+ * null; `account` the subscription as Settings last read it, undefined when it isn't in the list;
+ * `listed` whether that list was read; `bots` how many bots are on it; `canChange`
+ * `canChangeBots`; `canSignIn` whether the engine can start its agent's sign-in. Undo goes once the
+ * list says it is signed in, a bot is on it or it was removed, as the engine then refuses it; and
+ * as a learned skill's does. Sign in shows while the list has it, not signed in, where this
+ * connection may sign it in, and goes while Undo runs.
+ */
+export function addedLineShows(
+  line: Extract<EngineLine, { kind: "subscription-added" }>,
+  pressed: LineUndo | null,
+  account: Pick<GatewayAccount, "ownSignIn" | "homeChanged"> | undefined,
+  listed: boolean,
+  bots: number,
+  canChange: boolean,
+  canSignIn: boolean,
+) {
+  const undoing = !line.undone && pressed !== null && pressed.refused === null;
+  const refused = line.undone ? null : (pressed?.refused ?? null);
+  const inUse = listed && (account === undefined || account.ownSignIn === "ready" || bots > 0);
+  return {
+    undoing,
+    refused,
+    undo: canChange && !line.undone && !inUse && !undoing && refused === null,
+    signIn:
+      canChange &&
+      canSignIn &&
+      !line.undone &&
+      !undoing &&
+      account?.ownSignIn !== undefined &&
+      account.ownSignIn !== "ready" &&
+      account.ownSignIn !== "not-found" &&
+      !account.homeChanged,
+  };
 }
 
 type Routine = Extract<EngineLine, { kind: "routine-changed" }>;

@@ -1455,6 +1455,19 @@ export type EngineLine =
       undone: boolean;
     }
   /**
+   * `subscription-added`: the task's bot added the named subscription `subscriptionId`, `name`, of
+   * `agent` with its Clawtrate tool. `undoSubscriptionAdd` naming `addId` removes it while it is
+   * neither signed in nor used. `undone` once the record says so.
+   */
+  | {
+      kind: "subscription-added";
+      subscriptionId: string;
+      addId: string;
+      agent: string;
+      name: string;
+      undone: boolean;
+    }
+  /**
    * `subscription-checked`: an agent's subscription was signed in while the task's bot waited, on a
    * page the bot opened or on one already open (`signed-in`), or the bot read its models again
    * (`models`), and the look after found it signed in, listing `models` models.
