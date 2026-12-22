@@ -18,8 +18,45 @@ The host holds these by name. No value is in the repository. A service missing o
 | `DISCORD_APPLICATION_ID` | The Discord app's id.                                                    |
 | `DISCORD_PUBLIC_KEY`     | The key Discord signs each command with, in hex.                         |
 | `DISCORD_CLIENT_SECRET`  | The Discord app's client secret.                                         |
+| `DISCORD_LISTENER_KEY`   | The listener's public key. Without it there is no listener.              |
 
 Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actions`. Its message shortcut has the callback id `ask`. Discord sends commands to `/discord/interactions` and webhook events to `/discord/events`. The return addresses are `/slack/return` and `/discord/return`.
+
+## The listener
+
+Discord sends mentions and direct messages only over a connection that stays open, signed in as the app's bot. The listener is the small program that holds it ([`src/listener`](../../packages/chat-service/src/listener)). It connects out to Discord and to the service, and opens no port. It keeps no message: what the service hasn't taken yet waits in memory. The two ends check each other's words against [`protocol.ts`](../../packages/chat-service/src/listener/protocol.ts), which lists the only posts the service can ask for.
+
+It isn't set up anywhere yet. It needs Linux with systemd and Node 26.
+
+1. Build the one file it runs from:
+
+   ```bash
+   pnpm --filter @clawtrate/chat-service listener:build
+   ```
+
+   Put `packages/chat-service/dist/listener.mjs` at `/opt/clawtrate-listener/listener.mjs`, owned by root.
+
+2. Make a system user `clawtrate-listener` with no shell and no home. In `/etc/clawtrate-listener`, make `settings` with the line `CHAT_ORIGIN=` and the service's address, `discord-login` with the bot's login, and the listener's own key. The last two belong to that user with mode `0600`. The listener doesn't start when anyone else may read them.
+
+   ```bash
+   openssl genpkey -algorithm ed25519 -out key.pem
+   ```
+
+3. Put [`clawtrate-listener.service`](../../packages/chat-service/deploy/clawtrate-listener.service) in `/etc/systemd/system` and start it. Its first line gives the public key for `DISCORD_LISTENER_KEY`.
+
+To update it, replace the one file and restart the unit. Discord keeps what was said meanwhile for a few minutes, and the listener goes on where it was. An id and a number for that are in `/run`, in memory.
+
+Once a minute it writes one line of counts:
+
+```
+discord=1 service=1 heard=12 asked=31 waiting=0 dropped=0 megabytes=78
+```
+
+`discord` and `service` say whether each connection is up. `waiting` are messages the service hasn't taken, and `dropped` those that were given up. No line ever holds a message, a name or an id.
+
+The unit starts it again after a failure, but not when it ends with 78. Then a setting is wrong, or Discord refused the app and said why with a number: 4004 is a wrong login, 4013 and 4014 a permission that isn't on for the app. Trying again by itself would only use up the 1,000 sessions a day that Discord allows.
+
+The app needs no message content permission. In a server its bot needs View Channels, Send Messages, Send Messages in Threads, Create Public Threads and Attach Files.
 
 ## Tests
 
@@ -27,4 +64,4 @@ Slack sends events to `/slack/events` and presses and shortcuts to `/slack/actio
 pnpm exec vitest run packages/chat-service
 ```
 
-They use stand-ins alone. The Slack and Discord ones refuse any call the service isn't meant to make.
+They use stand-ins alone. The Slack and Discord ones refuse any call the service isn't meant to make. The listener's tests are in [`test/listener`](../../packages/chat-service/test/listener), with a stand-in for Discord's gateway on loopback that cuts, refuses and repeats.
