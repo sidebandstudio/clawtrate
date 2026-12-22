@@ -3,8 +3,8 @@
 // bot by bot, waiting for the other engine to allow it, and Move again once it stopped. On the
 // engine the bots go to: a person letting a computer that joined it, linked while its move waits,
 // bring at most some of its bots.
-import { MOVE_BOTS_MAX, type EngineMove, type MoveMachinesRead } from "@clawtrate/core";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { MOVE_BOTS_MAX, type EngineMove } from "@clawtrate/core";
+import { useId, useState, type ReactNode } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { WarningIcon } from "../cards/parts.tsx";
@@ -266,23 +266,9 @@ export function MoveSheet({ onClose }: { onClose: () => void }) {
 
 /** On the engine the bots go to, once a computer has joined it to run bots. */
 export function AllowMovesRow({ here }: { here: string }) {
-  const bridge = useBridge();
-  const { connection } = useClawtrateState();
-  const [joined, setJoined] = useState(false);
+  const { connection, workMachines } = useClawtrateState();
   const [open, setOpen] = useState(false);
-  const canManage = connection.canManage;
-  useEffect(() => {
-    if (!canManage) return;
-    let live = true;
-    bridge.invoke({ type: "moveMachines" }).then(
-      (read) => live && setJoined(read.kind === "listed" && read.machines.length > 0),
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [bridge, canManage]);
-  if (!canManage || !joined) return null;
+  if (!connection.canManage || !workMachines?.length) return null;
   return (
     <>
       <OpenRow title={W.allowTitle} line={W.allowRow(here)} onOpen={() => setOpen(true)} />
@@ -291,35 +277,17 @@ export function AllowMovesRow({ here }: { here: string }) {
   );
 }
 
+/** Each computer that joined, connected as the shell says now: a moving one links only to move. */
 function AllowSheet({ here, onClose }: { here: string; onClose: () => void }) {
-  const bridge = useBridge();
-  const [read, setRead] = useState<MoveMachinesRead | null>(null);
-  useEffect(() => {
-    let live = true;
-    bridge.invoke({ type: "moveMachines" }).then(
-      (answer) => live && setRead(answer),
-      () => live && setRead({ kind: "failed" }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [bridge]);
+  const { workMachines = [] } = useClawtrateState();
   return (
     <Sheet title={W.allowTitle} testId="allow-moves" onClose={onClose}>
       <p className="bring-lede">{W.allowLede(here)}</p>
-      {read?.kind === "failed" ? (
-        <p className="form-error" role="alert">
-          {W.listFailed}
-        </p>
-      ) : (
-        read && (
-          <ul className="fr-card">
-            {read.machines.map((machine) => (
-              <AllowRow key={machine.id} machine={machine} />
-            ))}
-          </ul>
-        )
-      )}
+      <ul className="fr-card">
+        {workMachines.map((machine) => (
+          <AllowRow key={machine.id} machine={machine} />
+        ))}
+      </ul>
       <p className="other-fine bring-fine">{W.arrive}</p>
     </Sheet>
   );

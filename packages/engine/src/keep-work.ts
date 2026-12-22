@@ -23,7 +23,7 @@ export const LINK_WAIT_MS = 30_000;
 export const MOVE_STOPPED = "The move stopped on this computer. Move the bots again to finish.";
 export const MOVE_RUNNING = "A move is running already.";
 export const MOVE_HELD =
-  "Clawtrate is already working for the engine this computer joined from another program on this computer. Stop it, then move the bots again.";
+  "Clawtrate is already working for the computer this one joined, from another program on this computer. Stop that program, then move the bots again.";
 export const moveCount = `Move from 1 to ${MOVE_BOTS_MAX} bots.`;
 
 export interface KeptWork {

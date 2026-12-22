@@ -23,11 +23,11 @@
   - heading "This Mac Your bots" [level=3]
   - text: Bots work while this Mac is on. Running
   - button "Bring your bots over None found on this Mac yet"
-  - button "Move bots Waiting for the engine this computer joined to allow it."
+  - button "Move bots Waiting for the computer this one joined to allow it."
   - dialog "Move bots":
     - heading "Move bots" [level=2]
     - button "Close"
-    - status: Allow it on the engine this computer joined, in its Settings › Computers. The move goes on once it does.
+    - status: Allow it on the computer this one joined, in its Settings › Computers. The move goes on once it does.
     - list:
       - listitem:
         - paragraph: Juniper

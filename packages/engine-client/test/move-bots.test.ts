@@ -2,7 +2,7 @@
 // the computers that joined it and a person letting one bring its bots; on this computer's engine,
 // the move, and how it goes in the state.
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ASK_AGAIN_MS } from "../../engine/src/keep-work.ts";
 import { joinHome, readWork, setWork } from "../../engine/src/work.ts";
@@ -24,12 +24,10 @@ describe("moving this computer's bots through the client", () => {
     const wren = await bot(here, "Wren");
     await until(here.client, (state) => state.engineWork?.joined);
 
-    const machines = async (connected: boolean) =>
-      vi.waitFor(async () =>
-        expect(await there.apply({ type: "moveMachines" })).toEqual({
-          kind: "listed",
-          machines: [{ id: machineId, name: "This Mac", connected }],
-        }),
+    /** This computer as the home's state lists it, from its shell. */
+    const machines = (connected: boolean) =>
+      until(there.client, (state) =>
+        state.workMachines?.some((each) => each.id === machineId && each.connected === connected),
       );
     // This computer links there only for a move.
     await machines(false);
@@ -68,7 +66,6 @@ describe("moving this computer's bots through the client", () => {
       kind: "refused",
       reason: "This computer hasn't joined an engine to move its bots to.",
     });
-    expect(await me.apply({ type: "moveMachines" })).toEqual({ kind: "listed", machines: [] });
     expect(me.client.state.engineWork).toBeUndefined();
   });
 });

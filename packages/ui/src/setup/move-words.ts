@@ -1,21 +1,22 @@
-// The words of moving this computer's bots to the engine it joined, and of letting a computer
-// that joined this engine bring its bots here: plain text, no React and no DOM.
+// The words of moving this computer's bots to the computer it joined, and of letting a computer
+// that joined this one bring its bots here: plain text, no React and no DOM. Nothing here records
+// the name of the computer this one joined, so the words don't name it.
 import { MOVE_BOTS_MAX } from "@clawtrate/core";
 
 /** `n bot` or `n bots`. */
 const bots = (n: number) => `${n} ${n === 1 ? "bot" : "bots"}`;
 
 export const MOVE_WORDS = {
-  // On this computer, whose engine keeps its link to the engine it joined.
+  // On this computer, once it has joined another.
   title: "Move bots",
-  rowLine: "They go to the engine this computer joined, and keep working here.",
+  rowLine: "They go to the computer this one joined, and keep working here.",
   rowMoving: (moved: number, total: number) => `Moving ${moved + 1} of ${total}…`,
-  rowWaiting: "Waiting for the engine this computer joined to allow it.",
+  rowWaiting: "Waiting for the computer this one joined to allow it.",
   rowStopped: "The move stopped. Move the bots again to finish.",
-  lede: "Bots go to the engine this computer joined with their chats, memory and skills.",
+  lede: "Bots go to the computer this one joined, with their chats, memory and skills.",
   keepWorking:
-    "Each bot keeps working on this computer, in the same folder, and its routines stay on.",
-  allowThere: "Then allow it on that engine, in its Settings › Computers.",
+    "Each bot keeps its folder here, and runs on this computer whenever it's connected to the one it joined. Its routines stay on.",
+  allowThere: "Then allow it on that computer, in its Settings › Computers.",
   noBots: "This computer has no bots to move.",
   move: (n: number) => `Move ${bots(n)}`,
   moved: "Moved",
@@ -24,13 +25,13 @@ export const MOVE_WORDS = {
   didntMove: "Didn't move",
   canClose: "You can close this. The move goes on.",
   waitingAllow:
-    "Allow it on the engine this computer joined, in its Settings › Computers. The move goes on once it does.",
+    "Allow it on the computer this one joined, in its Settings › Computers. The move goes on once it does.",
   landed: (n: number) =>
-    `${n === 1 ? "1 bot is" : `${n} bots are`} on the engine this computer joined`,
+    `${n === 1 ? "1 bot is" : `${n} bots are`} on the computer this one joined`,
   stillWork: (n: number) =>
     n === 1
-      ? "It still works on this computer, and its routines are on."
-      : "They still work on this computer, and their routines are on.",
+      ? "It runs on this computer whenever it's connected to the one it joined, and its routines are on."
+      : "They run on this computer whenever it's connected to the one it joined, and their routines are on.",
   moveAgain: "Move again",
   done: "Done",
   close: "Close",
@@ -50,5 +51,4 @@ export const MOVE_WORDS = {
     "Start the move on that computer first: it shows as connected here while it waits. Its bots join your list as they arrive.",
   notConnected: "Not connected",
   allowFailed: "Couldn't allow it. Press Allow again.",
-  listFailed: "Couldn't read the computers that joined. Close this and open it again.",
 } as const;

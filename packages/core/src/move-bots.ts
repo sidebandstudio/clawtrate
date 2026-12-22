@@ -1,7 +1,7 @@
 // Moving this computer's bots to the engine it joined as a machine (#2535). On this computer's
 // engine: whether it has joined one and how its last move went (`engineWork`, from the shell), and
-// the bots a person moves. On the engine they go to: the computers that joined it, and a person
-// letting one of them bring some bots.
+// the bots a person moves. On the engine they go to: a person letting a computer that joined it
+// (`workMachines`) bring some bots.
 
 /** Whether this computer has joined another engine, and its last move there. */
 export type EngineWork = {
@@ -31,10 +31,6 @@ export type MoveStart =
   | { kind: "started"; moveId: string }
   | { kind: "refused"; reason: string }
   | { kind: "failed" };
-
-/** A computer that joined the engine in use to run its bots, as `machines.list` gives it. */
-export type MoveMachine = { id: string; name: string; connected: boolean };
-export type MoveMachinesRead = { kind: "listed"; machines: MoveMachine[] } | { kind: "failed" };
 
 /** A person letting a computer bring at most some bots, for a while (`machine.move.allow`). */
 export type MoveAllow =

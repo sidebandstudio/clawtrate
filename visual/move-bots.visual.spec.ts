@@ -27,8 +27,9 @@ type Fixture = {
 type Asked = { type: string; botIds?: string[]; machineId?: string; bots?: number };
 
 /**
- * This Mac's page in Settings › Computers, with `work` as its engine's shell says it, and the move
- * commands answered here: each move started gets the next id, and Allow answers `allow`.
+ * This Mac's page in Settings › Computers, with `work` as its engine's shell says it, or with none
+ * the computers that joined it, and the move commands answered here: each move started gets the
+ * next id, and Allow answers `allow`.
  */
 async function open(page: Page, theme: Theme, work: EngineWork | null, allow: unknown = null) {
   await openFixture(
@@ -42,20 +43,12 @@ async function open(page: Page, theme: Theme, work: EngineWork | null, allow: un
       const fixture = host.clawtrateFixture;
       const invoke = fixture.invoke.bind(fixture);
       host.moveAsked = [];
-      const machines = [
-        { id: "machine-air", name: "MacBook Air", connected: true },
-        { id: "machine-studio", name: "Studio", connected: false },
-      ];
       fixture.invoke = (command) => {
         const asked = command as Asked;
         if (asked.type === "moveBots") {
           host.moveAsked.push(asked);
           return Promise.resolve({ kind: "started", moveId: `move-${host.moveAsked.length}` });
         }
-        if (asked.type === "moveMachines")
-          return Promise.resolve(
-            work === null ? { kind: "listed", machines } : { kind: "listed", machines: [] },
-          );
         if (asked.type === "moveAllow") {
           host.moveAsked.push(asked);
           return Promise.resolve(allow);
@@ -66,6 +59,13 @@ async function open(page: Page, theme: Theme, work: EngineWork | null, allow: un
         ...state,
         connection: { ...state.connection, engine: true, computer: "this Mac" },
         ...(work && { engineWork: work }),
+        // The computers that joined this one, as its shell lists them: one linked for its move.
+        ...(work === null && {
+          workMachines: [
+            { id: "machine-air", name: "MacBook Air", connected: true, lastSeenAt: 0 },
+            { id: "machine-studio", name: "Studio", connected: false, lastSeenAt: 0 },
+          ],
+        }),
       }));
     },
     { work, allow },
@@ -104,7 +104,7 @@ for (const theme of ["dark", "light"] as const) {
         const settings = await open(page, theme, { joined: true });
         const row = settings.getByRole("button", { name: /^Move bots/ });
         await expect(row).toContainText(
-          "They go to the engine this computer joined, and keep working here.",
+          "They go to the computer this one joined, and keep working here.",
         );
         await picture(page, name("row"));
 
@@ -131,12 +131,12 @@ for (const theme of ["dark", "light"] as const) {
         await said(page, { id: "move-1", bots, moved: 0, state: "moving", waitsForAllow: true });
         const rows = sheet.getByTestId("move-bot");
         await expect(sheet.getByRole("status")).toHaveText(
-          "Allow it on the engine this computer joined, in its Settings › Computers. The move goes on once it does.",
+          "Allow it on the computer this one joined, in its Settings › Computers. The move goes on once it does.",
         );
         await expect(rows.nth(0)).toContainText("Waiting");
         await expect(rows.nth(2)).toContainText("Waiting");
         await expect(settings.getByRole("button", { name: /^Move bots/ })).toContainText(
-          "Waiting for the engine this computer joined to allow it.",
+          "Waiting for the computer this one joined to allow it.",
         );
         await picture(page, name("waiting"));
 
@@ -160,11 +160,11 @@ for (const theme of ["dark", "light"] as const) {
           botIds: bots.slice(1).map((bot) => bot.id),
         });
         await said(page, { id: "move-2", bots: bots.slice(1), moved: 2, state: "moved" });
+        await expect(sheet.getByText("2 bots are on the computer this one joined")).toBeVisible();
         await expect(
-          sheet.getByText("2 bots are on the engine this computer joined"),
-        ).toBeVisible();
-        await expect(
-          sheet.getByText("They still work on this computer, and their routines are on."),
+          sheet.getByText(
+            "They run on this computer whenever it's connected to the one it joined, and their routines are on.",
+          ),
         ).toBeVisible();
         await picture(page, name("moved"));
         await sheet.getByRole("button", { name: "Done" }).click();

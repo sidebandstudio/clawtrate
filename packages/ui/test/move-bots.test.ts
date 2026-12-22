@@ -84,11 +84,11 @@ describe("Move bots on this computer", () => {
     expect(row({ joined: false })).toBe("");
     expect(row({ joined: true }, false)).toBe("");
     expect(row({ joined: true })).toContain(
-      "They go to the engine this computer joined, and keep working here.",
+      "They go to the computer this one joined, and keep working here.",
     );
     expect(row({ joined: true, move: move({ moved: 1 }) })).toContain("Moving 2 of 2…");
     expect(row({ joined: true, move: move({ waitsForAllow: true }) })).toContain(
-      "Waiting for the engine this computer joined to allow it.",
+      "Waiting for the computer this one joined to allow it.",
     );
     expect(row({ joined: true, move: move({ state: "stopped", reason: MOVE_CHANGED }) })).toContain(
       "The move stopped. Move the bots again to finish.",
@@ -126,16 +126,16 @@ describe("Move bots on this computer", () => {
     expect(moving).toMatch(/Pip<\/p><\/div><span class="fr-state">Moving…/);
     expect(moving).toContain("You can close this. The move goes on.");
     expect(moving).not.toContain("Move again");
-    expect(moving).not.toContain("Allow it on the engine this computer joined");
+    expect(moving).not.toContain("Allow it on the computer this one joined");
     // Until the engine it joined allows it, no bot is moving.
     const waiting = sheet({ waitsForAllow: true });
     expect(waiting).toContain(
-      "Allow it on the engine this computer joined, in its Settings › Computers. The move goes on once it does.",
+      "Allow it on the computer this one joined, in its Settings › Computers. The move goes on once it does.",
     );
     expect(waiting).not.toContain("Moving…");
     // The bots that went are gone from here: the next move is chosen afresh.
     const went = sheet({ moved: 2, state: "moved" });
-    expect(went).toContain("Bots go to the engine this computer joined");
+    expect(went).toContain("Bots go to the computer this one joined");
     expect(went).toContain("This computer has no bots to move.");
   });
 });

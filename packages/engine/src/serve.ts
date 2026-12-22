@@ -158,6 +158,11 @@ export interface RunServeOptions {
   /** What lets the engine listen on the local network once a person turns it on. */
   lan?: LanSetUp;
   importFrom?: ImportFrom;
+  /**
+   * This computer's `work` home: the engine in its default home, the person's own, moves its bots
+   * to the computer that home joined (`StartEngineOptions.workHome`). One given `--home` doesn't.
+   */
+  workHome?: string;
   computer?: Computer;
   computerHost?: ComputerHost;
   /** The notifications' sender; none sends nothing. */
@@ -215,6 +220,8 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(options.tunnel === undefined ? {} : { tunnel: announced(options.tunnel, options.stdout) }),
     ...(options.lan === undefined ? {} : { lan: options.lan }),
     ...(importFrom === undefined ? {} : { importFrom }),
+    ...(options.workHome !== undefined &&
+      values.home === undefined && { workHome: options.workHome }),
     ...(computer && { computer }),
     ...(options.computerHost && { computerHost: options.computerHost }),
     ...(pushUrl === undefined ? {} : { pushUrl }),

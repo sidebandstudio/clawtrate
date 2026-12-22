@@ -79,7 +79,7 @@ export const BUSY = "Another clawtrate-engine work is changing this computer's p
  */
 export const HOLDER_FILE = "work.pid";
 export const WORK_HELD =
-  "Another program on this computer is already working for the engine it joined. Stop it, then try again.";
+  "Another program on this computer, such as Clawtrate moving bots, is already working for the engine it joined. Try again once it stops.";
 /** A dial, or an answer on it, that has not come by then is given up. */
 export const DIAL_MS = 10_000;
 /** A link that has heard nothing from the home this long, its pings included, is cut and dialled again. */

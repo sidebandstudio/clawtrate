@@ -10,9 +10,10 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { ScriptedAgent, type AgentAdapter, type OpenSessionInput } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer } from "ws";
@@ -1033,6 +1034,48 @@ describe("moving this computer's bots from the app, on a link held only while th
     await settle(async () =>
       expect((await workOf(mac.me))?.move).toEqual({ id: again, bots, moved: 1, state: "moved" }),
     );
+  });
+
+  it("F-713 #2535: `clawtrate-engine work` refuses while a move from the app holds the link", async () => {
+    const { mac, work, allowed } = await fromTheApp({ joined: true });
+    const wren = await readyBot(mac.me, "Wren");
+    await moving(mac.me, [wren]);
+    await settle(async () => expect((await workOf(mac.me))?.move?.waitsForAllow).toBe(true));
+
+    // `work` in a process of its own, as `clawtrate-engine work --home` runs it, with no agents.
+    const source = [
+      "const { runWorkCommand } = await import(process.env.CLAWTRATE_WORK_SOURCE);",
+      "await runWorkCommand({",
+      '  argv: ["--home", process.env.CLAWTRATE_WORK],',
+      "  personHome: process.env.CLAWTRATE_WORK,",
+      "  agents: new Map(),",
+      "  env: {},",
+      "  stdin: process.stdin,",
+      "  stdout: process.stdout,",
+      "  signal: new AbortController().signal,",
+      "}).then(",
+      "  () => process.exit(0),",
+      "  (error) => { process.stderr.write(error.message); process.exit(1); },",
+      ");",
+    ].join("\n");
+    const engineFolder = fileURLToPath(new URL("..", import.meta.url));
+    const child = spawn(process.execPath, ["--input-type=module", "-e", source], {
+      cwd: engineFolder,
+      env: {
+        ...process.env,
+        CLAWTRATE_WORK_SOURCE: pathToFileURL(join(engineFolder, "src", "work.ts")).href,
+        CLAWTRATE_WORK: work,
+      },
+      stdio: ["ignore", "ignore", "pipe"],
+    });
+    onTestFinished(() => void child.kill("SIGKILL"));
+    let said = "";
+    child.stderr.on("data", (data: Buffer) => (said += String(data)));
+    const code = await new Promise((resolve) => child.once("close", resolve));
+    expect({ code, said }).toEqual({ code: 1, said: WORK_HELD });
+
+    await allowed(1);
+    await settle(async () => expect((await workOf(mac.me))?.move?.state).toBe("moved"));
   });
 
   it("F-713 #2535: startWork is refused while another program here keeps the link", async () => {
