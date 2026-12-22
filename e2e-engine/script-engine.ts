@@ -69,6 +69,13 @@ export const DRAFT_REPLY =
   "> Most apps are a chat box glued to someone else's work. Prove me wrong.\n\n" +
   `${SAID.draftText}\n\nEnd draft\n\n${SAID.draftAfter}`;
 
+/** What a bot says between the steps of its walk of the garden: a run far taller than a chat. */
+export const WALK = {
+  first: "I start at the garden gate.",
+  notes: Array.from({ length: 40 }, (_, n) => `Bed ${n + 1} is next.`),
+  end: "The whole garden is checked.",
+} as const;
+
 /** The brief and name of the task the "start a task" script starts. */
 export const HEDGE = { title: "Trim the hedge", brief: "Trim the hedge along the lane." } as const;
 
@@ -193,6 +200,18 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
       { type: "tool", id: "check-own", tool: "read_task", input: {} },
       { type: "pause", ms: 1 },
       { type: "say", pieces: [SAID.readOwn] },
+    ];
+  // A note before each step, held open after the last until the check calls `release`. The Clawtrate
+  // tool folds the run's steps under its live row.
+  if (/\bwalk the garden\b/i.test(text))
+    return [
+      { type: "tool", id: "walk-own", tool: "read_task", input: {} },
+      ...[WALK.first, ...WALK.notes].flatMap((note, n): ScriptStep[] => [
+        { type: "say", pieces: [note] },
+        work(`bed-${n}`, "command", `ls beds/${n}`, { status: "completed", detail: "ferns.md" }),
+      ]),
+      { type: "pause", ms: 1 },
+      { type: "say", pieces: [WALK.end] },
     ];
   // A Clawtrate tool, then a file change: the run's steps fold under its line once it ends.
   if (/\bread this task, then write the plan\b/i.test(text))
