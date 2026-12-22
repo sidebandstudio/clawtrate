@@ -72,9 +72,8 @@ export function createKeyWay(clock: ServerClock): KeyWay {
     carrier.on("close", () => {
       if (waiting.has(session)) end();
     });
-    // Once taken, Node and `ws` end each with the other; an error is only kept from being thrown.
-    under.on("error", () => {});
-    session.on("error", () => {});
+    // Once taken, Node and `ws` end each with the other. Node listens for an error on both, so a
+    // device that breaks its session throws nothing here.
     inner.emit("connection", session);
   };
 

@@ -1,7 +1,7 @@
 // The engine's own key, made at its first start, and `/key`, by which a device checks that key
 // before it says anything, whatever carries it there. Stand-ins only: no real proxy or network.
 import { randomBytes } from "node:crypto";
-import { once } from "node:events";
+import { errorMonitor, once } from "node:events";
 import {
   existsSync,
   lstatSync,
@@ -695,6 +695,37 @@ describe("what carries a session", () => {
     const closing = await ask();
     way.close();
     await closing.cut;
+    expect(way.pending()).toBe(0);
+  });
+
+  it("#4551: a refusal inside a session its device has broken ends that session alone", async () => {
+    const key = engineKey(tempDir("key-way-"), {
+      keyKept: () => ({ had: false, pin: undefined }),
+      keepKey: () => {},
+    }).now() as LanMaterial;
+    const way = createKeyWay(manualClock());
+    const asked = Promise.withResolvers<Duplex>();
+    const failed: unknown[] = [];
+    const http = createServer().on("upgrade", (request, socket, head) =>
+      way.open(request, socket, head, key, (_request, session) => asked.resolve(session)),
+    );
+    http.listen(0, "127.0.0.1");
+    await once(http, "listening");
+    onTestFinished(() => void http.close());
+    const { port } = http.address() as AddressInfo;
+    const carrier = await carrierTo(port);
+    const ended = once(carrier, "close");
+    (await sessionIn(carrier, key.pin)).write(upgradeOf(port, "/nope"));
+    const session = await asked.promise;
+    // Sees the error without being what keeps it from being thrown.
+    session.on(errorMonitor, (error) => failed.push(error));
+    // Bytes that are no part of the session, then the engine's answer into it.
+    carrier.send(randomBytes(200));
+    await new Promise((resolve) => carrier.ping(undefined, undefined, resolve));
+    await once(carrier, "pong");
+    session.end("HTTP/1.1 404 Not Found\r\n\r\n");
+    await ended;
+    expect(failed).toHaveLength(1);
     expect(way.pending()).toBe(0);
   });
 
