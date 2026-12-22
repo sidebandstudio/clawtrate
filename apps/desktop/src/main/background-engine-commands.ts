@@ -10,6 +10,7 @@ export type BackgroundEngineCommand = Extract<
   BridgeCommand,
   {
     type:
+      | "backgroundEngineCheck"
       | "backgroundEngineLook"
       | "backgroundEngineConnect"
       | "backgroundEngineWithout"
@@ -24,10 +25,15 @@ export const isBackgroundEngineCommand = (
 /** One of them, on `here`; refused when this launch doesn't look for it, or for another page. */
 export async function answerBackgroundEngineCommand<C extends BackgroundEngineCommand>(
   command: C,
-  here: Pick<ThisMac, "press"> | null,
+  here: Pick<ThisMac, "press" | "check"> | null,
   caller: () => boolean,
 ): Promise<BridgeResultFor<C>> {
   type Answer = BridgeResultFor<C>;
+  // A screen's look answers nothing: what it found is on the state.
+  if (command.type === "backgroundEngineCheck") {
+    if (here !== null && caller()) await here.check().catch(() => {});
+    return undefined as Answer;
+  }
   if (here === null || !caller()) return { kind: "refused" } as Answer;
   try {
     switch (command.type) {

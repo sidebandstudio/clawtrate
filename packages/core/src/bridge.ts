@@ -315,7 +315,9 @@ export type BridgeCommand =
    * the desktop host alone, each for the person's press: look at it now; connect to it again
    * (`sharing`: the button said it turns its sharing on); open Clawtrate without it; and remove it
    * from this app while the app is open on it. `drawn`: what the screen showed when it was pressed.
+   * `backgroundEngineCheck` is a screen's own look as it opens, which only tells what it finds.
    */
+  | { type: "backgroundEngineCheck" }
   | { type: "backgroundEngineLook" }
   | { type: "backgroundEngineConnect"; drawn: BackgroundEngineDrawn; sharing: boolean }
   | { type: "backgroundEngineWithout"; drawn: BackgroundEngineDrawn }
@@ -1669,6 +1671,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   useBotHome: boolean;
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
+  backgroundEngineCheck: void;
   backgroundEngineLook: BackgroundEngineAnswer;
   backgroundEngineConnect: BackgroundEngineAnswer;
   backgroundEngineWithout: BackgroundEngineAnswer;
@@ -4304,6 +4307,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "phoneWifiOn":
     case "sharingOff":
       return { type: command.type };
+    case "backgroundEngineCheck":
     case "backgroundEngineLook":
       return { type: command.type };
     case "backgroundEngineConnect":

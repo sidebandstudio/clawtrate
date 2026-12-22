@@ -454,6 +454,11 @@ export type ThisMac = {
   /** Once the app has started: until then, every press is refused. */
   attach(hooks: ThisMacHooks): void;
   press: ThisMacPress;
+  /**
+   * A screen's look as it opens: tells what it finds, and takes away an offer whose reason is gone.
+   * It joins nothing, restarts nothing and asks for no code. Screens that ask meanwhile share it.
+   */
+  check(): Promise<void>;
 };
 
 const listed = ([first, ...others]: KeptComputer[]): Computers | null =>
@@ -727,7 +732,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   type Joins = ((found: Open) => Promise<void>) | null;
   /** One look, and what follows from it: the session there is, a join, or an offer. */
   const step = (joins?: Joins): Promise<void> => inLook(() => looked(joins).finally(tell));
-  const looked = async (joins: Joins = (found) => join(found, null)): Promise<void> => {
+  /** Looks, and puts what it found on `status.engine`: null for another engine in its place. */
+  const seen = async () => {
     const found = await lookAt(home, platform, lookMs);
     const known = engineId ?? notes.latest()?.engineId ?? null;
     if (found.state === "none")
@@ -735,14 +741,19 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         known === null ? { state: "none" } : { state: found.folder ? "stopped" : "gone" };
     else if (found.state === "open" && engineId !== null && found.engineId !== engineId) {
       status.engine = { state: "gone" };
-      return;
+      return null;
     } else
       status.engine =
         found.state === "open" && found.version === unspoken
           ? unspokenAs(found.version, version)
           : found;
     tell();
-    if (closed || status.offer !== null) return;
+    return { found, known };
+  };
+  const looked = async (joins: Joins = (found) => join(found, null)): Promise<void> => {
+    const both = await seen();
+    if (both === null || closed || status.offer !== null) return;
+    const { found, known } = both;
     const id = found.state === "open" ? found.engineId : known;
     if (id === null) {
       if (mark !== null && mark.engineId === null) return void (status.offer = "opened-without");
@@ -834,6 +845,18 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       tell();
     }
   };
+  let checking: Promise<void> | null = null;
+  const check = (): Promise<void> =>
+    (checking ??= inLook(async () => {
+      await seen();
+      if (status.offer === "sharing-off" && status.engine.state === "open" && status.engine.sharing)
+        status.offer = null;
+      if (status.offer === "no-secure-storage" && (await options.secure().catch(() => false)))
+        status.offer = null;
+    }).finally(() => {
+      checking = null;
+      tell();
+    }));
   /** A look that only tells what it found: it joins nothing. */
   const refreshed = () => inLook(() => looked(null).finally(tell));
   const drawnNow = (drawn: BackgroundEngineDrawn) => {
@@ -1004,6 +1027,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       left,
       attach: (given) => void (hooks = given),
       press,
+      check,
     };
   };
   // The app's own engine starts when it holds something, when there is no other, when joining the

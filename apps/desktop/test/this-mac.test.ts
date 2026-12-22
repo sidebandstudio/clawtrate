@@ -2025,6 +2025,7 @@ describe("what the person can do about this Mac's background engine", () => {
         without: async () => (pressed.push("without"), { kind: "done" as const }),
         remove: async () => (pressed.push("remove"), { kind: "done" as const }),
       },
+      check: async () => void pressed.push("check"),
     };
     for (const command of commands) {
       const sent = command as BackgroundEngineCommand;
@@ -2036,6 +2037,101 @@ describe("what the person can do about this Mac's background engine", () => {
         kind: "refused",
       });
     }
+    // A screen's look answers nothing, and doesn't look either.
+    for (const [given, caller] of [
+      [null, true],
+      [here, false],
+    ] as const)
+      expect(
+        await answerBackgroundEngineCommand({ type: "backgroundEngineCheck" }, given, () => caller),
+      ).toBeUndefined();
     expect(pressed).toEqual([]);
+  });
+
+  it("#4124: a screen's look at an engine an empty app could join tells it, and joins, restarts and asks for nothing", async () => {
+    const at = mac();
+    // Nothing there at the start: the app opens on its own engine.
+    const { here, quit } = await start(at);
+    expect(here.engine).toBeNull();
+    expect(here.shown()).toBeUndefined();
+    const { owner, devices } = await background(at.home, { shares: false });
+    const { restarts } = presses(here, { own: nothing });
+    await here.check();
+    expect(here.shown()).toEqual({
+      state: "open",
+      version: expect.any(String),
+      sharing: false,
+      app: "beside",
+    });
+    expect(here.status()).toMatchObject({ joined: false, offer: null });
+    // Sharing on: still nothing is joined, and no code is asked for.
+    await owner.call("device.code.create", {});
+    const codes = (await owner.read("devices.list", {})) as unknown[];
+    await here.check();
+    expect(here.shown()).toMatchObject({ state: "open", sharing: true });
+    expect(await devices()).toEqual(codes);
+    expect(await devices()).toEqual([]);
+    expect(restarts()).toBe(0);
+    expect(existsSync(at.notes)).toBe(false);
+    expect(await keptAt(at)).toEqual([]);
+    await quit();
+  });
+
+  it("#4124: a screen's look takes away only an offer whose reason is gone", async () => {
+    const at = mac();
+    const { owner, devices } = await background(at.home, { shares: false });
+    let secure = false;
+    const { here } = await start(at, { secure: async () => secure });
+    expect(here.status().offer).toBe("no-secure-storage");
+    const { restarts } = presses(here, { own: nothing });
+    await here.check();
+    expect(here.status().offer).toBe("no-secure-storage");
+    secure = true;
+    await here.check();
+    expect(here.status().offer).toBeNull();
+    expect(restarts()).toBe(0);
+    // Sharing that is off is an offer until it is on.
+    const next = await start(at);
+    expect(next.here.status().offer).toBe("sharing-off");
+    await next.here.check();
+    expect(next.here.status().offer).toBe("sharing-off");
+    await owner.call("device.code.create", {});
+    await next.here.check();
+    expect(next.here.status().offer).toBeNull();
+    expect(await devices()).toEqual([]);
+    expect(existsSync(at.notes)).toBe(false);
+  });
+
+  it("#4124: a person's own choice stays offered through a screen's look", async () => {
+    const at = mac();
+    await ownWithABot(at);
+    const { devices } = await background(at.home);
+    const first = await start(at);
+    const { runtime } = await withOwn(at, first);
+    await runtime.forget();
+    await vi.waitFor(async () => expect(await devices()).toEqual([]));
+    await first.here.check();
+    expect(first.here.status()).toMatchObject({ joined: false, offer: "computer-removed" });
+    expect(await devices()).toEqual([]);
+  });
+
+  it("#4124: screens that look at once share one look, and a press meanwhile isn't refused", async () => {
+    const at = mac();
+    const { asked } = await standIn(at.home, () => ({
+      ok: true,
+      engineId: "00000000-0000-4000-8000-000000000000",
+      port: 1,
+      version: "0.1.0",
+      sharing: false,
+    }));
+    const { here } = await start(at);
+    expect(here.status().offer).toBe("sharing-off");
+    const { press } = presses(here, { own: nothing });
+    const before = asked.length;
+    await Promise.all([here.check(), here.check()]);
+    expect(asked.length - before).toBe(1);
+    const [, , pressed] = await Promise.all([here.check(), here.check(), press.look()]);
+    expect(pressed).toEqual({ kind: "done" });
+    expect(asked.every((request) => request === "status")).toBe(true);
   });
 });
