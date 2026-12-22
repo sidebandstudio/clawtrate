@@ -1,6 +1,6 @@
 // The owner's choices on a Google account: a bot's abilities set to Allow or Off, its sending set to
-// Ask or Off, and the account's recent attempts. Each is held to the connection the window drew them
-// on.
+// Ask or Off, all of a bot's access removed, and the account's recent attempts. Each is held to the
+// connection the window drew them on.
 import {
   GOOGLE_ABILITIES,
   randomId,
@@ -9,7 +9,7 @@ import {
   type GoogleSendActivity,
   type HelloStamp,
 } from "@clawtrate/core";
-import type { ConnectionAccess } from "@clawtrate/engine/wire";
+import type { ConnectionAccess, ConnectionCapability } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable } from "../errors.ts";
 import type { Handlers, Viewer } from "../session.ts";
@@ -138,6 +138,13 @@ export const CONNECTION_COMMANDS = {
       mode,
       reviewed,
     });
+  },
+  async removeGoogleAccess({ stamp, connectionId, botId, reviewed }, { client }) {
+    // It only takes away, so it goes whatever the account's state or the groups offered now. The
+    // engine refuses it when the bot or the account changed since `reviewed`.
+    grantsKnownOn(client, stamp, connectionId);
+    const { made } = await writeGrant(client, "grant.remove", { connectionId, botId, reviewed });
+    return made as ConnectionCapability[];
   },
   readGoogleActivity: (command, viewer): Promise<GoogleActivity[]> =>
     attempts(command, viewer, isAbility),

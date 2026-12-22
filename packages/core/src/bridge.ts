@@ -150,6 +150,7 @@ import type {
   TranscriptItem,
   GoogleAbility,
   GoogleActivity,
+  GoogleCapability,
   GoogleSendActivity,
 } from "./types.ts";
 import { GOOGLE_ABILITIES } from "./types.ts";
@@ -1417,6 +1418,18 @@ export type BridgeCommand =
       reviewed: number;
       stamp: HelloStamp;
     }
+  /**
+   * The owner takes away everything one bot has on one Google account, Ask included, on the
+   * engine's state at `reviewed`. It names no ability: the engine takes what it holds, and answers
+   * with what went.
+   */
+  | {
+      type: "removeGoogleAccess";
+      connectionId: string;
+      botId: string;
+      reviewed: number;
+      stamp: HelloStamp;
+    }
   /** An account's attempts since `since`, newest first, without its attempts to send email. */
   | { type: "readGoogleActivity"; connectionId: string; since: number; stamp: HelloStamp }
   /** Each attempt to send email from an account since `since`, with its outcome, newest first. */
@@ -1883,6 +1896,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readUsage: UsageReport | UsageBusy;
   setGoogleAccess: void;
   setGoogleSend: void;
+  removeGoogleAccess: GoogleCapability[];
   readGoogleActivity: GoogleActivity[];
   readGoogleSendActivity: GoogleSendActivity[];
   readUsageLimits: ProviderLimits;
@@ -4976,6 +4990,19 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         connectionId: id(command.connectionId, "account"),
         botId: botId(command.botId),
         mode,
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    }
+    case "removeGoogleAccess": {
+      // Refused, never dropped: one that names an ability, a mode or anything else is not this one.
+      const fields = ["type", "connectionId", "botId", "reviewed", "stamp"];
+      if (!Object.keys(command).every((field) => fields.includes(field)))
+        throw new Error("invalid access");
+      return {
+        type: command.type,
+        connectionId: id(command.connectionId, "account"),
+        botId: botId(command.botId),
         reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
         stamp: phoneStampOf(command.stamp),
       };

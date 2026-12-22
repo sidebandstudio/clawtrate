@@ -2,7 +2,13 @@
 // Off for a bot's abilities, or all of a bot's access removed. On an engine of the test's own with
 // a stand-in Google; no account is real.
 import { randomUUID } from "node:crypto";
-import { initialState, MAX_BOTS, type Bot, type ClawtrateState } from "@clawtrate/core";
+import {
+  initialState,
+  MAX_BOTS,
+  type Bot,
+  type ClawtrateState,
+  type HelloStamp,
+} from "@clawtrate/core";
 import type { Shell, ShellConnection } from "@clawtrate/engine/wire";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
@@ -597,7 +603,7 @@ describe("#3881 review: a grant write goes on one connection, once", () => {
     });
 });
 
-describe("#4244: the owner's Ask for sending", () => {
+describe("the owner's Ask for sending, and Remove", () => {
   /** What the app sent to change a grant, in order, on every connection. */
   const grantsSent = (viewer: Peer) =>
     viewer.sockets
@@ -675,6 +681,17 @@ describe("#4244: the owner's Ask for sending", () => {
         reviewed: reviewed(),
         stamp: stamp(),
       });
+    const remove = (
+      more: { connectionId?: string; botId?: string; reviewed?: number; stamp?: HelloStamp } = {},
+    ) =>
+      viewer.apply({
+        type: "removeGoogleAccess",
+        connectionId,
+        botId: ledger,
+        reviewed: reviewed(),
+        stamp: stamp(),
+        ...more,
+      });
     return {
       host,
       google,
@@ -688,6 +705,7 @@ describe("#4244: the owner's Ask for sending", () => {
       accessOf,
       send,
       access,
+      remove,
     };
   }
   type Desk = Awaited<ReturnType<typeof desk>>;
@@ -995,4 +1013,183 @@ describe("#4244: the owner's Ask for sending", () => {
     expect(others.map(({ id, ability }) => [id, ability])).toEqual([[8, "read"]]);
     expect(grantsSent(d.viewer)).toHaveLength(before);
   });
+
+  /** Each `grant.remove` the app sent, on every connection. */
+  const removesSent = (viewer: Peer) =>
+    viewer.sockets
+      .flatMap((each) => each.sent)
+      .filter((frame) => frame.kind === "grant.remove")
+      .map((frame) => frame.payload);
+  /** The next connection after a drop, once its own shell has the accounts. */
+  const redial = async ({ client, clock }: Peer) => {
+    await until(client, (state) => state.connection.status === "reconnecting");
+    clock.advance(RETRY_FIRST_MS);
+    await until(client, (state) => state.connection.status === "connected");
+    await until(client, (state) => state.connections?.accounts[0]);
+  };
+
+  it("#4026: Remove takes everything one bot has on one account, Ask included, in one command, and says what went", async () => {
+    const d = await desk();
+    const club = await d.signIn("club@example.com");
+    await d.access("allow", "read");
+    await d.access("allow", "calendar-read");
+    await d.send("ask");
+    await d.send("ask", { botId: d.harbour });
+    await d.send("ask", { connectionId: club });
+    await until(d.viewer.client, () => d.accessOf(d.ledger, club)?.send === "ask");
+    const others = () => [d.accessOf(d.harbour), d.accessOf(d.ledger, club)];
+    const kept = others();
+    expect(kept.map((each) => each?.send)).toEqual(["ask", "ask"]);
+    const before = grantsSent(d.viewer).length;
+    const reviewed = d.reviewed();
+
+    const went = await d.remove();
+    expect([...went].sort()).toEqual(["calendar-read", "draft", "read", "send"]);
+    await until(d.viewer.client, () => d.accessOf(d.ledger) === undefined);
+    expect(grantsSent(d.viewer)).toHaveLength(before + 1);
+    expect(removesSent(d.viewer)).toEqual([
+      { connectionId: d.connectionId, botId: d.ledger, reviewed },
+    ]);
+    // The same account's other bot, and this bot's other account, keep what they had.
+    expect(others()).toEqual(kept);
+    // With nothing left, the engine's answer names nothing.
+    expect(await d.remove()).toEqual([]);
+  });
+
+  it("#4026: after the bot changes, a Remove on the older look is refused, and one on the new look takes its stale Ask", async () => {
+    const d = await desk();
+    await d.access("allow", "read");
+    await d.send("ask");
+    await shows(d, "ask");
+    const old = d.reviewed();
+    await d.viewer.client.command("bot.update", { botId: d.ledger, agent: "claude" });
+    await shows(d, "stale");
+    await expect(d.remove({ reviewed: old })).rejects.toThrow("The bot or account has changed.");
+    expect(d.accessOf(d.ledger)).toMatchObject({ renew: ["read"], send: "stale", stored: true });
+    expect([...(await d.remove())].sort()).toEqual(["draft", "read", "send"]);
+    await until(d.viewer.client, () => d.accessOf(d.ledger) === undefined);
+  });
+
+  it("#4026: a Remove on a look from before the account changed, or for a bot that isn't there, takes nothing", async () => {
+    const d = await desk();
+    await d.send("ask");
+    await shows(d, "ask");
+    const old = d.reviewed();
+    await d.access("allow", "read", d.harbour);
+    await until(d.viewer.client, () => d.accessOf(d.harbour)?.allowed.includes("read"));
+    await expect(d.remove({ reviewed: old })).rejects.toThrow("The bot or account has changed.");
+    await expect(d.remove({ botId: "no-such-bot" })).rejects.toThrow(
+      "The account or bot is unavailable.",
+    );
+    expect(d.accessOf(d.ledger)?.send).toBe("ask");
+    expect(d.accessOf(d.harbour)?.allowed).toEqual(["read"]);
+  });
+
+  it("#4026: a paired device, another connection's look, an account not shown and an engine that says nothing of grants send no Remove", async () => {
+    let older = false;
+    const d = await desk({
+      reshape: (frame) => {
+        if (!older || frame.t !== "shell") return;
+        for (const row of (frame.connections ?? []) as Record<string, unknown>[])
+          delete row.confirmed;
+      },
+    });
+    await d.send("ask");
+    await shows(d, "ask");
+    const { code } = (await d.viewer.client.call("device.code.create", {})) as { code: string };
+    const phone = await peer(d.host.address, { pair: { code, name: "Phone" } });
+    await until(phone.client, (state) => state.connection.status === "connected");
+    const { gatewayId, target, hello } = phone.client.state.connection;
+    await expect(
+      phone.apply({
+        type: "removeGoogleAccess",
+        connectionId: d.connectionId,
+        botId: d.ledger,
+        reviewed: d.reviewed(),
+        stamp: { gatewayId, target, hello },
+      }),
+    ).rejects.toBeInstanceOf(NotAvailable);
+    expect(removesSent(phone)).toEqual([]);
+
+    const drawn = d.stamp();
+    await expect(d.remove({ stamp: { ...drawn, hello: drawn.hello - 1 } })).rejects.toThrow();
+    await expect(d.remove({ connectionId: "gone" })).rejects.toThrow(
+      "That account isn't shown here anymore.",
+    );
+    older = true;
+    d.viewer.sockets.at(-1)!.socket.terminate();
+    await redial(d.viewer);
+    await expect(d.remove({ stamp: drawn })).rejects.toThrow();
+    await expect(d.remove()).rejects.toBeInstanceOf(NotAvailable);
+    expect(removesSent(d.viewer)).toEqual([]);
+    expect(d.accessOf(d.ledger)?.stored).toBe(true);
+  });
+
+  it("#4026: Remove still works in a build that offers no sign-in group, on an account shown as unconfirmed", async () => {
+    const d = await desk();
+    await d.access("allow", "calendar-read");
+    await d.send("ask");
+    await shows(d, "ask");
+    await d.host.close();
+    const host = await engine([], { home: d.host.home, google: { ...d.google, groups: [] } });
+    const viewer = await peer(host.address, {
+      reshape: (frame) => {
+        if (frame.t !== "shell") return;
+        for (const row of (frame.connections ?? []) as Record<string, unknown>[])
+          row.confirmed = false;
+      },
+    });
+    const { client } = viewer;
+    const account = await until(client, (state) => state.connections?.accounts[0]);
+    expect(account).toMatchObject({ confirmed: false, grantsKnown: true });
+    expect(client.state.connection.googleMail).toBe(false);
+    const { gatewayId, target, hello } = client.state.connection;
+    const went = await viewer.apply({
+      type: "removeGoogleAccess",
+      connectionId: d.connectionId,
+      botId: d.ledger,
+      reviewed: client.state.connections!.reviewed,
+      stamp: { gatewayId, target, hello },
+    });
+    expect([...went].sort()).toEqual(["calendar-read", "draft", "send"]);
+    await until(client, (state) => state.connections?.accounts[0]?.bots.length === 0);
+  });
+
+  for (const recorded of [true, false])
+    it(`#4026: a Remove cut off ${recorded ? "after" : "before"} the engine took it is unknown and never sent again, and the next connection shows what the engine holds`, async () => {
+      const waiting = Promise.withResolvers<void>();
+      let withheld = recorded;
+      const d = await desk({
+        withhold: (frame) => {
+          if (withheld || frame.kind !== "grant.remove") return false;
+          withheld = true;
+          waiting.resolve();
+          return true;
+        },
+      });
+      await d.send("ask");
+      await shows(d, "ask");
+      const { hold, sockets } = d.viewer;
+      if (recorded) {
+        hold.when = (frame) => frame.t === "result";
+        hold.onHeld = () => waiting.resolve();
+      }
+      const removing = d.remove();
+      void removing.catch(() => {});
+      await waiting.promise;
+      sockets.at(-1)!.socket.terminate();
+      await expect(removing).rejects.toMatchObject({ name: "OutcomeUnknownError" });
+      hold.when = null;
+      delete hold.onHeld;
+      await redial(d.viewer);
+      // The first connection's answer, arriving now, changes nothing.
+      const late = hold.frames.splice(0);
+      expect(late).toHaveLength(recorded ? 1 : 0);
+      for (const frame of late) frame.deliver();
+      await shows(d, recorded ? undefined : "ask");
+      expect(removesSent(d.viewer)).toHaveLength(1);
+      // Pressed again on the new look, it goes once more, and the answer is what was left to take.
+      expect([...(await d.remove())].sort()).toEqual(recorded ? [] : ["draft", "send"]);
+      expect(removesSent(d.viewer)).toHaveLength(2);
+    });
 });
