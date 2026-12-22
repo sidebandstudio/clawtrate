@@ -405,7 +405,7 @@ describe("a handed file read for a save, a piece at a time", () => {
     const [file] = files(me, key);
     const before = fileReads(me).length;
     const save = handedForSave(me.client, stamp(me.client), key, file!.artifactId!);
-    expect(save.size).toBe(big.length);
+    expect(save).toMatchObject({ name: file!.name, size: big.length });
     const got = await all(save.pieces());
     expect(got.map((piece) => piece.length)).toEqual([512 * 1024, 512 * 1024, 4321]);
     expect(Buffer.concat(got)).toEqual(big);

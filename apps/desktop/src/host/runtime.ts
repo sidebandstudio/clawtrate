@@ -71,14 +71,15 @@ export type EngineHostRuntime = {
    */
   session(policy: BridgePolicy, recovery?: StartRecovery): BridgeSession;
   /**
-   * A file a bot handed over in a task the client follows, for a save: its size as the engine gave
-   * it and its bytes a piece at a time, read only from the engine `stamp` names (`handedForSave`).
+   * A file a bot handed over in a task the client follows, for a save: its name as the
+   * conversation shows it, its size as the engine gave it and its bytes a piece at a time, read
+   * only from the engine `stamp` names (`handedForSave`).
    */
   handedFile(
     stamp: GatewayStamp,
     taskId: string,
     fileId: string,
-  ): { size: number; pieces(): AsyncGenerator<Uint8Array> };
+  ): { name: string; size: number; pieces(): AsyncGenerator<Uint8Array> };
   /**
    * The engine listens again, after its process restarted: the client goes there now, with the
    * secret of its new start, and is let in only by that engine. Rejects when another engine

@@ -2134,6 +2134,18 @@ export type ClawtrateBridge = {
     stamp: GatewayStamp;
   }): Promise<HandedSaveResult>;
   /**
+   * Save several files a bot handed over in one task on the engine into one folder the person
+   * chooses, each under the name the engine gives it, never over a file that is there. Named by
+   * the task's and the files' ids and the stamp of the engine their rows were drawn from, never by
+   * a name or a path. The answer gives each file's result, never where the folder is. Absent where
+   * the host has none.
+   */
+  saveHandedFiles?(files: {
+    taskId: string;
+    fileIds: string[];
+    stamp: GatewayStamp;
+  }): Promise<HandedFilesSaveResult>;
+  /**
    * Open a picture the viewer holds in the system's default app for its type (#1385): the
    * desktop host writes its bytes to a file of its own in the app's temporary folder and asks
    * the system to open it. Only the picture types a conversation draws, checked from the bytes.
@@ -2221,6 +2233,20 @@ export type SaveResult =
  * saved from an earlier press. Nothing failed then, and that save says how it ended.
  */
 export type HandedSaveResult = SaveResult | { status: "busy"; message: string };
+
+/**
+ * How a save of several handed files into one folder ended: the folder picker closed, nothing
+ * written; `busy` when one of them is still being saved from an earlier press, nothing written;
+ * or each file's own end, in the order asked, saved under the name it took in the folder. A failed
+ * one carries no reason: a file system's own names the folder.
+ */
+export type HandedFilesSaveResult =
+  | { status: "cancelled" }
+  | { status: "busy"; message: string }
+  | {
+      status: "done";
+      files: Array<{ status: "saved"; name: string } | { status: "failed" }>;
+    };
 
 /** How opening a picture in the default app ended: opened, or refused with the reason. */
 export type OpenPictureResult = { status: "opened" } | { status: "failed"; message: string };
