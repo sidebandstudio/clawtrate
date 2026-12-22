@@ -48,7 +48,9 @@ static BOOL needsPerson(void) {
         bundle = [NSRunningApplication runningApplicationWithProcessIdentifier:pid].bundleIdentifier;
     if (approvalAgent(bundle)) return YES;
     BOOL settings = [bundle isEqualToString:@"com.apple.systempreferences"];
-    if (approvalWindow(attribute(app, kAXFocusedWindowAttribute), settings)) return YES;
+    // Spotlight's panel has a system dialog's subrole, and a bot opens apps with it.
+    BOOL spotlight = [bundle isEqualToString:@"com.apple.Spotlight"];
+    if (!spotlight && approvalWindow(attribute(app, kAXFocusedWindowAttribute), settings)) return YES;
     // A Settings sheet can own the focused control while the ordinary window remains focused.
     if (settings) {
         id focus = attribute(app, kAXFocusedUIElementAttribute);
