@@ -291,7 +291,7 @@ it("F-040 F-361: an instruction excerpt hides a credential piece at the core bou
   }
 });
 
-it("F-034 F-627: the profile restores its draft only after the same bot and job are read on the new connection", async () => {
+it("F-034 F-627 #4575: the profile restores a draft only for the same bot and warns if its job changed during a reconnect", async () => {
   const { client, open } = fixture();
   let view: ReactTestRenderer | undefined;
   try {
@@ -385,7 +385,13 @@ it("F-034 F-627: the profile restores its draft only after the same bot and job 
     read.mockResolvedValueOnce({ job: "Someone else's change.", stamp });
     const changed = { ...next, connectedAt: next.connectedAt + 1 };
     await draw(changed);
-    expect(field()).toBeUndefined();
+    expect(field()?.props.value).toBe("An unsaved edit.");
+    expect(field()?.props.autoFocus).toBe(false);
+    expect(JSON.stringify(view!.toJSON())).toContain("The saved job changed.");
+    expect(find("bot-job-value")?.props.children).toBe("Someone else's change.");
+    await act(async () =>
+      find("bot-job")!.findByProps({ label: "Cancel" }).props.onPress({ nativeEvent: {} }),
+    );
     expect(find("bot-job-value")?.props.children).toBe("Someone else's change.");
     await press("bot-job-change");
     await act(async () => field()!.props.onChangeText(edited));

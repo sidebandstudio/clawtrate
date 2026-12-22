@@ -24,7 +24,7 @@ type JobRead = { job: string | null; stamp: GatewayStamp };
 
 type Draft = {
   text: string;
-  expected: string | null;
+  original: string | null;
   masked: boolean;
   scope: string;
   at: number | null;
@@ -67,9 +67,11 @@ export function BotJob({
   if (draft && (!active || (connection.status === "connected" && !connection.canManage))) {
     setDraft(null);
     setProblem(null);
-  } else if (draft && loaded && (draft.expected !== expected || draft.masked !== masked)) {
+  } else if (draft && loaded && (document || draft.masked !== masked)) {
     setDraft(null);
     setProblem(JOB_CHANGED);
+  } else if (draft && loaded && scope && draft.at !== connection.connectedAt) {
+    setDraft({ ...draft, at: connection.connectedAt, scope });
   }
 
   // An event from a field that closed, or a late reply to its Save, belongs to that field.
@@ -112,7 +114,7 @@ export function BotJob({
         botId: bot.id,
         job: next,
         stamp: loaded.stamp,
-        expected: draft.expected,
+        expected,
       });
       if (!current()) return;
       field.current = null;
@@ -123,9 +125,9 @@ export function BotJob({
       if (!current()) return;
       if (error instanceof Error && error.message === JOB_CHANGED) {
         field.current = null;
-        setDraft(null);
+        setProblem(JOB_CHANGED);
+        say("The saved job changed.");
         retry();
-        showProblem(JOB_CHANGED);
       } else showProblem("Couldn't save what it's for.");
     } finally {
       pending.current = false;
@@ -134,6 +136,12 @@ export function BotJob({
   };
   // With no read to show, the heading would sit alone over whatever comes next.
   if (scope === null) return null;
+  const conflict = draft !== null && (draft.original !== expected || problem === JOB_CHANGED);
+  const value = (
+    <Txt testID="bot-job-value" color={job?.trim() ? "text" : "text-muted"}>
+      {job?.trim() ? redact(job) : NOT_SET_YET}
+    </Txt>
+  );
   return (
     <View style={{ gap: S["space-2"] }} testID="bot-job">
       <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
@@ -141,6 +149,14 @@ export function BotJob({
       </Txt>
       {draft !== null && canEdit ? (
         <>
+          {conflict && (
+            <>
+              <Txt accessibilityRole="alert">
+                The saved job changed. Save to replace it with your draft.
+              </Txt>
+              {value}
+            </>
+          )}
           <BotJobInput
             id="bot-job-field"
             label={`What ${redact(bot.name)} is for`}
@@ -151,14 +167,14 @@ export function BotJob({
               setProblem(null);
             }}
             editable={!busy}
-            autoFocus
+            autoFocus={!conflict}
           />
           {masked && (
             <Txt color="text-muted" testID="bot-job-masked">
               Part of it is hidden on this phone, so type all of what it's for again.
             </Txt>
           )}
-          {problem && (
+          {problem && problem !== JOB_CHANGED && (
             <Txt color="danger" accessibilityRole="alert">
               {problem}
             </Txt>
@@ -185,9 +201,7 @@ export function BotJob({
         <Button label="View personality" testID="bot-job-personality" onPress={onPersonality} />
       ) : loaded ? (
         <>
-          <Txt testID="bot-job-value" color={job?.trim() ? "text" : "text-muted"}>
-            {job?.trim() ? redact(job) : NOT_SET_YET}
-          </Txt>
+          {value}
           {problem === JOB_CHANGED && <Txt accessibilityRole="alert">{problem}</Txt>}
           {canEdit && (
             <Button
@@ -197,7 +211,13 @@ export function BotJob({
               onPress={() => {
                 if (!current() || pending.current) return;
                 field.current = null;
-                setDraft({ text: initial, masked, expected, scope, at: connection.connectedAt });
+                setDraft({
+                  text: initial,
+                  masked,
+                  original: expected,
+                  scope,
+                  at: connection.connectedAt,
+                });
                 setProblem(null);
               }}
             />
