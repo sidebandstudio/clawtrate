@@ -504,15 +504,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /** As `machines.list` reads them, which `manage` needs. */
   const seesMachines = (connection: Connection): boolean =>
     connection.scopes?.includes("manage") === true;
-  /** Each machine bots work on, with its agents' own sign-ins while its link says them. */
+  /**
+   * Each machine bots work on, with its agents' own sign-ins while its link says them, and whether
+   * it brings its own engine's bots here now.
+   */
   const shellMachines = (kinds: ReadonlySet<string>): ShellMachine[] =>
     devices.list(deviceConnected, "machines").map((machine) => {
+      const bringing = machines?.bringing(machine.id) === true && { bringing: true as const };
       const signIns = machine.connected ? machines?.signIns(machine.id) : undefined;
-      if (signIns === undefined) return machine;
+      if (signIns === undefined) return { ...machine, ...bringing };
       const agents = Object.entries(signIns)
         .filter(([agent]) => kinds.has(agent) && isOffered(agent))
         .map(([agent, state]) => ({ agent: agent as BotAgent, state }));
-      return { ...machine, agents };
+      return { ...machine, agents, ...bringing };
     });
   const seesAccounts = (connection: Connection): boolean =>
     connection.scopes?.includes("owner") === true;
@@ -1702,6 +1706,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeTunnel = tunnel?.subscribe(queueShell);
   const unsubscribeLan = lan?.subscribe(queueShell);
   const unsubscribeWork = ownWork?.subscribe(queueShell);
+  const unsubscribeMachines = machines?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
@@ -1714,6 +1719,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeTunnel?.();
     unsubscribeLan?.();
     unsubscribeWork?.();
+    unsubscribeMachines?.();
     devices.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();

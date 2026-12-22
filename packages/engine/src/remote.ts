@@ -73,6 +73,14 @@ export interface MachineHub {
    */
   allowMoves(machineId: string, bots: number): boolean;
   /**
+   * The machine brings its own engine's bots here now: a part has landed on the link it has now,
+   * in an allowing that hasn't run out. It ends with the link, which a move closes once it ends or
+   * stops, and with this engine.
+   */
+  bringing(machineId: string): boolean;
+  /** `listener` is called when `bringing` may have changed. */
+  subscribe(listener: () => void): () => void;
+  /**
    * The runner's: the socket `session` was opened on closed while it was open, so how its turn
    * ended there can't be known, even when its machine has linked again since.
    */
@@ -473,7 +481,17 @@ interface Link {
    * Until when a person here lets the machine bring bots on this link, the latest that can be,
    * how many bots, and the bots and parts taken since.
    */
-  moves?: { until: number; ends: number; bots: number; sources: Set<string>; parts: Set<string> };
+  moves?: {
+    until: number;
+    ends: number;
+    bots: number;
+    sources: Set<string>;
+    parts: Set<string>;
+    /** A part has landed in it: the machine brings bots now. */
+    landed?: true;
+    /** Says `bringing` changed once it runs out. */
+    lapse?: ReturnType<typeof setTimeout>;
+  };
 }
 
 export interface MachineHubOptions {
@@ -506,6 +524,19 @@ const unanswered = (error: unknown): boolean =>
 export function createMachineHub(options: MachineHubOptions): MachineHub {
   /** Each machine's newest socket: the only one sessions open on. */
   const links = new Map<string, Link>();
+  const listeners = new Set<() => void>();
+  const changed = (): void => {
+    for (const listener of [...listeners]) listener();
+  };
+  const bringing = (link: Link | undefined): boolean =>
+    link?.moves?.landed === true && link.moves.until >= Date.now();
+  /** Ends an allowing, and says so when the machine was bringing bots in it. */
+  const endMoves = (link: Link): void => {
+    const was = bringing(link);
+    clearTimeout(link.moves?.lapse);
+    delete link.moves;
+    if (was) changed();
+  };
   /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
   const heardOutside = new Map<string, number[]>();
   /** A part of a move the machine sends, landed only while a person here allows it. */
@@ -534,7 +565,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     try {
       const value = await land(machineId, body, Object.keys(link.agents), mayBring, once);
       // Only a part that lands keeps it open: a machine can't hold it open with refused ones.
+      const was = bringing(link);
       allowed.until = Math.min(Date.now() + MOVE_ALLOW_MS, allowed.ends);
+      if (link.moves === allowed) {
+        allowed.landed = true;
+        clearTimeout(allowed.lapse);
+        allowed.lapse = setTimeout(changed, allowed.until - Date.now() + 1);
+        allowed.lapse.unref?.();
+        if (!was) changed();
+      }
       answer({ value });
     } catch (error) {
       // Only the move's own words reach the machine.
@@ -959,7 +998,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         close() {
           link.closed = true;
           for (const settle of link.looks) settle();
-          delete link.moves;
+          endMoves(link);
           if (links.get(machineId) === link) links.delete(machineId);
           for (const waiting of link.calls.values()) waiting.reject(new MachineGoneError());
           link.calls.clear();
@@ -993,8 +1032,14 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       if (link?.ready !== true) return false;
       const now = Date.now();
       const ends = now + MOVE_ALLOW_MAX_MS;
+      endMoves(link);
       link.moves = { until: now + MOVE_ALLOW_MS, ends, bots, sources: new Set(), parts: new Set() };
       return true;
+    },
+    bringing: (machineId) => bringing(links.get(machineId)),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
     dropped: (session) => linkOf.get(session)?.closed === true,
     adapter(machineId, asked) {
