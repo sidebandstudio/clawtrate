@@ -7,5 +7,4 @@
     - text: Clawtrate 0.1.0 The update source has no file for this system.
     - button "Check for Updates"
   - group: Build details
-  - button "Credits and licenses"
   - status: The update source has no file for this system. This build can't install updates itself.

@@ -592,6 +592,7 @@ describe("Settings' parts on the engine", () => {
       "General",
       "Appearance",
       "Updates",
+      "Advanced",
     ]);
     // Your plan counts no tokens on the engine: found by its name alone.
     expect(engine[0]![2]).toBeNull();

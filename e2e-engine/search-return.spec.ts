@@ -454,37 +454,7 @@ test("#4046: a hit in a bot-started task's brief lands on the brief, ringed", as
   await landsAtPhoneWidth(page, brief);
 });
 
-test("#4046: a hit in a progress note inside a folded run opens the run and lands on the note, ringed", async ({
-  page,
-}) => {
-  await seedBot(own.url, "Fern");
-  await openBot(page, "Fern");
-  await composer(page).fill("Narrate only");
-  await composer(page).press("Enter");
-  await expect(page.getByTestId("status-line")).toContainText(SAID.narrationFirst);
-  own.release();
-  await expect(transcript(page).getByText(SAID.narrationLast, { exact: true })).toHaveCount(1);
-  await say(page, "Give me the long answer", () => expect(longEnds(page)).toHaveCount(1));
-  const run = transcript(page).getByTestId("run-line").filter({ hasText: SAID.narrationMiddle });
-  await expect(run).toHaveCount(1);
-  const note = run.locator(".run-note").filter({ hasText: SAID.narrationMiddle });
-  await expect(note).toBeHidden();
-  await search(page, SAID.narrationMiddle);
-  await expect(messageRows(page)).toHaveCount(1);
-  await messageRows(page).click();
-  await landedWhole(page, note);
-  await expect(run).toHaveAttribute("open", "");
-  await picture(page, "search-note");
-  await landsAtPhoneWidth(page, note);
-  // Closed by hand, the run opens again for the same result.
-  await run.locator("summary").first().click();
-  await expect(note).toBeHidden();
-  await again(page);
-  await messageRows(page).click();
-  await landedWhole(page, note);
-});
-
-test("#4046: a hit in a progress note folded under a run still going opens its live row, then its line once it ends", async ({
+test("#4046: a hit in a progress note folded under a run still going opens its live row", async ({
   page,
 }) => {
   await seedBot(own.url, "Sorrel");
@@ -501,15 +471,9 @@ test("#4046: a hit in a progress note folded under a run still going opens its l
   await messageRows(page).click();
   await landedWhole(page, live);
   await expect(page.getByTestId("status-line")).toHaveAttribute("aria-expanded", "true");
+  // Once it ends, its notes go with its run line, which shows only with Show commands on (#3888).
   own.release();
   await expect(transcript(page).getByText(SAID.readOwn, { exact: true })).toHaveCount(1);
-  await expect(panel).toHaveCount(0);
-  const run = transcript(page).getByTestId("run-line").filter({ hasText: SAID.readOwnFirst });
-  const note = run.locator(".run-note").filter({ hasText: SAID.readOwnFirst });
-  await expect(note).toBeHidden();
-  await again(page);
-  await messageRows(page).click();
-  await landedWhole(page, note);
 });
 
 /** Landed on, and still there once the landing's scroll has been seen and answered. */
@@ -522,7 +486,7 @@ async function staysLanded(page: Page, item: Locator) {
   await landedWhole(page, item);
 }
 
-test("#4046: a hit in an early note of a long run at the chat's end lands on the note and stays there", async ({
+test("#4046: a hit in an early note of a long run still going lands on the note and stays there", async ({
   page,
 }) => {
   await seedBot(own.url, "Yarrow");
@@ -546,16 +510,4 @@ test("#4046: a hit in an early note of a long run at the chat's end lands on the
   expect(await below()).toBeGreaterThan(0.25);
   own.release();
   await expect(transcript(page).getByText(WALK.end, { exact: true })).toHaveCount(1);
-  // The ended run's line, closed, is the last thing in the chat but its answer.
-  await openBot(page, "Yarrow");
-  const note = transcript(page)
-    .getByTestId("run-line")
-    .locator(".run-note")
-    .filter({ hasText: WALK.first });
-  await expect(note).toHaveCount(1);
-  await expect(note).toBeHidden();
-  await search(page, WALK.first);
-  await messageRows(page).click();
-  await staysLanded(page, note);
-  expect(await below()).toBeGreaterThan(0.25);
 });

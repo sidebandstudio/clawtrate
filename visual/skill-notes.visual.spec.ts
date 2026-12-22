@@ -1,13 +1,14 @@
 // The gateway's skill note in the mounted conversation and rail, fed to the fixture as the host's
-// next snapshot would bring it (docs/parity.md F-560). The note folds into the line of the run it
-// follows, "Saved a skill: …", whatever "Show commands" says; opened, the line shows its text and
-// its undo, the gateway's own on OpenClaw 2026.11.10 (admin) and a message "undo" on 2026.10.6. A
-// note with no run line to fold into is a line of its own. It is not new activity. A row with the note's fields and other words, or naming a run, is a message as
+// next snapshot would bring it (docs/parity.md F-560). The note is a line of its own under the run
+// it follows, "Saved a skill: …", whatever "Show commands" says, and never part of the run line,
+// which shows only with Show commands on (#3888); opened, the line shows its text and its undo, the
+// gateway's own on OpenClaw 2026.11.10 (admin) and a message "undo" on 2026.10.6. A note after no
+// run is a line of its own too. It is not new activity. A row with the note's fields and other words, or naming a run, is a message as
 // any other: a bot can write such a row. After a stopped or failed run, a row with no run is not
 // that run's reply: it takes neither a failed run's "Couldn't finish" nor its error, and a stopped run's
 // note says its reply was cut off with no "Couldn't finish" at all (#2430). Every name and text is
 // invented.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import {
   mapHistory,
   RawTable,
@@ -369,6 +370,7 @@ async function showRows(
 }
 
 const runLine = (page: Page) => transcript(page).getByTestId("run-line");
+const noteLine = (page: Page) => transcript(page).getByTestId("skill-note-line");
 const sentOf = (page: Page) =>
   page.evaluate(
     () =>
@@ -376,10 +378,10 @@ const sentOf = (page: Page) =>
   );
 
 for (const size of [WIDE, PHONE]) {
-  test.describe(`the folded skill note ${size.name}`, () => {
+  test.describe(`the skill note's line ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test(`F-560: the note folds into its run's line, closed and open, ${size.name}`, async ({
+    test(`F-560 #3888: with Show commands off the note is a line of its own under the reply, with no run line, closed and open, ${size.name}`, async ({
       page,
     }) => {
       await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&access=admin`);
@@ -387,17 +389,18 @@ for (const size of [WIDE, PHONE]) {
         preview: SKILL_LISTED,
         updatedAt: EPOCH + 40_005,
       });
-      // Never a bubble: the transcript draws the reply, and the note only on the run's line.
+      // Never a bubble: the transcript draws the reply, and the note only on its own line.
       await expect(transcript(page).getByText(REPLY)).toHaveCount(1);
       await expect(page.getByTestId("transcript-turn").filter({ hasText: "Learned" })).toHaveCount(
         0,
       );
-      await expect(runLine(page)).toHaveCount(1);
-      const line = runLine(page).locator(":scope > summary");
-      await expect(line).toContainText("Saved a skill: disk-check");
-      await expect(line).toHaveAccessibleName(/^Worked · 1 action · Saved a skill: disk-check$/);
+      await expect(runLine(page)).toHaveCount(0);
+      await expect(noteLine(page)).toHaveCount(1);
+      const line = noteLine(page).locator(":scope > summary");
+      await expect(line).toHaveText("Saved a skill: disk-check");
+      await expect(line).toHaveAccessibleName("Saved a skill: disk-check");
       await expect(page.getByTestId("skill-note")).toBeHidden();
-      await expect(page).toHaveScreenshot(`skill-note-folded-${size.name}.png`);
+      await expect(page).toHaveScreenshot(`skill-note-line-${size.name}.png`);
       // Opened by keyboard: the note's own text, whole, and its undo.
       await line.focus();
       await page.keyboard.press("Enter");
@@ -418,7 +421,7 @@ for (const size of [WIDE, PHONE]) {
   });
 }
 
-test.describe("the folded skill note's undo and activity", () => {
+test.describe("the skill note's undo and activity", () => {
   test.use(contextFor(WIDE));
 
   test("F-560: on 2026.11.10, Undo asks the gateway to undo the review and says it did", async ({
@@ -426,7 +429,7 @@ test.describe("the folded skill note's undo and activity", () => {
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&access=admin`);
     await showRows(page, [...workedRun(), skillNote(true)]);
-    await runLine(page).locator(":scope > summary").click();
+    await noteLine(page).locator(":scope > summary").click();
     await page.getByRole("button", { name: "Undo: Saved a skill: disk-check" }).click();
     await expect(page.getByTestId("skill-note-undo").getByRole("status")).toHaveText("Undone.");
     const sent = await sentOf(page);
@@ -441,7 +444,7 @@ test.describe("the folded skill note's undo and activity", () => {
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&access=write`);
     await showRows(page, [...workedRun(), skillNote(true)]);
-    await runLine(page).locator(":scope > summary").click();
+    await noteLine(page).locator(":scope > summary").click();
     await expect(page.getByTestId("skill-note-undo")).toHaveText(
       "Undoing it needs admin access to this gateway.",
     );
@@ -451,7 +454,7 @@ test.describe("the folded skill note's undo and activity", () => {
   test('F-560: on 2026.10.6, the undo sends "undo" to the bot and says so', async ({ page }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&access=admin`);
     await showRows(page, [...workedRun(), skillNote(false)]);
-    await runLine(page).locator(":scope > summary").click();
+    await noteLine(page).locator(":scope > summary").click();
     await page.getByRole("button", { name: 'Send "undo" to Otto' }).click();
     await expect(page.getByTestId("skill-note-undo").getByRole("status")).toHaveText(
       'Sent "undo" to Otto.',
@@ -463,15 +466,21 @@ test.describe("the folded skill note's undo and activity", () => {
     expect(sent.some((command) => command.type === "undoSkillChange")).toBe(false);
   });
 
-  test("F-560: with Show commands on, the note still folds into the run's line", async ({
+  test("F-560 #3888: with Show commands on, the run line shows without the note, and the note keeps its own line under it, with its undo", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&commands=show&access=admin`);
     await showRows(page, [...workedRun(), skillNote(true)]);
-    await expect(runLine(page).locator(":scope > summary")).toContainText(
-      "Saved a skill: disk-check",
-    );
+    const summary = runLine(page).locator(":scope > summary");
+    await expect(summary).toHaveAccessibleName("Worked · 1 action");
+    await expect(summary).not.toContainText("Saved a skill");
+    await expect(noteLine(page)).toHaveCount(1);
+    const top = async (locator: Locator) => (await locator.boundingBox())!.y;
+    expect(await top(noteLine(page))).toBeGreaterThan(await top(runLine(page)));
     await expect(page.getByTestId("transcript-turn").filter({ hasText: "Learned" })).toHaveCount(0);
+    await noteLine(page).locator(":scope > summary").click();
+    await page.getByRole("button", { name: "Undo: Saved a skill: disk-check" }).click();
+    await expect(page.getByTestId("skill-note-undo").getByRole("status")).toHaveText("Undone.");
   });
 
   test("F-560: a note after a run with no actions is a line of its own", async ({ page }) => {
@@ -500,19 +509,20 @@ test.describe("the folded skill note's undo and activity", () => {
       "Saved a skill: disk-check",
     );
     await expect(page.getByTestId("transcript-turn").filter({ hasText: "Learned" })).toHaveCount(0);
-    // The run after it keeps its own line, without the note.
-    await expect(runLine(page).locator(":scope > summary")).not.toContainText("Saved a skill");
+    // The run after it has no line with Show commands off (#3888).
+    await expect(runLine(page)).toHaveCount(0);
   });
 
-  test("F-560: a finished run the engine still draws folds the note into its line too", async ({
+  test("F-560 #3888: under a finished run the engine still draws, the note is a line of its own too", async ({
     page,
   }) => {
     await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&access=admin`);
     await showRows(page, [...workedRun(), skillNote(true)], {}, true);
-    await expect(runLine(page).locator(":scope > summary")).toContainText(
+    await expect(runLine(page)).toHaveCount(0);
+    await expect(noteLine(page)).toHaveCount(1);
+    await expect(noteLine(page).locator(":scope > summary")).toHaveAccessibleName(
       "Saved a skill: disk-check",
     );
-    await expect(page.getByTestId("skill-note-line")).toHaveCount(0);
     await expect(page.getByTestId("transcript-turn").filter({ hasText: "Learned" })).toHaveCount(0);
   });
 
@@ -542,6 +552,6 @@ test.describe("the folded skill note's undo and activity", () => {
     const copied = { ...skillNote(false), __openclaw: { id: "copy-1", runId: "run-1" } };
     await showRows(page, [...workedRun(), copied]);
     await expect(page.getByTestId("transcript-turn").filter({ hasText: "Learned" })).toHaveCount(1);
-    await expect(runLine(page).locator(":scope > summary")).not.toContainText("Saved a skill");
+    await expect(noteLine(page)).toHaveCount(0);
   });
 });

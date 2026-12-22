@@ -123,6 +123,7 @@ import {
 } from "./Composer.tsx";
 import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
+  messageDrawn,
   callsClawtrateTool,
   callsWithoutRow,
   currentRun,
@@ -1320,13 +1321,13 @@ const TranscriptView = memo(function TranscriptView({
       callRows(calls.before.get(item.id));
       const resumed = live.resumedBefore.get(item.id);
       if (resumed) rows.push(resumed);
-      // A skill note folded into its run's line is drawn there (F-560).
+      // A skill note that follows a run is drawn with that run's line, as a line of its own (F-560).
       if (live.folded.has(item.id)) {
         earlier = [];
         continue;
       }
       // A progress note is drawn in its run's list, beside its actions, unless thinking is shown.
-      if (item.progress && !commandsShown && !thinkingShown) continue;
+      if (!messageDrawn(item, { commands: commandsShown, thinking: thinkingShown })) continue;
       if (item.role === "user") {
         // What ended the turn before this message sits under that turn: above the time
         // that introduces this message, which is not when that turn's work happened.
@@ -1743,7 +1744,7 @@ export function activitySignature(
   return `${lastSaid?.messageId ?? itemIdentity(lastSaid?.id)}:${signature}`;
 }
 
-/** Under the person's message a run took and never answered: one quiet line (#1244). */
+/** Under the message a run took and never answered, a routine's or a bot's too: one quiet line (#1244). */
 function NoReplyLine({ bot }: { bot: Bot }) {
   return (
     <div className="event-line" data-testid="no-reply">
@@ -1770,7 +1771,7 @@ type LiveParts = {
   incomplete: Set<string>;
   /** History items that only repeat a failed run's error, which its card already says. */
   echoes: Set<string>;
-  /** Skill notes folded into the line of the run they follow, which draws them (F-560). */
+  /** Skill notes drawn with the line of the run they follow, as a line of their own (F-560). */
   folded: Set<string>;
   /** Runs whose cards the foot draws under their message, so the trailing cards leave them out. */
   drawsCards: Set<string>;
@@ -1830,7 +1831,7 @@ export function buildLive(
   const itemIndex = (id: string | null) =>
     id === null ? transcript.items.length : transcript.items.findIndex((item) => item.id === id);
   // The gateway's skill notes between a run's message and the next message of yours: they follow
-  // that run, and fold into its line.
+  // that run, and are drawn with its line.
   const notesAfter = (anchor: string, next: string | null): SkillNoteItem[] => {
     const from = itemIndex(anchor);
     const to = itemIndex(next);

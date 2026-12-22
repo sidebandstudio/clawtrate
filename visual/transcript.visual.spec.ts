@@ -356,12 +356,9 @@ test("F-076: Cmd/Ctrl+F finds text in the open conversation", async ({ page }) =
   const { top } = await highlighted();
   expect(top!).toBeGreaterThan(box.y + 98 - 1);
   expect(top!).toBeLessThan(box.y + box.height);
-  // A match inside a closed action card opens the card: its line, then its result.
+  // Without Show commands the chat draws no action cards, so words only in one aren't found (#3888).
   await field.fill("Permission denied");
-  await expect(count).toHaveText("1 of 2");
-  await page.keyboard.press("Enter");
-  await expect(count).toHaveText("2 of 2");
-  await expect(page.locator("details.action[open]")).toHaveCount(1);
+  await expect(count).toHaveText("No matches");
   await field.fill("no such words here");
   await expect(count).toHaveText("No matches");
   await expect(page.getByRole("button", { name: "Next match" })).toBeDisabled();
@@ -371,6 +368,16 @@ test("F-076: Cmd/Ctrl+F finds text in the open conversation", async ({ page }) =
   await expect(page.locator(".title-pill")).toBeVisible();
   await expect(transcript).toBeFocused();
   expect((await highlighted()).all).toBe(0);
+  // With it on, a match inside a closed action card opens the card: its line, then its result.
+  await openFixture(page, `scene=main&${OTTO_DISK}&commands=show`, "light");
+  await settle(page);
+  await transcript.focus();
+  await page.keyboard.press("ControlOrMeta+F");
+  await field.fill("Permission denied");
+  await expect(count).toHaveText("1 of 2");
+  await page.keyboard.press("Enter");
+  await expect(count).toHaveText("2 of 2");
+  await expect(page.locator("details.action[open]")).toHaveCount(1);
 });
 
 test("F-076: find reads text as it is rendered, across bold, emphasis, links and inline code, but not from one block into the next", async ({

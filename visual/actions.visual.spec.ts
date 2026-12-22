@@ -370,7 +370,7 @@ test.describe("action cards", () => {
     await expect(next).toHaveAttribute("data-fold", "11");
   });
 
-  test("F-090: the run line counts the run's actions as its cards are drawn: a failure history alone holds is counted", async ({
+  test("F-090 #3888: the run line counts the run's actions as its cards are drawn: a failure history alone holds is counted, with no failed count", async ({
     page,
   }) => {
     await open(page, "actions-retained-history");
@@ -386,7 +386,7 @@ test.describe("action cards", () => {
     const fold = cards(page).first();
     await expect(line(fold)).toHaveAccessibleName(/, 1 failed$/);
     await expect(page.getByTestId("run-line").locator("summary")).toHaveAccessibleName(
-      "Worked · 150 actions · 1 failed",
+      "Worked · 150 actions",
     );
   });
 
@@ -560,7 +560,7 @@ test.describe("action cards", () => {
     await expect(page.locator(".thought")).toHaveCount(0);
   });
 
-  test("F-090: each run with actions ends with one run line: worked, failed count; a run with no action has none", async ({
+  test("F-090 #3888: each run with actions ends with one run line: worked, never a failed count; a run with no action has none", async ({
     page,
   }) => {
     await open(page, "actions-short");
@@ -570,9 +570,9 @@ test.describe("action cards", () => {
     await expect(run.locator("summary")).toHaveAccessibleName("Worked · 2 actions");
     await open(page, "actions-failed");
     await expect(page.getByTestId("run-line").locator("summary")).toHaveAccessibleName(
-      /^Worked · 6 actions · 2 failed · 1 unavailable$/,
+      /^Worked · 6 actions · 1 unavailable$/,
     );
-    await expect(page.getByTestId("run-line").locator(".run-failed")).toHaveText("2 failed");
+    await expect(page.getByTestId("run-line").locator("summary")).not.toContainText("failed");
     await open(page, "actions-thought");
     await expect(page.getByTestId("run-line")).toHaveCount(0);
     // Opened, the run line is the run's record, only what the gateway reported, with its id to copy.
@@ -743,7 +743,7 @@ test.describe("action cards", () => {
     ]);
     expect(Math.abs(words - list)).toBeLessThanOrEqual(1);
     // Yesterday's run and today's, both open: each line copies its own run's id, whole.
-    await openFixture(page, `scene=actions-earlier-page&${OTTO_DISK}&panel=closed`);
+    await openFixture(page, `scene=actions-earlier-page&${OTTO_DISK}&panel=closed&commands=show`);
     const runs = page.getByTestId("run-line");
     await expect(runs).toHaveCount(2);
     for (const each of await runs.all()) await line(each).click();

@@ -60,7 +60,6 @@
       - paragraph: Johnny it is.
     - toolbar "Actions for New bot's message":
       - button "More for New bot's message"
-    - group: Worked 2 actions
     - status
   - region "New bot's name":
     - status: New bot wrote a new name for itself, Johnny. Renaming needs admin access, which this connection doesn't have.

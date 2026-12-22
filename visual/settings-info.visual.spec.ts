@@ -22,7 +22,7 @@ const PHONE = SIZES.find((size) => size.name === "phone")!;
 /** Every explanation moved behind an "i", in its exact words. */
 const WORDS = {
   commands:
-    "Shows each action as its own card with its command or call, in the conversation and the Computer tab.",
+    "When on, each action shows as a card with its command or call, in the chat and in the Computer tab.",
   thinking:
     "Shows a bot's reasoning: Thought lines in the conversation, and its thinking while it works.",
   turnLimit:
@@ -87,13 +87,15 @@ test.describe("F-613: the explanation behind an i", () => {
   test("each moved explanation is its control's description, in its exact words, while closed", async ({
     page,
   }) => {
-    const settings = await section(page, "General");
+    // Show thinking and Show commands are in Advanced (#3888).
+    const advanced = await section(page, "Advanced");
     for (const [id, words] of [
       ["show-commands", WORDS.commands],
       ["show-thinking", WORDS.thinking],
     ] as const) {
-      await expect(settings.getByTestId(id)).toHaveAccessibleDescription(words);
+      await expect(advanced.getByTestId(id)).toHaveAccessibleDescription(words);
     }
+    const settings = await section(page, "General");
     await expect(
       settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
     ).toHaveAccessibleDescription(WORDS.turnLimit);
@@ -200,27 +202,28 @@ test.describe("F-613: the explanation behind an i", () => {
   });
 
   test("one card is open at a time", async ({ page }) => {
-    const settings = await section(page, "General");
-    await info(settings, "stopping a long reply").focus();
-    await expect(card(settings, "turn-limit-note")).toBeVisible();
+    const settings = await section(page, "Advanced");
+    await info(settings, "Show commands").focus();
+    await expect(card(settings, "show-commands-note")).toBeVisible();
     await info(settings, "Show thinking").hover();
     await expect(card(settings, "show-thinking-note")).toBeVisible();
-    await expect(card(settings, "turn-limit-note")).toBeHidden();
+    await expect(card(settings, "show-commands-note")).toBeHidden();
     await expect(settings.locator(".info-tip-card:not([hidden])")).toHaveCount(1);
   });
 
   test("an open card covers no control and no line that stays in view", async ({ page }) => {
-    let settings = await section(page, "General");
-    for (const [about, id] of [
-      ["stopping a long reply", "turn-limit-note"],
-      ["Show thinking", "show-thinking-note"],
+    let settings: Locator;
+    for (const [about, id, where] of [
+      ["stopping a long reply", "turn-limit-note", "General"],
+      ["Show thinking", "show-thinking-note", "Advanced"],
     ] as const) {
+      settings = await section(page, where);
       await info(settings, about).click();
       await expect(card(settings, id)).toBeVisible();
       expect(await covered(settings, card(settings, id)), about).toEqual([]);
       await page.keyboard.press("Escape");
     }
-    settings = await section(page, "General");
+    settings = await section(page, "Advanced");
     await info(settings, "Show commands").click();
     const open = settings.locator(".info-tip-card:not([hidden])");
     expect(await covered(settings, open), "Show commands").toEqual([]);
@@ -237,22 +240,24 @@ test.describe("F-613: the explanation behind an i", () => {
   });
 
   test("it never covers the control it explains", async ({ page }) => {
-    const settings = await section(page, "General");
-    for (const [about, id, control] of [
+    for (const [where, about, id, control] of [
       [
+        "General",
         "stopping a long reply",
         "turn-limit-note",
-        settings.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
+        (at: Locator) => at.getByRole("spinbutton", { name: "Stop a reply that runs longer than" }),
       ],
       [
+        "Advanced",
         "Show thinking",
         "show-thinking-note",
-        settings.getByRole("switch", { name: "Show thinking" }),
+        (at: Locator) => at.getByRole("switch", { name: "Show thinking" }),
       ],
     ] as const) {
+      const settings = await section(page, where);
       await info(settings, about).click();
       await expect(card(settings, id)).toBeVisible();
-      expect(await overlap(card(settings, id), control), about).toBe(false);
+      expect(await overlap(card(settings, id), control(settings)), about).toBe(false);
       expect(await overlap(card(settings, id), info(settings, about)), about).toBe(false);
       await page.keyboard.press("Escape");
     }
@@ -321,6 +326,7 @@ for (const size of [WIDE, PHONE]) {
     test.use(contextFor(size, "dark"));
     for (const [name, sectionName, about] of [
       ["conversation", "General", "stopping a long reply"],
+      ["advanced", "Advanced", "Show thinking"],
     ] as const) {
       test(`F-613: ${sectionName} with ${about}'s "i" open`, async ({ page }) => {
         const settings = await section(page, sectionName);

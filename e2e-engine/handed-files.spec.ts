@@ -1,10 +1,10 @@
 // Files and pictures a bot hands over on the engine (docs/parity.md F-535, F-115, F-635). The bot's
 // agent made each in the bot's own folder; asked, the web host's scripted agent hands each over
 // with the engine's `send_file` tool, called over the engine's tool server with its session's
-// token, as an agent's program calls it. The conversation shows each call, and each file as a
-// message of its own, read back from the engine's store: a picture drawn, any other file a row
-// that saves it or opens it in the Work pane, a page or code also drawn under its message (#1370),
-// and the Files tab's "Sent in chat" lists them all.
+// token, as an agent's program calls it. The conversation shows each file as a message of its
+// own, read back from the engine's store: a picture drawn, any other file a row that saves it or
+// opens it in the Work pane, a page or code also drawn under its message (#1370), and the Files
+// tab's "Sent in chat" lists them all. Each call shows only with Show commands on (#3888).
 
 import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -21,6 +21,7 @@ import {
   RIDGE_PAGE,
   STOPS,
   twoPagePdf,
+  withCommands,
 } from "./handed.ts";
 import { seedBot, seedTask } from "./seed.ts";
 
@@ -51,6 +52,16 @@ async function inked(canvas: Locator): Promise<number> {
   });
 }
 
+/**
+ * A run's rows are drawn only with Show commands on (#3888): with it off, the default, the files
+ * show and no row does. The task opened again with it on lists the engine's send_file calls.
+ */
+async function callsWithCommands(page: Page, bot: string, task: string, count: number) {
+  await expect(page.getByTestId("transcript").getByTestId("tool-call")).toHaveCount(0);
+  await openTask(page, withCommands(HOST), bot, task);
+  await expectCalls(page, count);
+}
+
 /** The engine's send_file calls the conversation shows, one a file, each ended well. */
 async function expectCalls(page: Page, count: number): Promise<void> {
   const calls = page.getByTestId("transcript").getByTestId("tool-call");
@@ -70,7 +81,6 @@ test("F-535: a picture the bot hands over shows in the conversation as its exact
   const outside = elsewhere(page);
   await openTask(page, HOST, "Pennywort", "Meadow picture");
   await handOver(page, ["out/meadow.png"]);
-  await expectCalls(page, 1);
 
   const picture = page.getByTestId("transcript").getByRole("img", { name: PICTURE });
   await expect(picture).toBeVisible({ timeout: 30_000 });
@@ -103,6 +113,9 @@ test("F-535: a picture the bot hands over shows in the conversation as its exact
   await expect(viewer).toHaveCount(0);
   await expect(page.getByTestId("transcript").getByRole("button", { name: PICTURE })).toBeFocused();
 
+  await callsWithCommands(page, "Pennywort", "Meadow picture", 1);
+  await expect(picture).toBeVisible();
+
   // Dark is the default; light and the phone width show it too, within the screen.
   for (const theme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme: theme });
@@ -125,7 +138,6 @@ test("F-115: a PDF and a text file the bot hands over show as rows that save the
   madeByBot(botId, { "out/reviews-draft.pdf": PDF, "out/reviews.txt": NOTE });
   await openTask(page, HOST, "Samphire", "Loop reviews");
   await handOver(page, ["out/reviews-draft.pdf", "out/reviews.txt"]);
-  await expectCalls(page, 2);
 
   const rows = page.getByTestId("transcript").getByTestId("bot-file");
   await expect(rows.locator(".bot-file-name")).toHaveText(["reviews-draft.pdf", "reviews.txt"]);
@@ -145,6 +157,7 @@ test("F-115: a PDF and a text file the bot hands over show as rows that save the
   await reloadTask(page, "Samphire", "Loop reviews");
   const again = page.getByTestId("transcript").getByTestId("bot-file");
   await expect(again.locator(".bot-file-name")).toHaveText(["reviews-draft.pdf", "reviews.txt"]);
+  await callsWithCommands(page, "Samphire", "Loop reviews", 2);
 
   // Dark is the default; light and the phone width show it too, within the screen.
   for (const theme of ["light", "dark"] as const) {
@@ -228,7 +241,6 @@ test("F-635: Sent in chat lists pictures and other files in engine order and ope
   });
   await openTask(page, HOST, "Wormwood", "Loop reviews sent in chat");
   await handOver(page, ["out/reviews-draft.pdf", "out/meadow.png", "out/reviews.txt"]);
-  await expectCalls(page, 3);
   await expect(page.getByTestId("transcript").getByTestId("bot-file")).toHaveCount(2);
   await expect(page.getByTestId("transcript").getByRole("img", { name: PICTURE })).toBeVisible();
 
@@ -258,6 +270,7 @@ test("F-635: Sent in chat lists pictures and other files in engine order and ope
   await group.getByRole("button", { name: /^meadow\.png, / }).click();
   await expect(reader).toHaveAttribute("data-body", "picture");
   await expect(reader.getByRole("img", { name: "meadow.png" })).toBeVisible();
+  await callsWithCommands(page, "Wormwood", "Loop reviews sent in chat", 3);
 });
 
 test("#1370: a page, JSON and a table the bot hands over: the page drawn in its fence under its message with its script never run, the JSON coloured, each opening in its viewer in the pane", async ({
@@ -275,7 +288,6 @@ test("#1370: a page, JSON and a table the bot hands over: the page drawn in its 
   page.context().on("page", () => windows++);
   await openTask(page, HOST, "Bladderwort", "Ridge loop pages");
   await handOver(page, ["pages/ridge-loop.html", "pages/legs.json", "pages/stops.csv"]);
-  await expectCalls(page, 3);
   const transcript = page.getByTestId("transcript");
   await expect(transcript.getByTestId("bot-file").locator(".bot-file-name")).toHaveText([
     "ridge-loop.html",
@@ -342,6 +354,7 @@ test("#1370: a page, JSON and a table the bot hands over: the page drawn in its 
 
   expect(windows).toBe(0);
   expect(outside).toEqual([]);
+  await callsWithCommands(page, "Bladderwort", "Ridge loop pages", 3);
 });
 
 test("F-065 F-115 a bot publishes one React page in chat, saved and restored from the same delivery", async ({
@@ -401,7 +414,6 @@ test("#3358: a 5.5 MiB picture the bot hands over draws in the conversation from
   madeByBot(botId, { "out/banner.png": banner });
   await openTask(page, HOST, "Clary", "Hike banner");
   await handOver(page, ["out/banner.png"]);
-  await expectCalls(page, 1);
   const shown = page.getByTestId("transcript").getByTestId("picture");
   await expect(shown).toHaveAttribute("data-state", "shown", { timeout: 30_000 });
   // 2400 × 800, drawn 2048 long: a copy this device made, not the whole picture.
@@ -422,4 +434,5 @@ test("#3358: a 5.5 MiB picture the bot hands over draws in the conversation from
     "shown",
     { timeout: 30_000 },
   );
+  await callsWithCommands(page, "Clary", "Hike banner", 1);
 });

@@ -15,5 +15,4 @@
   - text: Install while this Mac is idle Only when the screen is locked, the Mac has been idle for 10 minutes, and no bot is working or waiting for you.
   - switch "Install while this Mac is idle" [checked]
   - group: Build details
-  - button "Credits and licenses"
   - status: Clawtrate 0.2.0 is available.

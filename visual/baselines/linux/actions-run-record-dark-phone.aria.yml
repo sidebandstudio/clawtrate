@@ -54,7 +54,7 @@
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group:
-      - text: Worked 40 actions 1 failed
+      - text: Worked 40 actions
       - paragraph:
         - text: scripted/dev-1
         - button "Copy run id"

@@ -1,7 +1,6 @@
 import {
   botMainConversation,
   gatewayStamp,
-  isActive,
   listedTasks as listedTasksOf,
   mapSessionRow,
   MAX_BOTS,
@@ -204,6 +203,10 @@ export function reloadCommand(
     ? { type: "reloadSession", key, failed: transcript.error }
     : { type: "reloadSession", key };
 }
+
+/** "Show in chat" on a step the chat draws, and on one it doesn't. */
+const SHOWING_STEP = "Showing the step in the chat";
+const NOT_IN_CHAT = "This step isn't in the chat: it is not loaded here, or not kept.";
 
 /** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
 const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
@@ -1038,8 +1041,6 @@ export function Shell({
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [togglePanel, drawerKeys, setPanel, deletingOpen]);
-
-  const [commandsShown] = useShowCommands();
 
   // The engine doesn't mark replies unread while we follow the task. Keep its row as it
   // was when the window hid, until the window returns or another task takes its place.
@@ -1924,17 +1925,22 @@ export function Shell({
         }
       : null;
 
-  // The way between a step and its file (work-pane.md, section 10).
-  const runs = transcript?.runs;
-  // Without commands shown, a running turn's steps join the chat when it ends (conversation.md, 7.11).
-  const notInChat = useCallback(
-    (callId: string) =>
-      !commandsShown &&
-      runs?.some((run) => isActive(run.state) && run.steps.some((s) => s.toolCallId === callId))
-        ? "This step shows in the chat when the turn ends."
-        : "This step isn't in the chat: it is not loaded here, or not kept.",
-    [commandsShown, runs],
+  // The way between a step and its file (work-pane.md, section 10). Without commands shown the
+  // chat draws no steps, so nothing offers to go to one (#3888).
+  const [commandsShown] = useShowCommands();
+  // Turning them off ends every way to a step in that same change, not in a later effect: Back to
+  // the file and its ⌘[, and what was said about a step. ⌘[ then goes back in the conversation.
+  useEffect(
+    () =>
+      useShowCommands.onChange((shown) => {
+        if (shown) return;
+        backLinkRef.current = null;
+        setBackTo(null);
+        setChatNote((said) => (said === SHOWING_STEP || said === NOT_IN_CHAT ? "" : said));
+      }),
+    [],
   );
+  const runs = transcript?.runs;
   const showInChat = useCallback(
     (stepId: string, from: { path: string }) => {
       const callId = stepId.startsWith("tool:") ? stepId.slice(5) : stepId;
@@ -1944,7 +1950,7 @@ export function Shell({
         const found = taskKey !== null && revealStep(taskKey, callId);
         setChatNote("");
         requestAnimationFrame(() => {
-          if (still()) setChatNote(found ? "Showing the step in the chat" : notInChat(callId));
+          if (still()) setChatNote(found ? SHOWING_STEP : NOT_IN_CHAT);
         });
         if (found) setBackTo({ path: from.path, stepId });
       };
@@ -1955,7 +1961,7 @@ export function Shell({
         requestAnimationFrame(() => requestAnimationFrame(reveal));
       } else reveal();
     },
-    [drawerOpen, setPanel, taskKey, notInChat, stillOnMachine],
+    [drawerOpen, setPanel, taskKey, stillOnMachine],
   );
   // From the Computer tab: a step shown in the chat, and the question card (work-pane.md, section 18).
   const showStep = useCallback(
@@ -1970,7 +1976,7 @@ export function Shell({
         if (!found && fromDrawer) focusOpener();
         setChatNote("");
         requestAnimationFrame(() => {
-          if (still()) setChatNote(found ? "Showing the step in the chat" : notInChat(callId));
+          if (still()) setChatNote(found ? SHOWING_STEP : NOT_IN_CHAT);
         });
       };
       if (drawerOpen) {
@@ -1979,7 +1985,7 @@ export function Shell({
         requestAnimationFrame(() => requestAnimationFrame(reveal));
       } else reveal();
     },
-    [drawerOpen, setPanel, taskKey, notInChat, stillOnMachine],
+    [drawerOpen, setPanel, taskKey, stillOnMachine],
   );
   // "Message <Bot>" on the plan's card in the pane (#1657): the message field takes focus; as a
   // drawer the pane closes first, since it covers the chat.
@@ -2080,7 +2086,9 @@ export function Shell({
     setWorkTab("files");
   }, [setPanel, setWorkTab]);
   const backShown =
-    backTo && !(panelOpen && workTab === "files" && openFilePath === backTo.path) ? backTo : null;
+    commandsShown && backTo && !(panelOpen && workTab === "files" && openFilePath === backTo.path)
+      ? backTo
+      : null;
   useEffect(() => {
     backLinkRef.current = backShown ? goBackToFile : null;
   }, [backShown, goBackToFile]);
@@ -2658,7 +2666,7 @@ export function Shell({
                   connectedAt={state.connection.connectedAt}
                   fileRequest={fileRequest}
                   artifactRequest={artifactHere ? artifactRequest : null}
-                  onShowInChat={showInChat}
+                  onShowInChat={commandsShown ? showInChat : null}
                   onShowArtifact={showArtifact}
                   wide={wideShown}
                   onWide={onWorkWide}
@@ -2666,7 +2674,7 @@ export function Shell({
                   computer={state.computer}
                   connection={state.connection}
                   interactive={interactive}
-                  onShowStep={showStep}
+                  onShowStep={commandsShown ? showStep : null}
                   onShowQuestion={showQuestion}
                   onRequestAccess={
                     state.connection.fullPairing

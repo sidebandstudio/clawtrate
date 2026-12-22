@@ -164,6 +164,8 @@ const NOT_MANAGING =
 export interface ToolEndpointOptions {
   /** Absent while off. A standalone Mac engine without its app gets null. */
   computerHost?: ComputerHost | null;
+  /** The engine's own name for its computer, as its welcome gives it. */
+  computerName?: string;
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
   google?: GoogleUse;
   record: EngineRecord;
@@ -352,7 +354,9 @@ const BEARER = /^Bearer ([A-Za-z0-9_-]{16,256})$/;
 export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const { record, botsRoot, clock = { now: Date.now } } = options;
   const computer =
-    options.computerHost === undefined ? undefined : computerTool(options.computerHost);
+    options.computerHost === undefined
+      ? undefined
+      : computerTool(options.computerHost, options.computerName);
   const google = googleTools(options.google);
   const files = options.files ?? createFileStore(options.home);
   const sweepFiles = (): void => sweepUnused(record, files);
