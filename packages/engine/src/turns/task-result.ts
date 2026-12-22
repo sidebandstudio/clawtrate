@@ -66,7 +66,8 @@ export class TaskAnswer {
 
 /**
  * The answer to a request handed to a task of the same bot. The first turn's successful
- * end and delivery are one write. The result is a reply, never a new prompt for the bot.
+ * end and delivery are one write. The result is a reply, never a new prompt for the bot. `from`:
+ * who its words are from (`carried` in `speaker.ts`).
  */
 export function taskResult(
   state: StateView,

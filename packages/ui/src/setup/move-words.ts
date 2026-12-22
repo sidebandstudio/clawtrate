@@ -1,7 +1,14 @@
 // The words of moving this computer's bots to the computer it joined, and of letting a computer
-// that joined this one bring its bots here: plain text, no React and no DOM. Nothing here records
-// the name of the computer this one joined, so the words don't name it.
+// that joined this one bring its bots here: plain text, no React and no DOM. A sentence is read on
+// any device, so it names each computer it is about: `here`, this one as Settings › Computers names
+// it, and `to`, the one it joined (`joinedTo`).
 import { MOVE_BOTS_MAX } from "@clawtrate/core";
+import { shownComputer } from "@clawtrate/engine/computer-name";
+import { atStart } from "../format.ts";
+
+/** The computer `here` joined, as its engine named itself (`EngineWork.computer`), else by `here`. */
+export const joinedTo = (here: string, computer?: string): string =>
+  computer === undefined ? `the computer ${here} joined` : shownComputer(computer);
 
 /** `n bot` or `n bots`. */
 const bots = (n: number) => `${n} ${n === 1 ? "bot" : "bots"}`;
@@ -9,30 +16,29 @@ const bots = (n: number) => `${n} ${n === 1 ? "bot" : "bots"}`;
 export const MOVE_WORDS = {
   // On this computer, once it has joined another.
   title: "Move bots",
-  rowLine: "They go to the computer this one joined, and keep working here.",
+  rowLine: (to: string, here: string) => `They go to ${to}, and keep working on ${here}.`,
   rowMoving: (moved: number, total: number) => `Moving ${moved + 1} of ${total}…`,
-  rowWaiting: "Waiting for the computer this one joined to allow it.",
+  rowWaiting: (to: string) => `Waiting for ${to} to allow it.`,
   rowStopped: "The move stopped. Move the bots again to finish.",
-  lede: "Bots go to the computer this one joined, with their chats, memory and skills.",
-  keepWorking:
-    "Each bot keeps its folder here, and runs on this computer whenever it's connected to the one it joined. Its routines stay on.",
-  allowThere: "Then allow it on that computer, in its Settings › Computers.",
-  noBots: "This computer has no bots to move.",
+  lede: (to: string) => `Bots go to ${to}, with their chats, memory and skills.`,
+  keepWorking: (here: string, to: string) =>
+    `Each bot keeps its folder on ${here}, and runs there whenever ${here} is connected to ${to}. Its routines stay on.`,
+  allowThere: (to: string) => `Then allow it on ${to}, in its Settings › Computers.`,
+  noBots: (here: string) => `${atStart(here)} has no bots to move.`,
   move: (n: number) => `Move ${bots(n)}`,
   moved: "Moved",
   moving: "Moving…",
   waiting: "Waiting",
   didntMove: "Didn't move",
-  removedThere: (name: string) => `${name} was removed on the computer this one joined.`,
+  removedThere: (name: string, to: string) => `${name} was removed on ${to}.`,
   canClose: "You can close this. The move goes on.",
-  waitingAllow:
-    "Allow it on the computer this one joined, in its Settings › Computers. The move goes on once it does.",
-  landed: (n: number) =>
-    `${n === 1 ? "1 bot is" : `${n} bots are`} on the computer this one joined`,
-  stillWork: (n: number) =>
+  waitingAllow: (to: string) =>
+    `Allow it on ${to}, in its Settings › Computers. The move goes on once it does.`,
+  landed: (n: number, to: string) => `${n === 1 ? "1 bot is" : `${n} bots are`} on ${to}`,
+  stillWork: (n: number, here: string, to: string) =>
     n === 1
-      ? "It runs on this computer whenever it's connected to the one it joined, and its routines are on."
-      : "They run on this computer whenever it's connected to the one it joined, and their routines are on.",
+      ? `It runs on ${here} whenever ${here} is connected to ${to}, and its routines are on.`
+      : `They run on ${here} whenever ${here} is connected to ${to}, and their routines are on.`,
   moveAgain: "Move again",
   done: "Done",
   close: "Close",

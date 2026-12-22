@@ -326,6 +326,43 @@ describe("the check's cost and its edges", () => {
   });
 });
 
+describe("a working computer's own settings in a command", () => {
+  /** A check of commands run in a bot's folder under a working computer's home in the user's. */
+  function working() {
+    const user = tempDir("work-user-");
+    const home = join(user, ".clawtrate-work");
+    const folder = join(home, "bots", "e", "pip");
+    mkdirSync(join(folder, "sub"), { recursive: true });
+    writeFileSync(join(home, "work.json"), "{}");
+    const settings = new OwnSettings(folder, undefined, [home, join(home, "work.json")], user);
+    return (command: string) => settings.command(command, [folder]);
+  }
+
+  it.each([
+    ["a pattern in a parent folder", "echo {} > ~/.claw*/work.json"],
+    ["a variable in the name", "echo {} > $f.json"],
+    ["the folder it was in before", "echo {} > $OLDPWD/work.json"],
+    ["chdir", "chdir .. && chdir .. && chdir .. && echo {} > work.json"],
+    ["env -C", "env -C .. env -C .. env -C .. tee work.json"],
+    ["~\\ on Windows", "type nul > ~\\.clawtrate-work\\work.json"],
+    ["%USERPROFILE% on Windows", "type nul > %USERPROFILE%\\.clawtrate-work\\work.json"],
+    ["$PWD and the folders above it", 'rm -rf "$PWD/../../.."'],
+    ["$PWD and a name past ..", "echo {} > $PWD/x/../../../../work.json"],
+    ["a variable and a name past ..", "echo {} > $d/x/../work.json"],
+  ])("#4484: are found through %s", (_, command) => {
+    expect(working()(command)).not.toBe("none");
+  });
+
+  it.each([
+    "cd sub && ls *.ts",
+    "cd sub && [ -f a ]",
+    "cd sub && echo ${x}",
+    "cd sub && cat work.json",
+  ])("#4484: leave an ordinary command after a change of folder alone: %s", (command) => {
+    expect(working()(command)).toBe("none");
+  });
+});
+
 describe("a bot that asks first can't change its own settings files, whichever agent it runs on", () => {
   it("lists .codex whole, and finds it in another case only where the file system does not tell case apart", () => {
     expect(OWN_SETTINGS_FOLDERS.map((parts) => parts.join("/"))).toEqual([".codex"]);

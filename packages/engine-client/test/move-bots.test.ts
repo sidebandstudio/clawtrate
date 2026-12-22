@@ -64,7 +64,8 @@ describe("moving this computer's bots through the client", () => {
     });
     expect(await me.apply({ type: "moveBots", botIds: ["nobody"] })).toEqual({
       kind: "refused",
-      reason: "This computer hasn't joined an engine to move its bots to.",
+      // An engine not told its computer's name calls it so: the words are read on any device.
+      reason: "The engine's computer hasn't joined an engine to move its bots to.",
     });
     expect(me.client.state.engineWork).toBeUndefined();
   });

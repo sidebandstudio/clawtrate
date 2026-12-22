@@ -429,6 +429,8 @@ describe("the hook before each tool is used, when asking", () => {
     const at = folder();
     const home = join(at, "..");
     const file = join(home, "work.json");
+    // A pattern matches only a file that exists.
+    writeFileSync(join(home, "example.cfg"), "");
     const settings = new OwnSettings(at, undefined, [home, file, join(home, "example.cfg")], home);
     const asks = new Asks(() => {}, false, undefined, at, undefined, undefined, settings);
     for (const [tool, input] of [

@@ -765,7 +765,7 @@ describe("an email that was answered before a retry (#4233)", () => {
     await e.retry();
     const told = await e.call();
     expect(told).toEqual({
-      text: "Someone other than the person who connected this account spoke in this task, so you may not send Gmail from it here.",
+      text: "Not everything said in this task is known to be from the person who connected this account, so you may not send Gmail from it here.",
       error: true,
     });
     expect(await e.states()).toEqual(["sent"]);
@@ -1298,7 +1298,7 @@ describe("a draft the run before a retry saved in Gmail (#4504)", () => {
     });
     await e.retry();
     await e.told({
-      text: "Someone other than the person who connected this account spoke in this task, so you may not save Gmail drafts on it here.",
+      text: "Not everything said in this task is known to be from the person who connected this account, so you may not save Gmail drafts on it here.",
       error: true,
     });
   });

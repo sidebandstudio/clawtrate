@@ -13,6 +13,7 @@ import type {
   StoredEvent,
 } from "../types.ts";
 import { commandScope } from "../wire/scopes.ts";
+import { chatOfTurn } from "../turns/speaker.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { NOT_ONE_LINE, type Bot } from "./bot.ts";
 import { BOT_DECIDERS, stoppingRemoval } from "./record.ts";
@@ -227,7 +228,12 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
             ...(maker.usesProfile ? {} : { usesProfile: false }),
           },
         },
-        ...others,
+        // Its main chat is from the person whose words asked for it.
+        ...others.map((event) =>
+          event.kind === "task.created"
+            ? { ...event, payload: { ...event.payload, ...chatOfTurn(state, turn.id) } }
+            : event,
+        ),
       ],
     };
     const bot = reserved.payload.bot as Bot;

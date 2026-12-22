@@ -2545,6 +2545,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   }),
   engineWork: object<EngineWork>()({
     joined: FLAG,
+    computer: NAME,
     move: object<EngineMove>()({
       id: ID,
       bots: list(

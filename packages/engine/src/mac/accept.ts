@@ -22,7 +22,9 @@ const failed = { status: "failed" } as const;
 
 /** Which copy is in the way is the engine's own answer. The app never sends it. */
 const sendable = (result: ComputerPreview | ComputerResult) =>
-  result.status === "copies" || result.status === "outside" ? failed : result;
+  result.status === "copies" || result.status === "outside" || result.status === "unopened"
+    ? failed
+    : result;
 
 /** The installed app owns one private connection until Stop, EOF or a protocol error. */
 export function acceptComputer(

@@ -1213,9 +1213,17 @@ export type BridgeCommand =
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
   /**
    * On the engine: what it stops the bot from doing (tools denied by pattern, the only files it may
-   * change), as a whole; null clears them.
+   * change), as a whole; null clears them. `seen` is what the screen showed when they were changed:
+   * the change is worked out from it, so a rule another device changed since stays. Without it, from
+   * the host's newest.
    */
-  | { type: "setBotRules"; botId: string; rules: BotRulesChange | null; stamp: GatewayStamp }
+  | {
+      type: "setBotRules";
+      botId: string;
+      rules: BotRulesChange | null;
+      seen?: BotRulesChange | null;
+      stamp: GatewayStamp;
+    }
   /** Takes one action off the bot's list: it asks again next time. */
   | { type: "removeAllowedAction"; botId: string; action: AllowedAction; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
@@ -1224,8 +1232,17 @@ export type BridgeCommand =
   | { type: "setBotRunLimit"; botId: string; runsADay: number | null; stamp: GatewayStamp }
   /** On the engine: the bot's runs today, counted now. */
   | { type: "readBotRuns"; botId: string; stamp: GatewayStamp }
-  /** On the engine: which other bots may not message the bot; null opens it to every bot. */
-  | { type: "setBotClosedTo"; botId: string; closedTo: BotClosedTo | null; stamp: GatewayStamp }
+  /**
+   * On the engine: which other bots may not message the bot; null opens it to every bot. `seen` is
+   * what the screen showed, as `setBotRules` has it.
+   */
+  | {
+      type: "setBotClosedTo";
+      botId: string;
+      closedTo: BotClosedTo | null;
+      seen?: BotClosedTo | null;
+      stamp: GatewayStamp;
+    }
   /**
    * "Allow <model>" (#799): the model the button names, `provider` and `model` as the refusal
    * read them, onto the model list that refuses it, while the bot still runs on it.
@@ -3909,6 +3926,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotRules",
         botId: botId(command.botId),
         rules: command.rules === null ? null : botRules(command.rules),
+        ...(command.seen !== undefined && {
+          seen: command.seen === null ? null : botRules(command.seen),
+        }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotPermissions":
@@ -3940,6 +3960,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotClosedTo",
         botId: botId(command.botId),
         closedTo: closedTo(command.closedTo),
+        ...(command.seen !== undefined && { seen: closedTo(command.seen) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoModelAllowed":

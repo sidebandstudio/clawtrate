@@ -20,6 +20,8 @@ export interface DeviceRow {
   ownerDevice: boolean;
   /** It said it runs on the engine's own computer (true) or on another (false); undefined: not said. */
   here: boolean | undefined;
+  /** The person of the team it belongs to (`people`); null for the original owner's and nobody's. */
+  personId: string | null;
   /** Where its notifications go while it has no socket open; null when it gave none. */
   pushAddress: string | null;
   /** What it chose about them, given with the address; null with none. */
@@ -30,8 +32,10 @@ export interface DeviceRow {
 
 export interface DeviceRows {
   all(): DeviceRow[];
-  /** A new session always starts unmarked. */
-  insert(row: Omit<DeviceRow, "ownerDevice" | "here"> & { here?: boolean | undefined }): void;
+  /** A new session always starts unmarked, and nobody's. */
+  insert(
+    row: Omit<DeviceRow, "ownerDevice" | "here" | "personId"> & { here?: boolean | undefined },
+  ): void;
   setHere(id: string, here: boolean): void;
   /**
    * Whether a device ever connected with its session (`device`), and whether one of them said it
@@ -76,6 +80,7 @@ const toRow = (row: Record<string, unknown>): DeviceRow => ({
   claimed: row.claimed === 1,
   ownerDevice: row.owner_device === 1,
   here: row.here == null ? undefined : row.here === 1,
+  personId: row.person_id == null ? null : String(row.person_id),
   pushAddress: row.push_address == null ? null : String(row.push_address),
   pushChoices:
     row.push_choices_json == null
