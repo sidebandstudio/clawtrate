@@ -14,6 +14,7 @@ import {
   createBotResolver,
   createToolEndpoint,
   createTurnRunner,
+  DEVICE_SESSION_TTL_MS,
   ENGINE_PROTOCOL,
   Live,
   TOOLS_RULES,
@@ -273,8 +274,13 @@ async function setup(
   };
   /** The command a client sends to answer a card, on `peer`'s socket; its result frame. */
   let sent = 0;
-  const answer = async (peer: Peer, kind: string, request: StoredEvent, payload: Frame = {}) => {
-    const id = `answer-${++sent}`;
+  const answer = async (
+    peer: Peer,
+    kind: string,
+    request: StoredEvent,
+    payload: Frame = {},
+    id = `answer-${++sent}`,
+  ) => {
     const { turnId, requestId } = request.payload;
     peer.send({ t: "command", id, kind, payload: { turnId, requestId, ...payload } });
     for (;;) {
@@ -321,17 +327,24 @@ async function setup(
     const mark = (ownerDevice: boolean) =>
       engine.call("device.owner.set", { deviceId, ownerDevice });
     const revoke = () => engine.call("device.revoke", { deviceId });
-    const approve = (request: StoredEvent, more: Frame = {}) =>
-      answer(peer, "request.answer", request, {
-        answer: { optionId: "send" },
-        digest: (request.payload.action as { mail: MailSend }).mail.digest,
-        ...more,
-      });
+    const approve = (request: StoredEvent, more: Frame = {}, id?: string) =>
+      answer(
+        peer,
+        "request.answer",
+        request,
+        {
+          answer: { optionId: "send" },
+          digest: (request.payload.action as { mail: MailSend }).mail.digest,
+          ...more,
+        },
+        id,
+      );
     return { peer, deviceId, mark, revoke, approve };
   };
   return {
     ...remote,
     path,
+    clock,
     record,
     server,
     me,
@@ -461,7 +474,7 @@ it("#4146: two personal devices sending together approve only the newer exact me
   expect(s.record.pendingMail.size).toBe(0);
 });
 
-for (const change of ["unmark", "mark again", "revoke"]) {
+for (const change of ["unmark", "mark again", "revoke", "sharing turned off", "expiry"]) {
   it(`#4146: ${change} after a phone approves and before dispatch stops the email`, async () => {
     const held = heldSignIn("after");
     const s = await setup({ use: held.use });
@@ -476,6 +489,8 @@ for (const change of ["unmark", "mark again", "revoke"]) {
     await held.reading;
     try {
       if (change === "revoke") await phone.revoke();
+      else if (change === "sharing turned off") await s.engine.call("sharing.off", {});
+      else if (change === "expiry") s.clock.jump(DEVICE_SESSION_TTL_MS + 1);
       else {
         await phone.mark(false);
         if (change === "mark again") await phone.mark(true);
@@ -490,6 +505,33 @@ for (const change of ["unmark", "mark again", "revoke"]) {
     expect(s.record.pendingMail.size).toBe(0);
   });
 }
+
+it("#4146: repeating the winning phone's Send gives no second approval and removal still stops it", async () => {
+  const held = heldSignIn("after");
+  const s = await setup({ use: held.use });
+  s.grant("ask");
+  const phone = await s.phone();
+  await phone.mark(true);
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  const first = await phone.approve(request);
+  expect(first).toMatchObject({ ok: true, committed: true });
+  await held.reading;
+  try {
+    const again = await phone.approve(request, {}, String(first.id));
+    expect(again).toEqual({ ...first, committed: false });
+    await phone.revoke();
+  } finally {
+    held.release();
+  }
+  expect(await reply).toEqual(HALTED);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("not-sent");
+  expect(s.history()).toEqual([{ capability: "send", outcome: "failed", count: 0 }]);
+  expect(s.fake.sent).toHaveLength(0);
+  expect(s.record.pendingMail.size).toBe(0);
+});
 
 for (const away of ["connection.connect", "connection.finish"] as const) {
   it(`#4146: without the local owner at ${away} a reconnect still leaves Send on the computer`, async () => {
