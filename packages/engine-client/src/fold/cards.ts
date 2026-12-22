@@ -93,7 +93,8 @@ const decisionOf = (optionId: string): ApprovalDecision | undefined =>
  * knows and one of which denies. Any other is drawn as a question with the agent's own labels.
  */
 export function drawnAs(request: AgentRequest): AgentRequest["kind"] {
-  if (request.kind === "approval" && request.action?.computer) return "approval";
+  if (request.kind === "approval" && (request.action?.computer || request.action?.mail))
+    return "approval";
   const known = request.options.every(
     (option) => decisionOf(option.id) !== undefined || STOPS.has(option.id),
   );
@@ -107,6 +108,11 @@ export function drawnAs(request: AgentRequest): AgentRequest["kind"] {
  * once, sent with `always`. Only a request for this Mac's consent offers its own.
  */
 export function optionFor(request: AgentRequest, decision: ApprovalDecision): string | undefined {
+  // An email: Send, or Don't send; never for good.
+  if (request.action?.mail !== undefined) {
+    const id = decision === "allow-once" ? "send" : decision === "deny" ? "decline" : undefined;
+    return request.options.find((option) => option.id === id)?.id;
+  }
   const engines = decision === "allow-always" && !request.action?.computer;
   if (engines && !allowedActionOf(request.action)) return undefined;
   const wanted = engines ? "allow-once" : decision;
@@ -122,6 +128,7 @@ function chosen(request: AgentRequest): ApprovalDecision | null {
   const answer = request.answer as { optionId?: unknown; always?: unknown } | null;
   const optionId = answer?.optionId;
   if (typeof optionId !== "string") return null;
+  if (request.action?.mail !== undefined && optionId === "send") return "allow-once";
   if (answer?.always === true) return "allow-always";
   return STOPS.has(optionId) ? "deny" : (decisionOf(optionId) ?? null);
 }

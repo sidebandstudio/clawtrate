@@ -1834,3 +1834,44 @@ button.draft-head {
     animation: none;
   }
 }
+
+/* An email a bot asks to send (MailCard.tsx): the exact email, whole. */
+.card .mail-line {
+  color: var(--text-muted);
+}
+
+.card .mail-letter {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--bg-bubble);
+}
+
+.card .mail-letter .fields {
+  margin-bottom: 10px;
+}
+
+/* Each label on its value's line: the value is centred in a 24px row. */
+.card .mail-letter .fields dt {
+  line-height: 24px;
+}
+
+.card .mail-subject {
+  margin: 0 0 6px;
+  font-size: var(--text-base);
+  font-weight: var(--weight-strong);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.card .mail-body {
+  max-height: 24em;
+  margin: 0;
+  overflow: auto;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
