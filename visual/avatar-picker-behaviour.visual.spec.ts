@@ -742,37 +742,51 @@ const switchGateway = (page: Page) =>
     })),
   );
 
-for (const outcome of ["release", "release-failed"] as const)
-  test(`F-034: a Create ${outcome === "release" ? "success" : "refusal"} from a gateway since replaced changes nothing visible`, async ({
-    page,
-  }) => {
-    await openFixture(page, `${ADMIN}&create=${outcome}`, "dark");
-    await page.keyboard.press("ControlOrMeta+n");
-    await page.getByRole("textbox", { name: "Name" }).fill("First");
-    await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
-    await page.getByRole("button", { name: "Next" }).click();
-    await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
-    await page.getByTestId("create").click();
-    await expect
-      .poll(async () => (await sent(page)).filter((each) => each.type === "createBot").length)
-      .toBe(1);
-    // The bot open behind the dialog, by its title pill.
-    const pill = page.locator(".title-pill").first();
-    const selected = await pill.getAttribute("aria-label");
-    await switchGateway(page);
-    await page.evaluate(() => (window as unknown as { releaseCreate: () => void }).releaseCreate());
-    await settled(page);
-    // The draft is still there, nothing new is selected, and nothing is said about the old request.
-    await expect(page.getByTestId("new-bot")).toBeVisible();
-    await page.getByRole("button", { name: "Back to the picture" }).click();
-    await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("First");
-    expect(await pill.getAttribute("aria-label")).toBe(selected);
-    expect(selected).toMatch(/^Otto/);
-    await expect(page.getByTestId("create-failed")).toHaveCount(0);
-    await expect(page.getByTestId("new-bot").getByRole("status")).not.toHaveText(
-      /Could not create|Created/,
-    );
-  });
+for (const on of ["engine", "gateway"] as const)
+  for (const outcome of ["release", "release-failed"] as const)
+    test(`F-034: a Create ${outcome === "release" ? "success" : "refusal"} from ${on === "engine" ? "an engine" : "a gateway"} since replaced changes nothing visible`, async ({
+      page,
+    }) => {
+      const scene = on === "engine" ? ADMIN : GATEWAY_ADMIN;
+      await openFixture(page, `${scene}&create=${outcome}`, "dark");
+      await page.keyboard.press("ControlOrMeta+n");
+      await page.getByRole("textbox", { name: "Name" }).fill("First");
+      await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+      await page.getByRole("button", { name: "Next" }).click();
+      await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
+      await page.getByTestId("create").click();
+      const creates = async () =>
+        (await sent(page)).filter((each) => each.type === "createBot").length;
+      await expect.poll(creates).toBe(1);
+      // The bot open behind the dialog, by its title pill.
+      const pill = page.locator(".title-pill").first();
+      const selected = await pill.getAttribute("aria-label");
+      await switchGateway(page);
+      await page.evaluate(() =>
+        (window as unknown as { releaseCreate: () => void }).releaseCreate(),
+      );
+      await settled(page);
+      // The draft is still there, nothing new is selected, and nothing is said about the old request.
+      const dialog = page.getByTestId("new-bot");
+      await expect(dialog).toBeVisible();
+      const back = dialog.getByRole("button", { name: "Back to the picture" });
+      if (on === "engine") {
+        // Held as it was sent, for the engine it was sent to (#3931): never sent to this one.
+        await expect(dialog.getByText("Choose the subscription First runs on.")).toBeVisible();
+        await expect(dialog.getByRole("radio", { name: /^OpenAI · Work/ })).toBeChecked();
+        await expect(dialog.getByTestId("create")).toBeDisabled();
+        await expect(back).toHaveCount(0);
+      } else {
+        await back.click();
+        await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("First");
+      }
+      expect(await creates()).toBe(1);
+      expect(await pill.getAttribute("aria-label")).toBe(selected);
+      expect(selected).toMatch(/^Otto/);
+      await expect(page.getByTestId("create-failed")).toHaveCount(0);
+      await expect(dialog.getByTestId("create-unconfirmed")).toHaveCount(0);
+      await expect(page.getByTestId("b-announcer")).not.toHaveText(/Could not create|Created/);
+    });
 
 test("F-034: a reconnect to the same gateway, as an access grant makes, doesn't stop a Create", async ({
   page,

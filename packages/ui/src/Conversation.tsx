@@ -2256,9 +2256,8 @@ export function Conversation({
     if (!unsentReady || !unsentDraft || !add) return;
     const text = placeOnce(unsentDraft);
     if (text) add(text, []);
-    // Once per readiness: a carrier is placed only once.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [unsentReady]);
+    // Each bot's own words, placed only once each.
+  }, [unsentReady, unsentDraft]);
   // The computer button: once the task used the browser tool; its dot while a call runs (F-139).
   const computerUse = browserUse(transcript);
   const sectionRef = useRef<HTMLElement>(null);
