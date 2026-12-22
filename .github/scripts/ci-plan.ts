@@ -170,6 +170,7 @@ export const MACOS_PATHS = [
   "apps/desktop/test/mac/**",
   "apps/mobile/test/swift.test.ts",
   ...IPHONE_SWIFT_INPUTS,
+  "packages/engine/test/lan-certificate.test.ts",
 ];
 
 // Windows diagnostics load the launch configuration and its setup. Only

@@ -1,13 +1,22 @@
 // The engine on the local network: its own key and certificate made once and kept, a TLS listener a
 // person turns on, a device that pins the key at pairing, and the engine on Bonjour. Everything here
 // listens on 127.0.0.1 alone, in a temporary home, and Bonjour is a stand-in that only records what
-// would be published. The system's `openssl` runs only inside those homes.
-import { createHash, createPublicKey, X509Certificate } from "node:crypto";
+// would be published.
+import { spawnSync } from "node:child_process";
+import {
+  createHash,
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  X509Certificate,
+} from "node:crypto";
 import {
   chmodSync,
   copyFileSync,
   existsSync,
+  mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -16,7 +25,7 @@ import {
 } from "node:fs";
 import { connect as connectTcp, createServer, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
-import type { TLSSocket } from "node:tls";
+import { createSecureContext, type TLSSocket } from "node:tls";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -32,22 +41,23 @@ import {
 import { isPrivateIpv4, LAN_ADDRESS_LOOK_MS, privateAddresses } from "../src/lan/addresses.ts";
 import { BONJOUR_TYPE, type Bonjour, type BonjourService } from "../src/lan/bonjour.ts";
 import {
-  findOpenssl,
+  certificateOf,
   LAN_CERT_FILE,
   LAN_FOLDER,
   LAN_KEY_FILE,
-  LAN_NO_OPENSSL,
+  LAN_KEY_UNREADABLE,
+  LAN_NO_KEY_LINE,
   LAN_NOT_ON_WINDOWS,
-  opensslArgs,
+  LAN_NOT_PRIVATE_LINE,
+  LAN_NOT_SAVED,
   PIN_CHARS,
   PIN_PATTERN,
   pinOf,
 } from "../src/lan/key.ts";
-import { LAN_NOT_PRIVATE_LINE } from "../src/lan/key.ts";
 import {
+  createLan,
   DEFAULT_LAN_PORT,
   LAN_NO_ADDRESS,
-  LAN_NO_CERT_LINE,
   LAN_NOT_AVAILABLE,
   LAN_TURNED_OFF,
   lanPortTaken,
@@ -57,12 +67,8 @@ import {
 import type { ShellLan } from "../src/wire/frames.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
-/** The system's own `openssl`, which the tests run only inside their temporary homes. */
-const OPENSSL = findOpenssl(process.env.PATH ?? "", process.platform);
 /** An IPv4 address from its parts. */
 const dotted = (...parts: number[]) => parts.join(".");
-/** A path where no program is. */
-const NO_OPENSSL = "/nonexistent/clawtrate-test/openssl";
 
 interface Stand {
   bonjour: Bonjour;
@@ -127,7 +133,6 @@ interface Started {
 async function engineIn(
   home: string,
   options: {
-    openssl?: string;
     addresses?: () => string[];
     platform?: NodeJS.Platform;
     firstPort?: number;
@@ -137,7 +142,6 @@ async function engineIn(
   const stand = options.bonjour ?? standInBonjour();
   const lines: string[] = [];
   const lan: LanSetUp = {
-    openssl: () => options.openssl ?? OPENSSL,
     bonjour: stand.bonjour,
     addresses: options.addresses ?? (() => ["127.0.0.1"]),
     bindHost: "127.0.0.1",
@@ -267,8 +271,8 @@ describe("the engine's own key", () => {
     expect(await turnOn(first.me)).toEqual(on);
     await first.engine.close();
 
-    // A start listens again with what it kept, and never runs `openssl`: none is there now.
-    const second = await engineIn(home, { openssl: NO_OPENSSL });
+    // A start listens again with what it kept.
+    const second = await engineIn(home);
     expect(await shellLan(second.me)).toEqual({
       on: true,
       listening: true,
@@ -280,46 +284,76 @@ describe("the engine's own key", () => {
     expect(readFileSync(join(folder, LAN_CERT_FILE))).toEqual(cert);
     await second.engine.close();
 
-    // A certificate made again keeps the key, and so the pin.
+    // A certificate that is lost is made again at a start, from the same key and so with its pin.
     rmSync(join(folder, LAN_CERT_FILE));
     const third = await engineIn(home);
-    expect(third.lines).toContain(LAN_NO_CERT_LINE);
-    expect(await shellLan(third.me)).toMatchObject({
+    expect(await shellLan(third.me)).toMatchObject({ listening: true });
+    expect(await turnOn(third.me)).toEqual(on);
+    expect(readFileSync(join(folder, LAN_KEY_FILE))).toEqual(key);
+    const again = readFileSync(join(folder, LAN_CERT_FILE));
+    expect(again).not.toEqual(cert);
+    expect(statSync(join(folder, LAN_CERT_FILE)).mode & 0o777).toBe(0o600);
+    await third.engine.close();
+  });
+
+  it("#4530: a certificate of another key, or one no listener can use, is made again with the pin kept", async () => {
+    const home = join(tempDir("lan-"), "home");
+    const first = await engineIn(home);
+    const on = await turnOn(first.me);
+    await first.engine.close();
+    const folder = join(home, LAN_FOLDER);
+    const key = readFileSync(join(folder, LAN_KEY_FILE));
+    const cert = readFileSync(join(folder, LAN_CERT_FILE), "utf8");
+    // The one no listener can use: a good one with a broken one after it.
+    const { privateKey: other } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+    const broken = `${cert}-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n`;
+    for (const text of [certificateOf(other), broken]) {
+      writeFileSync(join(folder, LAN_CERT_FILE), text);
+      const { engine, me } = await engineIn(home);
+      expect(await shellLan(me)).toMatchObject({ listening: true });
+      expect(await turnOn(me)).toEqual(on);
+      expect(readFileSync(join(folder, LAN_KEY_FILE))).toEqual(key);
+      expect(readFileSync(join(folder, LAN_CERT_FILE), "utf8")).not.toBe(text);
+      await engine.close();
+    }
+  });
+
+  it("#4530: a key that is there and can't be read stops it with its sentence, and is left as it is", async () => {
+    const home = join(tempDir("lan-"), "home");
+    const first = await engineIn(home);
+    await turnOn(first.me);
+    await first.engine.close();
+    const path = join(home, LAN_FOLDER, LAN_KEY_FILE);
+    const { privateKey: other } = generateKeyPairSync("ec", { namedCurve: "P-384" });
+    for (const text of ["", "not a key", other.export({ type: "pkcs8", format: "pem" })]) {
+      writeFileSync(path, text);
+      const { engine, me, lines } = await engineIn(home);
+      expect(lines).toContain(LAN_KEY_UNREADABLE);
+      expect(await shellLan(me)).toMatchObject({ on: true, listening: false, reason: "failed" });
+      expect(await ask(me, "lan.on")).toEqual({ refused: LAN_KEY_UNREADABLE });
+      expect(readFileSync(path, "utf8")).toBe(text);
+      await engine.close();
+    }
+  });
+
+  it("#4530: a key that is gone is said at a start, and a new one is made only once a person turns it on", async () => {
+    const home = join(tempDir("lan-"), "home");
+    const first = await engineIn(home);
+    const on = await turnOn(first.me);
+    await first.engine.close();
+    const path = join(home, LAN_FOLDER, LAN_KEY_FILE);
+    rmSync(path);
+    // What a turn on cut short may have left beside it is never taken for the key.
+    writeFileSync(`${path}.new`, "half a key");
+    const { engine, me, lines, stand } = await engineIn(home);
+    expect(lines).toContain(LAN_NO_KEY_LINE);
+    expect(existsSync(path)).toBe(false);
+    expect(stand.published).toEqual([]);
+    expect(await shellLan(me)).toMatchObject({
       on: true,
       listening: false,
       reason: "no-certificate",
     });
-    expect(await turnOn(third.me)).toEqual(on);
-    expect(readFileSync(join(folder, LAN_KEY_FILE))).toEqual(key);
-    expect(readFileSync(join(folder, LAN_CERT_FILE))).not.toEqual(cert);
-  });
-
-  it("is certified by the command openssl is given, as LibreSSL and OpenSSL both take it", () => {
-    expect(opensslArgs("k.pem", "c.pem")).toEqual([
-      "req",
-      "-x509",
-      "-new",
-      "-key",
-      "k.pem",
-      "-out",
-      "c.pem",
-      "-days",
-      "3650",
-      "-sha256",
-      "-subj",
-      "/CN=clawtrate-engine",
-      "-batch",
-    ]);
-  });
-});
-
-describe("without openssl", () => {
-  it("lan.on is refused with its sentence, nothing is made, and the engine serves on", async () => {
-    const home = join(tempDir("lan-"), "home");
-    const { engine, me } = await engineIn(home, { openssl: NO_OPENSSL });
-    expect(await ask(me, "lan.on")).toEqual({ refused: LAN_NO_OPENSSL });
-    expect(existsSync(join(home, LAN_FOLDER, LAN_KEY_FILE))).toBe(false);
-    expect(await shellLan(me)).toEqual({ on: false, listening: false, addresses: [] });
     // Loopback and pairing as before.
     const made = await ask(me, "device.code.create");
     expect(made).toMatchObject({ value: { host: null } });
@@ -330,46 +364,98 @@ describe("without openssl", () => {
       pair: { code: codeOf(made), name: "Phone" },
     });
     expect(await device.next()).toMatchObject({ t: "welcome" });
+    const again = await turnOn(me);
+    expect(again.port).toBe(on.port);
+    expect(again.pin).not.toBe(on.pin);
+    expect(readdirSync(join(home, LAN_FOLDER)).toSorted()).toEqual([LAN_CERT_FILE, LAN_KEY_FILE]);
   });
 
-  it("is never looked for at a start, and a start without a certificate serves as before", async () => {
+  /** A home whose local network is on and has one paired device, its engine closed. */
+  const pairedHome = async () => {
     const home = join(tempDir("lan-"), "home");
-    const first = await engineIn(home);
-    await turnOn(first.me);
+    const { engine, me } = await engineIn(home);
+    const on = await turnOn(me);
+    const { frame } = await pairOver(on.port, on.pin, codeOf(await ask(me, "device.code.create")));
+    await engine.close();
+    const { token } = (frame as { device: { token: string } }).device;
+    return { home, on, token, cert: join(home, LAN_FOLDER, LAN_CERT_FILE) };
+  };
+  /** The paired device comes back in by the pin it kept. */
+  const comesBack = async ({ on, token }: { on: Shown; token: string }) => {
+    const device = await lanConnect(on.port, on.pin);
+    device.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    expect(await device.next()).toMatchObject({ t: "welcome", lan: { pin: on.pin } });
+  };
+
+  it("#4530: a certificate that has run out, or a wrong clock, keeps no paired device out", async () => {
+    const paired = await pairedHome();
+    const key = createPrivateKey(readFileSync(join(paired.home, LAN_FOLDER, LAN_KEY_FILE)));
+    const runOut = certificateOf(key, "150101000000Z", "160101000000Z");
+    writeFileSync(paired.cert, runOut);
+    const first = await engineIn(paired.home);
+    await comesBack(paired);
+    expect(readFileSync(paired.cert, "utf8")).toBe(runOut);
     await first.engine.close();
-    rmSync(join(home, LAN_FOLDER, LAN_CERT_FILE));
-    let looked = 0;
-    const stand = standInBonjour();
-    const engine = await startEngine({
-      home,
-      ownerSecret: SECRET,
-      agents: new Map(),
-      env: {},
-      lan: {
-        openssl: () => {
-          looked += 1;
-          return NO_OPENSSL;
-        },
-        bonjour: stand.bonjour,
-        addresses: () => ["127.0.0.1"],
-        bindHost: "127.0.0.1",
-        firstPort: 0,
-      },
-    });
-    onTestFinished(() => engine.close());
-    expect(looked).toBe(0);
-    expect(stand.published).toEqual([]);
-    const me = await owner(engine.port);
-    expect(await shellLan(me)).toMatchObject({
-      on: true,
-      listening: false,
-      reason: "no-certificate",
-    });
-    expect(await ask(me, "device.code.create")).toMatchObject({ value: { host: null } });
-    expect(await ask(me, "lan.on")).toEqual({ refused: LAN_NO_OPENSSL });
-    expect(looked).toBe(1);
+    onTestFinished(() => void vi.useRealTimers());
+    for (const now of ["2001-01-01", "2061-01-01"]) {
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
+      rmSync(paired.cert);
+      const { engine } = await engineIn(paired.home);
+      await comesBack(paired);
+      await engine.close();
+    }
   });
 
+  it("#4530: a certificate that can't be saved keeps no paired device out, and a key that can't be is refused", async () => {
+    const paired = await pairedHome();
+    const key = join(paired.home, LAN_FOLDER, LAN_KEY_FILE);
+    rmSync(paired.cert);
+    // Nothing can be written where a folder is.
+    mkdirSync(join(`${paired.cert}.new`, "held"), { recursive: true });
+    const first = await engineIn(paired.home);
+    await comesBack(paired);
+    expect(existsSync(paired.cert)).toBe(false);
+    await first.engine.close();
+    rmSync(key);
+    mkdirSync(join(`${key}.new`, "held"), { recursive: true });
+    const second = await engineIn(paired.home);
+    expect(await ask(second.me, "lan.on")).toEqual({ refused: LAN_NOT_SAVED });
+    expect(existsSync(key)).toBe(false);
+  });
+
+  // The version before this one had the system's `openssl` make the certificate, with these words.
+  const openssl = spawnSync("openssl", ["version"]).status === 0;
+  if (!openssl) console.info("Left out: this computer has no openssl for an older certificate.");
+  it.runIf(openssl || process.env.CI)(
+    "#4530: an engine that already has it on keeps its certificate and its devices through the update",
+    async () => {
+      const paired = await pairedHome();
+      const args = "req -x509 -new -key key.pem -out cert.pem -days 3650 -sha256 -batch -subj";
+      const cwd = join(paired.home, LAN_FOLDER);
+      const ran = spawnSync("openssl", [...args.split(" "), "/CN=clawtrate-engine"], { cwd });
+      expect(ran.status).toBe(0);
+      const older = readFileSync(paired.cert);
+      const { me } = await engineIn(paired.home);
+      await comesBack(paired);
+      expect(await turnOn(me)).toEqual(paired.on);
+      expect(readFileSync(paired.cert)).toEqual(older);
+    },
+  );
+
+  it("#4530: the version before this one takes the certificate too, so going back keeps the devices", async () => {
+    const { home, cert } = await pairedHome();
+    const key = readFileSync(join(home, LAN_FOLDER, LAN_KEY_FILE), "utf8");
+    const pem = readFileSync(cert, "utf8");
+    // What it asks of the certificate it finds: the key's own, good now and for 30 days more.
+    const x509 = new X509Certificate(pem);
+    expect(pinOf(x509.publicKey)).toBe(pinOf(createPublicKey(key)));
+    expect(Date.parse(x509.validFrom)).toBeLessThan(Date.now());
+    expect(Date.parse(x509.validTo) - 30 * 24 * 60 * 60_000).toBeGreaterThan(Date.now());
+    createSecureContext({ key, cert: pem });
+  });
+});
+
+describe("where there is no local network", () => {
   it("is refused on Windows with its own sentence", async () => {
     const { me } = await engineIn(join(tempDir("lan-"), "home"), { platform: "win32" });
     expect(await ask(me, "lan.on")).toEqual({ refused: LAN_NOT_ON_WINDOWS });
@@ -572,7 +658,6 @@ describe("the listener on the local network", () => {
       env: {},
       clock,
       lan: {
-        openssl: () => OPENSSL,
         bonjour: standInBonjour().bonjour,
         addresses: () => addresses,
         bindHost: "127.0.0.1",
@@ -822,42 +907,63 @@ describe("the follow-ups", () => {
     expect(await lanUntil(second.me, (lan) => lan.listening)).toMatchObject({ port: on.port });
   });
 
-  it("sharing off answers at once, past a turn on under way and a withdrawal that never ends", async () => {
-    // An `openssl` that holds until the test lets it go, then makes the certificate as the system's
-    // does. Its time is the test's to choose, so a slow disk or a busy runner changes nothing.
-    const folder = tempDir("lan-slow-");
-    const slow = join(folder, "openssl");
-    const started = join(folder, "started");
-    const go = join(folder, "go");
-    writeFileSync(
-      slow,
-      `#!/bin/sh\ntouch "${started}"\nwhile [ ! -e "${go}" ]; do /bin/sleep 0.05; done\nexec ${OPENSSL} "$@"\n`,
-    );
-    chmodSync(slow, 0o755);
-    // A run that fails before the end still lets it go.
-    onTestFinished(() => writeFileSync(go, ""));
-    const stand = standInBonjour();
-    const { me } = await engineIn(join(tempDir("lan-"), "home"), { openssl: slow, bonjour: stand });
-    const id = "slow-on";
-    me.send({ t: "call", id, kind: "lan.on", payload: {} });
-    await vi.waitFor(() => expect(existsSync(started)).toBe(true), {
-      timeout: 10_000,
-      interval: 20,
+  it("#4530: a kept port tried again never makes a key that went away meanwhile", async () => {
+    const home = join(tempDir("lan-"), "home");
+    const first = await engineIn(home);
+    const on = await turnOn(first.me);
+    await first.engine.close();
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(on.port, "127.0.0.1", resolve));
+    const { me, clock, lines } = await engineIn(home);
+    expect(await shellLan(me)).toMatchObject({ listening: false, reason: "port-taken" });
+    await new Promise((resolve) => other.close(resolve));
+    const path = join(home, LAN_FOLDER, LAN_KEY_FILE);
+    rmSync(path);
+    clock.advance(LAN_ADDRESS_LOOK_MS);
+    expect(await lanUntil(me, (lan) => lan.reason === "no-certificate")).toMatchObject({
+      listening: false,
     });
-    // Its `openssl` runs until the answer comes: an engine that waited for the turn on would never
-    // answer, and the test would run out of time.
-    expect(await ask(me, "sharing.off")).toEqual({ value: null });
-    writeFileSync(go, "");
-    for (;;) {
-      const frame = await me.next();
-      if (frame.t === "answer" && frame.id === id) {
-        expect(frame).toMatchObject({ ok: false, reason: LAN_TURNED_OFF });
-        break;
-      }
-    }
-    expect(await shellLan(me)).toMatchObject({ on: false, listening: false });
-    expect(stand.published).toEqual([]);
+    expect(lines).toContain(LAN_NO_KEY_LINE);
+    expect(existsSync(path)).toBe(false);
+  });
 
+  it("a turn off while it opens lets go of what it opened", async () => {
+    const stand = standInBonjour();
+    const kept: { on: boolean; port: number | undefined } = { on: false, port: undefined };
+    let opening = true;
+    const lan = createLan({
+      setUp: {
+        bonjour: stand.bonjour,
+        // Read as it opens, once its port is held.
+        addresses: () => {
+          if (opening) lan.off();
+          opening = false;
+          return ["127.0.0.1"];
+        },
+        bindHost: "127.0.0.1",
+        firstPort: await freePort(),
+      },
+      home: tempDir("lan-"),
+      record: {
+        lanKept: () => kept,
+        keepLan: (on, port = kept.port) => void Object.assign(kept, { on, port }),
+      },
+      engineId: "engine",
+      clock: manualClock(),
+    });
+    onTestFinished(() => lan.close());
+    expect(await lan.callers["lan.on"]!({}, undefined as never)).toEqual({
+      refused: LAN_TURNED_OFF,
+    });
+    expect(opening).toBe(false);
+    expect(kept.on).toBe(false);
+    expect(lan.shown()).toBeUndefined();
+    await vi.waitFor(() => expect(stand.published.every(({ ended }) => ended)).toBe(true));
+  });
+
+  it("sharing off answers at once, past a withdrawal that never ends", async () => {
+    const stand = standInBonjour();
+    const { me } = await engineIn(join(tempDir("lan-"), "home"), { bonjour: stand });
     // A withdrawal from Bonjour that never ends holds nothing up.
     stand.bonjour.publish = async (service) => {
       stand.published.push({ service, ended: false });
@@ -924,7 +1030,6 @@ describe("the engine the app starts", () => {
       stdin,
       stdout,
       lan: {
-        openssl: () => OPENSSL,
         bonjour: standInBonjour().bonjour,
         addresses: () => ["127.0.0.1"],
         bindHost: "127.0.0.1",

@@ -12,7 +12,6 @@ import {
   type ControlRequest,
 } from "./control-client.ts";
 import type { ServerOwner } from "./server.ts";
-import { OPENSSL_MS } from "./lan/key.ts";
 import { TUNNEL_REQUEST_MS } from "./tunnel/tunnel.ts";
 import { ENGINE_VERSION } from "./version.ts";
 
@@ -51,8 +50,7 @@ export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>
   "tunnel-off": TUNNEL_REQUEST_MS + CONTROL_DEADLINE_MS * 2,
   status: CONTROL_DEADLINE_MS * 2,
   "sharing-off": CONTROL_DEADLINE_MS * 2,
-  // Turning the local network on may wait for `openssl` to make the certificate.
-  "lan-on": OPENSSL_MS + CONTROL_DEADLINE_MS * 2,
+  "lan-on": CONTROL_DEADLINE_MS * 2,
   "lan-off": CONTROL_DEADLINE_MS * 2,
 };
 

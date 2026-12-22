@@ -269,6 +269,8 @@ jobs:
       - run: pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts
       # The iPhone Swift checks require Mac frameworks and no Simulator.
       - run: pnpm exec vitest run apps/mobile/test/swift.test.ts --reporter=verbose
+      # The engine's certificate as LibreSSL and macOS read it.
+      - run: pnpm exec vitest run packages/engine/test/lan-certificate.test.ts --reporter=verbose
       # Electron's install script is declined (pnpm-workspace.yaml); requiring the package fetches its binary.
       - uses: actions/cache@v6
         with:

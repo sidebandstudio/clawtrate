@@ -18,7 +18,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { answerControl } from "../src/control.ts";
 import { createDevices, deviceCalls } from "../src/devices/devices.ts";
-import { findOpenssl, makeLanMaterial } from "../src/lan/key.ts";
+import { lanMaterial } from "../src/lan/key.ts";
 import { runServe } from "../src/serve.ts";
 import {
   DEVICE_SESSION_TTL_MS,
@@ -878,11 +878,7 @@ describe("either side ends it", () => {
   });
 
   it("F-710 on the local network, only the home whose key matches the pin hears anything", async () => {
-    const made = await makeLanMaterial({
-      home: tempDir("engine-lan-"),
-      openssl: () => findOpenssl(process.env.PATH ?? "", process.platform),
-      signal: new AbortController().signal,
-    });
+    const made = lanMaterial(tempDir("engine-lan-"), true);
     if ("refused" in made) throw new Error(made.refused);
     const server = createServer({ key: made.key, cert: made.cert });
     const sockets = new WebSocketServer({ server });

@@ -169,8 +169,7 @@ export interface StartEngineOptions {
   /**
    * Lets the engine listen on the local network once a person turns it on (`lan.on`, `lan.off`),
    * with its own key and certificate, and publish itself on Bonjour, for an engine started for the
-   * person at this computer. Without it, the shell has no `lan` and the calls are refused. `openssl`
-   * runs only at a `lan.on` that needs a certificate, never at a start.
+   * person at this computer. Without it, the shell has no `lan` and the calls are refused.
    */
   lan?: LanSetUp;
   /**

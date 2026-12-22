@@ -1,8 +1,8 @@
 // A phone on the same Wi-Fi as this Mac, on the desktop host: only the app's own page turns it on,
 // makes its code, removes the phone that joined or turns sharing off; each refusal comes back as a
 // kind; and, through a real engine in this process whose local network is loopback alone, the
-// code's link carries the address and the engine's pin, which is nowhere else. Nothing here runs
-// `openssl` or publishes on Bonjour: the key and certificate are made in the test.
+// code's link carries the address and the engine's pin, which is nowhere else. Nothing here is
+// published on Bonjour.
 import type { ClawtrateState } from "@clawtrate/core";
 import { startEngine, type LanSetUp } from "@clawtrate/engine";
 import { lanPortTaken } from "@clawtrate/engine/wire";
@@ -13,14 +13,8 @@ import {
   PIN_PATTERN,
   type EngineSocket,
 } from "@clawtrate/engine-client";
-import {
-  createHash,
-  createPublicKey,
-  generateKeyPairSync,
-  sign,
-  type KeyObject,
-} from "node:crypto";
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
+import { createHash, createPublicKey } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -283,44 +277,6 @@ describe("a phone on the same Wi-Fi, on the desktop host", () => {
   });
 });
 
-/** One DER element. */
-function der(tag: number, ...parts: Buffer[]): Buffer {
-  const body = Buffer.concat(parts);
-  const n = body.length;
-  const length = n < 0x80 ? [n] : n < 0x100 ? [0x81, n] : [0x82, n >> 8, n & 0xff];
-  return Buffer.concat([Buffer.from([tag, ...length]), body]);
-}
-
-/** A self-signed certificate of `key`, good from yesterday for a year, made here without `openssl`. */
-function selfSigned(key: KeyObject): string {
-  const ecdsaSha256 = der(0x30, der(0x06, Buffer.from([0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 2])));
-  const name = der(
-    0x30,
-    der(0x31, der(0x30, der(0x06, Buffer.from([0x55, 4, 3])), der(0x0c, Buffer.from("test")))),
-  );
-  const utc = (at: number) =>
-    der(0x17, Buffer.from(`${new Date(at).toISOString().replace(/[-:T]/g, "").slice(2, 14)}Z`));
-  const day = 24 * 60 * 60_000;
-  const spki = createPublicKey(key).export({ type: "spki", format: "der" });
-  const tbs = der(
-    0x30,
-    der(0xa0, der(0x02, Buffer.from([2]))),
-    der(0x02, Buffer.from([1])),
-    ecdsaSha256,
-    name,
-    der(0x30, utc(Date.now() - day), utc(Date.now() + 365 * day)),
-    name,
-    spki,
-  );
-  const signature = sign("sha256", tbs, key);
-  const cert = der(0x30, tbs, ecdsaSha256, der(0x03, Buffer.from([0]), signature));
-  const lines = cert
-    .toString("base64")
-    .match(/.{1,64}/g)!
-    .join("\n");
-  return `-----BEGIN CERTIFICATE-----\n${lines}\n-----END CERTIFICATE-----\n`;
-}
-
 function until<T>(
   store: { get(): ClawtrateState; subscribe(listener: () => void): () => void },
   pick: (state: ClawtrateState) => T | undefined | false,
@@ -342,7 +298,6 @@ describe("on a real engine, its local network on loopback alone", () => {
     const home = join(tempDir("phone-wifi-"), "home");
     // Nothing is published: the stand-in only says it was.
     const lan: LanSetUp = {
-      openssl: () => undefined,
       bonjour: {
         publish: async (service) => ({ hostname: () => service.name, end: async () => {} }),
         close: async () => {},
@@ -359,21 +314,6 @@ describe("on a real engine, its local network on loopback alone", () => {
       lan,
     });
     onTestFinished(() => engine.close());
-    // The engine's key and its certificate, kept where the engine keeps them, so no `openssl` runs.
-    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
-    const folder = join(home, "lan");
-    mkdirSync(folder, { mode: 0o700 });
-    chmodSync(folder, 0o700);
-    writeFileSync(
-      join(folder, "key.pem"),
-      privateKey.export({ type: "pkcs8", format: "pem" }) as string,
-      { mode: 0o600 },
-    );
-    writeFileSync(join(folder, "cert.pem"), selfSigned(privateKey), { mode: 0o600 });
-    const pin = createHash("sha256")
-      .update(createPublicKey(privateKey).export({ type: "spki", format: "der" }))
-      .digest("base64url");
-
     const owner = createEngineClient({
       credential: SECRET,
       open: (url) => new WebSocket(url) as unknown as EngineSocket,
@@ -388,6 +328,10 @@ describe("on a real engine, its local network on loopback alone", () => {
     expect(link.host).toMatch(/^127\.0\.0\.1:\d+$/);
     expect(link.host).not.toBe(`127.0.0.1:${engine.port}`);
     expect(link.pin).toMatch(PIN_PATTERN);
+    const key = createPublicKey(readFileSync(join(home, "lan", "key.pem")));
+    const pin = createHash("sha256")
+      .update(key.export({ type: "spki", format: "der" }))
+      .digest("base64url");
     expect(link.pin).toBe(pin);
     // The shell says it listens, and nothing of the state carries the pin.
     const state = await until(owner.store, (now) => now.connection.lan?.listening && now);

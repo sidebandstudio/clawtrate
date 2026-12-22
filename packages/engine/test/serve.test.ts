@@ -49,7 +49,7 @@ import {
   runTunnelOn,
   SERVE_FILE,
 } from "../src/serve.ts";
-import { findOpenssl, LAN_NO_OPENSSL } from "../src/lan/key.ts";
+import { LAN_FOLDER, LAN_KEY_FILE, LAN_KEY_UNREADABLE } from "../src/lan/key.ts";
 import { LAN_NO_ADDRESS } from "../src/lan/lan.ts";
 import type { LanSetUp } from "../src/lan/lan.ts";
 import { exitCodeOf, PORT_TAKEN_EXIT } from "../src/bin.ts";
@@ -1159,10 +1159,9 @@ describe("the tunnel through the control socket", () => {
 
 describe("the local network through the control socket", () => {
   /** On 127.0.0.1 alone, with a Bonjour that publishes nothing. */
-  const lanStand = (openssl = findOpenssl(process.env.PATH ?? "", process.platform)) => {
+  const lanStand = () => {
     const published: unknown[] = [];
     const lan: LanSetUp = {
-      openssl: () => openssl,
       bonjour: {
         async publish(service) {
           published.push(service);
@@ -1295,13 +1294,15 @@ describe("the local network through the control socket", () => {
     });
   });
 
-  it("lan on without openssl says why, and the engine serves on", async () => {
+  it("lan on says why it is refused, and the engine serves on", async () => {
     const { personHome, home } = homes();
-    const { lan } = lanStand("/nonexistent/clawtrate-test/openssl");
+    const { lan } = lanStand();
     await serveHere(personHome, home, { lan });
+    mkdirSync(join(home, LAN_FOLDER), { mode: 0o700 });
+    writeFileSync(join(home, LAN_FOLDER, LAN_KEY_FILE), "not a key", { mode: 0o600 });
     const refused = await command(runLanOn, personHome, home).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(Refusal);
-    expect((refused as Refusal).message).toBe(LAN_NO_OPENSSL);
+    expect((refused as Refusal).message).toBe(LAN_KEY_UNREADABLE);
     expect(refusalOf(refused)).toBe("lan");
     expect(await pairIn(personHome, ["--home", home, "--host", HOST])).toContain(
       `Address: ${HOST}`,
