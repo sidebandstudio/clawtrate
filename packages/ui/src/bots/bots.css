@@ -44,6 +44,13 @@
   background: var(--bg-scrim);
 }
 
+/* A sheet with another open over it, until that one closes: only the one in use shows, over one
+   scrim. A page stays in sight behind its sheets. */
+.b-dialog[data-under]:not([data-kind="page"]),
+.b-dialog[data-under]:not([data-kind="page"])::backdrop {
+  visibility: hidden;
+}
+
 .b-dialog[data-kind="settings"] {
   width: min(800px, calc(100vw - 48px));
   height: min(640px, calc(100dvh - 48px));
@@ -146,6 +153,11 @@
   font-size: var(--text-sm);
   line-height: 1.45;
   color: var(--text-faint);
+}
+
+/* A refusal in the line's place, in a field error's colour. */
+.b-hint[data-tone="danger"] {
+  color: var(--danger);
 }
 
 .b-hint code,
@@ -729,6 +741,29 @@ button.b-choice:hover {
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.35;
+}
+
+/* A subscription's name wraps whole where a bot's subscription is chosen, as in Settings: its own
+   name comes last, and it is what tells two of one agent apart. */
+:is([data-testid="runs-on"], [data-testid="account-choices"][data-plans])
+  :is(.b-choice-title, .b-choice-title > .b-choice-name) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+/* Add a subscription (#4119), its row and its page: cards a step apart, Add a step under the note,
+   and the chosen agent's fill reaching the card's edges. */
+.settings-card + .settings-card:has(> div > [data-page="add-subscription"]),
+[data-testid="add-subscription"] > .settings-card + .settings-card,
+[data-testid="add-subscription"] > .b-actions {
+  margin-top: 12px;
+}
+
+.b-settings [data-testid="add-subscription"] .b-choice {
+  width: calc(100% + 36px);
+  margin: 0 -18px;
+  padding: 9px 18px;
 }
 
 .b-machine .b-menu {
@@ -3471,4 +3506,23 @@ pre.instructions-text {
 
 .b-skills > .b-actions {
   margin-top: 8px;
+}
+
+/* A named subscription's sign-in on its page (#4119): the account's line, then first run's step,
+   without its number. */
+.b-settings .settings-card.b-sign-in {
+  padding: 14px 18px 1px;
+}
+
+.b-sign-in > .b-hint {
+  margin: 0;
+}
+
+.b-sign-in > .fr-steps {
+  margin: 0;
+}
+
+/* Its page's cards, a step apart. */
+[data-testid="subscription"] > .settings-card + .settings-card {
+  margin-top: 12px;
 }

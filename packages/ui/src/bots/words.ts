@@ -63,6 +63,15 @@ export function accountInSentence(
 }
 
 /**
+ * The same for a named subscription known only by its agent and its name, as in a chat's line:
+ * "added your ChatGPT plan · Side". An agent named by its program ("OpenCode") keeps its letters.
+ */
+export function planInSentence(agent: string, name: string): string {
+  const title = namedSubscription(agent, name);
+  return Object.hasOwn(PLAN_SERVICES, agent) ? title.replace(/^Your/, "your") : title;
+}
+
+/**
  * What names an account after its provider: its label, and its id on the
  * gateway whenever the label alone does not tell it apart. No two accounts of
  * a provider ever read the same: below admin there are no labels; an account
@@ -118,6 +127,8 @@ export const PROVIDER_ROW_WORDS = {
   notCheckedYet: "Not checked yet",
   /** A named one's own folder is confirmed signed out: "Signed out", or "Signed out · 1 bot". */
   signedOut: "Signed out",
+  /** One added in Clawtrate and never signed in: this alone, or with its bots, "· 1 bot". */
+  notSignedInYet: "Not signed in yet",
   /** A named one's own program couldn't be reached, so its sign-out isn't confirmed. */
   unreachable: "Clawtrate can’t reach this sign-in.",
   /** A named one's own look finished, and nothing it gave says whether it is signed in. */
@@ -198,6 +209,16 @@ export const PLAN_SERVICES: Readonly<Record<string, string>> = {
   claude: "Claude",
   codex: "ChatGPT",
 };
+
+/** "Your Claude plan", "Your ChatGPT plan"; another agent's by its program's name ("OpenCode"). */
+export const agentPlan = (agent: string): string =>
+  Object.hasOwn(PLAN_SERVICES, agent)
+    ? `Your ${PLAN_SERVICES[agent]} plan`
+    : (ENGINE_AGENT_NAMES[agent] ?? agent);
+
+/** A named one's one name, by its agent and its own name: also for one that is gone. */
+export const namedSubscription = (agent: string, name: string): string =>
+  `${agentPlan(agent)}\u00a0·\u00a0${name}`;
 
 /**
  * On the engine, the line under Create while it is off for want of an account that can answer:

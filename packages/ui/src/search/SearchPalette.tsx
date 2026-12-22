@@ -895,7 +895,7 @@ export function SearchPalette({
       title: string,
     ) => {
       const gone = goneLine(hit.botId, hit.sessionKey, hit.sessionId);
-      const said = openedSaid(title, hitSender(hit), botName(hit.botId), hit.timestamp);
+      const said = openedSaid(title, hitSender(hit, botName), botName(hit.botId), hit.timestamp);
       const open: Opening = {
         rowKey,
         key: hit.sessionKey,
@@ -1164,13 +1164,14 @@ export function SearchPalette({
       const rows: Row[] = newestFirst(hits).map((hit) => {
         const task = taskByKey.get(hit.sessionKey);
         const title = hitTitle(task, reply, hit.sessionKey);
-        const who = messageSender(hitSender(hit), botName(hit.botId));
+        const sender = hitSender(hit, botName);
+        const who = messageSender(sender, botName(hit.botId));
         const snippet = hit.plain ? hit.snippet : snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
         return {
           key: rowKey,
           kind: "message" as const,
-          name: messageRowName(title, hitSender(hit), botName(hit.botId), hit.timestamp, snippet),
+          name: messageRowName(title, sender, botName(hit.botId), hit.timestamp, snippet),
           lead: avatar(hit.botId),
           first: (
             <>

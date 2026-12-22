@@ -1,22 +1,10 @@
 - status
-- region "Computers":
-  - button "Back to settings"
-  - heading "Computers" [level=3]
-  - button "This MacYour bots Bots here work while this Mac is on."
-  - text: Running
-  - button "Add a computer Over SSH, or with a setup code"
-  - button "Phones and other apps Connect a phone to this Mac"
-  - link "Get the iPhone app on TestFlight":
-    - /url: https://testflight.apple.com/join/eHGeScRV
-  - button "Show QR code"
-  - dialog "Add a computer":
-    - heading "Add a computer" [level=2]
-    - button "Close"
-    - paragraph: The name you use with ssh, like homelab or you@server.example.com.
-    - textbox "The name you use with ssh, like homelab or you@server.example.com."
-    - button "Have a setup code?"
-    - button "Add" [disabled]
-    - paragraph: Clawtrate uses your own SSH setup and keeps no keys or passwords.
+- region "Add a computer":
+  - button "Back to Computers"
+  - heading "Add a computer" [level=3]
+  - text: Run your bots on another computer Your bots stay on This Mac. Make a code here, then use it on the other computer.
+  - button "Make a code"
+  - button "Set up over SSH Or connect one with a setup code. Its bots live there."
   - status
 - status
 - dialog "Connect to another computer":
@@ -25,5 +13,6 @@
   - paragraph: Paste the setup code from the computer your bots run on.
   - textbox "Setup code": clawtrate://pair?host=studio.example.net&code=PICTURESONLYABCDEFGH
   - paragraph: It leads to studio.example.net, over an encrypted connection.
+  - status
   - button "Where do I get one?"
   - button "Connect"

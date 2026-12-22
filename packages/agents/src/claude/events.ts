@@ -187,7 +187,13 @@ function resultLinks(output: unknown): unknown {
 function describeTool(
   name: string,
   input: unknown,
-): { kind: WorkItemKind; title: string; detail?: string; changes?: ChangedFile[] } {
+): {
+  kind: WorkItemKind;
+  title: string;
+  detail?: string;
+  changes?: ChangedFile[];
+  reads?: string[];
+} {
   const field = (key: string) => {
     const value = typeof input === "object" && input !== null ? Reflect.get(input, key) : null;
     return typeof value === "string" && value !== "" ? value : undefined;
@@ -215,6 +221,10 @@ function describeTool(
     }
     case "WebSearch":
       return titled("search", field("query"));
+    case "Read": {
+      const path = field("file_path");
+      return { ...titled("tool_call", name), ...(path ? { detail: path, reads: [path] } : {}) };
+    }
     default: {
       const detail = field("file_path") ?? field("url") ?? field("description");
       return { kind: "tool_call", title: name, ...(detail ? { detail } : {}) };

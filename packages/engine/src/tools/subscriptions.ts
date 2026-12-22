@@ -1,8 +1,8 @@
 // The Clawtrate tools of Settings › Subscriptions and a bot's model: a bot lists the subscriptions
-// and their models, moves a bot to another agent, subscription or model, and reads a
-// subscription's models again. Each goes through the one engine command or call the app's own
-// button sends (`agents.look`, `bot.update`), changes only what it names, and reads the result
-// back. No tool takes a key.
+// and their models, moves a bot to another agent, subscription or model, reads a subscription's
+// models again, and adds a named subscription. Each goes through the one engine command or call the
+// app's own button sends (`agents.look`, `bot.update`, `subscription.add`), changes only what it
+// names, and reads the result back. No tool takes a key, or a folder.
 import { z } from "zod";
 import type { BotRow } from "../bots/record.ts";
 import { botNamed } from "./message-bot.ts";
@@ -16,7 +16,7 @@ import {
   type ShellAgent,
   type ShellModel,
 } from "../wire/frames.ts";
-import type { Subscription } from "../subscriptions/record.ts";
+import { botAddRefusal, type Subscription } from "../subscriptions/record.ts";
 import { effortOn, shownList } from "../agents/models.ts";
 
 /** What a model id names for the agent's own choice, as the app's model menus name it. */
@@ -24,7 +24,7 @@ export const OWN_CHOICE = "default";
 
 /** Every refusal these tools give: fixed sentences, none made of a call's input. */
 export const SUBSCRIPTION_REFUSALS = {
-  noPrograms: "Clawtrate doesn't look at agents' programs on this computer.",
+  noPrograms: "Clawtrate doesn't look at agents' programs on the bot's computer.",
   noBot: "No bot has that name. Call list_subscriptions for the bots.",
   noSubscription: "That subscription isn't listed. Call list_subscriptions for the ids.",
   noModel:
@@ -44,6 +44,16 @@ export const ELSEWHERE_REFUSALS = {
     "On another computer, a bot runs only on an agent's own subscription, named by that agent's " +
     "id, such as claude or codex.",
   noModel: "That model isn't on that subscription's list.",
+} as const;
+
+/** add_subscription's own refusals, before the engine's: fixed sentences. */
+export const ADD_TOOL_REFUSALS = {
+  elsewhere: "On another computer, a bot can't add a subscription.",
+  notHere: (agent: BotAgent) =>
+    `${AGENT_NAMES[agent]} isn't on the bot's computer, so a subscription can't be added for it.`,
+  noSignIn: (agent: BotAgent) =>
+    `Clawtrate can't start ${AGENT_NAMES[agent]}'s sign-in on the bot's computer, so a subscription ` +
+    "can't be added for it here.",
 } as const;
 
 /** Why a bot that asks first isn't moved to an agent the engine can't hold to it. */
@@ -81,7 +91,7 @@ function agentListed(programs: ToolPrograms, agent: BotAgent): readonly ShellMod
 }
 
 /** The models `subscription`'s own last look listed; null where it listed none. */
-function ownListed(
+export function ownListed(
   context: ToolContext,
   programs: ToolPrograms,
   subscription: Subscription,
@@ -117,7 +127,7 @@ function modelsSentence(agent: BotAgent, models: readonly ShellModel[]): string 
 function signInWords(state: string | undefined, plan: string | undefined): string {
   if (state === "ready") return plan === undefined ? "signed in" : `signed in (${plan})`;
   if (state === "not-signed-in") return "not signed in";
-  if (state === "not-found") return "its program isn't on this computer";
+  if (state === "not-found") return "its program isn't on the bot's computer";
   return "not checked yet";
 }
 
@@ -377,5 +387,75 @@ export const refreshModels = defineTool({
   },
 });
 
+export const addSubscription = defineTool({
+  name: "add_subscription",
+  description:
+    "Adds a named subscription of claude (Claude Code) or codex (Codex), such as a work account " +
+    "beside the person's own, as Add a subscription in Settings › Subscriptions does: Clawtrate " +
+    "makes a new, empty folder for its sign-in. Use it only when the person asks for one, once a " +
+    "turn, in a turn their own message started. It isn't signed in yet: the person signs it in. " +
+    "It moves no bot and doesn't change where new bots start; once it is signed in, set_bot_model " +
+    "moves a bot onto it. The task shows a line saying you added it, and the person can undo it " +
+    "until it is signed in or a bot runs on it. Returns its name and id once it is added, or why " +
+    "it was refused.",
+  input: {
+    agent: z.enum(["claude", "codex"]).describe("The agent it is for: claude or codex."),
+    name: z
+      .string()
+      .describe(
+        "Its name, as the person gave it, such as Work: one line, at most 60 characters, not " +
+          "another subscription of that agent's.",
+      ),
+  },
+  refusal({ agent, name }, context) {
+    const { programs, botId, taskId, turnId } = context;
+    if (context.elsewhere) return ADD_TOOL_REFUSALS.elsewhere;
+    if (programs === undefined) return SUBSCRIPTION_REFUSALS.noPrograms;
+    // Only what no look changes: one not on this computer may be there by the look `run` makes.
+    const row = agentRow(programs, agent);
+    const seen = row !== undefined && row.state !== "unchecked" && row.state !== "not-found";
+    if (seen && !row.canSignIn) return ADD_TOOL_REFUSALS.noSignIn(agent);
+    return context.record.view((state) =>
+      botAddRefusal(state, { botId, taskId, turnId, agent, name }),
+    );
+  },
+  async run(input, context) {
+    if (context.elsewhere) return refuse(ADD_TOOL_REFUSALS.elsewhere);
+    const programs = need(context);
+    const { agent } = input;
+    // The same look the agents' rows come from, so what it can do here is as it is now.
+    await called(programs, "agents.look", {}, context.signal);
+    const row = agentRow(programs, agent);
+    if (row === undefined || row.state === "not-found")
+      return refuse(ADD_TOOL_REFUSALS.notHere(agent));
+    // Never one that would end at signed out with no way on: as Settings offers it.
+    if (!row.canSignIn) return refuse(ADD_TOOL_REFUSALS.noSignIn(agent));
+    const result = context.commit("subscription.add.bot", {
+      botId: context.botId,
+      taskId: context.taskId,
+      turnId: context.turnId,
+      agent,
+      name: input.name,
+    });
+    if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    const made = result.events.find((event) => event.kind === "subscription.added")?.payload
+      .subscription as { id: string } | undefined;
+    // Read back from the record.
+    const added =
+      made === undefined ? undefined : context.record.view((state) => state.subscription(made.id));
+    if (added === undefined) return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
+    return (
+      `Added ${subscriptionName(added)}, id ${added.id}, in a new, empty folder Clawtrate made ` +
+      "for it. It isn't signed in yet: the person signs it in from Settings › Subscriptions. No " +
+      "bot runs on it."
+    );
+  },
+});
+
 /** The tools of Settings and Computers, each an action there makes (`test/settings-parity.json`). */
-export const SETTINGS_TOOLS: readonly Tool[] = [listSubscriptions, setBotModel, refreshModels];
+export const SETTINGS_TOOLS: readonly Tool[] = [
+  listSubscriptions,
+  setBotModel,
+  refreshModels,
+  addSubscription,
+];

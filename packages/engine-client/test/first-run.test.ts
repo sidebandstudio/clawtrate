@@ -36,6 +36,7 @@ import { connected, engine, manualClock, peer, until } from "./engine.ts";
 
 const SCRIPT = new TextEncoder().encode("#!/bin/sh\nexit 0\n");
 const ARGS = { claude: CLAUDE_SIGN_IN, codex: CODEX_SIGN_IN } as const;
+const HOMES = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME" } as const;
 type Agent = keyof typeof ARGS;
 // Made up: no sign-in page, code or account is real.
 const ADDRESS = "https://claude.ai/oauth/authorize?code=true&state=made-up-address-7f3c";
@@ -65,13 +66,17 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) 
         async signInLaunch(input: {
           env: Readonly<Record<string, string>>;
           cwd: string;
+          home?: string;
           away?: boolean;
         }) {
           const command = await programOnPath(agent, input.env);
           if (command === undefined) return undefined;
+          // A named subscription's folder, as the agents' own launches give it.
+          const own = input.home === undefined ? {} : { [HOMES[agent]]: input.home };
+          const session = { ...input.env, ...own };
           if (input.away !== true)
-            return { command, args: ARGS[agent], cwd: input.cwd, env: { ...input.env } };
-          const env = { ...input.env, BROWSER: SIGN_IN_BROWSER };
+            return { command, args: ARGS[agent], cwd: input.cwd, env: session };
+          const env = { ...session, BROWSER: SIGN_IN_BROWSER };
           return { command, args: CLAUDE_SIGN_IN_AWAY, cwd: input.cwd, env };
         },
         // Codex signs in from another computer the device way.
@@ -302,6 +307,38 @@ describe("the first-run page on the engine", () => {
     expect(row(run.client.state, "codex")?.signingIn).toBe(true);
     expect(run.signIns("claude").map((each) => each.ends)).toEqual([1]);
     expect(run.signIns("codex").map((each) => each.ends)).toEqual([0]);
+  });
+
+  it("#4119: signs a named subscription in by its account, and Stop ends that one alone", async () => {
+    const run = await setUp();
+    run.place("codex");
+    run.opened();
+    await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
+    const { made } = await run.client.command("subscription.add", { agent: "codex", name: "Work" });
+    const profileId = `codex:${made[0]}`;
+    await until(run.client, (state) =>
+      state.accounts.accounts.some((each) => each.id === profileId),
+    );
+    expect(await run.apply({ type: "signInAgent", agent: "codex", profileId })).toEqual({
+      result: "started",
+      id: expect.any(String),
+    });
+    // Its program runs on the subscription's own folder.
+    const [launch] = run.signIns("codex");
+    expect(launch?.env.CODEX_HOME?.endsWith(join("subscriptions", made[0]!))).toBe(true);
+    // The agent's own waits: the engine names the one under way, for the app to say.
+    expect(await run.apply({ type: "signInAgent", agent: "codex" })).toEqual({
+      result: "failed",
+      reason: "signing-in",
+      line: "Codex is already signing in for Work. Finish that first.",
+      subscription: made[0],
+    });
+    await run.apply({ type: "stopAgentSignIn", agent: "codex", profileId });
+    expect(run.signIns("codex").map((each) => each.ends)).toEqual([1]);
+    // An account no longer listed is refused before anything is sent.
+    await expect(
+      run.apply({ type: "signInAgent", agent: "codex", profileId: "codex:gone" }),
+    ).rejects.toThrow("That account isn't listed any more.");
   });
 
   it("on a paired connection, Claude Code's code goes once to its sign-in, and nothing keeps it", async () => {

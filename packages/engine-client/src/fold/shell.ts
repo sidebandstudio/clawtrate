@@ -168,6 +168,8 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
             ...(words(action.tool) ? { tool: action.tool } : {}),
           },
         }),
+    ...(asking.ownerOnly === true && { ownerOnly: true }),
+    ...(asking.live === true && { live: true }),
   };
 }
 
@@ -350,6 +352,9 @@ export function foldShell(
   const sameMachines = JSON.stringify(workMachines) === JSON.stringify(state.workMachines);
   const running = importOf(shell);
   const sameImport = JSON.stringify(running) === JSON.stringify(state.engineImport);
+  // Whether this computer joined another engine, and its last move there.
+  const work = shell.work;
+  const sameWork = JSON.stringify(work) === JSON.stringify(state.engineWork);
   // The local network: whether it is on and listens, and, to the engine's owner alone, why it
   // doesn't and the port it keeps there. Its addresses stay with the engine, and the pin is never
   // in a shell.
@@ -370,15 +375,16 @@ export function foldShell(
     sameAgents &&
     sameImport &&
     sameLan &&
-    sameMachines
+    sameMachines &&
+    sameWork
   )
     return state;
-  // An import that ended leaves the state.
+  // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, workMachines: _machines, ...base } = state;
-  const { engineImport: _ended, ...rest } = base;
+  const { engineImport: _ended, engineWork: _work, ...rest } = base;
   const { lan: _gone, ...connection } = state.connection;
   return {
-    ...(sameImport ? base : rest),
+    ...rest,
     ...(connections && { connections }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     bots,
@@ -386,7 +392,8 @@ export function foldShell(
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
     ...(sameAgents ? {} : { engineAgents: agents }),
-    ...(sameImport || running === undefined ? {} : { engineImport: running }),
+    ...(running && { engineImport: sameImport ? state.engineImport! : running }),
+    ...(work && { engineWork: sameWork ? state.engineWork! : work }),
     ...(sameLan ? {} : { connection: lan ? { ...connection, lan } : connection }),
   };
 }

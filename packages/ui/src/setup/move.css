@@ -1,0 +1,40 @@
+/* Moving this computer's bots, and letting a computer bring its bots here: Bring your bots over's
+   sheet (bring.css), with a count beside Allow. */
+
+.move-warning {
+  width: 14px;
+  height: 14px;
+}
+
+/* A refusal goes under the name and the count, across the row. */
+.move-allow {
+  flex-wrap: wrap;
+}
+
+.move-allow > .form-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+.move-allow .move-count {
+  flex: none;
+  width: 64px;
+  height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-inset);
+  color: var(--text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.move-allow .move-count:focus-visible {
+  outline: 2px solid var(--ring, var(--accent-line));
+  outline-offset: 1px;
+}
+
+/* A filled box: its edges line up with the list's. */
+.bring-sheet p.move-reason {
+  margin: 12px 0 0;
+}

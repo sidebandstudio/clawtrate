@@ -18,7 +18,6 @@ import {
   CARD_WORDS_MAX_CHARS,
   cardText,
   engineToolPrompt,
-  ordinal,
   OWN_TOOLS,
   ROUTINE_DAYS,
   TOOL_SERVER_NAME,
@@ -51,6 +50,11 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
     { bot: "Bo", subscription: "codex", model: "gpt-b" },
     'Change what "Bo" runs on: gpt-b on codex',
   ],
+  [
+    "add_subscription",
+    { agent: "codex", name: "Work" },
+    'Add a subscription of Codex named "Work"',
+  ],
   ["resume_routine", { routine_id: "routine-1" }, "Turn a routine back on"],
   [
     "change_routine_schedule",
@@ -68,7 +72,7 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
     "Change the message of a routine: Check the tide tables.",
   ],
   // The agent as the call wrote it is never shown: the engine's own card names it.
-  ["sign_in_agent", { agent: "codex" }, "Open an agent's sign-in page on this computer"],
+  ["sign_in_agent", { agent: "codex" }, "Open an agent's sign-in page on the bot's computer"],
 ];
 
 /** The tools an engine that asks itself names to the session. */
@@ -158,21 +162,27 @@ describe("a card for one of the engine's tools", () => {
     expect(engineToolPrompt("set_effort", {})).toBe("Change how hard it thinks");
   });
 
-  it("says which task of its own a turn's later start_task is", () => {
-    const ordinals = [1, 2, 3, 4, 5, 11, 12, 13, 21, 22, 23, 101, 111].map(ordinal);
-    expect(ordinals).toEqual(
-      "1st 2nd 3rd 4th 5th 11th 12th 13th 21st 22nd 23rd 101st 111th".split(" "),
-    );
-    const start = (input: Record<string, unknown>) =>
-      engineToolPrompt("start_task", input, { count: 2 });
+  it("says a start_task starts a new task of the bot's own, by its title or its first words", () => {
+    const start = (input: Record<string, unknown>) => engineToolPrompt("start_task", input);
     expect(start({ message: "Tidy the notes.", title: "Notes" })).toBe(
-      "Start a 2nd task of its own this turn: Notes",
+      "Start a new task of its own: Notes",
     );
     expect(start({ message: "Tidy the notes." })).toBe(
-      "Start a 2nd task of its own this turn: Tidy the notes.",
+      "Start a new task of its own: Tidy the notes.",
     );
-    expect(start({})).toBe("Start a 2nd task of its own this turn");
-    expect(engineToolPrompt("start_task", { message: "Tidy" })).toBe("Start task: Tidy");
+    expect(start({})).toBe("Start a new task of its own");
+  });
+
+  it("#4327: says a message_task sends a message to a task of the bot's own, naming it by its title", () => {
+    const send = (input: Record<string, unknown>, taskTitle?: string) =>
+      engineToolPrompt("message_task", input, { ...(taskTitle && { taskTitle }) });
+    expect(send({ task_id: "t-1", message: "Water the beds." }, "Garden plan")).toBe(
+      "Send a message to its task “Garden plan”: Water the beds.",
+    );
+    expect(send({ task_id: "t-1", message: "Water the beds." })).toBe(
+      'Send a message to its task "t-1": Water the beds.',
+    );
+    expect(cardText("message_task", { message: "Water the beds." })).toBeUndefined();
   });
 
   it("still says something with its fields missing, and is never the bare title", () => {
@@ -182,8 +192,9 @@ describe("a card for one of the engine's tools", () => {
     expect(engineToolPrompt("schedule_check_in", {})).toBe("Schedule a routine");
     expect(engineToolPrompt("set_bot_model", {})).toBe("Change what it runs on: a model");
     expect(engineToolPrompt("sign_in_agent", {})).toBe(
-      "Open an agent's sign-in page on this computer",
+      "Open an agent's sign-in page on the bot's computer",
     );
+    expect(engineToolPrompt("add_subscription", {})).toBe("Add a subscription");
     expect(engineToolPrompt("tidy_folder", {})).toBe("Tidy folder, with nothing given");
     for (const tool of [...ASKING.map(([name]) => name), ...OWN_TOOLS, "tidy_folder"]) {
       for (const input of [{}, { x: 1 }, { text: "" }]) {
@@ -236,7 +247,9 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   rename_bot: { name: "Scout" },
   set_bot_picture: { creature: "owl", colour: "teal" },
   start_task: { message: "Tidy the notes." },
+  message_task: { task_id: "task-2", message: "Carry on with the notes." },
   read_task: { task_id: "task-2" },
+  list_tasks: {},
   start_brief: {},
   publish_brief: { title: "Morning", needs_you: [], today: [], overnight: [] },
   propose_brief: { days: [1, 2, 3, 4, 5], time: "08:00", time_zone: "America/New_York" },
@@ -312,8 +325,10 @@ describe("in ask, Claude Code's permission callback", () => {
   it("runs each kept tool of the engine's server with no request", async () => {
     expect([...OWN_TOOLS].sort()).toEqual(Object.keys(KEPT_INPUTS).sort());
     const stand = asking();
+    // Each in a turn of its own: a turn's second task of its own asks.
     for (const [tool, input] of Object.entries(KEPT_INPUTS)) {
-      expect(await decided(stand, named(tool), input, { title: title(tool) })).toBe("allowed");
+      const options = { title: title(tool) };
+      expect(await decided(stand, named(tool), input, options, `turn-${tool}`)).toBe("allowed");
     }
     expect(stand.events).toEqual([]);
   });
@@ -475,23 +490,45 @@ describe("in ask, Claude Code's permission callback", () => {
       // Each is declined, and still counts.
       expect(await start(n)).toMatchObject({
         kind: "approval",
-        prompt: `Start a ${ordinal(n)} task of its own this turn: Task ${n} of this turn.`,
+        prompt: `Start a new task of its own: Task ${n} of this turn.`,
       });
     }
     // The next turn counts from the start again.
     expect(await start(1, "turn-2")).toBe("allowed");
     expect(await start(2, "turn-2")).toMatchObject({
-      prompt: "Start a 2nd task of its own this turn: Task 2 of this turn.",
+      prompt: "Start a new task of its own: Task 2 of this turn.",
     });
     const titled = { message: "Long work", title: "Weekly notes" };
     expect(await decided(stand, named("start_task"), titled, {}, "turn-2")).toMatchObject({
-      prompt: "Start a 3rd task of its own this turn: Weekly notes",
+      prompt: "Start a new task of its own: Weekly notes",
     });
     // With full access every one runs, as before.
     const full = asking(SERVER, false);
     for (let n = 1; n <= MAX_TASKS_A_TURN; n += 1) {
       expect(await decided(full, named("start_task"), { message: "x" })).toBe("allowed");
     }
+  });
+
+  it("#4327: counts message_task with start_task, so only a turn's first of either runs with no card", async () => {
+    const stand = asking();
+    const send = { task_id: "t-1", message: "Water the beds." };
+    const start = { message: "Plan the pots." };
+    expect(await decided(stand, named("start_task"), start)).toBe("allowed");
+    expect(await decided(stand, named("message_task"), send)).toMatchObject({
+      kind: "approval",
+      prompt: 'Send a message to its task "t-1": Water the beds.',
+    });
+    expect(await decided(stand, named("start_task"), start)).toMatchObject({
+      prompt: "Start a new task of its own: Plan the pots.",
+    });
+    // A turn whose first is a message: that one runs with no card, and the start after it asks.
+    expect(await decided(stand, named("message_task"), send, {}, "turn-2")).toBe("allowed");
+    expect(await decided(stand, named("start_task"), start, {}, "turn-2")).toMatchObject({
+      prompt: "Start a new task of its own: Plan the pots.",
+    });
+    // list_tasks never asks, and counts toward nothing.
+    expect(await decided(stand, named("list_tasks"), {}, {}, "turn-3")).toBe("allowed");
+    expect(await decided(stand, named("message_task"), send, {}, "turn-3")).toBe("allowed");
   });
 
   it("runs the kept tools in Claude Code's own order, rules and mode first, with no rule of the person's", async () => {
@@ -527,10 +564,11 @@ describe("in ask, Claude Code's permission callback", () => {
       return decided(stand, toolName, input, {}, turnId);
     };
     for (const [tool, input] of Object.entries(KEPT_INPUTS)) {
-      expect(await use(named(tool), input)).toBe("allowed");
+      // Each in turns of its own: a turn's second task of its own asks.
+      expect(await use(named(tool), input, NONE, `turn-${tool}`)).toBe("allowed");
       // A rule of the person's that asks about the engine's server still puts up no card.
       const asked = { ...NONE, ask: [`mcp__${SERVER}`] };
-      expect(await use(named(tool), input, asked, "turn-2")).toBe("allowed");
+      expect(await use(named(tool), input, asked, `turn-${tool}-2`)).toBe("allowed");
     }
     expect(stand.events).toEqual([]);
     expect(await use(named("message_bot"), { bot: "Ada", message: "Hi" })).toMatchObject({
@@ -818,7 +856,7 @@ describe("in ask, the Codex adapter", () => {
     const [shown] = await playedTurns([turn], true);
     expect(shown).toHaveLength(2);
     expect(shown![0]).toMatchObject({
-      prompt: "Open an agent's sign-in page on this computer",
+      prompt: "Open an agent's sign-in page on the bot's computer",
       ownerOnly: true,
     });
     expect(shown![1]).not.toHaveProperty("ownerOnly");
@@ -837,17 +875,39 @@ describe("in ask, the Codex adapter", () => {
       ],
     ]);
     expect(first!.map((request) => request.prompt)).toEqual(
-      [2, 3, 4, 5].map(
-        (n) => `Start a ${ordinal(n)} task of its own this turn: Task ${n} of this turn.`,
-      ),
+      [2, 3, 4, 5].map((n) => `Start a new task of its own: Task ${n} of this turn.`),
     );
     // The next turn counts from the start again.
     expect(second!.map((request) => request.prompt)).toEqual([
-      "Start a 2nd task of its own this turn: Task 2 of this turn.",
+      "Start a new task of its own: Task 2 of this turn.",
     ]);
   });
 
-  it("with full access counts nothing: Codex asks for none, and one asked is shown as before", async () => {
+  it("#4327: counts message_task with start_task, so only a turn's first of either runs with no card", async () => {
+    const accepted = { action: "accept", content: {}, _meta: null };
+    const send = elicitation("message_task", { task_id: "t-1", message: "Water the beds." });
+    const start = elicitation("start_task", { message: "Plan the pots." });
+    const list = elicitation("list_tasks", {});
+    const [first, second] = await playedTurns([
+      [
+        [list, accepted],
+        [start, accepted],
+        [send, DECLINED],
+      ],
+      [
+        [send, accepted],
+        [start, DECLINED],
+      ],
+    ]);
+    expect(first!.map((request) => request.prompt)).toEqual([
+      'Send a message to its task "t-1": Water the beds.',
+    ]);
+    expect(second!.map((request) => request.prompt)).toEqual([
+      "Start a new task of its own: Plan the pots.",
+    ]);
+  });
+
+  it("with full access counts nothing: Codex asks for none, and one asked is shown in the same words", async () => {
     const start = elicitation("start_task", { message: "Tidy" });
     const [shown] = await playedTurns(
       [
@@ -861,8 +921,8 @@ describe("in ask, the Codex adapter", () => {
       true,
     );
     expect(shown!.map((request) => request.prompt)).toEqual([
-      "Start task: Tidy",
-      "Start task: Tidy",
+      "Start a new task of its own: Tidy",
+      "Start a new task of its own: Tidy",
     ]);
   });
 

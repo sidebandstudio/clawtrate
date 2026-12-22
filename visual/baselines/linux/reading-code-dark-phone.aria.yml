@@ -37,9 +37,12 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
-    - button "Save route.csv": Save
-    - status
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
     - group "You":
       - paragraph: Write up the disk report, and the script you used.
     - toolbar "Actions for your message":

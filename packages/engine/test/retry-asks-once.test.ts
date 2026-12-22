@@ -10,6 +10,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type { EngineRecord } from "../src/index.ts";
 import type { StoredEvent } from "../src/types.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
+import { messageTask } from "../src/tools/message-task.ts";
 import { startTask } from "../src/tools/start-task.ts";
 import {
   MAX_TASKS_PER_TURN,
@@ -51,8 +52,9 @@ function retried() {
     db.close();
   }
   let now = 1000;
-  const commit = (kind: string, payload: Record<string, unknown>) =>
-    record.commit({ id: randomUUID(), kind, payload, at: ++now });
+  // Under the id a tool gives, as the engine's own does: a retry finds what was sent by it.
+  const commit = (kind: string, payload: Record<string, unknown>, id: string = randomUUID()) =>
+    record.commit({ id, kind, payload, at: ++now });
   const ok = (kind: string, payload: Record<string, unknown>) => {
     const result = commit(kind, payload);
     expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
@@ -177,6 +179,12 @@ function retried() {
   };
   return {
     record: () => record,
+    /** Changes a kept row, as an earlier choice of the person's left it. */
+    write: (sql: string) => {
+      const other = new DatabaseSync(path);
+      other.exec(sql);
+      other.close();
+    },
     ok,
     call,
     refusal,
@@ -471,7 +479,7 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
     for (let n = 0; n < MAX_TASKS_PER_TURN; n++) {
       await e.call(a.taskId, retryTurn, messageBot, { bot: "Cy", message: `Part ${n}` });
     }
-    const full = `This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`;
+    const full = `This turn has already started or sent to ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`;
     expect(e.refusal(a.taskId, retryTurn, messageBot, { bot: "Bo", message: "Another" })).toBe(
       full,
     );
@@ -607,6 +615,208 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
   });
 });
 
+describe("a message to a task of the bot's own, on a record (#4327)", () => {
+  const TOO_DEEP = /^This message comes from a chain of 3 tasks/;
+  const WAITS =
+    "That task is waiting to run again after a plan's limit, so nothing can be sent to it now.";
+  const planned = async () => {
+    const e = retried();
+    const a = e.ada();
+    /** A task Ada's turn starts. */
+    const start = async (message: string) => {
+      await e.call(a.taskId, a.turnId, startTask, { handoff: "background", message });
+      return e.started("ada").at(-1)!.id;
+    };
+    /** The task's newest turn, begun. */
+    const next = (taskId: string) => {
+      const turnId = e.record().snapshot(taskId).turns.at(-1)!.id;
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      return turnId;
+    };
+    const finish = (turnId: string) => e.ok("turn.end", { turnId, status: "finished" });
+    const newest = (taskId: string) => e.record().snapshot(taskId).messages.at(-1);
+    return { e, a, start, next, finish, newest };
+  };
+
+  it("#4327: a reply that comes back keeps the depth of the turn that asked, so two tasks and another bot can't go on and on", async () => {
+    const { e, start, next, finish, newest } = await planned();
+    const garden = await start("Plan the garden.");
+    const pots = await start("Plan the pots.");
+    e.end(pots, "finished");
+    const first = next(garden);
+    await e.call(garden, first, messageTask, { task_id: pots, message: "Water the pots." });
+    finish(first);
+    // The turn that message starts asks Bo, and Bo's reply comes back and starts another.
+    const second = next(pots);
+    await e.call(pots, second, messageBot, { bot: "Bo", message: "Which water?" });
+    finish(second);
+    e.end(e.started("bo")[0]!.id, "finished", "Rain water.");
+    expect(newest(pots)).toMatchObject({ text: "Rain water.", fromBot: "bo" });
+    const answered = next(pots);
+    const beds = { task_id: garden, message: "Water the beds." };
+    expect(e.refusal(pots, answered, messageTask, beds)).toBeUndefined();
+    await e.call(pots, answered, messageTask, beds);
+    finish(answered);
+    // One deeper than the turn the reply started, as deep as a chain goes.
+    const deepest = next(garden);
+    const again = { task_id: pots, message: "Water the pots again." };
+    expect(e.refusal(garden, deepest, messageTask, again)).toMatch(TOO_DEEP);
+    await expect(
+      e.call(garden, deepest, messageBot, { bot: "Bo", message: "And now?" }),
+    ).rejects.toThrow(/chain of 3 tasks/);
+    e.restart();
+    expect(e.refusal(garden, deepest, messageTask, again)).toMatch(TOO_DEEP);
+    await expect(e.call(garden, deepest, messageTask, again)).rejects.toThrow(TOO_DEEP);
+    expect(newest(pots)).toMatchObject({ text: "Rain water." });
+  });
+
+  it("#4327: a message to a task whose retry waits is refused, scheduled or queued, and the retry still runs", async () => {
+    const { e, a, start, next, newest } = await planned();
+    const garden = await start("Plan the garden.");
+    e.end(garden, "finished");
+    e.ok("message.send", { taskId: garden, text: "Count the pots." });
+    const failed = next(garden);
+    e.limit(failed);
+    e.ok("turn.retry.schedule", { turnId: failed });
+    const send = { task_id: garden, message: "Water the beds." };
+    const refused = async () => {
+      expect(e.refusal(a.taskId, a.turnId, messageTask, send)).toBe(WAITS);
+      await expect(e.call(a.taskId, a.turnId, messageTask, send)).rejects.toThrow(WAITS);
+      expect(newest(garden)).toMatchObject({ text: "Count the pots." });
+    };
+    await refused();
+    e.ok("turn.retry", { turnId: failed });
+    await refused();
+    const retryTurn = next(garden);
+    expect(e.record().view((state) => state.turn(retryTurn))).toMatchObject({
+      status: "running",
+      retryOf: failed,
+    });
+    // Once the retry runs, a message waits behind it as behind any turn.
+    expect(await e.call(a.taskId, a.turnId, messageTask, send)).toEqual({
+      text: `Sent to task ${garden}.`,
+    });
+  });
+});
+
+describe("a turn retried after a usage limit sends to its own task once (#4327)", () => {
+  const WATER = "Water the beds.";
+  /** Ada's turn, with a task of its own it started, and what it has sent there since. */
+  const gardening = async () => {
+    const e = retried();
+    const a = e.ada();
+    await e.call(a.taskId, a.turnId, startTask, { handoff: "background", message: "Plan it." });
+    const garden = e.started("ada")[0]!.id;
+    const send = (turnId: string, message = WATER, task_id = garden) =>
+      e.call(a.taskId, turnId, messageTask, { task_id, message });
+    const sent = (taskId = garden) =>
+      e
+        .record()
+        .snapshot(taskId)
+        .messages.filter((message) => message.role === "person")
+        .slice(1)
+        .map((message) => message.text);
+    return { e, a, garden, send, sent, told: { text: `Sent to task ${garden}.` } };
+  };
+
+  it("#4327: a retry that makes the same call is told it was sent, and sends nothing, after two retries and a restart too", async () => {
+    const { e, a, send, sent, told } = await gardening();
+    expect(await send(a.turnId)).toEqual(told);
+    e.limit(a.turnId);
+    const once = e.retry(a.turnId);
+    // The words are kept without the blanks at their ends, so they are the same here too.
+    expect(await send(once, `${WATER}\n`)).toEqual(told);
+    e.limit(once);
+    e.restart();
+    expect(await send(e.retry(once))).toEqual(told);
+    expect(sent()).toEqual([WATER]);
+  });
+
+  it("#4327: the same words sent twice on purpose stay two, and a retry finds each once", async () => {
+    const { e, a, send, sent, told } = await gardening();
+    for (let n = 0; n < 2; n++) await send(a.turnId);
+    expect(sent()).toEqual([WATER, WATER]);
+    e.limit(a.turnId);
+    const retryTurn = e.retry(a.turnId);
+    for (let n = 0; n < 2; n++) expect(await send(retryTurn)).toEqual(told);
+    expect(sent()).toHaveLength(2);
+    expect(await send(retryTurn)).toEqual(told);
+    expect(sent()).toHaveLength(3);
+  });
+
+  it("#4327: other words, and the same words to another of its tasks, are sent", async () => {
+    const { e, a, garden, send, sent } = await gardening();
+    await e.call(a.taskId, a.turnId, startTask, { handoff: "background", message: "Tidy." });
+    const shed = e.started("ada").find((task) => task.id !== garden)!.id;
+    await send(a.turnId);
+    e.limit(a.turnId);
+    const retryTurn = e.retry(a.turnId);
+    await send(retryTurn, "Order the seeds.");
+    await send(retryTurn, WATER, shed);
+    expect(sent()).toEqual([WATER, "Order the seeds."]);
+    expect(sent(shed)).toEqual([WATER]);
+  });
+
+  it("#4327: a message a retry finds counts against no limit, and isn't refused when the retry has sent its five or its task was archived", async () => {
+    const { e, a, garden, send, sent, told } = await gardening();
+    await send(a.turnId);
+    e.end(garden, "finished");
+    const run = e.record().snapshot(garden).turns.at(-1)!.id;
+    e.ok("turn.begin", { turnId: run, subscriptionId: "codex" });
+    e.ok("turn.end", { turnId: run, status: "finished" });
+    e.limit(a.turnId);
+    const retryTurn = e.retry(a.turnId);
+    for (let n = 1; n <= MAX_TASKS_PER_TURN; n++) await send(retryTurn, `Part ${n}`);
+    const refusal = (message: string) =>
+      e.refusal(a.taskId, retryTurn, messageTask, { task_id: garden, message });
+    expect(refusal("Another")).toMatch(/^This turn has already started or sent to 5 tasks/);
+    e.ok("task.archive", { taskId: garden, stop: true });
+    // Asking leaves the message to be found: the call after it still finds it.
+    expect(refusal(WATER)).toBeUndefined();
+    const before = sent();
+    expect(await send(retryTurn)).toEqual(told);
+    expect(sent()).toEqual(before);
+  });
+
+  it("#4327: a message a retry finds leaves the retry all its five", async () => {
+    const { e, a, send, sent } = await gardening();
+    await send(a.turnId);
+    e.limit(a.turnId);
+    const retryTurn = e.retry(a.turnId);
+    await send(retryTurn);
+    for (let n = 1; n <= MAX_TASKS_PER_TURN; n++) await send(retryTurn, `Part ${n}`);
+    expect(sent()).toHaveLength(1 + MAX_TASKS_PER_TURN);
+  });
+
+  it("#4327: a message taken back before its run began, or whose run stopped on a usage limit too, is sent again", async () => {
+    const { e, a, garden, send, sent } = await gardening();
+    const lastRun = () => e.record().snapshot(garden).turns.at(-1)!.id;
+    await send(a.turnId, "Order the seeds.");
+    e.ok("turn.stop", { turnId: lastRun() });
+    expect(sent()).toEqual([]);
+    e.end(garden, "finished");
+    await send(a.turnId);
+    e.ok("turn.begin", { turnId: lastRun(), subscriptionId: "codex" });
+    e.limit(lastRun());
+    e.limit(a.turnId);
+    const retryTurn = e.retry(a.turnId);
+    await send(retryTurn, "Order the seeds.");
+    await send(retryTurn);
+    expect(sent()).toEqual([WATER, "Order the seeds.", WATER]);
+  });
+
+  it("#4327: Try again on a failed run is no retry, so its run sends the message again", async () => {
+    const { e, a, send, sent } = await gardening();
+    await send(a.turnId);
+    e.limit(a.turnId);
+    e.ok("message.send", { taskId: a.taskId, text: "Find out what broke the logs" });
+    const fresh = e.record().snapshot(a.taskId).turns.at(-1)!.id;
+    e.ok("turn.begin", { turnId: fresh, subscriptionId: "codex" });
+    await send(fresh);
+    expect(sent()).toEqual([WATER, WATER]);
+  });
+});
+
 describe("a message reads Replied only once the bot that asked was given the reply (#3844)", () => {
   const WAITS = { bot: "Bo", message: ASK, wait: true };
   /** What the item of the call that started `taskId` says of the reply. */
@@ -694,5 +904,207 @@ describe("a message reads Replied only once the bot that asked was given the rep
     expect(says(e, bo)).toBeUndefined();
     expect((await e.call(a.taskId, e.retry(a.turnId), messageBot, WAITS)).text).toBe("Build 41.");
     expect(says(e, bo)).toBe("replied");
+  });
+});
+
+describe("the reply to a call whose wait ended before it came (#4259)", () => {
+  type Retried = ReturnType<typeof retried>;
+  const input = { bot: "Bo", message: ASK, wait: true };
+  /** Ada's waiting call to Bo in `turnId`, given up by its program while the turn goes on. */
+  const giveUp = async (e: Retried, taskId: string, turnId: string) => {
+    const cut = new AbortController();
+    const call = e.call(taskId, turnId, messageBot, input, cut.signal);
+    cut.abort();
+    return call;
+  };
+  /** Ada's run, still going on after its program gave up its waiting call to Bo. */
+  const gaveUp = async () => {
+    const e = retried();
+    const a = e.ada();
+    await giveUp(e, a.taskId, a.turnId);
+    const bo = e.started("bo")[0]!.id;
+    return { e, a, bo };
+  };
+  /** A retry of Ada's run, which stopped on a usage limit while its call waited for Bo. */
+  const retriedWait = async () => {
+    const e = retried();
+    const a = e.ada();
+    const cut = new AbortController();
+    const first = e.call(a.taskId, a.turnId, messageBot, input, cut.signal);
+    e.limit(a.turnId);
+    cut.abort();
+    await first;
+    return { e, a, bo: e.started("bo")[0]!.id, retryTurn: e.retry(a.turnId) };
+  };
+  /** Bo's replies in Ada's chat, and how many runs her task has had. */
+  const chat = (e: Retried, taskId: string) => {
+    const { messages, turns } = e.record().snapshot(taskId);
+    const replies = messages.filter((message) => message.fromBot === "bo");
+    return { replies: replies.map((message) => message.text), runs: turns.length };
+  };
+  const LATE = { replies: ["Build 41."], runs: 1 };
+
+  it.each([
+    ["the run limit stops", "turn.limit"],
+    ["the person stops", "turn.stop"],
+  ])(
+    "#4259: a run that gave up its wait and that %s gets the reply with no run, while it stops or after",
+    async (_, stop) => {
+      for (const comes of ["while it stops", "after"]) {
+        const { e, a, bo } = await gaveUp();
+        e.ok("turn.begin", { turnId: e.firstTurn(bo), subscriptionId: "codex" });
+        e.ok(stop, { turnId: a.turnId });
+        // Bo's run goes on to its end, also when the person's Stop asked it to stop.
+        if (comes === "while it stops") e.end(bo, "finished", "Build 41.");
+        e.ok("turn.end", { turnId: a.turnId, status: "stopped" });
+        if (comes === "after") e.end(bo, "finished", "Build 41.");
+        expect(chat(e, a.taskId), comes).toEqual(LATE);
+      }
+    },
+  );
+
+  it("#4259: a stop of a later run leaves the reply its own run", async () => {
+    const { e, a, bo } = await gaveUp();
+    e.ok("turn.end", { turnId: a.turnId, status: "finished" });
+    e.ok("message.send", { taskId: a.taskId, text: "And the pictures?" });
+    const later = e.record().snapshot(a.taskId).turns.at(-1)!.id;
+    e.ok("turn.begin", { turnId: later, subscriptionId: "codex" });
+    e.ok("turn.limit", { turnId: later });
+    e.end(bo, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual({ replies: ["Build 41."], runs: 3 });
+  });
+
+  it("#4259: a run that gave up its wait and then stops on a plan's limit gets the reply with no run, and the person can still have it tried again", async () => {
+    const { e, a, bo } = await gaveUp();
+    e.limit(a.turnId);
+    e.end(bo, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual(LATE);
+
+    const retryTurn = e.retry(a.turnId);
+    const given = e.record().view((state) => state.lateReplies(retryTurn));
+    expect(given.map((message) => message.text)).toEqual(["Build 41."]);
+    expect(chat(e, a.taskId)).toEqual({ replies: ["Build 41."], runs: 2 });
+  });
+
+  it("#4259: a retry of a run that gave up its wait waits for the same reply, and its call gets it", async () => {
+    const { e, a, bo } = await gaveUp();
+    e.limit(a.turnId);
+    const retryTurn = e.retry(a.turnId);
+    const again = e.call(a.taskId, retryTurn, messageBot, input);
+    e.end(bo, "finished", "Build 41.");
+    expect(await again).toEqual({ text: "Build 41." });
+    expect(e.started("bo")).toHaveLength(1);
+    expect(chat(e, a.taskId)).toEqual({ replies: [], runs: 2 });
+  });
+
+  it("#4259: a run that gave up its wait and then fails gets the reply with no run", async () => {
+    const { e, a, bo } = await gaveUp();
+    const failure = { failureKind: "other", failureMessage: "It broke." };
+    e.ok("turn.end", { turnId: a.turnId, status: "failed", ...failure });
+    e.end(bo, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual(LATE);
+  });
+
+  it("#4259: a run that gave up its wait and that a restart ends gets the reply with no run", async () => {
+    const { e, a, bo } = await gaveUp();
+    e.ok("turn.hand", { turnId: a.turnId });
+    e.restart();
+    e.ok("turns.recover", {});
+    expect(e.record().snapshot(a.taskId).turns).toMatchObject([{ status: "stopped" }]);
+    e.end(bo, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual(LATE);
+  });
+
+  it("#4259: a person who stops a retry ends its wait at once, and the reply comes with no run", async () => {
+    const { e, a, bo, retryTurn } = await retriedWait();
+    // Its program leaves the call open. The Stop leaves Bo at work, as the retry didn't ask it.
+    const waiting = e.call(a.taskId, retryTurn, messageBot, input);
+    e.ok("turn.stop", { turnId: retryTurn });
+    expect((await waiting).text).toMatch(/did not come in time/);
+    e.end(bo, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual({ replies: ["Build 41."], runs: 2 });
+    e.ok("turn.end", { turnId: retryTurn, status: "stopped" });
+    expect(chat(e, a.taskId)).toEqual({ replies: ["Build 41."], runs: 2 });
+  });
+
+  it("#4259: a retry that gave up its wait and that the person stops gets the reply with no run", async () => {
+    for (const comes of ["while it stops", "after"]) {
+      const { e, a, bo, retryTurn } = await retriedWait();
+      await giveUp(e, a.taskId, retryTurn);
+      e.ok("turn.stop", { turnId: retryTurn });
+      if (comes === "while it stops") e.end(bo, "finished", "Build 41.");
+      e.ok("turn.end", { turnId: retryTurn, status: "stopped" });
+      if (comes === "after") e.end(bo, "finished", "Build 41.");
+      expect(chat(e, a.taskId), comes).toEqual({ replies: ["Build 41."], runs: 2 });
+    }
+  });
+
+  it("#4259: a run that answers a reply and gives up its own wait gets that reply with no run, so none follows another on and on", async () => {
+    const e = retried();
+    const a = e.ada();
+    await e.call(a.taskId, a.turnId, messageBot, { bot: "Bo", message: "Check the tides." });
+    e.ok("turn.end", { turnId: a.turnId, status: "finished" });
+    e.end(e.started("bo")[0]!.id, "finished", "High at noon.");
+    // Bo's reply starts Ada's second run, which asks Bo again and gives that call up.
+    const answering = e.record().snapshot(a.taskId).turns.at(-1)!.id;
+    expect(answering).not.toBe(a.turnId);
+    e.ok("turn.begin", { turnId: answering, subscriptionId: "codex" });
+    await giveUp(e, a.taskId, answering);
+    e.ok("turn.end", { turnId: answering, status: "finished" });
+    e.end(e.started("bo")[1]!.id, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual({ replies: ["High at noon.", "Build 41."], runs: 2 });
+  });
+
+  it.each([
+    [
+      "its bot has no subscription chosen",
+      "UPDATE bots SET subscription_chosen = 0 WHERE id = 'ada'",
+      "Build 41.",
+    ],
+    [
+      "it starts with a command its bot's agent doesn't take",
+      `UPDATE bots SET agent = 'copilot', subscription = 'copilot', model = 'one',
+         model_subscription = 'copilot' WHERE id = 'ada'`,
+      "/build 41",
+    ],
+  ])("#4259: a reply that can't start a run is still in the chat: %s", async (_, change, reply) => {
+    const { e, a, bo } = await gaveUp();
+    e.write(change);
+    e.end(bo, "finished", reply);
+    expect(chat(e, a.taskId)).toEqual({ replies: [reply], runs: 1 });
+  });
+
+  it("#4259: a reply that has its own run already is left to it, and comes to the chat once", async () => {
+    const e = retried();
+    const a = e.ada();
+    // Its program is gone when the reply comes, and the engine closes under it below.
+    void e.call(a.taskId, a.turnId, messageBot, input).catch(() => undefined);
+    const bo = e.started("bo")[0]!.id;
+    e.limit(a.turnId);
+    const retryTurn = e.retry(a.turnId);
+    // Bo is done just as the retry's program gives the call up: the reply starts a run behind it.
+    e.end(bo, "finished", "Build 41.");
+    e.ok("handoff.late", { taskId: bo, back: true });
+    const once = { replies: ["Build 41."], runs: 3 };
+    expect(chat(e, a.taskId)).toEqual(once);
+
+    e.restart();
+    e.ok("handoff.late", { taskId: bo, back: true });
+    expect(chat(e, a.taskId)).toEqual(once);
+    // A call that finds it now has nothing to wait for.
+    expect(await giveUp(e, a.taskId, retryTurn)).toEqual({ text: `Started task ${bo} of Bo.` });
+    expect(chat(e, a.taskId)).toEqual(once);
+  });
+
+  it("#4259: a wait goes on when its own run ends as it should, and the call gets the reply", async () => {
+    const e = retried();
+    const a = e.ada();
+    const waiting = e.call(a.taskId, a.turnId, messageBot, input);
+    const bo = e.started("bo")[0]!.id;
+    // A helper of the bot's can still wait in the background.
+    e.ok("turn.end", { turnId: a.turnId, status: "finished" });
+    e.end(bo, "finished", "Build 41.");
+    expect(await waiting).toEqual({ text: "Build 41.", startedTaskId: bo });
+    expect(chat(e, a.taskId)).toEqual({ replies: [], runs: 1 });
   });
 });

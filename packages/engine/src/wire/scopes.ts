@@ -50,6 +50,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "subscription.add": "manage",
   "subscription.rename": "manage",
   "subscription.remove": "manage",
+  // A bot's add, which its tool alone makes (`subscription.add.bot`), undone from its line.
+  "subscription.add.undo": "manage",
   "subscription.default.set": "manage",
   // It lets a program run on a folder again: the owner's own press, never a paired device's.
   "subscription.home.confirm": "owner",
@@ -85,6 +87,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   // What a bot has of what a person gave it, and the text of one file it was given (#3857).
   "bot.references": "read",
   "bot.reference": "read",
+  // How the files an answer read stand now, for those named alone (#3867).
+  "bot.references.check": "read",
   // What a bot gets when its next turn starts in a task: its memory and instructions among it.
   "task.context": "read",
   "bot.picture": "read",
@@ -93,6 +97,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "task.history": "read",
   // What the task's bot handed over with send_file, newest first: names, types and sizes.
   "task.handed": "read",
+  // Every message between the task's bot and one other that the task's own requests started.
+  "task.exchange": "read",
   // One step of a turn, with its detail as kept: what a snapshot carries of a newer one.
   "task.item": "read",
   // They read another product's folder on this computer.
@@ -213,6 +219,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "machine.remove": "manage",
   // Lets a linked machine bring its own engine's bots here for a while: a person's consent here.
   "machine.move.allow": "manage",
+  // Moves this engine's bots to the engine this computer joined, and drops them here.
+  "bots.move": "manage",
   // A device's own push address, set or cleared by that device's socket alone.
   "device.push.set": "read",
   "device.push.clear": "read",

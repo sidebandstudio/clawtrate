@@ -267,6 +267,7 @@ describe("what the engine gets of the person's computer", () => {
         expect(given).not.toHaveProperty("setUp");
         expect(given).not.toHaveProperty("tunnel");
         expect(given).not.toHaveProperty("lan");
+        expect(given).not.toHaveProperty("workHome");
         expect(real.realEngineOptions).not.toHaveBeenCalled();
         expect(real.setUpStarter).not.toHaveBeenCalled();
         expect(real.tailscaleStarter).not.toHaveBeenCalled();
@@ -274,7 +275,7 @@ describe("what the engine gets of the person's computer", () => {
       }
   });
 
-  it("is the person's home to import from, installs and sign-ins there, their tunnel program and the local network, for a person's own launch", () => {
+  it("is the person's home to import from, installs and sign-ins there, their tunnel program, their work home and the local network, for a person's own launch", () => {
     const real = fakes();
     const env = { HOME: "/the-person" };
     const given = fromThisComputer(engineReachesHome("production"), env, programs, real, "darwin");
@@ -288,14 +289,16 @@ describe("what the engine gets of the person's computer", () => {
       trash: { platform: "darwin", home: "/the-person", env: {} },
       setUp: { home: "/the-person", start: real.setUpStarter.mock.results[0]!.value },
       tunnel: real.tailscaleStarter.mock.results[0]!.value,
+      workHome: "/the-person/.clawtrate-work",
       lan: real.realLan.mock.results[0]!.value,
     });
   });
 
-  it("gives Windows no local network, which the engine can't listen on there", () => {
+  it("gives Windows no local network, which the engine can't listen on there, and no work home", () => {
     const real = fakes();
     const given = fromThisComputer(engineReachesHome("production"), {}, programs, real, "win32");
     expect(given).not.toHaveProperty("lan");
+    expect(given).not.toHaveProperty("workHome");
     expect(real.realLan).not.toHaveBeenCalled();
   });
 

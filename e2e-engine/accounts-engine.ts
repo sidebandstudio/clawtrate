@@ -22,8 +22,10 @@ import { sealedComputerStore, withOtherComputer } from "../apps/desktop/src/host
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import {
+  CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,
   CLAUDE_SIGN_IN_AWAY,
+  CODEX_HOME_VARIABLE,
   CODEX_SIGN_IN,
   programOnPath,
   ScriptedAgent,
@@ -70,7 +72,7 @@ export type SignInHere = {
   args: readonly string[];
   /** The engine ended it, as Stop does. */
   stopped: boolean;
-  /** The person signs in to `agent` on its page, and its program ends. */
+  /** The person signs in to `agent` (or the named subscription it was for) on its page, and its program ends. */
   finish(agent: Agent): void;
 };
 /** The script a turn plays instead of saying `REPLY`, by its text; undefined for the usual one. */
@@ -80,6 +82,8 @@ export type Play = (text: string) => ScriptStep[] | undefined;
  * `models` lets a check list models for each agent. Each agent uses its default otherwise.
  * `google` supplies the engine's stand-in for Google sign-in and Gmail. `signInHere` lets a
  * sign-in on this computer start, by a stand-in; without it, one that tries to throws.
+ * `namedSignedIn`: whether a named subscription's folder is found signed in before the check signs
+ * it in; it is unless false.
  */
 export async function startAccountsEngine(
   signedIn: Record<Agent, boolean>,
@@ -87,10 +91,12 @@ export async function startAccountsEngine(
     models = {},
     google,
     signInHere = false,
+    namedSignedIn = true,
   }: {
     models?: Partial<Record<Agent, readonly AgentModel[]>>;
     google?: GoogleOptions;
     signInHere?: boolean;
+    namedSignedIn?: boolean;
   } = {},
 ) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "accounts-engine-")));
@@ -102,6 +108,8 @@ export async function startAccountsEngine(
     chmodSync(join(path, program), 0o755);
   }
   const signed = { ...signedIn };
+  /** The named subscriptions' folders the check has signed in. */
+  const namedIn = new Set<string>();
   const opened: Opened[] = [];
   const asked: SignInAsked[] = [];
   const sessions: SessionGiven[] = [];
@@ -118,22 +126,29 @@ export async function startAccountsEngine(
   const adapterFor = (kind: string): AgentAdapter => ({
     kind: "scripted",
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
-    // A named subscription's folder is signed in; the default is as the check says.
+    // A named subscription's folder is signed in, unless `namedSignedIn` is false until the check
+    // signs it in; the default is as the check says.
     look: async (input) => ({
       found: true,
-      signedIn: input.home !== undefined || signed[kind as Agent] === true,
+      signedIn:
+        input.home !== undefined
+          ? namedSignedIn || namedIn.has(input.home)
+          : signed[kind as Agent] === true,
       ...(models[kind as Agent] ? { models: models[kind as Agent] } : {}),
     }),
     async signInLaunch(input) {
       asked.push({ agent: kind, home: input.home, away: input.away === true });
       const command = await programOnPath(kind, input.env);
       if (command === undefined) return undefined;
+      // A named subscription's folder, as the agents' own launches give it.
+      const variable = kind === "claude" ? CLAUDE_HOME_VARIABLE : CODEX_HOME_VARIABLE;
+      const env = { ...input.env, ...(input.home !== undefined && { [variable]: input.home }) };
       if (input.away !== true) {
         const args = kind === "claude" ? CLAUDE_SIGN_IN : CODEX_SIGN_IN;
-        return { command, args, cwd: input.cwd, env: { ...input.env } };
+        return { command, args, cwd: input.cwd, env };
       }
-      const env = { ...input.env, BROWSER: SIGN_IN_BROWSER };
-      return { command, args: CLAUDE_SIGN_IN_AWAY, cwd: input.cwd, env };
+      const away = { ...env, BROWSER: SIGN_IN_BROWSER };
+      return { command, args: CLAUDE_SIGN_IN_AWAY, cwd: input.cwd, env: away };
     },
     // Codex signs in from another computer the device way.
     ...(kind === "codex"
@@ -197,6 +212,8 @@ export async function startAccountsEngine(
   /** A sign-in on this computer: nothing opens, and it ends when the check or the engine says. */
   const startHere = ({ command, args }: { command: string; args: readonly string[] }) => {
     if (!signInHere) throw new Error("nothing is installed or signed in here");
+    // The folder its launch was asked for, just before it starts: a named one's, or none.
+    const folder = asked.at(-1)?.home;
     let ended!: (end: SetUpEnd) => void;
     const exited = new Promise<SetUpEnd>((resolve) => (ended = resolve));
     const kept: SignInHere = {
@@ -204,7 +221,8 @@ export async function startAccountsEngine(
       args,
       stopped: false,
       finish(agent) {
-        signed[agent] = true;
+        if (folder === undefined) signed[agent] = true;
+        else namedIn.add(folder);
         ended({ code: 0, signal: null, started: true });
       },
     };

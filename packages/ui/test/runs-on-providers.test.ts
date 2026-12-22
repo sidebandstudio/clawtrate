@@ -2,7 +2,8 @@
 // the shell as the engine's client folds it: each subscription by its agent and its name or plan,
 // the tightest limit and its reset, amber when signed out or nearly used up, the one new bots start
 // on as the record marks it, where a removed one's bots move, and nothing drawn for what the engine
-// does not say (the account's address, Add, Sign in, Usage).
+// does not say (the account's address, Sign in, Usage). Add a subscription shows only where the
+// engine can start that agent's sign-in.
 import {
   emptyActivity,
   initialState,
@@ -22,10 +23,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { foldUsage } from "../../engine-client/src/fold/usage.ts";
-import { SUBSCRIPTION_NAME_MAX_CHARS } from "../../engine/src/subscriptions/record.ts";
+import { NAME_IN_USE, SUBSCRIPTION_NAME_MAX_CHARS } from "../../engine/src/subscriptions/record.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { RunsOnSheet } from "../src/bots/RunsOnSubscription.tsx";
 import {
+  addRefusedWords,
   botNames,
   botsWord,
   limitLine,
@@ -33,6 +35,7 @@ import {
   movesTo,
   nameProblem,
   namesInLine,
+  providerRowState,
   resetWords,
   RUNS_ON_WORDS,
   signedOutLine,
@@ -392,7 +395,7 @@ describe("the sheet a bot moves from", () => {
     expect(html).toContain(
       "Otto moves from its next task. A task that's running finishes where it started.",
     );
-    // Adding one is a later piece: no row for it yet.
+    // Adding one is Settings' alone: the sheet has no row for it.
     expect(html).not.toContain("Add a subscription");
   });
 });
@@ -565,6 +568,133 @@ describe("Settings › Providers", () => {
     expect(signIns(providersOf(otherOnly))).toEqual([null, null, null, null]);
   });
 
+  it("#4119: a named one signed out has Sign in on its row, and its page opens on its sign-in, until it is signed in", () => {
+    const owner = { ...connection, scopes: ["read", "operate", "manage", "owner"] };
+    /**
+     * Codex's "Side" as its own look found it, Codex's own signed in, and both agents' sign-ins
+     * startable unless said.
+     */
+    const side = (change: Partial<GatewayAccount>, canSignIn = true) => {
+      const state = folded();
+      const accounts = state.accounts.accounts.map((each) =>
+        each.id === "codex:side"
+          ? { ...each, ...change }
+          : each.id === "codex:codex"
+            ? { ...each, status: "ok" as const }
+            : each,
+      );
+      const rows = agentRows([
+        ["claude", "ready"],
+        ["codex", "ready"],
+      ]).map((each) => (each.agent === "codex" ? { ...each, canSignIn } : each));
+      return { ...state, accounts: { ...state.accounts, accounts }, engineAgents: rows };
+    };
+    const pageOf = (state: ClawtrateState, on: ConnectionState = owner) =>
+      draw(
+        state,
+        createElement(Settings, {
+          connection: on,
+          info,
+          accounts: state.accounts,
+          bots: BOTS,
+          waitingMessages: "",
+          initialSection: "accounts",
+          initialAccount: "codex:side",
+          updateReading: {} as never,
+          onClose: () => {},
+        }),
+      );
+    const card = 'data-testid="subscription-sign-in"';
+    const out = side({ ownSignIn: "not-signed-in" });
+    // Its row's Sign in opens its page, where the card is, first and alone.
+    expect(signIns(providersOf(out, owner))).toEqual([null, null, null, "filled"]);
+    const html = pageOf(out);
+    expect(html).toMatch(
+      /data-testid="subscription"[^>]*>\s*<div[^>]*data-testid="subscription-sign-in"/,
+    );
+    expect(html).toContain("Sign in with the account for Side.");
+    expect(html).toContain("Codex opens its sign-in page in your browser.");
+    // On another computer, by code, as first run signs in there.
+    expect(pageOf(out, { ...owner, scopes: ["read", "operate", "manage"] })).toContain(
+      "Sign in with a code on OpenAI's page.",
+    );
+    // Not checked yet: on its page, not on its row.
+    const unchecked = side({ ownSignIn: "unchecked" });
+    expect(signIns(providersOf(unchecked, owner))).toEqual([null, null, null, null]);
+    expect(pageOf(unchecked)).toContain(card);
+    // Signed in, its folder moved, its agent's sign-in the engine can't start, or a connection
+    // that may not: no card and no Sign in.
+    for (const [state, on] of [
+      [side({ ownSignIn: "ready" }), owner],
+      [side({ ownSignIn: "not-signed-in", homeChanged: true }), owner],
+      [side({ ownSignIn: "not-signed-in" }, false), owner],
+      [out, { ...owner, canManage: false }],
+    ] as const) {
+      expect(pageOf(state, on)).not.toContain(card);
+      expect(signIns(providersOf(state, on))).toEqual([null, null, null, null]);
+    }
+  });
+
+  it("#4119: one added and never signed in says so in grey, until a bot waits on it; one signed in once says Signed out", () => {
+    const state = folded();
+    const side = byId(state, "codex:side");
+    const said = (change: Partial<GatewayAccount>, bots = 0) => {
+      const { line, warn } = providerRowState({ ...side, ...change }, [], bots, "this Mac", NOW);
+      return [line, warn];
+    };
+    const never = { neverSignedIn: true } as const;
+    expect(said({ ...never, ownSignIn: "not-signed-in" })).toEqual(["Not signed in yet.", false]);
+    expect(said({ ...never, ownSignIn: "unchecked" })).toEqual(["Not signed in yet.", false]);
+    expect(said({ ...never, ownSignIn: "not-signed-in" }, 1)).toEqual([
+      "Not signed in yet · 1 bot",
+      true,
+    ]);
+    expect(said({ ownSignIn: "not-signed-in" })).toEqual(["Signed out", true]);
+    expect(said({ ...never, ownSignIn: "ready" })[0]).not.toContain("Not signed in");
+    // A sign-in it can't reach, or a moved folder, isn't known to be missing.
+    const unreachable = { ownSignIn: "not-signed-in", ownSignedOutBecause: "unreachable" } as const;
+    expect(said({ ...never, ...unreachable })[0]).toBe("Clawtrate can’t reach this sign-in.");
+    expect(said({ ...never, homeChanged: true })[0]).toBe(RUNS_ON_WORDS.homeChanged);
+  });
+
+  it("#4119: offers Add a subscription only where the engine can start Claude Code's or Codex's sign-in", () => {
+    const add = 'data-page="add-subscription"';
+    const html = providersOf(codexOut());
+    expect(html).toContain(add);
+    expect(html).toContain(">Add a subscription<");
+    // A Windows engine starts no sign-in: its rows say so.
+    const windows = {
+      ...folded(),
+      engineAgents: agentRows([
+        ["claude", "ready"],
+        ["codex", "ready"],
+      ]).map((each) => ({ ...each, canSignIn: false })),
+    };
+    expect(providersOf(windows)).not.toContain(add);
+    // Neither program is on the computer; or only an agent that runs on its default alone.
+    const missing = {
+      ...folded(),
+      engineAgents: agentRows([
+        ["claude", "not-found"],
+        ["codex", "not-found"],
+        ["opencode", "ready"],
+      ]),
+    };
+    expect(providersOf(missing)).not.toContain(add);
+    // One that may not change subscriptions is offered nothing.
+    expect(providersOf(codexOut(), { ...connection, canManage: false })).not.toContain(add);
+  });
+
+  it("#4119: an Add refused for a name in use says whose it is; any other refusal is the engine's own words", () => {
+    const said = (refusal: string, listed = ["Home", "Work"]) =>
+      addRefusedWords(refusal, "Claude plan", " work ", listed);
+    expect(said(NAME_IN_USE)).toBe("You already have a Claude plan called Work.");
+    // Not on the list yet: only the engine knows it.
+    expect(said(NAME_IN_USE, ["Home"])).toBe(NAME_IN_USE);
+    const other = "The subscription's folder couldn't be made.";
+    expect(said(other)).toBe(other);
+  });
+
   it("draws nothing the engine doesn't give yet", () => {
     const html = settings();
     for (const missing of [
@@ -668,12 +798,18 @@ describe("where new bots start, and where a removed one's bots move", () => {
     expect(botNames(["Juniper", "Otto"])).toBe("Juniper, Otto");
   });
 
+  it("#4119: the removal question names the machine the folder is on, not this computer", () => {
+    expect(RUNS_ON_WORDS.keepsFolders("Ben's Mac")).toBe(
+      "Clawtrate keeps folders that may contain your files. Sign-in data may stay on Ben's Mac.",
+    );
+  });
+
   it("asks once before removing, in its own words", () => {
     expect(RUNS_ON_WORDS.removeAsk).toBe("Remove…");
     expect(RUNS_ON_WORDS.removeTitle("Your Claude plan\u00a0·\u00a0Work")).toBe(
       "Remove Your Claude plan\u00a0·\u00a0Work?",
     );
-    expect(RUNS_ON_WORDS.keepsFolders).toBe(
+    expect(RUNS_ON_WORDS.keepsFolders("this computer")).toBe(
       "Clawtrate keeps folders that may contain your files. Sign-in data may stay on this computer.",
     );
     // What became of the folder, one line an outcome, on the machine named: none says signed out.
@@ -766,7 +902,7 @@ describe("a subscription whose folder moved or changed", () => {
   });
 
   const line =
-    "Work's folder has moved or changed, so this didn't run. Confirm it under Providers.";
+    "Work's folder has moved or changed, so this didn't run. Confirm it under Subscriptions.";
   /** Juniper's chat with one run that failed as `error` says. */
   const failedCard = (state: ClawtrateState, error: Run["error"]) => {
     const run = {

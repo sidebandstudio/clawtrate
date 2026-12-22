@@ -65,7 +65,7 @@ function record(mark: Pick<AgentRequest, "ownerOnly">): TaskRecord {
         taskId: TASK,
         turnId: "turn-1",
         kind: "approval",
-        prompt: "Open Codex's sign-in page on this computer",
+        prompt: "Open Codex's sign-in page on the bot's computer",
         options: [
           { id: "allow_once", label: "Allow" },
           { id: "decline", label: "Decline" },

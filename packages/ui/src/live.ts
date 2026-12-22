@@ -140,6 +140,8 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["start_task", ["start a task", "Starting a task", "Started a task"]],
   ["message_bot", ["message a bot", "Messaging a bot", "Messaged a bot"]],
   ["read_task", ["read a task", "Reading a task", "Read a task"]],
+  ["list_tasks", ["list tasks", "Listing tasks", "Listed tasks"]],
+  ["message_task", ["message a task", "Messaging a task", "Messaged a task"]],
   ["schedule_check_in", ["schedule a routine", "Scheduling a routine", "Scheduled a routine"]],
   ["list_routines", ["list routines", "Listing routines", "Listed routines"]],
   ["pause_routine", ["pause a routine", "Pausing a routine", "Paused a routine"]],
@@ -170,6 +172,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     "refresh_models",
     ["read the models again", "Reading the models again", "Read the models again"],
   ],
+  ["add_subscription", ["add a subscription", "Adding a subscription", "Added a subscription"]],
   ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
@@ -213,6 +216,7 @@ const TITLED: Record<string, [running: string, done: string]> = {
   remove_routine: ["Removing", "Removed"],
   make_bot: ["Creating", "Created"],
   read_task: ["Reading task", "Read task"],
+  message_task: ["Messaging task", "Messaged task"],
   remember: ["Remembering", "Remembered"],
   forget: ["Forgetting", "Forgot"],
   replace_memory: ["Updating", "Updated"],
@@ -297,6 +301,8 @@ const TOOL_NOUNS: Record<string, string> = {
   preview_page: "A page",
   render_page: "An HTML page",
   read_task: "A task",
+  list_tasks: "Tasks",
+  message_task: "A task",
   schedule_check_in: "A routine",
   list_routines: "Routines",
   pause_routine: "A routine",

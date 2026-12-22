@@ -101,6 +101,8 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   const closing = new AbortController();
   let pending: Attempt | undefined;
   let busy: Promise<unknown> | undefined;
+  // Whether the change running signs in or renews, rather than ends an account's access.
+  let signing = false;
 
   function account(id: unknown): Account {
     if (typeof id !== "string") throw new Error();
@@ -192,6 +194,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
       await store!.set(id, value);
       try {
         signal.throwIfAborted();
+        if (leaving(id)) throw new Error();
         if (!refreshing || scopes.length !== previous?.scopes.length) {
           report(
             previous,
@@ -207,6 +210,8 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
           );
         }
       } catch {
+        // Disconnected meanwhile: the newest sign-in stays, only to be revoked with the account.
+        if (leaving(id)) return { refused: inFlight };
         if (old) await store!.set(id, old);
         else await store!.delete(id);
         throw new Error();
@@ -559,20 +564,21 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   };
 
   /**
-   * Access stops for good first, then Google is asked to revoke. Only Google's confirmation, or
-   * its word that the sign-in is already invalid, lets the engine delete the sign-in and end the
-   * revocation. Otherwise the revocation stays pending, with the sign-in kept for an explicit
-   * retry, and the answer says which: `google-unconfirmed` or `credential-kept`. With no sign-in
-   * here to revoke, as after a stop between its deletion and the record, it ends `removed-here`:
-   * nothing says Google confirmed.
+   * Access stops for good first, whatever other change is with Google. Once that one ends, Google
+   * is asked to revoke. Only Google's confirmation, or its word that the sign-in is already
+   * invalid, lets the engine delete the sign-in and end the revocation. Otherwise the revocation
+   * stays pending, with the sign-in kept for an explicit retry, and the answer says which:
+   * `google-unconfirmed` or `credential-kept`. With no sign-in here to revoke, as after a stop
+   * between its deletion and the record, it ends `removed-here`: nothing says Google confirmed.
    */
   const disconnect: DirectCall = async (payload, socket, caller) => {
+    if (closing.signal.aborted || socket.aborted) return { refused: failed };
     const previous = answered(payload, socket, caller, "disconnect");
     if (!("id" in previous)) return previous;
     const id = previous.id;
     if (!previous.revokePending) stopAccess(previous);
     stopping.add(id);
-    return inAccount(id, async () => {
+    const revoke = async () => {
       try {
         let revoked = false;
         try {
@@ -598,7 +604,8 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
       } finally {
         stopping.delete(id);
       }
-    });
+    };
+    return inTurn(() => inAccount(id, revoke));
   };
 
   /**
@@ -629,8 +636,19 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
   // A bot's use refreshes an account's token by itself, one refresh per account at a time; a
   // second use of that account waits for it. Accounts refresh side by side.
   const renewing = new Map<string, Promise<boolean | "keychain">>();
-  // Never queue a second mutation behind one for an older version of the account.
-  function exclusive(call: DirectCall, refreshes = false): DirectCall {
+  /** Runs `work` once the owner's changes before it end, one at a time. */
+  function inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const mine = (busy ?? Promise.resolve()).catch(() => {}).then(work);
+    const done = () => {
+      if (busy === mine) busy = undefined;
+    };
+    busy = mine;
+    mine.then(done, done);
+    return mine;
+  }
+  // Never queue a second mutation behind one for an older version of the account. Only a
+  // disconnect waits its turn (`inTurn`): its account's access has already ended.
+  function exclusive(call: DirectCall, signs = false, refreshes = false): DirectCall {
     return async (payload, signal, caller) => {
       if (closing.signal.aborted || signal.aborted) return { refused: failed };
       if (busy) return { refused: finishing };
@@ -638,13 +656,12 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
       // disconnect or a sign-in goes ahead: the account's writes are one at a time (`inAccount`),
       // and the refresh's late answer is refused by the account's revision.
       if (refreshes && renewing.has(String(payload.connectionId))) return { refused: failed };
-      try {
-        const work = Promise.resolve().then(() => call(payload, signal, caller));
-        busy = work;
-        return await work;
-      } finally {
-        busy = undefined;
-      }
+      signing = signs;
+      return inTurn(() =>
+        call(payload, signal, caller).finally(() => {
+          signing = false;
+        }),
+      );
     };
   }
   const handlers: Record<string, DirectCall> = {
@@ -655,16 +672,16 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     "connection.finish": async (payload, socket, caller) =>
       pending?.socket === socket && leaving(pending.account?.id)
         ? { refused: inFlight }
-        : exclusive(finish)(payload, socket, caller),
+        : exclusive(finish, true)(payload, socket, caller),
     "connection.cancel": async ({ id }, socket) => {
       if (!pending || pending.socket !== socket || pending.id !== id) return { refused: failed };
       stop(pending);
       return { value: {} };
     },
     "connection.disconnect.ask": ask,
-    "connection.disconnect": exclusive(disconnect),
+    "connection.disconnect": disconnect,
     "connection.forget": exclusive(forget),
-    "connection.refresh": exclusive(async (payload) => update(payload), true),
+    "connection.refresh": exclusive(async (payload) => update(payload), true, true),
   };
   // No provider response, keychain exception or callback detail reaches the socket or lastError.
   const callers: Record<string, DirectCall> = {};
@@ -672,16 +689,15 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
     callers[kind] = (payload, socket, caller) =>
       handler(payload, socket, caller).catch(() => ({ refused: failed }));
   }
-  // One refresh per account, shared by every use of it that needs one; never while the owner's own
-  // change runs, unless that is the removal of another account: `stopping` holds an account only
-  // while `busy` is its removal. It goes on for the others when one caller gives up, and gives none
-  // of them more than its own grant: each checks that again before the token is used.
+  // One refresh per account, shared by every use of it that needs one; never while the owner signs
+  // in or renews, nor for an account being removed. Another account's removal holds nothing back.
+  // It goes on for the others when one caller gives up, and gives none of them more than its own
+  // grant: each checks that again before the token is used.
   /** True once renewed; "keychain" when the Keychain couldn't be read for it; false otherwise. */
   function renew(id: string, force = false): Promise<boolean | "keychain"> {
     let going = renewing.get(id);
     if (going === undefined) {
-      if ((busy && !stopping.size) || stopping.has(id) || closing.signal.aborted)
-        return Promise.resolve(false);
+      if (signing || stopping.has(id) || closing.signal.aborted) return Promise.resolve(false);
       going = Promise.resolve()
         .then(() => update({ connectionId: id }, force, true))
         .then(

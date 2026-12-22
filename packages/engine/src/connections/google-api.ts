@@ -199,16 +199,43 @@ function htmlText(html: string): string {
     .replace(/[ \t]+/g, " ");
 }
 
+/** RFC 5322 section 2.1.1: a line MUST be at most 998 characters, and SHOULD be at most 78. */
+const LINE_CHARS = 78;
+
 /**
- * A header value in RFC 2047 encoded words, each within 75 characters, when it is not ASCII or
- * holds `=?`: written plain, words that look encoded would be read as something else.
+ * A list of addresses as one header field, folded between addresses, never inside one, so each line
+ * stays within 78 characters (RFC 5322 sections 2.1.1 and 2.2.3, with the folding white space that
+ * section 3.4 allows around each comma). An address too long for that has a line to itself: at
+ * most 254 characters, well within the 998 every mail service takes.
+ */
+function addressHeader(name: string, addresses: readonly string[]): string {
+  const lines: string[] = [];
+  let line = `${name}:`;
+  addresses.forEach((address, index) => {
+    const item = index < addresses.length - 1 ? `${address},` : address;
+    if (index > 0 && line.length + 1 + item.length > LINE_CHARS) {
+      lines.push(line);
+      line = "";
+    }
+    line += ` ${item}`;
+  });
+  return [...lines, line].join("\r\n");
+}
+
+/**
+ * A subject in RFC 2047 encoded words when it is not ASCII or holds `=?`: written plain, words that
+ * look encoded would be read as something else. RFC 2047 section 2 keeps each line that holds an
+ * encoded word within 76 characters, and the first line holds `Subject: ` too. A plain subject is
+ * at most 300 characters, within 998.
  */
 function encodedHeader(value: string): string {
   if (/^[\x20-\x7e]*$/.test(value) && !value.includes("=?")) return value;
+  // `=?UTF-8?B?` and `?=` take 12 characters, and every 3 bytes take 4 in base64: 39 bytes make a
+  // line of 73 after `Subject: `, and 45 bytes one of 73 after the folding space.
   const words: string[] = [];
   let word = "";
   for (const char of value) {
-    if (Buffer.byteLength(word + char) > 45) {
+    if (Buffer.byteLength(word + char) > (words.length ? 45 : 39)) {
       words.push(word);
       word = "";
     }
@@ -231,8 +258,8 @@ export function draftMessage({ to, cc = [], subject, body }: DraftInput): string
   if (!to.length || addresses.length > MAX_ADDRESSES || !addresses.every(mailbox)) return undefined;
   const text = Buffer.from(body.replace(/\r?\n/g, "\r\n")).toString("base64");
   const lines = [
-    `To: ${to.join(", ")}`,
-    ...(cc.length ? [`Cc: ${cc.join(", ")}`] : []),
+    addressHeader("To", to),
+    ...(cc.length ? [addressHeader("Cc", cc)] : []),
     `Subject: ${encodedHeader(subject.replace(/[\r\n]+/g, " "))}`,
     "MIME-Version: 1.0",
     'Content-Type: text/plain; charset="UTF-8"',
@@ -265,9 +292,9 @@ export function mailMessage(input: MailInput): { raw: string; digest: string } |
   const text = Buffer.from(body.replace(/\r?\n/g, "\r\n")).toString("base64");
   const message = [
     `From: ${from}`,
-    `To: ${to.join(", ")}`,
-    ...(cc.length ? [`Cc: ${cc.join(", ")}`] : []),
-    ...(bcc.length ? [`Bcc: ${bcc.join(", ")}`] : []),
+    addressHeader("To", to),
+    ...(cc.length ? [addressHeader("Cc", cc)] : []),
+    ...(bcc.length ? [addressHeader("Bcc", bcc)] : []),
     `Subject: ${encodedHeader(subject.replace(/[\r\n]+/g, " "))}`,
     "MIME-Version: 1.0",
     'Content-Type: text/plain; charset="UTF-8"',

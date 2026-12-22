@@ -189,6 +189,7 @@ async function serveIn(
   tunnel?: TunnelStarter,
   lan?: LanSetUp,
   env: Record<string, string> = {},
+  workHome?: string,
 ) {
   const out = output();
   const stop = new AbortController();
@@ -205,6 +206,7 @@ async function serveIn(
     makeSecret: () => RUN_SECRET,
     ...(tunnel === undefined ? {} : { tunnel }),
     ...(lan === undefined ? {} : { lan }),
+    ...(workHome === undefined ? {} : { workHome }),
   });
   onTestFinished(async () => {
     stop.abort();
@@ -236,17 +238,19 @@ async function serveHere(
     tunnel,
     lan,
     env,
+    workHome,
     choose = freePort,
   }: {
     tunnel?: TunnelStarter;
     lan?: LanSetUp;
     env?: Record<string, string>;
+    workHome?: string;
     choose?: () => Promise<number>;
   } = {},
 ) {
   const args = home === undefined ? [] : ["--home", home];
   const start = (port: number) =>
-    serveIn(personHome, [...args, "--port", String(port)], tunnel, lan, env);
+    serveIn(personHome, [...args, "--port", String(port)], tunnel, lan, env, workHome);
   const port = await choose();
   try {
     return await start(port);
@@ -335,6 +339,23 @@ describe("serve", () => {
     expect(serving.out.text).toContain(`running in ${defaultServeHome(personHome)}.`);
     expect(serving.out.text).toContain("run: clawtrate-engine pair\n");
     expect(existsSync(join(defaultServeHome(personHome), CONTROL_SOCKET))).toBe(true);
+  });
+
+  it("F-713 #2535: the person's own engine moves this computer's bots, and one given a home doesn't", async () => {
+    const { personHome, home } = homes();
+    const workHome = join(personHome, ".clawtrate-work");
+    const shellOf = async (port: number) => {
+      const peer = await connect(port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: RUN_SECRET });
+      expect(await peer.next()).toMatchObject({ t: "welcome" });
+      peer.send({ t: "follow", stream: "shell" });
+      return peer.next();
+    };
+    const own = await serveHere(personHome, undefined, { workHome });
+    expect(await shellOf(own.engine.port)).toMatchObject({ t: "shell", work: { joined: false } });
+    await own.stop();
+    const given = await serveHere(personHome, home, { workHome });
+    expect(await shellOf(given.engine.port)).not.toHaveProperty("work");
   });
 
   for (const underService of [true, false]) {

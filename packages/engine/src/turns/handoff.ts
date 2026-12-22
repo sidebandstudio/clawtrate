@@ -14,6 +14,7 @@ import { wordsElsewhere } from "../briefs/commands.ts";
 import type { EngineRecord } from "../record.ts";
 import { withQuotes } from "./quotes.ts";
 import { readTask } from "../tools/read-task.ts";
+import { ownWritten } from "../tools/written.ts";
 import type { Message } from "../types.ts";
 
 /**
@@ -229,6 +230,8 @@ function whoOf(record: EngineRecord, botId: string, message: Message): string {
     const name = record.view((state) => state.checkIn(id))?.name;
     return name === undefined ? "Your check-in" : `Your check-in "${name}"`;
   }
+  // A message the bot sent itself from another task of its own.
+  if (record.view((state) => ownWritten(state, message))) return "You, from another task of yours";
   const fromBot = message.fromBot;
   const bot = record.view((state) => state.bot(fromBot));
   return bot === undefined ? "A bot since removed" : `The bot ${bot.name}`;

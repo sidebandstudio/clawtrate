@@ -1184,6 +1184,27 @@ describe("the shell and the connection", () => {
     expect(foldShell(off, shell("Garden"), read).connection).not.toHaveProperty("lan");
   });
 
+  it("F-713 #2535: carries whether this computer joined another engine, and its move there", () => {
+    const moving = {
+      joined: true,
+      move: {
+        id: "move-1",
+        bots: [{ id: "wren", name: "Wren" }],
+        moved: 0,
+        state: "moving" as const,
+        waitsForAllow: true as const,
+      },
+    };
+    const on = foldShell(initialState, { ...shell("Garden"), work: moving }, read);
+    expect(on.engineWork).toEqual(moving);
+    expect(foldShell(on, { ...shell("Garden"), work: moving }, read)).toBe(on);
+    const moved = { joined: true, move: { ...moving.move, moved: 1, state: "moved" as const } };
+    delete (moved.move as { waitsForAllow?: true }).waitsForAllow;
+    expect(foldShell(on, { ...shell("Garden"), work: moved }, read).engineWork).toEqual(moved);
+    // An engine that moves no bots of this computer, as another computer's, gives no `work`.
+    expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineWork");
+  });
+
   it("says what the engine let this device do, or why it refused", () => {
     const welcome = {
       t: "welcome",
@@ -2505,6 +2526,19 @@ describe("a task a bot started with start_task", () => {
         ["m1", true, "bot", false],
         ["m2", false, "person", true],
       ]);
+    });
+
+    it("#4476: with the brief removed, the person's message there is theirs, live and in a snapshot", () => {
+      const sent = (messageId: string, ordinal: number, more: Record<string, unknown> = {}) =>
+        event("message.sent", { messageId, role: "person", text: "Hi", ordinal, ...more });
+      const theirs = [["m2", false, "person", true]];
+      const live = applyEvents(record([]), [
+        sent("m1", 1, { startsTurn: "u1" }),
+        event("turn.cancelled", { turnId: "u1", messageId: "m1" }),
+        sent("m2", 2, { byClient: true }),
+      ]);
+      expect(whose(live)).toEqual(theirs);
+      expect(whose(record(live.messages as Message[]))).toEqual(theirs);
     });
 
     it("F-565: never waits in the person's outbox while its turn is queued", () => {

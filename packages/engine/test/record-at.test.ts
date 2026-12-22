@@ -77,6 +77,17 @@ function withoutNews(db: DatabaseSync): string[] {
   return news.map(({ kind }) => kind);
 }
 
+/** Takes out who each message and routine is from, which no record before migration 85 kept. */
+function withoutSpeakers(db: DatabaseSync): void {
+  db.exec(`
+    UPDATE messages SET person_id = NULL, allowed = NULL;
+    UPDATE check_ins SET person_id = NULL, allowed = NULL;
+    DELETE FROM meta WHERE key = 'local_person';
+    UPDATE events SET payload_json = json_remove(payload_json, '$.speaker')
+      WHERE json_extract(payload_json, '$.speaker') IS NOT NULL;
+  `);
+}
+
 describe("a record taken back to an earlier schema (#3871)", () => {
   it("the release's record is a wait that ended: Bo's turn finished, then Ada's call completed", () => {
     const { rows } = RELEASE_74 as { rows: Record<string, Record<string, unknown>[]> };
@@ -123,6 +134,7 @@ describe("a record taken back to an earlier schema (#3871)", () => {
           SET payload_json = json_remove(payload_json, '$.asked', '$.askedBot', '$.targetEnd')
           WHERE kind = 'item.changed';
       `);
+      withoutSpeakers(db);
       expect(withoutNews(db)).toEqual(["item.changed", "handoff.target"]);
       recordAt(db, 74);
       expect(recordData(db, home)).toEqual(RELEASE_74);
@@ -147,6 +159,7 @@ describe("a record taken back to an earlier schema (#3871)", () => {
   it("#4094: a count still at its start is no value to lose, and one that went up is", async () => {
     const { db } = await written();
     try {
+      withoutSpeakers(db);
       const counts = () => db.prepare("SELECT instructions_rev FROM bots ORDER BY rowid").all();
       expect(counts().every((row) => row.instructions_rev === 0)).toBe(true);
       db.exec("UPDATE bots SET instructions_rev = 1 WHERE rowid = (SELECT min(rowid) FROM bots)");

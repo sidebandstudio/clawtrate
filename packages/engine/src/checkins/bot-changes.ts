@@ -20,6 +20,8 @@ import {
   type Schedule,
 } from "./schedule.ts";
 import { MAX_BOT_CHECKINS, REMOVED_KEEP_MS, type CheckIn, type KeptUndo } from "./state.ts";
+import { carriedFrom, keptSpeaker } from "../turns/speaker.ts";
+import { ownWritten, writtenFrom } from "../tools/written.ts";
 
 type Line = Extract<TaskLine, { kind: "routine-changed" }>;
 
@@ -98,8 +100,9 @@ const sameSchedule = (a: Schedule, b: unknown): boolean => JSON.stringify(a) ===
 /**
  * The run of a routine that led to the turn running in `taskId`: the routine, when its run sent its
  * message, and whether that message started the turn itself. It leads to a turn through the tasks
- * its tools start, whichever bot's they are, and through their replies that come back: each such
- * turn goes back to the one whose call started the task. Undefined when anything else did, such as
+ * its tools start, whichever bot's they are, through their replies that come back, and through
+ * the messages the bot sends to its own tasks: each such turn goes back to the one whose call
+ * started the task or sent the message. Undefined when anything else did, such as
  * the person's message in one of those tasks, when the person spoke in one of those turns as it ran,
  * or when no turn runs.
  */
@@ -110,6 +113,11 @@ function routineRunOf(state: StateView, taskId: string) {
     if (message === undefined || state.personSpokeIn(turn.id)) return undefined;
     const { checkInId, fromTask, createdAt } = message;
     if (checkInId !== null) return { checkInId, at: createdAt, direct };
+    // A message the bot sent from another task of its own goes back to the turn that sent it.
+    if (ownWritten(state, message)) {
+      turn = writtenFrom(state, message);
+      continue;
+    }
     const started = state.handoffOf(fromTask ?? turn.taskId);
     if (started === undefined) return undefined;
     // Only the brief a task was started with, or a try of it again: never a later message there.
@@ -280,9 +288,23 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
     if ("refused" in made) return made;
     const changeId = changeIdOf(made.events);
     if (changeId === undefined) return { refused: "Nothing changed." };
-    const events: NewEvent[] = [...made.events];
+    // New words are the bot's turn's, as one it schedules is; nobody's when none of it was recorded.
+    // A change of only the schedule, a pause or a removal keeps who wrote them.
+    const speaker = carriedFrom(state, state.runningTurn(task.id)?.id) ?? {};
+    const reworded = made.events.some(
+      (event) => event.kind === "checkin.changed" && event.payload.speaker !== undefined,
+    );
+    const events: NewEvent[] = made.events.map((event) =>
+      event.kind === "checkin.changed" && event.payload.speaker !== undefined
+        ? { ...event, payload: { ...event.payload, speaker } }
+        : event,
+    );
     if (asked.before !== undefined) {
-      const kept = { checkInId: checkIn.id, changeId, before: asked.before };
+      // Who the replaced words were from goes back with them on Undo.
+      const earlier = reworded
+        ? { speaker: keptSpeaker(state, state.checkInSpeaker(checkIn.id)) }
+        : {};
+      const kept = { checkInId: checkIn.id, changeId, before: asked.before, ...earlier };
       events.push({ kind: "checkin.undo.kept", payload: kept });
     }
     const kinds = given === undefined ? undefined : kindsOf(checkIn.schedule, given);
@@ -362,11 +384,23 @@ export const LINE_UNDO_DECIDERS: Record<string, Decider> = {
       return blocked ?? made;
     }
     if (made.events.length === 0) return { refused: NOTHING_TO_UNDO };
+    // The words put back are from whoever they were from before the bot changed them. A change kept
+    // from before that was recorded is the choice of the person who pressed Undo (`SENDER`).
+    const kept = state.undoOf(line.checkInId);
+    const earlier = kept?.changeId === line.changeId ? kept.speaker : undefined;
+    const events =
+      earlier === undefined
+        ? made.events
+        : made.events.map((event) =>
+            event.kind === "checkin.changed" && event.payload.speaker !== undefined
+              ? { ...event, payload: { ...event.payload, speaker: earlier } }
+              : event,
+          );
     const undone = {
       kind: "checkin.line.undone",
       taskId: message.taskId,
       payload: { messageId: message.id, changeId: line.changeId },
     };
-    return { events: [...made.events, undone], effects: made.effects };
+    return { events: [...events, undone], effects: made.effects };
   },
 };

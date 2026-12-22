@@ -200,6 +200,7 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
           }
         : null,
     install: installFor(initialState),
+    idleInstall: true,
     ...(params.get("build") === "1" && { build: FIXTURE_BUILD }),
   };
   /**
@@ -286,6 +287,10 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
       delete rest.backgroundDownload;
       snapshot = on ? { ...rest, backgroundDownload: true } : rest;
       publish({});
+      return reply("accepted");
+    },
+    setIdleInstall: async (on) => {
+      publish({ idleInstall: on });
       return reply("accepted");
     },
     download: async (id) => {

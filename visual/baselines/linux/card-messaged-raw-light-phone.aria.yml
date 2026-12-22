@@ -10,7 +10,6 @@
       - time: 5:39 PM
       - text: Nov 16 — Weekly backup finished cleanly. 41 GB across media-box, garage-pi and attic-nas.
   - button "Open this message in Marlow's task": Open in Marlow
-  - button "Show every message between Otto and Marlow in this task": Show full exchange
   - button "Raw" [expanded]
   - region "What this Mac sent":
     - term: Tool

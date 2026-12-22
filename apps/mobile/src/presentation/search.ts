@@ -339,17 +339,18 @@ export function searchView(input: SearchInput): SearchView {
             const when = rowTime(hit.timestamp, now);
             // Scrubbed as the gateway sent it, before its white space is made one.
             const snippet = snippetText(redactExcerpt(hit.snippet));
+            const sender = hitSender(hit, botName);
             return {
               key: `message:${hit.sessionKey}:${hit.messageId}`,
               kind: "message",
               botId: hit.botId,
               first: title,
               mark: null,
-              sender: messageSender(hitSender(hit), bot),
+              sender: messageSender(sender, bot),
               time: when,
               address: null,
               second: snippet,
-              spoken: messageRowName(title, hitSender(hit), bot, hit.timestamp, snippet),
+              spoken: messageRowName(title, sender, bot, hit.timestamp, snippet),
               note: null,
               open: {
                 kind: "message",
@@ -361,7 +362,7 @@ export function searchView(input: SearchInput): SearchView {
                   sessionId: hit.sessionId,
                   wasListed: listedKeys.has(hit.sessionKey),
                 },
-                said: openedSaid(title, hitSender(hit), bot, hit.timestamp),
+                said: openedSaid(title, sender, bot, hit.timestamp),
               },
             };
           }),

@@ -153,3 +153,42 @@ describe("the bounds", () => {
     expect(JSON.stringify(enforced.accounts).length).toBeLessThanOrEqual(worstCase(ACCOUNTS));
   });
 });
+
+describe("a named subscription's sign-in", () => {
+  it("#4119: a sign-in, its Stop and its code name a subscription of that agent only", () => {
+    expect(
+      parseBridgeCommand({ type: "signInAgent", agent: "codex", profileId: "codex:w" }),
+    ).toEqual({ type: "signInAgent", agent: "codex", profileId: "codex:w" });
+    expect(
+      parseBridgeCommand({
+        type: "stopAgentSignIn",
+        agent: "codex",
+        away: true,
+        profileId: "codex:w",
+      }),
+    ).toEqual({ type: "stopAgentSignIn", agent: "codex", away: true, profileId: "codex:w" });
+    expect(
+      parseBridgeCommand({
+        type: "sendAgentSignInCode",
+        agent: "claude",
+        code: "pasted",
+        profileId: "claude:w",
+      }),
+    ).toEqual({
+      type: "sendAgentSignInCode",
+      agent: "claude",
+      code: "pasted",
+      profileId: "claude:w",
+    });
+    // Without one, the agent's own, as before.
+    expect(parseBridgeCommand({ type: "signInAgent", agent: "claude" })).toEqual({
+      type: "signInAgent",
+      agent: "claude",
+    });
+    // Another agent's, or not an account at all, is refused.
+    for (const profileId of ["claude:w", "codex", "", 4, "codex:has space"])
+      expect(() => parseBridgeCommand({ type: "signInAgent", agent: "codex", profileId })).toThrow(
+        "invalid account",
+      );
+  });
+});

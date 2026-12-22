@@ -124,6 +124,22 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, name("joined"));
       });
 
+      test("#4446: only Remove's question shows while it is open; Cancel brings the sheet back, on Remove", async ({
+        page,
+      }) => {
+        const shown = await sheet(page, "joined", theme);
+        await shown.getByRole("button", { name: "Turn on" }).click();
+        await expect(shown.getByText("iPhone is connected")).toBeVisible();
+        await shown.getByRole("button", { name: "Remove" }).click();
+        const ask = page.getByTestId("phone-remove");
+        await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await expect(shown).toBeHidden();
+        await ask.getByRole("button", { name: "Cancel" }).click();
+        await expect(ask).toHaveCount(0);
+        await expect(shown.getByText("iPhone is connected")).toBeVisible();
+        await expect(shown.getByRole("button", { name: "Remove" })).toBeFocused();
+      });
+
       test("panel 2's Remove asks first, then removes", async ({ page }) => {
         const shown = await sheet(page, "joined", theme);
         await shown.getByRole("button", { name: "Turn on" }).click();

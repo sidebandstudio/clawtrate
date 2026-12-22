@@ -127,6 +127,12 @@ function accountOf(
           ...(subscription.state === "not-signed-in" && subscription.signedOutBecause
             ? { ownSignedOutBecause: subscription.signedOutBecause }
             : {}),
+          ...(subscription.neverSignedIn ? { neverSignedIn: true as const } : {}),
+          ...(subscription.signingIn ? { ownSigningIn: true as const } : {}),
+          ...(subscription.lastSignIn == null ? {} : { ownLastSignIn: subscription.lastSignIn }),
+          ...(subscription.lastSignInId == null
+            ? {}
+            : { ownLastSignInId: subscription.lastSignInId }),
         }
       : {}),
     subscription: subscription.id,

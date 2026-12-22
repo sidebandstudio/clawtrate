@@ -1,13 +1,21 @@
-// The Clawtrate tool that opens an agent's own sign-in page. It starts the sign-in the Sign in
-// button of Settings › Subscriptions starts, and nothing else: the person signs in on that page,
-// and the tool waits until that has really ended. The bot is told how it ended and never anything
-// the page or the program showed. Only the owner's own message lets it start.
+// The Clawtrate tool that opens an agent's sign-in page, for its own subscription or a named one.
+// It starts the sign-in the Sign in button of Settings › Subscriptions starts, and nothing else:
+// the person signs in on that page, and the tool waits until that has really ended. The bot is
+// told how it ended and never anything the page or the program showed. Only the owner's own
+// message lets it start.
+import { cleanText } from "@clawtrate/agents";
 import { z } from "zod";
 import { signedInBy } from "../agents/installers.ts";
 import type { SignInOutcome } from "../agents/setup.ts";
 import type { EngineRecord } from "../record.ts";
-import { AGENT_NAMES, isOffered, type BotAgent } from "../wire/frames.ts";
-import { SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
+import type { StateView } from "../types.ts";
+import {
+  AGENT_NAMES,
+  isOffered,
+  SUBSCRIPTION_NAME_MAX_CHARS,
+  type BotAgent,
+} from "../wire/frames.ts";
+import { ownListed, SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
 import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
 /** Every sentence of this tool, `name` as `signInFor` gives it: none holds anything else. */
@@ -18,31 +26,42 @@ export const SIGN_IN_WORDS = {
   notFinished: (name: string) => `The ${name} sign-in ended before it was finished.`,
   timedOut: (name: string) => `The ${name} sign-in ran out of time.`,
   couldNotStart: (name: string) => `The ${name} sign-in couldn't start.`,
-  notHere: (name: string) => `${name} isn't on this computer.`,
+  notHere: (name: string) => `${name} isn't on the bot's computer.`,
   needsCode: "This sign-in needs a code. Use Settings › Subscriptions.",
   /** The person ended one in this turn: it doesn't open again until they ask in a new one. */
   endedThisTurn: (name: string) =>
     `The ${name} sign-in was already ended in this turn, so it can't open again now. ` +
     "The person can use Settings › Subscriptions.",
   notTheOwner:
-    "A sign-in page opens only when the owner asks for it in Clawtrate on the computer this bot " +
-    "runs on. Ask there, or use Settings › Subscriptions.",
+    "A sign-in page opens only when the owner asks for it in Clawtrate on the bot's computer. " +
+    "Ask there, or use Settings › Subscriptions.",
   inTerminal: (name: string) =>
-    `Only the person can sign in to ${name}, from Terminal on this computer.`,
+    `Only the person can sign in to ${name}, from Terminal on the bot's computer.`,
   /** The approval card of a bot that asks before changes. */
-  card: (name: string) => `Open ${name}'s sign-in page on this computer`,
+  card: (name: string) => `Open ${name}'s sign-in page on the bot's computer`,
   noAgent: "That agent isn't listed. Call list_subscriptions for the ids.",
   notSetUp: "This engine can't open a sign-in. Use Settings › Subscriptions.",
 } as const;
 
 /**
  * The subscription a call for `agent` signs in, by its id, and its name in the card and the words:
- * the agent's own, the only one this tool opens.
+ * the agent's own ("Codex") without `subscription` or with the agent's id; else the named one of
+ * that agent with that id ("Codex (Work)"), its name made one line as names in a line are: a card
+ * a person approves shows it. Undefined when the record has no such named one of `agent`.
  */
-export const signInFor = (agent: BotAgent): { subscription: string; name: string } => ({
-  subscription: agent,
-  name: AGENT_NAMES[agent],
-});
+export function signInFor(
+  state: StateView,
+  agent: BotAgent,
+  subscription?: unknown,
+): { subscription: string; name: string } | undefined {
+  if (subscription === undefined || subscription === agent)
+    return { subscription: agent, name: AGENT_NAMES[agent] };
+  if (typeof subscription !== "string") return undefined;
+  const named = state.subscription(subscription);
+  if (named === undefined || named.agent !== agent || named.isDefault) return undefined;
+  const name = cleanText(named.name, SUBSCRIPTION_NAME_MAX_CHARS);
+  return { subscription: named.id, name: `${AGENT_NAMES[agent]} (${name})` };
+}
 
 /** What a turn has left of a subscription's sign-in, which holds until the turn ends. */
 export type TurnSignIn =
@@ -88,13 +107,20 @@ export function createTurnSignIns(record: EngineRecord) {
  * its card and again as it runs. While the turn runs it gives the same refusal again: it follows
  * from the agent or the engine alone, or the turn keeps it (`TurnSignIn`).
  */
-function signInRefusal(agent: string, context: ToolContext): string | undefined {
+function signInRefusal(
+  agent: string,
+  wanted: string | undefined,
+  context: ToolContext,
+): string | undefined {
   const { programs, turnId } = context;
   if (programs === undefined) return SUBSCRIPTION_REFUSALS.noPrograms;
   if (!isOffered(agent)) return SIGN_IN_WORDS.noAgent;
+  const target = context.record.view((s) => signInFor(s, agent, wanted));
+  // Said only while it holds: one added later in the turn is there to sign in.
+  if (target === undefined) return SUBSCRIPTION_REFUSALS.noSubscription;
   const turn = turnId === undefined ? undefined : context.record.view((s) => s.turn(turnId));
   if (turn?.status !== "running") return SIGN_IN_WORDS.notTheOwner;
-  const { subscription, name } = signInFor(agent);
+  const { subscription, name } = target;
   if (turn.stopRequested) return SIGN_IN_WORDS.stopped(name);
   const signIns = context.signInsOf(turn.id);
   const kept = signIns.get(subscription);
@@ -126,27 +152,36 @@ const ENDED: readonly SignInOutcome[] = ["stopped", "not-finished", "timed-out"]
 export const signInAgent = defineTool({
   name: "sign_in_agent",
   description:
-    "Opens an agent's own sign-in page on the computer this bot runs on, as Sign in in " +
+    "Opens an agent's sign-in page on the bot's computer, as Sign in in " +
     "Settings › Subscriptions does, and waits until the person has finished there. It signs in " +
-    "the agent's own subscription only: the person signs in a named one from Settings › " +
-    "Subscriptions. Call it only when the person asks to sign in or agrees to. The person signs " +
-    "in on that page: never ask for a password, a code or a key in the chat. Returns whether the " +
-    "agent is signed in, or why not. Once it ended without a sign-in, don't call it again in " +
-    "the same turn.",
+    "the agent's own subscription, or with subscription a named one of that agent. Call it only " +
+    "when the person asks to sign in or agrees to. The person signs in on that page: never ask " +
+    "for a password, a code or a key in the chat. Returns whether that subscription is signed " +
+    "in, or why not. Once it ended without a sign-in, don't call it again in the same turn.",
   input: {
     agent: z.string().describe("The agent's id, from list_subscriptions, such as claude or codex."),
+    subscription: z
+      .string()
+      .optional()
+      .describe(
+        "A named subscription's id, from list_subscriptions. Leave it out for the agent's own.",
+      ),
   },
-  // The agent's name as Clawtrate has it, so the card says whose sign-in it is from its start.
-  title: ({ agent }) => (isOffered(agent) ? signInFor(agent).name : undefined),
-  refusal: ({ agent }, context) => signInRefusal(agent, context),
-  async run({ agent }, context) {
-    const refused = signInRefusal(agent, context);
+  // The subscription's name as Clawtrate has it, so the card says whose sign-in it is from its start.
+  title: ({ agent, subscription }, record) =>
+    isOffered(agent) ? record.view((s) => signInFor(s, agent, subscription))?.name : undefined,
+  refusal: ({ agent, subscription }, context) => signInRefusal(agent, subscription, context),
+  async run({ agent, subscription: wanted }, context) {
+    const refused = signInRefusal(agent, wanted, context);
     if (refused !== undefined) return refuse(refused);
     const { programs, turnId } = context;
+    const target = isOffered(agent)
+      ? context.record.view((s) => signInFor(s, agent, wanted))
+      : undefined;
     // Refused above without any of these.
-    if (programs === undefined || turnId === undefined || !isOffered(agent))
+    if (programs === undefined || turnId === undefined || target === undefined)
       return refuse(SIGN_IN_WORDS.notSetUp);
-    const { subscription, name } = signInFor(agent);
+    const { subscription, name } = target;
     // A Stop of the turn, its end, or the call given up reaches the sign-in itself.
     const over = new AbortController();
     void context
@@ -166,12 +201,14 @@ export const signInAgent = defineTool({
     // Only a look of the engine's own that found it signed in gets here: the task says so, once.
     if (signIns.get(subscription) !== "said") {
       signIns.set(subscription, "said");
-      const row = programs.list().find((each) => each.agent === agent);
+      // The models its own look listed: the agent's for its own, a named one's for that one.
+      const kept = context.record.view((state) => state.subscription(subscription));
+      const listed = kept === undefined ? null : ownListed(context, programs, kept);
       context.commit("subscription.checked", {
         taskId: context.taskId,
         subscriptionId: subscription,
         check: "signed-in",
-        models: row?.modelsListed === true ? row.models.length : 0,
+        models: listed?.length ?? 0,
       });
     }
     return SIGN_IN_WORDS.signedIn(name);

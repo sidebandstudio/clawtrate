@@ -30,5 +30,6 @@
       - button "Sign in"
     - listitem:
       - button "Your ChatGPT plan · Side project, Codex · No bots yet. Open.": Your ChatGPT plan · Side project Codex · No bots yet
+  - button "Add a subscription"
   - status
 - status

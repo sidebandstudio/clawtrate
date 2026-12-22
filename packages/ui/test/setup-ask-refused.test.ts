@@ -110,7 +110,7 @@ function render(engine: boolean, refused: string | undefined): string {
           online: true,
           current: true,
           granted: false,
-          setupAsk: { state: "unasked", ask: () => {}, refused },
+          setupAsk: { state: "unasked", ask: () => {}, drop: () => {}, refused },
         }),
       }),
     );

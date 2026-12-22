@@ -8,8 +8,17 @@ import { fileTooLarge, NOT_CONNECTED } from "@clawtrate/engine-client";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { execFileSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { link, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -21,8 +30,10 @@ import {
   safeFileName,
   untilStopped,
   writeExactly,
+  writeNew,
   writePieces,
   type Mark,
+  type NewFileFs,
   type RunProgram,
   type SaveFs,
 } from "../src/main/save.ts";
@@ -35,7 +46,11 @@ import type * as LowPower from "../src/main/low-power.ts";
  */
 const marks = vi.hoisted(() => [] as Array<{ path: string; held: Buffer | null }>);
 /** What happens while the next file is marked. */
-const marking = vi.hoisted(() => ({ during: undefined as (() => void) | undefined }));
+const marking = vi.hoisted(() => ({
+  during: undefined as (() => void) | undefined,
+  /** The marking of the next file gets stuck, and is given up. */
+  stuck: false,
+}));
 vi.mock("../src/main/save.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof Save>()),
   markDownloaded: async (path: string) => {
@@ -43,15 +58,21 @@ vi.mock("../src/main/save.ts", async (importOriginal) => ({
     marks.push({ path, held: fs.existsSync(path) ? fs.readFileSync(path) : null });
     marking.during?.();
     marking.during = undefined;
+    const stuck = marking.stuck;
+    marking.stuck = false;
+    return !stuck;
   },
 }));
 /** The mark as it is, for its own checks. */
 const { markDownloaded } = await vi.importActual<typeof Save>("../src/main/save.ts");
 
 type Chosen = { canceled: boolean; filePath?: string };
+type ChosenFolder = { canceled: boolean; filePaths: string[] };
 const electron = vi.hoisted(() => ({
   handlers: new Map<string, (event: unknown, raw?: unknown, origin?: unknown) => unknown>(),
   dialogs: [] as Array<{ options: { defaultPath: string }; answer: (chosen: Chosen) => void }>,
+  /** The folder pickers shown and not answered yet. */
+  pickers: [] as Array<{ options: unknown; answer: (chosen: ChosenFolder) => void }>,
   appDir: "",
   /** The data folder a refused start under the test runner chose. */
   userData: [] as string[],
@@ -98,6 +119,8 @@ vi.mock("electron", () => {
     dialog: {
       showSaveDialog: (options: { defaultPath: string }) =>
         new Promise<Chosen>((answer) => electron.dialogs.push({ options, answer })),
+      showOpenDialog: (options: unknown) =>
+        new Promise<ChosenFolder>((answer) => electron.pickers.push({ options, answer })),
     },
     ipcMain: {
       handle: (channel: string, fn: (event: unknown, raw?: unknown, origin?: unknown) => unknown) =>
@@ -121,6 +144,8 @@ vi.mock("electron", () => {
       isTrustedAccessibilityClient: () => false,
       subscribeLocalNotification: () => 0,
       unsubscribeLocalNotification() {},
+      subscribeNotification: () => 0,
+      unsubscribeNotification() {},
     },
     session: {
       defaultSession: {
@@ -392,7 +417,7 @@ describe("saving a file the Work pane holds", () => {
   it("#4313: a file system that can't hold the mark keeps the file, and a stuck mark is given up", async () => {
     await expect(
       markDownloaded("/a.txt", async () => Promise.reject(new Error("not supported")), "darwin"),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(true);
     await expect(
       markDownloaded(
         "/a.txt",
@@ -401,17 +426,16 @@ describe("saving a file the Work pane holds", () => {
         },
         "darwin",
       ),
-    ).resolves.toBeUndefined();
+    ).resolves.toBe(true);
     vi.useFakeTimers();
     try {
       let ended = false;
-      const stuck = markDownloaded("/a.txt", () => new Promise(() => {}), "darwin").then(() => {
-        ended = true;
-      });
+      const stuck = markDownloaded("/a.txt", () => new Promise(() => {}), "darwin");
+      void stuck.then(() => (ended = true));
       await vi.advanceTimersByTimeAsync(MARK_TIMEOUT_MS - 1);
       expect(ended).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
-      await stuck;
+      expect(await stuck).toBe(false);
       expect(ended).toBe(true);
     } finally {
       vi.useRealTimers();
@@ -433,6 +457,190 @@ describe("saving a file the Work pane holds", () => {
       expect(readFileSync(target, "utf8")).toBe("saved");
     },
   );
+});
+
+describe("saving a file into a folder", () => {
+  const everything: NewFileFs = { ...real, open, link };
+  /** A disk with no hard links, as an external one may be. */
+  const noLinks: NewFileFs = {
+    ...everything,
+    link: async () => {
+      throw Object.assign(new Error("operation not supported"), { code: "ENOTSUP" });
+    },
+  };
+  async function* inPieces(data: Uint8Array) {
+    yield data.subarray(0, data.length >> 1);
+    yield data.subarray(data.length >> 1);
+  }
+  const saved = (fs: NewFileFs, dir: string, name: string, data: Uint8Array, mark = noMark) =>
+    writeNew(fs, dir, name, data.length, inPieces(data), mark);
+
+  for (const [disk, fs] of [
+    ["a disk with hard links", everything],
+    ["a disk without them", noLinks],
+  ] as const) {
+    it(`#4313: a file saved into a folder never replaces one there, but takes the next free name, on ${disk}`, async () => {
+      const dir = folder();
+      writeFileSync(join(dir, "plan.pdf"), "the person's own");
+      symlinkSync(join(dir, "nowhere"), join(dir, "plan 2.pdf"));
+      expect(await saved(fs, dir, "plan.pdf", bytes)).toBe("plan 3.pdf");
+      expect(await saved(fs, dir, "notes.md", bytes)).toBe("notes.md");
+      expect(readFileSync(join(dir, "plan.pdf"), "utf8")).toBe("the person's own");
+      expect(existsSync(join(dir, "nowhere"))).toBe(false);
+      expect(readFileSync(join(dir, "plan 3.pdf")).equals(bytes)).toBe(true);
+      expect(readdirSync(dir).sort()).toEqual(["notes.md", "plan 2.pdf", "plan 3.pdf", "plan.pdf"]);
+    });
+
+    it(`#4313: saves at once under one name each keep their own bytes, on ${disk}`, async () => {
+      const dir = folder();
+      const each = [1, 2, 3, 4].map((seed) => bytes.map((byte) => (byte + seed) & 255));
+      const names = await Promise.all(each.map((data) => saved(fs, dir, "plan.pdf", data)));
+      expect([...names].sort()).toEqual(["plan 2.pdf", "plan 3.pdf", "plan 4.pdf", "plan.pdf"]);
+      for (const [at, name] of names.entries())
+        expect(readFileSync(join(dir, name)).equals(each[at]!)).toBe(true);
+      expect(readdirSync(dir)).toHaveLength(4);
+    });
+
+    it(`#4313: a name the disk holds to be one with another is taken, on ${disk}`, async () => {
+      const dir = folder();
+      writeFileSync(join(dir, "Plan.pdf"), "earlier");
+      // What this disk says of names that differ in capitals alone.
+      const same = existsSync(join(dir, "plan.pdf"));
+      expect(await saved(fs, dir, "plan.pdf", bytes)).toBe(same ? "plan 2.pdf" : "plan.pdf");
+      expect(readFileSync(join(dir, "Plan.pdf"), "utf8")).toBe("earlier");
+    });
+
+    it(`#4313: a file that can't all be written leaves nothing in the folder, on ${disk}`, async () => {
+      const dir = folder();
+      writeFileSync(join(dir, "plan.pdf"), "earlier");
+      const stopped = async function* () {
+        yield bytes;
+        throw new Error("The disk went away.");
+      };
+      await expect(
+        writeNew(fs, dir, "plan.pdf", bytes.length * 2, stopped(), noMark),
+      ).rejects.toThrow("The disk went away.");
+      await expect(
+        writeNew(fs, dir, "plan.pdf", bytes.length + 1, inPieces(bytes), noMark),
+      ).rejects.toThrow("incomplete");
+      await expect(
+        writeNew(fs, dir, "plan.pdf", bytes.length - 1, inPieces(bytes), noMark),
+      ).rejects.toThrow("didn't load");
+      expect(readdirSync(dir)).toEqual(["plan.pdf"]);
+      expect(readFileSync(join(dir, "plan.pdf"), "utf8")).toBe("earlier");
+    });
+
+    it(`#4313: a file saved into a folder is whole and marked before it takes its name, on ${disk}`, async () => {
+      const dir = folder();
+      const seen: Array<{ named: string[]; held: number }> = [];
+      const name = await saved(fs, dir, "plan.pdf", bytes, async (path) => {
+        const named = readdirSync(dir).filter((each) => !each.endsWith(".part"));
+        seen.push({ named, held: readFileSync(path).length });
+      });
+      expect(name).toBe("plan.pdf");
+      expect(seen).toEqual([{ named: [], held: bytes.length }]);
+    });
+  }
+
+  it("#4313: a save that dies at any point on a disk without hard links leaves no cut file under its name", async () => {
+    const left = new Set<string>();
+    for (let last = 0, done = false; !done; last += 1) {
+      const dir = folder();
+      const opened: Array<{ close(): Promise<void> }> = [];
+      let calls = 0;
+      // The process is gone after `last` calls to the disk: the next is not made, a write is made
+      // half, and nothing comes after it, no cleaning up either.
+      const alive = () => (calls += 1) <= last;
+      const step = <T>(run: () => Promise<T>) =>
+        alive() ? run() : Promise.reject<T>(new Error("The process is gone."));
+      const dying: NewFileFs = {
+        readFile: (path) => step(() => noLinks.readFile(path)),
+        writeFile: (path, data, options) => step(() => noLinks.writeFile(path, data, options)),
+        rename: (from, to) => step(() => noLinks.rename(from, to)),
+        rm: (path, options) => step(() => noLinks.rm(path, options)),
+        stat: (path) => step(() => noLinks.stat(path)),
+        link: (from, to) => step(() => noLinks.link(from, to)),
+        open: async (path, flags, mode) => {
+          const file = await step(() => open(path, flags, mode));
+          opened.push(file);
+          return {
+            write: async (data, offset, length) => {
+              if (alive()) return file.write(data, offset, length);
+              if (calls === last + 1) await file.write(data, offset, length >> 1);
+              throw new Error("The process is gone.");
+            },
+            stat: () => step(() => file.stat()),
+            close: () => step(() => file.close()),
+          };
+        },
+      };
+      done = await saved(dying, dir, "plan.pdf", bytes).then(
+        () => true,
+        () => false,
+      );
+      for (const file of opened) await file.close();
+      const target = join(dir, "plan.pdf");
+      const held = existsSync(target) ? readFileSync(target) : null;
+      left.add(
+        held === null
+          ? "nothing"
+          : held.length === 0
+            ? "an empty file"
+            : held.equals(bytes)
+              ? "the whole file"
+              : "a cut file",
+      );
+    }
+    expect([...left].sort()).toEqual(["an empty file", "nothing", "the whole file"]);
+  });
+
+  it("#4313: what another program puts under the name meanwhile is kept, on a disk without hard links", async () => {
+    const writes = (path: string) => writeFileSync(path, "theirs");
+    const replaces = (path: string) => {
+      writeFileSync(`${path}.new`, "");
+      renameSync(`${path}.new`, path);
+    };
+    for (const [put, theirs] of [
+      [writes, "theirs"],
+      [replaces, ""],
+    ] as const) {
+      const dir = folder();
+      let first = true;
+      const meanwhile: NewFileFs = {
+        ...noLinks,
+        // Between the claim and the look at it that comes just before the move.
+        stat: async (path) => {
+          if (first && basename(path) === "plan.pdf") {
+            first = false;
+            put(path);
+          }
+          return stat(path);
+        },
+      };
+      await expect(saved(meanwhile, dir, "plan.pdf", bytes)).rejects.toThrow(
+        "took the file's name",
+      );
+      expect(first).toBe(false);
+      expect(readFileSync(join(dir, "plan.pdf"), "utf8")).toBe(theirs);
+      expect(readdirSync(dir)).toEqual(["plan.pdf"]);
+    }
+  });
+
+  it("#4313: a move that fails on a disk without hard links takes back its own empty file alone", async () => {
+    for (const theirs of [null, "theirs"]) {
+      const dir = folder();
+      const failing: NewFileFs = {
+        ...noLinks,
+        rename: async (_from, to) => {
+          if (theirs !== null) writeFileSync(to, theirs);
+          throw new Error("no space left");
+        },
+      };
+      await expect(saved(failing, dir, "plan.pdf", bytes)).rejects.toThrow("no space left");
+      expect(readdirSync(dir)).toEqual(theirs === null ? [] : ["plan.pdf"]);
+      if (theirs !== null) expect(readFileSync(join(dir, "plan.pdf"), "utf8")).toBe(theirs);
+    }
+  });
 });
 
 describe("the main process's save handler", () => {
@@ -813,6 +1021,272 @@ describe("the main process's save handler", () => {
       await dialogOpened();
       answer({ canceled: true });
       expect(await again).toEqual({ status: "cancelled" });
+    });
+
+    describe("several at once, into one folder", () => {
+      type Handed = { name: string; pieces: Array<Uint8Array | Error | "wait">; size?: number };
+      /** The engine serves these files by id, as `serving` serves one; any other isn't in the task. */
+      function servingAll(handed: Record<string, Handed>) {
+        const read: string[] = [];
+        let go = () => {};
+        const waiting = new Promise<void>((resolve) => (go = resolve));
+        electron.handed = (stamp, taskId, fileId) => {
+          expect({ stamp, taskId }).toEqual({ stamp: STAMP, taskId: TASK });
+          const file = handed[fileId];
+          if (!file) throw new Error("The file didn't load.");
+          const whole = file.pieces.filter((each) => each instanceof Uint8Array);
+          return {
+            name: file.name,
+            size: file.size ?? whole.reduce((sum, each) => sum + each.length, 0),
+            async *pieces() {
+              for (const next of file.pieces) {
+                read.push(fileId);
+                if (next === "wait") await waiting;
+                else if (next instanceof Error) throw next;
+                else yield next;
+              }
+            },
+          };
+        };
+        return { read, go: () => go() };
+      }
+      const saveAll = (sender: EventEmitter, fileIds: unknown, more: object = {}) =>
+        Promise.resolve().then(
+          () =>
+            electron.handlers.get("clawtrate:saveHandedFiles")!(
+              { sender },
+              { taskId: TASK, fileIds, stamp: STAMP, ...more },
+            ) as Promise<unknown>,
+        );
+      const pickerOpened = () => vi.waitFor(() => expect(electron.pickers).toHaveLength(1));
+      const choose = (dir: string | null) =>
+        electron.pickers
+          .shift()!
+          .answer(
+            dir === null
+              ? { canceled: true, filePaths: [] }
+              : { canceled: false, filePaths: [dir] },
+          );
+      afterEach(() => {
+        while (electron.pickers.length) choose(null);
+        marking.stuck = false;
+      });
+
+      it("#4313: several files are saved into the one folder chosen, starting in Downloads", async () => {
+        const one = [piece(512 * 1024, 1), piece(99, 2)];
+        const two = [piece(700, 3)];
+        servingAll({ a: { name: "plan.pdf", pieces: one }, b: { name: "notes.md", pieces: two } });
+        const dir = folder();
+        const pending = saveAll(await opened(), ["a", "b"]);
+        await pickerOpened();
+        expect(electron.pickers[0]!.options).toEqual({
+          defaultPath: electron.appDir,
+          title: "Choose where to save 2 files.",
+          message: "Choose where to save 2 files.",
+          properties: ["openDirectory", "createDirectory"],
+        });
+        choose(dir);
+        const said = await pending;
+        expect(said).toEqual({
+          status: "done",
+          files: [
+            { status: "saved", name: "plan.pdf" },
+            { status: "saved", name: "notes.md" },
+          ],
+        });
+        expect(JSON.stringify(said)).not.toContain(dir);
+        expect(readFileSync(join(dir, "plan.pdf")).equals(Buffer.concat(one))).toBe(true);
+        expect(readFileSync(join(dir, "notes.md")).equals(Buffer.concat(two))).toBe(true);
+        expect(readdirSync(dir).sort()).toEqual(["notes.md", "plan.pdf"]);
+        expect(electron.dialogs).toHaveLength(0);
+      });
+
+      it("#4313: names that become one, and the same file twice, each get a name of their own", async () => {
+        servingAll({
+          a: { name: "a:b.md", pieces: [piece(5, 1)] },
+          b: { name: "a_b.md", pieces: [piece(5, 2)] },
+          c: { name: ".env", pieces: [piece(5, 3)] },
+          d: { name: "env", pieces: [piece(5, 4)] },
+          e: { name: "../../away/plan\u202Efdp.sh", pieces: [piece(5, 5)] },
+        });
+        const dir = folder();
+        writeFileSync(join(dir, "env"), "the person's own");
+        const pending = saveAll(await opened(), ["a", "b", "c", "d", "e", "a"]);
+        await pickerOpened();
+        choose(dir);
+        expect(await pending).toEqual({
+          status: "done",
+          files: ["a_b.md", "a_b 2.md", "env 2", "env 3", "planfdp.sh", "a_b 3.md"].map((name) => ({
+            status: "saved",
+            name,
+          })),
+        });
+        expect(readFileSync(join(dir, "env"), "utf8")).toBe("the person's own");
+        expect([...readFileSync(join(dir, "a_b 3.md"))]).toEqual([...piece(5, 1)]);
+        expect(readdirSync(dir)).toHaveLength(7);
+      });
+
+      it("#4313: each of several files is marked as a download before it takes its name", async () => {
+        servingAll({
+          a: { name: "a.bin", pieces: [piece(5, 1)] },
+          b: { name: "b.bin", pieces: [piece(6, 2)] },
+        });
+        const dir = folder();
+        marks.length = 0;
+        const pending = saveAll(await opened(), ["a", "b"]);
+        await pickerOpened();
+        choose(dir);
+        await pending;
+        expect(marks.map((mark) => mark.held && [...mark.held])).toEqual([
+          [...piece(5, 1)],
+          [...piece(6, 2)],
+        ]);
+        for (const mark of marks) expect(basename(mark.path)).toMatch(/^\.[0-9a-f]+\.part$/);
+      });
+
+      it("#4313: after a mark that got stuck, the rest of the files are saved without waiting for theirs", async () => {
+        servingAll({
+          a: { name: "a.bin", pieces: [piece(5, 1)] },
+          b: { name: "b.bin", pieces: [piece(5, 2)] },
+          c: { name: "c.bin", pieces: [piece(5, 3)] },
+        });
+        const dir = folder();
+        marks.length = 0;
+        marking.stuck = true;
+        const pending = saveAll(await opened(), ["a", "b", "c"]);
+        await pickerOpened();
+        choose(dir);
+        await pending;
+        expect(marks).toHaveLength(1);
+        expect(readdirSync(dir).sort()).toEqual(["a.bin", "b.bin", "c.bin"]);
+      });
+
+      it("#4313: a file that fails leaves nothing, the others are saved, and each is counted truly", async () => {
+        const served = servingAll({
+          a: { name: "a.bin", pieces: [piece(5, 1)] },
+          part: {
+            name: "part.bin",
+            size: 9,
+            pieces: [piece(5, 1), new Error("gone from /private")],
+          },
+          huge: { name: "huge.bin", size: MAX_SENT_FILE_BYTES + 1, pieces: [piece(5, 1)] },
+          z: { name: "z.bin", pieces: [piece(5, 2)] },
+        });
+        const dir = folder();
+        const pending = saveAll(await opened(), ["a", "part", "huge", "missing", "z"]);
+        await pickerOpened();
+        choose(dir);
+        // Why one failed stays here: a file system's own words name the folder.
+        expect(await pending).toEqual({
+          status: "done",
+          files: [
+            { status: "saved", name: "a.bin" },
+            { status: "failed" },
+            { status: "failed" },
+            { status: "failed" },
+            { status: "saved", name: "z.bin" },
+          ],
+        });
+        expect(readdirSync(dir).sort()).toEqual(["a.bin", "z.bin"]);
+        expect(served.read).not.toContain("huge");
+      });
+
+      it("#4313: when none of several can be read, that is said with no picker", async () => {
+        servingAll({});
+        expect(await saveAll(await opened(), ["a", "b"])).toEqual({
+          status: "done",
+          files: [{ status: "failed" }, { status: "failed" }],
+        });
+        expect(electron.pickers).toHaveLength(0);
+      });
+
+      it("#4313: a closed folder picker reads and writes nothing", async () => {
+        const served = servingAll({ a: { name: "a.bin", pieces: [piece(5, 1)] } });
+        const pending = saveAll(await opened(), ["a", "a"]);
+        await pickerOpened();
+        choose(null);
+        expect(await pending).toEqual({ status: "cancelled" });
+        expect(served.read).toEqual([]);
+      });
+
+      it("#4313: a file being saved is refused in a second save, alone or among several", async () => {
+        servingAll({
+          a: { name: "a.bin", pieces: [piece(5, 1)] },
+          b: { name: "b.bin", pieces: [piece(5, 2)] },
+          c: { name: "c.bin", pieces: [piece(5, 3)] },
+        });
+        const sender = await opened();
+        const first = saveAll(sender, ["a", "b"]);
+        await pickerOpened();
+        const busy = { status: "busy", message: ALREADY_SAVING };
+        expect(await saveAll(sender, ["a", "b"])).toEqual(busy);
+        expect(await saveAll(sender, ["c", "b"])).toEqual(busy);
+        expect(await saveHanded(sender, named("a.bin", "a"))).toEqual(busy);
+        expect(electron.pickers).toHaveLength(1);
+        expect(electron.dialogs).toHaveLength(0);
+        choose(null);
+        await first;
+        // The refused save held none of its own.
+        const again = saveAll(sender, ["c", "b"]);
+        await pickerOpened();
+        choose(null);
+        expect(await again).toEqual({ status: "cancelled" });
+      });
+
+      it("#4313: takes no name, path or folder from the page, and only files of a task it has open", async () => {
+        servingAll({ a: { name: "a.bin", pieces: [piece(5, 1)] } });
+        const dir = folder();
+        const elsewhere = folder();
+        const pending = saveAll(await opened(), ["a"], {
+          names: ["evil.sh"],
+          folder: elsewhere,
+          path: elsewhere,
+          defaultPath: elsewhere,
+        });
+        await pickerOpened();
+        expect(electron.pickers[0]!.options).toMatchObject({ defaultPath: electron.appDir });
+        choose(dir);
+        expect(await pending).toEqual({
+          status: "done",
+          files: [{ status: "saved", name: "a.bin" }],
+        });
+        expect(readdirSync(elsewhere)).toEqual([]);
+        await expect(saveAll(await opened(), ["a"], { taskId: "task-2" })).rejects.toThrow(
+          NOT_OPEN_IN_VIEW,
+        );
+        await expect(saveAll(page(), ["a"])).rejects.toThrow(NOT_OPEN_IN_VIEW);
+        for (const ids of [[], "a", ["a", 7], [{ name: "a" }], Array(201).fill("a"), undefined])
+          await expect(saveAll(await opened(), ids)).rejects.toThrow("invalid files");
+        expect(electron.pickers).toHaveLength(0);
+      });
+
+      it("#4313: a window that goes part way keeps what was saved, and leaves nothing half written", async () => {
+        const served = servingAll({
+          a: { name: "a.bin", pieces: [piece(5, 1)] },
+          b: { name: "b.bin", size: 10, pieces: [piece(5, 2), "wait", piece(5, 3)] },
+          c: { name: "c.bin", pieces: [piece(5, 4)] },
+        });
+        const dir = folder();
+        const sender = await opened();
+        const pending = saveAll(sender, ["a", "b", "c"]);
+        await pickerOpened();
+        choose(dir);
+        await vi.waitFor(() => expect(served.read).toEqual(["a", "b", "b"]));
+        sender.emit("destroyed");
+        expect(await pending).toEqual({ status: "cancelled" });
+        served.go();
+        expect(readdirSync(dir)).toEqual(["a.bin"]);
+        expect(served.read).not.toContain("c");
+        // A page gone while the picker was open has nothing written for it.
+        const other = await opened();
+        const closed = saveAll(other, ["a"]);
+        await pickerOpened();
+        other.emit("destroyed");
+        const untouched = folder();
+        choose(untouched);
+        expect(await closed).toEqual({ status: "cancelled" });
+        expect(readdirSync(untouched)).toEqual([]);
+      });
     });
   });
 });

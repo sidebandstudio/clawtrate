@@ -264,6 +264,28 @@ test.describe("reader find behaviour", () => {
     await expect(findButton(page)).toBeFocused();
   });
 
+  test("#1504: Preview after a Find in a table's Source closes Find and leaves no mark", async ({
+    page,
+  }) => {
+    await open(page, "artifact-table");
+    await show(page, "trail-log.csv", "table");
+    const view = (name: string) => reader(page).getByRole("tab", { name, exact: true });
+    await view("Source").click();
+    await findButton(page).click();
+    await field(page).fill("L1");
+    await expect(count(page)).toHaveText("1 of 4");
+    expect((await marks(page)).all).toBeGreaterThan(0);
+    await view("Preview").click();
+    await expect(reader(page).getByRole("grid")).toBeVisible();
+    await expect(reader(page).getByTestId("reader-find")).toHaveCount(0);
+    expect(await marks(page)).toMatchObject({ all: null, current: null });
+    // Back in Source, it opens only when asked.
+    await view("Source").click();
+    await expect(reader(page).locator(".code-view")).toBeVisible();
+    await expect(reader(page).getByTestId("reader-find")).toHaveCount(0);
+    expect(await marks(page)).toMatchObject({ all: null, current: null });
+  });
+
   test("F-629: with marks on, Copy and a selection copied by hand give the file's text exactly, with no line numbers", async ({
     page,
   }) => {

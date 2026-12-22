@@ -38,10 +38,46 @@ export type BackgroundEngine = {
     | "session-unreadable"
     | "no-secure-storage"
     | "unfinished"
-    | "sharing-off";
+    | "sharing-off"
+    /** The person chose to open Clawtrate without it, and hasn't connected again since. */
+    | "opened-without";
   /** The app is open on its bots (`on`), or on an engine of its own beside it (`beside`). */
   app: "on" | "beside";
 };
+
+/** What a screen drew of the background engine when the person pressed one of its buttons. */
+export type BackgroundEngineDrawn = Pick<BackgroundEngine, "state" | "offer" | "app">;
+
+/** What a press about the background engine ended in. Nothing of the engine's words comes back. */
+export type BackgroundEngineAnswer =
+  /** Done: Clawtrate restarts, or This Mac is listed, or what the look found is on the state. */
+  | { kind: "done" }
+  /** What the screen drew isn't so any more: nothing was done, and the state says what is. */
+  | { kind: "changed" }
+  /** Its sharing is off, and the press didn't agree to turn it on: nothing was asked of it. */
+  | { kind: "sharing-off" }
+  /** One of the app's own bots is working, so Clawtrate doesn't restart. */
+  | { kind: "working" }
+  /** Nothing was done for now: `message` says why, and when to press again. */
+  | { kind: "busy"; message: string }
+  /** It didn't connect, and nothing is left there: "Couldn't connect. Press Try again." */
+  | { kind: "failed" }
+  /** Nothing was done, and pressing again won't change that: `message` says what to do instead. */
+  | { kind: "refused"; message: string };
+
+/** What a press that did nothing says (`BackgroundEngineAnswer`'s `message`). */
+export const BACKGROUND_ENGINE_SAYS = {
+  /** Another press is under way. */
+  pressing: "Clawtrate is still doing what you asked. Try again once it's done.",
+  /** Clawtrate hasn't finished starting. */
+  starting: "Clawtrate is still starting. Try again in a moment.",
+  /** Clawtrate is quitting, or restarting. */
+  quitting: "Clawtrate is closing. Try again once it's open.",
+  /** The button isn't one for what is so now. */
+  "not-offered": "This has changed. Close it and open it again to see what you can do now.",
+  /** Not Clawtrate's own window, or a version of Clawtrate that doesn't do this. */
+  "not-here": "Clawtrate can't do that here. Use the Clawtrate app on this Mac.",
+} as const;
 
 /** A pasted setup link, read before anything connects. */
 export type OtherComputerRead =
@@ -63,8 +99,11 @@ export type OtherComputerAnswer =
   | { kind: "unreachable"; name: string }
   /** It didn't connect for another reason: the link's computer, and the reason when there is one. */
   | { kind: "failed"; name: string; reason?: string }
-  /** Kept, but it couldn't be switched to as Switch does: by the name it is listed by. */
-  | { kind: "added"; name: string }
+  /**
+   * Kept, but it couldn't be switched to as Switch does, its bots not here yet: by the name it is
+   * listed by, and its bot home, which says how that goes on.
+   */
+  | { kind: "added"; name: string; homeId: string }
   /**
    * For a code pasted on a listed computer's page: the code worked and its new session is kept, but
    * its connection isn't up yet. It goes on trying by itself.

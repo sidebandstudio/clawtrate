@@ -5,6 +5,7 @@ import {
   MAX_STEP_PATHS,
   type CardCloseReason,
   type ClosedCard,
+  type ReferenceRead,
   type PendingCard,
   type Run,
   type RunState,
@@ -215,12 +216,45 @@ function closedCard(request: AgentRequest, turn: Turn): ClosedCard {
   };
 }
 
+/** How Codex and Claude Code record a step that calls the engine's own `send_gmail`. */
+const SEND_GMAIL_TITLES: ReadonlySet<string> = new Set([
+  "clawtrate: send_gmail",
+  "mcp__clawtrate__send_gmail",
+]);
+
+/**
+ * Whether the turn's one unfinished action is an email whose own card says how it ended, so the
+ * run needn't ask the person to check that action. The step's recorded name is enough here, and
+ * marks nothing: each call opens at most one card, so a card more than the finished calls of that
+ * name is the unfinished call's, and another server's tool of the same name only keeps the line.
+ */
+function emailSaysHowItEnded(
+  items: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+): boolean {
+  const actions = items.filter((each) => each.kind !== "thinking");
+  const unfinished = actions.filter(
+    (each) => each.status === "interrupted" || each.status === "running",
+  );
+  const sends = (each: WorkItem) => each.kind === "tool_call" && SEND_GMAIL_TITLES.has(each.title);
+  if (unfinished.length !== 1 || !sends(unfinished[0]!)) return false;
+  const finished = actions.filter(
+    (each) => sends(each) && (each.status === "completed" || each.status === "failed"),
+  );
+  const cards = requests.filter((request) => request.action?.mail !== undefined);
+  return cards.length > finished.length;
+}
+
 /**
  * What a restart did to the turn, from its record alone (`Turn.recovery`), with where Review work
  * takes the person when it is an action: the one it names, or else the turn's last action, never
  * its thinking. Where it is a reply is found from the turn's replies (`recoveryReplies`).
  */
-function recoveryOfTurn(turn: Turn, items: readonly WorkItem[]): Pick<Run, "recovery"> {
+function recoveryOfTurn(
+  turn: Turn,
+  items: readonly WorkItem[],
+  requests: readonly AgentRequest[],
+): Pick<Run, "recovery"> {
   const kept = recoveryOf(turn.recovery);
   if (kept === undefined) return {};
   const { boundary } = kept;
@@ -233,7 +267,9 @@ function recoveryOfTurn(turn: Turn, items: readonly WorkItem[]): Pick<Run, "reco
     recovery: {
       outcome: kept.outcome,
       ...(kept.reasons === undefined ? {} : { reasons: [...kept.reasons] }),
-      ...(kept.action === true ? { action: true as const } : {}),
+      ...(kept.action === true && !emailSaysHowItEnded(items, requests)
+        ? { action: true as const }
+        : {}),
       ...(item === undefined ? {} : { target: { kind: "step" as const, id: item.id } }),
     },
   };
@@ -265,6 +301,18 @@ export function recoveryReplies(
   const { boundary } = kept;
   if (kept.outcome !== "unknown" || boundary === undefined || !("message" in boundary)) return run;
   return at((replies.find((each) => each.ordinal === boundary.message) ?? replies.at(-1)!).id);
+}
+
+/**
+ * The files the person gave the bot that a turn's items read, as the engine recorded them: each
+ * once, in the order first read, as it was when last read. Nothing for a turn that read none.
+ */
+function filesReadOf(items: readonly WorkItem[]): Pick<Run, "filesRead"> {
+  const read = new Map<string, ReferenceRead>();
+  for (const { filesRead } of items)
+    for (const { name, addedAt } of filesRead ?? [])
+      read.set(name, { name, addedAt: Math.max(addedAt, read.get(name)?.addedAt ?? 0) });
+  return read.size === 0 ? {} : { filesRead: [...read.values()] };
 }
 
 export type ReplyInfo = {
@@ -368,7 +416,8 @@ export function runOf(
     ...(turn.status === "stopped" && turn.failureKind === "engine-restarted"
       ? { restarted: true as const }
       : {}),
-    ...recoveryOfTurn(turn, items),
+    ...recoveryOfTurn(turn, items, requests),
+    ...filesReadOf(items),
     finishedBeforeStop: false,
     stopError: null,
     lastSeq: null,

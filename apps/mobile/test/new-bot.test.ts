@@ -8,7 +8,6 @@ import {
   firstChoice,
   initialAccountsState,
   initialState,
-  mapAgents,
   NEEDS_A_JOB,
   setupMessage,
   type AvatarChoice,
@@ -42,6 +41,7 @@ import {
 } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
+import { plainBot } from "./fixtures/plain-state.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
 import { Creature } from "../src/components/Creature.tsx";
 import { BotJob } from "../src/components/BotJob.tsx";
@@ -155,7 +155,7 @@ function setupState(): ClawtrateState {
   return {
     ...initialState,
     connection: { ...initialState.connection, ...stamp, status: "connected" },
-    bots: mapAgents({ agents: [{ id: "first" }, { id: "second" }] }),
+    bots: [plainBot("first", "first"), plainBot("second", "second")],
     discovery: { ...initialState.discovery, botsRead: stamp },
   };
 }

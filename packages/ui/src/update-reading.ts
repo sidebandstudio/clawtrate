@@ -217,6 +217,11 @@ export class UpdateReading {
       (reply) => this.accept(reply.snapshot),
       () => {},
     );
+  setIdleInstall = (on: boolean) =>
+    this.host.setIdleInstall(on).then(
+      (reply) => this.accept(reply.snapshot),
+      () => {},
+    );
 }
 
 // The three release numbers accepted by the desktop updater (main/update/version.ts).
@@ -279,5 +284,6 @@ export function useDesktopUpdateSnapshot(
     restart: store.restart,
     chooseTrack: store.chooseTrack,
     setBackgroundDownload: store.setBackgroundDownload,
+    setIdleInstall: store.setIdleInstall,
   };
 }

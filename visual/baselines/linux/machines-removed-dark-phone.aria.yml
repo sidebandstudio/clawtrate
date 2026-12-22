@@ -9,9 +9,9 @@
       - text: "Lingering stays on. Other programs may use it. To turn it off:"
       - code: loginctl disable-linger sam
       - button "Copy"
-  - button "This MacYour bots Bots here work while this Mac is on."
+  - button "This MacYour bots Your bots live here"
   - text: Running
-  - button "Add a computer Over SSH, or with a setup code"
+  - button "Add a computer To run your bots, or over SSH"
   - button "Phones and other apps Connect a phone to this Mac"
   - link "Get the iPhone app on TestFlight":
     - /url: https://testflight.apple.com/join/eHGeScRV

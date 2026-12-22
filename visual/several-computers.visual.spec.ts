@@ -273,6 +273,8 @@ async function toBots(page: Page) {
   if (await back.isVisible()) await back.click();
   await settings.getByRole("button", { name: "Back to chats" }).click();
   await expect(page.getByTestId("machines")).toHaveCount(0);
+  // The app gives the keyboard back a frame after Settings is gone.
+  await expect(page.locator(":focus")).toHaveCount(1);
 }
 
 /**
@@ -693,6 +695,7 @@ for (const theme of ["dark", "light"] as const) {
         const list = settings.getByTestId("machines");
         await expect(list.locator('[data-machine="ssh"]')).toHaveCount(1);
         await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         const sheet = page.getByTestId("add-machine");
         await expect(sheet.getByRole("heading", { name: "Add a computer" })).toBeVisible();
         await sheet.getByRole("textbox").fill("mac-mini");
@@ -715,6 +718,75 @@ for (const theme of ["dark", "light"] as const) {
           list.getByRole("button", { name: "Switch to mac-mini", exact: true }),
         ).toBeVisible();
         await picture(page, name("added"));
+      });
+
+      test("#4401: one added over SSH whose bots are still on their way says so and never that it failed, offers Retry once it is offline, and closes once they are here", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, ["homelab"]);
+        const list = settings.getByTestId("machines");
+        await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
+        const sheet = page.getByTestId("add-machine");
+        await sheet.getByRole("textbox").fill("mac-mini");
+        await sheet.getByRole("button", { name: "Add", exact: true }).click();
+        const run = page.getByTestId("machine-run");
+        await expect(run.getByText("Installing Clawtrate on mac-mini…")).toBeVisible();
+        /** The run is done, not switched to; `mac-mini`'s home is as the host says it goes on. */
+        const macMini = (now: Partial<BotHome>) =>
+          page.evaluate((now) => {
+            const fixture = (window as unknown as Fixture).clawtrateFixture;
+            fixture.setState((state) => ({
+              ...state,
+              botHomes: [
+                ...state.botHomes!.filter((home) => home.id !== "home-mac-mini"),
+                {
+                  id: "home-mac-mini",
+                  name: "mac-mini",
+                  ownName: "mac-mini",
+                  kind: "ssh",
+                  current: false,
+                  connected: false,
+                  bots: [],
+                  tasksByBot: {},
+                  ...now,
+                },
+              ],
+              connection: {
+                ...state.connection,
+                machine: {
+                  ...state.connection.machine!,
+                  run: {
+                    name: "mac-mini",
+                    step: "connect",
+                    status: "done",
+                    results: {},
+                    opened: false,
+                  },
+                },
+              },
+            }));
+          }, now);
+        const note = run.getByTestId("added-note");
+        await macMini({ connecting: true });
+        await expect(note).toHaveText("mac-mini was added. Its bots are still loading.");
+        await expect(run.getByRole("alert")).toHaveCount(0);
+        await picture(page, name("ssh-added-loading"));
+
+        await macMini({});
+        await expect(note.getByRole("status")).toHaveText(
+          "mac-mini was added, but it's offline now.",
+        );
+        await picture(page, name("ssh-added-offline"));
+        await note.getByRole("button", { name: "Retry mac-mini" }).click();
+        expect(await calls(page)).toEqual([
+          { type: "machineAdd", name: "mac-mini", by: expect.any(String) },
+          { type: "retryBotHome", homeId: "home-mac-mini" },
+        ]);
+
+        await macMini({ connected: true });
+        await expect(run).toHaveCount(0);
+        await expect(list).toBeVisible();
       });
 
       test("#4082: This Mac's line has no full stop where its state follows it, and keeps it where the state is at the row's end", async ({
@@ -767,6 +839,7 @@ for (const theme of ["dark", "light"] as const) {
         const settings = await open(page, theme, ["homelab"]);
         const list = settings.getByTestId("machines");
         await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         const sheet = page.getByTestId("add-machine");
         await sheet.getByRole("textbox").fill("mac-mini");
         await sheet.getByRole("button", { name: "Add", exact: true }).click();
@@ -774,7 +847,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(running.getByText("Installing Clawtrate on mac-mini…")).toBeVisible();
         await running.getByRole("button", { name: "Back" }).click();
         await expect(running).toHaveCount(0);
-        await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         await expect(running.getByText("Installing Clawtrate on mac-mini…")).toBeVisible();
         await expect(page.getByTestId("add-machine")).toHaveCount(0);
         expect(await calls(page)).toEqual([
@@ -789,6 +862,7 @@ for (const theme of ["dark", "light"] as const) {
         await setUpElsewhere(page);
         const list = settings.getByTestId("machines");
         await list.getByRole("button", { name: /^Add a computer/ }).click();
+        await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         await expect(settings.getByTestId("setup-elsewhere")).toHaveText(
           "A computer is being set up in another window.",
         );
@@ -1113,6 +1187,7 @@ for (const theme of ["dark", "light"] as const) {
           .getByTestId("machines")
           .getByRole("button", { name: /^Add a computer/ })
           .click();
+        await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         const add = page.getByTestId("add-machine");
         await add.getByRole("textbox").fill("mac-mini");
         await removingElsewhere(page);
@@ -1327,6 +1402,7 @@ for (const theme of ["dark", "light"] as const) {
           .getByTestId("machines")
           .getByRole("button", { name: /^Add a computer/ })
           .click();
+        await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
         await expect(settings.getByTestId("setup-elsewhere")).toHaveText(busy);
         await expect(page.getByTestId("add-machine")).toHaveCount(0);
         expect(await calls(page)).toEqual([]);
@@ -1736,8 +1812,9 @@ test.describe("Settings › Computers, the computer in use, dark, at phone", () 
         return invoke(command);
       };
     });
-    const add = settings.getByRole("button", { name: /^Add a computer/ });
-    await add.click();
+    await settings.getByRole("button", { name: /^Add a computer/ }).click();
+    const ssh = settings.getByRole("button", { name: /^Set up over SSH/ });
+    await ssh.click();
     await page
       .getByTestId("add-machine")
       .getByRole("button", { name: /setup code/i })
@@ -1754,7 +1831,7 @@ test.describe("Settings › Computers, the computer in use, dark, at phone", () 
       });
     await code.getByRole("button", { name: "Close" }).click();
     await page.getByTestId("add-machine").getByRole("button", { name: "Close" }).click();
-    await add.click();
+    await ssh.click();
     await expect(code).toBeVisible();
     await expect(code.getByRole("textbox", { name: "Setup code" })).toHaveValue("test-setup-code");
     expect((await calls(page)).filter((call) => call.type === "otherComputerConnect")).toHaveLength(
@@ -2078,11 +2155,13 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
       .getByTestId("machines")
       .getByRole("button", { name: /^Add a computer/ })
       .click();
+    await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     const add = page.getByTestId("add-machine");
     await add.getByRole("textbox").fill("box");
     await add.getByRole("button", { name: "Add", exact: true }).click();
     const { by } = (await calls(page))[0] as { by: string };
     await page.getByTestId("machine-run").getByRole("button", { name: "Back" }).click();
+    await settings.getByRole("button", { name: "Back to Computers" }).click();
     // This window's own setup, as the host says it.
     await page.evaluate((by) => {
       const fixture = (window as unknown as Fixture).clawtrateFixture;

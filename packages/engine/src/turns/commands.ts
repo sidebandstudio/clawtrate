@@ -17,6 +17,7 @@ import { messageQuotes } from "./quotes.ts";
 import { askedOfCall, keptInput } from "./call-asked.ts";
 import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
+import { carried } from "./speaker.ts";
 import { cancelRetriesForMessage, deleteAttempts, folderHolds } from "./retry.ts";
 import { isId as isModelId } from "../agents/models.ts";
 import {
@@ -270,6 +271,8 @@ export function sendToTask(
     call?: MessageCall;
     /** The task's bot, for a task the same write makes; kept in no event. */
     botId?: string;
+    /** Who the words the engine carries are from (`turns/speaker.ts`). */
+    speaker?: Payload;
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -888,6 +891,7 @@ export function lateReply(
     ordinal: nextOrdinal(state, source.id),
     fromBot: handoff.botId,
     fromTask: turn.taskId,
+    ...carried(state, turn.id),
   };
   return [{ kind: "message.sent", taskId: source.id, payload }];
 }
@@ -914,23 +918,51 @@ function repliedBack(
   if (handoff.tool === "start_task") {
     return { events: taskResult(state, handoff, turn, newId, answerIds), effects: [] };
   }
-  if (handoff.replyLate) return { events: lateReply(state, handoff, turn, newId), effects: [] };
-  if (!handoff.replyBack) return none;
-  const source = state.task(handoff.sourceTaskId);
-  if (source === undefined || source.archivedAt !== null) return none;
-  // A retry waits there: a turn of the reply's own would cancel it. The retry is given it instead.
-  if (state.pendingRetries({ taskId: source.id }).length > 0) {
+  if (handoff.replyLate || (handoff.gaveUp && isStopping(state, handoff))) {
     return { events: lateReply(state, handoff, turn, newId), effects: [] };
   }
-  if (whyNotRunnable(state, source) !== undefined) return none;
+  if (!handoff.replyBack) return none;
+  return replyRun(state, handoff, turn, newId);
+}
+
+/** Whether the run that made the handoff's call, or a retry of it, is being stopped. */
+function isStopping(state: StateView, { sourceTaskId, sourceTurnId }: Handoff): boolean {
+  const turn = state.runningTurn(sourceTaskId);
+  return (
+    turn?.stopRequested === true && [turn.id, ...retriedTurns(state, turn)].includes(sourceTurnId)
+  );
+}
+
+/**
+ * The reply of `turn`, its handoff's first and finished, sent to the task that started it with a
+ * turn of its own there (`repliedBack`). One whose call its program gave up is still shown there
+ * when it can't start a turn (`lateReply`).
+ */
+export function replyRun(
+  state: StateView,
+  handoff: Handoff,
+  turn: Turn,
+  newId: () => string,
+): Decided {
+  const none = { events: [], effects: [] };
+  const source = state.task(handoff.sourceTaskId);
+  if (source === undefined || source.archivedAt !== null) return none;
+  const late = () => ({ events: lateReply(state, handoff, turn, newId), effects: [] });
+  // A retry waits there: a turn of the reply's own would cancel it. The retry is given it instead.
+  if (state.pendingRetries({ taskId: source.id }).length > 0) return late();
+  if (whyNotRunnable(state, source) !== undefined) return handoff.gaveUp ? late() : none;
   const reply = cutAtWord(
     replyWords(state.messageBotReply(source.id, turn.taskId)),
     MAX_REPLY_CHARS,
   );
-  if (reply === "" || whyCommandRefused(state, source.botId, reply) !== undefined) return none;
+  if (reply === "") return none;
+  if (whyCommandRefused(state, source.botId, reply) !== undefined) {
+    return handoff.gaveUp ? late() : none;
+  }
   return sendToTask(state, source.id, reply, newId, {
     fromBot: handoff.botId,
     fromTask: turn.taskId,
+    ...carried(state, turn.id),
   });
 }
 
@@ -1603,7 +1635,7 @@ const RUNNER: Record<string, Decider> = {
             ...runUsed(state, turn, usage, status === "finished"),
           },
         },
-        ...(status === "finished" ? [] : takenWaits(state, turn)),
+        ...(status === "finished" ? [] : waitsLeft(state, turn)),
         ...settledHandoff(state, turn, status),
         ...endedTarget(state, turn, status),
         ...back.events,
@@ -1679,7 +1711,7 @@ const RUNNER: Record<string, Decider> = {
     const { itemId, kind, status, title, detail, input, inputCut, startedTaskId } = command.payload;
     // A call of the engine's own tool, as the runner proved it: the tool's name, and the record's
     // title it gave, cut to the limit.
-    const { engineTool, engineTitle, engineExisted, engineRefused } = command.payload;
+    const { engineTool, engineTitle, engineExisted, engineRefused, filesRead } = command.payload;
     const engine =
       typeof engineTool === "string" && ENGINE_TOOL_NAME.test(engineTool)
         ? {
@@ -1730,6 +1762,7 @@ const RUNNER: Record<string, Decider> = {
       ...started,
       ...asked,
       ...engine,
+      ...(filesRead === undefined ? {} : { filesRead }),
     };
     const item: NewEvent = { kind: "item.changed", taskId: turn.taskId, payload };
     // The rest of a completed item's changes go to its task's list in events of the same size.
@@ -2101,17 +2134,20 @@ function finishedDelegation(
 }
 
 /**
- * The replies a retry's calls waited for and took over from the turns it retries (`handoff.take`):
- * the retry's end is the wait's, whether or not its program closes the call, and so is the engine's.
- * Each comes back to the task by itself again.
+ * The replies to come late once a turn ends without finishing. A retry's calls waited for some and
+ * took them over from the turns it retries (`handoff.take`): the retry's end is the wait's, whether
+ * or not its program closes the call, and so is the engine's. Of others the program gave the call
+ * up (`gaveUp`): the run didn't go on, so they start none, and a retry can wait for them. Each
+ * comes back to the task by itself, with no turn.
  */
-const takenWaits = (state: StateView, turn: Turn): NewEvent[] =>
-  retriedTurns(state, turn)
+const waitsLeft = (state: StateView, turn: Turn): NewEvent[] =>
+  [turn.id, ...retriedTurns(state, turn)]
     .flatMap((id) => state.handoffsOf(id))
-    .filter(({ tool, replyBack, replyLate, turnId }) => {
+    .filter(({ tool, sourceTurnId, replyBack, replyLate, gaveUp, turnId }) => {
       const first = turnId === null ? undefined : state.turn(turnId)?.status;
       const under = first === "queued" || first === "running";
-      return tool === "message_bot" && !replyBack && !replyLate && under;
+      const taken = sourceTurnId !== turn.id && !replyBack && !replyLate;
+      return tool === "message_bot" && (taken || gaveUp) && under;
     })
     .map(({ taskId }) => ({ kind: "handoff.late", taskId: turn.taskId, payload: { taskId } }));
 
@@ -2139,7 +2175,7 @@ function endedByRestart(
         handed: turn.handed,
       },
     },
-    ...takenWaits(state, turn),
+    ...waitsLeft(state, turn),
     ...settledHandoff(state, turn, "stopped"),
     ...endedTarget(state, turn, "stopped"),
   ];

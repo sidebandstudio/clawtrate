@@ -299,6 +299,29 @@ describe("a Clawtrate tool row's title", () => {
     });
   });
 
+  it("#4327: says a message to a task with the task's title, or without one that it is a task, and that tasks were listed", () => {
+    expect(row("message_task", "Garden plan")).toEqual({
+      action: "message a task",
+      running: "Messaging task “Garden plan”",
+      done: "Messaged task “Garden plan”",
+      title: "Garden plan",
+    });
+    expect(row("message_task")).toEqual({
+      action: "message a task",
+      running: "Messaging a task",
+      done: "Messaged a task",
+      title: null,
+    });
+    // The list acts on no one task, so it says no title.
+    for (const title of [undefined, "Garden plan"])
+      expect(row("list_tasks", title)).toEqual({
+        action: "list tasks",
+        running: "Listing tasks",
+        done: "Listed tasks",
+        title: null,
+      });
+  });
+
   it("#3546: says a remember that found its item already there made nothing", () => {
     expect(row("remember", "Keeps a weekly plan.")?.done).toBe("Remembered “Keeps a weekly plan.”");
     expect(row("remember", "Keeps a weekly plan.", { existed: true })).toMatchObject({

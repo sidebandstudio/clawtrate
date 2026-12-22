@@ -3,6 +3,7 @@ import type { Payload, Projector, StoredEvent } from "../types.ts";
 import type { BotCheckIns } from "../wire/frames.ts";
 import { nextRun, type Schedule } from "./schedule.ts";
 import { chainFrom, chainText } from "../tasks/chain.ts";
+import { speakerColumns, speakerFrom, type Speaker } from "../turns/speaker.ts";
 
 export type CheckInTarget = "new-task" | "one-task";
 
@@ -163,6 +164,8 @@ export const toRun = (row: Row): CheckInRun => ({
 
 export interface CheckInView {
   checkIn(id: string): CheckIn | undefined;
+  /** Who made or last changed the routine, as recorded; nulls where nothing was (`turns/speaker.ts`). */
+  checkInSpeaker(id: string): Speaker;
   /** A check-in the person deleted that is still kept to be put back (`checkin.restore`). */
   removedCheckIn(id: string): CheckIn | undefined;
   /** When a check-in the person deleted was deleted; undefined for one not deleted. */
@@ -195,6 +198,8 @@ export interface CheckInView {
 export interface KeptUndo {
   changeId: string;
   before: { schedule?: Schedule; text?: string };
+  /** Who the replaced words were from, as an event keeps it; absent for one kept before that. */
+  speaker?: Payload;
 }
 
 export function checkInView(db: DatabaseSync): CheckInView {
@@ -209,6 +214,8 @@ export function checkInView(db: DatabaseSync): CheckInView {
       checkInId,
     );
   return {
+    checkInSpeaker: (id) =>
+      speakerFrom(db.prepare("SELECT person_id, allowed FROM check_ins WHERE id = ?").get(id)),
     checkIn: (id) =>
       one(toCheckIn, "SELECT * FROM check_ins WHERE id = ? AND removed_at IS NULL", id),
     removedCheckIn: (id) =>
@@ -379,8 +386,8 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     db.prepare(
       `INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
          paused_reason, next_run_at, made_by, source_id, created_at, task_id, started_by_task,
-         chain_depth, purpose, reads_json, deliver_json, change_id, chain_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         chain_depth, purpose, reads_json, deliver_json, change_id, chain_json, person_id, allowed)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       made.id,
       made.botId,
@@ -407,10 +414,18 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
       made.startedByTask == null
         ? null
         : chainText(chainFrom(db, null, made.startedByTask, made.botId)),
+      ...speakerColumns(db, event.payload.speaker),
     );
   },
   "checkin.changed"(db, event) {
     setFields(db, idOf(event), event.payload.fields as Payload);
+    // Only a change of its words says who they are from now (`SENDER` in `turns/speaker.ts`).
+    if (event.payload.speaker !== undefined) {
+      db.prepare("UPDATE check_ins SET person_id = ?, allowed = ? WHERE id = ?").run(
+        ...speakerColumns(db, event.payload.speaker),
+        idOf(event),
+      );
+    }
   },
   /** Its bot's own change, undone from the line in its task (`checkin.line.undo`). */
   "checkin.line.undone"(db, event) {
@@ -425,9 +440,9 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
   },
   /** What a bot's own change replaced, for the Undo on its line: only the last is kept. */
   "checkin.undo.kept"(db, event) {
-    const { changeId, before } = event.payload;
+    const { changeId, before, speaker } = event.payload;
     db.prepare("UPDATE check_ins SET undo_json = ? WHERE id = ?").run(
-      JSON.stringify({ changeId, before }),
+      JSON.stringify({ changeId, before, ...(speaker !== undefined && { speaker }) }),
       idOf(event),
     );
   },

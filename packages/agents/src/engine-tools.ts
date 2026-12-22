@@ -107,8 +107,13 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // Starts a task of the bot's own, whose turns ask first as this one's do: only the first in a
   // turn (`FREE_TASKS_A_TURN`), so one message cannot fan out unasked.
   "start_task",
+  // Sends to a task of the bot's own that it started, whose turns ask first as this one's do:
+  // counted with `start_task`, so only the turn's first of the two runs with no card.
+  "message_task",
   // Reads a task the engine lets this bot read; it changes nothing.
   "read_task",
+  // Lists the bot's own tasks; it changes nothing.
+  "list_tasks",
   // Hands the running turn what the person's brief may be written from; it changes nothing else.
   "start_brief",
   // Writes the person's brief as the bot's own reply in its own task.
@@ -142,31 +147,18 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
 /** A turn's first task of the bot's own runs with no card; any more in that same turn ask. */
 export const FREE_TASKS_A_TURN = 1;
 
+/** The tools that start or send to a task of the bot's own, counted together in a turn. */
+export const OWN_TASK_TOOLS: ReadonlySet<string> = new Set(["start_task", "message_task"]);
+
 /**
- * Whether a call of the engine's `tool` runs with no card when asking. `count`, for `start_task`:
- * how many of its calls the running turn has made, let through or asked, this one included.
+ * Whether a call of the engine's `tool` runs with no card when asking. `count`, for a tool of
+ * `OWN_TASK_TOOLS`: how many of their calls the running turn has made, let through or asked, this
+ * one included.
  */
 export const runsWithNoCard = (tool: string, count = 0): boolean =>
   // The engine asks in the task before the first computer action, even for a bot that never asks.
   tool === "computer" ||
-  (OWN_TOOLS.has(tool) && (tool !== "start_task" || count <= FREE_TASKS_A_TURN));
-
-/** 1st, 2nd, 3rd, 4th, … 11th, 12th, 13th, … 21st. */
-export function ordinal(n: number): string {
-  const tens = n % 100;
-  const ones = n % 10;
-  const suffix =
-    tens >= 11 && tens <= 13
-      ? "th"
-      : ones === 1
-        ? "st"
-        : ones === 2
-          ? "nd"
-          : ones === 3
-            ? "rd"
-            : "th";
-  return `${n}${suffix}`;
-}
+  (OWN_TOOLS.has(tool) && (!OWN_TASK_TOOLS.has(tool) || count <= FREE_TASKS_A_TURN));
 
 /** A card names a bot, a routine's time or a field at most this many characters long. */
 export const CARD_NAME_MAX_CHARS = 80;
@@ -272,7 +264,8 @@ const readable = (tool: string) => {
  * the bot a message goes to, as the engine resolves it, or of the bot whose effort `set_effort`
  * changes; without it the bot is named as typed, or as "it".
  * `known.routineName`: the current name of the routine a change is for, which the input gives only
- * by id. `known.count`: which `start_task` of its turn this one is.
+ * by id. `known.taskTitle`: the current title of the task `message_task` sends to, as the engine
+ * has it.
  */
 export function engineToolPrompt(
   tool: string,
@@ -280,16 +273,21 @@ export function engineToolPrompt(
   known: {
     readonly botName?: string;
     readonly routineName?: string;
-    readonly count?: number | undefined;
+    readonly taskTitle?: string;
   } = {},
 ): string {
   const kept = quoted(known.routineName);
   const routine = kept === undefined ? "a routine" : `the routine ${kept}`;
   switch (tool) {
-    case "start_task": {
-      if (known.count === undefined) break;
-      const head = `Start a ${ordinal(known.count)} task of its own this turn`;
-      return joined(head, firstWords(input.title) ?? firstWords(input.message));
+    case "start_task":
+      return joined(
+        "Start a new task of its own",
+        firstWords(input.title) ?? firstWords(input.message),
+      );
+    case "message_task": {
+      const title = named(known.taskTitle);
+      const to = title === undefined ? (quoted(input.task_id) ?? "a task") : `“${title}”`;
+      return joined(`Send a message to its task ${to}`, firstWords(input.message));
     }
     case "message_bot": {
       const to = named(known.botName) ?? quoted(input.bot) ?? "a bot";
@@ -313,7 +311,14 @@ export function engineToolPrompt(
     }
     case "sign_in_agent":
       // The engine says whose (`EngineServer.card`): the input's word for it is shown to no one.
-      return "Open an agent's sign-in page on this computer";
+      return "Open an agent's sign-in page on the bot's computer";
+    case "add_subscription": {
+      const agent =
+        input.agent === "claude" ? "Claude Code" : input.agent === "codex" ? "Codex" : undefined;
+      const name = quoted(input.name);
+      const head = agent === undefined ? "Add a subscription" : `Add a subscription of ${agent}`;
+      return name === undefined ? head : `${head} named ${name}`;
+    }
     case "schedule_check_in": {
       const name = quoted(input.name);
       const head = name === undefined ? "Schedule a routine" : `Schedule a routine ${name}`;
@@ -348,9 +353,8 @@ export function engineCard(
   server: EngineServer,
   tool: string,
   input: Record<string, unknown>,
-  count?: number,
 ): string {
-  return server.card?.(tool, input) ?? engineToolPrompt(tool, input, { count });
+  return server.card?.(tool, input) ?? engineToolPrompt(tool, input);
 }
 
 /**
@@ -376,6 +380,7 @@ function wholeOf(tool: string, input: Record<string, unknown>): unknown {
       return typeof message === "string" ? `${String(title)}\n\n${message}` : title;
     }
     case "message_bot":
+    case "message_task":
       return trimmed(input.message);
     case "change_routine_message":
       return input.message;

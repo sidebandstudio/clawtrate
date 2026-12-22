@@ -14,7 +14,7 @@ import { openClawAtLeast } from "./gateway-version.ts";
 import type { FoundAccounts } from "./found-accounts.ts";
 import { type FastMode } from "./fast-mode.ts";
 import { asRecord, type RawRecord } from "./mapping.ts";
-import type { ReadStamp } from "./types.ts";
+import type { EngineAgent, ReadStamp } from "./types.ts";
 
 // Bounds --------------------------------------------------------------------------
 
@@ -106,6 +106,16 @@ export type GatewayAccount = {
   ownSignIn?: "ready" | "not-signed-in" | "not-found" | "unchecked" | "unknown";
   /** With `ownSignIn` `not-signed-in`: its program couldn't be reached, so it isn't confirmed. */
   ownSignedOutBecause?: "unreachable";
+  /** With `ownSignIn`: one added in Clawtrate that the engine knows was never signed in. */
+  neverSignedIn?: true;
+  /**
+   * On the engine, a named one's own sign-in that the engine started, as an agent's row has its
+   * agent's: while its program runs; how the last one ended, absent before one has; and that
+   * one's own mark, absent from an engine that gives none (#4119).
+   */
+  ownSigningIn?: true;
+  ownLastSignIn?: NonNullable<EngineAgent["lastSignIn"]>;
+  ownLastSignInId?: string;
   /** On the engine, the engine's own id of the subscription, as a run names the one it ran on. */
   subscription?: string;
 };

@@ -45,6 +45,8 @@ export async function googleServer() {
     revocations: 0,
     secrets: [] as string[],
     beforeRevoke: async () => {},
+    /** Runs before the code a browser brought back is exchanged. */
+    beforeExchange: async () => {},
     /** Runs before a refresh is answered, and before a Calendar or Gmail request is answered. */
     beforeRefresh: async () => {},
     beforeApi: async () => {},
@@ -175,6 +177,7 @@ export async function googleServer() {
         });
     } else {
       fake.exchanges++;
+      await fake.beforeExchange();
       const verifier = form.get("code_verifier") ?? "";
       fake.secrets.push(verifier);
       if (

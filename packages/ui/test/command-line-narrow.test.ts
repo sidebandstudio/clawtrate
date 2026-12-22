@@ -134,6 +134,8 @@ describe("the engine's own tool rows", () => {
     ["start_task", "start a task", "Starting a task", "Started a task"],
     ["message_bot", "message a bot", "Messaging a bot", "Messaged a bot"],
     ["read_task", "read a task", "Reading a task", "Read a task"],
+    ["list_tasks", "list tasks", "Listing tasks", "Listed tasks"],
+    ["message_task", "message a task", "Messaging a task", "Messaged a task"],
     ["schedule_check_in", "schedule a routine", "Scheduling a routine", "Scheduled a routine"],
     ["make_bot", "create a bot", "Creating a bot", "Created a bot"],
     ["computer", "use the computer", "Using the computer", "Used the computer"],
@@ -150,6 +152,7 @@ describe("the engine's own tool rows", () => {
       "Reading the models again",
       "Read the models again",
     ],
+    ["add_subscription", "add a subscription", "Adding a subscription", "Added a subscription"],
     ["sign_in_agent", "sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"],
     ["future_tool", "use a tool", "Using a tool", "Used a tool"],
   ] as const;

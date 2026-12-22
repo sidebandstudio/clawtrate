@@ -13,7 +13,8 @@ import { FOLLOW_PAGE } from "./log.ts";
 import type { EngineRecord } from "./record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
-import type { OwnerMarks } from "./turns/owner-marks.ts";
+import type { KeptWork } from "./keep-work.ts";
+import { allowedBy } from "./turns/speaker.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
 import { viewEvent, viewHeld } from "./older-view.ts";
@@ -173,6 +174,8 @@ export interface EngineServerOptions {
    * it, and `sharing.off` turns it off.
    */
   lan?: Pick<Lan, "attach" | "hosts" | "shown" | "shell" | "subscribe" | "off">;
+  /** Whether this computer joined another engine, and its move there, sent in the shell. */
+  ownWork?: Pick<KeptWork, "shell" | "subscribe">;
   /** A device session has been made or has ended. */
   sessionsChanged?: () => void;
   /**
@@ -180,8 +183,6 @@ export interface EngineServerOptions {
    * approval, or a turn's end; none sends nothing. `log` is told a fixed line when one fails.
    */
   push?: { url: string; log?: (line: string) => void };
-  /** Told what a connection that holds `owner` sent, for a tool that acts only for the owner. */
-  owners?: Pick<OwnerMarks, "sent">;
   /** Runs turns on the machines bots work on, over each one's socket; without it none runs. */
   machines?: MachineHub;
 }
@@ -360,7 +361,7 @@ export function checkOwnerSecret(secret: unknown): void {
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
-  const { tools, programs, tunnel, lan, sessionsChanged, push, machines } = options;
+  const { tools, programs, tunnel, lan, ownWork, sessionsChanged, push, machines } = options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
@@ -369,14 +370,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /**
    * A Send refused because the caller is not the person who connected the account: kept in the
    * account's access log, with nothing of the email, once for each email and device, so pressing it
-   * again pushes no older entry out of the log.
+   * again pushes no older entry out of the log. The account is the one the email's call names, by
+   * its own id, never one found by the address, which another account may have taken since. A card
+   * whose call is gone names no account, so nothing is kept for it.
    */
-  const refusedSend = (request: AgentRequest, from: string, deviceId: string | undefined) => {
+  const refusedSend = (request: AgentRequest, deviceId: string | undefined) => {
     const key = JSON.stringify([request.turnId, request.id, deviceId ?? null]);
     if (refusedSends.has(key)) return;
     const target = record.view((state) => {
-      const connectionId =
-        record.pendingMail.get(request.id)?.connectionId ?? state.connectionFor(from)?.id;
+      const connectionId = record.pendingMail.get(request.id)?.connectionId;
       const botId = state.task(request.taskId)?.botId;
       return connectionId && botId ? { connectionId, botId } : undefined;
     });
@@ -494,6 +496,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(managing && { machines: shellMachines(connection.kinds) }),
         ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
         ...(lan === undefined ? {} : { lan: lan.shell(seesLan(connection)) }),
+        ...(ownWork && { work: ownWork.shell() }),
       },
       connection.kinds,
     );
@@ -628,7 +631,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             pending !== undefined &&
             record.view((state) => state.connectedHere(pending.connectionId));
           if (!owner && (chosen !== MAIL_SEND || !permitted())) {
-            if (chosen === MAIL_SEND) refusedSend(request, mail.from, deviceId);
+            if (chosen === MAIL_SEND) refusedSend(request, deviceId);
             return {
               t: "result",
               id,
@@ -674,19 +677,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           : kind === "bot.relocate"
             ? { ...payload, there: thereNow(payload.worksOn) }
             : payload;
-      const { committed, receipt, events } = record.commit({
+      // Who sends it, as this connection proves: what it may do, and whether it is the original
+      // owner's own, by their credential or a device they marked as theirs. A repeat of an earlier
+      // command keeps who sent that one.
+      const allowed = allowedBy(scopes);
+      const owner =
+        deviceId === undefined ? scopes.includes("owner") : devices.ownerApproval(deviceId)();
+      const { committed, receipt } = record.commit({
         id,
         kind,
         payload: given,
         at: clock.now(),
         ...(deviceId && { deviceId }),
+        ...(allowed && { from: { allowed, owner } }),
       });
-      // Only what this command did now: a repeat of an earlier one, whoever sent that, counts for
-      // nothing here.
-      if (committed && receipt.status === "accepted") {
-        approved?.();
-        if (scopes.includes("owner")) options.owners?.sent(events);
-      }
+      if (committed && receipt.status === "accepted") approved?.();
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
       // from a settle made before it came: one of another kind kept under the id, as a record from
       // before these formats may hold, is never given back, nor any of its words or ids.
@@ -1212,7 +1217,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { scopes, deviceId } = connection;
     if (scopes === undefined) return hello(connection, frame);
     // A session that has ended, or is past its time, is served nothing more.
-    if (deviceId !== undefined && !devices.use(deviceId)) return refuse(connection, "revoked");
+    if (deviceId !== undefined && !devices.use(deviceId, frame.t !== "ping"))
+      return refuse(connection, "revoked");
     switch (frame.t) {
       case "hello":
         return refuse(connection, "malformed");
@@ -1669,6 +1675,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribePrograms = programs?.subscribe(queueShell);
   const unsubscribeTunnel = tunnel?.subscribe(queueShell);
   const unsubscribeLan = lan?.subscribe(queueShell);
+  const unsubscribeWork = ownWork?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
@@ -1680,6 +1687,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribePrograms?.();
     unsubscribeTunnel?.();
     unsubscribeLan?.();
+    unsubscribeWork?.();
     devices.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();

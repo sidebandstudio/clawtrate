@@ -70,6 +70,7 @@ describe("a permission request", () => {
           { id: "reject", label: "Reject" },
         ],
         status: "open",
+        itemId: "t1:tool:c1",
       },
     ]);
     expect(acp.answered(7)).toBe(false);
@@ -80,6 +81,27 @@ describe("a permission request", () => {
       result: { outcome: { outcome: "selected", optionId: "once" } },
     });
     expect(heard.of("request").at(-1)).toMatchObject({ status: "answered" });
+  });
+
+  it("#4259 #4455: names the tool call it waits to run by that call's work item, and no item when it names no call", async () => {
+    const { acp, heard } = await turn();
+    acp.update({
+      sessionUpdate: "tool_call",
+      toolCallId: "c1",
+      title: "Run rm -rf build",
+      kind: "execute",
+      status: "pending",
+    });
+    void acp.ask("session/request_permission", PERMISSION, 7);
+    const { toolCallId: _, ...unnamed } = PERMISSION.toolCall;
+    void acp.ask("session/request_permission", { ...PERMISSION, toolCall: unnamed }, 8);
+    await flush();
+    const [call] = heard.of("work_item");
+    expect(call).toMatchObject({ kind: "command", status: "running" });
+    const [named, other] = heard.of("request");
+    expect(named).toMatchObject({ id: "acp:7", itemId: call!.id });
+    expect(other).toMatchObject({ id: "acp:8" });
+    expect(other).not.toHaveProperty("itemId");
   });
 
   it("refused: the call fails, the turn goes on and finishes", async () => {

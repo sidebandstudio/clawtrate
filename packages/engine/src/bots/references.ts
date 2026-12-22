@@ -5,7 +5,7 @@
 // bot as one. A given file taken out of the folder, or changed, is one the bot no longer has. Nothing here grants anything: what a file says is information, and the bot is told so. What a person asks a bot to remember or to follow
 // from a reference goes to its memory and its skills, each with where it came from.
 import { lstatSync, readdirSync, unlinkSync, type Stats } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import {
   asMessage,
   BotError,
@@ -25,6 +25,8 @@ import {
   BOT_FILE_MAX_BYTES,
   FILE_UNREADABLE,
   hasForbiddenControlCharacter,
+  type ReferenceRead,
+  type ReferenceNow,
   type ReferenceOrigin,
 } from "../wire/frames.ts";
 
@@ -81,6 +83,16 @@ const isName = (name: string): boolean =>
 
 /** `references/` in `folder`, a bot's own folder its caller opened as one. */
 const folderOf = (folder: string, make: boolean) => walk(folder, [REFERENCES_FOLDER], make);
+
+/** The same, looked at before anything in it: undefined for none, or a link or a file in its place. */
+function ownFolder(folder: string): Folder[] | undefined {
+  try {
+    return folderOf(folder, false);
+  } catch (error) {
+    if (error instanceof BotError) return undefined;
+    throw error;
+  }
+}
 
 /**
  * The bytes of the plain file `name` in `folders`, or undefined for none, a link, one too large,
@@ -165,9 +177,14 @@ function asGiven(
  * Each file the person gave (`given`, from the record), with whether the bot still has it: a
  * plain file of that name in its `references/` with what they gave. Nothing else in the folder
  * counts, and a bot with no such folder has none of them. A file is read only when it isn't exactly
- * as it stood when last read.
+ * as it stood when last read. With `only`, it looks at the files of those names alone, and what it
+ * knows of the rest stays known.
  */
-export function referenceFiles(folder: string, given: readonly GivenReference[]): ReferenceFile[] {
+export function referenceFiles(
+  folder: string,
+  given: readonly GivenReference[],
+  only?: readonly string[],
+): ReferenceFile[] {
   let folders: Folder[] | undefined;
   try {
     folders = folderOf(folder, false);
@@ -177,7 +194,12 @@ export function referenceFiles(folder: string, given: readonly GivenReference[])
   }
   const before = checked.get(folder);
   const now = new Map<string, Checked>();
-  const files = given.map((each) => ({
+  const asked = only === undefined ? given : given.filter((each) => only.includes(each.name));
+  for (const { name } of given) {
+    const known = before?.get(name);
+    if (known !== undefined && only?.includes(name) === false) now.set(name, known);
+  }
+  const files = asked.map((each) => ({
     name: each.name,
     size: each.size,
     addedAt: each.addedAt,
@@ -477,6 +499,99 @@ export function referencesText(files: readonly ReferenceFile[], ever: boolean): 
   return lists
     .map(({ lead, lines }, at) => `${lead} ${read}${at === 0 ? ` ${tail}` : ""}\n\n${lines}`)
     .join("\n\n");
+}
+
+/**
+ * Which of the files the person gave (`given`) a call read, by the paths its program named for them:
+ * from the bot's folder, or in it as `folder` or as `real`, that folder with its links resolved. The
+ * file itself is compared, never its name alone: a path anywhere else, a link, or a file that isn't
+ * what the person gave is none of theirs. Nor is a path with a `..`, which may lead through a link.
+ * Each once, in the order read. Nothing on the disk is looked at unless a path is in `references/`,
+ * and a file is read only when it isn't exactly as it stood when last read.
+ */
+export function givenFilesRead(
+  bot: { folder: string; real: string | undefined },
+  paths: readonly string[],
+  given: readonly GivenReference[],
+): ReferenceRead[] {
+  if (given.length === 0) return [];
+  const homes = [bot.folder, bot.real ?? bot.folder].map((each) => join(each, REFERENCES_FOLDER));
+  const read = new Set<string>();
+  for (const path of paths) {
+    if (path.split(/[\\/]/).includes("..")) continue;
+    const full = resolve(bot.folder, path);
+    if (!homes.includes(dirname(full))) continue;
+    const name = basename(full);
+    const theirs = given.find((each) => each.name === name) ?? sameFile(bot.folder, name, given);
+    if (theirs !== undefined) read.add(theirs.name);
+  }
+  if (read.size === 0) return [];
+  const files = referenceFiles(bot.folder, given, [...read]);
+  return [...read].flatMap((name) => {
+    const file = files.find((each) => each.name === name);
+    return file === undefined || file.missing ? [] : [{ name, addedAt: file.addedAt }];
+  });
+}
+
+/**
+ * The given file that `name` in the `references/` of `folder` is by another spelling, where the disk
+ * takes it so. None with a link in that folder's place.
+ */
+function sameFile(folder: string, name: string, given: readonly GivenReference[]) {
+  let inside: string | undefined;
+  try {
+    inside = folderOf(folder, false)?.at(-1)?.path;
+  } catch {
+    return undefined;
+  }
+  if (inside === undefined) return undefined;
+  const stands = standing(join(inside, name))?.stands;
+  if (stands === undefined) return undefined;
+  return given.find((each) => standing(join(inside!, each.name))?.stands === stands);
+}
+
+/**
+ * How each of the files `names` the person gave stands now, for the line under an answer that read
+ * it (#3867). It looks at those files alone, and reads one only when it isn't exactly as it stood
+ * when last read. A name they never gave, or took back, is answered by nothing.
+ */
+export function referencesNow(
+  folder: string,
+  given: readonly GivenReference[],
+  names: readonly string[],
+): ReferenceNow[] {
+  return referenceFiles(folder, given, names).map(({ name, addedAt, missing }) => ({
+    name,
+    addedAt,
+    now: missing
+      ? standsNow(
+          folder,
+          given.find((each) => each.name === name)!,
+        )
+      : "here",
+  }));
+}
+
+/**
+ * How `each`, a given file the list calls missing, stands. The folder is looked at first: with a
+ * link in its place, every file in it is gone. One already read says it changed. Any other is read
+ * once more, since a read that fails says nothing of what the file holds.
+ */
+function standsNow(folder: string, each: GivenReference): ReferenceNow["now"] {
+  try {
+    const folders = ownFolder(folder);
+    if (folders === undefined) return "gone";
+    const entry = lstatSync(join(folders.at(-1)!.path, each.name));
+    if (!entry.isFile() || entry.size !== each.size || checked.get(folder)?.has(each.name))
+      return "changed";
+    const bytes = readSteadyBytes(folders, each.name, BOT_FILE_MAX_BYTES);
+    if (bytes === undefined) return "gone";
+    return matches(bytes, each) ? "here" : "changed";
+  } catch (error) {
+    if (error instanceof BotError) return "changed";
+    const code = codeOf(error);
+    return code === "ENOENT" || code === "ENOTDIR" ? "gone" : "unread";
+  }
 }
 
 /** A skill's `SKILL.md` front matter line that says where its steps came from, as JSON. */

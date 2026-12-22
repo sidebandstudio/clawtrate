@@ -112,6 +112,11 @@
   outline-offset: -2px;
 }
 
+/* A heading's word the table's edge cuts, left out until it is whole (TableView.tsx). */
+.table-sort span::highlight(clawtrate-table-cut) {
+  color: transparent;
+}
+
 .table-sort .icon {
   flex: none;
   width: 14px;

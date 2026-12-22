@@ -63,8 +63,9 @@ const settingsRules = (tools: string) =>
 export const SETTINGS_RULES = settingsRules(
   "list_subscriptions shows each subscription, whether it is signed in, its models and the bots " +
     "on it; set_bot_model moves a bot to another agent, subscription or model; refresh_models " +
-    "reads a subscription's models again; sign_in_agent opens an agent's own sign-in page on this " +
-    "computer when the person asks for it, and they sign in there, never in the chat.",
+    "reads a subscription's models again; add_subscription adds a named one of Claude Code or " +
+    "Codex, such as Work, for the person to sign in; sign_in_agent opens a subscription's sign-in " +
+    "page on the bot's computer when the person asks for it, and they sign in there, never in the chat.",
 );
 
 /**
@@ -79,7 +80,8 @@ const toolsRules = (elsewhere: boolean) =>
   (elsewhere ? "" : "send_file hands the person a file from your folder in this task; ") +
   "ask_question asks the person something and waits for the answer; start_task starts a new " +
   "task of yours; message_bot sends a message to another bot; read_task reads one of your tasks, " +
-  "including earlier messages and long replies; " +
+  "including earlier messages and long replies; list_tasks lists your tasks and their states; " +
+  "message_task sends to one you started; " +
   (elsewhere
     ? "remember saves something to your own memory (bot) or this task's notes (task), and forget " +
       "removes one; "

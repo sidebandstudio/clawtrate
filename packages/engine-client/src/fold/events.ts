@@ -11,6 +11,7 @@ import {
   type AgentRequest,
   type Call,
   type Brief,
+  type ReferenceRead,
   type HandoffStop,
   type Message,
   type Payload,
@@ -454,6 +455,11 @@ export const PROJECT: Record<string, Projector> = {
       (line) =>
         line.kind === "runs-on-changed" && line.changeId === text(event.payload, "changeId"),
     ),
+  "subscription.add.undone": (record, event) =>
+    lineUndone(
+      record,
+      (line) => line.kind === "subscription-added" && line.addId === text(event.payload, "addId"),
+    ),
   "checkin.line.undone": (record, event) =>
     lineUndone(
       record,
@@ -782,6 +788,9 @@ export const PROJECT: Record<string, Projector> = {
       ...startedTask(payload),
       // As the projector keeps them: an event that carries none leaves the earlier ones.
       ...(Array.isArray(payload.changes) ? { changes: payload.changes as TaskChange[] } : {}),
+      ...(Array.isArray(payload.filesRead)
+        ? { filesRead: payload.filesRead as ReferenceRead[] }
+        : {}),
     };
     // The first the engine said holds, as its projector keeps it; an event without one leaves it.
     const engine = engineCallOf(payload);
