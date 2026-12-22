@@ -624,7 +624,7 @@ async function runNow(e: Awaited<ReturnType<typeof engine>>, id: string) {
 }
 
 describe("a bot's changes to its routines, said clearly (#4168)", () => {
-  it("#4168: Undo of a removal refused for the bot's full tenth place says to delete one and until when, keeps its kind, and works once one is deleted", async () => {
+  it("#4168: Undo of a removal refused for the bot's full tenth place says to delete one, keeps its kind, and works once one is deleted", async () => {
     const e = await engine();
     // Ten routines Ada scheduled itself, the most it may hold.
     const made = Array.from({ length: 10 }, (_, n) =>
@@ -664,7 +664,7 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
     expect(e.checkIn(made[0]!)).toMatchObject({ text: "Check gauge 0." });
   });
 
-  it("#4168: Undo of a brief's removal refused for a new brief in its chat names that one, says until when, and works once it is deleted", async () => {
+  it("#4168: Undo of a brief's removal refused for a new brief in its chat names that one, and works once it is deleted", async () => {
     const e = await engine();
     const brief = e.routine({ ...BRIEF, name: "Weekday brief", taskId: e.taskId });
     await e.call("remove_routine", { routine_id: brief });
@@ -687,6 +687,63 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
     e.commit("checkin.remove", { checkInId: other });
     expect(e.undo(removal!.id)).toBe("undone");
     expect(e.checkIn(brief)).toMatchObject({ name: "Weekday brief", taskId: e.taskId });
+  });
+
+  it("#4168: with the bot's places full and another brief in the chat, Undo names the brief only when deleting it alone lets it work", async () => {
+    for (const byBot of [true, false]) {
+      const e = await engine();
+      /** One Ada scheduled itself, to this chat, which the person made a brief when `brief`. */
+      const scheduled = (text: string, brief = false) => {
+        const { receipt } = e.commit("checkin.schedule", {
+          botId: "ada",
+          taskId: e.taskId,
+          text,
+          schedule: DAILY_8,
+          target: "one-task",
+          name: text,
+        });
+        const id = String(receipt.made[0]);
+        if (brief) {
+          const { purpose, reads, deliver } = BRIEF;
+          const made = e.commit("checkin.update", { checkInId: id, purpose, reads, deliver });
+          expect(made.receipt).toMatchObject({ status: "accepted" });
+        }
+        return id;
+      };
+      const first = scheduled("Morning brief", true);
+      for (let n = 1; n < 10; n++) scheduled(`Gauge ${n}`);
+      await e.call("remove_routine", { routine_id: first });
+      const removal = e.lines().find((line) => line.line.change === "removed")!;
+      // Its place filled again, and its chat with another brief: Ada's own, or the person's.
+      const other = byBot
+        ? scheduled("Evening brief", true)
+        : (scheduled("Gauge 10"),
+          e.routine({ ...BRIEF, name: "Evening brief", taskId: e.taskId }));
+      const undo = () => e.commit("checkin.line.undo", { messageId: removal.id }).receipt;
+      if (byBot) {
+        expect(undo()).toMatchObject({
+          error:
+            "The chat its briefs go to has another brief routine now, “Evening brief”. Delete " +
+            "that one, and Undo works again. A removed routine can be put back for an hour.",
+          refusedKind: "undo-blocked",
+        });
+        e.commit("checkin.remove", { checkInId: other });
+        expect(e.undo(removal.id)).toBe("undone");
+      } else {
+        // Two deletions, not one: main's words, with nothing to delete named, and no Undo kept.
+        expect(undo()).toMatchObject({
+          error: "Ada has already set up 10 routines, the most it can.",
+          refusedKind: null,
+        });
+      }
+      // The Routines page keeps its order and words.
+      if (!byBot) {
+        expect(e.commit("checkin.restore", { checkInId: first }).receipt).toMatchObject({
+          error: "Ada has already set up 10 routines, the most it can.",
+          refusedKind: null,
+        });
+      }
+    }
   });
 
   it("#4168: past the hour, Undo of a removal says only that it can't be put back, whatever is in its way", async () => {

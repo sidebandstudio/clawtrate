@@ -431,19 +431,20 @@ const superseded = (state: StateView, checkInId: string, command: Command): bool
 
 /**
  * What keeps a deleted routine from being put back now, while it is still kept: `full`, one its
- * bot scheduled, while the bot holds as many as it may; or the brief routine made since for the
- * chat this brief named. Undefined for nothing. Deleting what is in the way lets it be put back.
+ * bot scheduled, while the bot holds as many as it may; and `brief`, the brief routine made since
+ * for the chat this brief named. Either, both or neither.
  */
-export function restoreBlocked(state: StateView, checkIn: CheckIn): "full" | CheckIn | undefined {
-  if (checkIn.madeBy === "bot" && state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS) {
-    return "full";
-  }
+export function restoreBlocked(
+  state: StateView,
+  checkIn: CheckIn,
+): { full: boolean; brief: CheckIn | undefined } {
+  const full =
+    checkIn.madeBy === "bot" && state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS;
   // A brief that named its chat isn't put back beside one made for that chat since.
-  if (checkIn.purpose === "brief" && checkIn.target === "one-task" && checkIn.taskId !== null) {
-    const there = state.briefOfTask(checkIn.taskId);
-    if (there !== undefined && there.id !== checkIn.id) return there;
-  }
-  return undefined;
+  const chat =
+    checkIn.purpose === "brief" && checkIn.target === "one-task" ? checkIn.taskId : null;
+  const there = chat === null ? undefined : state.briefOfTask(chat);
+  return { full, brief: there?.id === checkIn.id ? undefined : there };
 }
 
 /** The next run of a check-in that has just fired at `due`: none left for a `once`. */
@@ -646,13 +647,13 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     if (command.at >= removedAt + REMOVED_KEEP_MS) return NOT_KEPT;
     if (superseded(state, checkIn.id, command)) return NOTHING;
     const inTheWay = restoreBlocked(state, checkIn);
-    if (inTheWay === "full") {
+    if (inTheWay.full) {
       const name = state.bot(checkIn.botId)?.name ?? "This bot";
       return {
         refused: `${name} has already set up ${MAX_BOT_CHECKINS} routines, the most it can.`,
       };
     }
-    if (inTheWay !== undefined) return { refused: CHAT_HAS_BRIEF };
+    if (inTheWay.brief !== undefined) return { refused: CHAT_HAS_BRIEF };
     const botRemoved = state.bot(checkIn.botId)?.status === "removed";
     // One its bot's removal paused, whose bot came back while it was deleted, starts again as the
     // bot's others did then.

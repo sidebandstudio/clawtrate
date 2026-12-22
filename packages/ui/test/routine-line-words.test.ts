@@ -62,9 +62,25 @@ describe("a routine line's Undo after a refusal", () => {
       refused: pressed.refused,
       undo: true,
     });
-    // Past its hour, or where bots can't change, it goes as before.
-    expect(routineLineShows(removed, pressed, NOW + HOUR, true, true).undo).toBe(false);
+    // Where bots can't change, it goes as before.
     expect(routineLineShows(removed, pressed, NOW, false, true).undo).toBe(false);
+  });
+
+  it("#4168: goes with the words that say what to delete once the routine is no longer kept, also when the answer comes after that", () => {
+    const pressed = { refused: "Delete one of them, and Undo works again.", again: true };
+    const gone = { undoing: false, refused: null, undo: false };
+    expect(routineLineShows(removed, pressed, removed.until! - 1, true, true).undo).toBe(true);
+    expect(routineLineShows(removed, pressed, removed.until!, true, true)).toEqual(gone);
+    // The clock moves by the minute: an answer that came after the hour says nothing at once.
+    const late = { ...pressed, at: removed.until! };
+    expect(routineLineShows(removed, late, removed.until! - 1000, true, true)).toEqual(gone);
+    // Any other refusal's words stay past the hour, as before.
+    const plain = { refused: "That routine can't be put back.", at: removed.until! };
+    expect(routineLineShows(removed, plain, removed.until!, true, true)).toEqual({
+      undoing: false,
+      refused: plain.refused,
+      undo: false,
+    });
   });
 
   it("#4168: goes beside any other refusal", () => {

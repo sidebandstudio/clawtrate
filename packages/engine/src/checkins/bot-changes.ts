@@ -241,25 +241,32 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
 };
 
 /**
- * Why Undo of the removal `line` waits on the person, when what keeps the routine from being put
- * back is something made since: the bot's places, full again, or another brief for its chat. Says
- * that deleting it lets Undo work, and how long a routine is kept; `undo-blocked`, so the line
- * keeps its Undo. Undefined once the routine is no longer kept, or nothing is in the way.
+ * Why Undo of the removal `line` waits on the person, when deleting one routine made since lets it
+ * work: one of the bot's, whose places are full again, or the other brief for its chat. Says which,
+ * and how long a routine is kept; `undo-blocked`, so the line keeps its Undo. Undefined once the
+ * routine is no longer kept, when nothing is in the way, or when it would take two deletions: no
+ * one is told to delete a routine that doesn't bring this one back.
  */
 function blockedUndo(state: StateView, line: Line, at: number): Decision | undefined {
   const removed = state.removedCheckIn(line.checkInId);
   const removedAt = state.removedAt(line.checkInId);
   if (removed === undefined || removedAt === undefined) return undefined;
-  const kept = at < removedAt + REMOVED_KEEP_MS;
-  const inTheWay = kept ? restoreBlocked(state, removed) : undefined;
-  if (inTheWay === undefined) return undefined;
+  if (at >= removedAt + REMOVED_KEEP_MS) return undefined;
+  const { full, brief } = restoreBlocked(state, removed);
+  // One of the bot's own deleted leaves it a place, unless it holds more than it may.
+  const frees = state.botMadeCheckIns(removed.botId) <= MAX_BOT_CHECKINS;
   const again = "and Undo works again. A removed routine can be put back for an hour.";
+  // The other brief, deleted, clears both when it is one of the bot's own.
+  if (brief !== undefined && (!full || (frees && brief.madeBy === "bot"))) {
+    const refused =
+      `The chat its briefs go to has another brief routine now, “${brief.name}”. Delete that ` +
+      `one, ${again}`;
+    return { refused, refusedKind: "undo-blocked" };
+  }
+  if (brief !== undefined || !full || !frees) return undefined;
   const refused =
-    inTheWay === "full"
-      ? `${state.bot(removed.botId)?.name ?? "This bot"} has already set up ${MAX_BOT_CHECKINS} ` +
-        `routines, the most it can. Delete one of them, ${again}`
-      : `The chat its briefs go to has another brief routine now, “${inTheWay.name}”. Delete ` +
-        `that one, ${again}`;
+    `${state.bot(removed.botId)?.name ?? "This bot"} has already set up ${MAX_BOT_CHECKINS} ` +
+    `routines, the most it can. Delete one of them, ${again}`;
   return { refused, refusedKind: "undo-blocked" };
 }
 

@@ -1,7 +1,8 @@
 // On the engine, a bot's own change to its routine, in place in its task: what it did, in the words
 // `routineLineParts` gives every screen, with Undo, as its own rename's line has it. Undo goes while
 // it runs, and the line says what it did once the record says it is undone, on every device. A
-// refusal is said after the line, and Undo goes, but beside one that says what to delete first.
+// refusal is said after the line, and Undo goes, but beside one that says what to delete first:
+// both go once the routine is no longer kept.
 // Undo is offered on the routine's last line in the conversation alone, and on a removed routine's
 // only while it is kept.
 import { gatewayStamp, refusedUndoBlocked, type EngineLine } from "@clawtrate/core";
@@ -53,6 +54,7 @@ export function RoutineLine({
           messageId,
           refused: error instanceof Error ? error.message : String(error),
           again: refusedUndoBlocked(error),
+          at: Date.now(),
         }),
       );
   };

@@ -34,6 +34,8 @@
 //                outcome and the routine as the app read it first
 //   cards <words>  each request card the task shows: its words and what it offers, and whether the
 //                words given appear anywhere the app holds
+//   undo <id>    a command newer than this release, sent as its client sends any: Undo on a routine
+//                line; answered with what the app reads of a refusal
 //   decline      Deny on the task's waiting approval card, pressed on a paired copy of this
 //                release, as a phone or another computer; answered with the card's id
 import { createInterface } from "node:readline";
@@ -310,6 +312,9 @@ for await (const line of createInterface({ input: process.stdin })) {
         stamp: gatewayStamp(client.state.connection),
       });
       out({ paused, read: routine, thrown });
+    } else if (what === "undo") {
+      await client.command("checkin.line.undo", { messageId: arg });
+      out({ undone: arg });
     } else if (what === "cards") {
       const words = line.slice("cards ".length);
       const transcript = client.state.transcripts[taskId];
