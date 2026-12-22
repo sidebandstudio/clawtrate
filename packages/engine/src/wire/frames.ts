@@ -1303,6 +1303,13 @@ export interface AgentRequest {
    * Codex's command or file change, Claude Code's tool call. None on any other request.
    */
   itemId?: string;
+  /**
+   * The whole of the text an approval's prompt shows only the first words of, exactly as the call
+   * gives it, up to `CARD_TEXT_MAX_CHARS`; `textCut` when the call's is longer. None when the
+   * prompt shows it all, and on a request kept before the engine kept it.
+   */
+  text?: string;
+  textCut?: true;
 }
 
 /**

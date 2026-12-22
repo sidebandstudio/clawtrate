@@ -6,7 +6,9 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { getParseErrorMessage } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
+import { z } from "zod";
 import {
   deniedWords,
   denyingRule,
@@ -21,11 +23,13 @@ import {
   type RequestAnswer,
 } from "@clawtrate/agents";
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
-import type {
-  JSONRPCMessage,
-  RequestId,
-  ServerNotification,
-  ServerRequest,
+import {
+  ErrorCode,
+  McpError,
+  type JSONRPCMessage,
+  type RequestId,
+  type ServerNotification,
+  type ServerRequest,
 } from "@modelcontextprotocol/sdk/types.js";
 import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
@@ -400,6 +404,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     sweepFiles,
     signal,
     commit,
+    refusal: (kind, payload) =>
+      record.refusal({
+        id: `${REPORT_ID_PREFIX}tool:${randomUUID()}`,
+        kind,
+        payload,
+        at: clock.now(),
+      }),
     nextEvent: (match) =>
       waiting(
         call,
@@ -458,6 +469,44 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   /** The task's running turn, by the record; undefined for none. */
   const runningTurnOf = (taskId: string): string | undefined =>
     record.snapshot(taskId, 1).turns.find((each) => each.status === "running")?.id;
+
+  /**
+   * Why a call of `name` with `input` would be refused now, before anyone is asked: input the tool
+   * would not take, in the words the MCP server refuses it with as it runs, or the tool's own
+   * `refusal`. Undefined for a call that may be asked.
+   */
+  const refusedAnyway = (
+    grant: Grant,
+    name: string,
+    input: Record<string, unknown>,
+  ): string | undefined => {
+    // The tools `register` gives this grant, and no other.
+    const offered = [
+      ...(grant.elsewhere ? TOOLS_ELSEWHERE : TOOLS),
+      ...(computer ? [computer.tool] : []),
+      ...(grant.elsewhere ? [] : google),
+    ];
+    const tool = offered.find((each) => each.name === name);
+    if (tool === undefined) return undefined;
+    const given = z.object(tool.input).safeParse(input);
+    if (!given.success) {
+      const why = getParseErrorMessage(given.error);
+      return new McpError(
+        ErrorCode.InvalidParams,
+        `Input validation error: Invalid arguments for tool ${name}: ${why}`,
+      ).message;
+    }
+    if (tool.refusal === undefined) return undefined;
+    const turnId = runningTurnOf(grant.taskId);
+    const context = contextFor(grant, { abort: new AbortController(), waits: false });
+    try {
+      return tool.refusal(given.data, turnId === undefined ? context : { ...context, turnId });
+    } catch (error) {
+      if (error instanceof ToolRefusal) return error.message;
+      lastError = error;
+      return undefined;
+    }
+  };
 
   /** `madeIn`: for a session on a machine, the turn its call was made in, as the home says it. */
   const register = (
@@ -687,10 +736,12 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           tell(placed, itemId);
           return call;
         },
-        // A card names the bot whose effort changes, or the bot's own routine a change is for, as
-        // it is called now, or the bot a message will go to (`engineCard`); else the adapter's own
-        // words.
+        // A call the engine would refuse anyway is refused with no card. A card names the bot whose
+        // effort changes, or the bot's own routine a change is for, as it is called now, or the bot
+        // a message will go to (`engineCard`); else the adapter's own words.
         card(tool, input) {
+          const refused = refusedAnyway(grant, tool, input);
+          if (refused !== undefined) return { refused };
           if (tool === setEffort.name) {
             const botName = record.view((state) => state.bot(botId)?.name);
             return botName === undefined ? undefined : engineToolPrompt(tool, input, { botName });

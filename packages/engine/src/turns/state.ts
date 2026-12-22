@@ -215,13 +215,36 @@ export const toRequest = (row: Row): AgentRequest => ({
   status: String(row.status),
   answer: orNull(row.answer_json, (json) => JSON.parse(String(json)) as unknown),
   createdAt: Number(row.created_at),
-  ...(row.action_json == null
-    ? {}
-    : { action: JSON.parse(String(row.action_json)) as RequestAction }),
+  ...keptDetails(row.action_json),
   ...(row.answered_at == null ? {} : { answeredAt: Number(row.answered_at) }),
   ...(row.closed_by_restart === 1 ? { closedByRestart: true as const } : {}),
   ...(row.item_id == null ? {} : { itemId: String(row.item_id) }),
 });
+
+/**
+ * What a request keeps beside its words, in `action_json`: its action, and the whole text its
+ * words cut (`text`, `textCut`), which only an approval with no action has.
+ */
+function keptDetails(json: unknown): Pick<AgentRequest, "action" | "text" | "textCut"> {
+  if (json == null) return {};
+  const { text, textCut, ...action } = JSON.parse(String(json)) as Record<string, unknown>;
+  return {
+    ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
+    ...(typeof text === "string" ? { text } : {}),
+    ...(textCut === true ? { textCut: true as const } : {}),
+  };
+}
+
+/** `action_json` as `keptDetails` reads it, from a request's event. */
+function detailsJson(payload: Record<string, unknown>): string | null {
+  const { action, text, textCut } = payload;
+  const kept = {
+    ...(typeof action === "object" && action !== null ? action : {}),
+    ...(typeof text === "string" ? { text } : {}),
+    ...(textCut === true ? { textCut } : {}),
+  };
+  return Object.keys(kept).length === 0 ? null : JSON.stringify(kept);
+}
 
 export const turnsOf = (db: DatabaseSync, taskId: string): Turn[] =>
   db.prepare(`${TURNS} WHERE task_id = ? ORDER BY rowid`).all(taskId).map(toTurn);
@@ -971,7 +994,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       value(event, "prompt"),
       JSON.stringify(event.payload.options ?? []),
       event.occurredAt,
-      event.payload.action === undefined ? null : JSON.stringify(event.payload.action),
+      detailsJson(event.payload),
       typeof event.payload.itemId === "string" ? event.payload.itemId : null,
     );
     // What became of an email a bot asked to send: the engine's own record of it (`mail.state`).

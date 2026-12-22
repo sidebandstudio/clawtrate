@@ -3,6 +3,7 @@ import {
   ALLOWED_LIST_CHARS,
   ALLOWED_MAX,
   allowedOf,
+  CARD_TEXT_MAX_CHARS,
   cleanText,
   COPILOT,
   ownCommandIn,
@@ -1679,7 +1680,13 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
+    const { text: given, textCut } = command.payload;
     const standing = standingAnswer(state, turn.taskId, command.payload);
+    // The whole text an approval's words cut, kept as given within its bound, or not at all.
+    const whole =
+      kind === "approval" && typeof given === "string" && given.length <= CARD_TEXT_MAX_CHARS
+        ? { text: given, ...(textCut === true && { textCut: true }) }
+        : {};
     const payload = {
       turnId: turn.id,
       requestId,
@@ -1689,6 +1696,7 @@ const RUNNER: Record<string, Decider> = {
       status: standing === undefined ? status : "answered",
       ...(action === undefined ? {} : { action }),
       ...(typeof itemId === "string" ? { itemId } : {}),
+      ...whole,
     };
     const changed: NewEvent = { kind: "request.changed", taskId: turn.taskId, payload };
     if (standing === undefined) {

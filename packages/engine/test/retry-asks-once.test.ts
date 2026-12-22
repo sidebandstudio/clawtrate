@@ -11,7 +11,12 @@ import type { EngineRecord } from "../src/index.ts";
 import type { StoredEvent } from "../src/types.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
 import { startTask } from "../src/tools/start-task.ts";
-import type { Tool, ToolContext, ToolResult } from "../src/tools/tool.ts";
+import {
+  MAX_TASKS_PER_TURN,
+  type Tool,
+  type ToolContext,
+  type ToolResult,
+} from "../src/tools/tool.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 
 const RESET = 50_000;
@@ -58,15 +63,13 @@ function retried() {
   // As the endpoint keeps one count for each turn of a session.
   const turns = new Map<string, ReturnType<ToolContext["startedThisTurn"]>>();
   const botsRoot = tempDir("retry-asks-once-");
-  /** Ada's call of `tool` in `turnId` of `taskId`, ended with `signal`. */
-  const call = async (
+  /** What Ada's call in `turnId` of `taskId` is given, ended with `signal`. */
+  const contextOf = (
     taskId: string,
     turnId: string,
-    tool: Tool,
-    input: Record<string, unknown>,
     signal = new AbortController().signal,
-  ) => {
-    const context: ToolContext = {
+  ): ToolContext => {
+    return {
       botId: "ada",
       taskId,
       turnId,
@@ -77,6 +80,7 @@ function retried() {
       sweepFiles: () => undefined,
       signal,
       commit,
+      refusal: (kind, payload) => record.refusal({ id: randomUUID(), kind, payload, at: now }),
       nextEvent: (match) =>
         new Promise<StoredEvent | undefined>((resolve) => {
           const done = (event: StoredEvent | undefined) => {
@@ -99,8 +103,18 @@ function retried() {
         return kept;
       },
     };
-    return said(await tool.run(input as never, context));
   };
+  /** Ada's call of `tool` in `turnId` of `taskId`, ended with `signal`. */
+  const call = async (
+    taskId: string,
+    turnId: string,
+    tool: Tool,
+    input: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) => said(await tool.run(input as never, contextOf(taskId, turnId, signal)));
+  /** Why the same call would be refused now, before anyone is asked. */
+  const refusal = (taskId: string, turnId: string, tool: Tool, input: Record<string, unknown>) =>
+    tool.refusal!(input as never, contextOf(taskId, turnId));
 
   /** Ada's task, with the person's message running in its first turn. */
   const ada = () => {
@@ -156,6 +170,7 @@ function retried() {
     record: () => record,
     ok,
     call,
+    refusal,
     ada,
     limit,
     retry,
@@ -418,6 +433,29 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
     });
     expect(e.started("ada")).toHaveLength(1);
     expect(e.record().snapshot(own!.id).turns).toHaveLength(1);
+  });
+
+  it("#4168: a request a retry finds isn't refused before its card, though the retry has started its five tasks", async () => {
+    const e = retried();
+    const a = e.ada();
+    const asked = { bot: "Bo", message: ASK };
+    await e.call(a.taskId, a.turnId, messageBot, asked);
+    e.limit(a.turnId);
+
+    const retryTurn = e.retry(a.turnId);
+    for (let n = 0; n < MAX_TASKS_PER_TURN; n++) {
+      await e.call(a.taskId, retryTurn, messageBot, { bot: "Cy", message: `Part ${n}` });
+    }
+    const full = `This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`;
+    expect(e.refusal(a.taskId, retryTurn, messageBot, { bot: "Bo", message: "Another" })).toBe(
+      full,
+    );
+    // Asking leaves the request to be found: the call after it still gets the first one's task.
+    expect(e.refusal(a.taskId, retryTurn, messageBot, asked)).toBeUndefined();
+    expect(await e.call(a.taskId, retryTurn, messageBot, asked)).toEqual({
+      text: `Started task ${e.started("bo")[0]!.id} of Bo.`,
+    });
+    expect(e.started("bo")).toHaveLength(1);
   });
 
   it("#3863: Try again on a failed run sends the message again, and its run asks afresh", async () => {

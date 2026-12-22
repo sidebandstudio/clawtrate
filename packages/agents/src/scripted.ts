@@ -66,6 +66,9 @@ export type ScriptStep =
       readonly options?: readonly RequestOption[];
       readonly action?: RequestAction;
       readonly itemId?: string;
+      /** The whole text the prompt shows the first words of (`RequestEvent.text`). */
+      readonly text?: string;
+      readonly textCut?: true;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
@@ -347,7 +350,7 @@ class ScriptedSession implements AgentSession {
         } as const;
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
-        const { id, kind, prompt, options = [], action, itemId } = step;
+        const { id, kind, prompt, options = [], action, itemId, text, textCut } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -358,6 +361,8 @@ class ScriptedSession implements AgentSession {
           status: "open",
           ...(action === undefined ? {} : { action }),
           ...(itemId === undefined ? {} : { itemId }),
+          ...(text === undefined ? {} : { text }),
+          ...(textCut === undefined ? {} : { textCut }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<void>((resolve) => (turn.wake = resolve));

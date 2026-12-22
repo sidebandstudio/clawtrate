@@ -397,6 +397,20 @@ export class EngineRecord {
     return transaction(this.#db, () => read(stateView(this.#db, this.#botsRoot)), "DEFERRED");
   }
 
+  /**
+   * Why `command` would be refused if it were committed now, by its own decider; undefined when it
+   * would not be. A decider is pure, so this only reads: nothing is written, and the ids it makes
+   * are thrown away. The commit still decides, as the state can change before it.
+   */
+  refusal(command: Command): string | undefined {
+    const decide = this.#deciders[command.kind];
+    if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
+    return this.view((state) => {
+      const decision = decide(state, command, randomUUID);
+      return "refused" in decision ? decision.refused : undefined;
+    });
+  }
+
   follow(cursor: FollowCursor): FollowResult {
     return transaction(this.#db, () => log.follow(this.#db, cursor), "DEFERRED");
   }

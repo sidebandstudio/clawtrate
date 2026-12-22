@@ -93,8 +93,14 @@ export interface OpenSessionInput {
   readonly engineToolCard?: EngineToolCard;
 }
 
-/** A card's words for a call of one of the engine's tools, given its name and input, or none. */
-export type EngineToolCard = (tool: string, input: Record<string, unknown>) => string | undefined;
+/**
+ * A card's words for a call of one of the engine's tools, given its name and input, or none; or
+ * the engine's refusal of a call it would refuse anyway, which is then refused with no card.
+ */
+export type EngineToolCard = (
+  tool: string,
+  input: Record<string, unknown>,
+) => string | { readonly refused: string } | undefined;
 
 export interface NameTaskInput {
   /** What the task is named from. */
@@ -514,6 +520,12 @@ export interface RequestEvent {
    * names it: Codex's command or file change, Claude Code's tool call.
    */
   readonly itemId?: string;
+  /**
+   * The whole of the text the prompt shows only the first words of, exactly as the call gives it,
+   * up to `CARD_TEXT_MAX_CHARS`; `textCut` when the call's is longer.
+   */
+  readonly text?: string;
+  readonly textCut?: true;
 }
 
 /** The most usage windows kept for a subscription, including before a session has a listener. */

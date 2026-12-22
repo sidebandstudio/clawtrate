@@ -8,7 +8,9 @@ import { Asks } from "../src/claude/asks.ts";
 import { codexLaunch } from "../src/codex/launch.ts";
 import {
   CARD_NAME_MAX_CHARS,
+  CARD_TEXT_MAX_CHARS,
   CARD_WORDS_MAX_CHARS,
+  cardText,
   engineToolPrompt,
   ordinal,
   OWN_TOOLS,
@@ -356,6 +358,27 @@ describe("in ask, Claude Code's permission callback", () => {
     expect(await decided(asking(), named("ask_question"), input, ours)).toBe("allowed");
   });
 
+  it("#4168: a card carries the whole message its words cut, exactly as the call gives it", async () => {
+    const message = `${"Water the beds before the heat. ".repeat(8)}\nThen the pots.`;
+    const raised = await decided(asking(), named("message_bot"), { bot: "Ada", message }, {});
+    expect(raised).toMatchObject({ kind: "approval", text: message });
+    expect(raised).not.toHaveProperty("textCut");
+  });
+
+  it("#4168: a call the engine would refuse anyway is refused in its words, and no card is shown", async () => {
+    const refusing: EngineToolCard = () => ({ refused: "No bot is named Nobody." });
+    const stand = asking(SERVER, true, refusing);
+    const toolUseID = "tool-refused";
+    const options = { signal: new AbortController().signal, toolUseID, requestId: "r" };
+    const input = { bot: "Nobody", message: "Hi" };
+    expect(await stand.asks.decide("turn-1", named("message_bot"), input, options)).toEqual({
+      behavior: "deny",
+      message: "No bot is named Nobody.",
+      toolUseID,
+    });
+    expect(stand.events).toEqual([]);
+  });
+
   it("with full access runs every tool as before", async () => {
     const full = asking(SERVER, false);
     for (const [tool, input] of ASKING)
@@ -570,6 +593,17 @@ describe("in ask, the Codex adapter", () => {
     card?: EngineToolCard,
   ) => (await playedTurns([[[request, result]]], toolServer, card))[0]!;
 
+  it("#4168: a card carries the whole message its words cut, and one the engine would refuse is declined with none", async () => {
+    const message = `${"Water the beds before the heat. ".repeat(8)}\nThen the pots.`;
+    const to = { bot: "Ada", message };
+    expect(await played(elicitation("message_bot", to), DECLINED)).toMatchObject([
+      { kind: "approval", text: message },
+    ]);
+    const refusing: EngineToolCard = () => ({ refused: "No bot is named Nobody." });
+    const nobody = elicitation("message_bot", { bot: "Nobody", message: "Hi" });
+    expect(await played(nobody, DECLINED, true, refusing)).toEqual([]);
+  });
+
   it("#2531: Codex declines an automatic tool approval after switch-off", async () => {
     const folder = tempDir("codex-engine-tools-");
     const call = elicitation("computer", { action: "screenshot" });
@@ -696,5 +730,68 @@ describe("in ask, the Codex adapter", () => {
     expect(codexLaunch({ ...plain, permissionMode: "ask" }, undefined, mac).args).not.toContain(
       flag,
     );
+  });
+});
+
+describe("#4168: the whole text of a card", () => {
+  it("#4168: is the field its words cut, exactly as given, and none when the words show all of it", () => {
+    const long = `${"Check the tide tables. ".repeat(10)}Then the harbour.`;
+    expect(cardText("message_bot", { bot: "Ada", message: long })).toEqual({ text: long });
+    expect(cardText("make_bot", { name: "Bo", job: long })).toEqual({ text: long });
+    expect(cardText("schedule_check_in", { text: long })).toEqual({ text: long });
+    expect(cardText("change_routine_message", { routine_id: 1, message: long })).toEqual({
+      text: long,
+    });
+    // A line break the words fold into a space is kept, as are spaces at either end.
+    expect(cardText("message_bot", { bot: "Ada", message: "Hi\nthere " })).toEqual({
+      text: "Hi\nthere ",
+    });
+    // A character the words leave out is kept, however short the text.
+    expect(cardText("message_bot", { bot: "Ada", message: "Pay \u202E05 now" })).toEqual({
+      text: "Pay \u202E05 now",
+    });
+    expect(cardText("message_bot", { bot: "Ada", message: "Hi there" })).toBeUndefined();
+    // Short enough for the words, with a character that may not show.
+    for (const message of ["Hi\uFE01 there", "Hi\u2800there", "Hi\u200D\u200Dthere"]) {
+      expect(cardText("message_bot", { bot: "Ada", message })).toEqual({ text: message });
+    }
+    expect(cardText("message_bot", { bot: "Ada", message: "" })).toBeUndefined();
+    expect(cardText("set_bot_model", { bot: "Ada", model: long })).toBeUndefined();
+    expect(cardText("set_effort", { effort: long })).toBeUndefined();
+    expect(cardText("start_task", { message: long })).toEqual({ text: long });
+  });
+
+  it("#4168: is a task's title and then its whole message, each as given, as the words show the title alone", () => {
+    const task = { title: "Tidy\tthe notes ", message: "Sort them.\nThen file \u202Ethem." };
+    expect(cardText("start_task", task)).toEqual({
+      text: "Tidy\tthe notes \n\nSort them.\nThen file \u202Ethem.",
+    });
+    // A message short enough for the words is still not in them beside a title.
+    expect(cardText("start_task", { title: "Notes", message: "Tidy" })).toEqual({
+      text: "Notes\n\nTidy",
+    });
+    // A blank title names nothing: the task is named from its message, which the words show.
+    expect(cardText("start_task", { title: " ", message: "Tidy" })).toBeUndefined();
+    // Both are held to the one bound, and the end of the message is what is cut.
+    const message = "x".repeat(CARD_TEXT_MAX_CHARS);
+    expect(cardText("start_task", { title: "Notes", message })).toEqual({
+      text: `Notes\n\n${message}`.slice(0, CARD_TEXT_MAX_CHARS),
+      textCut: true,
+    });
+  });
+
+  it("#4168: is cut at its bound, never inside a character, and says so", () => {
+    const over = "x".repeat(CARD_TEXT_MAX_CHARS + 1);
+    expect(cardText("message_bot", { bot: "Ada", message: over })).toEqual({
+      text: "x".repeat(CARD_TEXT_MAX_CHARS),
+      textCut: true,
+    });
+    const split = `${"x".repeat(CARD_TEXT_MAX_CHARS - 1)}🌊 and on`;
+    expect(cardText("message_bot", { bot: "Ada", message: split })).toEqual({
+      text: "x".repeat(CARD_TEXT_MAX_CHARS - 1),
+      textCut: true,
+    });
+    const exact = "x".repeat(CARD_TEXT_MAX_CHARS);
+    expect(cardText("message_bot", { bot: "Ada", message: exact })).toEqual({ text: exact });
   });
 });

@@ -47,6 +47,11 @@ export interface ToolContext {
   readonly signal: AbortSignal;
   /** Commits a command with the engine's own scope, under `id` when given, else one of its own. */
   commit(kind: string, payload: Payload, id?: string): CommitResult;
+  /**
+   * Why `commit` of the same command would be refused now, by its own decider, with nothing
+   * written; undefined when it would not be.
+   */
+  refusal(kind: string, payload: Payload): string | undefined;
   /** The first event from now on that `match` takes; undefined when the call ends first. */
   nextEvent(match: (event: StoredEvent) => boolean): Promise<StoredEvent | undefined>;
   /**
@@ -93,21 +98,31 @@ export function retriedTurns(state: StateView, turn: Turn): string[] {
 /**
  * What an earlier attempt of the task's running turn made already, when that turn retries one
  * stopped on a usage limit: the first `made` gives for the turns it retries, oldest first, that no
- * call of this turn found before. Undefined for any other turn.
+ * call of this turn found before. Undefined for any other turn. It only reads.
  */
-export function madeBefore<T extends { id: string }>(
+export function madeAlready<T extends { id: string }>(
   context: ToolContext,
   made: (state: StateView, turnId: string) => readonly T[],
-): T | undefined {
+): (T & { turnId: string }) | undefined {
   return context.record.view((state) => {
     const turn = state.runningTurn(context.taskId);
     const earlier = turn === undefined ? [] : retriedTurns(state, turn);
     if (turn === undefined || earlier.length === 0) return undefined;
-    const found = (context.startedThisTurn(turn.id).found ??= new Set());
-    const first = earlier.flatMap((id) => made(state, id)).find((each) => !found.has(each.id));
-    if (first !== undefined) found.add(first.id);
-    return first;
+    const { found } = context.startedThisTurn(turn.id);
+    const first = earlier.flatMap((id) => made(state, id)).find((each) => !found?.has(each.id));
+    return first && { ...first, turnId: turn.id };
   });
+}
+
+/** What `madeAlready` gives, found by this call: no later call of the turn finds it again. */
+export function madeBefore<T extends { id: string }>(
+  context: ToolContext,
+  made: (state: StateView, turnId: string) => readonly T[],
+): T | undefined {
+  const first = madeAlready(context, made);
+  if (first !== undefined)
+    (context.startedThisTurn(first.turnId).found ??= new Set()).add(first.id);
+  return first;
 }
 
 /**
@@ -199,21 +214,14 @@ export function startCounted(context: ToolContext, payload: Payload, tool: Start
   const turnId = runningTurn(context);
   const started = context.startedThisTurn(turnId);
   const { botId, taskId } = context;
-  const ask = { tool, botId: String(payload.botId), text: payload.text, handoff: payload.handoff };
-  const found = context.record.view((state) => {
-    const turn = state.turn(turnId);
-    return turn && askedBefore(state, turn, ask, started.found ?? new Set());
-  });
+  const found = foundStarted(context, turnId, payload, tool);
   if (found !== undefined) {
     (started.found ??= new Set()).add(found.taskId);
     const { taskId: at, turnId: first, replyBack: comesBack } = found;
     return { taskId: at, firstTurnId: first ?? undefined, found: true, comesBack };
   }
-  if (started.count >= MAX_TASKS_PER_TURN) {
-    return refuse(
-      `This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`,
-    );
-  }
+  const full = startsLeft(context, turnId);
+  if (full !== undefined) return refuse(full);
   const startedBy = { botId, taskId, turnId, tool };
   const result = context.commit("task.start", { ...payload, startedBy });
   if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
@@ -225,6 +233,49 @@ export function startCounted(context: ToolContext, payload: Payload, tool: Start
     taskId: String(result.events[0]?.taskId),
     firstTurnId: typeof firstTurnId === "string" ? firstTurnId : undefined,
   };
+}
+
+/** The task an earlier attempt of the running turn `turnId` started for `payload` (`askedBefore`). */
+function foundStarted(
+  context: ToolContext,
+  turnId: string,
+  payload: Payload,
+  tool: StartingTool,
+): Handoff | undefined {
+  const ask = { tool, botId: String(payload.botId), text: payload.text, handoff: payload.handoff };
+  const known = context.startedThisTurn(turnId).found ?? new Set<string>();
+  return context.record.view((state) => {
+    const turn = state.turn(turnId);
+    return turn && askedBefore(state, turn, ask, known);
+  });
+}
+
+/** Why the running turn `turnId` can start no more tasks; undefined while it can. */
+function startsLeft(context: ToolContext, turnId: string): string | undefined {
+  return context.startedThisTurn(turnId).count >= MAX_TASKS_PER_TURN
+    ? `This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`
+    : undefined;
+}
+
+/**
+ * Why `startCounted` with `payload` would be refused now: no turn running, the turn's tasks all
+ * started, or `task.start`'s own refusal. One that finds the task an earlier attempt started starts
+ * none, so nothing refuses it. It only reads.
+ */
+export function startRefusal(
+  context: ToolContext,
+  payload: Payload,
+  tool: StartingTool,
+): string | undefined {
+  const turnId = context.record
+    .snapshot(context.taskId, 1)
+    .turns.find((turn) => turn.status === "running")?.id;
+  if (turnId === undefined) return NO_TURN;
+  if (foundStarted(context, turnId, payload, tool) !== undefined) return undefined;
+  const full = startsLeft(context, turnId);
+  if (full !== undefined) return full;
+  const { botId, taskId } = context;
+  return context.refusal("task.start", { ...payload, startedBy: { botId, taskId, turnId, tool } });
 }
 
 /** A refusal the agent reads, as the tool's error. */
@@ -277,15 +328,25 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   readonly description: string;
   readonly input: Shape;
   run(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): Promise<ToolResult> | ToolResult;
+  /**
+   * For a tool that asks first: why a call would be refused now, so it is refused before anyone is
+   * asked; undefined when it may be asked. It only reads: it commits, counts and holds nothing.
+   * `run` makes the same check, by the same function or by its command's own decider, as things
+   * can change while a card is up.
+   */
+  refusal?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): string | undefined;
 }
 
 /** Keeps the input's type for `run` and erases it for the list. */
 export const defineTool = <Shape extends z.ZodRawShape>(tool: Tool<Shape>): Tool =>
   tool as unknown as Tool;
 
+/** Why a tool that acts in the running turn can't, when its task has none. */
+const NO_TURN = "This task has no turn running.";
+
 /** The running turn of the token's task, or a refusal. */
 export function runningTurn(context: ToolContext): string {
   const { turns } = context.record.snapshot(context.taskId, 1);
   const turn = turns.find((each) => each.status === "running");
-  return turn?.id ?? refuse("This task has no turn running.");
+  return turn?.id ?? refuse(NO_TURN);
 }
