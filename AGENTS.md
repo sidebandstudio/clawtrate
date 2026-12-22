@@ -18,17 +18,20 @@ Public text describes Clawtrate on its own terms. It never describes Clawtrate o
 
 The engine runs on a machine the person chooses and drives the agent program installed there. The machine, the agent program and its sign-ins are the person's, and nothing in this repository may put them at risk. The engine starts the program and records what it reports. It never opens anything inside an agent program's home. Clawtrate never calls a model itself. The app and the engine leave even a task's name to the agent program. Bringing bots over from OpenClaw changes nothing OpenClaw keeps, and leaves its sign-ins and keys behind.
 
-Clawtrate may keep a person's credentials in three cases. Every other sign-in, key and token stays with the agent program.
+Clawtrate may keep credentials only in the cases below. Every other sign-in, key and token stays with the agent program.
 
 - **Speech** stays on the person's device. Speech becomes text, and text becomes speech, on that device only. A speech key, if the person adds one, stays in that device's keychain, never in the engine's record, and is never sent to a bot. The engine receives only text.
+- **Clawtrate accounts** are optional. Signing in helps a person find their machines. It gives no access to an engine, a bot or a connected account. Keep the sign-in on the device in protected storage. Make and keep private device keys there. Only the engine grants access. The relay may forward encrypted traffic between approved devices and the engine. It never gets the keys to read it, an engine credential or a pairing code. Without an account, the app and the engine never contact these services.
 - **Connections** may hold a Google sign-in. Use `openid` and `email` to identify the account. Match grants by Google’s stable account ID and show the verified email address. Never match grants by address. The token stays in the keychain on the engine's machine. Only the owner changes grants, separately for each bot and account. A new bot starts with everything Off. The engine keeps an access log, including attempts it refuses. Start with reading and drafting. Send is Off or Ask, never Allow. Each send needs approval of the exact recipients, subject and message. Only the person who connected the account may approve a send from it, on their own paired device. Even an Owner cannot approve for someone else. The `operate` scope alone never permits approval.
 - **Vault** may keep a site's session. It may keep a password only when the person chooses to save it. Both stay in a separate signed helper's keychain on the machine where the bot lives. A grant names one bot, one site, one account and one use. The bot never sees the login. The helper must not ship until a person has reviewed the [threat model](docs/engine-v2.md#vault-threat-model).
 
-A device joins an engine only with a pairing code, good once for five minutes. A team is several people sharing one engine as Owner, Manager or Member. A team invite is a pairing code for one person and one role. Clawtrate sends no invitation email.
+A device can still join with a pairing code, good once for five minutes. A person with a Clawtrate account may also approve their own new device on a trusted device that the engine already knows is theirs. Check that both devices show the same request. Approval is good once for five minutes and binds that person, engine and new device key. It cannot add a person or raise their permissions. Losing every trusted device requires recovery on the engine’s own machine. A password reset never gives engine access.
+
+A team is several people sharing one engine as Owner, Manager or Member. A team invite is a pairing code for one person and one role. Clawtrate sends no invitation email.
 
 An Owner may invite anyone as Owner, Manager or Member. A Manager may invite Members only. A Member cannot invite anyone. Only an Owner may change a person's role. The `manage` scope alone permits neither invitations nor role changes.
 
-Use the least authority each feature needs, and ask for no additional scope without a documented reason and explicit approval. Test Connections, Vault and Teams only with stand-ins, never against a real account or site. [docs/engine-v2.md](docs/engine-v2.md) gives the rules.
+Use the least authority each feature needs, and ask for no additional scope without a documented reason and explicit approval. Test accounts, pairing, the relay, Connections, Vault and Teams only with stand-ins. Never use a real account or site in a check. [docs/engine-v2.md](docs/engine-v2.md) gives the rules.
 
 ### A screen shows what the engine recorded
 
