@@ -333,6 +333,34 @@ export async function pressFileRow(page: Page, row: Locator): Promise<void> {
   await row.click();
 }
 
+/** Every preview in the transcript's view has read its file, so the rows are where they stay. */
+const previewsRead = (page: Page) =>
+  expect
+    .poll(() =>
+      page.getByTestId("transcript").evaluate((transcript) => {
+        const view = transcript.getBoundingClientRect();
+        return [...transcript.querySelectorAll('[aria-busy="true"]')].filter((preview) => {
+          const box = preview.getBoundingClientRect();
+          return box.bottom > view.top && box.top < view.bottom;
+        }).length;
+      }),
+    )
+    .toBe(0);
+
+/**
+ * Press a file's row from the middle of the transcript's view. A preview reads its file only while
+ * on screen, drops a read it leaves before the answer, and moves the rows when it reads: so the
+ * previews in view have read before the scroll and before the press. A row moved past the edge
+ * would be scrolled again by the press, and the transcript left somewhere else each time.
+ */
+export async function pressRowSettled(row: Locator): Promise<void> {
+  const page = row.page();
+  await previewsRead(page);
+  await row.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await previewsRead(page);
+  await row.click();
+}
+
 // The fixture's answers are held and then let through by the check, not left to a page timer:
 // on a loaded machine the check can look too late, or the timer can stay unfired for longer than
 // the check waits (#248, #252).
