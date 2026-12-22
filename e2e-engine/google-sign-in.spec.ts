@@ -116,7 +116,10 @@ test("#3683: a saved account can lose access after an update without taking new 
   const ownerSecret = randomBytes(48).toString("base64url");
   let engine: Awaited<ReturnType<typeof startEngine>> | undefined;
   let owner: EngineClient | undefined;
-  const open = async (groups: readonly GoogleGroup[], clientId = endpoint.google.clientId) => {
+  const open = async (
+    groups: readonly GoogleGroup[],
+    clientId: string = endpoint.google.clientId,
+  ) => {
     owner?.stop();
     await engine?.close();
     let welcome: Extract<ServerFrame, { t: "welcome" }> | undefined;

@@ -11,7 +11,7 @@ import { googleConfiguration, macKeychain } from "../src/connections/mac.ts";
 import { googleAccounts, offeredGroups } from "../src/connections/accounts.ts";
 import { ConnectionPerson, grantSet } from "../src/connections/record.ts";
 import { ENGINE_PROTOCOL, googleScopes, scopeUrl, type GoogleGroup } from "../src/wire/frames.ts";
-import { recordPath, testRecord } from "./helpers.ts";
+import { openTestRecord, recordPath, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 import { googleServer } from "./google-server.ts";
 
@@ -80,7 +80,8 @@ async function setup(configured = true, groups?: readonly GoogleGroup[]) {
     await server.close();
     record.close();
     let leaving: (id: string) => boolean = () => false;
-    const again = testRecord(path, {
+    // Reopen the same events without restarting the fixture's counting IDs at one.
+    const again = openTestRecord(path, {
       deciders: { "grant.set": grantSet(offeredGroups(options), (id) => leaving(id)) },
     });
     const next = googleAccounts(again, options);
@@ -1073,8 +1074,9 @@ it("#3683: Cancel, another account, no confirmation, another socket, a future se
   const once = await ask();
   await expect(answer(once, { connectionId: second })).rejects.toThrow();
   await expect(answer(once)).rejects.toThrow();
+  // Changing the question's sequence makes this a different confirmation.
   await expect(answer(await ask(), { reviewed: s.record.shell().sequence + 1 })).rejects.toThrow(
-    "The account has changed.",
+    "The account could not be updated.",
   );
   const other = s.calls(await owner(s.server.port));
   await expect(answer(await ask(), {}, other)).rejects.toThrow();

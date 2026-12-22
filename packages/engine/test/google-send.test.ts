@@ -1673,7 +1673,9 @@ it("#4018: a confirmed Disconnect is in the record before Google answers, so ano
     revoking.resolve();
     await answered.promise;
   };
-  const confirmed = (await s.question()).confirm();
+  // The two views must not compete to read the same socket's answer while Google is held.
+  const other = await ownerCalls(s.server.port);
+  const confirmed = (await s.question(s.desk, other)).confirm();
   await revoking.promise;
   try {
     // The bot hears before Google answers.
@@ -1689,7 +1691,11 @@ it("#4018: a confirmed Disconnect is in the record before Google answers, so ano
       const events = db
         .prepare("SELECT command_id, kind, payload_json FROM events ORDER BY sequence")
         .all()
-        .map((row) => ({ ...row, payload: JSON.parse(String(row.payload_json)) as Frame }));
+        .map((row) => ({
+          kind: row.kind,
+          command_id: row.command_id,
+          payload: JSON.parse(String(row.payload_json)) as Frame,
+        }));
       const stop = events.find(
         (each) => each.kind === "connection.recorded" && each.payload.revokePending === true,
       );
