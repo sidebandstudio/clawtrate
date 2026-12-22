@@ -47,6 +47,20 @@ export const REQUESTS = `SELECT h.rowid AS n, h.task_id, h.turn_id, h.source_tur
   WHERE s.task_id = ? AND h.source_task_id = s.task_id AND h.tool = 'message_bot' AND h.bot_id = ?
     AND h.stop IS NOT 'cancelled'`;
 
+/** The one of them that started a task. */
+const REQUEST = `${REQUESTS} AND h.task_id = ?`;
+
+/** How many there are, with none of their replies read. */
+const ASKED = `SELECT count(sent_at) AS asked FROM (${REQUESTS})`;
+
+/**
+ * A task of the other bot's that this task's bot started before the engine kept which turn started
+ * a task (`handoffs`, migration 37): its messages have no place in the exchange.
+ */
+const OLDER = `SELECT 1 FROM tasks t WHERE t.started_by_task = ? AND t.bot_id = ?
+  AND t.started_by_bot <> t.bot_id
+  AND NOT EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = t.id) LIMIT 1`;
+
 /** The request was replied to, and the reply's words went with the task it was written in. */
 const replyGone = (row: Row) =>
   row.gone === 1 && row.reply_back === REPLY_GIVEN && row.replied_at === null;
@@ -108,7 +122,8 @@ export const EXCHANGE_READERS: Record<string, Reader> = {
    * The messages between the task's bot and `botId` that this task started, oldest first: the last
    * `limit` of them, or those before the place `before`. A reply stands at the time it was done, so
    * a new message always comes after the ones a client has. With `startedTaskId`, only the message
-   * that started that task and its reply, with `asked` still counting them all.
+   * that started that task and its reply, with `asked` still counting them all. The first page says
+   * when there were older messages than the engine can place (`older`).
    */
   "task.exchange"(db, payload) {
     const { taskId, botId, before = null, limit = EXCHANGE_PAGE, startedTaskId } = payload;
@@ -119,12 +134,14 @@ export const EXCHANGE_READERS: Record<string, Reader> = {
       return { refused: "Bad read." };
     const task = db.prepare("SELECT bot_id FROM tasks WHERE id = ?").get(taskId);
     if (task === undefined) return { refused: "That task does not exist." };
+    const one = startedTaskId !== undefined;
+    const rows = one
+      ? db.prepare(REQUEST).all(taskId, botId, startedTaskId)
+      : db.prepare(REQUESTS).all(taskId, botId);
+    const sent = rows.filter((row) => row.sent_at !== null);
+    const asked = one ? Number(db.prepare(ASKED).get(taskId, botId)?.asked) : sent.length;
     const all: Asked[] = [];
-    let asked = 0;
-    for (const row of db.prepare(REQUESTS).all(taskId, botId)) {
-      if (row.sent_at === null) continue;
-      asked += 1;
-      if (startedTaskId !== undefined && row.task_id !== startedTaskId) continue;
+    for (const row of sent) {
       const n = 2 * Number(row.n);
       all.push({ at: Number(row.sent_at), n, reply: false, row });
       if (row.replied_at !== null)
@@ -162,6 +179,9 @@ export const EXCHANGE_READERS: Record<string, Reader> = {
       messages,
       asked,
       earlier: first === undefined ? null : { at: first.at, n: first.n },
+      ...(first === undefined &&
+        !one &&
+        db.prepare(OLDER).get(taskId, botId) !== undefined && { older: true }),
     };
     return { value };
   },

@@ -30,6 +30,8 @@ export type ExchangeRead =
       asked: number;
       /** Where the messages before these end; null when there are none. */
       earlier: ExchangePlace | null;
+      /** Where nothing is before these: older ones, in the other bot's tasks, aren't in it. */
+      older?: true;
     }
   /** The engine is from before it could read one. */
   | { status: "unsupported" };

@@ -74,7 +74,7 @@ const LISTED = message(
 const page_ = (
   messages: ExchangeMessage[],
   earlier: { at: number; n: number } | null = null,
-): ExchangeRead => ({ status: "page", messages, asked: 3, earlier });
+): Extract<ExchangeRead, { status: "page" }> => ({ status: "page", messages, asked: 3, earlier });
 
 const task: Task = {
   id: TASK,
@@ -299,6 +299,32 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`exchange-gone-dark-${size.name}.png`);
+    });
+
+    test("#4444: older messages that aren't in the exchange are named at its top, with where they are", async ({
+      page,
+    }) => {
+      await withExchange(page, page_(FIVE.slice(2), { at: 1, n: 1 }), {
+        ...page_(FIVE.slice(0, 2)),
+        older: true,
+      });
+      await button(page).click();
+      const line = view(page).getByText(
+        "Earlier messages aren't shown here. You can find them in Marlow's tasks.",
+      );
+      const more = view(page).getByRole("button", { name: "Show earlier messages" });
+      await expect(more).toBeVisible();
+      await expect(line).toHaveCount(0);
+      await more.click();
+      await expect(rows(page)).toHaveCount(5);
+      await expect(more).toHaveCount(0);
+      await line.scrollIntoViewIfNeeded();
+      expect((await line.boundingBox())!.y).toBeLessThan(
+        (await rows(page).first().boundingBox())!.y,
+      );
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`exchange-older-dark-${size.name}.png`);
     });
 
     test("#4326: an exchange that can't be read says so, with Try again", async ({ page }) => {

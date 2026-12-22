@@ -41,6 +41,7 @@ export const EXCHANGE_COMMANDS = {
       status: "page",
       asked: read.asked,
       earlier: read.earlier,
+      ...(read.older && { older: true as const }),
       messages: read.messages.map((message) => ({
         id: message.id,
         botId: message.botId,

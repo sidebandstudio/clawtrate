@@ -119,7 +119,7 @@ export function ExchangePage({
         setHeld((now) => {
           const has = new Set(now?.messages.map((each) => each.id));
           const older = page.messages.filter((each) => !has.has(each.id));
-          return { messages: [...older, ...(now?.messages ?? [])], earlier: page.earlier };
+          return { ...page, messages: [...older, ...(now?.messages ?? [])] };
         });
       },
       () => setFailed("earlier"),
@@ -257,6 +257,11 @@ export function ExchangePage({
                     Show earlier messages
                   </button>
                 )}
+            {held.older && (
+              <p className="exchange-older">
+                {`Earlier messages aren't shown here. You can find them in ${other.name}'s tasks.`}
+              </p>
+            )}
             <ol aria-label={`Messages between ${title} in this task`}>
               {held.messages.map((message) => {
                 const from = message.botId === me.id ? me : other;

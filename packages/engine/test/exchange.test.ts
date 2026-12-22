@@ -322,6 +322,52 @@ describe("task.exchange", () => {
     expect(plan.filter((step) => step.startsWith("SCAN"))).toEqual([]);
   });
 
+  it("#4444: finds a reply that came back by an index, never by going through the task it came to", () => {
+    const e = exchange();
+    const raw = new DatabaseSync(e.path);
+    onTestFinished(() => raw.close());
+    const plan = raw
+      .prepare(`EXPLAIN QUERY PLAN ${REQUESTS}`)
+      .all("t", "fern")
+      .map((row) => String(row.detail));
+    expect(plan).toContain(
+      "SEARCH messages USING INDEX messages_by_from_task (task_id=? AND from_task=?)",
+    );
+  });
+
+  it("#4444: says on its first page, and only there, that there were older messages it doesn't give", () => {
+    const e = exchange();
+    const otto = e.source();
+    /** A task the bot started before the engine kept which turn started one. */
+    const older = (botId: string) => {
+      const startedBy = { botId: "otto", taskId: otto.taskId };
+      const { events } = e.commit("task.start", { botId, text: "Is it shut?", startedBy });
+      return String(events[0]?.taskId);
+    };
+    e.answer(e.ask(otto, "fern", "Is the gate open?"), "It is.");
+    // A task of its own isn't something the two said to each other, nor is one of another bot's.
+    older("otto");
+    older("cy");
+    expect(e.page(otto.taskId)).not.toHaveProperty("older");
+    expect(e.page(otto.taskId, {}, "otto")).not.toHaveProperty("older");
+    expect(e.page(otto.taskId, {}, "cy")).toEqual({
+      messages: [],
+      asked: 0,
+      earlier: null,
+      older: true,
+    });
+    const taskId = older("fern");
+    expect(e.page(otto.taskId)).toMatchObject({ asked: 1, earlier: null, older: true });
+    const newest = e.page(otto.taskId, { limit: 1 });
+    expect(newest).not.toHaveProperty("older");
+    const first = e.page(otto.taskId, { limit: 1, before: newest.earlier });
+    expect(e.texts(first)).toEqual(["otto: Is the gate open?"]);
+    expect(first.older).toBe(true);
+    // The app says they are in the other bot's tasks: once theirs is deleted, they aren't.
+    e.commit("task.delete", { taskId });
+    expect(e.page(otto.taskId)).not.toHaveProperty("older");
+  });
+
   it("#4326: needs the read scope, and refuses what isn't a task, a bot or a place", () => {
     const e = exchange();
     const { taskId } = e.source();

@@ -1672,6 +1672,15 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 94,
+    // The reply another bot's task sent back, found without reading the whole of the task it came
+    // to. With `ordinal`, or SQLite reads by the task's order instead.
+    sql: `
+      CREATE INDEX messages_by_from_task ON messages (task_id, from_task, ordinal)
+        WHERE from_task IS NOT NULL;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
