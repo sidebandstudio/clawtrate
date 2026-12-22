@@ -271,14 +271,16 @@ export function clawtrateToolRow(
     };
   const titled = TITLED[code];
   const title = titled ? titleText(call.engineTitle) : null;
-  if (!titled || title === null) return { action, running, done, title: null };
-  const [now, then] = titled;
-  // A save that found its item already there says so: the row made nothing.
-  const said =
-    call.existed === true && (code === "remember" || code === "replace_memory")
+  // A call that found what it makes already there says so: the row made nothing.
+  const said = (made: string) => {
+    if (call.existed !== true) return made;
+    return code === "replace_memory"
       ? "Already remembered"
-      : then;
-  return { action, running: `${now} “${title}”`, done: `${said} “${title}”`, title };
+      : `Already ${made.charAt(0).toLowerCase()}${made.slice(1)}`;
+  };
+  if (!titled || title === null) return { action, running, done: said(done), title: null };
+  const [now, then] = titled;
+  return { action, running: `${now} “${title}”`, done: `${said(then)} “${title}”`, title };
 }
 
 /**
