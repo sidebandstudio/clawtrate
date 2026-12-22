@@ -109,6 +109,7 @@ import { ENGINE_PACKAGE } from "./engine-package.ts";
 import { machineTransport } from "./machines/transport.ts";
 import {
   ALREADY_SAVING,
+  markDownloaded,
   safeFileName,
   untilStopped,
   writeExactly,
@@ -645,6 +646,7 @@ async function saveHeld(
       { readFile, writeFile, rename, rm, stat },
       chosen.filePath,
       new Uint8Array(data),
+      markDownloaded,
     );
   } finally {
     contents.removeListener("destroyed", drop);
@@ -692,6 +694,11 @@ async function saveHanded(
       chosen.filePath,
       file.size,
       untilStopped(file.pieces(), gone.signal),
+      // A page that went while the file was marked stops the save too.
+      async (path) => {
+        await markDownloaded(path);
+        gone.signal.throwIfAborted();
+      },
     );
     // A page that went is answered as one whose dialog was closed: nothing is said there.
     return gone.signal.aborted && result.status === "failed" ? { status: "cancelled" } : result;
