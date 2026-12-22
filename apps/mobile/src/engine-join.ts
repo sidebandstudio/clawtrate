@@ -9,7 +9,13 @@ import {
   type EngineSocket,
   type PairedDevice,
 } from "@clawtrate/engine-client";
-import { deviceNameFor, isEngineLink, parseEngineLink, type EngineLink } from "./engine-link.ts";
+import {
+  deviceNameFor,
+  isEngineLink,
+  isNewerLink,
+  parseEngineLink,
+  type EngineLink,
+} from "./engine-link.ts";
 
 // The code page's contract with what reads and redeems a code (`SetupCodeEntry`).
 export type SetupCodeSource = "scan" | "paste";
@@ -17,6 +23,8 @@ export type SetupCodeSource = "scan" | "paste";
 /** Why a code didn't join this phone to an engine. */
 export type SetupCodeProblem =
   | "invalid"
+  /** A link only a newer Clawtrate can use. */
+  | "newer"
   | "unsafe-address"
   | "expired"
   | "code-refused"
@@ -188,6 +196,7 @@ export function engineCodes(join: EngineJoin): SetupCodes {
 
   return {
     inspect(value) {
+      if (isNewerLink(value)) return { problem: "newer" };
       if (!isEngineLink(value)) return { problem: "invalid" };
       const link = parseEngineLink(value);
       if (!link || (link.pin !== undefined && link.loopback)) return { problem: "invalid" };

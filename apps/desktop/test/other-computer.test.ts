@@ -879,6 +879,10 @@ describe("bots on another computer", () => {
       expect(runtime.read(text), text).toEqual({ kind: "invalid" });
       expect(await runtime.connect(text), text).toEqual({ kind: "invalid" });
     }
+    // One for a newer Clawtrate is told apart (#4364), whatever follows its start.
+    expect(runtime.read(` clawtrate://enroll?host=studio.example.net&code=${code}`)).toEqual({
+      kind: "newer",
+    });
     // Any other host is dialled encrypted.
     expect(runtime.read(engineLink("studio.example.net", code))).toEqual({
       kind: "read",
@@ -1031,6 +1035,8 @@ describe("bots on another computer", () => {
       "",
     ])
       expect(pastedSetupLink(other), other).toBeNull();
+    // Of one for a newer Clawtrate (#4364), the start alone, never what follows it.
+    expect(pastedSetupLink(" CLAWTRATE://enroll?secret=x\n")).toBe("clawtrate://enroll?");
     expect(deviceNameOf("Studio-Mac.local")).toBe("Studio-Mac");
     expect(deviceNameOf("\n")).toBe("Clawtrate Desktop");
   });

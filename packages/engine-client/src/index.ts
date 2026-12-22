@@ -38,6 +38,8 @@ export {
   engineUrl,
   isEngineLink,
   isLoopback,
+  isNewerLink,
+  NEWER_LINK,
   parseEngineLink,
   PIN_PATTERN,
   savedEngineUrl,

@@ -41,7 +41,7 @@ export function otherComputerAnswer(
       const host = /^clawtrate:\/\/pair\?host=([^&]+)&code=[A-Z2-7]{20}$/.exec(command.text)?.[1];
       const read: OtherComputerRead = host
         ? { kind: "read", host: decodeURIComponent(host), here: false }
-        : { kind: "invalid" };
+        : { kind: command.text.startsWith("clawtrate://enroll?") ? "newer" : "invalid" };
       return { value: read };
     }
     case "otherComputerConnect": {

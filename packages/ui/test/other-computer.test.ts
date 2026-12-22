@@ -155,6 +155,15 @@ describe("Connect to another computer", () => {
     expect(connectButton(invalid)).toContain('aria-disabled="true"');
   });
 
+  it("#4364: a code for a newer Clawtrate says to update, where a code it can't read is said", () => {
+    const newer = sheet({ kind: "newer" }, false, "clawtrate://enroll?v=9");
+    expect(newer).toContain(
+      '<p class="form-error">This code needs a newer Clawtrate. Update Clawtrate, then try again.</p>',
+    );
+    expect(newer).not.toContain("That isn't a setup code Clawtrate can use.");
+    expect(connectButton(newer)).toContain('aria-disabled="true"');
+  });
+
   it("calls where the bots live a computer", () => {
     const empty = sheet(null);
     expect(empty).toContain(">Connect to another computer</h2>");
