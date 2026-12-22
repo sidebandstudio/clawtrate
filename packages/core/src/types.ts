@@ -26,6 +26,7 @@ import type { GatewaySettingsState } from "./gateway-settings.ts";
 import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
+import type { EngineWork } from "./move-bots.ts";
 
 export type ConnectionStatus =
   /** No gateway configured yet. */
@@ -1759,6 +1760,8 @@ export type ClawtrateState = {
   workMachines?: WorkMachine[];
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
+  /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */
+  engineWork?: EngineWork;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */
   connections?: ConnectionsState;
   /** On the engine, its own update from the app (`EngineUpdateState`). */

@@ -73,6 +73,13 @@ const LOCK_STALE_MS = 10_000;
 /** How long a change waits for another process's before it is refused. */
 const LOCK_WAIT_MS = 1_000;
 export const BUSY = "Another clawtrate-engine work is changing this computer's place. Try again.";
+/**
+ * Names the one program keeping this computer's link to the home it joined, by its pid. Two would
+ * each take the home's turns and moves on the same session.
+ */
+export const HOLDER_FILE = "work.pid";
+export const WORK_HELD =
+  "Another program on this computer, such as Clawtrate moving bots, is already working for the engine it joined. Try again once it stops.";
 /** A dial, or an answer on it, that has not come by then is given up. */
 export const DIAL_MS = 10_000;
 /** A link that has heard nothing from the home this long, its pings included, is cut and dialled again. */
@@ -168,7 +175,7 @@ const HIDDEN = "[hidden]";
  * A refusal in this file's own words, which the home may be told. Anything else, such as a
  * program's error naming a path here, reaches the home only as a fixed line.
  */
-class Said extends Error {}
+export class Said extends Error {}
 /** A frame to the home stays within what the home takes from a socket. */
 const WORK_FRAME_BYTES = MAX_CLIENT_FRAME_BYTES;
 
@@ -379,6 +386,48 @@ function locked<T>(home: string, change: () => T): T {
   } finally {
     rmSync(lock, { force: true });
   }
+}
+
+/**
+ * Whether process `pid` runs, asked with signal 0, which sends nothing; another user's does too.
+ * shortcut: a pid the system gave another program since its holder stopped reads as running, until
+ * that program ends; name the holder by its start too, as `update.ts`'s lock does, if that bites.
+ */
+function running(pid: number): boolean {
+  if (pid < 2) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Takes this computer's link for this process (`HOLDER_FILE`), under `work.lock`: refused while
+ * another program that still runs holds it. Gives what lets it go.
+ */
+function holdLink(home: string): () => void {
+  const path = join(home, HOLDER_FILE);
+  const holder = (): number | undefined => {
+    try {
+      return readKept<{ pid: number }>(path, (kept) => Number.isSafeInteger(kept.pid))?.pid;
+    } catch {
+      return undefined;
+    }
+  };
+  locked(home, () => {
+    const pid = holder();
+    if (pid !== undefined && pid !== process.pid && running(pid)) throw new Said(WORK_HELD);
+    writeKept(path, { pid: process.pid });
+  });
+  return () => {
+    try {
+      locked(home, () => holder() === process.pid && rmSync(path, { force: true }));
+    } catch {
+      // Left for the next to take over, as one this process held or whose process ended.
+    }
+  };
 }
 
 /** The engine's socket at a home's address; plain text only to this computer's own loopback. */
@@ -809,11 +858,13 @@ async function signInsHere(
 /**
  * Keeps this computer linked to the home it joined while its switch is on, dialling again by
  * itself whenever the link is lost, and tells the home of a Leave not yet confirmed. Its rules are
- * read again whenever its home folder changes, and on each of the home's pings.
+ * read again whenever its home folder changes, and on each of the home's pings. Throws `WORK_HELD`
+ * while another program on this computer keeps the link.
  */
 export function startWork(options: WorkOptions): Work {
   const { home, agents, env, signal, clock = SYSTEM_CLOCK, log } = options;
   const { botsRoot } = prepareHome(home);
+  const letGo = holdLink(home);
   /** Every session open here, until it closes, with the mode it opened at. */
   const sessions = new Map<AgentSession, PermissionMode | undefined>();
   /** Sessions still opening, for any link: each holds its place among the most there may be. */
@@ -1327,6 +1378,7 @@ export function startWork(options: WorkOptions): Work {
   const done = run().finally(() => {
     watcher?.close();
     closeSessions();
+    letGo();
   });
 
   const work: Work = {

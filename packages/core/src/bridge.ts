@@ -108,6 +108,7 @@ import {
   type PairedDeviceChange,
   type PairedDevicesRead,
 } from "./paired-devices.ts";
+import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -346,6 +347,13 @@ export type BridgeCommand =
   | { type: "pairedDevices" }
   | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
   | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
+  /**
+   * Moving this computer's bots to the engine it joined (`move-bots.ts`): on this computer's
+   * engine, move these; on the engine they go to, let a computer that joined it, one of
+   * `workMachines`, bring at most `bots` of its own.
+   */
+  | { type: "moveBots"; botIds: string[] }
+  | { type: "moveAllow"; machineId: string; bots: number }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend"; stamp?: GatewayStamp }
   | { type: "retry"; stamp?: GatewayStamp }
@@ -1653,6 +1661,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
+  moveBots: MoveStart;
+  moveAllow: MoveAllow;
   suspend: void;
   retry: void;
   helpCheck: void;
@@ -4264,6 +4274,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: devicesStampOf(command.stamp),
         deviceId: deviceIdOf(command.deviceId),
       };
+    case "moveBots": {
+      const { botIds } = command;
+      if (
+        !Array.isArray(botIds) ||
+        botIds.length === 0 ||
+        botIds.length > MOVE_BOTS_MAX ||
+        new Set(botIds).size !== botIds.length
+      )
+        throw new Error("invalid bots");
+      return { type: "moveBots", botIds: botIds.map((each) => id(each, "bot id")) };
+    }
+    case "moveAllow": {
+      const bots = command.bots as number;
+      if (!Number.isSafeInteger(bots) || bots < 1 || bots > MOVE_BOTS_MAX)
+        throw new Error("invalid bots");
+      return { type: "moveAllow", machineId: id(command.machineId, "machine id"), bots };
+    }
     case "machineConnectAgain":
       return {
         type: command.type,
