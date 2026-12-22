@@ -48,12 +48,28 @@ export interface MachineHub {
    */
   adapter(machineId: string, asked: RemoteFor): AgentAdapter | undefined;
   linked(machineId: string): boolean;
+  /**
+   * The runner's: the socket `session` was opened on closed while it was open, so how its turn
+   * ended there can't be known, even when its machine has linked again since.
+   */
+  dropped(session: AgentSession): boolean;
 }
 
 /** Why a turn with files doesn't run on a machine (#2531 copies them there). */
 export const NO_FILES_THERE = "Files can't go with a message to a bot on another machine yet.";
 /** Why a call there ended without its answer. */
 export const MACHINE_GONE = "The machine this bot works on disconnected.";
+/** A call there that ended as its machine's link closed, before it was answered. */
+export class MachineGoneError extends Error {
+  constructor() {
+    super(MACHINE_GONE);
+  }
+}
+/** A machine bots work on whose name isn't known any more. */
+export const ITS_MACHINE = "The machine this bot works on";
+/** Why a turn there ended whose machine's socket closed before its end was known (#2532). */
+export const cutOffLine = (machine = ITS_MACHINE): string =>
+  `${machine} disconnected. We couldn't confirm how this run ended.`;
 /** Why a call there ended when the machine never answered it, such as one too old to run turns. */
 export const NO_ANSWER_THERE = "The machine this bot works on didn't answer.";
 /** Why a turn there failed that its machine said finished, never having said it took it. */
@@ -338,6 +354,8 @@ export interface MachineHubOptions {
    * sent them for its cards, and no others.
    */
   names(botId: string): readonly { id: string; name: string }[];
+  /** A link is ready, its machine having said what its agents can do: once a link. */
+  back?(machineId: string): void;
 }
 
 const unanswered = (error: unknown): boolean =>
@@ -348,6 +366,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   const links = new Map<string, Link>();
   /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
   const heardOutside = new Map<string, number[]>();
+  /** The socket each session opened there runs on. */
+  const linkOf = new WeakMap<AgentSession, Link>();
 
   /**
    * `late`: what an answer that comes after the wait does, such as closing a session the machine
@@ -364,7 +384,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     answered?: () => void,
   ): Promise<unknown> =>
     new Promise((resolve, reject) => {
-      if (link.closed) return reject(new Error(MACHINE_GONE));
+      if (link.closed) return reject(new MachineGoneError());
       if (ended?.aborted) return reject(new Error(SESSION_CLOSED));
       const id = randomUUID();
       const closed = (): void => {
@@ -646,6 +666,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         await call(link, { kind: "call", sid, call: "close" }).catch(() => {});
       },
     };
+    linkOf.set(session, link);
     return session;
   };
 
@@ -681,7 +702,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                   return capabilities === undefined ? [] : [[agent, capabilities]];
                 }),
               );
+              // What waits for it is started once a link is ready: another list only says it again.
+              if (link.ready) return;
               link.ready = true;
+              options.back?.(machineId);
               return;
             }
             case "answer": {
@@ -729,7 +753,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         close() {
           link.closed = true;
           if (links.get(machineId) === link) links.delete(machineId);
-          for (const waiting of link.calls.values()) waiting.reject(new Error(MACHINE_GONE));
+          for (const waiting of link.calls.values()) waiting.reject(new MachineGoneError());
           link.calls.clear();
           for (const remote of [...link.sessions.values()]) {
             remote.emit({ type: "session", status: "closed" });
@@ -738,6 +762,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       };
     },
     linked: (machineId) => links.get(machineId)?.ready === true,
+    dropped: (session) => linkOf.get(session)?.closed === true,
     adapter(machineId, asked) {
       const link = links.get(machineId);
       if (link?.ready !== true) return undefined;

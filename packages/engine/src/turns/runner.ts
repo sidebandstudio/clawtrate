@@ -76,7 +76,7 @@ import type { TaskFiles } from "./files.ts";
 import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
 import { TaskAnswer } from "./task-result.ts";
 import type { Live } from "./live.ts";
-import { MACHINE_GONE, type MachineHub } from "../remote.ts";
+import { cutOffLine, MACHINE_GONE, MachineGoneError, type MachineHub } from "../remote.ts";
 
 /** A task's agent session is closed after this long without a turn. */
 export const SESSION_IDLE_MS = 10 * 60_000;
@@ -262,7 +262,9 @@ export interface TurnRunnerOptions {
    */
   skills?: BotSkills;
   /** Runs a turn on the machine it was sent for. Without it such a turn fails. */
-  machines?: Pick<MachineHub, "adapter" | "linked">;
+  machines?: Pick<MachineHub, "adapter" | "linked" | "dropped">;
+  /** A machine's name now, which the line of a turn it was cut off from says. */
+  machineName?(machineId: string): string | undefined;
 }
 
 /**
@@ -367,12 +369,13 @@ export interface TurnRunner {
  */
 type Failure =
   | TurnFailure
-  | { readonly kind: "home_changed" | "choice_needed"; readonly message?: string }
+  | { readonly kind: "home_changed" | "choice_needed" | "machine_away"; readonly message?: string }
   | { readonly kind: "auth_required"; readonly choice?: string; readonly message?: string };
 
 const FAILURE_KINDS: Record<Failure["kind"], FailureKind> = {
   home_changed: "home-changed",
   choice_needed: "choice-needed",
+  machine_away: "machine-away",
   auth_required: "auth-required",
   busy: "busy",
   usage_limit: "usage-limit",
@@ -1017,6 +1020,26 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.markEnded();
   };
 
+  /**
+   * A turn on a machine whose link went before its input did: nothing ran there, so it waits for
+   * the machine again (`turn.requeue`), as a message sent while it was away does.
+   */
+  const waitsAgain = (turn: Running): void => {
+    if (turn.ended) return;
+    const requeued = mustCommit(turn.taskId, `${turn.prefix}:requeue`, "turn.requeue", {
+      turnId: turn.id,
+    })?.events.some((event) => event.kind === "turn.requeued");
+    if (requeued !== true) {
+      if (turn.stopRequested) return finish(turn, "stopped");
+      return finish(turn, "failed", { kind: "other" }, MACHINE_GONE);
+    }
+    turn.ended = true;
+    if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
+    if (active.size === 0) stopLimitCheck();
+    turn.markStarted();
+    turn.markEnded();
+  };
+
   /** Retire the program as soon as its task takes over, without tying up a worker for the reply. */
   const handedOff = (turn: Running): void => {
     if (!turn.delegated || turn.ended) return;
@@ -1206,8 +1229,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // What it was given and never confirmed is why it ended, more than its machine's going, and
       // that more than its program's end.
       if (held.unconfirmed > 0) finish(turn, "failed", { kind: "other" }, INPUT_UNCONFIRMED);
-      else if (held.machine !== undefined && machines?.linked(held.machine) !== true) {
-        finish(turn, "failed", { kind: "other" }, MACHINE_GONE);
+      else if (held.machine !== undefined && machines?.dropped(held.session) === true) {
+        // Given its input there, it may have run on: how it ended is never taken as known.
+        if (!turn.sending) waitsAgain(turn);
+        else {
+          const line = cutOffLine(options.machineName?.(held.machine));
+          finish(turn, "failed", { kind: "machine_away" }, line);
+        }
       } else finish(turn, "failed", { kind: "process_ended" });
       return;
     }
@@ -1692,7 +1720,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;
     // Sent for a machine bots work on: it runs there or nowhere, on the subscription it was sent
-    // for, never one chosen here. While that machine isn't linked, the turn stays queued.
+    // for, never one chosen here. While that machine isn't linked, the turn waits queued, holding
+    // no running slot, until the machine is back (`machine.back`) or the person cancels it.
     const machine = queued?.worksOn;
     if (machine !== undefined) {
       if (!machines) {
@@ -1836,6 +1865,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         machine,
       ));
       if (turn.stopRequested) return finish(turn, "stopped");
+      // Its machine went as the session opened, before this turn held it.
+      if (held.machine !== undefined && machines?.dropped(held.session) === true) {
+        return waitsAgain(turn);
+      }
       // A restart's attempt is held to its limits again before its input goes: past its time limit
       // it stops as the limit stops a turn; its task archived meanwhile, it stops.
       if (resuming && !record.view((state) => stillGoes(state, turn, clock.now()))) {
@@ -1991,6 +2024,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         sayCarried(turn.taskId, held);
       }
     } catch (error) {
+      if (error instanceof MachineGoneError && !turn.sending) return waitsAgain(turn);
       if (!(error instanceof EngineClosingError)) return failed(turn, error);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
       // start put back, and the next start runs it (`turns/recovery.ts`).
@@ -2149,7 +2183,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   record.commit({
     id: `${REPORT_ID_PREFIX}recover:${randomUUID()}`,
     kind: "turns.recover",
-    payload: { remoteTurns: machines !== undefined },
+    payload: {},
     at: clock.now(),
   });
 
