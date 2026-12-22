@@ -84,7 +84,6 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Worked for 3s 1 action
     - status
   - button "Attach files"
   - textbox "Message Otto"

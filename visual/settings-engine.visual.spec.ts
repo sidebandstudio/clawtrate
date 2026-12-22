@@ -556,19 +556,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.press("ControlOrMeta+,");
       const settings = settingsPage(page);
       const heading = settings.locator("#b-section-title");
-      await settings.getByRole("button", { name: "Updates", exact: true }).click();
+      await settings.getByRole("button", { name: "Advanced", exact: true }).click();
       await settings.getByRole("button", { name: /^Credits and licenses/ }).click();
       await expect(heading).toHaveText("Credits and licenses");
       await page.keyboard.press("Escape");
-      await expect(heading).toHaveText("Updates");
+      await expect(heading).toHaveText("Advanced");
       // As Back does: the keyboard on the row that opened the page.
       await expect(settings.getByRole("button", { name: /^Credits and licenses/ })).toBeFocused();
       await page.keyboard.press("Escape");
       if (size.phone) {
         await expect(heading).toBeHidden();
-        const updates = settings.locator(".b-nav-item[aria-current]").first();
-        await expect(updates).toHaveText("Updates");
-        await expect(updates).toBeFocused();
+        const advanced = settings.locator(".b-nav-item[aria-current]").first();
+        await expect(advanced).toHaveText("Advanced");
+        await expect(advanced).toBeFocused();
         await page.keyboard.press("Escape");
       }
       await expect(settings).toHaveCount(0);

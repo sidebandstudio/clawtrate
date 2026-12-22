@@ -5,5 +5,4 @@
   - paragraph: This build can't install updates itself.
   - group "Update status": Clawtrate 0.1.0 Checking stable.updates.example…
   - group: Build details
-  - button "Credits and licenses"
   - status: Checking stable.updates.example… This build can't install updates itself.

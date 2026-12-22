@@ -2,7 +2,8 @@
 // client folds it, at 1440 and at phone width, dark, and at 1440 light: a run whose message never
 // reached its agent kept back by a limit (one reason, two joined, its time limit, three restarts in
 // five minutes), with today's note and Try again and why under it; work whose outcome is unknown,
-// with Review work, with and without the line to check the last action; a question it waits on,
+// with Review work where its target is drawn (#3888), with and without the line to check the last
+// action; a question it waits on,
 // which says nothing of its own; an approval the restart closed; and a run its agent took again. Each scene is the engine client's
 // fold of the task's events (packages/engine-client/src/fold/transcript.ts).
 import { test, type Page } from "@playwright/test";
@@ -320,8 +321,8 @@ function folded(name: string) {
   );
 }
 
-async function onScene(page: Page, name: string, theme: Theme) {
-  await openFixture(page, OPEN, theme);
+async function onScene(page: Page, name: string, theme: Theme, extra = "") {
+  await openFixture(page, `${OPEN}${extra}`, theme);
   await onEngine(page);
   await page.evaluate(
     ({ key, transcript }) => {
@@ -374,7 +375,7 @@ for (const { size, theme } of SHOTS) {
       }
     });
 
-    test(`work whose outcome is unknown: couldn't continue, Review work, and the line to check an open action, ${theme}`, async ({
+    test(`work whose outcome is unknown: couldn't continue, the line to check an open action, and Review work where its reply is drawn, ${theme}`, async ({
       page,
     }) => {
       await onScene(page, "unknown-action", theme);
@@ -385,7 +386,8 @@ for (const { size, theme } of SHOTS) {
       await expect(note.getByTestId("restart-line")).toHaveText([
         "Check whether the last action finished.",
       ]);
-      await expect(note.getByRole("button", { name: "Review work" })).toBeVisible();
+      // Its step is drawn only with Show commands on, so there is nowhere to review (#3888).
+      await expect(note.getByRole("button", { name: "Review work" })).toHaveCount(0);
       await expect(note.getByRole("button", { name: "Try again" })).toHaveCount(0);
       await shoot(page, name("unknown-action"));
 
@@ -444,17 +446,24 @@ for (const { size, theme } of SHOTS) {
 test.describe("What a restart did to a run, in the page", () => {
   test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
 
-  /** Records each element brought into view, by its call or row and the run line it is in. */
+  /**
+   * Records each element brought into view, by its call or row, and which of the transcript's
+   * elements with that call it is, in order.
+   */
   const watchScrolls = (page: Page) =>
     page.evaluate(() => {
-      const kept: [string | null, string | null, string | null, boolean][] = [];
+      const kept: [string | null, string | null, number, boolean][] = [];
       (window as unknown as { scrolled: typeof kept }).scrolled = kept;
       const original = Element.prototype.scrollIntoView;
       Element.prototype.scrollIntoView = function (this: Element, ...args) {
+        const call = this.getAttribute("data-call");
+        const same = call
+          ? [...document.querySelectorAll(`.transcript [data-call="${CSS.escape(call)}"]`)]
+          : [];
         kept.push([
-          this.getAttribute("data-call"),
+          call,
           this.getAttribute("data-item"),
-          this.closest(".run-line")?.getAttribute("data-run") ?? null,
+          same.indexOf(this),
           this.checkVisibility(),
         ]);
         return original.apply(this, args);
@@ -463,17 +472,19 @@ test.describe("What a restart did to a run, in the page", () => {
   const scrolled = (page: Page) =>
     page.evaluate(() => (window as unknown as { scrolled: unknown[] }).scrolled);
 
-  for (const [scene, call, item, run] of [
-    ["unknown-action", "c1", null, null],
-    ["unknown-reply", null, "u1/r1", null],
-    ["approval", null, "u1/r1", null],
-    ["double", null, "u1/r2", null],
-    ["thinking", "c1", null, "u1"],
-    ["same-id", "c1", null, "u2"],
-    ["grouped", "a4", null, "u1"],
+  // The last is which element with that call: in same-id, the later run's, never the first.
+  for (const [scene, call, item, nth] of [
+    ["unknown-action", "c1", null, 0],
+    ["unknown-reply", null, "u1/r1", -1],
+    ["approval", null, "u1/r1", -1],
+    ["double", null, "u1/r2", -1],
+    ["thinking", "c1", null, 0],
+    ["same-id", "c1", null, 1],
+    ["grouped", "a4", null, 0],
   ] as const) {
+    // A run's actions are drawn only with Show commands on (#3888).
     test(`Review work reaches where the work stood, shown: ${scene}`, async ({ page }) => {
-      await onScene(page, scene, "dark");
+      await onScene(page, scene, "dark", "&commands=show");
       await settle(page);
       const transcript = page.getByTestId("transcript");
       const review = transcript.getByRole("button", { name: "Review work" });
@@ -481,16 +492,9 @@ test.describe("What a restart did to a run, in the page", () => {
       await watchScrolls(page);
       await review.click();
       await settle(page);
-      const reached = (await scrolled(page)) as [
-        string | null,
-        string | null,
-        string | null,
-        boolean,
-      ][];
+      const reached = (await scrolled(page)) as [string | null, string | null, number, boolean][];
       expect(reached).toHaveLength(1);
-      const [reachedCall, reachedItem, reachedRun, shown] = reached[0]!;
-      expect([reachedCall, reachedItem, shown]).toEqual([call, item, true]);
-      if (run !== null) expect(reachedRun).toBe(run);
+      expect(reached[0]).toEqual([call, item, nth, true]);
     });
   }
 
@@ -503,6 +507,34 @@ test.describe("What a restart did to a run, in the page", () => {
     const text = await transcript.innerText();
     expect(text.indexOf("picked up where it left off")).toBeGreaterThan(-1);
     expect(text.indexOf("picked up where it left off")).toBeLessThan(text.indexOf("First part."));
+  });
+
+  test("#3888: with Show commands off, work that stood at a step offers no Review work, and the note still says what happened", async ({
+    page,
+  }) => {
+    await onScene(page, "unknown-action", "dark");
+    const note = page.getByTestId("transcript").getByTestId("stop-note");
+    await expect(note.locator("p b")).toHaveText(
+      "Otto couldn't continue after the engine restarted.",
+    );
+    await expect(note.getByTestId("restart-line")).toHaveText([
+      "Check whether the last action finished.",
+    ]);
+    await expect(page.getByRole("button", { name: "Review work" })).toHaveCount(0);
+  });
+
+  test("#3888: with Show commands off, work that stood at a reply offers Review work, which reaches the reply", async ({
+    page,
+  }) => {
+    await onScene(page, "unknown-reply", "dark");
+    await settle(page);
+    const review = page.getByTestId("transcript").getByRole("button", { name: "Review work" });
+    await expect(review).toHaveCount(1);
+    await watchScrolls(page);
+    await review.click();
+    await settle(page);
+    const reached = (await scrolled(page)) as [string | null, string | null, number, boolean][];
+    expect(reached).toEqual([[null, "u1/r1", -1, true]]);
   });
 
   for (const scene of ["approval-after-stop", "approval-before"]) {

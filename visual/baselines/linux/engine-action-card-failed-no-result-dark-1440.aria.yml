@@ -83,7 +83,7 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: 0:09 1 failed
+    - group: 0:09
     - status
   - button "Attach files"
   - textbox "Message Otto"

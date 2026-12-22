@@ -75,18 +75,14 @@ import { CutMarkdown, CutNotice, cutOf, type CutRef } from "../whole-text.tsx";
 import { BotFiles } from "../BotFiles.tsx";
 import { WithLinkSites } from "../LinkSites.tsx";
 import { Pictures } from "../Pictures.tsx";
-import {
-  SkillNoteBody,
-  SkillNoteLine,
-  skillNotesWords,
-  type SkillNoteItem,
-} from "../SkillNotes.tsx";
+import { SkillNoteLine, type SkillNoteItem } from "../SkillNotes.tsx";
 import { useShowCommands, useShowThinking } from "../preferences.ts";
 import {
   ActionEnvContext,
   ActionGroup,
   ActionsLine,
   CurrentAction,
+  ChangeLines,
   RunLineView,
   ThoughtLine,
   actionDomId,
@@ -124,9 +120,7 @@ export type FeedRef =
   | { t: "reply"; run: Run }
   | { t: "card"; ref: CardRef }
   /** Actions the run reported that are not kept here, at their place. */
-  | { t: "gap"; count: number }
-  /** The action cards of history with no run, behind one line, while commands are not shown. */
-  | { t: "actions"; groups: FeedGroup<FeedRef>[] };
+  | { t: "gap"; count: number };
 
 type Groups = FeedGroup<FeedRef>[];
 
@@ -140,7 +134,10 @@ type Feeds = {
   runs: Map<string, { groups: Groups; revision: number }>;
   /** Each run's account of what is drawn (`retentionAccount`), and its drawn calls the engine holds. */
   accounts: Map<string, { account: RetentionAccount; calls: ActionCall[] }>;
-  /** Each run's action cards, in order, kept for its run line while commands are not shown (7.11). */
+  /**
+   * Each run's action cards, in order, that leave the conversation while commands are not shown
+   * (7.11): only a folded run's live row and line draw them; any other run's are not drawn (#3888).
+   */
   hidden: Map<string, { groups: Groups; revision: number }>;
   /**
    * The runs that called a recognized Clawtrate tool (`callsClawtrateTool`): their cards are kept
@@ -152,6 +149,8 @@ type Feeds = {
    * failed-turn card points to no Details for it (#3339).
    */
   reasonsInView: ReadonlySet<string>;
+  /** Each such run's failed call that stays in view, by its id, whatever Show commands says. */
+  keptCalls: ReadonlyMap<string, string>;
 };
 
 const FeedsContext = createContext<Feeds | null>(null);
@@ -159,6 +158,10 @@ const FeedsContext = createContext<Feeds | null>(null);
 /** Whether a run's failed call is in view with its reason (`Feeds.reasonsInView`). */
 export const useReasonInView = (runId: string): boolean =>
   useContext(FeedsContext)?.reasonsInView.has(runId) ?? false;
+
+/** The run's failed call that stays in view whatever Show commands says (`Feeds.keptCalls`). */
+export const useKeptCall = (runId: string): string | undefined =>
+  useContext(FeedsContext)?.keptCalls.get(runId);
 
 function useFeeds(): Feeds {
   const feeds = useContext(FeedsContext);
@@ -700,10 +703,6 @@ function withoutThinking(groups: Groups): Groups {
         return [{ ...group, thought: null }];
       case "fold":
         return [{ ...group, members: group.members.map((m) => ({ ...m, thought: null })) }];
-      case "break":
-        return group.ref.t === "actions"
-          ? [{ ...group, ref: { t: "actions", groups: withoutThinking(group.ref.groups) } }]
-          : [group];
       default:
         return [group];
     }
@@ -949,7 +948,7 @@ export function ActionScope({
       endedOn.set(run.id, kept.callId);
       if (kept.reasonShown) reasonsInView.add(run.id);
     }
-    // Without commands shown, each run's cards go to its run line, in order (7.11).
+    // Without commands shown, each run's cards leave the conversation, in order (7.11, #3888).
     const keep = (runId: string | undefined, groups: Groups, revision: number): Groups => {
       const live =
         runId !== undefined && engineRuns.some((r) => r.id === runId && !isTerminal(r.state));
@@ -966,17 +965,9 @@ export function ActionScope({
         ctx,
         (call) => runId !== undefined && endedOn.get(runId) === call.id,
       );
-      if (!cards.length) return shown;
-      if (!runId) {
-        // History with no run has no run line: its cards stay behind a line of their own.
-        const first = cards[0]!;
-        shown.push({
-          type: "break",
-          key: `actions:${first.key}`,
-          ref: { t: "actions", groups: cards },
-        });
-        return shown;
-      }
+      // History with no run has no run line to hold its cards: like a run's, they are not drawn
+      // while commands are not shown (#3888).
+      if (!cards.length || !runId) return shown;
       const held = hidden.get(runId);
       hidden.set(runId, { groups: [...(held?.groups ?? []), ...cards], revision });
       return shown;
@@ -992,7 +983,15 @@ export function ActionScope({
         groups: keep(each.id, groupFeed(each.entries, ctx), each.revision),
         revision: each.revision,
       });
-    return { items, runs, accounts, hidden, toolRuns, reasonsInView } satisfies Feeds;
+    return {
+      items,
+      runs,
+      accounts,
+      hidden,
+      toolRuns,
+      reasonsInView,
+      keptCalls: endedOn,
+    } satisfies Feeds;
   }, [
     transcript,
     engineRuns,
@@ -1250,12 +1249,6 @@ function GroupView({
               {actionWords.RUN_LINE.notKept(ref.count)}
             </p>
           );
-        case "actions":
-          return (
-            <ActionsLine id={group.key} calls={callsOf(ref.groups)}>
-              <Groups groups={ref.groups} revision={revision} reply={reply} />
-            </ActionsLine>
-          );
       }
     }
   }
@@ -1397,9 +1390,10 @@ export function RunFeed({ runId, reply }: { runId: string; reply: (run: Run) => 
 }
 
 /**
- * The run line of a finished run (7.7), counting every call of the run, card or not. The gateway's
- * skill notes that follow the run fold into it (F-560); with no line to fold into, they are a line
- * of their own.
+ * The run line of a finished run (7.7), counting every call of the run, card or not, drawn only
+ * while commands are shown (#3888). The gateway's skill notes that follow the run are a line of
+ * their own under it, with their undo, whatever is shown (F-560); so, while commands are not shown,
+ * is each change the run made that stays changed and has no line of its own (`ChangeLines`, #3888).
  */
 export function RunLine({
   run,
@@ -1410,31 +1404,37 @@ export function RunLine({
   notes?: readonly SkillNoteItem[];
   botName?: string;
 }) {
-  const taskKey = useContext(ActionEnvContext)?.taskKey ?? "";
+  const env = useContext(ActionEnvContext);
+  const feeds = useContext(FeedsContext);
+  const taskKey = env?.taskKey ?? "";
   // Counted from what the transcript draws of the run, against what the gateway reported.
-  const drawn = useContext(FeedsContext)?.accounts.get(run.id);
+  const drawn = feeds?.accounts.get(run.id);
   const calls = useMemo(
     () =>
       drawn?.calls ?? run.steps.filter((s) => s.kind === "tool").map((s) => callFromStep(s, run)),
     [run, drawn],
   );
   // Read as the cards read it, with what the gateway said of the task's tools.
-  const ctx = useContext(ActionEnvContext)?.ctx;
-  const line = isTerminal(run.state) ? runLineOf(run, calls, ctx, drawn?.account) : null;
-  // Without commands shown, the run's cards are its line's list (7.11); a run that called a
-  // Clawtrate tool folds them so with commands shown too, and its line is the fold.
-  const hidden = useContext(FeedsContext)?.hidden.get(run.id);
-  const fold = useContext(FeedsContext)?.toolRuns.has(run.id) ?? false;
-  const list = hidden?.groups.length ? (
-    <Groups groups={hidden.groups} revision={hidden.revision} reply={() => null} />
-  ) : null;
+  const ctx = env?.ctx;
   // A memory the run replaced keeps its receipt in the conversation, outside the fold (#3736).
+  // Without commands shown, what it changed that stays changed is a line of its own (#3888).
   const alone = (
     <>
       {notes.length > 0 && <SkillNoteLine notes={notes} taskKey={taskKey} botName={botName} />}
+      {ctx?.quiet && isTerminal(run.state) && <ChangeLines run={run} />}
       <MemoryReceipts run={run} />
     </>
   );
+  // Without commands shown there is no run line at all (#3888).
+  if (ctx?.quiet) return alone;
+  const line = isTerminal(run.state) ? runLineOf(run, calls, ctx, drawn?.account) : null;
+  // A run that called a Clawtrate tool folds its cards with commands shown, and its line is the
+  // fold, opening to them.
+  const hidden = feeds?.hidden.get(run.id);
+  const fold = feeds?.toolRuns.has(run.id) ?? false;
+  const list = hidden?.groups.length ? (
+    <Groups groups={hidden.groups} revision={hidden.revision} reply={() => null} />
+  ) : null;
   if (!line)
     return list && isTerminal(run.state) ? (
       <>
@@ -1454,18 +1454,10 @@ export function RunLine({
         model={run.model}
         fold={fold}
         single={calls.length === 1 ? calls[0] : undefined}
-        notes={
-          notes.length > 0
-            ? {
-                words: skillNotesWords(notes),
-                body: <SkillNoteBody notes={notes} taskKey={taskKey} botName={botName} />,
-              }
-            : null
-        }
       >
         {list}
       </RunLineView>
-      <MemoryReceipts run={run} />
+      {alone}
     </>
   );
 }

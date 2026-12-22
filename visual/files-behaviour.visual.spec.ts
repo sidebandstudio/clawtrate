@@ -2,7 +2,7 @@
 // section 19). Test names carry the parity rows they prove.
 import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { contextFor, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, OTTO_DISK, settingsPage, settle, SIZES } from "./fixture.ts";
 import { FILES, filesPanel, listed, openRow, row } from "./files-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -774,7 +774,8 @@ test.describe("from a step to its file, and back", () => {
     page,
   }) => {
     await page.setViewportSize({ width: DRAWER.width, height: DRAWER.height });
-    await openFixture(page, `${FILES}&files=loaded`, "light");
+    // A step is drawn, and offered from its file, only with Show commands on (#3888).
+    await openFixture(page, `${FILES}&files=loaded&commands=show`, "light");
     await expect(page.getByTestId("work-panel")).toHaveAttribute("role", "dialog");
     await openRow(page, "disk-2026-11-16.md");
     await page.locator(".reader-source").getByRole("button", { name: "Show in chat" }).click();
@@ -784,6 +785,34 @@ test.describe("from a step to its file, and back", () => {
     await step.getByRole("button", { name: "Back to disk-2026-11-16.md" }).click();
     await expect(page.locator(".shell")).toHaveAttribute("data-panel", "open");
     await expect(page.getByTestId("file-reader")).toContainText("disk-2026-11-16.md");
+  });
+
+  test("#3888: turning Show commands off ends the way back to a step's file: ⌘[ doesn't open it, and the step isn't announced", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: DRAWER.width, height: DRAWER.height });
+    await openFixture(page, `${FILES}&files=loaded&commands=show`, "light");
+    await openRow(page, "disk-2026-11-16.md");
+    await page.locator(".reader-source").getByRole("button", { name: "Show in chat" }).click();
+    await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+    const announcer = page.getByTestId("chat-link-announcer");
+    await expect(announcer).toHaveText("Showing the step in the chat");
+    // Show commands off, in Settings › Advanced: the step goes, and with it every way to it.
+    await page.keyboard.press("ControlOrMeta+,");
+    const settings = settingsPage(page);
+    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
+    await settings.getByRole("switch", { name: "Show commands" }).click();
+    await expect(announcer).toHaveText("");
+    await page.keyboard.press("Escape");
+    await expect(settings).toHaveCount(0);
+    await expect(page.locator('.transcript [data-call="c6"]')).toHaveCount(0);
+    await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+    // ⌘[ in the conversation no longer opens the file the step came from.
+    await page.locator(".transcript").focus();
+    await page.keyboard.press("ControlOrMeta+[");
+    await settle(page);
+    await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+    await expect(announcer).toHaveText("");
   });
 
   test("F-152: the drawer keeps focus inside it and Escape closes it, even from inside Files", async ({

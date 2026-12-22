@@ -1035,6 +1035,15 @@ function callIds(run: Run): Set<string> {
   return new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
 }
 
+/**
+ * Whether the conversation draws a message as a row of its own (#3888): a progress note only while
+ * Show commands or Show thinking is on. Anything that offers to go to a message asks the same.
+ */
+export const messageDrawn = (
+  item: Pick<TranscriptItem, "progress">,
+  shown: { commands: boolean; thinking: boolean },
+): boolean => !item.progress || shown.commands || shown.thinking;
+
 /** A row of the run's own, by id: it holds one of the run's calls, or it is the run's error row. */
 function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boolean {
   return (

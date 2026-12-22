@@ -4,5 +4,4 @@
   - heading "Clawtrate on this device" [level=4]
   - group "Update status": Clawtrate 0.1.0 A development build. It doesn't update itself.
   - group: Build details
-  - button "Credits and licenses"
   - status: A development build. It doesn't update itself.

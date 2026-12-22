@@ -62,7 +62,6 @@
       - paragraph: The gateway wouldn't start that task.
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
-    - group: Worked 1 action 1 failed
     - status
   - region "Access":
     - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
