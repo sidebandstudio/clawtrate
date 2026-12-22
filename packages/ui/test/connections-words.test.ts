@@ -1,19 +1,18 @@
-// Settings › App access's words: an account's state, a bot's line, the three asks naming who loses
-// access, an attempt's outcome, and which attempts are today's.
+// Settings › Connections' words: what an account needs, who has access on it, what a bot holds,
+// the question before Remove, an attempt's outcome, and which attempts are today's.
 import { HostReplyLost, type GoogleAccount, type GoogleActivity } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   ACCESS_WORDS,
-  accountLine,
+  accountNeeds,
   allowedFor,
-  botLine,
   changeFailed,
+  haveAccess,
+  holds,
   outcomeWord,
   renewFor,
   startOfDay,
   todays,
-  todayTab,
-  turnOffWords,
 } from "../src/connections/words.ts";
 
 const desk: GoogleAccount = {
@@ -30,43 +29,54 @@ const desk: GoogleAccount = {
     { botId: "wren", allowed: [], renew: [], stored: true },
   ],
 };
-/** `desk` with Otto's entry changed. */
-const otto = (change: Partial<GoogleAccount["bots"][number]>): GoogleAccount => ({
-  ...desk,
-  bots: desk.bots.map((each) => (each.botId === "otto" ? { ...each, ...change } : each)),
-});
 
-describe("App access words", () => {
-  it("says an account's state, waiting before anything else", () => {
-    expect(accountLine(desk)).toBe("Connected");
-    expect(accountLine({ ...desk, confirmed: false })).toBe("Waiting to confirm");
-    expect(accountLine({ ...desk, state: "needs-reconnect" })).toBe("Needs to sign in again");
-    expect(accountLine({ ...desk, state: "disconnected", confirmed: false })).toBe("Disconnected");
-  });
-
-  it("lists a bot's abilities in Settings' order and counts them under its name", () => {
-    expect(allowedFor(desk, "pip")).toEqual(["read", "calendar-read"]);
-    expect(botLine(desk, "pip")).toBe("2 allowed · Sending off");
-    expect(botLine(desk, "june")).toBe("All access off");
-    // A stale grant is never counted as working, and its line shows alone.
-    expect(renewFor(desk, "otto")).toEqual(["read"]);
-    expect(botLine(desk, "otto")).toBe("1 to turn on again");
-    expect(botLine(otto({ allowed: [] }), "otto")).toBe("1 to turn on again");
-    expect(botLine(otto({ renew: ["read", "calendar-read"] }), "otto")).toBe("2 to turn on again");
-    expect(botLine(otto({ renew: [] }), "otto")).toBe("1 allowed · Sending off");
-    // A bot that holds only an Ask has nothing allowed.
-    expect(botLine(desk, "wren")).toBe("All access off");
-    expect(botLine({ ...desk, confirmed: false }, "pip")).toBe("No access until confirmed");
-    expect(botLine({ ...desk, state: "disconnected" }, "pip")).toBe("Account disconnected");
-  });
-
-  it("names who loses access in each ask", () => {
-    expect(turnOffWords("Pip", "calendar-read", "desk@example.com")).toEqual({
-      title: "Turn off Read calendar for Pip?",
-      body: "Pip loses access to reading the calendar on desk@example.com. Other bots keep theirs.",
+describe("Connections words", () => {
+  it("#4249: says what an account needs after its address, in amber only when the owner has something to do", () => {
+    expect(accountNeeds(desk)).toBeNull();
+    expect(accountNeeds({ ...desk, confirmed: false })).toEqual({
+      word: "Waiting to confirm",
+      amber: true,
     });
+    expect(accountNeeds({ ...desk, state: "needs-reconnect" })).toEqual({
+      word: "Needs to sign in again",
+      amber: true,
+    });
+    expect(accountNeeds({ ...desk, state: "disconnected", confirmed: false })).toEqual({
+      word: "Disconnected",
+      amber: false,
+    });
+    // An engine from before says nothing true of the account's state.
+    expect(accountNeeds({ ...desk, confirmed: false, grantsKnown: false })).toBeNull();
+  });
+
+  it("#4249: names the bots that have access, for VoiceOver", () => {
+    expect(haveAccess(["Pip"])).toBe("Pip has access");
+    expect(haveAccess(["Pip", "June"])).toBe("Pip and June have access");
+    expect(haveAccess(["Pip", "June", "Otto"])).toBe("Pip, June and Otto have access");
+  });
+
+  it("#4249: lists a bot's abilities in Settings' order, and what Remove can take", () => {
+    expect(allowedFor(desk, "pip")).toEqual(["read", "calendar-read"]);
+    expect(allowedFor(desk, "june")).toEqual([]);
+    // A stale grant is never counted as working.
+    expect(renewFor(desk, "otto")).toEqual(["read"]);
+    expect(allowedFor(desk, "otto")).toEqual(["draft"]);
+    // A bot that holds only an Ask has nothing allowed, and something to remove.
+    expect(allowedFor(desk, "wren")).toEqual([]);
+    expect(holds(desk, "wren")).toBe(true);
+    expect(holds(desk, "june")).toBe(false);
+  });
+
+  it("#4249: Remove's question names the bot and the account, and that other bots keep theirs", () => {
+    expect(ACCESS_WORDS.removeTitle("Pip")).toBe("Remove Pip's access?");
+    expect(ACCESS_WORDS.removeBody("Pip", "desk@example.com")).toBe(
+      "Pip will lose access to desk@example.com. Other bots keep their access.",
+    );
     expect(ACCESS_WORDS.chooseNeedsUpdate).toBe(
       "Update the engine to choose which bots can use this account.",
+    );
+    expect(ACCESS_WORDS.readFailed(["club@example.com"])).toBe(
+      "Today's activity on club@example.com couldn't be read.",
     );
   });
 
@@ -87,12 +97,12 @@ describe("App access words", () => {
   it("says an attempt was allowed or refused, Ask among the refused", () => {
     expect(outcomeWord("ok")).toEqual({ word: "Allowed", tone: "ok" });
     for (const outcome of ["blocked", "denied", "asked"] as const)
-      expect(outcomeWord(outcome)).toEqual({ word: "Refused", tone: "refused" });
+      expect(outcomeWord(outcome)).toEqual({ word: "Refused", tone: "off" });
     expect(outcomeWord("failed").word).toBe("Failed");
     expect(outcomeWord("pending").word).toBe("Trying");
   });
 
-  it("keeps today's attempts, newest first, and counts them on the tab", () => {
+  it("keeps today's attempts, newest first", () => {
     const now = new Date(2026, 11, 20, 9, 30).getTime();
     const at = (hours: number, id: number): GoogleActivity => ({
       id,
@@ -106,7 +116,5 @@ describe("App access words", () => {
     expect(todays([at(-10, 1), at(-2, 2), at(-1, 3), at(-1, 4)], now).map((row) => row.id)).toEqual(
       [4, 3, 2],
     );
-    expect(todayTab(null)).toBe("Today");
-    expect(todayTab(3)).toBe("Today · 3");
   });
 });

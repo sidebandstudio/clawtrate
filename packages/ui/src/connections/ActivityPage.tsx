@@ -1,0 +1,187 @@
+// Settings › Connections › Activity: today's attempts on every account, newest first, for all
+// bots or one, without anything a bot read or wrote, and without attempts to send email. Each
+// account is read as the page opens; one that can't be read is named, and the others show.
+
+import type { Bot, GoogleAccount, GoogleActivity } from "@clawtrate/core";
+import { useEffect, useState } from "react";
+import { Avatar } from "../Avatar.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useMinuteClock } from "../cards/context.tsx";
+import { clockTime } from "../format.ts";
+import {
+  RowState,
+  SettingsCard,
+  SettingsGroup,
+  SettingsPage,
+  SettingsRow,
+} from "../settings/parts.tsx";
+import { ABILITY_WORDS, ACCESS_WORDS, outcomeWord, startOfDay, todays } from "./words.ts";
+
+/** One account's read: under way, failed, or its attempts. */
+type Read =
+  | { status: "reading" }
+  | { status: "failed" }
+  | { status: "read"; rows: GoogleActivity[] };
+/** An attempt with the account it was on. */
+type Row = GoogleActivity & { accountId: string; address: string };
+
+/** The choice at the page's right: all bots, or one. */
+export function ActivityFilter({
+  bots,
+  value,
+  onChange,
+}: {
+  bots: readonly Bot[];
+  value: string | null;
+  onChange: (botId: string | null) => void;
+}) {
+  return (
+    <select
+      className="input cx-filter"
+      aria-label={ACCESS_WORDS.bot}
+      value={value ?? ""}
+      onChange={(event) => onChange(event.target.value || null)}
+    >
+      <option value="">{ACCESS_WORDS.allBots}</option>
+      {bots.map((bot) => (
+        <option key={bot.id} value={bot.id}>
+          {bot.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function ActivityPage({
+  bots,
+  accounts,
+  filter,
+  shown,
+}: {
+  bots: readonly Bot[];
+  accounts: readonly GoogleAccount[];
+  filter: string | null;
+  shown: boolean;
+}) {
+  const bridge = useBridge();
+  const { gatewayId, target, hello } = useClawtrateState().connection;
+  const [reads, setReads] = useState<Readonly<Record<string, Read>>>({});
+  const [tries, setTries] = useState(0);
+  // Read again only when the accounts listed change, not each time a grant on one does.
+  const ids = accounts.map((each) => each.id).join("\n");
+  useEffect(() => {
+    if (!shown || ids === "") return;
+    let current = true;
+    const each = ids.split("\n");
+    // A read that failed is under way again; one that worked shows until its new answer comes.
+    setReads((was) =>
+      Object.fromEntries(
+        each.map((id) => [id, was[id]?.status === "read" ? was[id] : { status: "reading" }]),
+      ),
+    );
+    for (const connectionId of each)
+      bridge
+        .invoke({
+          type: "readGoogleActivity",
+          connectionId,
+          // Today from this device's midnight, never a fixed 24 hours: a clock change makes a day
+          // 23 or 25 hours long.
+          since: startOfDay(Date.now()),
+          stamp: { gatewayId, target, hello },
+        })
+        .then(
+          (rows): Read => ({ status: "read", rows }),
+          (): Read => ({ status: "failed" }),
+        )
+        .then((read) => {
+          if (current) setReads((was) => ({ ...was, [connectionId]: read }));
+        });
+    return () => {
+      current = false;
+    };
+  }, [bridge, shown, ids, gatewayId, target, hello, tries]);
+
+  // Today as it is now on this device: an attempt from before midnight goes as the day turns.
+  const now = useMinuteClock();
+  const failed = accounts.filter((each) => reads[each.id]?.status === "failed");
+  // No account listed, as on a reconnect: nothing can be said yet.
+  const reading =
+    accounts.length === 0 ||
+    accounts.some((each) => (reads[each.id]?.status ?? "reading") === "reading");
+  const rows = todays(
+    accounts.flatMap((account): Row[] => {
+      const read = reads[account.id];
+      return read?.status === "read"
+        ? read.rows.map((row) => ({ ...row, accountId: account.id, address: account.address }))
+        : [];
+    }),
+    now,
+  ).filter((row) => filter === null || row.botId === filter);
+
+  return (
+    <SettingsPage>
+      <div data-testid="connections-activity">
+        <div className="sp-group">
+          <p className="cx-intro">{ACCESS_WORDS.ownerOnly}</p>
+          {failed.length > 0 && (
+            <div className="cx-bar">
+              <span className="cx-line" data-testid="activity-failed">
+                {ACCESS_WORDS.readFailed(failed.map((each) => each.address))}
+              </span>
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={() => setTries((n) => n + 1)}
+              >
+                {ACCESS_WORDS.tryAgain}
+              </button>
+            </div>
+          )}
+        </div>
+        <SettingsGroup heading={ACCESS_WORDS.today}>
+          {rows.length > 0 ? (
+            <ul className="sp-card cx-rows" data-testid="access-today">
+              {rows.map((row) => {
+                const who = bots.find((each) => each.id === row.botId);
+                const named = row.botName !== null && who ? who : null;
+                const outcome = outcomeWord(row.outcome);
+                return (
+                  <li key={`${row.accountId}:${row.id}`}>
+                    <SettingsRow
+                      icon={
+                        named ? (
+                          <Avatar bot={named} className="cx-avatar" />
+                        ) : (
+                          <span className="cx-avatar cx-gone" />
+                        )
+                      }
+                      title={`${row.botName ?? ACCESS_WORDS.removedBot} · ${ABILITY_WORDS[row.ability].name}`}
+                      line={`${row.address} · ${clockTime(row.at)}`}
+                    >
+                      <RowState tone={outcome.tone}>{outcome.word}</RowState>
+                    </SettingsRow>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : reading ? (
+            <p className="cx-line" aria-busy="true">
+              {ACCESS_WORDS.loading}
+            </p>
+          ) : (
+            // Nothing today only when every account said so.
+            failed.length === 0 && (
+              <SettingsCard testId="activity-empty">
+                <div className="cx-empty">
+                  <h4>{ACCESS_WORDS.noActivity}</h4>
+                  <p>{ACCESS_WORDS.noActivityLine}</p>
+                </div>
+              </SettingsCard>
+            )
+          )}
+        </SettingsGroup>
+      </div>
+    </SettingsPage>
+  );
+}

@@ -29,7 +29,7 @@ import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
-import { shownAccounts, useAppAccessSection } from "./connections/AppAccess.tsx";
+import { shownAccounts, useConnectionsSection } from "./connections/Connections.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
@@ -767,7 +767,7 @@ export function Settings({
     toNav,
     shown: sectionShown,
   });
-  const appAccess = useAppAccessSection({
+  const connections = useConnectionsSection({
     bots,
     back: toNav,
     announce,
@@ -881,7 +881,7 @@ export function Settings({
       case "usage":
         return usageSection;
       case "access":
-        return appAccess;
+        return connections;
       case "allowed":
         return {
           title: ALLOWED_LABEL,

@@ -238,6 +238,22 @@ export const LockIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A person: a head over shoulders. */
+export const PersonIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <circle cx="8" cy="5.5" r="2.75" />
+    <path d="M3 13.5c.6-2.4 2.6-3.75 5-3.75s4.4 1.35 5 3.75" />
+  </Icon>
+);
+
+/** What happened before: a clock turning back. */
+export const HistoryIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M2.5 8a5.5 5.5 0 1 0 1.75-4L2.5 5.5" />
+    <path d="M2.5 2.5v3h3M8 5v3l2 1.5" />
+  </Icon>
+);
+
 export const ClockIcon = (props: IconProps) => (
   <Icon {...props}>
     <circle cx="8" cy="8" r="5.75" />
