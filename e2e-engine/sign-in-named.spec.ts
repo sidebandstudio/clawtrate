@@ -118,6 +118,12 @@ test("#4119: a bot signs in a named subscription from its chat, and the row and 
     await field.fill(ASK);
     await field.press("Enter");
 
+    // The bot asks before changes: its card names the subscription, and nothing opens before the yes.
+    const card = page.locator('[data-testid="approval-card"][data-state="pending"]');
+    await expect(card).toContainText("Open Codex (Work)'s sign-in page on this computer");
+    expect(engine.here).toEqual([]);
+    await card.getByRole("button", { name: "Allow", exact: true }).click();
+
     const waiting = page.getByText("Waiting for you to sign in to Codex (Work)", { exact: true });
     await expect(waiting.first()).toBeVisible();
     await expect.poll(() => engine.here.length).toBe(1);
