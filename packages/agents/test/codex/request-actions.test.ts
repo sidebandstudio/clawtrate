@@ -124,3 +124,19 @@ describe("F-721: what a Codex approval asks to do", () => {
     ).toBeUndefined();
   });
 });
+
+describe("the work item a Codex request waits on", () => {
+  const ids = { threadId: "t", turnId: "u", itemId: "item-1", startedAtMs: 0 };
+
+  it("#4259 #4455: a request for more access names the item it came with", () => {
+    const permissions = { network: { enabled: true }, fileSystem: null };
+    const params = { ...ids, environmentId: null, cwd: "/work", reason: null, permissions };
+    expect(describeAsk("item/permissions/requestApproval", params)?.itemId).toBe("item-1");
+  });
+
+  it("#4259 #4455: a tool's questions name the item they came with", () => {
+    const question = { id: "q", header: "", question: "Which one?", isOther: true, options: null };
+    const params = { ...ids, questions: [question], isBlocking: true, autoResolutionMs: null };
+    expect(describeAsk("item/tool/requestUserInput", params)?.itemId).toBe("item-1");
+  });
+});
