@@ -25,10 +25,10 @@ import { RUN_LIMIT_DECIDERS } from "./turns/run-limit.ts";
 import {
   FIRST_MESSAGE_FILES,
   firstMessage,
-  handedFailed,
   TURN_DECIDERS,
   whyCommandRefused,
   whyNotRunnable,
+  withHandedEnds,
 } from "./turns/commands.ts";
 import type { Command, Decider, NewEvent, StateView } from "./types.ts";
 
@@ -79,17 +79,16 @@ function withEndedCuts(state: StateView, events: readonly NewEvent[]): NewEvent[
 
 /**
  * `decide`, with what its turns' ends make of replies spoken on a call (`withEndedCuts`), and the
- * end of a handed message's run whose retry it cancels (`handedFailed`).
+ * end of a handed message's run it leaves with no retry to come (`withHandedEnds`).
  */
 const cuttingEnds =
   (decide: Decider): Decider =>
   (state, command, newId) => {
     const decision = decide(state, command, newId);
     if ("refused" in decision) return decision;
-    const failed = handedFailed(state, decision.events);
-    const events = failed.length === 0 ? decision.events : [...decision.events, ...failed];
+    const events = withHandedEnds(state, decision.events, command.at);
     if (!events.some((event) => event.kind === "turn.ended"))
-      return failed.length === 0 ? decision : { ...decision, events };
+      return events === decision.events ? decision : { ...decision, events: [...events] };
     return { ...decision, events: withEndedCuts(state, events) };
   };
 
