@@ -315,11 +315,13 @@ export type OtherComputerRuntime = EngineHostRuntime & {
   readonly setup: Setup;
   /**
    * The add itself, inside a setup already held: once its one write landed, `open` switches to the
-   * new computer by its id, as the Switch button does, and says whether it did.
+   * new computer by its id, as the Switch button does, and says whether it did. A fresh code for
+   * the computer in use, which `inUse` says by that id, has nothing to switch.
    */
   addCode(
     text: string,
     open: (homeId: string) => boolean | Promise<boolean>,
+    inUse: (homeId: string) => boolean,
   ): Promise<OtherComputerAnswer>;
 };
 
@@ -781,11 +783,13 @@ export async function withOtherComputer(
    * A setup code's add. The pairing there comes first; then its one write, which adds its entry
    * and changes nothing else: which computer is in use stays as it is. A write that fails lets go
    * of the session just made there and touches nothing else. Once it landed, the new computer is
-   * kept here, and `open` switches to it, as the Switch button does.
+   * kept here, and `open` switches to it, as the Switch button does, unless it took the place of the
+   * computer in use and is that already.
    */
   const add = async (
     text: string,
     open: (homeId: string) => boolean | Promise<boolean>,
+    inUse: (homeId: string) => boolean,
   ): Promise<OtherComputerAnswer> => {
     const link = parseEngineLink(text);
     if (link === null) return { kind: "invalid" };
@@ -834,6 +838,9 @@ export async function withOtherComputer(
     if (last === gone) last = added;
     if (gone && focused === gone) focus(added);
     else refresh();
+    // In use already, whatever its new connection does next. A machine over SSH may be in use over
+    // it, so it is asked of whoever knows that.
+    if (focused === added && inUse(added.id)) return { kind: "connected" };
     await settled(added.client);
     const opened = await open(added.id);
     // It answers once the switch's own write has landed too.
@@ -925,7 +932,13 @@ export async function withOtherComputer(
       if (link === null) return { kind: "invalid" };
       // One setup at a time across the app: a press while one runs changes nothing.
       return (
-        setup.run(by, () => add(text, (homeId) => runtime.useBotHome(homeId))) ?? {
+        setup.run(by, () =>
+          add(
+            text,
+            (homeId) => runtime.useBotHome(homeId),
+            () => true,
+          ),
+        ) ?? {
           kind: "failed",
           name: computerOf(link.host),
         }

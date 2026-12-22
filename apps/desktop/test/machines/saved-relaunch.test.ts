@@ -58,10 +58,14 @@ const profile = () => {
 type Profile = ReturnType<typeof profile>;
 
 /**
- * Sockets that hold what the engine says after its welcome: its bot list until `bots`, and a
- * task's history until `history`, each in its order.
+ * Sockets that hold what the engine says: its welcome until `welcome`, its bot list until `bots`,
+ * and a task's history until `history`, each in its order.
  */
-function staggered(gates: { bots?: Promise<void>; history?: Promise<void> }) {
+function staggered(gates: {
+  welcome?: Promise<void>;
+  bots?: Promise<void>;
+  history?: Promise<void>;
+}) {
   return (inner: EngineSocket): EngineSocket => {
     const outer: EngineSocket = {
       get readyState() {
@@ -82,7 +86,8 @@ function staggered(gates: { bots?: Promise<void>; history?: Promise<void> }) {
     inner.onmessage = ((event: { data: unknown }) => {
       const kind = (JSON.parse(String(event.data)) as { t?: string }).t ?? "";
       const pass = () => outer.onmessage?.(event as never);
-      if (kind === "shell" && gates.bots) bots = bots.then(() => gates.bots).then(pass);
+      if (kind === "welcome" && gates.welcome) void gates.welcome.then(pass);
+      else if (kind === "shell" && gates.bots) bots = bots.then(() => gates.bots).then(pass);
       else if (kind.startsWith("task.") && gates.history)
         history = history.then(() => gates.history).then(pass);
       else pass();
@@ -524,6 +529,35 @@ describe("the app started again on a machine it was using", () => {
       const { again } = await listedMachine(600_000);
       await again.close();
       expect(again.closed).toBe(true);
+    });
+
+    it("#4082: a fresh setup code for the computer in use answers at once, before its new connection is let in", async () => {
+      const local = await thisMac();
+      const studio = await computerWith("Alder");
+      const ssh = boxTransport(await engineBox()).transport;
+      const welcome = Promise.withResolvers<void>();
+      const held = staggered({ welcome: welcome.promise });
+      let sockets = 0;
+      let heldFrom = Infinity;
+      const runtime = await host(local, profile(), ssh, (socket) =>
+        ++sockets >= heldFrom ? held(socket) : socket,
+      );
+      expect(await runtime.connect(await studio.link())).toEqual({ kind: "connected" });
+      await until(runtime.client.store, (state) => state.bots.some((bot) => bot.name === "Alder"));
+      const before = runtime.client.state.botHomeId!;
+
+      // The code is redeemed on the next connection. The one after it, the entry's own, hears nothing.
+      heldFrom = sockets + 2;
+      const late = new Promise((done) => setTimeout(() => done("still waiting"), 3_000));
+      expect(await Promise.race([runtime.connect(await studio.link()), late])).toEqual({
+        kind: "connected",
+      });
+      const [id] = [...runtime.pairings().keys()];
+      expect(id).not.toBe(before);
+      expect(runtime.client.state.botHomeId).toBe(id);
+      expect(runtime.homeClients().get(id!)?.state.connection.status).not.toBe("connected");
+      welcome.resolve();
+      await until(runtime.client.store, (state) => state.bots.some((bot) => bot.name === "Alder"));
     });
 
     it("#4082: with a setup code, the setup ends opened, with that computer in use", async () => {

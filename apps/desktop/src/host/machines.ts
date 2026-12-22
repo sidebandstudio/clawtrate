@@ -1336,6 +1336,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const openAdded = async (homeId: string, signal?: AbortSignal) => {
     if (sidebars.has(homeId))
       await new Promise<void>((resolve) => {
+        let stop = () => {};
         const end = () => {
           clearTimeout(timer);
           signal?.removeEventListener("abort", end);
@@ -1343,7 +1344,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           resolve();
         };
         const timer = setTimeout(end, joinWaitMs);
-        const stop = store.subscribe(() => {
+        stop = store.subscribe(() => {
           if (!sidebars.has(homeId)) end();
         });
         signal?.addEventListener("abort", end, { once: true });
@@ -1736,7 +1737,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       // One setup at a time across the app, of either kind: a press while one runs changes nothing.
       return (
         computers.setup.run(by, async () => {
-          const answer = await computers.addCode(text, openAdded);
+          const answer = await computers.addCode(
+            text,
+            openAdded,
+            (homeId) => focusedId() === homeId,
+          );
           // The machines' part of the switch, written before it answers.
           await written();
           return answer;
