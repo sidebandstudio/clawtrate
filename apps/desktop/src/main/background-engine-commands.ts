@@ -1,0 +1,47 @@
+// This Mac's background engine's buttons, on the desktop host. Connect can turn that engine's
+// sharing on and make a device's session there, and each of the others restarts the app, so they
+// are answered here and not by a window's session: only for the app's own page while it is still
+// there (`caller`), only by a launch that looks for that engine at all, and always as a value.
+
+import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
+import type { ThisMac } from "../host/this-mac.ts";
+
+export type BackgroundEngineCommand = Extract<
+  BridgeCommand,
+  {
+    type:
+      | "backgroundEngineLook"
+      | "backgroundEngineConnect"
+      | "backgroundEngineWithout"
+      | "backgroundEngineRemove";
+  }
+>;
+
+export const isBackgroundEngineCommand = (
+  command: BridgeCommand,
+): command is BackgroundEngineCommand => command.type.startsWith("backgroundEngine");
+
+/** One of them, on `here`; refused when this launch doesn't look for it, or for another page. */
+export async function answerBackgroundEngineCommand<C extends BackgroundEngineCommand>(
+  command: C,
+  here: Pick<ThisMac, "press"> | null,
+  caller: () => boolean,
+): Promise<BridgeResultFor<C>> {
+  type Answer = BridgeResultFor<C>;
+  if (here === null || !caller()) return { kind: "refused" } as Answer;
+  try {
+    switch (command.type) {
+      case "backgroundEngineLook":
+        return (await here.press.look()) as Answer;
+      case "backgroundEngineConnect":
+        return (await here.press.connect(command.drawn, command.sharing)) as Answer;
+      case "backgroundEngineWithout":
+        return (await here.press.without(command.drawn)) as Answer;
+      default:
+        return (await here.press.remove(command.drawn)) as Answer;
+    }
+  } catch {
+    // Nothing of the error: its words may be the engine's.
+    return { kind: "failed" } as Answer;
+  }
+}

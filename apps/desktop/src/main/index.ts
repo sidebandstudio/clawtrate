@@ -104,6 +104,11 @@ import {
 } from "./other-computer-commands.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
 import { answerPhoneWifiCommand, isPhoneWifiCommand } from "./phone-wifi-commands.ts";
+import {
+  answerBackgroundEngineCommand,
+  isBackgroundEngineCommand,
+} from "./background-engine-commands.ts";
+import type { ThisMac } from "../host/this-mac.ts";
 import { answerPairedDeviceCommand, isPairedDeviceCommand } from "./paired-device-commands.ts";
 import { pairedDevicesHost } from "../host/paired-devices.ts";
 import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
@@ -213,6 +218,8 @@ let thisMac: HostClient | null = null;
 let engine: MachinesRuntime | null = null;
 /** A phone on the same Wi-Fi, on this computer's own engine, whichever computer's bots show. */
 let thisMacPhone: PhoneWifiHost | null = null;
+/** This Mac's background engine, while this launch looks for it (`this-mac.ts`). */
+let backgroundEngine: ThisMac | null = null;
 /** Paired devices, on the engine in use while there is one. */
 const pairedDevices = pairedDevicesHost(() =>
   engine?.closed === false ? engine.devicesOn() : null,
@@ -849,7 +856,31 @@ async function startOnEngine(): Promise<boolean> {
     pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),
   });
+  if (here) {
+    here.attach({
+      restart: restartForThisMac,
+      // The app's own engine, while its owner's client is connected to it.
+      own: () => (thisMac?.state.connection.status === "connected" ? thisMac.state : null),
+      add: (link) => engine!.connect(link),
+    });
+    backgroundEngine = here;
+  }
   return true;
+}
+
+/**
+ * Restarts Clawtrate for this Mac's background engine, as an update's restart does: no quit
+ * question, and its engine stopped as at any quit. Not while one of the app's own bots works.
+ */
+function restartForThisMac(): "restarting" | "working" | "quitting" {
+  if (quitting) return "quitting";
+  if (thisMac && quitQuestion(thisMac.state) !== null) return "working";
+  quitting = true;
+  computer?.close();
+  menuItem.quit();
+  app.relaunch();
+  app.quit();
+  return "restarting";
 }
 
 async function main(): Promise<void> {
@@ -1049,6 +1080,11 @@ async function startInterface(): Promise<void> {
       });
       session = engine!.session(policy, recovery);
       sessions.set(id, session);
+    }
+    // This Mac's background engine: the same guard, and none once the app quits.
+    if (isBackgroundEngineCommand(command)) {
+      const still = stillAppPage(event);
+      return answerBackgroundEngineCommand(command, backgroundEngine, () => !quitting && still());
     }
     // Another computer's setup link is a credential: only the app's own page uses one, only while
     // that page is still there, and only values come back.

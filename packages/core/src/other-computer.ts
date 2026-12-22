@@ -38,10 +38,32 @@ export type BackgroundEngine = {
     | "session-unreadable"
     | "no-secure-storage"
     | "unfinished"
-    | "sharing-off";
+    | "sharing-off"
+    /** The person chose to open Clawtrate without it, and hasn't connected again since. */
+    | "opened-without";
   /** The app is open on its bots (`on`), or on an engine of its own beside it (`beside`). */
   app: "on" | "beside";
 };
+
+/** What a screen drew of the background engine when the person pressed one of its buttons. */
+export type BackgroundEngineDrawn = Pick<BackgroundEngine, "state" | "offer" | "app">;
+
+/** What a press about the background engine ended in. Nothing of the engine's words comes back. */
+export type BackgroundEngineAnswer =
+  /** Done: Clawtrate restarts, or This Mac is listed, or what the look found is on the state. */
+  | { kind: "done" }
+  /** What the screen drew isn't so any more: nothing was done, and the state says what is. */
+  | { kind: "changed" }
+  /** Its sharing is off, and the press didn't agree to turn it on: nothing was asked of it. */
+  | { kind: "sharing-off" }
+  /** One of the app's own bots is working, so Clawtrate doesn't restart. */
+  | { kind: "working" }
+  /** Another press is under way, or Clawtrate is quitting: nothing was done. */
+  | { kind: "busy" }
+  /** It didn't connect, and nothing is left there: "Couldn't connect. Press Try again." */
+  | { kind: "failed" }
+  /** Not on this host, this page or this build. */
+  | { kind: "refused" };
 
 /** A pasted setup link, read before anything connects. */
 export type OtherComputerRead =
