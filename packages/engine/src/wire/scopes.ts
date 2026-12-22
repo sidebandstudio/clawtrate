@@ -50,6 +50,8 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "subscription.add": "manage",
   "subscription.rename": "manage",
   "subscription.remove": "manage",
+  // A bot's add, which its tool alone makes (`subscription.add.bot`), undone from its line.
+  "subscription.add.undo": "manage",
   "subscription.default.set": "manage",
   // It lets a program run on a folder again: the owner's own press, never a paired device's.
   "subscription.home.confirm": "owner",

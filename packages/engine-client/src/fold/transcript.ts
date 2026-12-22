@@ -173,6 +173,10 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       const { botId, changeId, bot, from, to, undone } = line;
       return { kind: line.kind, botId, changeId, bot, from: { ...from }, to: { ...to }, undone };
     }
+    case "subscription-added": {
+      const { subscriptionId, addId, agent, name, undone } = line;
+      return { kind: line.kind, subscriptionId, addId, agent, name, undone };
+    }
     case "subscription-checked": {
       const { check, agent, subscription, models } = line;
       return { kind: line.kind, check, agent, subscription, models };

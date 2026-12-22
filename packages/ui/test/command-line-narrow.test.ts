@@ -150,6 +150,7 @@ describe("the engine's own tool rows", () => {
       "Reading the models again",
       "Read the models again",
     ],
+    ["add_subscription", "add a subscription", "Adding a subscription", "Added a subscription"],
     ["sign_in_agent", "sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"],
     ["future_tool", "use a tool", "Using a tool", "Used a tool"],
   ] as const;

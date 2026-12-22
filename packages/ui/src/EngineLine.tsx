@@ -1,13 +1,13 @@
 // A line the engine wrote in a task (`engineLine`), drawn in place from its fields: a quiet
 // centred line that wraps, a path in the code face, a name in quotes, neither a link.
 // A bot's own lines (one it made, its own rename, a change it made to Settings or to a routine) are
-// notes with their buttons (`MadeLine`, `OwnRenameLine`, `RunsOnLine`, `SubscriptionLine`,
-// `SettingLine`, `RoutineLine`); a skill it learned is a tool row with Undo (`SkillLine`); a brief
+// notes with their buttons (`MadeLine`, `OwnRenameLine`, `RunsOnLine`, `AddedLine`,
+// `SubscriptionLine`, `SettingLine`, `RoutineLine`); a skill it learned is a tool row with Undo (`SkillLine`); a brief
 // it proposed is a card to turn on (`BriefProposal`).
 import type { EngineLine as Line, MissedRun } from "@clawtrate/core";
 import { OwnRenameLine } from "./bots/NameLine.tsx";
 import { MadeLine } from "./bots/NewBotLine.tsx";
-import { RunsOnLine, SettingLine, SubscriptionLine } from "./bots/SettingLine.tsx";
+import { AddedLine, RunsOnLine, SettingLine, SubscriptionLine } from "./bots/SettingLine.tsx";
 import { SkillLine } from "./bots/SkillLine.tsx";
 import { BriefProposal } from "./brief/Proposal.tsx";
 import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
@@ -51,6 +51,7 @@ export function EngineLine({
     return <BriefProposal line={line} bot={bot} messageId={messageId} />;
   if (line.kind === "runs-on-changed")
     return botId === undefined ? null : <RunsOnLine line={line} bot={{ id: botId, name: bot }} />;
+  if (line.kind === "subscription-added") return <AddedLine line={line} bot={bot} />;
   if (line.kind === "subscription-checked") return <SubscriptionLine line={line} bot={bot} />;
   if (line.kind === "bot-setting-changed" || line.kind === "run-setting-changed")
     return <SettingLine line={line} bot={bot} />;

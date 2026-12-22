@@ -18,7 +18,12 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { accountInSentence, accountName } from "../src/bots/words.ts";
+import {
+  accountInSentence,
+  accountName,
+  namedSubscription,
+  planInSentence,
+} from "../src/bots/words.ts";
 import { BotSettingsWithUsage } from "../src/usage/BotUsage.tsx";
 import { BOT_SETTINGS_SECTIONS } from "../src/bots/settings-sections.ts";
 
@@ -343,6 +348,19 @@ describe("an account inside a sentence", () => {
     expect(accountInSentence(work, folded)).toBe("Work");
     const gateway = { ...initialAccountsState, accounts: [GATEWAY_CODEX], labels: true };
     expect(accountInSentence(GATEWAY_CODEX, gateway)).toBe(accountName(GATEWAY_CODEX, gateway));
+  });
+
+  it("#4119: a named subscription's plan starts lower-case there too, and its own name and another agent's never do", () => {
+    const both = (agent: string, name: string) =>
+      [namedSubscription(agent, name), planInSentence(agent, name)].map((each) =>
+        each.replaceAll("\u00a0", " "),
+      );
+    expect(both("codex", "Side")).toEqual(["Your ChatGPT plan · Side", "your ChatGPT plan · Side"]);
+    expect(both("claude", "Your Team")).toEqual([
+      "Your Claude plan · Your Team",
+      "your Claude plan · Your Team",
+    ]);
+    expect(both("opencode", "Side")).toEqual(["OpenCode · Side", "OpenCode · Side"]);
   });
 });
 

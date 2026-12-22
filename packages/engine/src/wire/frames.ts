@@ -650,6 +650,20 @@ export type TaskLine =
       models: number;
     }
   /**
+   * `subscription-added`: the task's bot added the named subscription `subscriptionId` of `agent`,
+   * named `name` then (one line), with its `add_subscription` tool, in the one `subscription.add`
+   * Settings sends, in a folder the engine made. `subscription.add.undo` naming `addId` removes it
+   * while it is neither signed in nor used; `undone` once it has.
+   */
+  | {
+      kind: "subscription-added";
+      subscriptionId: string;
+      addId: string;
+      agent: BotAgent;
+      name: string;
+      undone: boolean;
+    }
+  /**
    * `bot-setting-changed`: one of the task's bot's own settings changed from its chat: its job
    * (`job`, its `SOUL.md`, with the new job as a line shows it, cut to `LINE_JOB_CHARS` characters,
    * `jobCut` when cut), its instructions (`instructions`, its `AGENTS.md`), or Ask before changes
@@ -1907,6 +1921,11 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
    * `subscription.home.confirm`. Always false for a default one.
    */
   homeChanged: boolean;
+  /**
+   * On a named one whose folder the engine made, until a look finds it signed in or a session on it
+   * reports limits. Absent once either has, and wherever the engine doesn't know.
+   */
+  neverSignedIn?: true;
   /**
    * On the one subscription of each agent that a new bot made naming none starts on: the one set
    * with `subscription.default.set`, or the agent's default while none is. Absent on the others.

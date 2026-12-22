@@ -1082,6 +1082,14 @@ const engineLine = union<EngineLine, "kind">("kind")({
     to: runsOnSide,
     undone: FLAG,
   }),
+  "subscription-added": object<Extract<EngineLine, { kind: "subscription-added" }>>()({
+    kind: ENUM,
+    subscriptionId: ID,
+    addId: ID,
+    agent: ENUM,
+    name: LINE_NAME,
+    undone: FLAG,
+  }),
   "subscription-checked": object<Extract<EngineLine, { kind: "subscription-checked" }>>()({
     kind: ENUM,
     check: ENUM,
@@ -1903,6 +1911,7 @@ const account = object<GatewayAccount>()({
   out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER }),
   ownSignIn: ENUM,
   ownSignedOutBecause: ENUM,
+  neverSignedIn: FLAG,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,

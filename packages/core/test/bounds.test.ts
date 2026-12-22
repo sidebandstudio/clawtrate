@@ -256,6 +256,21 @@ it("#4093: a line about what a bot runs on keeps its 80-character names and its 
   }
 });
 
+it("#4119: a line of a bot's added subscription keeps its 60-character name and its ids whole", () => {
+  for (const each of ["B", '"', "\\", "👍"]) {
+    const engineLine = {
+      kind: "subscription-added",
+      subscriptionId: "f3b1c2d4-0000-4000-8000-000000000001",
+      addId: "effect:tool:f3b1c2d4-0000-4000-8000-000000000002",
+      agent: "codex",
+      name: each.repeat(60),
+      undone: false,
+    };
+    const kept = enforce(TRANSCRIPT, { items: [{ engineLine }] });
+    expect(kept.items[0]?.engineLine).toEqual(engineLine);
+  }
+});
+
 it("#4202: a line of a bot's own job keeps the engine's 300 characters whole, whatever they are", () => {
   for (const each of ["👍", '"', "\\", "\ud83c"]) {
     const engineLine = {
