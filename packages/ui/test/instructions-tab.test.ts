@@ -310,6 +310,16 @@ describe("F-772: the Instructions tab", () => {
     expect(button("Save")!.props.disabled).toBe(true);
   });
 
+  it("#4202: Cancel after a save puts the saved text back, not the text before it", async () => {
+    await open();
+    await type("Plans my week.");
+    await press("Save");
+    await type("Plans my month.");
+    await press("Cancel");
+    expect(field().props.value).toBe("Plans my week.");
+    expect(button("Save")!.props.disabled).toBe(true);
+  });
+
   it("F-040: instructions over the save limit warn before saving, disable Save, and keep what was typed", async () => {
     await open();
     const oversized = "a".repeat(80_000);

@@ -300,7 +300,10 @@ export function useInstructionsEditor({
     if (!live.current) return false;
     if (result.outcome === "written") {
       saves.current += 1;
-      setDraft(file, { text: result.file.text, base: result.file });
+      const saved = result.file;
+      // The file as it is now, which Cancel puts back.
+      setReads((current) => current && current.map((each) => (each.name === file ? saved : each)));
+      setDraft(file, { text: saved.text, base: saved });
       setOutcomes((current) => ({ ...current, [file]: { kind: "written" } }));
       return true;
     }
