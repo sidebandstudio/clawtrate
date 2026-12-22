@@ -171,7 +171,7 @@ it.each([
   "#4144: settled as %o, the card says %s and what the record holds",
   async (change, tag, says) => {
     const card = await shown(request(change), MANAGES);
-    expect(card.text.startsWith(`${tag}Ask before changes for Ada`)).toBe(true);
+    expect(card.text.startsWith(`${tag}Let Ada work without asking first`)).toBe(true);
     expect(card.text).toContain(says);
     expect(card.buttons).toEqual([]);
     expect(card.details).toBe(0);

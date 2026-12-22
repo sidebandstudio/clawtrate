@@ -14,7 +14,7 @@
       - button "Reply in a thread to your message"
       - button "More for your message"
     - group:
-      - text: Closed Ask before changes for Otto
+      - text: Closed Let Otto work without asking first
       - time
       - paragraph: The run ended before you answered. This card changed nothing.
     - text: Otto finished without replying.

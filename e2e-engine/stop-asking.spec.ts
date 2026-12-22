@@ -34,7 +34,7 @@ test("#4144: a bot asks to stop asking, the person allows it, the run that asked
 
     // The card settles with the focus on it, the line says who, and the same run still asks.
     const settled = page.locator('[data-testid="approval-card"][data-state="allowed"]');
-    await expect(settled.first()).toContainText("Ask before changes for Heron");
+    await expect(settled.first()).toContainText("Let Heron work without asking first");
     await expect(settled.first().locator("summary").first()).toBeFocused();
     await expect(page.getByRole("region", { name: "Heron's settings" })).toHaveText(
       "You turned off Ask before changes for Heron. It starts with Heron's next run.",

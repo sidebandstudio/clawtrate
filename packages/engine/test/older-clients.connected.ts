@@ -65,6 +65,8 @@ const RELEASES = BEFORE_RETRIES.filter((each) => !each.kindsOnly);
 const DESIGNERS = PINNED.filter((each) => each.asks);
 /** The clients a task's rows are checked on: releases that ask questions, and those checked for rows alone. */
 const ROWS = PINNED.filter((each) => each.asks || each.rowsOnly);
+/** The clients a card is checked on: those, and the releases checked for briefs. */
+const CARDS = PINNED.filter((each) => each.asks || each.rowsOnly || each.briefsOnly);
 
 // Only the released sources and their dependencies are shared. Each case
 // starts its own client process and engine, with its own record.
@@ -2196,7 +2198,7 @@ describe.each(ROWS)(
 // A bot that asks to turn its Ask before changes off: an app from before the card draws a question
 // with the engine's own words and both choices, and each choice does what it says. Its line, once
 // allowed, is of a kind no such app draws: it is left out.
-describe.each(PINNED.filter((each) => each.asks || each.rowsOnly || each.briefsOnly))(
+describe.each(CARDS)(
   "$tag, following a task where a bot asks to turn its Ask before changes off",
   { timeout: 120_000 },
   ({ tag, commit }) => {

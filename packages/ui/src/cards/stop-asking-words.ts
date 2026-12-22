@@ -13,7 +13,7 @@ export const stopAskingWords = (bot: string) => ({
   /** On a device that may not change bots. */
   notHere: `Only someone who can change ${bot}'s settings can allow this.`,
   /** The settled card's line, beside its tag. */
-  settled: `Ask before changes for ${bot}`,
+  settled: `Let ${bot} work without asking first`,
 });
 
 /** A settled card: its tag, and what the record holds. */

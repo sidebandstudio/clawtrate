@@ -68,7 +68,7 @@
       - button "Reply in a thread to your message"
       - button "More for your message"
     - group:
-      - text: Denied Ask before changes for Otto
+      - text: Denied Let Otto work without asking first
       - time
       - paragraph: Otto still asks you before changes.
     - text: Otto finished without replying.
