@@ -41,10 +41,20 @@ export function scrollToMessage(target: Element, block: ScrollLogicalPosition): 
   target.scrollIntoView({ block });
 }
 
+/** How each scroller that keeps a place (`useHoldPlace`) is told of an item landed on in it. */
+const holders = new WeakMap<Element, (landed: Element[]) => void>();
+
+/** `hold` is given what to keep in place, the closest to the words looked for first. */
+export function onLanding(scroller: Element, hold: (landed: Element[]) => void): () => void {
+  holders.set(scroller, hold);
+  return () => void holders.delete(scroller);
+}
+
 /**
  * An item landed on, with room above and below it: centred while it takes up to two thirds of
  * the chat; a taller one at its top, with its scroll margin above it (search.css). `words`, the
- * first of the words looked for in it, are then brought into view where that left them out.
+ * first of the words looked for in it, are then brought into view where that left them out. What
+ * loads above it afterwards leaves it there (#4266).
  */
 export function landOn(target: Element, words?: Range): void {
   prepareHistoryJump(target);
@@ -52,7 +62,10 @@ export function landOn(target: Element, words?: Range): void {
   const fits =
     !scroller || target.getBoundingClientRect().height <= (scroller.clientHeight * 2) / 3;
   target.scrollIntoView({ block: fits ? "center" : "start" });
-  if (words && scroller) showWords(words, scroller);
+  if (!scroller) return;
+  if (words) showWords(words, scroller);
+  const said = words?.startContainer.parentElement?.closest(TEXT_BLOCKS);
+  holders.get(scroller)?.(said && target.contains(said) ? [said, target] : [target]);
 }
 
 /** Room left beside words brought into view sideways, in pixels. */

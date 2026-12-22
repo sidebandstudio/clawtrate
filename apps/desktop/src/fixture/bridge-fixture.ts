@@ -1491,8 +1491,11 @@ export function createFixtureBridge(
     // scene with some answers it itself.
     if (command.type === "importHomes") return [];
     if (FILE_COMMANDS.has(command.type)) return fileAnswer(command);
-    if (command.type === "readChatPicture")
-      return pictureAnswer(command.artifactId, command.offset);
+    if (command.type === "readChatPicture") {
+      // At once, as many checks draw a picture and never wait for it, unless a test holds it.
+      const read = pictureAnswer(command.artifactId, command.offset);
+      return new Promise((resolve) => timers.atOnce(() => resolve(read)));
+    }
     if (command.type === "readSentPicture") return sentPictureAnswer(command);
     if (command.type === "readChatFile") {
       // After a deferred step, so a test can hold a file's read and see it loading.
