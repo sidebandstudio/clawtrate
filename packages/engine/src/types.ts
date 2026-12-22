@@ -60,6 +60,11 @@ export interface Command {
    * Absent for the engine's own commands.
    */
   from?: From;
+  /**
+   * Whether a device (null for the owner's own app) is of the person who sent it, supplied by the
+   * server. Absent for the engine's own commands.
+   */
+  isTheirs?: (device: string | null) => boolean;
   id: string;
   kind: string;
   payload: Payload;

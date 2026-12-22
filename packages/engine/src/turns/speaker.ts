@@ -8,8 +8,9 @@
 //
 // An event that makes a message or a routine keeps it as `speaker`: what was allowed, and `owner`
 // for the original owner, whose reference never enters an event (`localPerson`), `several`, or
-// another person's reference; the projection writes the reference. No client is sent `speaker`
-// (`older-view.ts`).
+// another person's reference; the projection writes the reference. A message's also names the
+// device it came from, by which a call tells its own person's words (`sentBy`). No client is sent
+// `speaker` (`older-view.ts`).
 import type { DatabaseSync } from "node:sqlite";
 import { localPerson } from "../connections/record.ts";
 import { retriedTurns } from "../tools/tool.ts";
@@ -32,6 +33,8 @@ export interface From {
   allowed: Allowed;
   /** The owner's credential, or a device the owner marked as theirs. */
   owner: boolean;
+  /** The device it came from; absent for the owner's own app. */
+  device?: string;
 }
 
 const RANK: Readonly<Record<Allowed, number>> = { operate: 0, manage: 1, owner: 2 };
@@ -65,6 +68,15 @@ function speakerMark(speaker: Speaker, owner: string | null): Payload | undefine
           ? { owner: true }
           : { person };
   return { ...who, ...(allowed !== null && { allowed }) };
+}
+
+/**
+ * Who sent a message, by its event's `speaker`: a device's id, or null for the owner's own app, as
+ * `LiveCall.startedBy`. Undefined when it isn't kept: none of a client's, or from before it was.
+ */
+export function sentBy(speaker: Payload | undefined): string | null | undefined {
+  if (typeof speaker?.device === "string") return speaker.device;
+  return speaker?.owner === true ? null : undefined;
 }
 
 /** An event's `speaker`, as the columns `person_id` and `allowed` keep it. */
@@ -117,7 +129,11 @@ export function stamped(kind: string, from: From | undefined, event: NewEvent): 
     (kind === "checkin.create" && event.kind === "checkin.created") ||
     (event.kind === "checkin.changed" && isSender(event.payload.speaker));
   if (!message && !routine) return event;
-  const speaker = { allowed: from.allowed, ...(from.owner && { owner: true }) };
+  const speaker = {
+    allowed: from.allowed,
+    ...(from.owner && { owner: true }),
+    ...(message && from.device !== undefined && { device: from.device }),
+  };
   return { ...event, payload: { ...event.payload, speaker } };
 }
 
