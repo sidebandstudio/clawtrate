@@ -45,8 +45,10 @@ export function createCheckInScheduler(options: {
    * found missing runs the routine instead of failing it, and a one-time one is not used up.
    */
   recheckBot?: (botId: string) => void;
+  /** The name of the machine the bot works on when that isn't connected now, else undefined. */
+  away?: (botId: string) => string | undefined;
 }): CheckInScheduler {
-  const { record, clock, recheckBot } = options;
+  const { record, clock, recheckBot, away } = options;
   let cancel: (() => void) | undefined;
   let lastError: unknown;
 
@@ -59,10 +61,11 @@ export function createCheckInScheduler(options: {
       try {
         recheckBot?.(botId);
         const payload = { checkInId: id, slot };
+        const machine = away?.(botId);
         const fired = record.commit({
           id: fireCommandId(id, slot),
           kind: "checkin.fire",
-          payload,
+          payload: machine === undefined ? payload : { ...payload, away: machine },
           at: now,
         });
         if (!fired.committed) {
