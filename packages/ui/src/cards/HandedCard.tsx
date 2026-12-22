@@ -2,22 +2,33 @@
 // Messaged card in the person's place, drawn from the engine's record of the message, of what has
 // become of the task it opened, and of the answer that came back, an item of the conversation that
 // has no row of its own there (`withoutCardAnswers`). While that bot works, its task's
-// row in the list says whether it waits on the person: its question is answered here, read through
-// the task held open to look at, as a brief answers one; an approval opens that task. The card opens
-// by itself for a question and folds once it is answered, unless the person opened or folded it.
-import type { Bot, ClawtrateState, HandedTo, Task, TranscriptItem } from "@clawtrate/core";
+// row in the list says whether it waits on the person: its questions and approvals are answered
+// here, read through the task held open to look at, as a brief answers a question. An email and
+// access to a Mac open that task. The card opens by itself while that bot waits and folds once it is
+// answered, unless the person opened or folded it.
+import type {
+  ApprovalCard,
+  Bot,
+  ClawtrateState,
+  HandedTo,
+  Task,
+  TranscriptItem,
+} from "@clawtrate/core";
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from "react";
 import { useView } from "../actions/view-state.ts";
 import { Avatar } from "../Avatar.tsx";
 import { useClawtrateSelector } from "../bridge.tsx";
 import { useHeldTask } from "../brief/BriefReply.tsx";
 import { linkPieces } from "../hand-to.ts";
+import { Markdown } from "../Markdown.tsx";
 import { itemText } from "../message-words.ts";
 import { SentLinksContext, ThreadLinkChip } from "../ThreadLink.tsx";
+import { ApprovalCardView } from "./ApprovalCard.tsx";
 import { CardEnvContext, useCardEnv, type CardEnv } from "./context.tsx";
 import { LineSummary, NoteItem, rememberReturn, useLanded } from "./MessagedCard.tsx";
 import { botFor, clockOf as clock, conversationLine, firstLineOf, spokenLine } from "./model.ts";
 import { Glyph } from "./parts.tsx";
+import { cardDomId, pendingCards, refKey } from "./placement.ts";
 import { QuestionCardView } from "./QuestionCard.tsx";
 
 /** What the card says has become of the message. */
@@ -92,7 +103,7 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
   const domId = `card-handed-${item.id.replace(/[^\w-]/g, "_")}`;
   // Open while the other bot waits for the person, until they open or fold it: that then stays, also
   // over a switch to another task and back.
-  const waiting = key === "question";
+  const waiting = key === "question" || key === "approval";
   const [left, setLeft] = useView<"open" | "folded" | "">(env.taskKey, `handed:${item.id}`, "");
   const open = left === "" ? waiting : left === "open";
   const card = useRef<HTMLDetailsElement>(null);
@@ -122,7 +133,11 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
             <span>{HANDED_WORDS.replied}</span>
             <time>{clock(handed.answer!.at)}</time>
           </div>
-          {answer && <div className="exchange-text">{itemText(answer)}</div>}
+          {answer && (
+            <div className="exchange-text">
+              <Markdown text={itemText(answer)} reply />
+            </div>
+          )}
         </div>
       </li>
     );
@@ -144,23 +159,21 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
         </div>
       </li>
     );
-  } else if (key === "question") {
+  } else if (key === "question" || key === "approval") {
     cameBack = (
       <NoteItem lead={<Avatar bot={to} state="waiting" />} who={to.name}>
-        {open && <HandedQuestion taskKey={handed.taskKey} bot={to} env={env} />}
+        {open && <HandedRequests taskKey={handed.taskKey} bot={to} env={env} />}
       </NoteItem>
     );
   } else {
     const note =
-      key === "approval"
-        ? HANDED_WORDS.approval(to.name)
-        : key === "failed"
-          ? HANDED_WORDS.failed(to.name)
-          : key === "stopped"
-            ? HANDED_WORDS.stopped(to.name)
-            : key === "no-reply"
-              ? HANDED_WORDS.noReply(to.name)
-              : conversationLine(to.name, handed.state === "open" ? undefined : handed.state);
+      key === "failed"
+        ? HANDED_WORDS.failed(to.name)
+        : key === "stopped"
+          ? HANDED_WORDS.stopped(to.name)
+          : key === "no-reply"
+            ? HANDED_WORDS.noReply(to.name)
+            : conversationLine(to.name, handed.state === "open" ? undefined : handed.state);
     cameBack = (
       <NoteItem lead={<Avatar bot={to} />} who={to.name}>
         <p className="exchange-note">{note}</p>
@@ -255,17 +268,16 @@ function livePhrase(env: CardEnv, taskKey: string): string | null {
 }
 
 /**
- * The other bot's open question, as its own task draws it: read through that task held open to
- * look at, answered with the question card's own write to that task. A task that can't be read here
- * leaves "Open in …" to it.
+ * What the other bot waits on the person for, the oldest first, each as its own task draws it: read
+ * through that task held open to look at, answered with the card's own write to that task. A
+ * task that can't be read here leaves "Open in …" to it.
  */
-function HandedQuestion({ taskKey, bot, env }: { taskKey: string; bot: Bot; env: CardEnv }) {
+function HandedRequests({ taskKey, bot, env }: { taskKey: string; bot: Bot; env: CardEnv }) {
   const transcript = useClawtrateSelector((state) => state.transcripts[taskKey]);
   const error = useHeldTask(taskKey, transcript === undefined);
-  if (error !== null || transcript?.status === "error")
-    return <p className="exchange-note">{HANDED_WORDS.approval(bot.name)}</p>;
-  const card = transcript?.questions.find((each) => each.status === "pending");
-  if (!transcript || transcript.status === "loading" || !card)
+  const needsYou = <p className="exchange-note">{HANDED_WORDS.approval(bot.name)}</p>;
+  if (error !== null || transcript?.status === "error") return needsYou;
+  if (!transcript || transcript.status === "loading")
     return <p className="exchange-note">Loading…</p>;
   const asking: CardEnv = {
     ...env,
@@ -274,14 +286,36 @@ function HandedQuestion({ taskKey, bot, env }: { taskKey: string; bot: Bot; env:
     transcript,
     runOf: (runId) => transcript.runs.find((run) => run.id === runId),
   };
+  // All of them, as in a chat: one this connection may not answer says so itself.
+  const refs = pendingCards(transcript, { canApprove: true, canAnswer: true });
   return (
     <CardEnvContext.Provider value={asking}>
-      <HandedRequest key={card.id}>
-        <QuestionCardView card={card} domId={`handed-q-${taskKey}`} answerOnly />
-      </HandedRequest>
+      {refs.map((ref) => {
+        const domId = `handed-${cardDomId(ref)}`;
+        const question = transcript.questions.find((each) => each.id === ref.id);
+        const approval = transcript.approvals.find((each) => each.id === ref.id);
+        return (
+          <HandedRequest key={refKey(ref)}>
+            {ref.kind === "question" ? (
+              <QuestionCardView card={question!} domId={domId} answerOnly />
+            ) : answeredThere(approval!) ? (
+              needsYou
+            ) : (
+              <ApprovalCardView card={approval!} domId={domId} />
+            )}
+          </HandedRequest>
+        );
+      })}
     </CardEnvContext.Provider>
   );
 }
+
+/**
+ * An approval answered only in its own task: what became of an email, also one Gmail didn't confirm,
+ * shows only there, and access to a Mac is allowed "for this task", which here would name another.
+ */
+const answeredThere = (card: ApprovalCard): boolean =>
+  card.action?.mail !== undefined || card.action?.computer !== undefined;
 
 /** One request: when it goes with focus inside it, focus goes to the line of the card it was in. */
 function HandedRequest({ children }: { children: ReactNode }) {
