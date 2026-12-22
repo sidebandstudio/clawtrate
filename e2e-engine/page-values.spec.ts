@@ -1,11 +1,11 @@
-// An interactive page keeps what the person set on it while its frame lives (#3865): a budget page
-// with one switch, made by a scripted bot as HTML and as React, turned on and then expanded, closed
-// and opened in the work panel, the switch and the totals checked each time. Met again after
-// another conversation, or after leaving a routine run, it starts over, whatever the timing. A
-// reload of the app starts it over, as a new window does, and the same page made again is a result
-// of its own that starts clean. A write past what a page may keep throws, and leaves what was set.
-// The engine is one of this file's own, whose bot answers with the page the check gives it
-// (recording-engine.ts).
+// An interactive page keeps what the person set on it (#3865): a budget page with one switch, made
+// by a scripted bot as HTML and as React, turned on and then expanded, closed and opened in the
+// work panel, the switch and the totals checked each time. Met again after another conversation, a
+// routine run left or its frame given up to other pages, it is as it was left, but for a change it
+// was still handling (#3925). A reload of the window keeps it too, a new window starts it over, and
+// the same page made again is a result of its own that starts clean. A write past what a page may
+// keep throws, and leaves what was set. The engine is one of this file's own, whose bot answers
+// with the page the check gives it (recording-engine.ts).
 import { expect, test, type Page } from "@playwright/test";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { schedule, seedBot, seedCommand, seedRoutine, seedTask } from "./seed.ts";
@@ -15,6 +15,8 @@ const HTML_PAGE = budgetHtml();
 const JSX_PAGE = budgetJsx();
 
 const ASK = "Show the garden club budget";
+/** Asked for this, the bot makes four, one more than may be alive. */
+const ASK_FOUR = "Show four garden club budgets";
 const TITLE = BUDGET.title;
 
 let own: RecordingEngine;
@@ -35,7 +37,17 @@ test.beforeAll(async () => {
             },
             { type: "say", pieces: ["Here is the budget."] },
           ]
-        : undefined,
+        : text === ASK_FOUR
+          ? [
+              ...[1, 2, 3, 4].map((n) => ({
+                type: "tool" as const,
+                id: `budget-${n}`,
+                tool: "render_page",
+                input: { ...kind, title: `${TITLE} ${n}` },
+              })),
+              { type: "say", pieces: ["Here are four."] },
+            ]
+          : undefined,
   });
 });
 
@@ -82,9 +94,9 @@ async function showTask(page: Page, bot: string, task: string) {
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }
 
-async function ask(page: Page) {
+async function ask(page: Page, text = ASK) {
   const field = page.getByTestId("composer-input");
-  await field.fill(ASK);
+  await field.fill(text);
   await field.press("Enter");
 }
 
@@ -105,7 +117,7 @@ for (const [name, source] of [
   ["an HTML page", { html: HTML_PAGE }],
   ["a React page", { jsx: JSX_PAGE }],
 ] as const) {
-  test(`#3865 ${name} keeps its switch and totals when expanded, closed and opened in the work panel, and starts over after another conversation`, async ({
+  test(`#3865 ${name} keeps its switch and totals when expanded, closed and opened in the work panel, and after another conversation (#3925)`, async ({
     page,
   }) => {
     kind = source;
@@ -130,23 +142,25 @@ for (const [name, source] of [
     await expect(pane.getByText(/This page runs in the conversation/)).toBeVisible();
     await expectSet(page, true);
 
-    // Its frame removed with the conversation: met again, the page starts over.
+    // Its frame removed with the conversation: met again, the page is as it was left.
     await showTask(page, bot, "Plant swap");
     await expect(sheets(page)).toHaveCount(0);
     await showTask(page, bot, "Club budget");
-    await expectSet(page, false);
+    await expectSet(page, true);
   });
 }
 
-test("#3918 a reload of the app starts a page over, as a new window does", async ({
+test("#3925 a page keeps its switch through each reload of its window until it is restarted, and a new window starts it over", async ({
   page,
   browser,
 }) => {
   kind = { jsx: JSX_PAGE };
   await budgetOn(page, "Mossgrove");
-  await page.reload();
-  await showTask(page, "Mossgrove", "Club budget");
-  await expectSet(page, false);
+  for (let reload = 0; reload < 2; reload++) {
+    await page.reload();
+    await showTask(page, "Mossgrove", "Club budget");
+    await expectSet(page, true);
+  }
 
   const fresh = await browser.newPage();
   try {
@@ -156,6 +170,12 @@ test("#3918 a reload of the app starts a page over, as a new window does", async
   } finally {
     await fresh.close();
   }
+
+  await budget(page).sheet.getByRole("button", { name: "Restart page" }).click();
+  await expectSet(page, false);
+  await page.reload();
+  await showTask(page, "Mossgrove", "Club budget");
+  await expectSet(page, false);
 });
 
 test("#3865 the same page made again is a result of its own and starts clean", async ({ page }) => {
@@ -296,25 +316,97 @@ async function pageOpen(page: Page, bot: string, html: string) {
   return sheets(page).first().frameLocator("iframe");
 }
 
-test("#3918 a page left at once after a save, while still busy, starts over when the person comes back", async ({
+/** A page that keeps two values together, with a calculation between them, and one that breaks. */
+const PLAN_PAGE = `<button id="quick">Order</button><button id="slow">Cancel, slowly</button>
+<button id="break">Cancel, badly</button><output id="status"></output>
+<script>
+  const status = document.querySelector("#status");
+  const show = () => {
+    status.textContent = "Deposit " + localStorage.getItem("deposit") + ", total " + localStorage.getItem("total");
+  };
+  show();
+  document.querySelector("#quick").onclick = () => {
+    localStorage.setItem("deposit", "on");
+    localStorage.setItem("total", "140");
+    show();
+  };
+  document.querySelector("#slow").onclick = () => {
+    localStorage.setItem("deposit", "off");
+    console.log("Deposit saved");
+    const finish = performance.now() + 2000;
+    while (performance.now() < finish) {}
+    localStorage.setItem("total", "190");
+    show();
+  };
+  document.querySelector("#break").onclick = () => {
+    localStorage.setItem("deposit", "off");
+    show();
+    throw new Error("The total doesn't add up.");
+  };
+</script>`;
+
+test("#3925 a page left in the middle of a change comes back as it was before it, never between its two values", async ({
   page,
 }) => {
-  const surface = await pageOpen(page, "Birchwick", SLOW_SAVE_PAGE);
-  await expect(surface.locator("#status")).toHaveText("No saved value", { timeout: 30_000 });
-  await page.evaluate(() => {
-    window.addEventListener("message", (event) => {
-      if (event.data?.clawtratePage && event.data.log === "Saved plot")
-        document.body.dataset.pageSaved = "true";
-    });
-  });
-  await surface.getByRole("textbox", { name: "Plot name" }).fill("North bed");
-  await surface.getByRole("button", { name: "Save" }).click();
-  // The page has made its write and is still calculating: leave before it finishes.
-  await expect(page.locator("body")).toHaveAttribute("data-page-saved", "true");
+  const surface = await pageOpen(page, "Birchwick", PLAN_PAGE);
+  const status = surface.locator("#status");
+  const back = async () => {
+    await expect(sheets(page)).toHaveCount(0);
+    await showTask(page, "Birchwick", "Club budget");
+  };
+  await expect(status).toHaveText("Deposit null, total null", { timeout: 30_000 });
+  // One press that keeps both: both are back.
+  await surface.getByRole("button", { name: "Order" }).click();
+  await expect(status).toHaveText("Deposit on, total 140");
   await showTask(page, "Birchwick", "Plant swap");
-  await expect(sheets(page)).toHaveCount(0);
-  await showTask(page, "Birchwick", "Club budget");
-  await expect(surface.locator("#status")).toHaveText("No saved value", { timeout: 30_000 });
+  await back();
+  await expect(status).toHaveText("Deposit on, total 140", { timeout: 30_000 });
+  // Left the moment the first is written, while the page works on the second.
+  await page
+    .getByRole("list", { name: "Birchwick's tasks" })
+    .getByTestId("task")
+    .filter({ hasText: "Plant swap" })
+    .evaluate((task) =>
+      window.addEventListener("message", (event) => {
+        if (event.data?.clawtratePage && event.data.log === "Deposit saved")
+          (task as HTMLElement).click();
+      }),
+    );
+  await surface.getByRole("button", { name: "Cancel, slowly" }).dispatchEvent("click");
+  await back();
+  await expect(status).toHaveText("Deposit on, total 140", { timeout: 30_000 });
+  // One that breaks after its first write keeps that write, as in a browser.
+  await surface.getByRole("button", { name: "Cancel, badly" }).click();
+  await expect(status).toHaveText("Deposit off, total 140");
+  await showTask(page, "Birchwick", "Plant swap");
+  await back();
+  await expect(status).toHaveText("Deposit off, total 140", { timeout: 30_000 });
+});
+
+test("#3925 a page scrolled away until other pages take its frame is as it was left when scrolled back", async ({
+  page,
+}) => {
+  kind = { html: HTML_PAGE };
+  const botId = await seedBot(own.url, "Hawthorn");
+  await seedTask(own.url, botId, "Club budget");
+  await openBot(page, "Hawthorn");
+  await showTask(page, "Hawthorn", "Club budget");
+  await ask(page, ASK_FOUR);
+  await expect(sheets(page)).toHaveCount(4, { timeout: 30_000 });
+  // Until the turn is over its pages' message can still be drawn again.
+  await expect(page.getByRole("button", { name: "Stop Hawthorn" })).toHaveCount(0);
+  const { sheet, toggle } = budget(page);
+  await sheet.scrollIntoViewIfNeeded();
+  await expectSet(page, false);
+  await toggle.click();
+  await expectSet(page, true);
+  for (const n of [1, 2, 3]) {
+    await sheets(page).nth(n).scrollIntoViewIfNeeded();
+    await expectSet(page, false, n);
+  }
+  await expect(sheet.locator("iframe")).toHaveCount(0);
+  await sheet.scrollIntoViewIfNeeded();
+  await expectSet(page, true);
 });
 
 test("#3918 a setting written over and over keeps the page running, through expand and close", async ({
@@ -432,7 +524,82 @@ for (const action of ["expand", "close"] as const)
     await expect(surface.locator("#status")).toHaveText("North bed", { timeout: 30_000 });
   });
 
-test("#3918 a routine run's page starts over when the person leaves the run and comes back", async ({
+test("#3925 a save sent just before the window reloads is kept", async ({ page }) => {
+  await actWhenSaveSent(page);
+  const surface = await pageOpen(page, "Meadowsweet", SLOW_SAVE_PAGE);
+  await expect(surface.locator("#status")).toHaveText("No saved value", { timeout: 30_000 });
+  await page.evaluate(() =>
+    window.addEventListener("message", (event) => {
+      if ((event.data as { saveSent?: boolean } | null)?.saveSent) location.reload();
+    }),
+  );
+  await surface.getByRole("textbox", { name: "Plot name" }).fill("North bed");
+  const reloaded = page.waitForEvent("load");
+  await surface.locator("#save").dispatchEvent("click");
+  await reloaded;
+  await showTask(page, "Meadowsweet", "Club budget");
+  await expect(surface.locator("#status")).toHaveText("North bed", { timeout: 30_000 });
+});
+
+test("#3925 a full session store never brings an older value back after a reload", async ({
+  page,
+}) => {
+  const surface = await pageOpen(page, "Harebell", SLOW_SAVE_PAGE);
+  const status = surface.locator("#status");
+  const save = async (plot: string) => {
+    await surface.getByRole("textbox", { name: "Plot name" }).fill(plot, { timeout: 30_000 });
+    await surface.getByRole("button", { name: "Save" }).click();
+    await expect(status).toHaveText(plot);
+  };
+  await save("North bed");
+  await page.reload();
+  await showTask(page, "Harebell", "Club budget");
+  await expect(status).toHaveText("North bed", { timeout: 30_000 });
+  await save("South bed");
+  await page.evaluate(() => {
+    let held = "";
+    for (let size = 4 * 1024 * 1024; size >= 1; size = Math.floor(size / 2))
+      for (;;)
+        try {
+          sessionStorage.setItem("full", held + "x".repeat(size));
+          held += "x".repeat(size);
+        } catch {
+          break;
+        }
+  });
+  await page.reload();
+  await showTask(page, "Harebell", "Club budget");
+  await expect(status).toHaveText("No saved value", { timeout: 30_000 });
+});
+
+test("#3925 a tab opened from a reloaded one starts with none of its values, also once it is reloaded itself", async ({
+  page,
+}) => {
+  kind = { html: HTML_PAGE };
+  await budgetOn(page, "Speedwell");
+  await page.reload();
+  await showTask(page, "Speedwell", "Club budget");
+  await expectSet(page, true);
+  const opened = page.waitForEvent("popup");
+  await page.evaluate(() => {
+    sessionStorage.setItem("copied-tab", "copied");
+    window.open(location.href);
+  });
+  const popup = await opened;
+  try {
+    for (const reload of [false, true]) {
+      if (reload) await popup.reload();
+      await showTask(popup, "Speedwell", "Club budget");
+      expect(await popup.evaluate(() => sessionStorage.getItem("copied-tab"))).toBe("copied");
+      await expectSet(popup, false);
+    }
+  } finally {
+    await popup.close();
+  }
+  await expectSet(page, true);
+});
+
+test("#3925 a routine run's page is as it was left when the person leaves the run and comes back", async ({
   page,
 }) => {
   const engine = await startRecordingEngine({
@@ -483,7 +650,7 @@ test("#3918 a routine run's page starts over when the person leaves the run and 
     await view.getByRole("button", { name: `Back to ${routine.name}, all runs` }).click();
     await expect(sheet).toHaveCount(0);
     await row.click();
-    await expect(surface.locator("#status")).toHaveText("No saved value", { timeout: 30_000 });
+    await expect(surface.locator("#status")).toHaveText("North bed", { timeout: 30_000 });
   } finally {
     await engine.stop();
   }

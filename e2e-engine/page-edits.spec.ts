@@ -57,6 +57,7 @@ const ASK_BROKEN = "Count the seedlings, badly";
 const ASK_AGAIN_SLOWLY = "Count the seedlings when you can";
 const ASK_RENAMED = "Give the budget a name of its own";
 const ASK_SPOILED = "Clear the switch, badly";
+const ASK_STUCK = "Count the seedlings, slowly and badly";
 const RENAMED = "Seedling budget";
 /** A page whose heading is drawn far past every edge of the page. */
 const WIDE_PAGE = `<style>main{position:relative;height:240px}h1{position:absolute;left:-30px;top:-40px;width:3000px;height:900px;margin:0;padding:80px}</style><main><h1 id="title">Seed order</h1></main>`;
@@ -66,6 +67,8 @@ const FIGURE_EDIT = "Count $25 of seedlings as an extra cost, with a figure of i
 const BROKEN_PAGE = `<p>Seedlings</p><script>throw new Error("The seedlings don't add up.")</script>`;
 /** One that changes what the person set, then stops before it has started. */
 const SPOILED_PAGE = `<p>Seedlings</p><script>localStorage.setItem("deposit", "off");throw new Error("The seedlings don't add up.")</script>`;
+/** One that works for two seconds before it fails to start, and says when it begins. */
+const STUCK_PAGE = `<p>Seedlings</p><script>console.log("Counting");const end=performance.now()+2000;while(performance.now()<end);throw new Error("The seedlings don't add up.")</script>`;
 /** What the bot publishes for each of those. */
 const REVISIONS: Record<string, { html: string; title: string }> = {
   [ASK_AGAIN]: { html: budgetHtml(true), title: BUDGET.title },
@@ -73,6 +76,7 @@ const REVISIONS: Record<string, { html: string; title: string }> = {
   [ASK_RENAMED]: { html: budgetHtml(true), title: RENAMED },
   [ASK_BROKEN]: { html: BROKEN_PAGE, title: BUDGET.title },
   [ASK_SPOILED]: { html: SPOILED_PAGE, title: BUDGET.title },
+  [ASK_STUCK]: { html: STUCK_PAGE, title: BUDGET.title },
 };
 /** The page those revise, by its id. */
 let firstPage = "";
@@ -1330,7 +1334,7 @@ test("#4210: a chat opened again whose page's latest versions can't be read show
     return refused[version] ?? "pass";
   });
   await budgetOn(page, "Haltwhistle");
-  const { host, title, left, note: field } = sheet(page);
+  const { host, title, toggle, note: field } = sheet(page);
   const name = host.locator(".interactive-title");
   const line = host.getByTestId("handed-note");
   await host.getByRole("button", { name: "Mark an edit" }).click();
@@ -1373,7 +1377,7 @@ test("#4210: a chat opened again whose page's latest versions can't be read show
   await expect(line).toHaveText(`Couldn't open ${BUDGET.title}.html. This file is gone.Try again`);
   await expect(host.getByRole("region", { name: "Pending edits · 1" })).toBeVisible();
   await expect(field).toHaveValue(UNSENT);
-  await expect(left).toHaveText(BUDGET.left.off);
+  await expect(toggle).toBeVisible();
   // Try again reads the ones in between again too: the newest that can be read is drawn.
   refused = { [a3]: "gone" };
   await line.getByRole("button", { name: "Try again" }).click();
@@ -1426,6 +1430,109 @@ test("#4210: a revision that doesn't start leaves the version before it drawn, a
   await expect(host.getByTestId("handed-note")).toHaveCount(0);
   await expect(host.getByRole("button", { name: "Apply 1 edit" })).toBeEnabled();
   await expect(host.getByRole("img", { name: /^Edit 1, The heading/ })).toBeVisible();
+});
+
+test("#3925 a version made while the person is in another conversation starts with what they set, and Restart page clears it for good", async ({
+  page,
+}) => {
+  await budgetOn(page, "Wooler");
+  const { host, title, left } = sheet(page);
+  await askInChat(page, ASK_AGAIN_SLOWLY);
+  const task = page
+    .getByRole("list", { name: "Wooler's tasks" })
+    .getByTestId("task")
+    .filter({ hasText: "Seedling budget" });
+  await expect(task).toHaveAttribute("data-status", "running");
+  await showTask(page, "Wooler", "Plant swap");
+  await expect(host).toHaveCount(0);
+  await letGo();
+  await expect(task).not.toHaveAttribute("data-status", "running");
+  await showTask(page, "Wooler", "Seedling budget");
+  await host.scrollIntoViewIfNeeded();
+  await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
+  await expect(left).toHaveText(REVISED_BUDGET.left.on);
+  await host.getByRole("button", { name: "Restart page" }).click();
+  await expect(left).toHaveText(REVISED_BUDGET.left.off);
+  await showTask(page, "Wooler", "Plant swap");
+  await expect(host).toHaveCount(0);
+  await showTask(page, "Wooler", "Seedling budget");
+  await host.scrollIntoViewIfNeeded();
+  await expect(left).toHaveText(REVISED_BUDGET.left.off);
+});
+
+test("#3925 a version that can be read again starts with what the person set meanwhile on the one before it", async ({
+  page,
+}) => {
+  const reads: string[] = [];
+  let refused = "";
+  await readVersionsAs(page, (version) => {
+    reads.push(version);
+    return version === refused ? "failed" : "pass";
+  });
+  await budgetOn(page, "Belford");
+  const { host, title, left, toggle } = sheet(page);
+  await askInChat(page, ASK_AGAIN);
+  await turnOver(page, "Belford");
+  await host.scrollIntoViewIfNeeded();
+  await expect(left).toHaveText(REVISED_BUDGET.left.on, { timeout: 30_000 });
+  // Used, it has started, and holds the switch on its own.
+  await toggle.click();
+  await expect(left).toHaveText(REVISED_BUDGET.left.off);
+  await toggle.click();
+  await expect(left).toHaveText(REVISED_BUDGET.left.on);
+  refused = [...new Set(reads)][1]!;
+  await showTask(page, "Belford", "Plant swap");
+  await expect(host).toHaveCount(0);
+  await showTask(page, "Belford", "Seedling budget");
+  await host.scrollIntoViewIfNeeded();
+  await expect(title).toHaveText(BUDGET.title);
+  await expect(left).toHaveText(BUDGET.left.off);
+  await toggle.click();
+  await expect(left).toHaveText(BUDGET.left.on);
+  await toggle.click();
+  await expect(left).toHaveText(BUDGET.left.off);
+  refused = "";
+  await host.getByTestId("handed-note").getByRole("button", { name: "Try again" }).click();
+  await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
+  await expect(left).toHaveText(REVISED_BUDGET.left.off);
+});
+
+test("#3925 a version left before it started, which then doesn't start, leaves the page before it as the person had it", async ({
+  page,
+}) => {
+  await budgetOn(page, "Rothbury");
+  const { host, title, left, status } = sheet(page);
+  // Away the moment the new version begins its work, once.
+  await page
+    .getByRole("list", { name: "Rothbury's tasks" })
+    .getByTestId("task")
+    .filter({ hasText: "Plant swap" })
+    .evaluate((task) =>
+      window.addEventListener("message", function away(event) {
+        if (!event.data?.clawtratePage || event.data.log !== "Counting") return;
+        window.removeEventListener("message", away);
+        document.body.dataset.away = "true";
+        (task as HTMLElement).click();
+      }),
+    );
+  await askInChat(page, ASK_STUCK);
+  await expect
+    .poll(async () => {
+      // Drawn only once it is seen.
+      await host.evaluateAll(([page]) => page?.scrollIntoView());
+      return page.locator("body").getAttribute("data-away");
+    })
+    .toBe("true");
+  await expect(host).toHaveCount(0);
+  await showTask(page, "Rothbury", "Seedling budget");
+  await turnOver(page, "Rothbury");
+  await host.scrollIntoViewIfNeeded();
+  await expect(status).toHaveText(
+    "The revised page didn't start. This is the last version that worked.",
+    { timeout: 30_000 },
+  );
+  await expect(title).toHaveText(BUDGET.title);
+  await expect(left).toHaveText(BUDGET.left.on);
 });
 
 /** The part of an element that is really drawn, cut by whatever cuts it; null when none is. */
