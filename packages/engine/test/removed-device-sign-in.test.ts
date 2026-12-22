@@ -341,7 +341,7 @@ describe("removing a device also ends a sign-in it started, then looks at its su
     );
     expect(await ask(phone.peer, AWAY, { subscription })).toMatchObject(STARTED);
     await e.remove(phone.id);
-    renameSync(home, `${home}-before`);
+    renameSync(home, join(tempDir("before-"), "home"));
     mkdirSync(home);
     expect(await ask(e.me, "agents.look", { subscription })).toHaveProperty("refused");
     const payload = { subscriptionId: subscription };
@@ -351,6 +351,21 @@ describe("removing a device also ends a sign-in it started, then looks at its su
     await settle();
     expect(e.claude.looks).toBe(looks);
   });
+});
+
+it("#4119: removing a subscription waits for the program of a sign-in that ended with its device", async () => {
+  const e = await engine();
+  const phone = await e.device();
+  await ask(phone.peer, AWAY, { agent: "codex" });
+  await e.remove(phone.id);
+  let answer: boolean | undefined;
+  const waiting = e.work.endSignInOf("codex").then((ended) => (answer = ended));
+  await until(() => expect(e.codex.stops).toBe(1));
+  await settle();
+  expect(answer).toBeUndefined();
+  e.codex.exit();
+  await waiting;
+  expect(answer).toBe(true);
 });
 
 describe("a new sign-in after a removed device's", () => {

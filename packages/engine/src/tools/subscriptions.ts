@@ -81,7 +81,7 @@ function agentListed(programs: ToolPrograms, agent: BotAgent): readonly ShellMod
 }
 
 /** The models `subscription`'s own last look listed; null where it listed none. */
-function ownListed(
+export function ownListed(
   context: ToolContext,
   programs: ToolPrograms,
   subscription: Subscription,

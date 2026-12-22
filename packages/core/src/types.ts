@@ -1340,8 +1340,11 @@ export type AgentSignInStart =
   | { result: "started" | "already"; id?: string }
   | { result: "started"; id?: string; way: "paste"; url: string; expiresAt: number }
   | { result: "started"; id?: string; way: "device"; url: string; code: string; expiresAt: number }
-  /** `line`: the engine's sentence for why, where it gives one, shown as it is. */
-  | { result: "failed"; reason: string; line?: string };
+  /**
+   * `line`: the engine's sentence for why, where it gives one, shown as it is. `subscription`,
+   * with `signing-in`: the id of the subscription whose sign-in is under way, for the app to name.
+   */
+  | { result: "failed"; reason: string; line?: string; subscription?: string };
 
 /**
  * A routine's kind of schedule, as its line names a change of it: `once`, `every` so many minutes,

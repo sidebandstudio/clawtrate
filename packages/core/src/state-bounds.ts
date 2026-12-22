@@ -1903,6 +1903,9 @@ const account = object<GatewayAccount>()({
   out: object<NonNullable<GatewayAccount["out"]>>()({ until: NUMBER }),
   ownSignIn: ENUM,
   ownSignedOutBecause: ENUM,
+  ownSigningIn: FLAG,
+  ownLastSignIn: ENUM,
+  ownLastSignInId: ID,
   subscription: ID,
 });
 const signInMethod = object<SignInMethod>()({

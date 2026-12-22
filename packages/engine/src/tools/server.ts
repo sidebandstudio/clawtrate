@@ -527,7 +527,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         // for: it is marked before it runs, whatever it then answers.
         const claim = take(grant.tickets, proofIn(extra._meta, ENGINE_TICKET));
         // Said from the call's start, and of a call that fails too.
-        const own = tool.title?.(input as never);
+        const own = tool.title?.(input as never, record);
         const named = own === undefined ? {} : { title: own };
         if (claim !== undefined) grant.onCall?.({ ...claim, tool: tool.name, ...named });
         // Without one, a receipt in the answer, when the session takes them.

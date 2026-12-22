@@ -620,6 +620,75 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `providers-signed-out-dark-${size.name}.png`);
     });
 
+    test("#4119: a named subscription signed out opens on its sign-in, which waits for the page there", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, true);
+      // Side project's own look found it signed out; this is the owner's app.
+      await page.evaluate(() => {
+        const held = window as unknown as Removals & { commands: { type: string }[] };
+        held.commands = [];
+        held.clawtrateFixture.invoke = (command) => {
+          held.commands.push(command);
+          return command.type === "signInAgent"
+            ? Promise.resolve({ result: "started", id: "side-1" })
+            : Promise.resolve(undefined);
+        };
+        held.clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["read", "operate", "manage", "owner"] },
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "codex:side" ? { ...each, ownSignIn: "not-signed-in" as const } : each,
+            ),
+          },
+        }));
+      });
+      const row = settings.locator('li:has([data-account="codex:side"])');
+      await expect(row.locator('[data-bs="sign-in"]')).toHaveText("Sign in");
+      await row.locator('[data-bs="sign-in"]').click();
+      await expect(settings.locator("#b-section-title")).toHaveText(
+        "Your ChatGPT plan · Side project",
+      );
+      const card = settings.getByTestId("subscription-sign-in");
+      await expect(card.locator("p.b-hint")).toHaveText(
+        "Sign in with the account for Side project.",
+      );
+      await expect(card.locator(".fr-title")).toHaveText("Sign in");
+      await expect(card.locator(".fr-line")).toHaveText(
+        "Codex opens its sign-in page in your browser. Clawtrate never sees your sign-in.",
+      );
+      // First on the page, before what it has.
+      await expect(
+        settings.getByTestId("subscription").locator(":scope > *").first(),
+      ).toHaveAttribute("data-testid", "subscription-sign-in");
+      await picture(page, `providers-named-sign-in-dark-${size.name}.png`);
+
+      // Pressed: its own sign-in, by its account, and the card waits until the engine says.
+      await card.getByRole("button", { name: "Sign in", exact: true }).click();
+      expect(await commands(page)).toEqual([
+        { type: "signInAgent", agent: "codex", profileId: "codex:side" },
+      ]);
+      await page.evaluate(() => {
+        (window as unknown as Removals).clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: state.accounts.accounts.map((each) =>
+              each.id === "codex:side" ? { ...each, ownSigningIn: true as const } : each,
+            ),
+          },
+        }));
+      });
+      await expect(card.locator(".fr-title")).toHaveText("Codex is signing you in");
+      await expect(card.locator(".fr-line")).toHaveText(
+        "Finish there. This page shows Signed in when you're done.",
+      );
+      await expect(card.getByRole("status")).toHaveText("Waiting for Codex");
+      await picture(page, `providers-named-signing-in-dark-${size.name}.png`);
+    });
+
     test("Settings › Subscriptions: a subscription whose program isn't on this Mac says so in amber", async ({
       page,
     }) => {
