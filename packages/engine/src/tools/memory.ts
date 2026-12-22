@@ -7,6 +7,7 @@ import {
   replace,
   type MemoryPlace,
 } from "../memory/index.ts";
+import { wordsMayManage, wordsMayUseProfile } from "../turns/speaker.ts";
 import type { MemoryScope, MemorySource } from "../wire/frames.ts";
 import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
 
@@ -27,17 +28,33 @@ const WHERE: Record<MemoryScope, string> = {
   task: "this task's notes",
 };
 
-/** Where the bot's memory is; the profile only for a bot that uses it. */
+const NOT_THEIR_MEMORY =
+  "Not everything said in this task is known to be from someone who can change your memory, so you may not change it here. Notes for this task alone still work: use the scope task.";
+const NOT_THEIR_PROFILE =
+  "Not everything said in this task is known to be from the person the profile is about, so you may not use it here.";
+const NO_TURN = "This task has no turn running, so you may not change what is remembered here.";
+
+/**
+ * Where the bot's memory is; the profile only for a bot that uses it, in a turn whose words may.
+ * A turn with a word said with only `operate` changes no more than the task's own notes. With a
+ * team, a call with no turn running changes nothing: there are no words to go by.
+ */
 function placeFor(context: ToolContext, scope: MemoryScope): MemoryPlace {
-  const { record, botsRoot, botId, profile } = context;
+  const { record, botsRoot, botId, turnId, profile } = context;
+  if (turnId === undefined && record.view((state) => state.team())) refuse(NO_TURN);
+  const manages = record.view((state) => wordsMayManage(state, turnId));
   if (context.elsewhere) {
     if (scope === "personal") refuse("On another computer, a bot keeps only its own memory.");
+    if (scope === "bot" && !manages) refuse(NOT_THEIR_MEMORY);
     return { record, botsRoot };
   }
   if (scope === "personal" && !record.view((state) => state.bot(botId)?.usesProfile === true)) {
     refuse("You don't use the person's profile: the person turned it off for you.");
   }
-  return { record, botsRoot, profile };
+  const theirs = record.view((state) => wordsMayUseProfile(state, turnId));
+  if (scope === "personal" && !theirs) refuse(NOT_THEIR_PROFILE);
+  if (scope !== "task" && !manages) refuse(NOT_THEIR_MEMORY);
+  return { record, botsRoot, ...(theirs && { profile }) };
 }
 
 const sourceOf = ({ botId, taskId, turnId }: ToolContext): MemorySource => ({

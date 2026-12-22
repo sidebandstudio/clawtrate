@@ -6,6 +6,8 @@
 /** Whether this computer has joined another engine, and its last move there. */
 export type EngineWork = {
   joined: boolean;
+  /** The computer it joined, in full as that engine named itself; none when it didn't. */
+  computer?: string;
   move?: EngineMove;
 };
 

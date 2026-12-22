@@ -36,7 +36,7 @@ import {
   type AvatarChoice,
   type Task,
 } from "@clawtrate/core";
-import { afterAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, afterEach, describe, expect, it, onTestFinished } from "vitest";
 import {
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
@@ -99,6 +99,7 @@ import {
   frame,
   holdUntilShown,
   homeRow,
+  keepFailedScreen,
   launch,
   layout,
   lookWords,
@@ -598,6 +599,11 @@ afterAll(async () => {
   textSize("large");
   browser.closeAllConnections();
   await new Promise<void>((resolve) => browser.close(() => resolve()));
+});
+
+// Before the check's own `onTestFinished`, which removes its bots.
+afterEach(async ({ task }) => {
+  if (task.result?.state === "fail") await keepFailedScreen(task.name);
 });
 
 describe("the iOS app", () => {
@@ -8058,6 +8064,30 @@ describe("the iOS app", () => {
       expect(width).toBe(height);
       expect(Math.abs(width - 128)).toBeLessThanOrEqual(3);
 
+      // Maestro counts a control under the keyboard as visible, so the field and its Save are
+      // measured against the keyboard's top: its suggestions, or its keys without them.
+      const keyboardParts = ["SystemInputAssistantView", "inputView"];
+      const aboveKeyboard = (when: string) =>
+        waitForLayout(
+          `${when}: the job field and Save above the keyboard`,
+          (at) => {
+            const keyboard = keyboardParts.flatMap((id) => at.get(id) ?? []);
+            const field = at.get("bot-job-field")?.[0];
+            const save = at.get("bot-job-save")?.[0];
+            return field &&
+              save &&
+              keyboard.length > 0 &&
+              Math.max(field.y2, save.y2) <= Math.min(...keyboard.map((part) => part.y1))
+              ? true
+              : null;
+          },
+          {
+            describe: (at) =>
+              ["bot-job-field", "bot-job-save", ...keyboardParts]
+                .map((id) => `${id} ${JSON.stringify(at.get(id)?.[0] ?? null)}`)
+                .join("; "),
+          },
+        );
       const changed = "Keeps my reading list and notes.";
       const draft = "Keeps my reading list";
       await steps("engine-new-bot-job-settings", [
@@ -8067,14 +8097,19 @@ describe("the iOS app", () => {
         tap({ id: "bot-name", text: lit(name) }),
         // The job is below the profile header. Scrolling while it loads can carry it offscreen.
         waitFor({ id: "bot-job-value", text: lit(job) }, 30_000),
+        // Only until Change shows, near the foot of the screen, as a person scrolls.
         scrollTo({ id: "bot-job-change" }, "DOWN", SETTINGS_SCROLL_MS),
         tap({ id: "bot-job-change" }),
+      ]);
+      await aboveKeyboard("Change");
+      await steps("engine-new-bot-job-draft", [
         typeInto("bot-job-field", draft),
         { pressKey: "Enter" },
+        still,
       ]);
       // The connection drops while the draft is open, and the bot gets a label the phone can't
-      // hear of then: once the profile shows it, the phone has read the engine again, and the
-      // draft is still there, unsaved.
+      // hear of then. The field comes back with the draft and the keyboard; once the profile shows
+      // the label, the phone has read the engine again, and the draft is still there, unsaved.
       const label = "Bookshelf";
       await link.cut();
       try {
@@ -8083,18 +8118,24 @@ describe("the iOS app", () => {
         await reset(() => link.restore());
       }
       await steps("engine-new-bot-job-restored", [
+        waitFor({ id: "bot-job-field", text: lit(draft) }, 120_000),
+      ]);
+      await aboveKeyboard("the reconnect");
+      await shoot("engine-new-bot-job-restored");
+      await steps("engine-new-bot-job-label", [
+        { pressKey: "Enter" },
+        still,
         scrollTo({ text: lit(label) }, "UP", SETTINGS_SCROLL_MS),
         waitFor({ text: lit(label) }, 120_000),
         scrollTo({ id: "bot-job-field" }, "DOWN", SETTINGS_SCROLL_MS),
-        waitFor({ id: "bot-job-field", text: lit(draft) }, 60_000),
+        see({ id: "bot-job-field", text: lit(draft) }),
       ]);
       expect((await engineBotNamed(url, credential, name)).job).toBe(job);
-      await shoot("engine-new-bot-job-restored");
+      await steps("engine-new-bot-job-typed", [typeInto("bot-job-field", changed), still]);
+      await aboveKeyboard("typing");
+      // One press, with the keyboard up.
       await steps("engine-new-bot-job-save", [
-        typeInto("bot-job-field", changed),
-        { pressKey: "Enter" },
-        scrollTo({ id: "bot-job-save" }, "DOWN", SETTINGS_SCROLL_MS),
-        tap({ id: "bot-job-save" }),
+        tap({ id: "bot-job-save", enabled: true }),
         waitFor({ id: "bot-job-value", text: lit(changed) }, 30_000),
       ]);
       expect((await engineBotNamed(url, credential, name)).job).toBe(changed);
