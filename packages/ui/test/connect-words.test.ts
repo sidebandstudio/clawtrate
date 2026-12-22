@@ -10,6 +10,7 @@ import {
   canSignIn,
   CONNECT_WORDS,
   connectedLine,
+  goesWithout,
   groupLine,
   groupToAdd,
   heldGroups,
@@ -70,7 +71,22 @@ describe("connecting a Google account", () => {
     expect(kinds.filter((kind) => !signInEnded(kind, ask).again)).toEqual([
       "unknown",
       "group-unavailable",
+      "account-mismatch",
     ]);
+    // Another row has the new account's address: pressing again can't change that, the list can.
+    const elsewhere = signInEnded("account-mismatch", ask);
+    expect(elsewhere).toEqual({
+      text: "This account is already in your list.",
+      again: false,
+      listed: true,
+    });
+    expect(
+      signInEnded("account-mismatch", {
+        kind: "reconnect",
+        connectionId: "desk",
+        groups: ["mail"],
+      }),
+    ).toEqual({ text: "That isn't the account you chose. Try again.", again: true });
     // Google can be the one that said no.
     expect(signInEnded("cancelled", ask).text).not.toMatch(/you/i);
     expect(
@@ -118,6 +134,37 @@ describe("connecting a Google account", () => {
       "Google may ask about Calendar again. What's connected stays as it is.",
     );
     expect(addingName({ ...desk, offered: ["read", "calendar-read"] }, "mail")).toBe("Save drafts");
+  });
+
+  it("#4249: signing in again starts from what the account had, and says what goes without a part of it", () => {
+    const away: GoogleAccount = {
+      ...desk,
+      state: "needs-reconnect",
+      offered: [],
+      held: ["read", "calendar-read"],
+    };
+    expect(heldGroups(away)).toEqual(["mail", "calendar"]);
+    expect(leftOut(away, { ...BOTH, groups: ["mail"] })).toContain("can't connect Calendar");
+    expect(goesWithout(away, BOTH, ["mail", "calendar"])).toBeNull();
+    expect(goesWithout(away, BOTH, ["mail"])).toBe(
+      "Signing in again without Calendar takes it off this account.",
+    );
+    // Nothing chosen can't be signed in to, and a group that isn't offered is said elsewhere.
+    expect(goesWithout(away, BOTH, [])).toBeNull();
+    expect(goesWithout(away, { ...BOTH, groups: ["mail"] }, ["mail"])).toBeNull();
+    // On a connected account bots still use it: their access goes too.
+    const used = (entry: Partial<GoogleAccount["bots"][number]>): GoogleAccount => ({
+      ...desk,
+      bots: [{ botId: "pip", allowed: [], renew: [], stored: true, ...entry }],
+    });
+    const both = "Signing in again without Gmail takes it off this account.";
+    expect(goesWithout(used({ allowed: ["read"] }), BOTH, ["calendar"])).toBe(
+      `${both} Bots lose their access to it.`,
+    );
+    expect(goesWithout(used({ send: "ask" }), BOTH, ["calendar"])).toBe(
+      `${both} Bots lose their access to it.`,
+    );
+    expect(goesWithout(used({ allowed: ["calendar-read"] }), BOTH, ["calendar"])).toBe(both);
   });
 
   it("#4249: signing in again is offered to a confirmed account, and says what this version leaves out", () => {

@@ -7,7 +7,13 @@ import type { ClawtrateState, GoogleSignInAsk, HelloStamp } from "@clawtrate/cor
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { googleHost, type DisconnectQuestion } from "../src/host/google.ts";
 import { googleCommands, type GoogleCommand } from "../src/main/google-commands.ts";
-import { engine, peer, until, type Peer } from "../../../packages/engine-client/test/engine.ts";
+import {
+  bot,
+  engine,
+  peer,
+  until,
+  type Peer,
+} from "../../../packages/engine-client/test/engine.ts";
 import { googleServer } from "../../../packages/engine/test/google-server.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -119,7 +125,7 @@ async function app(
     for (const each of answers)
       expect(
         Object.keys(each as object).every((key) =>
-          ["kind", "connectionId", "id", "waiting", "email"].includes(key),
+          ["kind", "connectionId", "reviewed", "id", "waiting", "email"].includes(key),
         ),
       ).toBe(true);
   };
@@ -161,7 +167,11 @@ describe("#4249: a Google sign-in from the app's own page", () => {
     const again = a.signIn();
     await opened(a);
     await a.browser.finish();
-    expect(await again).toEqual({ kind: "already-connected", connectionId: first });
+    expect(await again).toEqual({
+      kind: "already-connected",
+      connectionId: first,
+      reviewed: a.reviewed(),
+    });
     expect(a.accounts()).toHaveLength(1);
     a.nothingLeaked();
   });
@@ -178,6 +188,39 @@ describe("#4249: a Google sign-in from the app's own page", () => {
       await a.signIn({ kind: "reconnect", connectionId: "not-listed", groups: ["mail"] }),
     ).toEqual({ kind: "failed" });
     expect(a.called().filter((kind) => kind === "connection.reconnect")).toHaveLength(1);
+    a.nothingLeaked();
+  });
+
+  it("#4249: with an account, says which list has it as the sign-in left it, whatever else the engine recorded meanwhile", async () => {
+    const a = await app();
+    const id = await a.connect({ kind: "connect", groups: ["mail"] });
+    /** Each list the window could draw, and what it had of the account. */
+    const lists: { reviewed: number; offered: string[] }[] = [];
+    onTestFinished(
+      a.me.client.store.subscribe(({ connections }) => {
+        const account = connections?.accounts.find((each) => each.id === id);
+        if (connections && account && lists.at(-1)?.reviewed !== connections.reviewed)
+          lists.push({ reviewed: connections.reviewed, offered: account.offered });
+      }),
+    );
+    const pressed = a.reviewed();
+    const going = a.signIn({ kind: "add", connectionId: id, group: "calendar" });
+    await opened(a);
+    // A bot is made while the browser is open: the list moves on with the account as it was.
+    await bot(a.me, "Ada");
+    await vi.waitFor(() => expect(a.reviewed()).toBeGreaterThan(pressed));
+    await a.browser.finish();
+    const result = await going;
+    if (result.kind !== "connected") throw new Error(result.kind);
+    const reached = lists.filter(({ reviewed }) => reviewed >= result.reviewed);
+    expect(reached.length).toBeGreaterThan(0);
+    for (const { offered } of reached) expect(offered).toContain("calendar-read");
+    // A list that only moved on since the press isn't one of them.
+    const moved = lists.filter(
+      ({ reviewed, offered }) => reviewed > pressed && !offered.includes("calendar-read"),
+    );
+    expect(moved.length).toBeGreaterThan(0);
+    for (const { reviewed } of moved) expect(reviewed).toBeLessThan(result.reviewed);
     a.nothingLeaked();
   });
 

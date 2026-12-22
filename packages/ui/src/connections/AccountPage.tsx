@@ -65,18 +65,18 @@ const ICONS: Record<GoogleAbility, ReactNode> = {
 
 /**
  * The keyboard, left nowhere as what held it on the page went, goes to the chosen bot's tab, or on
- * a bot's page to the account's card, or with no account to the page's title.
+ * a bot's page to the account's card. With no account, or neither there, to the page's title.
  */
 export function landOnTab(accountId: string | null) {
   const now = document.activeElement;
   if (now !== null && now !== document.body) return;
-  document
-    .querySelector<HTMLElement>(
-      accountId === null
-        ? "#b-section-title"
-        : `.cx-tabs [role="tab"][aria-selected="true"], [data-bot-account="${CSS.escape(accountId)}"]`,
-    )
-    ?.focus();
+  const place =
+    accountId === null
+      ? null
+      : document.querySelector<HTMLElement>(
+          `.cx-tabs [role="tab"][aria-selected="true"], [data-bot-account="${CSS.escape(accountId)}"]`,
+        );
+  (place ?? document.querySelector<HTMLElement>("#b-section-title"))?.focus();
 }
 
 export function AccountPage({
@@ -262,10 +262,6 @@ export function AbilityRows({
         const on = allowed.includes(ability);
         const why = ability === "draft" && `${id}-why`;
         const info = why && <InfoTip id={why} about={words.name} describes={false} />;
-        const removed = account.scopeLoss?.some(
-          (each) => each.ability === ability && each.reason === "removed",
-        );
-        const missing = removed ? ACCESS_WORDS.noLonger : ACCESS_WORDS.notHeld;
         const add = onAdd && groupToAdd(account, ability, offer);
         return (
           <div className="cx-ability" key={ability}>
@@ -274,7 +270,7 @@ export function AbilityRows({
                 name={words.name}
                 icon={ICONS[ability]}
                 info={info}
-                line={missing}
+                line={ACCESS_WORDS.notHeld}
                 testId={`access-${ability}`}
                 busy={busy}
                 onAdd={() => onAdd(add)}
@@ -286,7 +282,7 @@ export function AbilityRows({
                 info={info}
                 line={
                   !offered ? (
-                    missing
+                    ACCESS_WORDS.notHeld
                   ) : !off && renew.includes(ability) ? (
                     <span className="cx-renew">{ACCESS_WORDS.renew(bot.name)}</span>
                   ) : (

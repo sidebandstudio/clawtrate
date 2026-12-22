@@ -92,7 +92,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         page,
       }) => {
         await byBot(page, "reconnect", theme);
-        await expect(row(page, "Pip")).toContainText("Needs to sign in again");
+        // Its access went with the account's sign-in.
+        await expect(row(page, "Pip")).toContainText("No access");
         const shown = await bot(page, "Pip");
         await expect(card(page, "desk@example.com").getByTestId("access-notice")).toContainText(
           "This account needs to sign in again",

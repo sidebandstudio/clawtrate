@@ -134,13 +134,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       test("#4249: a sign-in that didn't finish says how it ended, with one next step", async ({
         page,
       }) => {
-        await connections(page, "on", theme, "&ends=account-mismatch");
+        await connections(page, "on", theme, "&ends=timed-out");
         await connect(page);
         await card(page).getByRole("checkbox", { name: "Gmail" }).check();
         await google(page).click();
-        await expect(page.getByTestId("sign-in-ended")).toHaveText(
-          "That isn't the account you chose. Try again.",
-        );
+        await expect(page.getByTestId("sign-in-ended")).toHaveText("Sign-in timed out. Try again.");
         await expect(card(page).getByRole("button", { name: "Try again" })).toBeFocused();
         await picture(page, name("ended"));
       });
@@ -188,8 +186,17 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(card(page).getByRole("heading")).toHaveText(
           "Sign in to desk@example.com again",
         );
+        // It starts from what the account had, and says what goes without one of them.
+        const calendar = card(page).getByRole("checkbox", { name: "Calendar" });
         await expect(card(page).getByRole("checkbox", { name: "Gmail" })).toBeChecked();
+        await expect(calendar).toBeChecked();
+        await expect(card(page).getByRole("status")).toHaveText("");
+        await calendar.uncheck();
+        await expect(card(page).getByRole("status")).toHaveText(
+          "Signing in again without Calendar takes it off this account.",
+        );
         await picture(page, name("sign-in-again"));
+        await calendar.check();
         await google(page).click();
         await expect(shown.getByRole("switch")).toHaveCount(3);
       });
@@ -276,7 +283,6 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
 
 const ENDED: [kind: string, text: string, again: boolean][] = [
   ["cancelled", "Sign-in was cancelled.", true],
-  ["timed-out", "Sign-in timed out. Try again.", true],
   ["browser-unavailable", "Couldn't open your browser. Try again.", true],
   ["identity-unavailable", "Couldn't confirm this Google account. Try again.", true],
   ["nothing-granted", "Google gave none of the permissions asked for. Try again.", true],
@@ -312,7 +318,7 @@ test("#4249: Cancel and Escape end a sign-in that waits, back at the choice with
     await google(page).click();
     await expect(card(page)).toContainText("Finish signing in with Google in your browser.");
     await end();
-    await expect(google(page)).toBeVisible();
+    await expect(google(page)).toBeFocused();
     await expect(card(page).getByRole("checkbox", { name: "Gmail" })).toBeChecked();
     await expect(card(page).getByRole("alert")).toHaveCount(0);
   }
@@ -326,6 +332,90 @@ test("#4249: an account already connected opens its page, and says so", async ({
   await expect(page.getByTestId("access-said")).toHaveText(
     "desk@example.com is already connected.",
   );
+});
+
+test("#4249: a listed account that isn't connected goes straight to signing in to it again", async ({
+  page,
+}) => {
+  await connections(page, "disconnected", "dark", "&ends=already-connected");
+  await connect(page);
+  await card(page).getByRole("checkbox", { name: "Calendar" }).check();
+  await google(page).click();
+  await expect(card(page).getByRole("heading")).toHaveText("Sign in to desk@example.com again");
+  await expect(card(page)).toContainText(
+    "This account is already in your list. Sign in again to use it.",
+  );
+  // What was asked for stays chosen.
+  await expect(card(page).getByRole("checkbox", { name: "Calendar" })).toBeChecked();
+  await expect(card(page).getByRole("checkbox", { name: "Gmail" })).not.toBeChecked();
+  await expect(page.getByTestId("access-address")).toHaveText("desk@example.com");
+});
+
+test("#4249: a new account whose address is listed already can't be tried again, and leads to the list", async ({
+  page,
+}) => {
+  await connections(page, "granted", "dark", "&ends=account-mismatch");
+  await account(page);
+  await page.getByRole("button", { name: "Manage Google" }).click();
+  await page.getByRole("button", { name: "Add another account" }).click();
+  await card(page).getByRole("checkbox", { name: "Gmail" }).check();
+  await google(page).click();
+  await expect(page.getByTestId("sign-in-ended")).toHaveText(
+    "This account is already in your list.",
+  );
+  await expect(card(page).getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await card(page).getByRole("button", { name: "Show accounts" }).click();
+  await expect(card(page)).toHaveCount(0);
+  await expect(page.getByTestId("connections")).toContainText("desk@example.com");
+});
+
+test("#4249: a list that never gets what a sign-in did is waited for, and nothing is said of the account", async ({
+  page,
+}) => {
+  await connections(page, "calendar", "dark", "&lists=never");
+  const shown = await account(page, "club@example.com");
+  await shown.getByRole("button", { name: "Add permission, Read Gmail" }).click();
+  await google(page).click();
+  await expect(page.getByTestId("sign-in-ended")).toHaveText(
+    "We didn't hear back. Check this account before trying again.",
+    { timeout: 10_000 },
+  );
+  await expect(page.getByTestId("access-said")).toHaveCount(0);
+});
+
+test("#4249: a sign-in for a listed account stays open when the engine's connection goes, and says how it ended", async ({
+  page,
+}) => {
+  await connections(page, "calendar", "dark", "&ends=dropped");
+  const shown = await account(page, "club@example.com");
+  await shown.getByRole("button", { name: "Add permission, Read Gmail" }).click();
+  await google(page).click();
+  await expect(page.getByTestId("sign-in-ended")).toHaveText(
+    "Google sign-in didn't finish. Try again in a moment.",
+  );
+  // The account is back, and the card still says so.
+  await expect(shown.getByTestId("access-address")).toHaveText("club@example.com");
+  await expect(page.getByTestId("sign-in-ended")).toBeVisible();
+});
+
+test("#4249: an earlier removal's line goes as signing in again opens", async ({ page }) => {
+  await connections(page, "granted", "dark", "&ends=waiting");
+  const shown = await account(page);
+  await (await disconnect(page)).getByRole("button", { name: "Only on this computer" }).click();
+  await expect(shown.getByTestId("access-said")).toContainText("Removed from this computer.");
+  await shown.getByRole("button", { name: "Sign in again" }).click();
+  await expect(card(page)).toBeVisible();
+  await expect(page.getByTestId("access-said")).toHaveCount(0);
+});
+
+test("#4249: with sign-in off and one account, Disconnect leaves the keyboard on the page's title", async ({
+  page,
+}) => {
+  await connections(page, "alone", "dark", "", "off");
+  await account(page);
+  await (await disconnect(page)).getByRole("button", { name: "Disconnect", exact: true }).click();
+  await expect(page.getByTestId("access-notice")).toContainText("Account disconnected");
+  await expect(title(page)).toBeFocused();
 });
 
 test("#4249: what Google didn't give is said, on a new account and as a permission is added", async ({
@@ -351,7 +441,7 @@ test("#4249: a permission the account no longer gives says so, with the way to a
 }) => {
   await connections(page, "lost");
   const shown = await account(page);
-  await expect(shown.getByText("This account no longer gives this permission.")).toBeVisible();
+  await expect(shown.getByText("This account doesn't give this permission.")).toBeVisible();
   await shown.getByRole("button", { name: "Add permission, Save drafts" }).click();
   await expect(card(page).getByRole("heading")).toHaveText("Add Save drafts to desk@example.com?");
 });

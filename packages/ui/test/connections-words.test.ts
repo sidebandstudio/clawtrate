@@ -203,7 +203,10 @@ describe("Send email's words", () => {
     });
     // The sign-in holds no permission to send, whoever asks.
     const calendar: GoogleAccount = { ...holding(), offered: ["calendar-read"] };
-    expect(line(calendar)).toEqual({ text: "Connected without this permission.", renew: false });
+    expect(line(calendar)).toEqual({
+      text: "This account doesn't give this permission.",
+      renew: false,
+    });
     expect(mayAsk(calendar, true)).toBe(false);
     // The engine takes no Ask from this app: Off says so, and a recorded Ask still shows.
     expect(line(holding(), false).text).toBe("The engine doesn't offer this here.");

@@ -82,10 +82,12 @@ export const connectionsListed = (
   accounts: readonly GoogleAccount[] | undefined,
 ): boolean => engine && (shownAccounts(accounts) !== null || (google?.groups.length ?? 0) > 0);
 
-/** What is open needs no account to be listed: adding an app, or a sign-in for a new account. */
+/**
+ * What is open stays while no account is listed: adding an app, or a sign-in, which says how it
+ * ended when the engine's connection goes while the browser is open.
+ */
 const forNoAccount = (over: Over) =>
-  over === "add-app" ||
-  (over !== null && typeof over === "object" && "signIn" in over && over.signIn.kind === "connect");
+  over === "add-app" || (over !== null && typeof over === "object" && "signIn" in over);
 
 /** The accounts Settings shows: only to the owner, and only once there is one. */
 const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
@@ -414,6 +416,11 @@ export function useConnectionsSection({
         }
       : null;
 
+  /** A sign-in card: what the last one or a removal came to is past. */
+  const openSignIn = (signIn: SignInFor) => {
+    setCame(null);
+    setOver({ signIn });
+  };
   /** The account a sign-in ended at: its page, saying what came of it. */
   const signedIn = (id: string, text: string | null) => {
     if (page.page === "account" && account?.id === id) setOver(null);
@@ -433,6 +440,8 @@ export function useConnectionsSection({
     if (words.tone === "ok") announce(words.text);
     // That an account is disconnected, its page says itself.
     if (kind !== "disconnected") setCame({ accountId, ...words });
+    // "…" can go with the account's sign-in, while the question held the keyboard.
+    requestAnimationFrame(() => requestAnimationFrame(() => landOnTab(accountId)));
   };
   /** Asks the engine the question to show before Disconnect: nothing changes until it is answered. */
   const askDisconnect = async () => {
@@ -455,6 +464,7 @@ export function useConnectionsSection({
   };
   const signInCard = over !== null && typeof over === "object" && "signIn" in over && offer && (
     <SignInDialog
+      key={JSON.stringify(over.signIn)}
       of={over.signIn}
       offer={offer}
       accounts={accounts}
@@ -462,6 +472,15 @@ export function useConnectionsSection({
       stamp={stamp}
       fallbackFocus={moreButton}
       onDone={signedIn}
+      onAgain={(accountId, asked) => {
+        if (page.page !== "account" || account?.id !== accountId)
+          go({ page: "account", provider: "google", id: accountId });
+        openSignIn({ kind: "reconnect", accountId, asked });
+      }}
+      onShow={() => {
+        setBy("app");
+        go({ page: "list" });
+      }}
       onClose={() => setOver(null)}
     />
   );
@@ -550,12 +569,8 @@ export function useConnectionsSection({
             onRemove={() =>
               account && bot && setOver({ remove: { accountId: account.id, botId: bot.id } })
             }
-            onSignIn={() =>
-              account && setOver({ signIn: { kind: "reconnect", accountId: account.id } })
-            }
-            onAdd={(group) =>
-              account && setOver({ signIn: { kind: "add", accountId: account.id, group } })
-            }
+            onSignIn={() => account && openSignIn({ kind: "reconnect", accountId: account.id })}
+            onAdd={(group) => account && openSignIn({ kind: "add", accountId: account.id, group })}
             onDisconnect={() => void askDisconnect()}
           />
           {over === "accounts" && account && (
@@ -572,11 +587,9 @@ export function useConnectionsSection({
               accounts={accounts}
               bot={canRemove ? bot : undefined}
               keptIn={disconnects ? (state.connection.computer ?? null) : null}
-              onAdd={connects ? () => setOver({ signIn: { kind: "connect" } }) : undefined}
+              onAdd={connects ? () => openSignIn({ kind: "connect" }) : undefined}
               onSignIn={
-                signsIn
-                  ? () => setOver({ signIn: { kind: "reconnect", accountId: account.id } })
-                  : undefined
+                signsIn ? () => openSignIn({ kind: "reconnect", accountId: account.id }) : undefined
               }
               onDisconnect={disconnects ? () => void askDisconnect() : undefined}
               onChoose={(id) => go({ page: "account", provider: "google", id })}
@@ -702,7 +715,7 @@ export function useConnectionsSection({
           <AddAppDialog
             offer={offer}
             connected={accounts.length > 0}
-            onGoogle={() => setOver({ signIn: { kind: "connect" } })}
+            onGoogle={() => openSignIn({ kind: "connect" })}
             onClose={() => setOver(null)}
           />
         )}

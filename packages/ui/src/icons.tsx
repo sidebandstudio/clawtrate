@@ -435,7 +435,6 @@ export const LinkIcon = (props: IconProps) => (
   </Icon>
 );
 
-/** Reading mail: an envelope. */
 /** A link taken apart. */
 export const UnlinkIcon = (props: IconProps) => (
   <Icon {...props}>
@@ -444,6 +443,7 @@ export const UnlinkIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Reading mail: an envelope. */
 export const MailIcon = (props: IconProps) => (
   <Icon {...props}>
     <rect x="2.25" y="3.5" width="11.5" height="9" rx="2" />

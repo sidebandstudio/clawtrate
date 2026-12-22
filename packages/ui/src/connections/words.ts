@@ -38,8 +38,7 @@ export const ACCESS_WORDS = {
   draftsOffBody: (bot: string, address: string) =>
     `Turning off Save drafts turns off Send email too. ${bot} can't do either from ${address}, and an email still waiting for you won't be sent.`,
   draftsOffAction: "Turn off both",
-  notHeld: "Connected without this permission.",
-  noLonger: "This account no longer gives this permission.",
+  notHeld: "This account doesn't give this permission.",
   renew: (bot: string) => `Turned off when ${bot}'s setup changed. Turn it on to allow it again.`,
   whyNote:
     "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",

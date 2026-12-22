@@ -278,7 +278,7 @@ test.describe("Connections at phone width, with a long bot name", () => {
     await expect(switches[0]!).toBeDisabled();
     await expect(switches[1]!).toBeDisabled();
     await expect(switches[2]!).toBeEnabled();
-    await expect(shown.getByText("Connected without this permission.")).toHaveCount(2);
+    await expect(shown.getByText("This account doesn't give this permission.")).toHaveCount(2);
     expect(await places()).toEqual(before);
 
     // By the keyboard, the one that can be turned on.

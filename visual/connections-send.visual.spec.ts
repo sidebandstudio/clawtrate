@@ -220,7 +220,9 @@ test("#4244: where Ask can't be set the row is Off and says why, a recorded Ask 
   const calendar = await account(page, "calendar", { address: "club@example.com", bot: "Otto" });
   await expect(calendar.shown.getByTestId("access-send")).toHaveText("Off");
   await expect(calendar.send).toHaveCount(0);
-  await expect(calendar.shown.getByText("Connected without this permission.")).toHaveCount(3);
+  await expect(calendar.shown.getByText("This account doesn't give this permission.")).toHaveCount(
+    3,
+  );
   await expect(calendar.shown.getByText(approve)).toHaveCount(0);
 
   // The engine doesn't offer it to this app.
