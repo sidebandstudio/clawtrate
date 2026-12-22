@@ -178,6 +178,7 @@ import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
 import { ArrowDownIcon, ArrowLeftIcon, BackIcon, PanelIcon, ScreenIcon } from "./icons.tsx";
 import { SystemLine } from "./GatewayEventLine.tsx";
 import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
+import { RunsUsedLine } from "./bots/RunLimit.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
 import {
@@ -1391,6 +1392,11 @@ const TranscriptView = memo(function TranscriptView({
         <CardSlot key={item.id} item={item}>
           {item.missedRun ? (
             <MissedRunLine line={item.missedRun} />
+          ) : item.runsUsed !== undefined ? (
+            <RunsUsedLine
+              botId={bot.id}
+              text={item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join(" ")}
+            />
           ) : item.engineLine ? (
             <EngineLine
               line={item.engineLine}

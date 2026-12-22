@@ -144,6 +144,7 @@ const SKIPS: Record<string, RoutineSkip> = {
   "skipped-too-soon": "too-soon",
   "skipped-no-subscription": "no-subscription",
   "skipped-away": "away",
+  "skipped-run-limit": "run-limit",
 };
 const skipOf = (status: string | null): { lastSkip: RoutineSkip } | Record<string, never> => {
   const skip = own(SKIPS, status);

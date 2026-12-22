@@ -426,12 +426,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         });
   const deviceConnected = (id: string): boolean =>
     [...connections].some((connection) => connection.deviceId === id && !connection.refused);
+  const recordReads = record.readers();
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
-    ...record.readers(),
+    ...recordReads,
     "devices.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
       value: devices.list(deviceConnected, caller?.localOwner ? "owner" : "devices"),
     }),
     "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),
+    // Today is the engine's clock's, as it is where a run is stopped.
+    "bot.runs": (payload: Payload) => recordReads["bot.runs"]!({ ...payload, now: clock.now() }),
     "help.check": (payload: Payload) => readHelp(record, programs, payload, clock.now()),
     ...readers,
   };

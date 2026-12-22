@@ -23,6 +23,7 @@ import { BotFastMode, FastSwitch } from "./FastModeSwitch.tsx";
 import { BotAskFirst } from "./AskFirstSwitch.tsx";
 import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
+import { RunLimit } from "./RunLimit.tsx";
 import { allowedRemoved, rulesOffered } from "./rule-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
@@ -291,7 +292,10 @@ export function BotSettings({
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
     setView(
-      request.part === "model" || request.part === "job" || request.part === "runs-on"
+      request.part === "model" ||
+        request.part === "job" ||
+        request.part === "runs-on" ||
+        request.part === "run-limit"
         ? "main"
         : request.part === "rules" || request.part === "knowledge"
           ? request.part
@@ -689,6 +693,13 @@ export function BotSettings({
       }
     };
     const row = rowFor(accounts, provider, model);
+    // Changes with each run of the bot's that starts, waits or ends, and with each connection.
+    const ranKey = [
+      `${connection.gatewayId} ${connection.connectedAt}`,
+      ...tasks
+        .filter((task) => task.botId === bot.id)
+        .map((task) => `${task.key} ${task.status} ${task.updatedAt}`),
+    ].join("\n");
     const runsOnRow = (
       <SubscriptionRow
         account={account}
@@ -701,7 +712,7 @@ export function BotSettings({
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         {instructions}
         {memory}
-        {(asksFirst || computerSwitch || rulesShown) && (
+        {(asksFirst || computerSwitch || rulesShown || bot.runsADay !== undefined) && (
           <section className="b-section" aria-label={PERMISSIONS}>
             <h3 className="b-tabgroup">{PERMISSIONS}</h3>
             {asksFirst && (
@@ -740,6 +751,32 @@ export function BotSettings({
               />
             )}
             {rulesShown && <RulesRow bot={bot} onOpen={() => go("rules")} />}
+            {bot.runsADay !== undefined && (
+              <RunLimit
+                key={`run-limit-${bot.id}`}
+                name={name}
+                runsADay={bot.runsADay}
+                admin={admin}
+                ranKey={ranKey}
+                now={now}
+                read={() =>
+                  bridge.invoke({
+                    type: "readBotRuns",
+                    botId: bot.id,
+                    stamp: shownStamp(connection),
+                  })
+                }
+                save={async (runsADay) => {
+                  await bridge.invoke({
+                    type: "setBotRunLimit",
+                    botId: bot.id,
+                    runsADay,
+                    stamp: await screenStamp(bridge, shownOn),
+                  });
+                  announce(runsADay === null ? "Daily run limit off" : "Daily run limit saved");
+                }}
+              />
+            )}
           </section>
         )}
         {workMachines.length > 0 && (

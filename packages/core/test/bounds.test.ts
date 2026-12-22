@@ -334,3 +334,8 @@ it("#3612: retaining a missed run keeps an 80-character name with multi-code-poi
   const kept = enforce(TRANSCRIPT, { items: [{ missedRun }] });
   expect(kept.items[0]?.missedRun.name).toBe(name);
 });
+
+it("#4319: the runs a chat's line says are used stay with it", () => {
+  const kept = enforce(TRANSCRIPT, { items: [{ runsUsed: 20 }] });
+  expect(kept.items[0]?.runsUsed).toBe(20);
+});

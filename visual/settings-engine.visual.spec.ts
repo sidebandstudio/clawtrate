@@ -22,6 +22,7 @@ import {
   type Theme,
   THEMES,
 } from "./fixture.ts";
+import { runsUsedLine } from "./link-chips-helpers.ts";
 
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
@@ -193,6 +194,48 @@ async function botMessagesOtto(page: Page): Promise<string[]> {
     };
     return others;
   });
+}
+
+/**
+ * Otto's record says `runsADay` and the engine counts `used` runs today, whose next day starts at
+ * this device's midnight, or `later` hours after it. A limit the fixture takes is the record's from
+ * then on.
+ */
+async function runLimit(page: Page, runsADay: number | null, used: number, later = 0) {
+  await page.evaluate(
+    ({ runsADay, used, later }) => {
+      type Command = { type: string; runsADay?: number | null };
+      const fixture = (
+        window as unknown as {
+          clawtrateFixture: {
+            invoke(command: Command): Promise<unknown>;
+            setState(change: (state: ClawtrateState) => ClawtrateState): void;
+          };
+        }
+      ).clawtrateFixture;
+      const shown = window as unknown as { asked: Command[] };
+      shown.asked = [];
+      let limit = runsADay;
+      const record = () =>
+        fixture.setState((state) => ({
+          ...state,
+          bots: state.bots.map((each) =>
+            each.id === "otto" ? { ...each, runsADay: limit } : each,
+          ),
+        }));
+      const invoke = fixture.invoke.bind(fixture);
+      fixture.invoke = async (command) => {
+        if (command.type === "readBotRuns")
+          return { runsADay: limit, used, resetsAt: new Date().setHours(24 + later, 0, 0, 0) };
+        if (command.type !== "setBotRunLimit") return invoke(command);
+        shown.asked.push(command);
+        limit = command.runsADay!;
+        record();
+      };
+      record();
+    },
+    { runsADay, used, later },
+  );
 }
 
 const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark", path);
@@ -819,6 +862,91 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(choice).toHaveValue("every");
         expect(await asked()).toEqual([[others[0]], "all", null]);
       });
+    });
+
+    test.describe(`Daily run limit on the engine at ${size.name}, ${theme}`, () => {
+      test.use(contextFor(size, theme));
+      const at = (page: Page) => {
+        const tab = page.getByTestId("bot-settings");
+        return {
+          card: tab.getByTestId("bot-run-limit"),
+          toggle: tab.getByRole("switch", { name: "Daily run limit" }),
+          number: tab.getByRole("spinbutton", { name: "Runs a day" }),
+          used: tab.getByTestId("bot-runs-used"),
+        };
+      };
+
+      test("#4319: off until a person turns it on, then a number of runs a day saved as they leave it", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page, true);
+        const { card, toggle, number, used } = at(page);
+        // An engine from before keeps no limit, so there is none to set.
+        await expect(page.getByTestId("bot-ask-first")).toBeVisible();
+        await expect(card).toHaveCount(0);
+        await runLimit(page, null, 7);
+        await expect(toggle).not.toBeChecked();
+        await expect(card).toContainText("Otto runs as often as its routines and other bots ask.");
+        await expect(number).toHaveCount(0);
+        await card.scrollIntoViewIfNeeded();
+        await picture(page, `bot-settings-limit-off-engine-${theme}-${size.name}.png`);
+
+        await toggle.click();
+        await expect(toggle).toBeChecked();
+        await expect(number).toHaveValue("20");
+        await expect(used).toHaveText("7 of 20 used today. Starts again at midnight.");
+        await card.scrollIntoViewIfNeeded();
+        await picture(page, `bot-settings-limit-on-engine-${theme}-${size.name}.png`);
+
+        await number.fill("30");
+        await number.press("Tab");
+        await expect(used).toHaveText("7 of 30 used today. Starts again at midnight.");
+        await toggle.click();
+        await expect(number).toHaveCount(0);
+        expect(
+          await page.evaluate(() =>
+            (window as unknown as { asked: { runsADay: unknown }[] }).asked.map(
+              ({ runsADay }) => runsADay,
+            ),
+          ),
+        ).toEqual([20, 30, null]);
+      });
+
+      test("#4319: at its limit and past it, and when it starts again", async ({ page }) => {
+        await openFixture(page, PANE, theme);
+        await onEngine(page, true);
+        await runLimit(page, 20, 20);
+        const { card, used } = at(page);
+        await expect(used).toHaveText("All 20 used today. Starts again at midnight.");
+        await card.scrollIntoViewIfNeeded();
+        await picture(page, `bot-settings-limit-used-engine-${theme}-${size.name}.png`);
+
+        await openFixture(page, PANE, theme);
+        await onEngine(page, true);
+        await runLimit(page, 20, 23, 3);
+        await expect(used).toHaveText("23 used today, 3 over the limit. Starts again at 3:00 AM.");
+        await card.getByRole("button", { name: "About Daily run limit" }).click();
+        await expect(card.getByRole("note")).toHaveText(
+          "Your own messages always run, and count. A run that has started is never cut short. At the limit, Otto can't start tasks of its own either.",
+        );
+        await card.scrollIntoViewIfNeeded();
+        await picture(page, `bot-settings-limit-over-engine-${theme}-${size.name}.png`);
+      });
+
+      if (size.name === "1440")
+        test("#4319: Change limit under the chat's line lands on the number", async ({ page }) => {
+          await openFixture(page, PANE, theme);
+          await onEngine(page, true);
+          await runLimit(page, 20, 20);
+          await runsUsedLine(page);
+          await page
+            .getByTestId("transcript")
+            .getByRole("button", { name: "Change limit" })
+            .click();
+          await expect(at(page).number).toBeFocused();
+          await expect(at(page).number).toBeInViewport();
+        });
     });
 
     test.describe(`Ask before changes on the engine at ${size.name}, ${theme}`, () => {

@@ -142,6 +142,7 @@ import type {
   AgentAskEnd,
   AskableSubscriptions,
   BotClosedTo,
+  BotRuns,
   AgentInstallEnd,
   AgentSignInStart,
   AllowedAction,
@@ -1215,6 +1216,10 @@ export type BridgeCommand =
   | { type: "removeAllowedAction"; botId: string; action: AllowedAction; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
   | { type: "setBotPermissions"; botId: string; permissions: "full" | "ask"; stamp: GatewayStamp }
+  /** On the engine: how many runs the bot may have in a day; null for no limit. */
+  | { type: "setBotRunLimit"; botId: string; runsADay: number | null; stamp: GatewayStamp }
+  /** On the engine: the bot's runs today, counted now. */
+  | { type: "readBotRuns"; botId: string; stamp: GatewayStamp }
   /** On the engine: which other bots may not message the bot; null opens it to every bot. */
   | { type: "setBotClosedTo"; botId: string; closedTo: BotClosedTo | null; stamp: GatewayStamp }
   /**
@@ -1921,6 +1926,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   removeAllowedAction: void;
   setBotFastMode: void;
   setBotPermissions: void;
+  setBotRunLimit: void;
+  readBotRuns: BotRuns;
   setBotClosedTo: void;
   allowBotModel: void;
   undoModelAllowed: void;
@@ -2730,6 +2737,11 @@ function botId(value: unknown): string {
   if (typeof value !== "string" || !BOT_ID_PATTERN.test(value)) throw new Error("invalid bot id");
   return value;
 }
+
+/** The most runs a day a bot's limit can be, as the engine holds it. */
+export const MAX_RUNS_A_DAY = 1000;
+export const isRunsADay = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 1 && (value as number) <= MAX_RUNS_A_DAY;
 
 /** A bot's `closedTo` as a command gives it; the engine checks the ids are other bots'. */
 function closedTo(value: unknown): BotClosedTo | null {
@@ -3900,6 +3912,21 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotPermissions",
         botId: botId(command.botId),
         permissions: command.permissions,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "setBotRunLimit":
+      if (command.runsADay !== null && !isRunsADay(command.runsADay))
+        throw new Error("invalid runs a day");
+      return {
+        type: "setBotRunLimit",
+        botId: botId(command.botId),
+        runsADay: command.runsADay,
+        stamp: gatewayStampOf(command.stamp),
+      };
+    case "readBotRuns":
+      return {
+        type: "readBotRuns",
+        botId: botId(command.botId),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotClosedTo":

@@ -3256,6 +3256,23 @@ button.b-open > .icon {
   color: var(--text-faint);
 }
 
+/* A bot's daily run limit (RunLimit.tsx): its number beside the runs used, amber once none is left. */
+.b-run-limit .input {
+  flex-shrink: 0;
+  width: 88px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: var(--text-md);
+}
+
+.b-run-limit label {
+  color: var(--text);
+}
+
+.b-run-limit small[data-tone="warn"] {
+  color: var(--warn);
+}
+
 /* Quiet hours' start and end (docs/design/notifications.md, section 7): two times side by side,
    each with its name before it, under the switch. */
 .quiet-hours-times {

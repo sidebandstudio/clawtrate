@@ -510,6 +510,7 @@ function itemOf(
     ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
     ...(missedRun === null ? {} : { missedRun }),
+    ...(role === "system" && isCount(message.runsUsed) ? { runsUsed: message.runsUsed } : {}),
     // A line is drawn from its fields alone, never its fallback text.
     ...(line === null ? {} : { blocks: [], engineLine: line }),
     ...(followsCall === undefined ? {} : { followsCall }),

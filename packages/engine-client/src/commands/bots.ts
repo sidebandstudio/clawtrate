@@ -20,6 +20,7 @@ import {
   type InstructionRead,
   type MemoryChange,
   type BotReferences,
+  type BotRuns,
   type ReferenceNow,
   type MemoryEntry,
   type MemoryUnread,
@@ -271,6 +272,14 @@ export const BOT_COMMANDS = {
     // Nothing changed: nothing is written.
     if (bot.permissions === permissions) return;
     await client.command("bot.update", { botId, permissions });
+  },
+  async setBotRunLimit(command, { client }) {
+    heldTo(client, command.stamp);
+    await client.command("bot.update", { botId: command.botId, runsADay: command.runsADay });
+  },
+  async readBotRuns(command, { client }) {
+    heldTo(client, command.stamp);
+    return (await client.read("bot.runs", { botId: command.botId })) as BotRuns;
   },
   async setBotClosedTo(command, { client }) {
     heldTo(client, command.stamp);

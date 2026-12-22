@@ -295,6 +295,7 @@ export const PROJECT: Record<string, Projector> = {
       ...(payload.missedRun != null && {
         missedRun: payload.missedRun as NonNullable<Message["missedRun"]>,
       }),
+      ...(typeof payload.runsUsed === "number" && { runsUsed: payload.runsUsed }),
       line:
         typeof payload.line === "object" && payload.line !== null
           ? (payload.line as Message["line"])

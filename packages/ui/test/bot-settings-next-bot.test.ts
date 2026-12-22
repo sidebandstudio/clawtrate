@@ -1,5 +1,6 @@
 // A bot's Settings page is reused for every bot (#721, #3914): a switch pressed on one bot, its
 // wait and the engine's refusal of it, stays with that bot when the page moves on to the next one.
+// And its count of today's runs is read again as they come (#4319).
 import {
   initialAccountsState,
   initialState,
@@ -8,6 +9,7 @@ import {
   type ClawtrateState,
   type ConnectionState,
   type HostInfo,
+  type Task,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
@@ -100,28 +102,31 @@ const accounts = {
 const state: ClawtrateState = { ...initialState, connection, accounts, bots: [ADA, OTTO] };
 
 // Each switch's write is refused at once; anything else the page asks waits.
+const asked: string[] = [];
 const REFUSED = "Ada's change was refused.";
 const bridge = {
   info,
   getState: () => state,
   subscribe: () => () => {},
   send: () => new Promise(() => {}),
-  invoke: (command: { type: string }) =>
-    command.type === "setBotPermissions" || command.type === "setBotFastMode"
+  invoke: (command: { type: string }) => {
+    asked.push(command.type);
+    return command.type === "setBotPermissions" || command.type === "setBotFastMode"
       ? Promise.reject(new Error(REFUSED))
-      : new Promise(() => {}),
+      : new Promise(() => {});
+  },
 } as unknown as ClawtrateBridge;
 
-const page = (shown: Bot) =>
+const page = (shown: Bot, tasks: Task[] = [], on = connection) =>
   createElement(BridgeProvider, {
     bridge,
     children: createElement(BotSettings, {
       bot: shown,
       accounts,
       bots: [ADA, OTTO],
-      tasks: [],
+      tasks,
       transcripts: {},
-      connection,
+      connection: on,
       visible: true,
       announce: () => {},
     }),
@@ -165,4 +170,23 @@ it.each([
   expect(line).not.toContain(REFUSED);
   if (ottoLine) expect(line).toBe(ottoLine);
   expect(one(`${row}-switch`).props.disabled).toBe(false);
+});
+
+it("#4319: today's runs are read again when a task of the bot changes and on each connection", async () => {
+  const limited: Bot = { ...OTTO, runsADay: 20 };
+  const task = (botId: string, status: Task["status"]) =>
+    ({ key: `${botId}-1`, botId, title: "Plan", status, updatedAt: 1 }) as Task;
+  const reads = () => asked.filter((type) => type === "readBotRuns").length;
+  const draw = (tasks: Task[], on = connection) =>
+    act(async () => tree!.update(page(limited, tasks, on)));
+  await act(async () => {
+    tree = create(page(limited, [task("otto", "idle")]));
+  });
+  expect(reads()).toBe(1);
+  await draw([task("otto", "running")]);
+  expect(reads()).toBe(2);
+  await draw([task("otto", "running"), task("ada", "running")]);
+  expect(reads()).toBe(2);
+  await draw([task("otto", "running")], { ...connection, connectedAt: 10 });
+  expect(reads()).toBe(3);
 });
