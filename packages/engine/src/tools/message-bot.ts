@@ -4,7 +4,8 @@ import { sameName } from "../bots/record.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { MAX_TASK_CHAIN } from "./record.ts";
-import { defineTool, MAX_TASKS_PER_TURN, refuse, startCounted } from "./tool.ts";
+import type { StoredEvent } from "../types.ts";
+import { defineTool, MAX_TASKS_PER_TURN, refuse, startCounted, type ToolContext } from "./tool.ts";
 import { MAX_ASKED_BOT_CHARS, MAX_ASKED_CHARS } from "../wire/frames.ts";
 
 /** The other bot's reply that `message_bot` returns is cut to this many characters. */
@@ -40,6 +41,19 @@ export function engineCard(
   const bot = tool === messageBot.name ? input.bot : undefined;
   const target = typeof bot === "string" ? botNamed(bots, bot) : undefined;
   return target && engineToolPrompt(tool, input, { botName: target.name });
+}
+
+/**
+ * The person's own message to the task for the turn that waits, or one that turn can't be given
+ * and that waits for its end: the bot stops waiting for the other bot to read it. A message kept
+ * for when the bot is done, by a person who could have sent it now, ends nothing.
+ */
+function personWrote(context: ToolContext, event: StoredEvent): boolean {
+  if (event.taskId !== context.taskId) return false;
+  if (event.kind === "message.steered") return true;
+  if (event.kind !== "message.sent" || event.payload.byClient !== true) return false;
+  if (event.payload.status === "steered") return true;
+  return context.record.view((state) => state.runningTurn(context.taskId)?.canSteer) === false;
 }
 
 export const messageBot = defineTool({
@@ -98,13 +112,14 @@ export const messageBot = defineTool({
       // Its first turn's end, or that turn cancelled before it started (by a Stop of this turn).
       ended = await context.nextEvent(
         (event) =>
-          (event.kind === "turn.ended" || event.kind === "turn.cancelled") &&
-          event.payload.turnId === turnId,
+          ((event.kind === "turn.ended" || event.kind === "turn.cancelled") &&
+            event.payload.turnId === turnId) ||
+          personWrote(context, event),
       );
     } finally {
       release();
     }
-    if (ended === undefined) {
+    if (ended === undefined || !ended.kind.startsWith("turn.")) {
       // The reply still comes back here when it comes, with no turn of its own.
       context.commit("handoff.late", { taskId });
       return naming(

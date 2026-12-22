@@ -340,7 +340,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     return grant !== undefined && timingSafeEqual(grant.hash, hash) ? grant : undefined;
   };
 
-  // A turn's end ends what waits on it; a question it asked stays open. The files of a deleted
+  // A turn's end ends what waits on it, and so does a Stop of it: an answer given meanwhile is a
+  // message, not one for a call being cut off. A question it asked stays open. The files of a deleted
   // task, a purged bot, a cancelled message and a dropped file go.
   const unsubscribe = record.subscribe((event) => {
     if (SWEPT_AFTER.has(event.kind)) sweepFiles();
@@ -350,12 +351,12 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     if (event.kind === "task.deleted") computer?.end(event.taskId);
     if (event.kind === "turn.stopping" || event.kind === "turn.ended")
       computer?.end(event.taskId, event.payload.turnId);
-    if (event.kind !== "turn.ended" && event.kind !== "task.deleted") return;
+    if (!["turn.stopping", "turn.ended", "task.deleted"].includes(event.kind)) return;
     for (const waiter of [...waiters.values()]) {
       const ended =
-        event.kind === "turn.ended"
-          ? waiter.turnId === event.payload.turnId
-          : waiter.taskId === event.taskId;
+        event.kind === "task.deleted"
+          ? waiter.taskId === event.taskId
+          : waiter.turnId === event.payload.turnId;
       if (ended) waiter.resolve(undefined);
     }
   });

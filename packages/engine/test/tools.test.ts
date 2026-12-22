@@ -2492,6 +2492,62 @@ if (process.argv[2] === "serve") {
     expect(turns.map((turn) => turn.status)).toEqual(["finished", "finished"]);
   });
 
+  it("#4255: an answer given while its run is being stopped shows once and starts one run", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const reply = call("ask_question", { question: "Which day?", options: ["Monday"] }).catch(
+      () => undefined,
+    );
+    const { payload } = await asked;
+    // Asked to stop and answered before the run has ended.
+    e.commit("turn.stop", { turnId: payload.turnId });
+    expect(e.record.snapshot(taskId).turns[0]?.status).toBe("running");
+    e.commit("request.answer", {
+      turnId: payload.turnId,
+      requestId: payload.requestId,
+      answer: { optionId: "option-1" },
+    });
+    expect((await reply)?.text).not.toBe("Monday");
+    e.release();
+    await e.worker.drain();
+    const { messages, turns } = e.record.snapshot(taskId);
+    expect(messages.filter(({ text }) => text === 'Answer to "Which day?": Monday')).toHaveLength(
+      1,
+    );
+    expect(turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
+  });
+
+  it.each([true, false])(
+    "#4255: the person's message ends a wait for another bot, which works on (into the running turn: %s)",
+    async (canSteer) => {
+      const e = await engine({ canSteer });
+      const mine = await e.working("ada");
+      const { call } = await e.client(mine.token);
+      const sent = call("message_bot", { bot: "Bo", message: "How many loaves?", wait: true });
+      const started = () =>
+        e.record.shell().tasks.find((task) => task.botId === "bo" && !task.isMain);
+      await vi.waitFor(() =>
+        expect(e.record.snapshot(String(started()?.id)).turns[0]?.status).toBe("running"),
+      );
+      const boTask = started()!.id;
+      e.commit("message.send", { taskId: mine.taskId, text: "Leave the loaves." });
+      const { text, error } = await sent;
+      expect(error).toBe(false);
+      expect(text).toBe(
+        `Started task ${boTask} of Bo. Its reply did not come in time. It comes back to this task when it does.`,
+      );
+      expect(e.record.snapshot(boTask).turns[0]?.status).toBe("running");
+      e.release();
+      await e.worker.drain();
+      const replies = e.record
+        .snapshot(mine.taskId)
+        .messages.filter((message) => message.fromTask === boTask);
+      expect(replies).toHaveLength(1);
+    },
+  );
+
   it("#4255: a call given up by an id two calls of the session carry ends neither", async () => {
     const e = await engine();
     const { taskId, token } = await e.working();
