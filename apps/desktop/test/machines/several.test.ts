@@ -1482,7 +1482,10 @@ describe("#4082: remove any computer in the list", () => {
     });
     expect(
       await pressCode(runtime, { type: "otherComputerConnect", text: await studio.link() }),
-    ).toMatchObject({ kind: "failed" });
+    ).toMatchObject({
+      kind: "failed",
+      reason: "A computer is being added or removed. Try again when that's done.",
+    });
     await press(runtime, { type: "machineAdd", name: "mini" });
     ssh.release();
     expect(await removing).toEqual({ state: "removed" });
@@ -1580,6 +1583,24 @@ describe("#4082: remove any computer in the list", () => {
     expect(entries(runtime).map((each) => each.name)).toEqual(["mini"]);
     await runtime.written();
     expect(await keptNames(sealedMachineStore(files.machines, fakeBox()))).toEqual(["mini"]);
+  });
+
+  it("#4082: a machine added again after that is removed there again, never only from the list", async () => {
+    const { box, fakes, sealer, runtime, id } = await removedThereOnly();
+    sealer.state.up = true;
+    await addMachine(runtime, "box");
+    await runtime.written();
+    // The same entry, connected, with Clawtrate there again.
+    expect(entries(runtime).find((each) => each.id === id)).toMatchObject({ connected: true });
+    expect(await box.devices()).toHaveLength(1);
+
+    const before = fakes.box.calls.length;
+    expect(await press(runtime, { type: "machineRemove", homeId: id })).toMatchObject({
+      state: "removed",
+    });
+    expect(fakes.box.calls.slice(before)).toContain("uninstall");
+    expect(await box.devices()).toEqual([]);
+    expect(entries(runtime).map((each) => each.name)).toEqual(["mini"]);
   });
 
   it.each(["machineRemove", "machineForget"] as const)(

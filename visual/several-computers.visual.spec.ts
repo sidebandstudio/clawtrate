@@ -899,6 +899,33 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
     await expect(row(settings, "homelab")).toHaveCount(1);
   });
 
+  test("#4082: a Remove turned down while another change runs goes through after it, and that line goes", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", MACHINES);
+    await writeFailsOnce(page, "mac-mini");
+    await row(settings, "mac-mini").locator(".mh-open").click();
+    await settings.getByRole("button", { name: "Remove Clawtrate from mac-mini…" }).click();
+    const sheet = page.getByTestId("machine-remove");
+    const remove = sheet.getByRole("button", { name: "Remove", exact: true });
+    await removingElsewhere(page);
+    await remove.click();
+    await expect(sheet.getByTestId("setup-elsewhere")).toBeVisible();
+    await page.evaluate(() => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      fixture.setState((state) => {
+        const { setup: _, ...machine } = state.connection.machine!;
+        return { ...state, connection: { ...state.connection, machine } };
+      });
+    });
+    await remove.click();
+    // What came of this press, alone.
+    await expect(sheet.getByRole("alert")).toHaveText(
+      "Couldn't update the list of computers. mac-mini is still on it.",
+    );
+    await expect(sheet.getByTestId("setup-elsewhere")).toHaveCount(0);
+  });
+
   test("#4082: Remove while this window sets a computer up says a computer is being added", async ({
     page,
   }) => {

@@ -959,6 +959,7 @@ export function RemoveSheet({
   const remove = () => {
     if (busy) return;
     if (why.current !== null) return setRefused(why.current);
+    setRefused(null);
     setBusy(true);
     if (!ssh) {
       bridge
@@ -989,6 +990,7 @@ export function RemoveSheet({
   const forget = () => {
     if (busy) return;
     if (why.current !== null) return setRefused(why.current);
+    setRefused(null);
     setBusy(true);
     bridge.invoke({ type: "machineForget", ...which }).then(
       (result) => {

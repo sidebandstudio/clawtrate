@@ -2,6 +2,7 @@
 // commands and supplies its conversation, even when two engines use the same task keys.
 
 import {
+  COMPUTERS_BUSY,
   createStore,
   GIVE_UP_MS,
   initialState,
@@ -1052,6 +1053,7 @@ export async function withOtherComputer(
         ) ?? {
           kind: "failed",
           name: computerOf(link.host),
+          reason: COMPUTERS_BUSY,
         }
       );
     },

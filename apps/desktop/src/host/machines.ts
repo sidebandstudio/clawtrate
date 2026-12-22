@@ -3,6 +3,7 @@
 // own. The forward stays open while another computer has focus.
 
 import {
+  COMPUTERS_BUSY,
   createStore,
   GIVE_UP_MS,
   initialState,
@@ -332,6 +333,8 @@ type Machine = {
    * written. A removal then only writes it.
    */
   uninstalled: MachineResult | null;
+  /** A Forget is writing the list: a phone's code still waiting its turn gives way to it. */
+  leaving: boolean;
   /**
    * The fence: one thing at a time holds the machine's forward and writes what is kept of it (a
    * run, a reconnect, a switch, a removal). A removal holds it from its start, and a quit ends it
@@ -403,6 +406,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     revoked: kept?.device.token === "",
     removal: null,
     uninstalled: null,
+    leaving: false,
     busy: false,
     removing: null,
     running: Promise.resolve(),
@@ -1196,6 +1200,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     void ended.then(dropped, dropped);
     machine.revoked = false;
     machine.removal = null;
+    machine.uninstalled = null;
     before.client?.stop();
     void before.forward?.close();
     // The same session there, as it was: the list written again as the store holds it, after.
@@ -1411,6 +1416,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
             note("look", seen);
             if (seen.state !== "ready-to-install" && seen.state !== "installed") return false;
             moveTo("installing");
+            // Clawtrate may be there again from here: a removal takes it off there first.
+            added.uninstalled = null;
             const installed = await install(transport, name, seen, pkg, { signal, onCheck });
             note("install", installed);
             if (installed.state !== "installed") return false;
@@ -1471,7 +1478,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     // After what holds the fence now, such as a reconnect.
     while (machine.busy) await machine.running;
     // A Forget, a switch or a removal that came while it waited wakes after it: it gives way.
-    if (before.aborted || machine.removing !== null || machine.kept === null || inUse() !== machine)
+    if (
+      before.aborted ||
+      machine.leaving ||
+      machine.removing !== null ||
+      machine.kept === null ||
+      inUse() !== machine
+    )
       return { kind: "failed" };
     const { name } = machine;
     const asked = fenced(machine, async (signal) => {
@@ -1556,7 +1569,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     revoke: boolean,
     free: () => void,
   ): Promise<MachineResult> => {
-    if (!(await keepWithout(machine))) return SAVE_FAILED;
+    machine.leaving = true;
+    if (!(await keepWithout(machine))) {
+      machine.leaving = false;
+      return SAVE_FAILED;
+    }
     await endRun(machine);
     await fenced(machine, async () => {
       const wasUsed = inUse() === machine;
@@ -1811,7 +1828,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           // The machines' part of the switch, written before it answers.
           await written();
           return answer;
-        }) ?? { kind: "failed", name: computerOf(link.host) }
+        }) ?? { kind: "failed", name: computerOf(link.host), reason: COMPUTERS_BUSY }
       );
     },
     async use(computer) {

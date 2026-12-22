@@ -75,6 +75,9 @@ export type MachineState = {
   setup?: { by?: string; removal?: true };
 };
 
+/** What a press on the computers says while a change to them runs, other than another window's setup. */
+export const COMPUTERS_BUSY = "A computer is being added or removed. Try again when that's done.";
+
 /**
  * Tailscale holds the try under way, on the machine `name`, for a check the person makes in the
  * browser (`waiting`), or that try ended with the check unanswered (`ended`) until the next try.

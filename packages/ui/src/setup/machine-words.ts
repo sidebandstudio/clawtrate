@@ -4,7 +4,12 @@
 // user it was reached as, the port the package checked (`port`), and the two commands the package
 // builds (`runOnce`, `lingerCommand`).
 // `here` is this computer as the app says it: "this Mac", or "this PC".
-import type { MachineCall, MachineResult, MachineRun } from "@clawtrate/core";
+import {
+  COMPUTERS_BUSY,
+  type MachineCall,
+  type MachineResult,
+  type MachineRun,
+} from "@clawtrate/core";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -359,7 +364,7 @@ export const MACHINES_WORDS = {
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
   setupElsewhere: "A computer is being set up in another window.",
   /** The same, pressed while a removal runs, or a setup in this window. */
-  busy: "A computer is being added or removed. Try again when that's done.",
+  busy: COMPUTERS_BUSY,
   /** A removal whose write to the list failed: nothing else changed. */
   saveFailed: (name: string) => `Couldn't update the list of computers. ${name} is still on it.`,
   /** A Remove for a computer the list no longer has. */
