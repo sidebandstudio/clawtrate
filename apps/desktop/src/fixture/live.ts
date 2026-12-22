@@ -584,13 +584,14 @@ function engineRun(
   };
 }
 
-/** The backup log read, as Otto's scripted agent reports its read: the engine keeps no path. */
+/** The backup log read, as Claude Code reports its Read: the file's path is its detail. */
 const engineRead = (at: number, change: Partial<WorkItem> = {}) =>
   engine.item({
     id: "call-read-1",
     turnId: TURN,
     kind: "tool_call",
-    title: "read",
+    title: "Read",
+    detail: "/var/log/backup/backup-2026-11-15.log",
     ordinal: 1,
     startedAt: at,
     ...(change.status === "running" ? {} : { endedAt: at + SECOND }),

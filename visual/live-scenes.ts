@@ -59,9 +59,6 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "read-wait",
-    // On the gateway until a read-only device stops saying it can't see what the engine shows it
-    // (#4212).
-    query: "&gateway=on",
     rows: "F-086",
     ready: (page) => expect(page.getByTestId("status-line")).toContainText("Waiting for an answer"),
   },

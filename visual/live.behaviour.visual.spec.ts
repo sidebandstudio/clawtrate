@@ -578,9 +578,8 @@ test.describe("the status line", () => {
   test("F-082 F-086 F-087: a running step's title is the phrase, the avatar works, and the phrase is its own tooltip", async ({
     page,
   }) => {
-    // With commands shown the phrase is the card's own words (7.8); F-529 checks the default. On
-    // the gateway until a Claude Code read on the engine names its file (#4209).
-    await open(page, "run-working", "&commands=show&gateway=on");
+    // With commands shown the phrase is the card's own words (7.8); F-529 checks the default.
+    await open(page, "run-working", "&commands=show");
     const line = page.getByTestId("status-line");
     await expect(line.getByTestId("status-phrase")).toHaveText("Reading backup-2026-11-15.log");
     await expect(line.locator(".presence")).toHaveAttribute("data-state", "working");
