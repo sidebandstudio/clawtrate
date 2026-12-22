@@ -12,6 +12,25 @@ export const REPLY_GIVEN = 4;
 export const GAVE_UP = 5;
 
 /**
+ * In SQL, whether what was said or pressed at `at` is from no person the engine knows (`person`),
+ * since the team began. From before it, or with no time kept, it reads as the original owner's.
+ */
+export const unknownSince = (person: string, at: string): string =>
+  `(${person} IS NULL AND ${at} >= (SELECT MIN(added_at) FROM people))`;
+
+/** In SQL, whether a message is an answer that only chose one of the question's options. */
+export const PRESSED = `(answers_json IS NOT NULL AND EXISTS (SELECT 1 FROM requests
+             WHERE requests.turn_id = json_extract(answers_json, '$.turnId')
+               AND requests.id = json_extract(answers_json, '$.requestId')
+               AND json_extract(requests.answer_json, '$.optionId') IS NOT NULL))`;
+
+/** In SQL, whether the task `task` names holds words written with less than `manage`, a Member's. */
+export const memberWrote = (task: string): string => `(EXISTS (SELECT 1 FROM messages AS said
+    WHERE said.task_id = ${task} AND said.allowed = 'operate' AND NOT ${PRESSED})
+  OR EXISTS (SELECT 1 FROM handoffs WHERE handoffs.source_task_id = ${task}
+    AND handoffs.reply_back = ${REPLY_GIVEN} AND handoffs.allowed = 'operate'))`;
+
+/**
  * Select whole blocks of the last answer without guessing from the words of a message, and tell
  * the turn's progress notes from it: words the program calls commentary, and words another action
  * of the turn followed.
