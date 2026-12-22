@@ -34,6 +34,7 @@ const countRow = (row: Row): WorkCountRow => ({
 const useRow = (row: Row): WorkUseRow => ({
   ...countRow(row),
   taskId: String(row.task_id),
+  taskTitle: String(row.task_title),
   subscriptionId: row.subscription_id == null ? null : String(row.subscription_id),
   ...(row.works_on != null && { worksOn: String(row.works_on) }),
   counted: Number(row.counted),
@@ -80,7 +81,7 @@ export const WORK_COUNT_READERS: Record<string, Reader> = {
            COUNT(CASE WHEN turn_usage.turn_id IS NULL AND turns.ended_at < ? THEN 1 END)
              AS earlier,
            SUM(tokens_read) AS read, SUM(tokens_reread) AS reread,
-           SUM(tokens_written) AS written, SUM(cost) AS cost
+           SUM(tokens_written) AS written, SUM(cost) AS cost, tasks.title AS task_title
          ${RUNS} GROUP BY 1, 2, 3, 4, 5, 6, 7 ORDER BY 1, 2, 3, 4, 5, 6, 7`,
       )
       .all(from, from, since);

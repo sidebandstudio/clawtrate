@@ -62,16 +62,25 @@ import {
   groupRuns,
   RUN_GROUPINGS,
   RUNS_DAYS,
-  RUNS_HEADING,
   RUNS_LOADING,
-  RUNS_NONE,
   RUNS_NOTE,
   runsFailed,
   runsOffline,
   runsTotal,
-  type RunGrouping,
 } from "./words.ts";
+import {
+  USE_GROUPINGS,
+  USE_HEADING,
+  USE_INFO,
+  USE_NONE,
+  USE_NOTE,
+  USE_WHEN,
+  planCards,
+  countedFromLine,
+  type UseGrouping,
+} from "./plan-use.ts";
 import { machineName } from "../format.ts";
+import { railTaskTitle } from "../rail-task-title.ts";
 import "./usage.css";
 
 /**
@@ -340,17 +349,18 @@ function Plans() {
 }
 
 /**
- * On the engine, apart from the limits: the runs it started in the last week, from its own record,
- * summed by bot, by routine or by source; never a share of a plan. Read only once the person opens
- * the group, and again on another connection: Settings opening on Your plan, on the way to another
- * section, or coming back to it, asks the engine for nothing.
+ * On the engine, apart from the limits: a card for each plan, with each bot's, task's, routine's or
+ * source's share of what the last week's runs used on it, as their programs reported it; from an
+ * engine that doesn't keep that, how many runs each had. Read only once the person opens the group,
+ * and again on another connection: Settings opening on Your plan, on the way to another section, or
+ * coming back to it, asks the engine for nothing.
  */
-function RecordedRuns({ shown }: { shown: boolean }) {
+function PlanUse({ shown }: { shown: boolean }) {
   const bridge = useBridge();
   const state = useClawtrateState();
   const { connection } = state;
   const [open, setOpen] = useState(false);
-  const [by, setBy] = useState<RunGrouping>("bot");
+  const [by, setBy] = useState<UseGrouping>("bot");
   const key = JSON.stringify([connection.gatewayId, connection.target, connection.connectedAt]);
   const [answer, setAnswer] = useState<{ key: string; counts: WorkCounts | null } | null>(null);
   const online = connection.status === "connected";
@@ -387,26 +397,35 @@ function RecordedRuns({ shown }: { shown: boolean }) {
   const machine = machineName(connection);
   const bots = new Map(state.bots.map((bot) => [bot.id, bot.name]));
   const routines = new Map(state.routines.routines.map((each) => [each.id, each.name]));
+  const tasks = new Map(
+    Object.values(state.tasksByBot)
+      .flat()
+      .map((task) => [task.key, railTaskTitle(task)]),
+  );
   const counts = held?.counts ?? null;
   const total = counts ? counts.rows.reduce((sum, row) => sum + row.runs, 0) : 0;
-  const groups = counts
-    ? groupRuns(counts.rows, by, {
-        bot: (id) => bots.get(id) ?? null,
-        routine: (id) => routines.get(id) ?? null,
-      })
-    : [];
+  const names = {
+    bot: (id: string) => bots.get(id) ?? null,
+    routine: (id: string) => routines.get(id) ?? null,
+    task: (key: string) => tasks.get(key) ?? null,
+    machine: (id: string) => state.workMachines?.find((each) => each.id === id)?.name ?? null,
+  };
+  const cards = counts && planCards(counts, by, names, state.accounts.accounts);
+  // An engine that doesn't keep what runs use has no tasks to sum by, only runs to count.
+  const runsBy = by === "task" ? "bot" : by;
+  const from = counts?.countedFrom === undefined ? null : countedFromLine(counts.countedFrom);
   // Out of reach, counts read before are not shown as if they were now's.
   const line = !online
     ? runsOffline(machine)
     : counts !== null
-      ? total === 0
-        ? RUNS_NONE
+      ? total === 0 || cards?.length === 0
+        ? (from ?? USE_NONE)
         : null
       : held === null
         ? RUNS_LOADING
         : runsFailed(machine);
   return (
-    <section className="c-runs" data-testid="recorded-runs" aria-labelledby="c-runs-head">
+    <section className="c-runs" data-testid="plan-use" aria-labelledby="c-runs-head">
       <h4 className="b-group c-group" id="c-runs-head">
         <button
           type="button"
@@ -416,9 +435,11 @@ function RecordedRuns({ shown }: { shown: boolean }) {
           onClick={() => setOpen((now) => !now)}
         >
           <ChevronIcon />
-          {RUNS_HEADING}
+          {USE_HEADING}
         </button>
-        {open && online && total > 0 && <span className="c-group-when">{runsTotal(total)}</span>}
+        {open && line === null && (
+          <span className="c-group-when">{cards ? USE_WHEN : runsTotal(total)}</span>
+        )}
       </h4>
       {open && (
         <div className="c-runs-body" id="c-runs-body">
@@ -431,25 +452,59 @@ function RecordedRuns({ shown }: { shown: boolean }) {
               <Choice
                 label="Group runs by"
                 name="runs-by"
-                value={by}
-                options={RUN_GROUPINGS}
+                value={cards ? by : runsBy}
+                options={cards ? USE_GROUPINGS : RUN_GROUPINGS}
                 onChange={setBy}
               />
-              <div className="facts settings-card c-run-rows">
-                {groups.map((group) => (
-                  <div className="c-run-row" key={group.key} data-testid="run-row">
-                    <span className="settings-card-title">
-                      <bdi>{group.name}</bdi>
-                    </span>
-                    <span className="c-run-count">{full(group.runs)}</span>
+              {cards?.map((card) => (
+                <div className="c-use" key={card.key} data-testid="use-card">
+                  <h5 className="c-use-plan">
+                    <Named agent={card.agent === null ? null : engineAgentLogo(card.agent)}>
+                      {card.name}
+                    </Named>
+                  </h5>
+                  <div className="facts settings-card c-run-rows">
+                    {card.rows.map((row) => (
+                      <div className="c-run-row" key={row.key} data-testid="use-row">
+                        <span className="b-row-main">
+                          <span className="settings-card-title">
+                            <bdi>{row.name}</bdi>
+                          </span>
+                          <small>
+                            {row.bot !== undefined && (
+                              <>
+                                <bdi>{row.bot}</bdi>
+                                {" · "}
+                              </>
+                            )}
+                            {row.line}
+                          </small>
+                        </span>
+                        <span className="c-run-count">{row.share}</span>
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
+                </div>
+              ))}
+              {!cards && counts && (
+                <div className="facts settings-card c-run-rows">
+                  {groupRuns(counts.rows, runsBy, names).map((group) => (
+                    <div className="c-run-row" key={group.key} data-testid="run-row">
+                      <span className="settings-card-title">
+                        <bdi>{group.name}</bdi>
+                      </span>
+                      <span className="c-run-count">{full(group.runs)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <p className="b-hint" data-testid="runs-note">
+                {cards ? [USE_NOTE, from].filter(Boolean).join(" ") : RUNS_NOTE}
+                {cards && <InfoTip id="plan-use-info" about={USE_HEADING} />}
+              </p>
+              {cards && <InfoCard id="plan-use-info">{USE_INFO}</InfoCard>}
             </>
           )}
-          <p className="b-hint" data-testid="runs-note">
-            {RUNS_NOTE}
-          </p>
         </div>
       )}
     </section>
@@ -832,7 +887,7 @@ export function useUsageSection({
       {connection.engine ? (
         <>
           <Plans />
-          <RecordedRuns shown={shown} />
+          <PlanUse shown={shown} />
         </>
       ) : (
         <Limits />

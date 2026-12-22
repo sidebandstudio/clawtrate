@@ -309,18 +309,42 @@ export type ProviderLimit = {
   account?: string;
 };
 
+/** What a row's runs used, as their programs reported it, on one subscription and in one task. */
+export type WorkUse = {
+  taskKey: string;
+  /** Empty while the task has none, and from an engine that doesn't say it. */
+  taskTitle: string;
+  /** The subscription, by its account's id; one that was removed is no account's. */
+  account: string | null;
+  /** The machine the runs worked on, by its id, when it isn't the engine's own computer. */
+  worksOn?: string;
+  /** Of the runs that ended since the engine keeps this: those that reported what they used. */
+  counted: number;
+  /** Of `counted`, those that used more than they reported. */
+  partly: number;
+  /** Those that reported nothing. */
+  unreported: number;
+  tokens?: { read: number; reread: number; written: number };
+  cost?: { amount: number; unit: string };
+};
+
 /**
  * The runs an engine started since a time, counted from its record (`work.counts`): one row for
- * each bot, routine and source that had any. Counts of work, never a share of a plan.
+ * each bot, routine and source that had any, and for each task and subscription (`WorkUse`) from
+ * an engine that keeps what runs use.
  */
 export type WorkCounts = {
   since: number;
+  /** When the engine began to keep what runs use, while a run since `since` ended before that. */
+  countedFrom?: number;
   rows: {
     botId: string;
     /** The routine whose message the runs answered, else null. */
     routineId: string | null;
     source: "person" | "routine" | "bot" | "other";
     runs: number;
+    /** Not there from an engine that doesn't keep it. */
+    use?: WorkUse;
   }[];
 };
 

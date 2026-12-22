@@ -2213,6 +2213,8 @@ export interface WorkCountRow {
  */
 export interface WorkUseRow extends WorkCountRow {
   taskId: string;
+  /** The task's title, empty while it has none: an archived task is in no client's list. */
+  taskTitle: string;
   /** Null for a run kept before the engine kept which. */
   subscriptionId: string | null;
   /** The machine's id; not there for the engine's own computer. */

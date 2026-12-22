@@ -24,8 +24,8 @@
   - text: Your ChatGPT plan 64% used Resets Nov 20 · Read 5:38 PM
   - 'meter "Your ChatGPT plan: 64% used, resets Nov 20. Read 5:38 PM."'
   - paragraph: Routines run on these plans too, and use the same limits.
-  - region "Recorded runs":
-    - heading "Recorded runs" [level=4]:
-      - button "Recorded runs"
+  - region "What used your plans":
+    - heading "What used your plans" [level=4]:
+      - button "What used your plans"
   - status
 - status

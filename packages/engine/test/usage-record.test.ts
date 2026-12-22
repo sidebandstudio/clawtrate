@@ -12,9 +12,8 @@ import type {
 import { describe, expect, it, onTestFinished } from "vitest";
 import { createTurnRunner, Live, type BotSetup, type StoredEvent } from "../src/index.ts";
 import { viewEvent } from "../src/older-view.ts";
-import { SCHEMA_VERSION } from "../src/schema.ts";
 import { usedSince } from "../src/turns/usage.ts";
-import { BEFORE_LAST_MIGRATION, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { BEFORE_USAGE, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
 const BOT: BotSetup = { folder: "/bots/ada", agent: "scripted", instructions: "Be brief." };
@@ -504,7 +503,9 @@ describe("work.counts asked with `use`", () => {
   it("#4318: sums what the runs used by bot, task, routine, source and subscription, and says which gave nothing", async () => {
     const e = engine(program(["c-1", "c-2"]));
     e.write("UPDATE meta SET value = '0' WHERE key = 'usage_counted_from'");
-    const other = String(e.commit("task.create", { botId: "bot-1" }).events[0]?.taskId);
+    // Archived, a task is in no client's list: its row carries its title.
+    const named = { botId: "bot-1", title: "Garden plan" };
+    const other = String(e.commit("task.create", named).events[0]?.taskId);
     await e.run((turn) => {
       turn.used(total({ tokens: tokens(10, 100, 1), cost: usd(1) }));
       turn.end("finished");
@@ -515,6 +516,7 @@ describe("work.counts asked with `use`", () => {
     });
     await e.run((turn) => turn.end("finished"));
     await e.run((turn) => turn.end("finished"), other);
+    e.commit("task.archive", { taskId: other });
     const row = { botId: "bot-1", checkInId: null, source: "person", subscriptionId: "scripted" };
     const answer = e.read({ since: 0, use: true });
     expect(answer).toEqual({
@@ -523,14 +525,33 @@ describe("work.counts asked with `use`", () => {
         {
           ...row,
           taskId: e.taskId,
+          taskTitle: "Plan",
           runs: 2,
           counted: 2,
           partly: 1,
           unreported: 0,
           used: { tokens: tokens(30, 300, 3), cost: usd(3) },
         },
-        { ...row, taskId: e.taskId, runs: 1, counted: 0, partly: 0, unreported: 1, used: {} },
-        { ...row, taskId: other, runs: 1, counted: 0, partly: 0, unreported: 1, used: {} },
+        {
+          ...row,
+          taskId: e.taskId,
+          taskTitle: "Plan",
+          runs: 1,
+          counted: 0,
+          partly: 0,
+          unreported: 1,
+          used: {},
+        },
+        {
+          ...row,
+          taskId: other,
+          taskTitle: "Garden plan",
+          runs: 1,
+          counted: 0,
+          partly: 0,
+          unreported: 1,
+          used: {},
+        },
       ]),
     });
     expect(answer.rows).toHaveLength(3);
@@ -560,9 +581,7 @@ describe("work.counts asked with `use`", () => {
     await before.run((turn) => turn.end("finished"));
     before.record().close();
     const db = new DatabaseSync(path);
-    db.exec(
-      `${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${SCHEMA_VERSION - 1}' WHERE key = 'schema_version';`,
-    );
+    db.exec(`${BEFORE_USAGE} UPDATE meta SET value = '82' WHERE key = 'schema_version';`);
     db.close();
     const e = engine(program(["c-2"]), path);
     // The clock here is the test's: every run of it ended long before the record was brought up.

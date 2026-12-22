@@ -30,6 +30,9 @@ test.beforeAll(async () => {
 });
 test.afterAll(async () => own?.stop());
 
+/** What used your plans, the heading that opens it. */
+const openerOf = (page: Page) =>
+  page.getByTestId("plan-use").getByRole("button", { name: "What used your plans", exact: true });
 const needs = (page: Page) => page.getByTestId("rail-needs-you");
 const need = (page: Page, words: string) =>
   needs(page).getByTestId("rail-need").filter({ hasText: words });
@@ -119,7 +122,7 @@ async function openSettings(page: Page) {
 }
 
 // First, while this file's engine has run nothing yet.
-test("#3783 review: Back to settings then Your plan on a narrow layout starts with Recorded runs closed", async ({
+test("#3783 review: Back to settings then Your plan on a narrow layout starts with What used your plans closed", async ({
   page,
 }) => {
   await seedBot(own.url, "Beechwood");
@@ -127,11 +130,11 @@ test("#3783 review: Back to settings then Your plan on a narrow layout starts wi
   await openSettings(page);
   const plan = settingsPage(page).getByRole("button", { name: "Your plan", exact: true });
   await plan.click();
-  const counts = page.getByTestId("recorded-runs").getByRole("button", { name: "Recorded runs" });
+  const counts = openerOf(page);
   await expect(counts).toHaveAttribute("aria-expanded", "false");
   await counts.click();
   await expect(counts).toHaveAttribute("aria-expanded", "true");
-  await expect(page.getByTestId("runs-line")).toContainText("No runs");
+  await expect(page.getByTestId("runs-line")).toContainText("No finished runs");
   await page.getByRole("button", { name: "Back to settings", exact: true }).click();
   await expect(plan).toBeVisible();
   await plan.click();
@@ -160,9 +163,9 @@ test("#3783 review: coming back to Your plan reads the runs again only on a pres
     await openSettings(page);
     const settings = settingsPage(page);
     const plan = settings.getByRole("button", { name: "Your plan", exact: true });
-    const counts = page.getByTestId("recorded-runs").getByRole("button", { name: "Recorded runs" });
-    // The answer shows: the counts, or the line that there are none.
-    const line = page.getByTestId("runs-line").or(page.getByTestId("run-row").first());
+    const counts = openerOf(page);
+    // The answer shows: the rows, or the line that there are none.
+    const line = page.getByTestId("runs-line").or(page.getByTestId("use-row").first());
     await plan.click();
     const before = reads();
     // A press reads once, and its answer shows.
@@ -506,7 +509,7 @@ test("#3783: a connector call and a Mac approval are only previews in the list: 
 });
 
 // Last: it stops this file's engine.
-test("#3783: Your plan shows a limit with when it was read, then plainly, with no number, when it is stale, missing or can't be reached; the runs are counted apart", async ({
+test("#3783: Your plan shows a limit with when it was read, then plainly, with no number, when it is stale, missing or can't be reached; what used the plan is apart", async ({
   page,
 }) => {
   const botId = await seedBot(own.url, "Yarrow");
@@ -534,27 +537,28 @@ test("#3783: Your plan shows a limit with when it was read, then plainly, with n
   await expect(claude).toHaveAttribute("data-state", "missing");
   await expect(claude).toContainText("hasn't shared this plan's limits yet.");
   await expect(claude).not.toContainText("%");
-  // The runs, apart from the limits: counted, by bot, never a share of a plan.
-  // This file's earlier checks ran on the same engine: each grouping sums to the same total.
-  const runs = page.getByTestId("recorded-runs");
-  const rows = runs.getByTestId("run-row");
-  const openRuns = () => runs.getByRole("button", { name: "Recorded runs" }).click();
-  // Closed, it has asked the engine for nothing; opened, it counts.
-  await expect(runs.getByRole("button", { name: "Recorded runs" })).toHaveAttribute(
-    "aria-expanded",
-    "false",
-  );
+  // What used it, apart from the limits, by bot. This stand-in reports no use, and says so.
+  // This file's earlier checks ran on the same engine: each grouping has the same runs.
+  const runs = page.getByTestId("plan-use");
+  const rows = runs.getByTestId("use-row");
+  // Closed, it has asked the engine for nothing; opened, it reads.
+  await expect(openerOf(page)).toHaveAttribute("aria-expanded", "false");
   await expect(rows).toHaveCount(0);
-  await openRuns();
-  await expect(rows.filter({ hasText: "Yarrow" })).toHaveText(/^Yarrow\s*1$/);
-  const total = Number(/(\d+) runs? in the last 7 days/.exec(await runs.innerText())?.[1]);
+  await openerOf(page).click();
+  await expect(rows.filter({ hasText: "Yarrow" })).toHaveText(/^Yarrow\s*1 run\s*Not reported$/);
+  await expect(runs).toContainText("Last 7 days");
   const summed = async () =>
-    (await rows.locator(".c-run-count").allInnerTexts()).reduce((sum, n) => sum + Number(n), 0);
-  expect(await summed()).toBe(total);
+    (await rows.locator("small").allInnerTexts()).reduce(
+      (sum, line) => sum + Number(/(\d+) runs?/.exec(line)?.[1]),
+      0,
+    );
+  const total = await summed();
+  expect(total).toBeGreaterThan(0);
   await runs.getByRole("radio", { name: "Source" }).click();
   await expect(rows.first()).not.toContainText(/Yarrow|Sorrel|Tansy/);
   expect(await summed()).toBe(total);
-  await expect(runs.getByTestId("runs-note")).toContainText("never how much of a plan a bot used");
+  await expect(runs).not.toContainText("%");
+  await expect(runs.getByTestId("runs-note")).toContainText("not of your plan's limit.");
   await picture(page, "plan-fresh");
 
   // Stale: the same reading, a day and more on, says so with no number, and names its day.
@@ -562,7 +566,7 @@ test("#3783: Your plan shows a limit with when it was read, then plainly, with n
   await page.clock.setFixedTime(Date.now() + 26 * 3_600_000);
   await settingsPage(page).getByRole("button", { name: "Subscriptions", exact: true }).click();
   await plan().click();
-  await openRuns();
+  await openerOf(page).click();
   await expect(chatgpt).toHaveAttribute("data-state", "stale");
   await expect(chatgpt).toContainText(
     new RegExp(`Last read ${readOn}, \\d+:\\d\\d\\s[AP]M, too long ago to go by\\.`),
