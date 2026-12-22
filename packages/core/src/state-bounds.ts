@@ -2576,7 +2576,10 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       asked: FLAG,
     }),
     waiting: object<Extract<EngineUpdateState, { phase: "waiting" }>>()({ phase: ENUM }),
-    updating: object<Extract<EngineUpdateState, { phase: "updating" }>>()({ phase: ENUM }),
+    updating: object<Extract<EngineUpdateState, { phase: "updating" }>>()({
+      phase: ENUM,
+      waitsForBots: FLAG,
+    }),
     restarting: object<Extract<EngineUpdateState, { phase: "restarting" }>>()({ phase: ENUM }),
     updated: object<Extract<EngineUpdateState, { phase: "updated" }>>()({
       phase: ENUM,

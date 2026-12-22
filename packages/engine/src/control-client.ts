@@ -55,7 +55,8 @@ export type ControlRequest =
   | { request: "code"; host?: string | null; lan?: true; admin?: string }
   /** A challenge for that proof, good once for `CHALLENGE_MS`. */
   | { request: "challenge" }
-  | { request: "status" }
+  /** With `waiting`, from an update as it waits for turns before its restart (`update.ts`). */
+  | { request: "status"; waiting?: true }
   | { request: "sharing-off" }
   | { request: "tunnel-on" }
   | { request: "tunnel-off" }

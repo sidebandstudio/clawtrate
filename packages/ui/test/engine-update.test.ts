@@ -180,6 +180,32 @@ describe("F-790: the engine's update card", () => {
   });
 });
 
+describe("#4704: the engine's update while it waits for the bots before its restart", () => {
+  const waiting: EngineUpdateState = { phase: "updating", waitsForBots: true };
+  it("says it waits for the bots, with Update now while connected", () => {
+    expect(engineCard(behind, at(waiting))).toEqual({
+      title: "Updating the engine on Devbox…",
+      line: "Waiting for the bots to finish before restarting.",
+      actions: [{ label: "Update now", send: "now" }],
+      busy: true,
+    });
+  });
+
+  it("claims no restart when the connection drops, and offers nothing to press", () => {
+    const lost = at(waiting, 0, "done", { status: "reconnecting" });
+    expect(engineCard(null, lost)).toEqual({
+      title: "Updating the engine on Devbox…",
+      line: "Waiting for the bots to finish before restarting.",
+      actions: [],
+      busy: true,
+    });
+    expect(stripFor(lost, "dropped", null, "opening")).toMatchObject({
+      text: "Connecting to Devbox…",
+      action: "retry",
+    });
+  });
+});
+
 describe("F-790: the engine's update, drawn", () => {
   const draw = (state: ClawtrateState, quiet = false) =>
     renderToStaticMarkup(

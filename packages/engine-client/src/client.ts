@@ -779,6 +779,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           }
         }
         pictures.follow(frame.bots);
+        updates.waits(frame.updateWaits === true);
         for (const listener of [...shellListeners]) listener();
         return;
       }

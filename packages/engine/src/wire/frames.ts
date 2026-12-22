@@ -2701,6 +2701,12 @@ export interface Shell {
    * itself; absent while none waits. Any of them may say no.
    */
   joining?: { letIn: boolean; requests: JoinRequest[] };
+  /**
+   * While an update an app asked for waits for turns to end before it restarts the engine
+   * (`engine.update`); absent otherwise, and from an engine from before it. It goes once the wait
+   * ends, the restart next, or once the update ends.
+   */
+  updateWaits?: true;
 }
 
 /** A device that gave a code and waits for a yes, as connected devices are shown it. */

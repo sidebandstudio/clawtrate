@@ -809,6 +809,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...(log && { log }),
       });
     }
+    const updates = updateCallers({
+      record,
+      home: folder,
+      ...(options.update === undefined ? {} : { start: options.update }),
+    });
     const screen =
       options.control?.platform === "linux" &&
       !tools.computer &&
@@ -874,12 +879,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...(ownWork && heldUntilWorking(ownWork.callers)),
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
-        ...(IN_APP_UPDATE &&
-          updateCallers({
-            record,
-            home: folder,
-            ...(options.update === undefined ? {} : { start: options.update }),
-          })),
+        ...(IN_APP_UPDATE && updates.callers),
       },
       clock,
       live,
@@ -889,6 +889,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(tunnel === undefined ? {} : { tunnel }),
       ...(lan === undefined ? {} : { lan }),
       ...(ownWork && { ownWork }),
+      updates,
       sessionsChanged: settlePort,
       ...(machines && { machines }),
       computers,
@@ -919,7 +920,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           owner,
           start,
           running: () => running,
-          turnsRunning: () => record!.turnsRunning(),
+          turnsRunning: (waiting) => (waiting ? updates.turnsWait() : record!.turnsRunning()),
           version,
         },
         { clock, platform, ...(proof && { proof }) },

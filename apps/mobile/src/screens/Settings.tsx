@@ -791,6 +791,7 @@ export function Settings({
       ? updateView(update, {
           computer: machine,
           working: workingBots(state).map(redact),
+          connected,
         })
       : null;
   const [updateFor, setUpdateFor] = useState<Runtime | null>(null);

@@ -24,6 +24,7 @@ import type { Live } from "./turns/live.ts";
 import type { KeptWork } from "./keep-work.ts";
 import { allowedBy } from "./turns/speaker.ts";
 import type { Tunnel } from "./tunnel/tunnel.ts";
+import type { EngineUpdates } from "./update-calls.ts";
 import { answerForKinds, listsByKind, shellForKinds } from "./kinds-view.ts";
 import { viewEvent, viewHeld } from "./older-view.ts";
 import type { FollowResult, Payload, Snapshot, StoredEvent } from "./types.ts";
@@ -185,6 +186,8 @@ export interface EngineServerOptions {
   lan?: Pick<Lan, "attach" | "hosts" | "shown" | "shell" | "subscribe" | "off">;
   /** Whether this computer joined another engine, and its move there, sent in the shell. */
   ownWork?: Pick<KeptWork, "shell" | "subscribe">;
+  /** Whether the engine's own update waits for turns before its restart, sent in the shell. */
+  updates?: Pick<EngineUpdates, "waits" | "subscribe">;
   /** A device session has been made or has ended. */
   sessionsChanged?: () => void;
   /**
@@ -401,7 +404,8 @@ export function checkOwnerSecret(secret: unknown): void {
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
   const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
-  const { tools, programs, tunnel, lan, ownWork, sessionsChanged, push, machines } = options;
+  const { tools, programs, tunnel, lan, ownWork, updates, sessionsChanged, push, machines } =
+    options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
   if (typeof host !== "string" || host === "") throw new Error("The host must be named.");
   checkOwnerSecret(ownerSecret);
@@ -552,6 +556,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(ownWork && { work: ownWork.shell(managing) }),
         ...(managing &&
           joins.length > 0 && { joining: { letIn: letsIn(connection), requests: joins } }),
+        ...(updates?.waits() === true && { updateWaits: true as const }),
       },
       connection.kinds,
     );
@@ -1950,6 +1955,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeLan = lan?.subscribe(queueShell);
   const unsubscribeWork = ownWork?.subscribe(queueShell);
   const unsubscribeMachines = machines?.subscribe(queueShell);
+  const unsubscribeUpdates = updates?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
@@ -1963,6 +1969,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeLan?.();
     unsubscribeWork?.();
     unsubscribeMachines?.();
+    unsubscribeUpdates?.();
     devices.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();
