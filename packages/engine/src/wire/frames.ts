@@ -2474,11 +2474,22 @@ export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
  * keeps Undo too. A client reads this, never the sentence; one that knows no kind reads the
  * sentence as before.
  */
-type ConnectionRefusal = "group-unavailable" | "account-mismatch" | "identity-unavailable";
+export type ConnectionRefusal =
+  | "group-unavailable"
+  | "account-mismatch"
+  | "identity-unavailable"
+  // A fresh Connect verified the subject of an account already kept.
+  | "already-connected"
+  // Consent came back with no permission a bot could use. Both keep an older client's sentence.
+  | "nothing-granted";
 export type RefusalKind = "active-run" | "undo-blocked" | "undo-unfinished" | ConnectionRefusal;
 export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
   return (
-    kind === "group-unavailable" || kind === "account-mismatch" || kind === "identity-unavailable"
+    kind === "group-unavailable" ||
+    kind === "account-mismatch" ||
+    kind === "identity-unavailable" ||
+    kind === "already-connected" ||
+    kind === "nothing-granted"
   );
 }
 
@@ -2572,7 +2583,8 @@ export type ServerFrame =
    */
   | { t: "result"; id: string; ok: false; reason: string; taskId?: string; kind?: RefusalKind }
   | { t: "answer"; id: string; ok: true; value: unknown }
-  | { t: "answer"; id: string; ok: false; reason: string; kind?: string }
+  /** `connectionId`: with `already-connected`, the id of the account row already kept. */
+  | { t: "answer"; id: string; ok: false; reason: string; kind?: string; connectionId?: string }
   | ({ t: "shell" } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
   | {
