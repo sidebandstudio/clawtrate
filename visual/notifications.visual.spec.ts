@@ -338,7 +338,7 @@ for (const size of [WIDE, PHONE])
   test.describe(`quiet hours with the system's notifications off ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
-    test("F-204: General's quiet hours carry the mark and where to turn notifications on; From and To line up (#2921)", async ({
+    test("F-204: General's quiet hours carry the mark and where to turn notifications on; From and Until line up (#2921)", async ({
       page,
     }) => {
       const settings = await conversationSettings(page, "system-off");
@@ -349,7 +349,7 @@ for (const size of [WIDE, PHONE])
       );
       await toggle.click();
       const from = settings.getByLabel("From", { exact: true });
-      const to = settings.getByLabel("To", { exact: true });
+      const to = settings.getByLabel("Until", { exact: true });
       await expect(to).toHaveValue("08:00");
       const [a, b] = [await from.boundingBox(), await to.boundingBox()];
       // Side by side wide; at phone width one under the other, level at their left, each beside
@@ -380,7 +380,7 @@ test.describe("quiet hours", () => {
     await page.keyboard.press("Space");
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await expect(settings.getByLabel("From", { exact: true })).toHaveValue("22:00");
-    await expect(settings.getByLabel("To", { exact: true })).toHaveValue("08:00");
+    await expect(settings.getByLabel("Until", { exact: true })).toHaveValue("08:00");
     await expect(settings.getByTestId("b-announcer")).toHaveText("Quiet hours on");
     await expect
       .poll(async () => (await kept(page)).quiet)
@@ -393,7 +393,7 @@ test.describe("quiet hours", () => {
 
   test("F-203: a time changed is kept at once, as two whole numbers", async ({ page }) => {
     const settings = await conversationSettings(page, "quiet");
-    await settings.getByLabel("To", { exact: true }).fill("06:45");
+    await settings.getByLabel("Until", { exact: true }).fill("06:45");
     await expect
       .poll(async () => (await kept(page)).quiet)
       .toEqual({
@@ -401,7 +401,7 @@ test.describe("quiet hours", () => {
         from: { hour: 22, minute: 0 },
         to: { hour: 6, minute: 45 },
       });
-    await expect(settings.getByLabel("To", { exact: true })).toHaveValue("06:45");
+    await expect(settings.getByLabel("Until", { exact: true })).toHaveValue("06:45");
   });
 
   test("F-203: a change the host couldn't keep puts the row back and says so", async ({ page }) => {
@@ -428,7 +428,7 @@ test.describe("notifications on this Mac", () => {
     const mac = settings.getByRole("switch", { name: "Notifications on this Mac" });
     const quiet = settings.getByRole("switch", { name: "Quiet hours" });
     const from = settings.getByLabel("From", { exact: true });
-    const to = settings.getByLabel("To", { exact: true });
+    const to = settings.getByLabel("Until", { exact: true });
     await expect(mac).toHaveAttribute("aria-checked", "true");
     await expect(mac).toHaveAccessibleDescription(
       "Turns off system notifications here without changing your bots, tasks or quiet hours. Unread marks stay. Kept on this device.",

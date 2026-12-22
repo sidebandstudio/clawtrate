@@ -280,10 +280,14 @@ test.describe("settings sections, how they move and where they open", () => {
     const settings = await open(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
     const body = settings.locator(".b-section-body");
-    await expect(body.locator("h4.b-group")).toHaveText(["Conversation", "Notifications"]);
+    await expect(body.locator("h4.b-group, .sp-group-head h4")).toHaveText([
+      "Conversation",
+      "This Mac",
+      "Bots",
+    ]);
     await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
-    const cards = body.locator(".settings-card");
-    await expect(cards).toHaveCount(2);
+    const cards = body.locator(".settings-card, .sp-card");
+    await expect(cards).toHaveCount(3);
     const controls = body.locator("button, input");
     const inCards = cards.locator("button, input");
     await expect(controls).toHaveCount(await inCards.count());
@@ -302,14 +306,14 @@ test.describe("settings sections, how they move and where they open", () => {
       await expect(rows).toHaveCount(lines.length);
       for (const [i, [name, line]] of lines.entries()) {
         await expect(rows.nth(i)).toContainText(name);
-        await expect(rows.nth(i).locator("small")).toHaveText(line);
+        await expect(rows.nth(i).locator("small, .sp-line")).toHaveText(line);
         await expect(body.getByText(line, { exact: true })).toHaveCount(1);
       }
     };
     await check(conversation.or(notifications), [
       ["Stop a reply that runs longer than", "For replies started on this device."],
-      ["Notifications on this Mac", "System alerts for every bot and task."],
-      ["Quiet hours", "No notifications on this device between two times."],
+      ["Notifications on this Mac", "Get an alert when a bot needs you or finishes."],
+      ["Quiet hours", "Pause notifications during these hours."],
     ]);
     await expect(body.getByRole("switch", { name: /^Show (thinking|commands)$/ })).toHaveCount(0);
 

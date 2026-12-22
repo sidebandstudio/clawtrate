@@ -29,6 +29,7 @@
 //   &callspeech=on, &callbot=two …                 a call on scripted listening and voice (call-speech.ts)
 //   &speech=words, &speech=refused …                Dictate on the scripted speech source (speech.ts)
 //   &connections=on, &connections=granted …         Settings' App access on the engine (connections.ts)
+//   &paired=none                                   the engine lists no paired device
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
 import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
@@ -209,6 +210,7 @@ const bridge = createFixtureBridge(isScene(sceneName) ? sceneName : "main", {
   wifi: params.get("wifi"),
   gatewayName: params.get("gatewayName"),
   showGatewayBot: params.get("gatewaybot") === "on",
+  pairedNone: params.get("paired") === "none",
   taskModel: params.get("taskmodel"),
   desktopPictures: params.get("pictures") === "desktop",
   desktopHanded: params.get("handed") === "desktop",

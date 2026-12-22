@@ -35,7 +35,7 @@ import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
-import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
+import { NotificationsPage } from "./settings/NotificationsPage.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
@@ -814,7 +814,7 @@ export function Settings({
                 <TurnLimitRow announce={announce} />
                 <DictateSwitch announce={announce} />
               </div>
-              <QuietHoursRow announce={announce} />
+              <NotificationsPage bots={bots} connection={connection} announce={announce} />
             </div>
           ),
           foot: null,

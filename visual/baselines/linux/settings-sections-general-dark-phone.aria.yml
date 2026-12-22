@@ -7,14 +7,27 @@
   - button "About stopping a long reply"
   - text: For replies started on this device.
   - spinbutton "Stop a reply that runs longer than minutes": "50"
-  - heading "Notifications" [level=4]
-  - text: Notifications on this Mac
-  - button "About Notifications on this Mac"
-  - text: System alerts for every bot and task.
-  - switch "Notifications on this Mac" [checked]
-  - text: Quiet hours
-  - button "About Quiet hours"
-  - text: No notifications on this device between two times.
-  - switch "Quiet hours"
+  - group "This Mac":
+    - heading "This Mac" [level=4]
+    - text: Notifications on this Mac
+    - button "About Notifications on this Mac"
+    - text: Get an alert when a bot needs you or finishes.
+    - switch "Notifications on this Mac" [checked]
+    - text: Quiet hours
+    - button "About Quiet hours"
+    - text: Pause notifications during these hours.
+    - switch "Quiet hours"
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - text: Juniper
+    - switch "Juniper" [checked]
+    - text: Marlow
+    - switch "Marlow" [checked]
+    - text: Otto
+    - switch "Otto" [checked]
+    - text: Pip
+    - switch "Pip" [checked]
+    - text: Quartermaster of the Family Calendar and Errands
+    - switch "Quartermaster of the Family Calendar and Errands" [checked]
   - status
 - status

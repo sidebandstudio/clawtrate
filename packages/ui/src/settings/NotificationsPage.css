@@ -1,0 +1,64 @@
+/* Settings › Notifications (NotificationsPage.tsx), on the shared parts (parts.css). Colours are the
+   theme's. */
+
+/* Under General, until it is its own page: the page's groups after General's card. */
+.settings-general > .notifications-page {
+  margin-top: 28px;
+}
+
+/* A bot's face in place of a row's icon. */
+.notifications-page .sp-icon:has(> .avatar) {
+  width: 32px;
+}
+
+.notifications-page .sp-icon > .avatar {
+  width: 32px;
+  height: 32px;
+}
+
+/* An "i" opened inside a card, under its row. */
+.notifications-page .sp-card > .info-tip-card {
+  margin: 0 22px 14px;
+  border-top: 0;
+}
+
+/* Quiet hours' times, under its name, past its icon. */
+.notifications-page .sp-card > .quiet-hours-times {
+  margin: 0;
+  padding: 0 22px 16px 57px;
+  border-top: 0;
+}
+
+/* Off on this device: the rows it turns off read as off. */
+.notifications-page[data-off] .sp-row:has(.b-switch:disabled) .sp-title {
+  color: var(--text-muted);
+}
+
+.notifications-page .sp-group > .form-error {
+  margin: 10px 2px 0;
+}
+
+/* A bot's switch that couldn't be kept says so under its row. */
+.notifications-page .sp-card > .b-field-error {
+  margin: 0;
+  padding: 0 22px 14px 68px;
+  border-top: 0;
+}
+
+@media (max-width: 687px) {
+  .notifications-page .sp-card > .info-tip-card {
+    margin-inline: 16px;
+  }
+
+  .notifications-page .sp-card > .b-field-error {
+    padding-inline: 16px;
+  }
+
+  /* The two times stack, their fields one under the other (bots.css lines each up). */
+  .notifications-page .sp-card > .quiet-hours-times {
+    display: grid;
+    grid-template-columns: max-content max-content;
+    justify-content: start;
+    padding: 0 16px 16px;
+  }
+}
