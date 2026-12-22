@@ -1479,6 +1479,15 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     version: 86,
     sql: `ALTER TABLE items ADD COLUMN files_read_json TEXT;`,
   },
+  {
+    version: 87,
+    // A bot this engine dropped in a move whose home hasn't yet confirmed it arrived (`move.ts`).
+    // No earlier row says: no released build moved a bot.
+    sql: `
+      ALTER TABLE bots ADD COLUMN arrival_unconfirmed INTEGER NOT NULL DEFAULT 0
+        CHECK (arrival_unconfirmed IN (0, 1));
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

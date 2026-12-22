@@ -1,6 +1,7 @@
 // Moving this computer's bots to the engine it joined (#2535), from Settings › Computers. On this
 // computer: Move bots, Choose, a move waiting for that engine to allow it, one going, one stopped
-// with the engine's words and Move again, and one that went. On the engine the bots go to: letting
+// with the engine's words and Move again, one that went, and one that went but for a bot removed
+// on the computer this one joined. On the engine the bots go to: letting
 // a computer that joined it, linked while its move waits, bring some of its bots. The engine's frames are the test's, shaped as the
 // engine's shell carries them. Every name is made up.
 import { test, type Page } from "@playwright/test";
@@ -18,6 +19,7 @@ import {
 
 const CHANGED = "That bot changed while it moved, so it stayed here. Move it again to finish.";
 const TURNED_OFF = "Running a bot on another computer isn't turned on yet.";
+const STOPPED = "The move stopped on this computer. Move the bots again to finish.";
 
 type Fixture = {
   invoke(command: { type: string }): Promise<unknown>;
@@ -169,6 +171,39 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("moved"));
         await sheet.getByRole("button", { name: "Done" }).click();
         await expect(sheet).toHaveCount(0);
+      });
+
+      test("F-713 #4464: Move again leaves out a bot removed on the computer this one joined, and the rest go", async ({
+        page,
+      }) => {
+        const bots = [
+          { id: "juniper", name: "Juniper" },
+          { id: "otto", name: "Otto" },
+          { id: "pip", name: "Pip" },
+        ];
+        const stopped = {
+          id: "move-0",
+          bots,
+          moved: 1,
+          state: "stopped",
+          reason: STOPPED,
+        } as const;
+        const settings = await open(page, theme, { joined: true, move: stopped });
+        await settings.getByRole("button", { name: /^Move bots/ }).click();
+        const sheet = page.getByTestId("move-bots");
+        await sheet.getByRole("button", { name: "Move again" }).click();
+        expect((await asked(page)).at(-1)).toEqual({ type: "moveBots", botIds: ["otto", "pip"] });
+
+        // Otto had left here, and a person there removed it since: its move ends, and Pip goes.
+        const left = [{ ...bots[1]!, removedThere: true as const }, bots[2]!];
+        await said(page, { id: "move-1", bots: left, moved: 2, state: "moved" });
+        await expect(sheet.getByText("1 bot is on the computer this one joined")).toBeVisible();
+        const rows = sheet.getByTestId("move-bot");
+        await expect(rows.nth(0)).toHaveText(
+          "OttoOtto was removed on the computer this one joined.",
+        );
+        await expect(rows.nth(1)).toHaveText("PipMoved");
+        await picture(page, name("removed"));
       });
 
       test("F-713 #2535: the engine the bots go to lets a computer that joined it bring some", async ({
