@@ -596,6 +596,22 @@ describe("a start after the engine moved to another port", () => {
     ]);
   });
 
+  it("#4124: the app opens on it at its new port even when that can't be saved", async () => {
+    const at = mac();
+    const first = await background(at.home);
+    const opened = await start(at);
+    await connected(opened.client!);
+    const [device] = await first.devices();
+    await opened.quit();
+    await first.close();
+    const moved = await again(at, first.port);
+    const { load } = sealedComputerStore(at.kept, fakeBox());
+    const next = await start(at, { store: { load, save: async () => false } });
+    await connected(next.client!);
+    expect(next.here.status()).toMatchObject({ joined: true, offer: null });
+    expect(await moved.devices()).toMatchObject([{ id: device!.id }]);
+  });
+
   it("#4124: one added with a typed code is joined again in its place, by its name, and its old device goes", async () => {
     const at = mac();
     await ownWithABot(at);
@@ -2537,6 +2553,53 @@ describe("what the person can do about this Mac's background engine", () => {
     // The session for the address it left is ended over the new one.
     await vi.waitFor(async () => expect(await moved.devices()).toHaveLength(1));
   });
+
+  it.each(["is refused", "throws"])(
+    "#4124: Remove whose save %s changes nothing: the session stays through the list's next save, and Remove then works",
+    async (how) => {
+      const at = mac();
+      const engine = await background(at.home);
+      const kept = sealedComputerStore(at.kept, fakeBox());
+      let full = false;
+      const { here, client, quit } = await start(at, {
+        store: {
+          load: kept.load,
+          save: async (list) => {
+            if (!full) return kept.save(list);
+            if (how === "throws") throw new Error("The disk is full.");
+            return false;
+          },
+        },
+      });
+      await connected(client!);
+      const [device] = await engine.devices();
+      const { press, restarts } = presses(here);
+      // What the rest of the app read at its start: no other computer.
+      const list = await here.store.load();
+      full = true;
+      expect(await press.remove(drawn(here))).toEqual({ kind: "failed" });
+      expect(restarts()).toBe(0);
+      expect(here.status()).toMatchObject({ joined: true, offer: null });
+      full = false;
+      expect(await here.store.save(list)).toBe(true);
+      expect(await keptAt(at)).toMatchObject([{ device: { id: device!.id } }]);
+      // The engine restarts: the app connects again, on the same session.
+      await engine.close();
+      await until(client!.store, (state) => state.connection.status !== "connected");
+      const again = await background(at.home, { port: engine.port });
+      await connected(client!);
+      expect(await again.devices()).toMatchObject([{ id: device!.id }]);
+      expect(await press.remove(drawn(here))).toEqual({ kind: "done" });
+      expect(restarts()).toBe(1);
+      expect(await again.devices()).toEqual([]);
+      expect(await keptAt(at)).toEqual([]);
+      await quit();
+      expect((await start(at)).here.status()).toMatchObject({
+        joined: false,
+        offer: "computer-removed",
+      });
+    },
+  );
 
   it("#4124: Remove lets go of the earlier sessions there too, which the session in use was still to end", async () => {
     const at = mac();

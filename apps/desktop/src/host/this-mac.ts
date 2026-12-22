@@ -595,23 +595,33 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   /**
    * Keeps `next` as this module's session there, or none, in place of `before`, beside the other
    * computers. Before the list is handed, in the file where `before` was, as any computer connected
-   * again.
+   * again. When it can't be written, everything is as it was.
    */
   const keep = (next: KeptComputer | null, before: KeptComputer | null = held) =>
     inTurn(async () => {
       const out = (kept: KeptComputer) => isHeld(kept) || kept.device.id === before?.device.id;
       const all = (handed ? others : null) ?? listOf(await store.load());
       const list = all.filter((kept) => !out(kept));
+      const was = { held, others };
+      const given = handed;
       held = next;
-      if (!handed) {
-        const at = all.findIndex(out);
-        return store.save(
-          listed(next === null ? list : list.toSpliced(at < 0 ? list.length : at, 0, next)),
-        );
+      if (given) others = list;
+      const at = all.findIndex(out);
+      let saved = false;
+      try {
+        saved = await (given
+          ? write(list)
+          : store.save(
+              listed(next === null ? list : list.toSpliced(at < 0 ? list.length : at, 0, next)),
+            ));
+      } finally {
+        if (!saved) {
+          // Unless the start said meanwhile that the session is the list's.
+          if (held === next) held = was.held;
+          others = was.others;
+        }
       }
-      others = list;
-      const saved = await write(list);
-      if (saved && before !== null && !isHeld(before)) replaced.add(before.device.id);
+      if (saved && given && before !== null && !isHeld(before)) replaced.add(before.device.id);
       return saved;
     });
 
@@ -742,11 +752,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       device,
       engineId: id,
     };
-    const wasHeld = held;
     const saved = outcome.engineId === id && (await keep(kept, before).catch(() => false)) === true;
     if (!saved) {
       // A session nobody could use again is let go of, so the engine lists no device for it.
-      held = wasHeld;
       status.offer = "unfinished";
       return letGo();
     }
@@ -872,8 +880,12 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     if (before !== held) return;
     const note = notes.read(found.engineId);
     // The app's own code named no address, so the engine lets that session in where it listens now.
-    if (note?.device === before.device.id)
-      return void (await keep({ ...before, host: `127.0.0.1:${found.port}` }).catch(() => false));
+    if (note?.device === before.device.id) {
+      const here = { ...before, host: `127.0.0.1:${found.port}` };
+      // Not kept, it is still where the engine listens now: this start opens on it there.
+      if (!(await keep(here).catch(() => false)) && held === before) held = here;
+      return;
+    }
     // A typed code's session is for its one address. A new one takes its place, by one try.
     if (note?.session === "trying") return void (status.offer = "unfinished");
     if (found.version === unspoken) return;
