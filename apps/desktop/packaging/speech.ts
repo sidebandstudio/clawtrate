@@ -8,6 +8,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { APP_ID } from "../src/main/identity.ts";
+import { checkUniversal } from "./mac-slices.ts";
 
 export const SPEECH_FILE = "ClawtrateSpeech";
 export const SPEECH_ID = `${APP_ID}.speech`;
@@ -151,7 +152,7 @@ export function checkSpeech(app: string): void {
   const stat = lstatSync(file);
   if (!stat.isFile() || !(stat.mode & 0o100))
     throw new Error(`${SPEECH_FILE} is not an executable file.`);
-  execFileSync("/usr/bin/lipo", [file, "-verify_arch", "arm64", "x86_64"]);
+  checkUniversal(file);
   execFileSync("codesign", ["--verify", "--strict", "--all-architectures", file]);
   const binary = readFileSync(file);
   for (const [key, text] of Object.entries({ CFBundleIdentifier: SPEECH_ID, ...USAGE_STRINGS }))
