@@ -125,23 +125,26 @@ export const messageBot = defineTool({
       const turnId = asked.firstTurnId;
       // Found, its first turn may have ended already: the answer is the record's, with no wait. Not
       // one whose reply has a turn of its own here, behind this one, which carries on from it.
-      if (asked.found && !hasItsTurn(context, asked.taskId)) ended = endedOf(context, turnId);
-      // Found and coming back here by itself, its reply starts a turn that carries on from it:
-      // waited for too, it would be answered twice.
-      waited = ended === undefined && release !== undefined && !asked.comesBack;
+      const carriedOn = asked.found === true && hasItsTurn(context, asked.taskId);
+      if (asked.found && !carriedOn) ended = endedOf(context, turnId);
+      // Found and coming back here by itself, or back already, its reply starts a turn that carries
+      // on from it: waited for too, it would be answered twice.
+      waited = ended === undefined && release !== undefined && !asked.comesBack && !carriedOn;
       // One the first call's wait gave up on is this call's to give, and comes back only once.
       if (asked.found && (waited || ended !== undefined)) {
         context.commit("handoff.take", { taskId: asked.taskId });
       }
       if (waited) {
         // Its first turn's end, or that turn cancelled before it started (by a Stop of this turn).
-        // A Stop of this call's own run ends the wait too. That run ending as it should doesn't: a
-        // helper of the bot's can still be waiting in the background then.
+        // The run limit stopping this call's own run ends the wait too, as it leaves the other bot
+        // at work. A person's Stop reaches that bot as well, so the wait sees what became of it. The
+        // run ending as it should ends nothing: a helper can still be waiting in the background.
         ended = await context.nextEvent(
           (event) =>
             ((event.kind === "turn.ended" || event.kind === "turn.cancelled") &&
               event.payload.turnId === turnId) ||
             (event.kind === "turn.stopping" &&
+              event.payload.reason === "limit" &&
               context.turnId !== undefined &&
               event.payload.turnId === context.turnId) ||
             personWrote(context, event),

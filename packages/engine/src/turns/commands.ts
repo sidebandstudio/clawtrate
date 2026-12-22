@@ -870,15 +870,26 @@ function repliedBack(
   if (handoff.tool === "start_task") {
     return { events: taskResult(state, handoff, turn, newId, answerIds), effects: [] };
   }
-  if (handoff.replyLate) return { events: lateReply(state, handoff, turn, newId), effects: [] };
+  if (handoff.replyLate || (handoff.gaveUp && isStopping(state, handoff))) {
+    return { events: lateReply(state, handoff, turn, newId), effects: [] };
+  }
   if (!handoff.replyBack) return none;
   return sentBack(state, handoff, turn, newId);
+}
+
+/** Whether the run that made the handoff's call, or a retry of it, is being stopped. */
+function isStopping(state: StateView, { sourceTaskId, sourceTurnId }: Handoff): boolean {
+  const turn = state.runningTurn(sourceTaskId);
+  return (
+    turn?.stopRequested === true && [turn.id, ...retriedTurns(state, turn)].includes(sourceTurnId)
+  );
 }
 
 /**
  * The reply of `turn`, its handoff's first, sent to the task that started it as a message from the
  * bot it went to, keeping the task it came from, which starts a turn there. Nothing for a turn with
- * no words, a task that is gone or archived, or one whose bot can't run.
+ * no words, a task that is gone or archived, or one whose bot can't run. One whose call its program
+ * gave up is still shown there when it can't start a turn (`lateReply`).
  */
 export function sentBack(
   state: StateView,
@@ -889,16 +900,18 @@ export function sentBack(
   const none = { events: [], effects: [] };
   const source = state.task(handoff.sourceTaskId);
   if (source === undefined || source.archivedAt !== null) return none;
+  const late = () => ({ events: lateReply(state, handoff, turn, newId), effects: [] });
   // A retry waits there: a turn of the reply's own would cancel it. The retry is given it instead.
-  if (state.pendingRetries({ taskId: source.id }).length > 0) {
-    return { events: lateReply(state, handoff, turn, newId), effects: [] };
-  }
-  if (whyNotRunnable(state, source) !== undefined) return none;
+  if (state.pendingRetries({ taskId: source.id }).length > 0) return late();
+  if (whyNotRunnable(state, source) !== undefined) return handoff.gaveUp ? late() : none;
   const reply = cutAtWord(
     replyWords(state.messageBotReply(source.id, turn.taskId)),
     MAX_REPLY_CHARS,
   );
-  if (reply === "" || whyCommandRefused(state, source.botId, reply) !== undefined) return none;
+  if (reply === "") return none;
+  if (whyCommandRefused(state, source.botId, reply) !== undefined) {
+    return handoff.gaveUp ? late() : none;
+  }
   return sendToTask(state, source.id, reply, newId, {
     fromBot: handoff.botId,
     fromTask: turn.taskId,

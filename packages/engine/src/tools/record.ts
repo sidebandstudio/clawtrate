@@ -378,7 +378,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
    * program gave the call up: while that turn goes on, with no Stop asked for, the reply starts a
    * turn there (`starts`), as one that was not waited for does, and under the same rule: never for
    * a turn that itself answers a reply. One that came already, its task's first turn finished,
-   * comes back now.
+   * comes back now, unless it is back there already.
    */
   "handoff.late"(state, command, newId) {
     const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
@@ -399,8 +399,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
         effects: [],
       };
     }
-    if (first?.status !== "finished") return NONE;
-    if (starts) return sentBack(state, handoff, first, newId);
+    if (first?.status !== "finished" || cameBack(state, handoff) !== undefined) return NONE;
+    if (starts) return sentBack(state, { ...handoff, gaveUp: true }, first, newId);
     return { events: lateReply(state, handoff, first, newId), effects: [] };
   },
 

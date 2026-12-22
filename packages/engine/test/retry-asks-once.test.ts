@@ -154,6 +154,12 @@ function retried() {
   };
   return {
     record: () => record,
+    /** Changes a kept row, as an earlier choice of the person's left it. */
+    write: (sql: string) => {
+      const other = new DatabaseSync(path);
+      other.exec(sql);
+      other.close();
+    },
     ok,
     call,
     ada,
@@ -541,5 +547,84 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
     expect(messages.filter((message) => message.fromBot === "bo")).toMatchObject([
       { text: "Build 41.", fromTask: bo!.id },
     ]);
+  });
+});
+
+describe("the reply to a call its program gave up (#4259)", () => {
+  const input = { bot: "Bo", message: ASK, wait: true };
+  /** Ada's run, still going on after its program gave up its waiting call to Bo. */
+  const gaveUp = async () => {
+    const e = retried();
+    const a = e.ada();
+    const cut = new AbortController();
+    const call = e.call(a.taskId, a.turnId, messageBot, input, cut.signal);
+    cut.abort();
+    await call;
+    return { e, a, bo: e.started("bo")[0]!.id };
+  };
+  /** Bo's replies in Ada's chat, and how many runs her task has had. */
+  const chat = (e: ReturnType<typeof retried>, taskId: string) => {
+    const { messages, turns } = e.record().snapshot(taskId);
+    const replies = messages.filter((message) => message.fromBot === "bo");
+    return { replies: replies.map((message) => message.text), runs: turns.length };
+  };
+
+  it("#4259: a reply that comes while the run is being stopped comes back with no run", async () => {
+    const { e, a, bo } = await gaveUp();
+    e.ok("turn.limit", { turnId: a.turnId });
+    e.end(bo, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual({ replies: ["Build 41."], runs: 1 });
+    e.ok("turn.end", { turnId: a.turnId, status: "stopped" });
+    expect(chat(e, a.taskId)).toEqual({ replies: ["Build 41."], runs: 1 });
+  });
+
+  it("#4259: a stop of a later run leaves the reply its own run", async () => {
+    const { e, a, bo } = await gaveUp();
+    e.ok("turn.end", { turnId: a.turnId, status: "finished" });
+    e.ok("message.send", { taskId: a.taskId, text: "And the pictures?" });
+    const later = e.record().snapshot(a.taskId).turns.at(-1)!.id;
+    e.ok("turn.begin", { turnId: later, subscriptionId: "codex" });
+    e.ok("turn.limit", { turnId: later });
+    e.end(bo, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toEqual({ replies: ["Build 41."], runs: 3 });
+  });
+
+  it.each([
+    [
+      "its bot has no subscription chosen",
+      "UPDATE bots SET subscription_chosen = 0 WHERE id = 'ada'",
+      "Build 41.",
+    ],
+    [
+      "it starts with a command its bot's agent doesn't take",
+      `UPDATE bots SET agent = 'copilot', subscription = 'copilot', model = 'one',
+         model_subscription = 'copilot' WHERE id = 'ada'`,
+      "/build 41",
+    ],
+  ])("#4259: a reply that can't start a run is still in the chat: %s", async (_, change, reply) => {
+    const { e, a, bo } = await gaveUp();
+    e.write(change);
+    e.end(bo, "finished", reply);
+    expect(chat(e, a.taskId)).toEqual({ replies: [reply], runs: 1 });
+  });
+
+  it("#4259: a reply that has its own run already is left to it, and comes to the chat once", async () => {
+    const e = retried();
+    const a = e.ada();
+    void e.call(a.taskId, a.turnId, messageBot, input);
+    const bo = e.started("bo")[0]!.id;
+    e.limit(a.turnId);
+    const retryTurn = e.retry(a.turnId);
+    // Bo is done just as the retry's program gives the call up: the reply starts a run behind it.
+    e.end(bo, "finished", "Build 41.");
+    e.ok("handoff.late", { taskId: bo, gaveUpIn: retryTurn });
+    const once = { replies: ["Build 41."], runs: 3 };
+    expect(chat(e, a.taskId)).toEqual(once);
+
+    const cut = new AbortController();
+    const again = e.call(a.taskId, retryTurn, messageBot, input, cut.signal);
+    cut.abort();
+    expect(await again).toEqual({ text: `Started task ${bo} of Bo.` });
+    expect(chat(e, a.taskId)).toEqual(once);
   });
 });
