@@ -493,6 +493,11 @@ export interface Exchange {
   asked: number;
   /** Where the page before this one ends (`before`); null when there is none. */
   earlier: ExchangePlace | null;
+  /**
+   * On the first page alone: the two bots said more before that, from before the engine kept which
+   * turn started a task, which isn't in the exchange. It is still in the other bot's tasks.
+   */
+  older?: true;
 }
 
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */

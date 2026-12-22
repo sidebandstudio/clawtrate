@@ -55,7 +55,8 @@
 
 .exchange-from time,
 .exchange-cut,
-.exchange-gone {
+.exchange-gone,
+.exchange-older {
   font-size: var(--text-sm);
   color: var(--text-muted);
 }
@@ -133,6 +134,10 @@
 .exchange-earlier {
   display: block;
   margin: 0 auto var(--space-5);
+}
+
+.exchange-older {
+  margin: 0 0 var(--space-5);
 }
 
 .exchange-failed {
