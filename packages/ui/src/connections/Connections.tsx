@@ -4,7 +4,7 @@
 // whose identity isn't confirmed offers nothing. A switch acts as it is pressed.
 
 import type { Bot, GoogleAbility, GoogleAccount, HelloStamp } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { BackIcon, HistoryIcon, MoreIcon } from "../icons.tsx";
@@ -12,6 +12,7 @@ import type { SectionView } from "../bots/AccountsSection.tsx";
 import {
   AccountPage,
   AccountsDialog,
+  DraftsOffConfirm,
   landOnTab,
   MoreDialog,
   RemoveConfirm,
@@ -19,7 +20,8 @@ import {
 import { ActivityPage, ActivityFilter } from "./ActivityPage.tsx";
 import { connectionPage, ConnectionsList } from "./ConnectionsList.tsx";
 import { GoogleMark } from "./parts.tsx";
-import { ABILITY_WORDS, ACCESS_WORDS, changeFailed, holds } from "./words.ts";
+import { SendAskOffered } from "./SendRow.tsx";
+import { ABILITY_WORDS, ACCESS_WORDS, allowedFor, changeFailed, holds, sendOf } from "./words.ts";
 import "./connections.css";
 
 /** The section's page: the list, one connection's (by its provider), or Activity. */
@@ -28,7 +30,12 @@ type Page =
   | { page: "account"; provider: "google"; id: string }
   | { page: "activity" };
 /** What is open over the account's page. */
-type Over = "accounts" | "more" | { remove: { accountId: string; botId: string } } | null;
+type Over =
+  | "accounts"
+  | "more"
+  | { remove: { accountId: string; botId: string } }
+  | { draftsOff: { accountId: string; botId: string; reviewed: number } }
+  | null;
 /** Where an action was asked, and so where what it answered shows: an account, or a bot there. */
 type Scope = { accountId: string; botId?: string };
 
@@ -60,6 +67,7 @@ export function useConnectionsSection({
   const reviewed = state.connections?.reviewed ?? 0;
   const { gatewayId, target, hello } = state.connection;
   const stamp: HelloStamp = { gatewayId, target, hello };
+  const sendOffered = useContext(SendAskOffered);
 
   const [page, setPage] = useState<Page>({ page: "list" });
   // The account a page was opened on stays its account while it is listed; while it isn't, the
@@ -102,13 +110,27 @@ export function useConnectionsSection({
 
   // A dialog stays only while what it acts on is there: a Remove whose bot no longer holds
   // anything on its account goes, sending nothing.
-  const removeAsked = over !== null && typeof over === "object" ? over.remove : null;
+  const removeAsked =
+    over !== null && typeof over === "object" && "remove" in over ? over.remove : null;
   const removeHeld =
     removeAsked !== null &&
     accounts.some((each) => each.id === removeAsked.accountId && holds(each, removeAsked.botId));
   useEffect(() => {
     if (removeAsked && !removeHeld) setOver(null);
   }, [removeAsked, removeHeld]);
+
+  // The same for drafts and sending: only while both are still on there.
+  const draftsAsked =
+    over !== null && typeof over === "object" && "draftsOff" in over ? over.draftsOff : null;
+  const draftsAccount = accounts.find((each) => each.id === draftsAsked?.accountId);
+  const draftsHeld =
+    draftsAsked !== null &&
+    draftsAccount !== undefined &&
+    allowedFor(draftsAccount, draftsAsked.botId).includes("draft") &&
+    sendOf(draftsAccount, draftsAsked.botId) === "ask";
+  useEffect(() => {
+    if (draftsAsked && !draftsHeld) setOver(null);
+  }, [draftsAsked, draftsHeld]);
 
   /**
    * Another page, with the keyboard on its title; back to the list, on the row or button that
@@ -166,6 +188,11 @@ export function useConnectionsSection({
     if (busy || !account || !bot) return;
     const { id: connectionId } = account;
     const { id: to, name } = bot;
+    // Off for drafts takes sending with it: ask first, on what the owner sees now.
+    if (sendOffered && ability === "draft" && on && sendOf(account, to) === "ask") {
+      setOver({ draftsOff: { accountId: connectionId, botId: to, reviewed } });
+      return;
+    }
     void run(
       () =>
         bridge.invoke({
@@ -178,6 +205,44 @@ export function useConnectionsSection({
           stamp,
         }),
       `${ABILITY_WORDS[ability].name} ${on ? "off" : "allowed"} for ${name}`,
+      { accountId: connectionId, botId: to },
+    );
+  };
+  const draftsOff = () => {
+    if (busy || !draftsAsked) return;
+    const { accountId, botId: to, reviewed: seen } = draftsAsked;
+    const name = bots.find((each) => each.id === to)?.name ?? ACCESS_WORDS.removedBot;
+    setOver(null);
+    void run(
+      () =>
+        bridge.invoke({
+          type: "setGoogleAccess",
+          connectionId: accountId,
+          botId: to,
+          abilities: ["draft"],
+          mode: "off",
+          reviewed: seen,
+          stamp,
+        }),
+      `${ABILITY_WORDS.draft.name} and ${ACCESS_WORDS.send} off for ${name}`,
+      { accountId, botId: to },
+    );
+  };
+  const chooseSend = (mode: "off" | "ask", seen: number) => {
+    if (busy || !account || !bot) return;
+    const { id: connectionId } = account;
+    const { id: to, name } = bot;
+    void run(
+      () =>
+        bridge.invoke({
+          type: "setGoogleSend",
+          connectionId,
+          botId: to,
+          mode,
+          reviewed: seen,
+          stamp,
+        }),
+      `${ACCESS_WORDS.send} ${mode === "ask" ? "set to Ask" : "off"} for ${name}`,
       { accountId: connectionId, botId: to },
     );
   };
@@ -255,6 +320,15 @@ export function useConnectionsSection({
             bot={bot}
             busy={busy}
             answer={answer}
+            send={
+              sendOffered
+                ? {
+                    canAsk: state.connection.googleMail === true,
+                    reviewed,
+                    onChoose: chooseSend,
+                  }
+                : null
+            }
             onBot={setBotId}
             onToggle={toggle}
             onSwitch={() => setOver("accounts")}
@@ -278,6 +352,18 @@ export function useConnectionsSection({
               onChoose={(id) => go({ page: "account", provider: "google", id })}
               onRemove={() => bot && setOver({ remove: { accountId: account.id, botId: bot.id } })}
               onClose={() => setOver(null)}
+            />
+          )}
+          {draftsAsked && draftsHeld && (
+            <DraftsOffConfirm
+              bot={
+                bots.find((each) => each.id === draftsAsked.botId)?.name ?? ACCESS_WORDS.removedBot
+              }
+              address={draftsAccount.address}
+              busy={busy}
+              fallbackFocus={moreButton}
+              onTurnOff={draftsOff}
+              onCancel={() => setOver(null)}
             />
           )}
           {removeAsked && removeHeld && (

@@ -9,6 +9,7 @@ import {
   useId,
   useLayoutEffect,
   useRef,
+  type ComponentProps,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
@@ -16,15 +17,7 @@ import {
 import { Avatar } from "../Avatar.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { Confirm, Dialog } from "../bots/Dialog.tsx";
-import {
-  CheckIcon,
-  CloseIcon,
-  EditIcon,
-  LockIcon,
-  PersonIcon,
-  SendIcon,
-  ShieldIcon,
-} from "../icons.tsx";
+import { CheckIcon, CloseIcon, EditIcon, LockIcon, PersonIcon, ShieldIcon } from "../icons.tsx";
 import {
   SettingsCard,
   SettingsGroup,
@@ -33,6 +26,7 @@ import {
   SettingsSwitchRow,
 } from "../settings/parts.tsx";
 import { CalendarMark, GmailMark, GoogleMark } from "./parts.tsx";
+import { SendRow, SendUnavailable } from "./SendRow.tsx";
 import {
   ABILITY_ORDER,
   ABILITY_WORDS,
@@ -40,7 +34,8 @@ import {
   allowedFor,
   holds,
   renewFor,
-  SEND_ASK_OFFERED,
+  mayAsk,
+  sendOf,
 } from "./words.ts";
 
 const ICONS: Record<GoogleAbility, ReactNode> = {
@@ -63,6 +58,7 @@ export function AccountPage({
   bot,
   busy,
   answer,
+  send,
   onBot,
   onToggle,
   onSwitch,
@@ -75,6 +71,8 @@ export function AccountPage({
   bot: Bot | undefined;
   busy: boolean;
   answer: string | null;
+  /** The choice of Off or Ask for sending; none while this app doesn't offer it. */
+  send: Pick<ComponentProps<typeof SendRow>, "canAsk" | "reviewed" | "onChoose"> | null;
   onBot: (botId: string) => void;
   onToggle: (ability: GoogleAbility, on: boolean) => void;
   onSwitch: () => void;
@@ -159,7 +157,11 @@ export function AccountPage({
                   </div>
                 );
               })}
-              <SendRow />
+              {send ? (
+                <SendRow account={account} bot={bot} busy={busy} {...send} />
+              ) : (
+                <SendUnavailable />
+              )}
             </SettingsCard>
           </div>
           {holds(account, bot.id) ? (
@@ -169,7 +171,7 @@ export function AccountPage({
           ) : (
             <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
           )}
-          {SEND_ASK_OFFERED && (
+          {send && (mayAsk(account, send.canAsk) || sendOf(account, bot.id) === "ask") && (
             <p className="cx-line cx-lock">
               <LockIcon />
               {ACCESS_WORDS.approveLine}
@@ -213,15 +215,6 @@ export function AccountPage({
         {permissions}
       </div>
     </SettingsPage>
-  );
-}
-
-/** Send email: Off, and not offered yet. */
-export function SendRow() {
-  return (
-    <SettingsRow icon={<SendIcon />} title={ACCESS_WORDS.send} line={ACCESS_WORDS.sendLine}>
-      {ACCESS_WORDS.off}
-    </SettingsRow>
   );
 }
 
@@ -500,6 +493,35 @@ export function RemoveConfirm({
       busy={busy}
       fallbackFocus={fallbackFocus}
       onAction={onRemove}
+      onCancel={onCancel}
+    />
+  );
+}
+
+/** The question before Save drafts goes off for a bot that may ask to send: both go. */
+export function DraftsOffConfirm({
+  bot,
+  address,
+  busy,
+  fallbackFocus,
+  onTurnOff,
+  onCancel,
+}: {
+  bot: string;
+  address: string;
+  busy: boolean;
+  fallbackFocus: RefObject<HTMLElement | null>;
+  onTurnOff: () => void;
+  onCancel: () => void;
+}) {
+  return (
+    <Confirm
+      title={ACCESS_WORDS.draftsOffTitle}
+      text={ACCESS_WORDS.draftsOffBody(bot, address)}
+      action={ACCESS_WORDS.draftsOffAction}
+      busy={busy}
+      fallbackFocus={fallbackFocus}
+      onAction={onTurnOff}
       onCancel={onCancel}
     />
   );

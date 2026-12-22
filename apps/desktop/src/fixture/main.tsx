@@ -29,9 +29,17 @@
 //   &callspeech=on, &callbot=two …                 a call on scripted listening and voice (call-speech.ts)
 //   &speech=words, &speech=refused …                Dictate on the scripted speech source (speech.ts)
 //   &connections=on, &connections=granted …         Settings' Connections on the engine (connections.ts)
+//   &sendchoice=on, &sendchoice=elsewhere         Off or Ask for a bot's email there (connections.ts)
 
 import type { HapticKind, ThermalState } from "@clawtrate/core";
-import { App, BridgeProvider, requestUsagePage, rosterKey, rosterScope } from "@clawtrate/ui";
+import {
+  App,
+  BridgeProvider,
+  requestUsagePage,
+  rosterKey,
+  rosterScope,
+  SendAskOffered,
+} from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AvatarSheet } from "./avatars.tsx";
@@ -298,7 +306,9 @@ if (isEngineUpdateScene(engineScene))
 // The engine owner's Google accounts in Settings' Connections (`connections=`).
 const connectionsName = params.get("connections");
 if (isConnectionsScene(connectionsName))
-  bridge.setState((state) => connectionsScene(connectionsName, state));
+  bridge.setState((state) =>
+    connectionsScene(connectionsName, state, params.get("sendchoice") === "on"),
+  );
 // Past calls with the open task's bot (`calls=`), on an engine that keeps them.
 if (params.has("calls"))
   bridge.setState((state) =>
@@ -336,11 +346,13 @@ createRoot(document.getElementById("root")!).render(
       {params.get("sheet") === "avatars" ? (
         <AvatarSheet />
       ) : (
-        <App
-          info={bridge.info}
-          onUnreadCount={(count) => (bridge.badge = count)}
-          windowMenu={onWindows ? windowMenu : undefined}
-        />
+        <SendAskOffered value={params.has("sendchoice")}>
+          <App
+            info={bridge.info}
+            onUnreadCount={(count) => (bridge.badge = count)}
+            windowMenu={onWindows ? windowMenu : undefined}
+          />
+        </SendAskOffered>
       )}
     </BridgeProvider>
   </StrictMode>,

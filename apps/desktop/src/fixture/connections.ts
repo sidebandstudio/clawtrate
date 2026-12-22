@@ -14,6 +14,10 @@
 //   quiet         as on, with no attempts today
 //   unreadable    as granted, with club's attempts unreadable
 //   alone         desk alone, with only Otto allowed something on it
+//   asking        as on, with Pip allowed to save drafts and set to ask before sending on desk
+//   asked         as on, with Pip set to ask before sending before Pip last changed
+// `&sendchoice=on` offers the choice of Off or Ask for sending email, as the engine does to its owner
+// on its own computer; `&sendchoice=elsewhere` as the engine does to anyone else.
 
 import type {
   BridgeCommand,
@@ -36,6 +40,8 @@ const SCENES = [
   "quiet",
   "unreadable",
   "alone",
+  "asking",
+  "asked",
 ] as const;
 export type ConnectionsScene = (typeof SCENES)[number];
 
@@ -77,7 +83,11 @@ const EVERY_BOT: GoogleAccount["bots"] = [
   { botId: "quartermaster", allowed: ["calendar-read"], renew: [], stored: true },
 ];
 
-export function connectionsScene(scene: ConnectionsScene, state: ClawtrateState): ClawtrateState {
+export function connectionsScene(
+  scene: ConnectionsScene,
+  state: ClawtrateState,
+  googleMail: boolean,
+): ClawtrateState {
   failing = scene === "failing";
   reads = scene === "quiet" ? "none" : scene === "unreadable" ? "unreadable" : "two";
   const desk: GoogleAccount =
@@ -87,17 +97,29 @@ export function connectionsScene(scene: ConnectionsScene, state: ClawtrateState)
         ? { ...DESK, bots: EVERY_BOT }
         : scene === "reconnect"
           ? { ...DESK, state: "needs-reconnect", bots: EVERY_BOT }
-          : scene === "alone"
+          : scene === "asking"
             ? {
                 ...DESK,
-                bots: [{ botId: "otto", allowed: ["calendar-read"], renew: [], stored: true }],
+                bots: [{ botId: "pip", allowed: ["draft"], renew: [], send: "ask", stored: true }],
               }
-            : scene === "stale"
+            : scene === "asked"
               ? {
                   ...DESK,
-                  bots: [{ botId: "otto", allowed: [], renew: ["calendar-read"], stored: true }],
+                  bots: [{ botId: "pip", allowed: [], renew: [], send: "stale", stored: true }],
                 }
-              : DESK;
+              : scene === "alone"
+                ? {
+                    ...DESK,
+                    bots: [{ botId: "otto", allowed: ["calendar-read"], renew: [], stored: true }],
+                  }
+                : scene === "stale"
+                  ? {
+                      ...DESK,
+                      bots: [
+                        { botId: "otto", allowed: [], renew: ["calendar-read"], stored: true },
+                      ],
+                    }
+                  : DESK;
   const accounts =
     scene === "older"
       ? [desk, CLUB].map((each) => ({ ...each, confirmed: false, grantsKnown: false }))
@@ -112,7 +134,7 @@ export function connectionsScene(scene: ConnectionsScene, state: ClawtrateState)
     ...(scene === "calendar" && {
       bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, name: LONG_NAME } : bot)),
     }),
-    connection: { ...state.connection, engine: true, computer: "Devbox" },
+    connection: { ...state.connection, engine: true, computer: "Devbox", googleMail },
     connections,
   };
 }
@@ -148,6 +170,7 @@ export function connectionsCommand(
 ): Promise<unknown> | undefined {
   if (
     command.type !== "setGoogleAccess" &&
+    command.type !== "setGoogleSend" &&
     command.type !== "removeGoogleAccess" &&
     command.type !== "readGoogleActivity"
   )
@@ -176,17 +199,31 @@ export function connectionsCommand(
     change({ ...account, bots: others });
     return Promise.resolve([]);
   }
-  // As the engine keeps them: an Off drops the grant, an Allow is current.
-  const { abilities, mode } = command;
+  // As the engine keeps them: an Off drops the grant, an Allow is current, and drafts turned off
+  // take sending with them.
   const was = account.bots.find((each) => each.botId === botId);
+  if (command.type === "setGoogleSend") {
+    const { send: _was, ...rest } = was ?? { botId, allowed: [], renew: [], stored: false };
+    const asks = command.mode === "ask";
+    const stored = asks || rest.allowed.length > 0 || rest.renew.length > 0;
+    change({
+      ...account,
+      bots: stored
+        ? [...others, { ...rest, ...(asks && { send: "ask" as const }), stored }]
+        : others,
+    });
+    return Promise.resolve();
+  }
+  const { abilities, mode } = command;
+  const send = mode === "off" && abilities.includes("draft") ? undefined : was?.send;
   const left = (list: readonly GoogleAbility[]) =>
     list.filter((ability) => !abilities.includes(ability));
   const allowed = [...left(was?.allowed ?? []), ...(mode === "allow" ? abilities : [])];
   const renew = left(was?.renew ?? []);
-  const stored = allowed.length > 0 || renew.length > 0;
+  const stored = allowed.length > 0 || renew.length > 0 || send !== undefined;
   change({
     ...account,
-    bots: stored ? [...others, { botId, allowed, renew, stored }] : others,
+    bots: stored ? [...others, { botId, allowed, renew, ...(send && { send }), stored }] : others,
   });
   return Promise.resolve();
 }

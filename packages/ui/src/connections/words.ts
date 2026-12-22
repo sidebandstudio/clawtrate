@@ -1,6 +1,6 @@
 // The words of Settings › Connections: each Google account, what each bot may do on it, and
 // today's attempts. Few and plain; a person is named "the owner".
-import type { GoogleAbility, GoogleAccount, GoogleActivity } from "@clawtrate/core";
+import type { Bot, GoogleAbility, GoogleAccount, GoogleActivity } from "@clawtrate/core";
 
 export const ACCESS_WORDS = {
   section: "Connections",
@@ -21,10 +21,20 @@ export const ACCESS_WORDS = {
   send: "Send email",
   sendLine: "Not available yet.",
   off: "Off",
+  ask: "Ask",
+  sendAsks: "Asks you before each email.",
+  sendOff: "Off. This bot can't send.",
+  sendNotHere: "The engine doesn't offer this here.",
+  sendRenew: (bot: string) =>
+    `Turned off when ${bot}'s setup changed. Choose Ask to turn it on again.`,
+  draftsOffTitle: "Turn off drafts and sending?",
+  draftsOffBody: (bot: string, address: string) =>
+    `Turning off Save drafts turns off Send email too. ${bot} can't do either from ${address}, and an email still waiting for you won't be sent.`,
+  draftsOffAction: "Turn off both",
   notHeld: "Connected without this permission.",
   renew: (bot: string) => `Turned off when ${bot}'s setup changed. Turn it on to allow it again.`,
   whyNote:
-    "Google words its draft permission as managing drafts and sending mail. Clawtrate only saves drafts here, and no bot can send.",
+    "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",
   approveLine:
     "Only the person who connected this account can approve an email. Every send needs a separate review.",
   startsOff: (bot: string) => `Everything here starts off. Choose only what ${bot} needs.`,
@@ -64,6 +74,28 @@ export const ACCESS_WORDS = {
  * offer it: then its row gets its choice, and the line about who approves an email shows.
  */
 export const SEND_ASK_OFFERED = false;
+
+/** Whether the bot asks to send from the account, as the engine recorded it: `stale` is off. */
+export const sendOf = (account: GoogleAccount, botId: string): "ask" | "stale" | undefined =>
+  accessOf(account, botId)?.send;
+
+/** Whether the owner can set Ask there: the engine takes it, and the sign-in may send. */
+export const mayAsk = (account: GoogleAccount, canAsk: boolean): boolean =>
+  canAsk && account.offered.includes("draft");
+
+/** Send email's line: what is recorded, or else why it can't be set, or how. */
+export function sendWords(
+  account: GoogleAccount,
+  bot: Pick<Bot, "id" | "name">,
+  canAsk: boolean,
+): { text: string; renew: boolean } {
+  const send = sendOf(account, bot.id);
+  if (send === "ask") return { text: ACCESS_WORDS.sendAsks, renew: false };
+  if (!account.offered.includes("draft")) return { text: ACCESS_WORDS.notHeld, renew: false };
+  if (!canAsk) return { text: ACCESS_WORDS.sendNotHere, renew: false };
+  if (send === "stale") return { text: ACCESS_WORDS.sendRenew(bot.name), renew: true };
+  return { text: ACCESS_WORDS.sendOff, renew: false };
+}
 
 /** The abilities in the order Settings lists them. */
 export const ABILITY_ORDER: readonly GoogleAbility[] = ["read", "draft", "calendar-read"];
