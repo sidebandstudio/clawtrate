@@ -8,7 +8,7 @@ import { EventEmitter } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import type * as NodeFs from "node:fs";
 import { createRequire, syncBuiltinESMExports } from "node:module";
-import { createServer } from "node:net";
+import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -118,11 +118,29 @@ async function homeWithKeptPort() {
   return { where, port };
 }
 
-/** Another program on `port`, until the test ends. */
-async function hold(port: number) {
-  const holder = createServer();
-  await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
-  onTestFinished(() => new Promise<void>((resolve) => holder.close(() => resolve())));
+/** Such a home, and another program of the test's on its port until `free` or the test's end. */
+async function homeWithHeldPort() {
+  for (;;) {
+    const { where, port } = await homeWithKeptPort();
+    const holder = await listenOn(port);
+    // A test running beside this one took the port as the engine let it go, and won't free it
+    // when told: start over on another port.
+    if (holder === undefined) continue;
+    const free = () => new Promise<void>((resolve) => holder.close(() => resolve()));
+    onTestFinished(free);
+    return { where, port, free };
+  }
+}
+
+/** A server on `port`, or undefined when another program has it. */
+function listenOn(port: number) {
+  const server = createServer();
+  return new Promise<Server | undefined>((resolve, reject) => {
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      error.code === "EADDRINUSE" ? resolve(undefined) : reject(error),
+    );
+    server.listen(port, "127.0.0.1", () => resolve(server));
+  });
 }
 
 describe("the engine's process", () => {
@@ -200,8 +218,7 @@ describe("the engine's process", () => {
   });
 
   it("says when the port it kept is taken, tries nowhere else, and ends on the main process's stop", async () => {
-    const { where, port } = await homeWithKeptPort();
-    await hold(port);
+    const { where, port } = await homeWithHeldPort();
     // Asked for no port, and for the port it had before a restart: the same answer.
     for (const start of [{}, { port }]) {
       const { main, closed } = serve({ home: where, secret: secret(), ...start });
@@ -499,10 +516,8 @@ describe("the app's own engine after an app update that changes its record", () 
   });
 
   it("ends held by its code when its start keeps failing, never says it listens, and tries again at the next start", async () => {
-    const { where, port } = await homeWithKeptPort();
+    const { where, port, free } = await homeWithHeldPort();
     fromBefore(where);
-    const holder = createServer();
-    await new Promise<void>((resolve) => holder.listen(port, "127.0.0.1", resolve));
     for (let failure = 1; failure <= 3; failure += 1) {
       const { main, closed } = serve({ home: where, secret: secret() }, () => ({
         clock: handClock(),
@@ -523,7 +538,7 @@ describe("the app's own engine after an app update that changes its record", () 
     expect(held.main.sent).toHaveLength(1);
     held.main.emit("message", { data: { type: "stop" } });
     await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", why: "failing" });
-    await new Promise<void>((resolve) => holder.close(() => resolve()));
+    await free();
     // The cause gone, the app's Try again starts it again: it tries again, and opens.
     const clock = handClock();
     const again = serve({ home: where, secret: secret() }, () => ({ clock }));
