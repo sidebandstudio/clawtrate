@@ -105,7 +105,7 @@ describe("F-721: what a Codex approval asks to do", () => {
     const permissions = { network: { enabled: true }, fileSystem: null };
     expect(
       actionOf("item/permissions/requestApproval", { ...ids, permissions, cwd: "/work" }),
-    ).toEqual({ kind: "access" });
+    ).toEqual({ kind: "access", paths: [] });
     const elicitation = {
       threadId: "t",
       turnId: "u",
@@ -122,6 +122,35 @@ describe("F-721: what a Codex approval asks to do", () => {
     expect(
       actionOf("mcpServer/elicitation/request", { ...elicitation, _meta: null }),
     ).toBeUndefined();
+  });
+});
+
+describe("what a Codex request for more access lets it write", () => {
+  const ids = { threadId: "t", turnId: "u", itemId: "item-1", startedAtMs: 0, reason: null };
+  const asked = (fileSystem: unknown, network: unknown = null) =>
+    actionOf("item/permissions/requestApproval", {
+      ...ids,
+      cwd: "/work",
+      permissions: { network, fileSystem },
+    });
+
+  it("#4484: is nothing for network or reading alone, else each place, and unnamed past a pattern", () => {
+    expect(asked(null, { enabled: true })).toEqual({ kind: "access", paths: [] });
+    expect(asked({ read: ["/etc"], write: null })).toEqual({ kind: "access", paths: [] });
+    expect(
+      asked({
+        read: null,
+        write: ["reports"],
+        entries: [{ path: { type: "path", path: "/tmp/out" }, access: "write" }],
+      }),
+    ).toEqual({ kind: "access", paths: ["/work/reports", "/tmp/out"] });
+    expect(
+      asked({
+        read: null,
+        write: null,
+        entries: [{ path: { type: "glob_pattern", pattern: "/tmp/*" }, access: "write" }],
+      }),
+    ).toEqual({ kind: "access" });
   });
 });
 

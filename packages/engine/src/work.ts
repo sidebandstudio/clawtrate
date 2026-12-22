@@ -307,19 +307,25 @@ const realFolder = (folder: string): string | undefined => {
   }
 };
 
-/** A grant with no targets, or only part of one, can't rule out a change to this computer. */
+/**
+ * A grant with no targets, or only part of one, can't rule out a change to this computer. More
+ * access names every place it lets the program write: none for network or reading alone.
+ */
 function changesWork(settings: OwnSettings, action: RequestAction | undefined): boolean {
   if (action === undefined || action.kind === "tool") return false;
-  if (action.kind === "access") return true;
   settings.refresh();
   if (action.kind === "command") {
     return (
       !action.command?.trim() || settings.command(action.command, [settings.folder]) !== "none"
     );
   }
-  return (
-    !action.paths?.length ||
-    action.paths.some((path) => !path.trim() || path.includes("…") || settings.path(path))
+  const { kind, paths } = action;
+  if (paths === undefined || (kind !== "access" && paths.length === 0)) return true;
+  return paths.some(
+    (path) =>
+      !path.trim() ||
+      path.includes("…") ||
+      (kind === "access" ? settings.covers(path) : settings.path(path)),
   );
 }
 

@@ -292,6 +292,12 @@ export function describeAsk(
     case "item/permissions/requestApproval": {
       const p = params as PermissionsRequestApprovalParams;
       const options = APPROVAL_OPTIONS.slice(0, 3);
+      // Each place it would let Codex write, none for network or reading alone; a pattern or a
+      // special place leaves them unnamed.
+      const written = writes(p.permissions).map(({ path }) => path);
+      const paths = written.every((path) => path !== undefined)
+        ? { paths: written.map((path) => fromFolder(p.cwd, path)) }
+        : {};
       return {
         codexTurnId: p.turnId,
         itemId: p.itemId,
@@ -299,7 +305,7 @@ export function describeAsk(
           approval(
             lines(p.reason, ...permissionLines(p.permissions)) || "Allow more access",
             options,
-            { kind: "access" },
+            { kind: "access", ...paths },
           ),
         ],
         reply: ([answer]): PermissionsRequestApprovalResponse => {

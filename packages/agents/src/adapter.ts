@@ -513,6 +513,7 @@ export type RequestStatus = "open" | "answered" | "dismissed";
 export interface RequestAction {
   readonly kind: "command" | "file_change" | "tool" | "access";
   readonly command?: string;
+  /** The files a change makes; for more access, every place it would let the program write. */
   readonly paths?: readonly string[];
   readonly tool?: string;
   /**

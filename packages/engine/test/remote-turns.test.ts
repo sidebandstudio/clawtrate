@@ -3660,6 +3660,7 @@ describe("a machine's own checks, whatever its home asks", () => {
     { kind: "file_change" },
     { kind: "command", command: "cat > ../../../work.json" },
     { kind: "access" },
+    { kind: "access", paths: ["../../.."] },
   ] as const)(
     "#4484: the home cannot approve a change to this computer's work settings, %j",
     async (action) => {
@@ -3699,6 +3700,36 @@ describe("a machine's own checks, whatever its home asks", () => {
         expect.objectContaining({ event: expect.objectContaining({ type: "request" }) }),
       );
       expect(readWork(at.work).limit).toBe("ask");
+    },
+  );
+
+  it.each([
+    { kind: "command", command: "cd sub && ls *.ts" },
+    { kind: "access", paths: [] },
+  ] as const)(
+    "#4484: the home can approve what can't change this computer's work settings, %j",
+    async (action) => {
+      const agent = scripted([
+        { type: "ask", id: "a1", kind: "approval", prompt: "Go ahead?", action },
+      ]);
+      const at = await machineAndFakeHome(agent);
+      setWork(at.work, { limit: "ask" });
+      expect(await at.open("s1", { permissionMode: "full-access" })()).toMatchObject({ ok: true });
+      expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
+        ok: true,
+      });
+      await settle(() =>
+        expect(at.heard).toContainEqual(
+          expect.objectContaining({
+            event: expect.objectContaining({ type: "request", id: "a1", status: "open", action }),
+          }),
+        ),
+      );
+      const allowed = await at.call("s1", "respond", {
+        requestId: "a1",
+        answer: { optionId: "allow" },
+      });
+      expect(allowed).toMatchObject({ ok: true });
     },
   );
 
