@@ -2991,6 +2991,12 @@ export type ServerFrame =
        * it a changed list whole.
        */
       botEdits?: true;
+      /**
+       * `message.send` takes `queue: true`: the message waits for a turn of its own even beside a
+       * running turn that takes one. An engine without it ignores `queue` and steers, so an app
+       * offers to queue beside such a turn only after this.
+       */
+      queueSends?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** A paired manager can approve and revoke this Mac's computer use. */

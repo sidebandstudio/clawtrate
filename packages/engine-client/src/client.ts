@@ -90,6 +90,8 @@ export type Shown = {
   quotes?: OutgoingMessage["quotes"];
   /** The call it is said in, so its row shows in that call while it goes. */
   callId?: string;
+  /** Sent to wait for the running turn: it shows as waiting, never as a steer. */
+  queue?: true;
 };
 
 /** The row a message on its way shows in, which the command that sends it names (`command`). */
@@ -1109,7 +1111,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const turns = records.get(taskId)?.turns ?? [];
       const after = records.get(taskId)?.messages.at(-1)?.id;
       const running = runningTurn(records.get(taskId));
-      const steer = running?.steers ? running.turn : undefined;
+      const steer = running?.steers && !shown.queue ? running.turn : undefined;
       const busy = turns.some((turn) => turn.status === "running" || turn.status === "queued");
       // Questions can stay open after their turn ends. Only this turn can hold a send.
       const drawn = store.get().transcripts[taskId];

@@ -1155,8 +1155,10 @@ const PERSON: Record<string, Decider> = {
       ...(call && { call }),
     };
     const running = state.runningTurn(taskId);
+    // Asked to wait (`queue`), it waits for a turn of its own even beside a turn that takes it.
     if (
       running === undefined ||
+      command.payload.queue === true ||
       !running.canSteer ||
       running.stopRequested ||
       !mayJoin(state, running, command, { spoken: call !== undefined })
