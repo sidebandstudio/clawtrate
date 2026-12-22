@@ -77,13 +77,9 @@ async function device(port: number, code: string, here?: boolean) {
 /** Connects again with a session's token, saying where it runs, and follows the shell. */
 async function again(port: number, token: string, here?: boolean) {
   const peer = await connect(port);
-  peer.send({
-    t: "hello",
-    protocol: ENGINE_PROTOCOL,
-    credential: token,
-    ...(here !== undefined && { here }),
-  });
+  peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
   expect(await peer.next()).toMatchObject({ t: "welcome" });
+  if (here !== undefined) expect(await ask(peer, "device.here", { here })).toEqual({ value: null });
   peer.send({ t: "follow", stream: "shell" });
   return peer;
 }
@@ -235,7 +231,7 @@ describe("#4124: a device that waits", () => {
     peer.socket.close();
     await joining(other.peer, 0);
     expect(await answer(other.peer, listed!.requests[0]!.id, true)).toEqual({
-      refused: "No device is waiting with that request.",
+      refused: "That device isn't waiting any more.",
     });
   });
 
@@ -330,6 +326,17 @@ describe("#4124: who answers", () => {
     });
   });
 
+  it("#4124: a device that says where it runs while another waits is shown at once whether it may say yes", async () => {
+    const { port, doorCode } = await engine("always");
+    const { peer } = await device(port, (await doorCode()).code);
+    await pair(port, (await doorCode()).code);
+    expect((await joining(peer, 1))?.letIn).toBe(false);
+    peer.send({ t: "call", id: "here", kind: "device.here", payload: { here: false } });
+    expect((await joining(peer, 1))?.letIn).toBe(true);
+    peer.send({ t: "call", id: "here-2", kind: "device.here", payload: { here: true } });
+    expect((await joining(peer, 1))?.letIn).toBe(false);
+  });
+
   it("#4124: a device on the engine's own computer, or the owner's own app, says no, never yes", async () => {
     const { port, doorCode } = await engine("always");
     const here = await device(port, (await doorCode()).code, true);
@@ -349,6 +356,20 @@ describe("#4124: who answers", () => {
     expect(await answer(here.peer, first!.id, false)).toEqual({ value: null });
   });
 
+  it("#4124: a yes to a device whose connection was refused meanwhile opens nothing", async () => {
+    const { port, doorCode } = await engine("always");
+    const first = await device(port, (await doorCode()).code, false);
+    const { peer } = await pair(port, (await doorCode()).code, { name: "Studio" });
+    const requestId = (await joining(first.peer, 1))!.requests[0]!.id;
+    // Refused for what it sent, and its socket not closed yet on either side.
+    peer.send({ t: "nonsense" });
+    expect(await peer.next()).toEqual({ t: "refused", reason: "malformed" });
+    expect(await answer(first.peer, requestId, true)).toEqual({
+      refused: "That device isn't waiting any more.",
+    });
+    expect(await names(first.peer)).toEqual(["MacBook"]);
+  });
+
   it("#4124: a yes is for one request, and the first of a yes and a no stands", async () => {
     const { port, doorCode, other, token } = await withAnotherTwice();
     const a = await pair(port, (await doorCode()).code, { name: "A" });
@@ -363,7 +384,7 @@ describe("#4124: who answers", () => {
     const answers = await Promise.all([yes, no]);
     expect(answers.filter((each) => "value" in each)).toHaveLength(1);
     expect(answers.filter((each) => "refused" in each)).toEqual([
-      { refused: "No device is waiting with that request." },
+      { refused: "That device isn't waiting any more." },
     ]);
     const ended = await a.peer.next();
     expect(ended.t === "welcome" || ended.t === "join.ended").toBe(true);
@@ -414,6 +435,7 @@ describe("#4124: what a hello says", () => {
       { pair: { code, name: "A" }, here: "yes" },
       { pair: { code, name: "A" }, waits: false },
       { credential: "x", waits: true },
+      { credential: "x", here: false },
       { join: { code, name: "A" }, here: true },
     ];
     for (const says of bad) {
@@ -423,6 +445,34 @@ describe("#4124: what a hello says", () => {
     }
     // The code was never looked at: it is still good.
     expect((await pair(port, code)).frame).toMatchObject({ t: "welcome" });
+  });
+
+  it("#4124: an engine that doesn't know what an app says of itself never costs it a connection", async () => {
+    const { port, doorCode } = await engine("always");
+    const { code } = await doorCode();
+    // A key it doesn't know, with a code: refused before the code is looked at, so the same code
+    // is good without the key.
+    const first = await connect(port);
+    first.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "A" }, later: true });
+    expect(await first.next()).toEqual({ t: "refused", reason: "malformed" });
+    // On each later connection the hello has nothing new in it, and a call it doesn't know is
+    // answered as unknown on a connection that goes on.
+    const { peer } = await device(port, code);
+    expect(await ask(peer, "device.later", { here: false })).toEqual({ refused: "unknown call" });
+    expect(await names(peer)).toEqual(["MacBook"]);
+  });
+
+  it("#4124: only a device says where it runs, of itself, and with a yes or a no", async () => {
+    const { port, doorCode } = await engine("always");
+    const { peer } = await device(port, (await doorCode()).code);
+    for (const payload of [{}, { here: "yes" }, { here: true, deviceId: "another" }]) {
+      expect(await ask(peer, "device.here", payload)).toEqual({
+        refused: "Say whether this device runs here.",
+      });
+    }
+    expect(await ask(await owner(port), "device.here", { here: false })).toEqual({
+      refused: "No such device.",
+    });
   });
 });
 
@@ -436,7 +486,7 @@ async function withAnotherTwice() {
 }
 
 describe("#4124: the start's switch", () => {
-  it("#4124: with the switch at never, a code from the control socket joins as before", async () => {
+  it("#4124: with the switch at never, a code from the control socket joins at once", async () => {
     const { port, doorCode } = await engine("never");
     await device(port, (await doorCode()).code, false);
     for (const older of [true, false]) {
@@ -445,7 +495,7 @@ describe("#4124: the start's switch", () => {
     }
   });
 
-  it("#4124: with the switch at never, a code made on a device joins as before", async () => {
+  it("#4124: with the switch at never, a code made on a device joins at once", async () => {
     const { port, doorCode } = await engine("never");
     const other = await device(port, (await doorCode()).code, false);
     const made = await ask(other.peer, "device.code.create");
@@ -453,7 +503,7 @@ describe("#4124: the start's switch", () => {
     expect(frame).toMatchObject({ t: "welcome" });
   });
 
-  it("#4124: with the switch at never, a code the owner's own app made joins as before", async () => {
+  it("#4124: with the switch at never, a code the owner's own app made joins at once", async () => {
     const { port, doorCode } = await engine("never");
     await device(port, (await doorCode()).code, false);
     const made = await ask(await owner(port), "device.code.create", { host: null });
@@ -461,7 +511,7 @@ describe("#4124: the start's switch", () => {
     expect(frame).toMatchObject({ t: "welcome" });
   });
 
-  it("#4124: with the switch at never, a machine joins as before", async () => {
+  it("#4124: with the switch at never, a machine joins at once", async () => {
     const { port, doorCode } = await engine("never");
     await device(port, (await doorCode()).code, false);
     const made = await ask(await owner(port), "machine.code.create", { host: null });

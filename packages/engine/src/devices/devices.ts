@@ -526,6 +526,8 @@ export function createDevices(options: DevicesOptions): Devices {
       session.here = here;
       rows.setHere(id, here);
       noteJoined(session);
+      // It may say yes now, or no longer: what it is shown of those waiting says so.
+      if (waiting.size > 0) options.joinsChanged?.();
     },
     authenticate(token, via) {
       if (!sharing) return undefined;
@@ -657,10 +659,7 @@ export interface Caller {
   deviceId: string | undefined;
   /** The owner credential on the engine's loopback listener, determined by the server. */
   localOwner?: true;
-  /**
-   * The control socket, which any program of this user on this computer can open: a code made for
-   * it may make the device that gives it wait for a yes.
-   */
+  /** The control socket: a code made for it may make the device that gives it wait for a yes. */
   door?: true;
   /** The name from this authenticated pairing, never from the call's payload. */
   deviceName?: string;
@@ -673,7 +672,7 @@ type Answered = ReturnType<DirectRequest>;
 export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promise<Answered>;
 
 const NO_SUCH_DEVICE = "No such device.";
-const NO_SUCH_REQUEST = "No device is waiting with that request.";
+const NO_SUCH_REQUEST = "That device isn't waiting any more.";
 const LET_IN_ELSEWHERE = "To let it in, answer on another device.";
 const NO_SUCH_MACHINE = "No such machine.";
 const SHARING_TURNED_OFF = "Sharing was turned off. No code was made.";
@@ -803,6 +802,16 @@ export function deviceCalls(
       }
       const refused = devices.answer(requestId, yes, caller.deviceId);
       return refused === undefined ? { value: null } : { refused };
+    },
+    // Where the calling socket's own device runs. Said after its welcome and not in its hello, which
+    // an engine from before this would refuse: there the call is unknown, and nothing else changes.
+    "device.here"({ here, ...rest }, caller) {
+      if (typeof here !== "boolean" || Object.keys(rest).length > 0) {
+        return { refused: "Say whether this device runs here." };
+      }
+      if (caller.deviceId === undefined) return { refused: NO_SUCH_DEVICE };
+      devices.setHere(caller.deviceId, here);
+      return { value: null };
     },
     "device.rename"(payload) {
       const id = deviceId(payload);

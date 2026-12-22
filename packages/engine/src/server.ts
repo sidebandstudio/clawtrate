@@ -480,6 +480,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.refused = true;
     // Revocation ends control immediately, even when the peer takes time to close its socket.
     connection.gone.abort();
+    // One that waited waits no more: a yes meanwhile would open a session nobody takes.
+    if (connection.waiting !== undefined) devices.drop(connection.waiting);
     send(connection, frame);
     connection.socket.close(1008);
     clock.after(CLOSE_GRACE_MS, () => connection.socket.terminate());
@@ -1104,7 +1106,6 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         : refuse(connection, "revoked", ended);
     }
     if (frame.protocol !== ENGINE_PROTOCOL) return refuse(connection, "protocol");
-    if (session !== undefined && frame.here !== undefined) devices.setHere(session.id, frame.here);
     welcome(connection, given, session?.id);
     // Only a session with `work`, which no other scope comes with, runs turns.
     if (session !== undefined && given.includes("work")) {

@@ -214,6 +214,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "device.code.create": "manage",
   "device.revoke": "manage",
   "device.join.answer": "manage",
+  // Where the calling device itself runs, said by that device's socket alone.
+  "device.here": "read",
   "device.rename": "manage",
   "device.owner.set": "owner",
   // A work code lets a machine run bots: made only on a connection with `manage`, never by the
