@@ -24,7 +24,7 @@ import {
 } from "../src/appearance/store.ts";
 import { savedThemesText, themeFileText } from "../src/appearance/theme-file.ts";
 import { storeHost } from "../src/appearance/designer/store-host.ts";
-import { CloseSettings } from "../src/settings-close.ts";
+import { CloseSettings, OpenSettings } from "../src/settings-close.ts";
 import {
   hexOf,
   readTheme,
@@ -936,6 +936,58 @@ describe("Studio image opt-in", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it.each([
+    { on: "an engine", engine: true, section: "Subscriptions" },
+    { on: "a gateway", engine: undefined, section: "Accounts" },
+  ] as const)(
+    "#4174: on $on, the missing-plan notice and its link name $section, where the link goes",
+    async ({ engine, section }) => {
+      vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+      const open = vi.fn();
+      const host = {
+        ...fakeHost().host,
+        extended: () => true,
+        chooseExtended: () => undefined,
+        prepareArtwork: vi.fn(),
+      };
+      const view = await mountTheme(
+        createElement(
+          OpenSettings.Provider,
+          { value: open },
+          createElement(ThemeDesigner, { host }),
+        ),
+        askableAccounts(),
+        [],
+        { reply: { ...listed, ownModels: { codex: [] } }, ...(engine ? { engine } : {}) },
+      );
+      try {
+        const text = (node: unknown): string =>
+          typeof node === "string"
+            ? node
+            : ((node as { children?: unknown[] }).children ?? []).map(text).join("");
+        const yes = view.tree.root.findAll(
+          (node) => node.type === "button" && node.children[0] === "Yes",
+        )[0]!;
+        await act(() => (yes.props.onClick as () => void)());
+        const billing = view.tree.root.findAll(
+          (node) => node.props.className === "td-image-billing",
+        )[0]!;
+        expect(text(billing)).toBe(
+          `GPT Image needs a ChatGPT plan. Connect one in ${section}, or continue without it.`,
+        );
+        const link = view.tree.root.findAll((node) => node.type === "a")[0]!;
+        expect(text(link)).toBe(section);
+        (link.props.onClick as (event: { preventDefault(): void }) => void)({
+          preventDefault: () => {},
+        });
+        expect(open).toHaveBeenCalledWith("accounts");
+      } finally {
+        await view.close();
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 });
 
 describe("F-775: the picker", () => {
