@@ -2907,6 +2907,30 @@ describe("a bot's questions and the person's answers", () => {
     ]);
   });
 
+  it("#4331: an answer an archive set aside stays with its question, answered, and waits on no turn", () => {
+    const record = applyEvents(empty, [
+      ...started,
+      event("turn.ended", { turnId: "u1", status: "stopped" }),
+      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "tulips" } }),
+      person("a1", `Answer to "${ROSES}": Tulips`, 4, {
+        startsTurn: "u2",
+        byClient: true,
+        answers: { turnId: "u1", requestId: "q1" },
+      }),
+      event("turn.cancelled", { turnId: "u2", messageId: "a1", answerKept: true }),
+    ]);
+    expect(record.turns.map((turn) => turn.id)).toEqual(["u1"]);
+    const transcript = transcriptOf("t1", record, 5);
+    expect(rows(transcript).at(-1)).toEqual([
+      "a1",
+      "user",
+      "Tulips",
+      { id: "u1:q1", question: ROSES },
+    ]);
+    expect(transcript.outbox).toEqual([]);
+    expect(transcript.questions.map((card) => card.status)).toEqual(["answered"]);
+  });
+
   it("draws every bot message as its words alone, short or long, whatever its turn", () => {
     const transcript = transcriptOf("t1", applyEvents(empty, firstAnswered), 5);
     const bots = transcript.items.filter((item) => item.role === "assistant");

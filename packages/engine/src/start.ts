@@ -54,6 +54,7 @@ import {
 } from "./import/work.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
 import { EngineRecord } from "./record.ts";
+import type { Payload } from "./wire/frames.ts";
 import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { createSituation, type Computer } from "./situation.ts";
@@ -69,7 +70,8 @@ import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
-import { createMachineHub, ITS_MACHINE } from "./remote.ts";
+import { moveLander, ownBots, type OwnBots } from "./move.ts";
+import { createMachineHub, ITS_MACHINE, MOVE_BOTS_MAX, REMOTE_TURNS_OFF } from "./remote.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
@@ -217,6 +219,11 @@ export interface Engine {
   engineId: string;
   /** Set for an engine that holds its record closed: it listens nowhere, and `status` says why. */
   held?: { why: "failing" | "no-copy" };
+  /**
+   * Its bots as a move to the engine this computer joined takes them, for the `work` that holds
+   * the link there (`startWork`'s `own`); none while it holds its record closed.
+   */
+  own?: OwnBots;
   /** Stops everything it started, the agents' sessions included. Safe to call again. */
   close(): Promise<void>;
 }
@@ -449,6 +456,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let control: ControlSocket | undefined;
   let tunnel: Tunnel | undefined;
   let lan: Lan | undefined;
+  let own: OwnBots | undefined;
   // What the control socket says of this start (`ControlEngine`).
   const start = randomUUID();
   let running = false;
@@ -706,7 +714,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             // The record was closed first: the next start's `turns.recover` starts them.
           }
         },
+        land: moveLander({ record, botsRoot, now: clock.now }),
       });
+    own = ownBots({
+      record,
+      botsRoot,
+      closeBot: async (botId) => runner?.closeBot(botId),
+      now: clock.now,
+    });
     /** The name a machine bots work on has now; none once it is gone. */
     const machineName = (machineId: string): string | undefined =>
       held
@@ -794,6 +809,20 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...heldUntilWorking(namer.callers),
         ...heldUntilWorking(asker.callers),
         ...heldUntilWorking(programs.callers),
+        // A person here lets a machine bring its own engine's bots, while it is linked.
+        "machine.move.allow": async ({ machineId, bots }: Payload) => {
+          if (!machines) return { refused: REMOTE_TURNS_OFF };
+          if (
+            !Number.isSafeInteger(bots) ||
+            (bots as number) < 1 ||
+            (bots as number) > MOVE_BOTS_MAX
+          ) {
+            return { refused: `Allow from 1 to ${MOVE_BOTS_MAX} bots.` };
+          }
+          return typeof machineId === "string" && machines.allowMoves(machineId, bots as number)
+            ? { value: null }
+            : { refused: "That machine isn't connected." };
+        },
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
         ...(IN_APP_UPDATE &&
@@ -951,6 +980,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   return {
     port: server.port,
     engineId: record.engineId,
+    ...(own && { own }),
     close: () => (closing ??= shutDown()),
   };
 }

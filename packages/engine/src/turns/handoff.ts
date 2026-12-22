@@ -407,10 +407,15 @@ export const LATE_REPLIES_INTRO =
   "These replies came back to this task from other bots you messaged, from Clawtrate's record. " +
   "They are not new requests: use them as you need with the message that follows.";
 
+/** The intro of the person's answers an archive set aside, when they are all there is. */
+export const LATE_ANSWERS_INTRO =
+  "These are the person's answers to your questions, which reached this task after you had " +
+  "stopped waiting, from Clawtrate's record. Use them with the message that follows.";
+
 /**
  * The replies `replies` that came back to a task with no turn, as its next turn gives them: through
- * `buildHandoff`, each as the bot that wrote it, with the task it was written in. Undefined for
- * none. From the record.
+ * `buildHandoff`, each as the bot that wrote it, with the task it was written in, and an answer of
+ * the person's as theirs. Undefined for none. From the record.
  */
 export function lateRepliesHandoff(
   record: EngineRecord,
@@ -418,19 +423,24 @@ export function lateRepliesHandoff(
 ): string | undefined {
   const bots = record.view((state) => state.bots());
   const own = input.replies.some((message) => message.role === "bot");
+  const answers = input.replies.every((message) => message.answers !== undefined);
   return buildHandoff({
     intro: own
       ? "These results have already been delivered in this chat. Use them as context for the person's next message. Use read_task with the task_id for a result from your own task if needed."
-      : LATE_REPLIES_INTRO,
+      : answers
+        ? LATE_ANSWERS_INTRO
+        : LATE_REPLIES_INTRO,
     entries: input.replies.map((message) => ({
       id: message.id,
       who:
-        message.role === "bot"
-          ? `Your task, from task_id ${message.fromTask ?? ""}`
-          : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
-            (input.readReplies
-              ? `, read_task with message_id "${message.id}" for the full reply`
-              : `, from task_id ${message.fromTask ?? ""}`),
+        message.answers !== undefined
+          ? PERSON
+          : message.role === "bot"
+            ? `Your task, from task_id ${message.fromTask ?? ""}`
+            : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
+              (input.readReplies
+                ? `, read_task with message_id "${message.id}" for the full reply`
+                : `, from task_id ${message.fromTask ?? ""}`),
       text: message.text,
       at: message.createdAt,
       files: message.file === null ? [] : [message.file.name],

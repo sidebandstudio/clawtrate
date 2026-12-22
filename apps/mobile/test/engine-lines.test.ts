@@ -186,6 +186,25 @@ describe("the engine's lines on iPhone", () => {
     ]);
   });
 
+  it("#4277: puts a bot's change to its effort, fast mode or a routine in the chat as its own line, with its maker, and still leaves out a kind it doesn't know", () => {
+    const run = { kind: "run-setting-changed", botId: "ada", changeId: "c1", undone: false };
+    const effort = { ...run, setting: "effort", from: "low", to: "high" } as Line;
+    const fast = { ...run, changeId: "c2", setting: "fast" } as Line;
+    const routine: Line = {
+      kind: "routine-changed",
+      checkInId: "k1",
+      messageId: "m1",
+      name: "Rounds",
+      change: "paused",
+      undone: false,
+    };
+    expect(rowsFor([effort, UNKNOWN, fast, routine])).toEqual([
+      { kind: "bot-line", id: "0", line: effort, maker: "Ada", makerId: "ada" },
+      { kind: "bot-line", id: "2", line: fast, maker: "Ada", makerId: "ada" },
+      { kind: "bot-line", id: "3", line: routine, maker: "Ada", makerId: "ada" },
+    ]);
+  });
+
   it("draws a line as the desktop does: a quiet centred line, its path in the code face", async () => {
     const draw = async (line: Line) => {
       let renderer!: ReactTestRenderer;
