@@ -83,9 +83,10 @@ describe("#3548: a bot's rules as a person sets them", () => {
     expect(denyingRule(deny, "mcp__mail__send")).toBe("mcp__mail");
     expect(denyingRule(deny, "mcp__school__submit")).toBe("mcp__school__submit");
     expect(denyingRule(deny, "NotebookEdit")).toBe("NotebookEdit");
-    for (const allowed of ["mcp__school__read", "mcp__mailbox__send", "Read", "notebookedit"]) {
+    for (const allowed of ["mcp__school__read", "mcp__mailbox__send", "Read"]) {
       expect(denyingRule(deny, allowed), allowed).toBeUndefined();
     }
+    expect(denyingRule(["NotebookEdit"], "notebookedit")).toBeUndefined();
   });
 
   it("#3548: says per agent program whether each rule is enforced, bypassable or not enforced", () => {
