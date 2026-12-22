@@ -17,7 +17,7 @@
         - text: Didn't move
       - listitem:
         - paragraph: Pip
-    - alert: That bot changed while it moved, so it stayed here. Move it again to finish.
+    - alert: That bot changed while it moved, so it stayed on studio. Move it again to finish.
     - button "Move again"
   - heading "Phones and other apps" [level=4]
   - text: Connecting a phone isn't available yet.

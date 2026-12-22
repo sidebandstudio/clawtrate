@@ -538,7 +538,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(managing && { machines: shellMachines(connection.kinds) }),
         ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
         ...(lan === undefined ? {} : { lan: lan.shell(seesLan(connection)) }),
-        ...(ownWork && { work: ownWork.shell() }),
+        // The computer this one joined is named only with the machines.
+        ...(ownWork && { work: ownWork.shell(managing) }),
         ...(managing &&
           joins.length > 0 && { joining: { letIn: letsIn(connection), requests: joins } }),
       },
