@@ -35,6 +35,7 @@ import {
   INPUT_UNCONFIRMED,
   STOP_CONFIRM_MS,
   STOP_UNCONFIRMED,
+  tooLongLine,
 } from "../src/turns/runner.ts";
 import {
   APPROVAL_CHARS,
@@ -1635,6 +1636,58 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       .filter((message) => message.role === "system")
       .map((message) => message.text);
     expect(lines).toEqual([carriedOnLine("codex")]);
+  });
+
+  it("#4332: a turn there whose conversation is too long goes on in a new one there, handed what was said", async () => {
+    const capabilities = { permissionModes: [...MODES] };
+    const full = new ScriptedAgent({
+      turns: [
+        [{ type: "say", pieces: ["Noted."] }],
+        [{ type: "end", outcome: "failed", failure: { kind: "other", tooLong: true } }],
+      ],
+      sessionId: "conversation-full",
+      capabilities,
+    });
+    const fresh = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["On Friday."] }]],
+      sessionId: "conversation-new",
+      capabilities,
+    });
+    const at = await machineAndHome({
+      kind: full.kind,
+      capabilities: () => full.capabilities(),
+      openSession: (input) => (full.opened.length === 0 ? full : fresh).openSession(input),
+    });
+    await at.send("Remember the launch is on Friday.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    await at.send("When is the launch?");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([{ status: "finished" }, { status: "finished" }]),
+    );
+    expect(fresh.opened).toHaveLength(1);
+    expect(fresh.opened[0]).not.toHaveProperty("resumeSessionId");
+    expect(fresh.prompts[0]).toContain("Remember the launch is on Friday.");
+    expect(fresh.prompts[0]?.endsWith("When is the launch?")).toBe(true);
+  });
+
+  it("#4332: a turn there whose program says it acted is never run again", async () => {
+    const failure = { kind: "other", tooLong: true, acted: true } as const;
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["Noted."] }], [{ type: "end", outcome: "failed", failure }]],
+      capabilities: { permissionModes: [...MODES] },
+    });
+    const at = await machineAndHome(agent);
+    await at.send("Remember the launch is on Friday.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    await at.send("When is the launch?");
+    await settle(async () =>
+      expect(await at.turns()).toMatchObject([
+        { status: "finished" },
+        { status: "failed", failureKind: "other", failureMessage: tooLongLine("codex", true) },
+      ]),
+    );
+    expect(agent.opened).toHaveLength(1);
+    expect(agent.started).toHaveLength(2);
   });
 
   it("#2531: the bot's rules go with its session, for the machine's own program to hold", async () => {

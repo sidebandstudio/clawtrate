@@ -285,6 +285,7 @@ type TurnView = Pick<
   | "recoveriesSince"
   | "turnStart"
   | "turnOutput"
+  | "didAnything"
 >;
 
 export function turnView(db: DatabaseSync): TurnView {
@@ -478,6 +479,17 @@ export function turnView(db: DatabaseSync): TurnView {
         lastMessage: message === undefined ? undefined : Number(message.ordinal),
       };
     },
+    didAnything: (turnId) =>
+      db
+        .prepare(
+          `SELECT 1 FROM turns WHERE id = ? AND (
+             EXISTS (SELECT 1 FROM items WHERE items.turn_id = turns.id)
+             OR EXISTS (SELECT 1 FROM messages WHERE messages.turn_id = turns.id
+               AND (messages.status <> 'steered' OR messages.handed_at IS NOT NULL))
+             OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id)
+             OR EXISTS (SELECT 1 FROM handoffs WHERE handoffs.source_turn_id = turns.id))`,
+        )
+        .get(turnId) !== undefined,
     turnStart(turnId) {
       const row = db
         .prepare(
@@ -713,6 +725,25 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
        WHERE kind = 'turn.start' AND status = 'running'
          AND json_extract(payload_json, '$.turnId') = ?`,
     ).run(event.occurredAt, event.occurredAt, turnId);
+  },
+  /**
+   * The turn goes on in a new conversation of its agent: the task keeps no conversation to resume,
+   * and the turn has a new attempt, begun with its input not yet given, on what the one before it
+   * ran on. A restart from here puts it back as it does any such attempt.
+   */
+  "turn.afresh"(db, event) {
+    const turnId = value(event, "turnId");
+    db.prepare(
+      `UPDATE tasks SET agent_session_id = NULL, agent_subscription = NULL, agent_home = NULL
+       WHERE id = ?`,
+    ).run(event.taskId);
+    attemptTo(db, turnId, "ended", event.occurredAt);
+    db.prepare(
+      `INSERT INTO turn_attempts (turn_id, generation, phase, started_at, subscription_id, model,
+         folder, updated_at)
+       SELECT turn_id, ?, 'claimed', ?, subscription_id, model, folder, ? FROM turn_attempts
+       WHERE turn_id = ? ORDER BY generation DESC LIMIT 1`,
+    ).run(Number(event.payload.generation), event.occurredAt, event.occurredAt, turnId);
   },
   /** The turn's message given to the agent's program. */
   "turn.handed"(db, event) {

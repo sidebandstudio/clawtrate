@@ -119,6 +119,18 @@ export const STOP_CONFIRM_MS = 30_000;
 
 export const carriedOnLine = (agent: string): string =>
   `Continued on ${agentNames[agent] ?? agent} with the conversation so far.`;
+/**
+ * A failed turn's line when its conversation is too long for its agent and the turn did not go on
+ * by itself: whether the task's next message can carry on from what was said, or a new task has to.
+ */
+export const tooLongLine = (agent: string, carriesOn: boolean): string => {
+  const name = agentNames[agent] ?? agent;
+  return carriesOn
+    ? `This conversation got too long for ${name}. ` +
+        "Your next message carries on from what was said so far."
+    : `This conversation is too long for ${name} to go on. ` +
+        "Start a new task; this one stays as it is.";
+};
 /** The most a failed turn keeps of the words of its failure, on one line. */
 export const FAILURE_TEXT_MAX_CHARS = 300;
 /** A path on this computer or another: from a root, a drive or a home folder, to its end. */
@@ -340,6 +352,8 @@ export interface ToolGrants {
         ): Omit<EngineCall, "itemId"> | undefined;
         /** Whether a request has come with this session's token: its program reached the tools. */
         heard?(): boolean;
+        /** How many calls of the engine's tools ran for this session. */
+        ran?(): number;
       }
     | undefined;
   /** Gives a person's answer to a tool call waiting on that request; false when none waits. */
@@ -426,6 +440,10 @@ function choiceFor(
     fastUnavailable: asked && !fast,
   };
 }
+
+/** Whether the agent said the turn's conversation no longer fits its model. */
+const isTooLong = (failure: Failure | undefined): boolean =>
+  failure?.kind === "other" && failure.tooLong === true;
 
 /** Name the agent that ran this turn even if the bot later changes subscriptions. */
 function failureLine(agent: string, failure: Failure | undefined): string | undefined {
@@ -593,6 +611,8 @@ interface Held {
   fresh: boolean;
   /** The program said the conversation it was asked to resume is gone, and started a new one. */
   gone: boolean;
+  /** Its conversation holds something from before the next turn it is given. */
+  holds: boolean;
   /** The task's conversation so far, for its first turn; none once given, or when nothing was said. */
   history?: string | undefined;
   /** It was opened with the conversation so far to hand over. */
@@ -622,6 +642,8 @@ interface Held {
   readonly calls: object;
   /** Whether a request has come with the session's tool token: its program reached the tools. */
   readonly heard?: (() => boolean) | undefined;
+  /** How many calls of the engine's tools ran for it. */
+  readonly ran?: (() => number) | undefined;
   /**
    * Its program said the tool server under the engine's tool server's name is up, and the engine
    * had never heard from it: another server has that name. None of its calls is the engine's.
@@ -631,6 +653,21 @@ interface Held {
   choice: TurnChoice;
   /** Stands for its agent session's id in a report's id while the program has named none. */
   readonly unnamed: string;
+}
+
+/** What a turn was begun with: what each session it is given to is opened and asked with. */
+interface Begun {
+  readonly task: Task;
+  readonly messages: readonly Message[];
+  /** The turn's own. */
+  readonly message: Message;
+  readonly bot: BotSetup;
+  readonly adapter: AgentAdapter;
+  readonly choice: TurnChoice;
+  readonly machine: string | undefined;
+  /** A restart put it back, on what it began on: the record's settings then (`resumedOn`). */
+  readonly resuming: boolean;
+  readonly resumedOn: string;
 }
 
 /** A turn its handler is running. */
@@ -648,12 +685,20 @@ interface Running {
   answered: boolean;
   /** What the session knows once the agent has taken this turn and its note. */
   told?: Told;
-  readonly whenStarted: Promise<void>;
-  readonly markStarted: () => void;
+  whenStarted: Promise<void>;
+  markStarted: () => void;
   stopRequested: boolean;
   ended: boolean;
-  readonly whenEnded: Promise<void>;
-  readonly markEnded: () => void;
+  /** The turn ended, or left its session to go on in a new one (`left`). */
+  whenEnded: Promise<void>;
+  markEnded: () => void;
+  /**
+   * As its input went: how many calls of the engine's tools had run for its session, whether the
+   * session's conversation held anything yet, and whether it runs a command.
+   */
+  before?: { ran: number; held: boolean; command: boolean };
+  /** The session whose conversation was too long, to be closed before the turn goes on. */
+  left?: Held | undefined;
   /** The agent's requests it is waiting on. */
   readonly asking: Set<string>;
   /** The lines about the bot's skills said so far this turn. */
@@ -701,11 +746,16 @@ interface Running {
   readonly usage: Map<string | null, UsageReading>;
 }
 
-function newRunning(id: string, taskId: string): Running {
+/** What a turn's start and its end are waited on by: made anew when it goes on in a new session. */
+function newMarks(): Pick<Running, "whenStarted" | "markStarted" | "whenEnded" | "markEnded"> {
   let markStarted!: () => void;
   let markEnded!: () => void;
   const whenStarted = new Promise<void>((resolve) => (markStarted = resolve));
   const whenEnded = new Promise<void>((resolve) => (markEnded = resolve));
+  return { whenStarted, markStarted, whenEnded, markEnded };
+}
+
+function newRunning(id: string, taskId: string): Running {
   return {
     id,
     taskId,
@@ -715,12 +765,9 @@ function newRunning(id: string, taskId: string): Running {
     count: 0,
     started: false,
     answered: false,
-    whenStarted,
-    markStarted,
+    ...newMarks(),
     stopRequested: false,
     ended: false,
-    whenEnded,
-    markEnded,
     asking: new Set(),
     skillLines: 0,
     warnings: { said: 0, more: 0 },
@@ -980,7 +1027,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const detail =
       failure?.kind === "model_refused" || failure?.kind === "busy"
         ? failureText(failure.message)
-        : null;
+        : isTooLong(failure)
+          ? (failureText(failure?.message) ?? line ?? null)
+          : null;
     // The model choice an authentication is asked for, or the one refused, one line.
     const choice =
       failure?.kind === "auth_required"
@@ -1071,6 +1120,53 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn.markEnded();
   };
 
+  /** The one id a turn goes on in a new conversation under, whatever restarts between. */
+  const afreshId = (turnId: string): string => `${turnId}:afresh`;
+  /** Whether it was decided that the turn goes on in a new conversation, a restart before included. */
+  const wentAfresh = (turnId: string): boolean =>
+    record.decided([`${REPORT_ID_PREFIX}${afreshId(turnId)}`]).size > 0;
+
+  /** Whether the turn did anything, by its agent's word, the engine's own tools or the record. */
+  const didAnything = (turn: Running, held: Held, failure: Failure | undefined): boolean =>
+    (failure?.kind === "other" && failure.acted === true) ||
+    (turn.before !== undefined && turn.before.ran !== (held.ran?.() ?? 0)) ||
+    record.view((state) => state.didAnything(turn.id));
+
+  /** Whether the turn left `held`, whose conversation is too long, to go on in a new one. */
+  const goesOnAfresh = (turn: Running, held: Held): boolean => {
+    const done = commitAs(turn.taskId, afreshId(turn.id), "turn.afresh", { turnId: turn.id });
+    const event = done?.committed === true ? done.events[0] : undefined;
+    if (event === undefined) return false;
+    turn.generation = Number(event.payload.generation);
+    turn.prefix = `${turn.id}~${turn.generation}`;
+    turn.left = held;
+    // As before its session opened: a Stop, a steer or its machine's going finds it so.
+    delete turn.session;
+    delete turn.told;
+    turn.started = false;
+    turn.sending = false;
+    const { markStarted, markEnded } = turn;
+    Object.assign(turn, newMarks());
+    markStarted();
+    markEnded();
+    return true;
+  };
+
+  /**
+   * The turn's agent said its conversation is too long. A turn that did nothing yet goes on by
+   * itself in a new one, handed the conversation so far, once (`turn.afresh`). Never when the
+   * conversation held nothing but this turn's message, or the turn runs a command: a new one would
+   * be given the same, or nothing. Any other ends, saying whether the task's next message can go on
+   * that way: not after a turn that did nothing in a conversation that was new already.
+   */
+  const tooLong = (turn: Running, held: Held, failure: Failure | undefined): void => {
+    const did = didAnything(turn, held, failure);
+    // Read before it is asked for, which decides it whatever the answer.
+    const isNew = turn.before?.held !== true || wentAfresh(turn.id);
+    if (!did && !isNew && turn.before?.command !== true && goesOnAfresh(turn, held)) return;
+    finish(turn, "failed", failure, tooLongLine(held.agent, did || !isNew));
+  };
+
   /** Retire the program as soon as its task takes over, without tying up a worker for the reply. */
   const handedOff = (turn: Running): void => {
     if (!turn.delegated || turn.ended) return;
@@ -1093,6 +1189,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const markAnswered = (turn: Running): void => {
     if (turn.answered || turn.session === undefined) return;
     turn.answered = true;
+    sayCarried(turn.taskId, turn.session);
     if (turn.session.machine !== undefined) return;
     const subscriptionId = turn.session.subscription;
     // Read first, so a turn on a subscription in use writes nothing more.
@@ -1273,6 +1370,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Claude Code says it with no id, the new conversation's id following.
     if (event.conversationGone === true) {
       held.gone = true;
+      held.holds = false;
       held.owes = true;
     }
     const id = event.agentSessionId;
@@ -1321,10 +1419,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
 
-  /** The task's line that its new conversation has what was said, once a turn has taken it. */
+  /**
+   * The task's line that its new conversation has what was said, once a turn has taken it. A turn
+   * that went on in one by itself says it only with its first answer there: that one may be too long
+   * as well, and the turn's card would then say the opposite.
+   */
   const sayCarried = (taskId: string, held: Held): void => {
     const id = held.carriedTo;
     if (id === undefined || !held.tookHistory) return;
+    const turn = active.get(taskId);
+    if (turn?.session === held && !turn.answered && wentAfresh(turn.id)) return;
     held.carriedTo = undefined;
     commitAs(taskId, `fresh:${taskId}:${id}`, "turn.line", {
       taskId,
@@ -1522,6 +1626,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return;
       }
       case "turn_ended":
+        if (event.outcome === "failed" && isTooLong(event.failure)) {
+          return tooLong(turn, held, event.failure);
+        }
         return finish(
           turn,
           event.outcome,
@@ -1707,6 +1814,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           moved,
           fresh: resume === null,
           gone: false,
+          holds: resume !== null,
           history,
           carries: history !== undefined,
           owes: resume === null || owing,
@@ -1718,6 +1826,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           calls,
           redeem: granted?.redeem,
           heard: granted?.heard,
+          ran: granted?.ran,
         };
         if (granted !== undefined) kept.revoke = granted.revoke;
         // A resumed conversation keeps what it was told when it began: it is told everything again.
@@ -1895,6 +2004,24 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         mustCommit(turn.taskId, `${turn.prefix}:brief`, "brief.hand", payload),
       );
     }
+    return give(turn, {
+      task,
+      messages,
+      message,
+      bot,
+      adapter,
+      choice,
+      machine,
+      resuming,
+      resumedOn,
+    });
+  };
+
+  /** Opens the begun turn's session, gives it its input, and waits until the turn ends. */
+  const give = async (turn: Running, begun: Begun): Promise<void> => {
+    const { task, messages, message, bot, adapter, choice, machine, resuming, resumedOn } = begun;
+    const briefIds = { botId: task.botId, taskId: task.id, turnId: turn.id };
+    const { whenEnded } = turn;
     try {
       checkHome(turn, bot);
       const held = (turn.session = await sessionFor(
@@ -1982,6 +2109,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         ...(replies.length === 0 ? {} : { replies }),
       });
       turn.sending = true;
+      turn.before = { ran: held.ran?.() ?? 0, held: held.holds, command };
+      held.holds = true;
       const links = turnLinks(record, held, message.links);
       // A command's turn gives the program its words first, so the next ordinary turn hands it
       // over. A conversation that goes on is given it only as a note: its agent gives it no history.
@@ -2055,7 +2184,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       held.choice = choice;
       // Handed over once the program has the turn: one its agent ended unanswered as it started
       // (a model refused before the prompt was sent) leaves it for the next.
-      if (history !== undefined && !(turn.ended && !turn.answered)) {
+      const taken = turn.session === held && !(turn.ended && !turn.answered);
+      if (history !== undefined && taken) {
         held.history = undefined;
         held.owes = false;
         owed.delete(turn.taskId);
@@ -2072,7 +2202,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn.sending) finish(turn, "stopped");
       throw error;
     }
-    await turn.whenEnded;
+    await whenEnded;
+    const { left } = turn;
+    if (left === undefined) return;
+    delete turn.left;
+    await closeSession(turn.taskId, left);
+    // Its task was deleted meanwhile.
+    if (turn.ended) return;
+    // Its new attempt is no restart's, even in a turn a restart put back.
+    return give(turn, { ...begun, resuming: false });
   };
 
   /**

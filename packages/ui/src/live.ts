@@ -1338,6 +1338,13 @@ export type TurnErrorEnding = Exclude<
 /** A failed turn's line when its reason is only in Details; left out where it is in view (#3339). */
 export const REASON_UNDER_DETAILS = "The reason is under Details.";
 
+/**
+ * On the engine, a failure of no kind of its own whose message is the engine's line, saying what to
+ * do instead: a conversation too long to go on. The program's own words are beside it.
+ */
+const saysWhatToDo = (run: Run): boolean =>
+  run.error?.kind === "other" && run.error.detail !== undefined;
+
 /** The summary a failed turn shows on both clients. The gateway's or program's words are in Details. */
 function failedTurnReason(run: Run, reason: string, connection?: EngineConnection): string {
   const engine = connection?.engine === true;
@@ -1357,6 +1364,7 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
       case "auth-required":
         return "This model needs a sign-in with its provider.";
     }
+    if (saysWhatToDo(run)) return run.error!.message;
   }
   const known = run.error?.reason ?? reasonFromWords(reason);
   if (known) return ATTEMPT_FAILURE_WORDS[known];
@@ -1413,6 +1421,7 @@ export function turnErrorOf(
     repeatedNotRun(run, transcript.runs, transcript.items);
   const cause = ending.kind === "not-run" ? ending.cause : null;
   const busy = engine && ending.kind === "failed" && run.error?.kind === "busy";
+  const instead = engine && ending.kind === "failed" && saysWhatToDo(run);
   // The app's own limit and the gateway's are worded apart: each says who ended the turn.
   const title = notRun
     ? notRun.title
@@ -1459,6 +1468,7 @@ export function turnErrorOf(
   const retryLeads =
     !repeated &&
     reason !== "Choose another model for this bot." &&
+    !instead &&
     !(engine && CHANGE_FIRST.has(run.error?.kind ?? ""));
   return {
     earlier,
@@ -1470,7 +1480,7 @@ export function turnErrorOf(
     resend,
     sending,
     reason,
-    details: busy ? (run.error?.detail ?? null) : details,
+    details: busy || instead ? (run.error?.detail ?? null) : details,
     resentAway,
     retryLeads,
   };

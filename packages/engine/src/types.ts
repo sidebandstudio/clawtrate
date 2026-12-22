@@ -277,6 +277,12 @@ export interface StateView
     unfinishedItem: number | undefined;
     lastMessage: number | undefined;
   };
+  /**
+   * Whether the turn did anything, as the record has it: a work item of any kind, its thinking
+   * included, a message of its own, a request, a task it started, or a message its agent was given
+   * while it ran.
+   */
+  didAnything(turnId: string): boolean;
   /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
   turnStart(turnId: string): "pending" | "running" | undefined;
   canUseMac(botId: string, taskId: string): boolean;

@@ -36,6 +36,8 @@ export interface Turn {
   usedBefore: TokensUsed | undefined;
   /** It worked with a helper, whose use Codex counts in the helper's own conversation. */
   helped: boolean;
+  /** Codex reported an item the turn's events don't show and that may have done something. */
+  acted: boolean;
   /** The last error Codex said it will not retry. */
   lastError: TurnError | null;
   /** Codex's id for the turn, once known; fails when the turn ends first. */
@@ -68,6 +70,7 @@ export function newTurn(id: string): Turn {
     startedTasks: 0,
     usedBefore: undefined,
     helped: false,
+    acted: false,
     lastError: null,
     known,
     learn(codexId) {

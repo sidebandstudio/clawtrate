@@ -346,7 +346,9 @@ export function runOf(
             turn.failureChoice !== ""
               ? { choice: turn.failureChoice }
               : {}),
-            ...((turn.failureKind === "model-refused" || turn.failureKind === "busy") &&
+            ...((turn.failureKind === "model-refused" ||
+              turn.failureKind === "busy" ||
+              turn.failureKind === "other") &&
             typeof turn.failureDetail === "string" &&
             turn.failureDetail !== ""
               ? { detail: turn.failureDetail }

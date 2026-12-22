@@ -234,9 +234,11 @@ interface ChangeRow {
 }
 
 /**
- * The handoff for a new conversation of `taskId`'s agent: what was said in the task before the
- * message `before`, as its agent's programs were given it, after the last line that says a
- * conversation was brought over (which the bot starts fresh from); undefined when nothing was.
+ * The handoff for a new conversation of `taskId`'s agent: what was said in the task before the turn
+ * of the message `before`, as its agent's programs were given it, after the last line that says a
+ * conversation was brought over (which the bot starts fresh from); undefined when nothing was. What
+ * was said while that message waited, such as the answer to the one ahead of it, comes after it in
+ * the task and is in it; what the message's own turns said is not.
  * `elsewhere`: the conversation is on another machine, given each message as `wordsElsewhere` says.
  */
 export function taskHandoff(
@@ -251,8 +253,11 @@ export function taskHandoff(
 ): string | undefined {
   const { taskId } = input;
   const task = record.view((state) => state.task(taskId));
-  const read = record.givenMessages(taskId, HANDOFF_READ_MESSAGES, input.before);
+  const read = record.givenMessages(taskId, HANDOFF_READ_MESSAGES);
   if (task === undefined || read === undefined) return undefined;
+  const own = new Set(
+    record.view((state) => state.turnsOfMessage(input.before)).map((turn) => turn.id),
+  );
   const brought = read.messages.findLastIndex((message) => message.line?.kind === "fresh-start");
   // A returned result the agent has yet to see goes in its own note, even if this program
   // can resume the conversation. A fresh one should not be given it twice.
@@ -261,7 +266,9 @@ export function taskHandoff(
       .slice(brought + 1)
       .filter(
         (message) =>
-          message.fromTask === undefined || message.role !== "bot" || state.given(message.id),
+          message.id !== input.before &&
+          (message.turnId === null || !own.has(message.turnId)) &&
+          (message.fromTask === undefined || message.role !== "bot" || state.given(message.id)),
       ),
   );
   const entryOf = (message: Message): HandoffEntry => ({
@@ -283,7 +290,7 @@ export function taskHandoff(
   const earlier = brought === -1 && read.earlier;
   // Past the messages read, the opening is read on its own: a person's is kept.
   const first = earlier ? record.openingMessage(taskId) : undefined;
-  const opening = first === undefined ? undefined : entryOf(first);
+  const opening = first === undefined || first.id === input.before ? undefined : entryOf(first);
   const changes = record.readers()["task.changes"]?.({
     taskId,
     after: null,

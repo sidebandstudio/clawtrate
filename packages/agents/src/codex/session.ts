@@ -453,7 +453,13 @@ export class CodexSession implements AgentSession {
           ? { outcome: "finished" }
           : status === "interrupted"
             ? { outcome: "stopped" }
-            : { failure: turnFailure(error ?? turn.lastError, [...this.#limits.values()]) };
+            : {
+                failure: turnFailure(
+                  error ?? turn.lastError,
+                  [...this.#limits.values()],
+                  turn.acted,
+                ),
+              };
       turn.over = ending;
       this.#settle(turn);
     }
