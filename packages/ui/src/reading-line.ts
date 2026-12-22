@@ -41,18 +41,28 @@ export function scrollToMessage(target: Element, block: ScrollLogicalPosition): 
   target.scrollIntoView({ block });
 }
 
-/** How each scroller that keeps a place (`useHoldPlace`) is told of an item landed on in it. */
-const holders = new WeakMap<Element, (landed: Element[]) => void>();
+/** What a scroller that keeps a place (`useHoldPlace`) is told of where the reader was taken in it. */
+interface PlaceHolder {
+  /** What to keep in place, the closest to the words looked for first, or nothing. */
+  landed(items: Element[]): void;
+  /** Find opened a fold and has put the view at its match. */
+  revealed(): void;
+}
+const holders = new WeakMap<Element, PlaceHolder>();
 
-/** `hold` is given what to keep in place, the closest to the words looked for first, or nothing. */
-export function onLanding(scroller: Element, hold: (landed: Element[]) => void): () => void {
-  holders.set(scroller, hold);
+export function onPlaced(scroller: Element, holder: PlaceHolder): () => void {
+  holders.set(scroller, holder);
   return () => void holders.delete(scroller);
 }
 
 /** The reader goes to something else in the chat: what a search landed on no longer holds the view. */
 export function leaveLanding(scroller: Element): void {
-  holders.get(scroller)?.([]);
+  holders.get(scroller)?.landed([]);
+}
+
+/** The view stays at the match Find opened a fold for, even in a chat that was following its end. */
+export function keepRevealed(scroller: Element): void {
+  holders.get(scroller)?.revealed();
 }
 
 /**
@@ -70,7 +80,7 @@ export function landOn(target: Element, words?: Range): void {
   if (!scroller) return;
   if (words) showWords(words, scroller);
   const said = words?.startContainer.parentElement?.closest(TEXT_BLOCKS);
-  holders.get(scroller)?.(said && target.contains(said) ? [said, target] : [target]);
+  holders.get(scroller)?.landed(said && target.contains(said) ? [said, target] : [target]);
 }
 
 /** Room left beside words brought into view sideways, in pixels. */

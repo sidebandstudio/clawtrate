@@ -12,7 +12,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { leaveLanding, prepareHistoryJump } from "./reading-line.ts";
+import { keepRevealed, leaveLanding, prepareHistoryJump } from "./reading-line.ts";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, SearchIcon } from "./icons.tsx";
 import { foldCase } from "./work/reader-find.ts";
 
@@ -122,11 +122,16 @@ export function findRanges(root: Element, needle: string, skip?: string): Range[
   return ranges;
 }
 
-/** Open the folded groups around a node, so a match inside one is drawn. */
-function reveal(node: Node): void {
+/** Open the folded groups around a node, so a match inside one is drawn. Whether any was closed. */
+function reveal(node: Node): boolean {
+  let opened = false;
   for (let element = node.parentElement; element; element = element.parentElement) {
-    if (element instanceof HTMLDetailsElement && !element.open) element.open = true;
+    if (element instanceof HTMLDetailsElement && !element.open) {
+      element.open = true;
+      opened = true;
+    }
   }
+  return opened;
 }
 
 export function FindBar({
@@ -146,8 +151,10 @@ export function FindBar({
 
   // Moving to a match lets go of a message opened from search, even when nothing has to scroll: the
   // fold a match opens would push the match out of view instead of that message (#4294). A search
-  // run again because the transcript changed isn't the person's move, and doesn't.
+  // run again because the transcript changed isn't the person's move, and doesn't (`again`).
+  const again = useRef(false);
   const leave = useCallback(() => {
+    again.current = false;
     const scroller = scope.current?.querySelector(".transcript");
     if (scroller) leaveLanding(scroller);
   }, [scope]);
@@ -168,6 +175,7 @@ export function FindBar({
       // Updating the match count in the header must not trigger another search.
       if (root === searched && !changes.some(({ target }) => root?.contains(target))) return;
       searched = root;
+      again.current = true;
       show(root ? findRanges(root, queryRef.current) : []);
     });
     observer.observe(section, { childList: true, characterData: true, subtree: true });
@@ -176,6 +184,8 @@ export function FindBar({
 
   // Draw the highlights and bring the current match into view.
   useLayoutEffect(() => {
+    const moved = !again.current;
+    again.current = false;
     const registry = highlights();
     const match = matches[current];
     if (registry && HighlightClass) {
@@ -184,7 +194,7 @@ export function FindBar({
       else registry.delete(CURRENT);
     }
     if (!match) return;
-    reveal(match.startContainer);
+    const opened = reveal(match.startContainer);
     prepareHistoryJump(match.startContainer);
     const scroller = scope.current?.querySelector<HTMLElement>(".transcript");
     if (!scroller) return;
@@ -197,6 +207,9 @@ export function FindBar({
     if (at.top < box.top + band || at.bottom > box.bottom - 80) {
       scroller.scrollTop += at.top - box.top - band - (box.height - band) / 3;
     }
+    // Only for the person's move: a run that ends folds its updates, and a chat that follows its end
+    // goes on to the answer though the search run again opens them (#4410).
+    if (opened && moved) keepRevealed(scroller);
   }, [matches, current, scope]);
 
   useEffect(
