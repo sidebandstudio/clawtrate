@@ -48,16 +48,27 @@ export const setEffort = defineTool({
   run({ effort }, context) {
     const { bot, task, model } = own(context);
     const offered = model?.efforts ?? [];
+    // A level its model dropped is still what its runs are sent (`choiceFor` in `turns/runner.ts`),
+    // whatever the effort menu shows.
+    const dropped = model && bot.effort !== null && !offered.includes(bot.effort);
+    const shown = effortOn(model, null);
+    // A task's own effort is its turns', over the bot's (`choiceFor`).
+    const kept =
+      task.effort === null ? "" : `This task has its own effort, ${task.effort}, which it keeps`;
+    const still = dropped
+      ? ` Your effort is still ${bot.effort}, which your model doesn't offer: your runs are sent it` +
+        `${shown === null ? "" : `, though your settings show ${shown}`}.${kept && ` ${kept}.`}`
+      : "";
     if (offered.length === 0) {
-      return refuse("Your model doesn't offer a choice of effort. Nothing was changed.");
+      return refuse(`Your model doesn't offer a choice of effort. Nothing was changed.${still}`);
     }
     if (!offered.includes(effort)) {
       return refuse(
-        `Your model doesn't offer that effort. It offers: ${offered.join(", ")}. Nothing was changed.`,
+        `Your model doesn't offer that effort. It offers: ${offered.join(", ")}. Nothing was changed.${still}`,
       );
     }
     if (bot.effort === effort) return `Your effort is already ${effort}. Nothing was changed.`;
-    if (effortOn(model, bot.effort) === effort) {
+    if (bot.effort === null && shown === effort) {
       return (
         "None of your model's levels is set for you, so it uses its own, which your settings show " +
         `as ${effort}. Nothing was changed.`
@@ -66,13 +77,15 @@ export const setEffort = defineTool({
     commit(context, { setting: "effort", effort });
     const now = context.record.view((state) => state.bot(context.botId)?.effort ?? null);
     if (now !== effort) return `Your effort is ${now ?? "not set"} now, not ${effort}.`;
-    // A task's own effort is its turns', over the bot's (`choiceFor` in `turns/runner.ts`).
     const here =
-      task.effort === null
+      kept === ""
         ? NEXT_RUN
-        : `This task has its own effort, ${task.effort}, which it keeps: the change holds in your ` +
-          "other tasks and new ones, from their next run.";
-    return `Your effort is now ${now}. ${here}`;
+        : `${kept}: the change holds in your other tasks and new ones, from their next run.`;
+    const until = dropped
+      ? ` Until now your runs were sent ${bot.effort}, which your model doesn't offer` +
+        `, though your settings showed ${shown}.`
+      : "";
+    return `Your effort is now ${now}.${until} ${here}`;
   },
 });
 
