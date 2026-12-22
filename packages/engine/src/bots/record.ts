@@ -255,16 +255,6 @@ export function listBotRows(db: DatabaseSync, botsRoot?: string): BotRow[] {
     .map((row) => toBot(row, botsRoot));
 }
 
-/**
- * The subscription a bot on a machine keeps here once that machine goes (`machine.gone`): the one
- * chosen here, while `signedIn` names it. Null: it will need one chosen here.
- */
-export const keptOnReturn = (
-  bot: Pick<BotRow, "subscription" | "subscriptionChosen">,
-  signedIn: readonly string[],
-): string | null =>
-  bot.subscriptionChosen && signedIn.includes(bot.subscription) ? bot.subscription : null;
-
 export const toShellBot = (row: BotRow): ShellBot => {
   const { id, name, label, picture, agent, model, effort, fast, permissions, subscription } = row;
   const { createdAt, status, failure, nameBy, previousName, renameId, commandsRev, pictureRev } =
@@ -1432,7 +1422,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     const back = state.bots().filter((bot) => bot.worksOn === machineId);
     if (back.length === 0) return { events: [], effects: [] };
     const botIds = back.map((bot) => bot.id);
-    const unchosen = back.filter((bot) => keptOnReturn(bot, signed) === null).map((bot) => bot.id);
+    const unchosen = back.filter((bot) => !signed.includes(bot.subscription)).map((bot) => bot.id);
     const payload = { machineId, botIds, unchosen };
     return { events: [{ kind: "machine.gone", payload }], effects: [] };
   },

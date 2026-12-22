@@ -434,11 +434,6 @@ export const MACHINES_WORDS = {
     names.length === 1
       ? `${names[0]} needs a subscription on ${home} before it can work there.`
       : `${namesInLine(names)} need a subscription on ${home} before they can work there.`,
-  /** Every bot keeps the subscription chosen for it on the home. */
-  workAtHome: (bots: number, home: string) =>
-    bots === 1
-      ? `It works on ${home} from its next task.`
-      : `They work on ${home} from their next task.`,
   foldersStay: (bots: number, name: string) =>
     bots === 1 ? `Its working folder stays on ${name}.` : `Their working folders stay on ${name}.`,
   noBotsThere: (name: string, home: string) => `${name} stops running bots for ${home}.`,

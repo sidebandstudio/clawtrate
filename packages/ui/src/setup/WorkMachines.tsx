@@ -4,8 +4,7 @@
 // which bots need a subscription chosen on the engine's computer. Add a computer makes the code
 // another computer joins with.
 import type { WorkCode, WorkMachine } from "@clawtrate/core";
-import { useEffect, useState } from "react";
-import { subscriptionName } from "../bots/runs-on-words.ts";
+import { useState } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -123,8 +122,8 @@ export function WorkPage({
 
 /**
  * Remove: it takes effect at once, while the computer is away too, and chooses no subscription.
- * It names the bots that need one on the engine's computer, and each bot's row says what it runs
- * on there after, as the engine lists it.
+ * Every bot that works there needs one chosen on the engine's computer: nothing a bot ran on there
+ * counts as chosen here (`machine.gone`).
  */
 export function WorkRemoveSheet({
   machine,
@@ -138,32 +137,16 @@ export function WorkRemoveSheet({
   onClose: () => void;
 }) {
   const bridge = useBridge();
-  const { accounts } = useClawtrateState();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    void bridge.send({ type: "refreshAccounts" }).catch(() => {});
-  }, [bridge]);
-  const rows = useBotsOn(machine).map((bot) => {
-    // What the engine says each keeps here; an engine that says nothing keeps none chosen.
-    const subscription = machine.bots?.find((each) => each.id === bot.id)?.subscription ?? null;
-    const account =
-      subscription === null
-        ? null
-        : accounts.accounts.find((each) => each.id === `${each.provider}:${subscription}`);
-    const runsOn =
-      subscription === null
-        ? null
-        : account
-          ? subscriptionName(account, accounts.accounts)
-          : subscription;
-    return { id: bot.id, name: bot.name, runsOn };
-  });
-  const lacking = rows.filter((row) => row.runsOn === null).map((row) => row.name);
+  const rows = useBotsOn(machine);
   const line =
     rows.length === 0
       ? W.noBotsThere(machine.name, home)
-      : `${lacking.length > 0 ? W.needSubscription(lacking, home) : W.workAtHome(rows.length, home)} ${W.foldersStay(rows.length, machine.name)}`;
+      : `${W.needSubscription(
+          rows.map((row) => row.name),
+          home,
+        )} ${W.foldersStay(rows.length, machine.name)}`;
   const remove = () => {
     if (busy) return;
     setBusy(true);
@@ -197,7 +180,7 @@ export function WorkRemoveSheet({
               <div key={row.id} className="settings-card-row">
                 <span className="settings-card-text">
                   <span className="settings-card-title">{row.name}</span>
-                  <small>{row.runsOn ?? W.noSubscription}</small>
+                  <small>{W.noSubscription}</small>
                 </span>
               </div>
             ))}

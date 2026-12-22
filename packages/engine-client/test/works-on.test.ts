@@ -106,7 +106,6 @@ describe("where a bot works", () => {
           // A kind this app doesn't know is never listed.
           { agent: "later" as never, state: "ready" as const },
         ],
-        bots: [{ id: "pip", subscription: null }],
       },
     ];
     const state = foldShell(initialState, shell({ machines }), read);
@@ -117,7 +116,6 @@ describe("where a bot works", () => {
         connected: true,
         lastSeenAt: AT + 5,
         agents: [{ agent: "claude", state: "ready" }],
-        bots: [{ id: "pip", subscription: null }],
       },
     ]);
     expect(state.bots[0]).toMatchObject({ worksOn: MACHINE });

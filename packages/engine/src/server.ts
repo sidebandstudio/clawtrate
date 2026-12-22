@@ -3,7 +3,6 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { AgentWork } from "./agents/setup.ts";
-import { keptOnReturn } from "./bots/record.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
@@ -56,7 +55,6 @@ import type {
   BotPurged,
   DevicePaired,
   GoogleOffer,
-  MachineSummary,
   Message,
   Sharing,
   ShellLan,
@@ -428,7 +426,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     "devices.list": (_payload: Payload, _signal?: AbortSignal, caller?: Caller) => ({
       value: devices.list(deviceConnected, caller?.localOwner ? "owner" : "devices"),
     }),
-    "machines.list": () => ({ value: machinesListed(readyHere()) }),
+    "machines.list": () => ({ value: devices.list(deviceConnected, "machines") }),
     "help.check": (payload: Payload) => readHelp(record, programs, payload, clock.now()),
     ...readers,
   };
@@ -493,7 +491,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         runsOnItsOwn: options.runsOnItsOwn === true,
         sharing: devices.sharing(),
         // With remote turns off too: a bot on one can still be brought back here.
-        ...(managing && { machines: shellMachines(connection.kinds, readyHere(shell)) }),
+        ...(managing && { machines: shellMachines(connection.kinds) }),
         ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
         ...(lan === undefined ? {} : { lan: lan.shell(seesLan(connection)) }),
       },
@@ -503,24 +501,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /** As `machines.list` reads them, which `manage` needs. */
   const seesMachines = (connection: Connection): boolean =>
     connection.scopes?.includes("manage") === true;
-  /**
-   * Each machine bots work on, with each bot that works there and the subscription it keeps here
-   * once that machine goes, by `machine.gone`'s own rule (`keptOnReturn`).
-   */
-  const machinesListed = (signedIn: readonly string[]): MachineSummary[] => {
-    const bots = record
-      .view((state) => state.bots())
-      .filter((bot) => bot.worksOn !== null && bot.status !== "removed");
-    return devices.list(deviceConnected, "machines").map((machine) => ({
-      ...machine,
-      bots: bots
-        .filter((bot) => bot.worksOn === machine.id)
-        .map((bot) => ({ id: bot.id, subscription: keptOnReturn(bot, signedIn) })),
-    }));
-  };
-  /** As `machines.list` gives them, with their agents' own sign-ins while their links say them. */
-  const shellMachines = (kinds: ReadonlySet<string>, signedIn: readonly string[]): ShellMachine[] =>
-    machinesListed(signedIn).map((machine) => {
+  /** Each machine bots work on, with its agents' own sign-ins while its link says them. */
+  const shellMachines = (kinds: ReadonlySet<string>): ShellMachine[] =>
+    devices.list(deviceConnected, "machines").map((machine) => {
       const signIns = machine.connected ? machines?.signIns(machine.id) : undefined;
       if (signIns === undefined) return machine;
       const agents = Object.entries(signIns)
@@ -1063,9 +1046,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
 
   /** The subscriptions whose own sign-in is ready on this engine's computer now. */
-  const readyHere = (shell = record.shell(clock.now())): string[] =>
-    shell.subscriptions
-      .filter((each) => programs?.signInOf(each)?.state === "ready")
+  const readyHere = (): string[] =>
+    record
+      .shell(clock.now())
+      .subscriptions.filter((each) => programs?.signInOf(each)?.state === "ready")
       .map((each) => each.id);
   /**
    * What `bot.relocate` finds where it would move a bot, as the command comes: for a machine bots work

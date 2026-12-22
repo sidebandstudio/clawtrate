@@ -294,7 +294,6 @@ describe("a machine joins a home", () => {
         createdAt: expect.any(Number),
         lastSeenAt: expect.any(Number),
         connected: true,
-        bots: [],
       },
     ]);
     // Its session has `work` alone.
@@ -1301,74 +1300,6 @@ describe("after a machine is removed", () => {
     ).toEqual({ works_on: null, subscription_chosen: 0 });
   });
 
-  it("F-710 the machines list names each machine's bots and what each runs on here once it is removed, as Remove then does", async () => {
-    const engineHome = join(tempDir("engine-home-"), "home");
-    const start = () => engineAt(engineHome);
-    const first = await start();
-    const { frame } = await joinWith(
-      first.running.port,
-      await codeOf(first.me, "machine.code.create"),
-    );
-    const machineId = (frame as { machine: { id: string } }).machine.id;
-    const pip = await newBot(first.me, "Pip");
-    const otto = await newBot(first.me, "Otto");
-    const rue = await newBot(first.me, "Rue", "claude");
-    const larkspur = await newBot(first.me, "Larkspur");
-    await first.running.close();
-    // Pip was moved there, so none is chosen here (`bot.relocated`). Otto's and Rue's rows still say
-    // one is, Codex and Claude Code. Larkspur stays here.
-    const db = new DatabaseSync(join(engineHome, "record.sqlite"));
-    db.prepare("UPDATE bots SET works_on = ?, subscription_chosen = 0 WHERE id = ?").run(
-      machineId,
-      pip.botId,
-    );
-    for (const { botId } of [otto, rue]) {
-      db.prepare("UPDATE bots SET works_on = ? WHERE id = ?").run(machineId, botId);
-    }
-    db.close();
-
-    const { me } = await start();
-    // This engine has looked at each subscription, as it does once the shell is followed: Codex is
-    // signed in here, and Claude Code, Rue's, is not.
-    await vi.waitFor(async () => {
-      me.send({ t: "follow", stream: "shell" });
-      const shell = await until(me, (frame) => frame.t === "shell");
-      me.send({ t: "unfollow", stream: "shell" });
-      expect(shell.subscriptions).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ id: "codex", state: "ready" }),
-          expect.objectContaining({ id: "claude", state: "not-signed-in" }),
-        ]),
-      );
-    });
-    const bots = [
-      { id: otto.botId, subscription: "codex" },
-      { id: pip.botId, subscription: null },
-      { id: rue.botId, subscription: null },
-    ].sort((a, b) => a.id.localeCompare(b.id));
-    await vi.waitFor(async () =>
-      expect(await machines(me)).toEqual([
-        expect.objectContaining({ id: machineId, name: NAME, connected: false, bots }),
-      ]),
-    );
-    expect(JSON.stringify(await machines(me))).not.toContain(larkspur.botId);
-
-    expect(await ask(me, "call", "machine.remove", { machineId })).toEqual({ value: null });
-    expect(await command(me, "message.send", { taskId: otto.taskId, text: "Go" })).toMatchObject({
-      ok: true,
-    });
-    for (const [bot, name] of [
-      [pip, "Pip"],
-      [rue, "Rue"],
-    ] as const) {
-      expect(await command(me, "message.send", { taskId: bot.taskId, text: "Go" })).toMatchObject({
-        ok: false,
-        reason: `${name} needs a subscription chosen here before it can work.`,
-      });
-    }
-    expect(await machines(me)).toEqual([]);
-  });
-
   it("F-710 a bot with no subscription chosen here, or one no longer signed in, starts nothing, and its waiting message stays bound", async () => {
     const engineHome = join(tempDir("engine-home-"), "home");
     const agents: ScriptedAgent[] = [];
@@ -1557,7 +1488,6 @@ describe("after a machine is removed", () => {
           createdAt: expect.any(Number),
           lastSeenAt: expect.any(Number),
           connected: true,
-          bots: [],
           ...(options.looks !== false && {
             agents: [
               { agent: "claude", state: "ready" },
@@ -1655,10 +1585,6 @@ describe("after a machine is removed", () => {
     const at = await movable({ codexThere: true });
     expect(await at.move("codex")).toMatchObject({ ok: true });
     expect(await at.bot()).toMatchObject({ worksOn: at.machineId, subscription: "codex" });
-    // Its machine says so before it goes, by the rule its going follows: Codex here shares a name.
-    expect((await shellOf(at.me)).machines![0]!.bots).toEqual([
-      { id: at.botId, subscription: null },
-    ]);
     expect(await ask(at.me, "call", "machine.remove", { machineId: at.machineId })).toEqual({
       value: null,
     });

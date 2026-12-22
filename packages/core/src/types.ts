@@ -1674,11 +1674,6 @@ export type WorkMachine = {
   connected: boolean;
   lastSeenAt: number;
   agents?: { agent: string; state: EngineAgent["state"] }[];
-  /**
-   * Each bot that works there, with the subscription it would run on at the engine's computer if
-   * the machine went now (null: it would need one chosen there). Absent from an older engine.
-   */
-  bots?: { id: string; subscription: string | null }[];
 };
 
 /** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */

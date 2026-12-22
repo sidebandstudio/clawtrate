@@ -24,32 +24,29 @@ type Host = {
   workCalls: BridgeCommand[];
 };
 
-/**
- * MacBook Pro, connected, and MacBook Air, away for 71 minutes. A bot moved to a machine keeps no
- * subscription chosen here, so each would need one if its machine went.
- */
+/** MacBook Pro, connected, and MacBook Air, away for 71 minutes. */
 const MACHINES: WorkMachine[] = [
   {
     id: "machine-pro",
     name: "MacBook Pro",
     lastSeenAt: NOW.getTime(),
     connected: true,
-    bots: [
-      { id: "pip", subscription: null },
-      { id: "marlow", subscription: null },
-    ],
   },
   {
     id: "machine-air",
     name: "MacBook Air",
     lastSeenAt: NOW.getTime() - 71 * 60_000,
     connected: false,
-    bots: [
-      { id: "clawtrate-main-bot", subscription: null },
-      { id: "otto", subscription: null },
-    ],
   },
 ];
+
+/** The machine each bot works on. */
+const WORKS_ON: Record<string, string> = {
+  pip: "machine-pro",
+  marlow: "machine-pro",
+  "clawtrate-main-bot": "machine-air",
+  otto: "machine-air",
+};
 
 const CODE = {
   kind: "made",
@@ -66,13 +63,10 @@ const CODE = {
 async function open(page: Page, theme: Theme) {
   await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin`, theme);
   await page.evaluate(
-    ({ machines, code }) => {
+    ({ machines, code, on }) => {
       const host = window as unknown as Host;
       const fixture = host.clawtrateFixture;
       host.workCalls = [];
-      const on = new Map(
-        machines.flatMap((machine) => machine.bots!.map((bot) => [bot.id, machine.id])),
-      );
       const { invoke } = fixture;
       fixture.invoke = async (command) => {
         if (command.type === "machinesFound") return [];
@@ -96,12 +90,10 @@ async function open(page: Page, theme: Theme) {
         ...state,
         connection: { ...state.connection, engine: true, computer: "This Mac" },
         workMachines: machines,
-        bots: state.bots.map((bot) =>
-          on.has(bot.id) ? { ...bot, worksOn: on.get(bot.id)! } : bot,
-        ),
+        bots: state.bots.map((bot) => (on[bot.id] ? { ...bot, worksOn: on[bot.id]! } : bot)),
       }));
     },
-    { machines: MACHINES, code: CODE },
+    { machines: MACHINES, code: CODE, on: WORKS_ON },
   );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);

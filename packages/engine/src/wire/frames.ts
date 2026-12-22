@@ -2352,7 +2352,7 @@ export interface ConnectionAccess {
  * that agent's own sign-in there, once it has said them: absent before, and always from a machine
  * on an older build. Only one signed in there runs a bot there.
  */
-export interface ShellMachine extends MachineSummary {
+export interface ShellMachine extends DeviceSummary {
   agents?: { agent: BotAgent; state: Exclude<AgentState, "looking"> }[];
 }
 
@@ -2481,21 +2481,6 @@ export interface DeviceSummary {
   connected: boolean;
   /** Only the owner on the engine's own computer sees which pairings they marked. */
   ownerDevice?: true;
-}
-
-/** A machine bots work on as `machines.list` gives it, with the bots that work there. */
-export interface MachineSummary extends DeviceSummary {
-  bots: MachineBot[];
-}
-
-/**
- * A bot that works on a machine, and the subscription it would run on here if that machine went
- * now, by `machine.gone`'s rule: the one chosen for it here, while that is signed in here; null
- * when it would need one chosen.
- */
-export interface MachineBot {
-  id: string;
-  subscription: string | null;
 }
 
 /**

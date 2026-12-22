@@ -394,11 +394,6 @@ describe("moving this computer's bots to the engine it joined", () => {
         expect.objectContaining({ id: "codex", state: "ready" }),
       ),
     );
-    // The machine's sign-in shares Codex's name here, and still counts as none chosen here.
-    expect((await ask(at.home.me, "read", "machines.list")).value).toMatchObject([
-      { id: at.machineId, bots: [{ id: botId, subscription: null }] },
-    ]);
-
     expect(await ask(at.home.me, "call", "machine.remove", { machineId: at.machineId })).toEqual({
       value: null,
     });

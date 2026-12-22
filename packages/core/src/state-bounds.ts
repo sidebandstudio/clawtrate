@@ -2391,10 +2391,6 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         8,
         object<NonNullable<WorkMachine["agents"]>[number]>()({ agent: ENUM, state: ENUM }),
       ),
-      bots: list(
-        MAX_BOTS,
-        object<NonNullable<WorkMachine["bots"]>[number]>()({ id: ID, subscription: ID }),
-      ),
     }),
   ),
   connections: object<ConnectionsState>()({

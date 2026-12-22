@@ -42,7 +42,6 @@ describe("the computers that run the engine's bots", () => {
           name: "MacBook Air",
           lastSeenAt: expect.any(Number),
           connected: true,
-          bots: [],
         },
       ]),
     );
