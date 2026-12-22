@@ -2182,7 +2182,10 @@ export interface GoogleBotAccess {
    * sets it again. None: off.
    */
   send?: "ask" | "stale";
-  /** It holds some grant there, whatever its value (Allow, a stale Allow or Ask): Remove takes them all. */
+  /**
+   * It holds some grant there, whatever its value (Allow, a stale Allow or Ask): Remove takes them
+   * all. The Ask on drafts that is left once sending is turned off counts as none: it allows nothing.
+   */
   stored: boolean;
 }
 
