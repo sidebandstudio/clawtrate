@@ -58,6 +58,9 @@ export function openRecord(path: string, options: RecordOptions = {}): EngineRec
   return new EngineRecord(openDatabase(path), options);
 }
 
+/** How long a write that must follow one that failed waits before each of its few tries. */
+const RETRY_LATER_MS: readonly number[] = [1_000, 10_000, 60_000];
+
 /** The meta key of the port kept between starts. */
 const PORT = "port";
 /** The meta keys of whether the local network is on ("1") and of its port, kept once it had one. */
@@ -107,6 +110,7 @@ export class EngineRecord {
   readonly #deciders: Record<string, Decider>;
   readonly #projectors: Record<string, Projector>;
   readonly #accessExpiry: ReturnType<typeof access.expireAccess>;
+  readonly #retries = new Set<NodeJS.Timeout>();
   readonly #newId: () => string;
   readonly #listeners = new Set<EventListener>();
   readonly #wakers = new Set<() => void>();
@@ -493,9 +497,30 @@ export class EngineRecord {
     return this.#worker;
   }
 
+  /**
+   * A write that must follow one that failed, such as what became of an email: tried again after
+   * each of `delays` until it takes, and never waited for. Its tries end when the record closes.
+   */
+  retryLater(write: () => void, delays: readonly number[] = RETRY_LATER_MS): void {
+    const [delay, ...rest] = delays;
+    if (delay === undefined || !this.#db.isOpen) return;
+    const timer = setTimeout(() => {
+      this.#retries.delete(timer);
+      if (!this.#db.isOpen) return;
+      try {
+        write();
+      } catch {
+        this.retryLater(write, rest);
+      }
+    }, delay).unref();
+    this.#retries.add(timer);
+  }
+
   /** Stops the worker, without waiting for a handler in flight, then closes the database. */
   close(): void {
     this.#accessExpiry.close();
+    for (const timer of this.#retries) clearTimeout(timer);
+    this.#retries.clear();
     void this.#worker?.stop();
     if (this.#db.isOpen) this.#db.close();
   }

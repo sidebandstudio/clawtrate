@@ -369,14 +369,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /**
    * A Send refused because the caller is not the person who connected the account: kept in the
    * account's access log, with nothing of the email, once for each email and device, so pressing it
-   * again pushes no older entry out of the log.
+   * again pushes no older entry out of the log. The account is the one the email's call names, by
+   * its own id, never one found by the address, which another account may have taken since. A card
+   * whose call is gone names no account, so nothing is kept for it.
    */
-  const refusedSend = (request: AgentRequest, from: string, deviceId: string | undefined) => {
+  const refusedSend = (request: AgentRequest, deviceId: string | undefined) => {
     const key = JSON.stringify([request.turnId, request.id, deviceId ?? null]);
     if (refusedSends.has(key)) return;
     const target = record.view((state) => {
-      const connectionId =
-        record.pendingMail.get(request.id)?.connectionId ?? state.connectionFor(from)?.id;
+      const connectionId = record.pendingMail.get(request.id)?.connectionId;
       const botId = state.task(request.taskId)?.botId;
       return connectionId && botId ? { connectionId, botId } : undefined;
     });
@@ -628,7 +629,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             pending !== undefined &&
             record.view((state) => state.connectedHere(pending.connectionId));
           if (!owner && (chosen !== MAIL_SEND || !permitted())) {
-            if (chosen === MAIL_SEND) refusedSend(request, mail.from, deviceId);
+            if (chosen === MAIL_SEND) refusedSend(request, deviceId);
             return {
               t: "result",
               id,
