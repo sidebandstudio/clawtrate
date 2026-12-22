@@ -203,6 +203,15 @@ describe("reach", () => {
     expect(await reach(fakeTransport(failing(denied)), "box")).toEqual({ state: "sign-in-failed" });
   });
 
+  it("#3873: says a known host's key was refused, as when it changed, and names no command", async () => {
+    // The host is among the known ones (`ssh-keygen -F` finds it): its key now isn't the one kept.
+    const changed = "Host key for box has changed.\nHost key verification failed.\n";
+    expect(await reach(fakeTransport(failing(changed)), "box")).toEqual({
+      state: "ssh-failed",
+      hostKey: true,
+    });
+  });
+
   it("says ssh-failed for any other failure of ssh, a failed lookup, and a cut answer", async () => {
     const other = "kex_exchange_identification: Connection closed by remote host";
     expect(await reach(fakeTransport(failing(other)), "box")).toEqual({ state: "ssh-failed" });

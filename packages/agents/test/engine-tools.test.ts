@@ -385,6 +385,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   replace_memory: { scope: "bot", item: "Prefers tea.", text: "Prefers green tea." },
   list_subscriptions: {},
   refresh_models: { subscription: "claude" },
+  list_computers: {},
   set_job: { job: "Plans the garden." },
   set_instructions: { text: "Water the beds on Mondays." },
   set_asking: { on: true },

@@ -2395,6 +2395,8 @@ if (process.argv[2] === "serve") {
       "refresh_models",
       "add_subscription",
       "sign_in_agent",
+      "list_computers",
+      "connect_computer_again",
     ]);
     for (const tool of TOOLS) {
       expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
@@ -2416,6 +2418,7 @@ if (process.argv[2] === "serve") {
       "set_bot_model",
       "add_subscription",
       "sign_in_agent",
+      "connect_computer_again",
     ]);
     // Each says before its card why its call would be refused (#4168).
     for (const tool of TOOLS) {
