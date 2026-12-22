@@ -45,6 +45,11 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.remove": "manage",
   "bot.restore": "manage",
   "bot.purge": "manage",
+  // A bot team's settings: its bots gain nothing by it, but who works together is a setting.
+  "botTeam.create": "manage",
+  "botTeam.update": "manage",
+  "botTeam.remove": "manage",
+  "botTeam.restore": "manage",
   "import.start": "manage",
   "import.stop": "manage",
   "import.undo.task": "manage",
@@ -121,6 +126,9 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "usage.buckets": "read",
   // A bot's runs today, against its limit.
   "bot.runs": "read",
+  // The bot teams, and what deleting one bot for good would take from them.
+  "botTeams.list": "read",
+  "bot.teams": "read",
   // Why a bot may not answer, from the record and the last look at each program: Get help.
   "help.check": "read",
   "connection.log": "owner",
