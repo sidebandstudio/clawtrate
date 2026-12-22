@@ -421,6 +421,50 @@ export interface HandedFile {
   document?: TaskDocument;
 }
 
+/** `task.exchange` answers at most this many messages a page, and this many when none is asked. */
+export const EXCHANGE_PAGE = 50;
+/**
+ * A page of `task.exchange` ends before the message that would take its messages past this many
+ * bytes, as JSON writes them, so it fits every host's answer. A page always has one message: one
+ * longer than this alone is cut to it (`cut`).
+ */
+export const EXCHANGE_PAGE_BYTES = 200_000;
+
+/** Where a message stands in the exchange: when it was sent, then the order they were made in. */
+export interface ExchangePlace {
+  at: number;
+  n: number;
+}
+
+/**
+ * One message between two bots, whole: what the task's bot asked the other with `message_bot`, or
+ * the other bot's reply to it.
+ */
+export interface ExchangeMessage extends ExchangePlace {
+  /** The same on every read. */
+  id: string;
+  /** The bot that wrote it. */
+  botId: string;
+  /** The other bot's task it was sent to, or written in. */
+  taskId: string;
+  text: string;
+  /** The files that came with it, each read with `task.file` from `taskId`. */
+  files: TaskFile[];
+  /** `text` is only its start: longer than a page, or all that is kept once its task was deleted. */
+  cut?: true;
+  /** A request that was replied to, whose reply went with the other bot's task. */
+  replyGone?: true;
+}
+
+/** What `task.exchange` answers: a page of the messages, oldest first, the newest page first. */
+export interface Exchange {
+  messages: ExchangeMessage[];
+  /** How many times the task's bot messaged the other, on every page. */
+  asked: number;
+  /** Where the page before this one ends (`before`); null when there is none. */
+  earlier: ExchangePlace | null;
+}
+
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
 export interface TaskFile {
   id: string;
@@ -1247,6 +1291,33 @@ export interface WorkItem {
    * `remember` does for an item the file already holds. Nothing of it is the call's to undo.
    */
   existed?: true;
+  /**
+   * On an item that completed: the files the person gave the bot that it read, where its agent's
+   * program said it read them and each was still what they gave. None where the program said nothing
+   * of it, on an item kept before the engine kept them, or for a bot on another machine.
+   */
+  filesRead?: ReferenceRead[];
+}
+
+/**
+ * A file the person gave the bot (`BotReferences.files`), as it was when it was read: by its name
+ * and when it was given, so one given since under that name is told apart.
+ */
+export interface ReferenceRead {
+  name: string;
+  addedAt: number;
+}
+
+/**
+ * What `bot.references.check` answers of each file asked about that the person gave and hasn't
+ * taken back: when they gave it, and how it stands now. `here`: as they gave it. `gone`: no file of
+ * that name is there. `changed`: what is there isn't what they gave. `unread`: it can't be read, so
+ * the engine can't tell.
+ */
+export interface ReferenceNow {
+  name: string;
+  addedAt: number;
+  now: "here" | "gone" | "changed" | "unread";
 }
 
 /**
@@ -2219,6 +2290,11 @@ export interface ShellAsking {
   action?: RequestAction;
   /** As on the request (`AgentRequest.ownerOnly`). An app from before it ignores it. */
   ownerOnly?: true;
+  /**
+   * Its turn still runs, held by the answer. Absent once that turn has ended: a question it left
+   * open then outlives a restart of the engine.
+   */
+  live?: true;
 }
 
 /**
@@ -2426,7 +2502,8 @@ export interface Shell {
 
 /**
  * Whether this computer has joined an engine as a machine, as its work home says, and the last move
- * of this engine's bots there since the engine started (`keep-work.ts`).
+ * of this engine's bots there since the engine started, or, as it starts, the bots that left here
+ * with no word yet that they arrived (`keep-work.ts`).
  */
 export interface ShellWork {
   /** It has joined an engine, and isn't leaving it. */
@@ -2436,13 +2513,17 @@ export interface ShellWork {
 
 /**
  * A move of this engine's bots to the engine this computer joined. They go one at a time in the
- * order given, and a move stops at the first that can't: `moved` counts those that went.
+ * order given, and a move stops at the first that can't: `moved` counts those whose move ended,
+ * having gone or `removedThere`.
  */
 export interface ShellMove {
   /** Made for each `bots.move`, which answers it. */
   id: string;
-  /** Each bot asked for, with its name as the move began. */
-  bots: { id: string; name: string }[];
+  /**
+   * Each bot asked for, with its name as the move began. `removedThere`: it had left here, and a
+   * person on the engine this computer joined removed it since, so it is in neither place.
+   */
+  bots: { id: string; name: string; removedThere?: true }[];
   moved: number;
   state: "moving" | "moved" | "stopped";
   /** The engine this computer joined has yet to allow the bot moving now: the move waits for it. */
@@ -2529,6 +2610,11 @@ export interface DeviceSummary {
   lastSeenAt: number;
   /** Whether a socket of it is open now. */
   connected: boolean;
+  /**
+   * A device's alone: when it last sent the engine anything but the keep-alive `ping`, since the
+   * engine started; absent before then.
+   */
+  activeAt?: number;
   /** Only the owner on the engine's own computer sees which pairings they marked. */
   ownerDevice?: true;
 }

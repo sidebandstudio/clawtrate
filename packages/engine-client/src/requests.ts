@@ -206,13 +206,25 @@ export function createRequests(prefix: string, support: () => Support = () => ({
       payload: Payload,
       id: string,
       send: ((frame: Request) => boolean) | null,
+      signal?: AbortSignal,
     ) {
-      return new Promise<unknown>((resolve, reject) => {
+      let detach: (() => void) | undefined;
+      const asked = new Promise<unknown>((resolve, reject) => {
+        if (signal?.aborted) return reject(new OutcomeUnknownError());
         if (send === null) return reject(new Error(NOT_CONNECTED));
         if (pending.has(id)) return reject(new Error(ALREADY_WAITING));
         const frame: Request = { t: "command", id, kind, payload };
         const went: Went = { id, sends: 0 };
         pending.set(id, { frame, went, once: false, oneShot: true, resolve, reject });
+        if (signal) {
+          const stop = () => {
+            if (pending.get(id)?.went !== went) return;
+            pending.delete(id);
+            reject(new OutcomeUnknownError());
+          };
+          signal.addEventListener("abort", stop, { once: true });
+          detach = () => signal.removeEventListener("abort", stop);
+        }
         let taken: boolean;
         try {
           taken = send(frame);
@@ -225,6 +237,7 @@ export function createRequests(prefix: string, support: () => Support = () => ({
           reject(new Error(NOT_CONNECTED));
         }
       });
+      return detach ? asked.finally(detach) : asked;
     },
     /** On a new connection, repeat only requests that still mean the same thing. */
     resend(send: (frame: Request) => void, now: Support) {

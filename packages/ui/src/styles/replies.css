@@ -781,3 +781,35 @@
   width: 14px;
   height: 14px;
 }
+
+/* Under an answer, the files the person gave the bot that it read (#3867), in the same row. It keeps
+   a button's height, so nothing below it moves once the engine says which are there to open. */
+.answer-files {
+  max-width: 640px;
+}
+
+.answer-files .cited-place {
+  flex-wrap: wrap;
+  min-height: 30px;
+  overflow-wrap: anywhere;
+}
+
+.answer-files[data-pending] {
+  visibility: hidden;
+}
+
+.answer-file {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.answer-files .button {
+  min-width: 0;
+}
+
+.answer-files .button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

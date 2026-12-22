@@ -14,6 +14,7 @@ import {
   type ChatFileRead,
   type ClawtrateState,
   type EngineContext,
+  type HandedFilesSaveResult,
   type HandedSaveResult,
   type SaveResult,
 } from "@clawtrate/core";
@@ -1258,6 +1259,23 @@ export function botFileSaveHanded(
       later(() => {
         saved.push({ name: file.name, data: "", fileId: file.fileId });
         resolve({ status: "saved", name: file.name });
+      }),
+    );
+}
+
+/** The host's save of several of them into one folder, each named here by its id: no bytes read. */
+export function botFilesSaveHanded(
+  saved: SavedFile[],
+  later: (run: () => void) => void,
+): (files: { fileIds: string[] }) => Promise<HandedFilesSaveResult> {
+  return ({ fileIds }) =>
+    new Promise((resolve) =>
+      later(() => {
+        for (const fileId of fileIds) saved.push({ name: fileId, data: "", fileId });
+        resolve({
+          status: "done",
+          files: fileIds.map((fileId) => ({ status: "saved", name: fileId })),
+        });
       }),
     );
 }

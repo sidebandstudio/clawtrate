@@ -25,6 +25,7 @@ import {
   type TurnContext,
   type MemoryScope,
   type BotReferences,
+  type ReferenceNow,
   type ReferenceOrigin,
 } from "./memory.ts";
 import type { TaskNameOutcome } from "./task-names.ts";
@@ -42,6 +43,7 @@ import {
 } from "./attachments.ts";
 import { MAX_MESSAGE_CHARS } from "./send-size.ts";
 import type { CheckoutDiff, FileRead, TaskFileList, WorkspacePage } from "./files.ts";
+import type { ExchangePlace, ExchangeRead } from "./exchange.ts";
 import type { HandedFileList } from "./handed-files.ts";
 import type { ClaudeCodeSwitch } from "./found-accounts.ts";
 import {
@@ -89,6 +91,9 @@ import { type DeviceDecision, type DeviceListRead, type ShownRequest } from "./d
 import type { PhoneCodeAnswer, PhoneCodeRead, PhoneCodeRemoval } from "./phone-code.ts";
 import {
   MAX_OTHER_COMPUTER_LINK_CHARS,
+  type BackgroundEngine,
+  type BackgroundEngineAnswer,
+  type BackgroundEngineDrawn,
   type OtherComputerAnswer,
   type OtherComputerPhoneCode,
   type OtherComputerRead,
@@ -108,6 +113,7 @@ import {
   type PairedDeviceChange,
   type PairedDevicesRead,
 } from "./paired-devices.ts";
+import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
@@ -119,6 +125,7 @@ import {
 } from "./sidebar.ts";
 import { MAX_TASK_LABEL_CHARS, type ArchivedList, type ArchiveResult } from "./task-actions.ts";
 import {
+  MAX_FILES_READ_PER_RUN,
   MAX_ID_CHARS,
   MAX_MESSAGE_LINE_CHARS,
   MAX_NAME_CHARS,
@@ -308,6 +315,18 @@ export type BridgeCommand =
   | { type: "retryBotHome"; homeId: string }
   | { type: "otherComputerPhoneCode"; retry?: boolean }
   /**
+   * The engine that runs in the background on this Mac (`connection.backgroundEngine`), answered by
+   * the desktop host alone, each for the person's press: look at it now; connect to it again
+   * (`sharing`: the button said it turns its sharing on); open Clawtrate without it; and remove it
+   * from this app while the app is open on it. `drawn`: what the screen showed when it was pressed.
+   * `backgroundEngineCheck` is a screen's own look as it opens, which only tells what it finds.
+   */
+  | { type: "backgroundEngineCheck" }
+  | { type: "backgroundEngineLook" }
+  | { type: "backgroundEngineConnect"; drawn: BackgroundEngineDrawn; sharing: boolean }
+  | { type: "backgroundEngineWithout"; drawn: BackgroundEngineDrawn }
+  | { type: "backgroundEngineRemove"; drawn: BackgroundEngineDrawn }
+  /**
    * A phone on the same Wi-Fi (`phone-wifi.ts`), answered by the desktop host for this computer's
    * own engine: turn its listener on the local network on and make a code for it, remove the phone
    * that joined with it, and turn sharing off, which takes every device out and the local network
@@ -347,6 +366,12 @@ export type BridgeCommand =
   | { type: "pairedDevices" }
   | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
   | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
+  /**
+   * The computers that run the engine in use's bots (`work-machines.ts`): make a code for another
+   * to join, or remove one.
+   */
+  | { type: "workCode" }
+  | { type: "workMachineRemove"; machineId: string }
   /**
    * Moving this computer's bots to the engine it joined (`move-bots.ts`): on this computer's
    * engine, move these; on the engine they go to, let a computer that joined it, one of
@@ -591,6 +616,19 @@ export type BridgeCommand =
   | { type: "listTaskFiles"; key: string }
   /** The files the bot handed over in the task, as the gateway lists them (`HandedFileList`). */
   | { type: "listHandedFiles"; key: string; stamp: GatewayStamp }
+  /**
+   * The messages between the open task's bot and `botId` that this task started, a page at a time:
+   * the newest, or the ones before the place an answer named (`ExchangeRead.earlier`). With
+   * `startedKey`, only the message that started that task of `botId`'s, and its reply.
+   */
+  | {
+      type: "readExchange";
+      key: string;
+      botId: string;
+      stamp: GatewayStamp;
+      before?: ExchangePlace;
+      startedKey?: string;
+    }
   /** One of a task's files, by the path its list gave, from the reader its place allows. */
   | { type: "readTaskFile"; key: string; path: string }
   | { type: "listMemory"; botId: string }
@@ -619,6 +657,11 @@ export type BridgeCommand =
     }
   /** On the engine: what the bot has of the references a person gave it (#3857). */
   | { type: "listBotReferences"; botId: string }
+  /**
+   * On the engine: how the files `names` the person gave the bot stand now, for the answers on
+   * screen that read them (#3867). It reads no other file.
+   */
+  | { type: "checkBotReferences"; botId: string; names: string[] }
   /** On the engine: the text of one file in the bot's `references/`, as it is now. */
   | { type: "readBotReference"; botId: string; name: string }
   /** On the engine: a person's text file put in the bot's `references/` for it to use. */
@@ -1656,6 +1699,11 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   useBotHome: boolean;
   retryBotHome: void;
   otherComputerPhoneCode: OtherComputerPhoneCode;
+  backgroundEngineCheck: void;
+  backgroundEngineLook: BackgroundEngineAnswer;
+  backgroundEngineConnect: BackgroundEngineAnswer;
+  backgroundEngineWithout: BackgroundEngineAnswer;
+  backgroundEngineRemove: BackgroundEngineAnswer;
   phoneWifiCode: PhoneWifiCode;
   phoneWifiOn: WifiOn;
   phoneAddressCode: PhoneAddressCode;
@@ -1672,6 +1720,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
+  workCode: WorkCode;
+  workMachineRemove: WorkMachineRemoval;
   moveBots: MoveStart;
   moveAllow: MoveAllow;
   suspend: void;
@@ -1732,6 +1782,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   dismissCreation: void;
   listTaskFiles: TaskFileList;
   listHandedFiles: HandedFileList;
+  readExchange: ExchangeRead;
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
@@ -1886,6 +1937,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readBotSkill: BotSkillRead;
   addBotSkill: void;
   listBotReferences: BotReferences;
+  checkBotReferences: { files: ReferenceNow[] };
   readBotReference: { name: string; text: string };
   addBotReference: void;
   removeBotReference: void;
@@ -2082,6 +2134,18 @@ export type ClawtrateBridge = {
     stamp: GatewayStamp;
   }): Promise<HandedSaveResult>;
   /**
+   * Save several files a bot handed over in one task on the engine into one folder the person
+   * chooses, each under the name the engine gives it, never over a file that is there. Named by
+   * the task's and the files' ids and the stamp of the engine their rows were drawn from, never by
+   * a name or a path. The answer gives each file's result, never where the folder is. Absent where
+   * the host has none.
+   */
+  saveHandedFiles?(files: {
+    taskId: string;
+    fileIds: string[];
+    stamp: GatewayStamp;
+  }): Promise<HandedFilesSaveResult>;
+  /**
    * Open a picture the viewer holds in the system's default app for its type (#1385): the
    * desktop host writes its bytes to a file of its own in the app's temporary folder and asks
    * the system to open it. Only the picture types a conversation draws, checked from the bytes.
@@ -2169,6 +2233,20 @@ export type SaveResult =
  * saved from an earlier press. Nothing failed then, and that save says how it ended.
  */
 export type HandedSaveResult = SaveResult | { status: "busy"; message: string };
+
+/**
+ * How a save of several handed files into one folder ended: the folder picker closed, nothing
+ * written; `busy` when one of them is still being saved from an earlier press, nothing written;
+ * or each file's own end, in the order asked, saved under the name it took in the folder. A failed
+ * one carries no reason: a file system's own names the folder.
+ */
+export type HandedFilesSaveResult =
+  | { status: "cancelled" }
+  | { status: "busy"; message: string }
+  | {
+      status: "done";
+      files: Array<{ status: "saved"; name: string } | { status: "failed" }>;
+    };
 
 /** How opening a picture in the default app ended: opened, or refused with the reason. */
 export type OpenPictureResult = { status: "opened" } | { status: "failed"; message: string };
@@ -3013,6 +3091,36 @@ function routineSchedule(value: unknown): RoutineSchedule {
   };
 }
 
+/** What a screen drew of the background engine, as a press sends it: nothing more. */
+function drawnOf(value: unknown): BackgroundEngineDrawn {
+  if (typeof value !== "object" || value === null) throw new Error("Invalid drawn.");
+  const { state, offer, app } = value as Record<string, unknown>;
+  const states = [
+    "open",
+    "starting",
+    "held",
+    "stopped",
+    "gone",
+    "too-old",
+    "too-new",
+    "no-answer",
+  ] as const satisfies readonly BackgroundEngine["state"][];
+  const offers = [
+    "device-removed",
+    "computer-removed",
+    "session-unreadable",
+    "no-secure-storage",
+    "unfinished",
+    "sharing-off",
+    "opened-without",
+  ] as const satisfies readonly NonNullable<BackgroundEngine["offer"]>[];
+  return {
+    state: oneOf(state, states, "state"),
+    ...(offer !== undefined && { offer: oneOf(offer, offers, "offer") }),
+    app: oneOf(app, ["on", "beside"] as const, "app"),
+  };
+}
+
 function oneOf<T extends string>(value: unknown, options: readonly T[], what: string): T {
   if (!options.includes(value as T)) throw new Error(`invalid ${what}`);
   return value as T;
@@ -3207,6 +3315,13 @@ function secretText(value: unknown): string {
   if (typeof value !== "string" || value.length === 0 || value.length > 8_192)
     throw new Error("invalid entry");
   return value;
+}
+
+/** A place in an exchange, as an answer gave it. */
+function exchangePlace(value: unknown): ExchangePlace {
+  const { at, n } = (typeof value === "object" && value !== null ? value : {}) as ExchangePlace;
+  if (!Number.isSafeInteger(at) || !Number.isSafeInteger(n)) throw new Error("invalid place");
+  return { at, n };
 }
 
 /** Validate an untrusted command from a renderer before it reaches the client. */
@@ -3864,6 +3979,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "listBotReferences":
       return { type: command.type, botId: botId(command.botId) };
+    case "checkBotReferences":
+      if (!Array.isArray(command.names) || command.names.length > MAX_FILES_READ_PER_RUN)
+        throw new Error("invalid file names");
+      return {
+        type: command.type,
+        botId: botId(command.botId),
+        names: command.names.map(referenceName),
+      };
     case "readBotReference":
       return { type: command.type, botId: botId(command.botId), name: referenceName(command.name) };
     case "addBotReference":
@@ -4257,6 +4380,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "phoneWifiOn":
     case "sharingOff":
       return { type: command.type };
+    case "backgroundEngineCheck":
+    case "backgroundEngineLook":
+      return { type: command.type };
+    case "backgroundEngineConnect":
+      if (typeof command.sharing !== "boolean") throw new Error("Invalid sharing.");
+      return { type: command.type, drawn: drawnOf(command.drawn), sharing: command.sharing };
+    case "backgroundEngineWithout":
+    case "backgroundEngineRemove":
+      return { type: command.type, drawn: drawnOf(command.drawn) };
     case "otherComputerPhoneCode":
       if (command.retry === undefined) return { type: command.type };
       if (typeof command.retry !== "boolean") throw new Error("Invalid retry.");
@@ -4334,7 +4466,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (command.homeId === undefined) return { type: command.type };
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "machinesFound":
+    case "workCode":
       return { type: command.type };
+    case "workMachineRemove":
+      return { type: command.type, machineId: id(command.machineId, "machine id") };
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];
       if (
@@ -4711,6 +4846,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "readExchange": {
+      const { before, startedKey } = command;
+      return {
+        type: "readExchange",
+        key: sessionKey(command.key),
+        botId: id(command.botId, "bot id"),
+        stamp: gatewayStampOf(command.stamp),
+        ...(before === undefined ? {} : { before: exchangePlace(before) }),
+        ...(startedKey === undefined ? {} : { startedKey: sessionKey(startedKey) }),
+      };
+    }
     case "readTaskFile":
     case "readCheckoutDiff":
       return { type: command.type, key: sessionKey(command.key), path: filePath(command.path) };

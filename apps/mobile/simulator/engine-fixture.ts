@@ -1556,7 +1556,7 @@ export function engineMessages(url: string, credential: string, key: string) {
   });
 }
 
-/** Writes a new file in the bot's own folder, as the owner does on the computer. */
+/** Sets up a file in a new bot's folder. */
 export function engineFile(
   url: string,
   credential: string,
@@ -1564,9 +1564,19 @@ export function engineFile(
   name: string,
   text: string,
 ) {
-  return asOwner(url, credential, (client) =>
-    client.call("bot.file.write", { botId, name, text, hash: null }),
-  );
+  return asOwner(url, credential, async (client) => {
+    let hash: string | null = null;
+    // The engine creates MEMORY.md with the bot. A null hash means the file is missing.
+    if (name === "MEMORY.md") {
+      const file = (await client.read("bot.file", { botId, name })) as {
+        text: string;
+        hash: string | null;
+      };
+      if (file.text !== "" || !file.hash) throw new Error("Expected an empty MEMORY.md.");
+      hash = file.hash;
+    }
+    return client.call("bot.file.write", { botId, name, text, hash });
+  });
 }
 
 /** The text of each item of the bot's memory, as the engine lists it. */
@@ -1833,13 +1843,13 @@ export function engineTaskEffort(url: string, credential: string, key: string, e
   );
 }
 
-/** The bot's model, effort and fast mode as the engine keeps them, read by its owner's client. */
+/** The bot's model, effort, fast mode and profile choice as the engine keeps them, read by its owner's client. */
 export function engineBotSettings(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client) => {
     await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
     const bot = client.bot(botId);
     if (bot === undefined) throw new Error("The engine has no such bot.");
-    return { model: bot.model, effort: bot.effort, fast: bot.fast };
+    return { model: bot.model, effort: bot.effort, fast: bot.fast, usesProfile: bot.usesProfile };
   });
 }
 

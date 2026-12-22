@@ -21,7 +21,7 @@ export function NeedsYou({
   tasksByBot: Readonly<Record<string, readonly Task[] | undefined>>;
   /** The engine the rows are of: another one starts the list anew. */
   place: string | null;
-  /** On a device that isn't the owner's, where what only the owner may allow is (`allowedOn`). */
+  /** On a device that isn't the owner's, the computer the bots live on (`allowedOn`). */
   on: string | undefined;
   onOpen: (botId: string, key: string) => void;
 }) {

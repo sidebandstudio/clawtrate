@@ -26,8 +26,10 @@ import { ENGINE_UPDATE_COMMANDS } from "./commands/engine-update.ts";
 import { LINE_COMMANDS } from "./commands/lines.ts";
 import { FILE_COMMANDS } from "./commands/files.ts";
 import { EXTRA_COMMANDS } from "./commands/extras.ts";
+import { EXCHANGE_COMMANDS } from "./commands/exchange.ts";
 import { HANDED_COMMANDS } from "./commands/handed.ts";
 import { HELP_COMMANDS } from "./commands/help.ts";
+import { WORK_MACHINE_COMMANDS } from "./commands/work-machines.ts";
 import { IMPORT_COMMANDS } from "./commands/imports.ts";
 import { RETRY_COMMANDS } from "./commands/retry.ts";
 import { LINK_COMMANDS } from "./commands/links.ts";
@@ -105,6 +107,7 @@ export const ANSWERED: Handlers = {
   ...TASK_COMMANDS,
   ...FILE_COMMANDS,
   ...HANDED_COMMANDS,
+  ...EXCHANGE_COMMANDS,
   ...EXTRA_COMMANDS,
   ...RETRY_COMMANDS,
   ...LINK_COMMANDS,
@@ -125,6 +128,7 @@ export const ANSWERED: Handlers = {
   ...CALL_COMMANDS,
   ...HELP_COMMANDS,
   ...CONNECTION_COMMANDS,
+  ...WORK_MACHINE_COMMANDS,
   ...MOVE_COMMANDS,
 };
 

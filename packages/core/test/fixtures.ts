@@ -1,36 +1,6 @@
 // Payloads shaped like what OpenClaw 2026.10.6 returns, trimmed to the fields
 // that matter and with invented values.
 
-export const agentsList = {
-  defaultId: "main",
-  mainKey: "main",
-  scope: "per-sender",
-  agents: [
-    {
-      id: "otto",
-      name: "otto",
-      identity: {
-        name: "Otto",
-        emoji: "⚙️",
-        theme: "operations",
-        avatar: "avatar.png",
-        avatarUrl: "data:image/png;base64,iVBORw0KGgo=",
-      },
-      model: { primary: "scripted/dev-1" },
-    },
-    {
-      id: "main",
-      identity: { name: "Juniper", emoji: "🌿", avatarUrl: "data:image/png;base64,AAAA" },
-      model: { primary: "scripted/dev-1" },
-    },
-    { id: "helper", kind: "system", identity: { name: "System helper" } },
-    {
-      id: "bare",
-      identity: { avatarUrl: "file:///private/avatar.png" },
-    },
-  ],
-};
-
 export const chatHistory = {
   sessionKey: "agent:otto:disk-space",
   hasMore: false,

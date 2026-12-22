@@ -83,6 +83,7 @@ const READ_ONLY_COMMANDS = new Set([
   "openSession",
   "closeSession",
   "readBotJob",
+  "readExchange",
   "readStepRaw",
   "refreshAccounts",
 ]);
@@ -280,6 +281,10 @@ test.describe("on a read-only device", () => {
       // The reply has evidence of its own: in Gannet's task, the message from Fulmar and the
       // answer Gannet's agent gave it, read on the read-only device.
       await summary.click();
+      await expect(messaged.locator(".exchange-text")).toHaveText([
+        "the gate code by the shed",
+        HELLO,
+      ]);
       await messaged.getByRole("button", { name: "Open this message in Gannet's task" }).click();
       const received = reader.getByTestId("received-card");
       await expect(received).toHaveCount(1);

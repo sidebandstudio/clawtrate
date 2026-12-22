@@ -313,7 +313,7 @@ export function engineToolPrompt(
     }
     case "sign_in_agent":
       // The engine says whose (`EngineServer.card`): the input's word for it is shown to no one.
-      return "Open an agent's sign-in page on this computer";
+      return "Open an agent's sign-in page on the bot's computer";
     case "add_subscription": {
       const agent =
         input.agent === "claude" ? "Claude Code" : input.agent === "codex" ? "Codex" : undefined;

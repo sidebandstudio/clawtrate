@@ -1,0 +1,129 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:00 PM
+    - group "You":
+      - paragraph: The nightly backup keeps failing. Sort it out with Marlow.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group:
+      - text: Messaged Marlow · The nightly backup failed twice this week. How much room is left on the build server's disks? Replied
+      - list:
+        - listitem:
+          - text: Otto sent
+          - time: 5:01 PM
+          - text: The nightly backup failed twice this week. How much room is left on the build server's disks?
+        - listitem:
+          - text: Marlow replied
+          - time: 5:04 PM
+          - text: The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB, so the data disk is the tight one.
+      - button "Open this message in Marlow's task": Open in Marlow
+      - button "Open full exchange"
+    - group: Messaged Marlow · Can you clear the build caches older than two weeks? Tell me how much that frees. Replied
+    - group: Messaged Marlow · Thanks. Please list anything else over 10 GB that nobody has opened this year. Sent
+    - text: Today 5:18 PM
+    - group "Otto":
+      - paragraph: Marlow freed 41 GB, so tonight's backup has room. It is looking for what else can go.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - group: Worked for 18m 3 actions
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: "Otto: Marlow freed 41 GB, so tonight's backup has room. It is looking for what else can go."
+- complementary "Work":
+  - separator "Work pane width"
+  - region "Otto and Marlow":
+    - heading "Otto and Marlow" [level=2]
+    - button "Close exchange"
+    - list "Messages between Otto and Marlow in this task":
+      - listitem:
+        - paragraph:
+          - text: Otto
+          - time: Today 5:01 PM
+        - paragraph: The nightly backup failed twice this week. How much room is left on the build server's disks?
+      - listitem:
+        - paragraph:
+          - text: Marlow
+          - time: Today 5:04 PM
+        - paragraph: The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB, so the data disk is the tight one.
+      - listitem:
+        - paragraph:
+          - text: Otto
+          - time: Today 5:06 PM
+        - paragraph: Can you clear the build caches older than two weeks? Tell me how much that frees.
+      - listitem:
+        - paragraph: Marlow replied, but that task is no longer here, so the reply can't be shown.
+      - listitem:
+        - paragraph:
+          - text: Otto
+          - time: Today 5:17 PM
+        - paragraph: Thanks. Please list anything else over 10 GB that nobody has opened this year.
+    - button "Open in Marlow"
+    - status
+  - status
+- status

@@ -87,6 +87,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   // What a bot has of what a person gave it, and the text of one file it was given (#3857).
   "bot.references": "read",
   "bot.reference": "read",
+  // How the files an answer read stand now, for those named alone (#3867).
+  "bot.references.check": "read",
   // What a bot gets when its next turn starts in a task: its memory and instructions among it.
   "task.context": "read",
   "bot.picture": "read",
@@ -95,6 +97,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "task.history": "read",
   // What the task's bot handed over with send_file, newest first: names, types and sizes.
   "task.handed": "read",
+  // Every message between the task's bot and one other that the task's own requests started.
+  "task.exchange": "read",
   // One step of a turn, with its detail as kept: what a snapshot carries of a newer one.
   "task.item": "read",
   // They read another product's folder on this computer.

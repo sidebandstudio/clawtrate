@@ -1,20 +1,10 @@
 - status
-- region "Computers":
-  - button "Back to settings"
-  - heading "Computers" [level=3]
-  - button "This MacYour bots Bots here work while This Mac is on."
-  - text: Running
-  - button "studio Setup code · Connected"
-  - button "Switch to studio": Switch
-  - button "homelab Over SSH · Connected"
-  - button "Switch to homelab": Switch
-  - button "mac-mini Bots here work while mac-mini is on · Offline"
-  - button "Retry mac-mini": Retry
-  - button "Add a computer Over SSH, or with a setup code"
-  - button "Phones and other apps Connect a phone to This Mac"
-  - link "Get the iPhone app on TestFlight":
-    - /url: https://testflight.apple.com/join/eHGeScRV
-  - button "Show QR code"
+- region "Add a computer":
+  - button "Back to Computers"
+  - heading "Add a computer" [level=3]
+  - text: Run your bots on another computer Your bots stay on This Mac. Make a code here, then use it on the other computer.
+  - button "Make a code"
+  - button "Set up over SSH Or connect one with a setup code. Its bots live there."
   - dialog "Where your bots live":
     - button "Back"
     - heading "Where your bots live" [level=2]

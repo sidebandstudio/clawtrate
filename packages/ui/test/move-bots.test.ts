@@ -13,7 +13,7 @@ import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { MOVE_HELD } from "../../engine/src/keep-work.ts";
+import { MOVE_HELD, MOVE_UNCONFIRMED } from "../../engine/src/keep-work.ts";
 import {
   fileTooLarge,
   MESSAGE_FILES,
@@ -104,6 +104,7 @@ describe("Move bots on this computer", () => {
       fileTooLarge("notes.md"),
       MOVE_NOT_ALLOWED,
       MOVE_HELD,
+      MOVE_UNCONFIRMED,
     ]) {
       const sheet = drawn(createElement(MoveSheet, { onClose() {} }), {
         joined: true,
@@ -117,6 +118,27 @@ describe("Move bots on this computer", () => {
       );
       expect(sheet).toMatch(/Pip<\/p><\/div><span class="fr-state">.*Didn't move/);
     }
+  });
+
+  it("F-713 #4464: a bot removed on the computer this one joined after it left here says so, and is not shown as moved", () => {
+    const otto = { id: "otto", name: "Otto", removedThere: true as const };
+    const sheet = drawn(createElement(MoveSheet, { onClose() {} }), {
+      joined: true,
+      move: move({
+        bots: [bots[0]!, otto, bots[1]!],
+        moved: 2,
+        state: "stopped",
+        reason: MOVE_CHANGED,
+      }),
+    });
+    expect(sheet).toContain(
+      'Otto</p><p class="fr-line">Otto was removed on the computer this one joined.</p></div><span class="fr-state"></span>',
+    );
+    expect(sheet).toMatch(
+      /Wren<\/p><\/div><span class="fr-state"><i class="fr-dot" data-tone="ok"><\/i>Moved/,
+    );
+    expect(sheet).toMatch(/Pip<\/p><\/div><span class="fr-state">.*Didn't move/);
+    expect(sheet).toContain("Move again");
   });
 
   it("F-713 #2535: a running move shows each bot's place and can be closed; one that went opens on Choose", () => {

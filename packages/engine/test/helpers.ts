@@ -7,8 +7,15 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** No bot was kept as dropped in a move its home hadn't confirmed before migration 87. */
+export const BEFORE_MOVE_ARRIVALS = "ALTER TABLE bots DROP COLUMN arrival_unconfirmed;";
+/** No item said which of the files a person gave the bot it read before migration 86. */
+export const BEFORE_FILES_READ = `${BEFORE_MOVE_ARRIVALS} ALTER TABLE items DROP COLUMN files_read_json;`;
+/** Before migration 85, no message or routine kept who it was from. */
+export const BEFORE_SPEAKERS = `${BEFORE_FILES_READ} ALTER TABLE messages DROP COLUMN person_id; ALTER TABLE messages DROP COLUMN allowed;
+  ALTER TABLE check_ins DROP COLUMN person_id; ALTER TABLE check_ins DROP COLUMN allowed;`;
 /** No file given to a bot said that it came with an import before migration 84. */
-export const BEFORE_IMPORTED_FILES = "ALTER TABLE bot_references DROP COLUMN imported;";
+export const BEFORE_IMPORTED_FILES = `${BEFORE_SPEAKERS} ALTER TABLE bot_references DROP COLUMN imported;`;
 /** Nothing of what a run used was kept before migration 83. */
 export const BEFORE_USAGE = `${BEFORE_IMPORTED_FILES}
   DROP TABLE turn_usage; DROP TABLE conversation_usage; DELETE FROM meta WHERE key = 'usage_counted_from';`;
@@ -50,7 +57,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_IMPORTED_FILES;
+export const BEFORE_LAST_MIGRATION = BEFORE_MOVE_ARRIVALS;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

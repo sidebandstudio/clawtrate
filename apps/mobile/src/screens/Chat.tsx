@@ -209,7 +209,7 @@ import {
 } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
-import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import { allowedOn, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
 import {
   chatFaceEnding,
@@ -2054,6 +2054,7 @@ export function Chat({
               taskKey={task.key}
               opened={opened}
               enabled={sends && link.canApprove && fresh.current}
+              on={allowedOn(state.connection)}
               onRules={onRules}
             />
           ) : row.kind === "approval" ? (

@@ -33,6 +33,7 @@ import {
   EngineRefusal,
   engineUrl,
   handedForSave,
+  isLoopback,
   isNewerLink,
   savedEngineUrl,
   PAIR_CODE_REFUSED,
@@ -1300,10 +1301,12 @@ export async function withOtherComputer(
     // A second code for the same engine at the same address replaces only that pairing, where it
     // is in the list: an engine id alone doesn't say it is the same computer. It does for one whose
     // session ended, which may have moved, and so does the address for one that never said its
-    // engine.
+    // engine. This Mac's background engine is at this Mac's own address, whatever its port.
     const listedNow = [...(asked === null ? [] : [asked]), ...remotes.values()];
+    const at = ({ kept }: Remote) =>
+      kept.host === link.host || (isHere(kept) && isLoopback(kept.host) && isLoopback(link.host));
     const before =
-      listedNow.find((each) => each.kept.engineId === engineId && each.kept.host === link.host) ??
+      listedNow.find((each) => each.kept.engineId === engineId && at(each)) ??
       listedNow.find(
         (each) =>
           ended(each) &&

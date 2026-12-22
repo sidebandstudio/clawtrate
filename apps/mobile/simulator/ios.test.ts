@@ -57,6 +57,7 @@ import {
 import { JOB_ROW, MADE_SETUP_ASK, NOT_SET_YET } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { conversationLine, MESSAGED_STATES } from "../../../packages/ui/src/cards/model.ts";
 import { computerLabel, rowTime } from "../../../packages/ui/src/format.ts";
+import { usesProfileLine } from "../../../packages/ui/src/memory/memory-groups.ts";
 import { reactionName } from "../../../packages/ui/src/message-words.ts";
 import { MACHINE_WORDS, SETTINGS_WORDS } from "../src/presentation/gateway-state.ts";
 import { MESSAGED_WORDS } from "../src/presentation/messaged.ts";
@@ -117,6 +118,7 @@ import {
   running,
   rgb,
   ROW_TIME,
+  saveScreen,
   screen,
   screenText,
   sharedFolders,
@@ -8806,7 +8808,12 @@ describe("the iOS app", () => {
       // The agent's model that lists efforts and runs fast, named as the bot's own.
       await engineModel(url, credential, thyme, "garden-large");
       const kept = () => engineBotSettings(url, credential, thyme);
-      expect(await kept()).toEqual({ model: "garden-large", effort: null, fast: false });
+      expect(await kept()).toEqual({
+        model: "garden-large",
+        effort: null,
+        fast: false,
+        usesProfile: true,
+      });
       const fast = { id: "bot-fast-mode" };
       const cost = { id: "bot-fast-mode-line", text: lit(FAST_MODE_COST) };
       // The system's menu reads as one button: its name, then the level that is set.
@@ -8866,7 +8873,12 @@ describe("the iOS app", () => {
         ]);
         await shoot("engine-fast-on", "dark");
         // Each change left the bot's other settings as they were.
-        expect(await kept()).toEqual({ model: "garden-large", effort: "high", fast: true });
+        expect(await kept()).toEqual({
+          model: "garden-large",
+          effort: "high",
+          fast: true,
+          usesProfile: true,
+        });
         const reread = async (tag: string, on: boolean) => {
           launch({ engine: true });
           await steps(`engine-effort-reread-${tag}`, [
@@ -8886,7 +8898,12 @@ describe("the iOS app", () => {
           waitFor({ ...fast, checked: false, enabled: true }, 30_000),
           see(cost),
         ]);
-        expect(await kept()).toEqual({ model: "garden-large", effort: "high", fast: false });
+        expect(await kept()).toEqual({
+          model: "garden-large",
+          effort: "high",
+          fast: false,
+          usesProfile: true,
+        });
         // And at the largest text size.
         textSize("accessibility-extra-extra-extra-large");
         await reread("ax5", false);
@@ -11932,9 +11949,55 @@ describe("the iOS app", () => {
       ];
       await steps("memory-profile-to-switch", toSwitch);
       await shoot("memory-profile-switch");
+      const profile = async () => (await engineBotSettings(url, credential, moss!)).usesProfile;
+      const recordSwitch = async (name: string) => {
+        // Read only this switch and its explanation before the fixture removes the bot.
+        const engineValue = await profile().catch(() => null);
+        let checked: string | null = null;
+        let value: string | null = null;
+        let line: string | null = null;
+        try {
+          const raw = await screenText(AbortSignal.timeout(60_000));
+          type Element = { attributes?: Record<string, string>; children?: Element[] };
+          const visit = (node: Element) => {
+            const a = node.attributes ?? {};
+            if (a["resource-id"] === usesProfile.id) {
+              checked = a.checked ?? null;
+              value = a.value ?? null;
+            }
+            if (a["resource-id"] === usesProfile.id + "-line")
+              line = a.accessibilityText ?? a.text ?? null;
+            for (const child of node.children ?? []) visit(child);
+          };
+          visit(JSON.parse(raw.slice(raw.indexOf("{"))) as Element);
+        } catch {
+          // A failed hierarchy read must still leave the picture and the engine's answer.
+        }
+        const state = { engine: engineValue ?? null, checked, value, line };
+        const saved = saveScreen(name, JSON.stringify(state));
+        console.log(name, JSON.stringify({ ...state, ...saved }));
+      };
+      const changeProfile = async (on: boolean) => {
+        const name = on ? "memory-profile-on" : "memory-profile-off";
+        try {
+          await steps(name + "-tap", [await tapFastSwitch(usesProfile.id)]);
+          // Check the saved choice first so a missed tap and a stale switch fail separately.
+          await until(
+            "the engine keeps Uses your profile " + (on ? "on" : "off"),
+            async () => (await profile()) === on,
+            30_000,
+          );
+          await steps(name + "-switch", [
+            waitFor({ ...usesProfile, checked: on, enabled: true }, 30_000),
+            see({ id: usesProfile.id + "-line", text: lit(usesProfileLine("Moss")) }),
+          ]);
+        } catch (error) {
+          await recordSwitch(name);
+          throw error;
+        }
+      };
+      await changeProfile(false);
       await steps("memory-profile-off", [
-        await tapFastSwitch(usesProfile.id),
-        waitFor({ ...usesProfile, checked: false }, 30_000),
         ...openMemory,
         see(hidden),
         notSee("About you"),
@@ -11942,13 +12005,8 @@ describe("the iOS app", () => {
       ]);
       await pictures("memory-profile-off", new RegExp(`^${hidden}$`));
       await steps("memory-profile-to-switch-again", toSwitch);
-      await steps("memory-profile-on", [
-        await tapFastSwitch(usesProfile.id),
-        waitFor({ ...usesProfile, checked: true }, 30_000),
-        ...openMemory,
-        see(saved),
-        notSee(hidden),
-      ]);
+      await changeProfile(true);
+      await steps("memory-profile-on", [...openMemory, see(saved), notSee(hidden)]);
       // Fern's card says what it remembered; Forget removes it, and the card says so.
       const remembered = {
         id: "action-line",

@@ -17,7 +17,6 @@
       - text: Messaged Marlow Replied
       - paragraph: The conversation is in Marlow's task.
       - button "Open this message in Marlow's task": Open in Marlow
-      - button "Show every message between Otto and Marlow in this task": Show full exchange
     - group "Otto":
       - paragraph: I asked Marlow.
     - toolbar "Actions for Otto's message":

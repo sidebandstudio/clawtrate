@@ -90,10 +90,13 @@ export class NewConnection extends ConnectionPerson {
   }
 }
 
-const LOCAL_PERSON = "local_person";
+export const LOCAL_PERSON = "local_person";
 
-/** Created in the first local sign-in's transaction. The reference never enters an event. */
-function localPerson(db: DatabaseSync): string {
+/**
+ * Created in the first transaction that needs it: a local sign-in, or the owner's first message.
+ * The reference never enters an event.
+ */
+export function localPerson(db: DatabaseSync): string {
   const existing = readMeta(db, LOCAL_PERSON);
   if (existing) return existing;
   const id = randomUUID();
@@ -113,6 +116,11 @@ export type GrantUse =
 
 export interface ConnectionView {
   connectedHere(connectionId: string): boolean;
+  /**
+   * The person who connected the account, when that is a person this engine knows: for now only
+   * the original owner. Null for anyone else, and for no such account.
+   */
+  connector(connectionId: string): string | null;
   grantCurrent(connectionId: string, botId: string, reviewed: number): boolean;
   /**
    * Whether the owner reviewed the account as it is: no report or grant edit on it since
@@ -176,6 +184,13 @@ export const connectionView = (db: DatabaseSync): ConnectionView => ({
       .prepare(`SELECT 1 FROM connections WHERE id = ? AND subject_key IS NOT NULL
       AND connected_by = (SELECT value FROM meta WHERE key = ?)`)
       .get(id, LOCAL_PERSON) !== undefined,
+  connector: (id) => {
+    const row = db
+      .prepare(`SELECT connected_by FROM connections WHERE id = ?
+      AND connected_by = (SELECT value FROM meta WHERE key = ?)`)
+      .get(id, LOCAL_PERSON);
+    return typeof row?.connected_by === "string" ? row.connected_by : null;
+  },
   // Unrelated task events can advance the shell without invalidating the owner's choice.
   grantCurrent: (connectionId, botId, reviewed) =>
     db

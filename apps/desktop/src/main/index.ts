@@ -7,8 +7,10 @@ import {
   parseBridgeCommand,
   crossedRefusal,
   type ClawtrateState,
+  type HandedFilesSaveResult,
   type HandedSaveResult,
   type HostInfo,
+  MAX_HANDED_FILES,
   NOT_OPEN_IN_VIEW,
   PendingSaves,
 } from "@clawtrate/core";
@@ -35,12 +37,18 @@ import {
   type WebContents,
   webContents as allWebContents,
 } from "electron";
-import { fileTooLarge, NotAvailable, type HostClient } from "@clawtrate/engine-client";
+import {
+  fileTooLarge,
+  NotAvailable,
+  type EngineClient,
+  type HostClient,
+} from "@clawtrate/engine-client";
 import { botComputer } from "@clawtrate/engine/computer";
 import { acceptComputer, appComputer, installedComputer } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import {
+  link,
   lstat,
   mkdir,
   mkdtemp,
@@ -64,6 +72,8 @@ import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
+import { idleInstallHold } from "./update/idle-install.ts";
+import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
 import {
   readWindowBackground,
@@ -92,7 +102,14 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
-import { addedOnceFile, afterLoginStart, loginItemKeeper, opensWindow } from "./login-item.ts";
+import {
+  addedOnceFile,
+  afterLoginStart,
+  cameBackClosed,
+  closedForUpdate,
+  loginItemKeeper,
+  opensWindow,
+} from "./login-item.ts";
 import { menuBarOf, quitQuestion, staysOnLastClose } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
@@ -104,6 +121,11 @@ import {
 } from "./other-computer-commands.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
 import { answerPhoneWifiCommand, isPhoneWifiCommand } from "./phone-wifi-commands.ts";
+import {
+  answerBackgroundEngineCommand,
+  isBackgroundEngineCommand,
+} from "./background-engine-commands.ts";
+import type { ThisMac } from "../host/this-mac.ts";
 import { answerPairedDeviceCommand, isPairedDeviceCommand } from "./paired-device-commands.ts";
 import { pairedDevicesHost } from "../host/paired-devices.ts";
 import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
@@ -115,6 +137,7 @@ import {
   safeFileName,
   untilStopped,
   writeExactly,
+  writeNew,
   writePieces,
   type SaveResult,
 } from "./save.ts";
@@ -213,6 +236,8 @@ let thisMac: HostClient | null = null;
 let engine: MachinesRuntime | null = null;
 /** A phone on the same Wi-Fi, on this computer's own engine, whichever computer's bots show. */
 let thisMacPhone: PhoneWifiHost | null = null;
+/** This Mac's background engine, while this launch looks for it (`this-mac.ts`). */
+let backgroundEngine: ThisMac | null = null;
 /** Paired devices, on the engine in use while there is one. */
 const pairedDevices = pairedDevicesHost(() =>
   engine?.closed === false ? engine.devicesOn() : null,
@@ -271,6 +296,8 @@ let committedPage: {
   frame: WebFrameMain;
   /** The focused picture takes function keys while the person controls another computer. */
   computerKeys: boolean;
+  /** Its composers hold words or a file not yet sent: no update installs by itself. */
+  unsent: boolean;
 } | null = null;
 /** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
 let pageCommits = 0;
@@ -288,7 +315,7 @@ function trackPage(contents: WebContents): void {
     pageCommits += 1;
     lastSentState.delete(contents);
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
-      committedPage = { contents, frame: contents.mainFrame, computerKeys: false };
+      committedPage = { contents, frame: contents.mainFrame, computerKeys: false, unsent: false };
     else if (committedPage?.contents === contents) committedPage = null;
   });
 }
@@ -367,6 +394,8 @@ const KEYCHAIN_CHECK = keychainCheckName(
 if (KEYCHAIN_CHECK) app.setName(KEYCHAIN_CHECK);
 
 const macMode = computerMode(process.platform, app.isPackaged, SETUP.kind);
+/** Kept by a quit for an update with no window open, for the launch that follows (#4317). */
+const closedForUpdatePath = () => join(app.getPath("userData"), "closed-for-update");
 /** A person's own installed Mac app, which nothing automates: the only one that opens at login. */
 const realMac = process.platform === "darwin" && app.isPackaged && SETUP.kind === "production";
 const invitation = process.platform === "darwin" ? computerInvitation(process.argv) : null;
@@ -720,6 +749,78 @@ async function saveHanded(
   }
 }
 
+/**
+ * Show the system's folder picker once, starting in Downloads, for several files a bot handed over
+ * on the engine, then save each there, one after another, a piece at a time: under its own name or
+ * the next one free, never over a file that is there (`writeNew`). A file that fails leaves nothing
+ * and the next goes on; one the engine didn't give (null) has failed already. The window or its page
+ * going stops it; what was saved by then stays. Each file's end, in the order given.
+ */
+async function saveHandedFiles(
+  contents: WebContents,
+  files: ReadonlyArray<{
+    name: string;
+    size: number;
+    pieces(): AsyncGenerator<Uint8Array>;
+  } | null>,
+): Promise<HandedFilesSaveResult> {
+  const gone = new AbortController();
+  const drop = () => gone.abort();
+  const navigated = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
+    if (details.isMainFrame && !details.isSameDocument) drop();
+  };
+  contents.once("destroyed", drop);
+  contents.on("render-process-gone", drop);
+  contents.on("did-start-navigation", navigated);
+  try {
+    const owner = BrowserWindow.fromWebContents(contents);
+    const line = `Choose where to save ${files.length} files.`;
+    const options = {
+      defaultPath: app.getPath("downloads"),
+      // macOS shows the message in the picker, other systems the title over it.
+      title: line,
+      message: line,
+      properties: ["openDirectory", "createDirectory"] as Array<
+        "openDirectory" | "createDirectory"
+      >,
+    };
+    const chosen = owner
+      ? await dialog.showOpenDialog(owner, options)
+      : await dialog.showOpenDialog(options);
+    const folder = chosen.filePaths[0];
+    if (chosen.canceled || !folder || gone.signal.aborted) return { status: "cancelled" };
+    const ends: Extract<HandedFilesSaveResult, { status: "done" }>["files"] = [];
+    // A disk where marking one got stuck isn't waited for again: the rest are saved unmarked.
+    let marks = true;
+    const mark = async (path: string) => {
+      if (marks) marks = await markDownloaded(path);
+      gone.signal.throwIfAborted();
+    };
+    for (const file of files) {
+      if (gone.signal.aborted) return { status: "cancelled" };
+      try {
+        if (file === null) throw new Error("not given");
+        const name = await writeNew(
+          { readFile, writeFile, rename, rm, stat, open, link },
+          folder,
+          safeFileName(file.name),
+          file.size,
+          untilStopped(file.pieces(), gone.signal),
+          mark,
+        );
+        ends.push({ status: "saved", name });
+      } catch {
+        ends.push({ status: "failed" });
+      }
+    }
+    return { status: "done", files: ends };
+  } finally {
+    contents.removeListener("destroyed", drop);
+    contents.removeListener("render-process-gone", drop);
+    contents.removeListener("did-start-navigation", navigated);
+  }
+}
+
 function localComputer(stopped?: () => void) {
   return appComputer(
     APP_ID,
@@ -849,7 +950,41 @@ async function startOnEngine(): Promise<boolean> {
     pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),
   });
+  if (here) {
+    here.attach({
+      restart: restartForThisMac,
+      // The app's own engine, while its owner's client is connected to it.
+      own: () => (thisMac?.state.connection.status === "connected" ? thisMac.state : null),
+      // Shown as a typed code is, or only listed, as a start lists it.
+      add: (link, show) =>
+        show
+          ? engine!.connect(link)
+          : (engine!.setup.run(undefined, () =>
+              engine!.addCode(
+                link,
+                () => false,
+                () => false,
+              ),
+            ) ?? Promise.resolve({ kind: "busy" })),
+    });
+    backgroundEngine = here;
+  }
   return true;
+}
+
+/**
+ * Restarts Clawtrate for this Mac's background engine, as an update's restart does: no quit
+ * question, and its engine stopped as at any quit. Not while one of the app's own bots works.
+ */
+function restartForThisMac(): "restarting" | "working" | "quitting" {
+  if (quitting) return "quitting";
+  if (thisMac && quitQuestion(thisMac.state) !== null) return "working";
+  quitting = true;
+  computer?.close();
+  menuItem.quit();
+  app.relaunch();
+  app.quit();
+  return "restarting";
 }
 
 async function main(): Promise<void> {
@@ -863,6 +998,8 @@ async function main(): Promise<void> {
     });
     // The updater closes windows before before-quit. It already asked before staging.
     autoUpdater.on("before-quit-for-update", () => {
+      // With no window open, the new version comes back to the menu bar alone (#4317).
+      if (!window) closedForUpdate(closedForUpdatePath());
       quitting = true;
       computer?.close();
       menuItem.quit();
@@ -974,10 +1111,18 @@ async function startInterface(): Promise<void> {
     "clawtrate:update:background",
     withUpdates((updates, on: unknown) => updates.setBackgroundDownload(on)),
   );
+  ipcMain.handle(
+    "clawtrate:update:idle",
+    withUpdates((updates, on: unknown) => updates.setIdleInstall(on)),
+  );
   const starting = startOnEngine();
-  // Opened by macOS at login (#4123): as after the last window closed, with no window and no Dock
-  // icon, until the person opens Clawtrate.
-  const atLogin = !opensWindow(realMac, realMac && app.getLoginItemSettings().wasOpenedAtLogin);
+  // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):
+  // as after the last window closed, with no window and no Dock icon, until the person opens it.
+  const atLogin = !opensWindow(
+    realMac,
+    realMac &&
+      (cameBackClosed(closedForUpdatePath()) || app.getLoginItemSettings().wasOpenedAtLogin),
+  );
   if (atLogin) app.dock?.hide();
   const firstWindow = atLogin ? null : createWindow(ready.promise);
   if (!(await starting)) {
@@ -1007,6 +1152,46 @@ async function startInterface(): Promise<void> {
   updater.resolve(updates);
   // At launch and every hour, by itself: nothing downloads unless background downloads are on.
   updates.checkHourly();
+  if (process.platform === "darwin") {
+    let locked = false;
+    let saver = false;
+    powerMonitor.on("lock-screen", () => (locked = true));
+    powerMonitor.on("unlock-screen", () => (locked = false));
+    const saverOn = systemPreferences.subscribeNotification(
+      "com.apple.screensaver.didstart",
+      () => (saver = true),
+    );
+    const saverOff = systemPreferences.subscribeNotification(
+      "com.apple.screensaver.didstop",
+      () => (saver = false),
+    );
+    app.on("will-quit", () => {
+      systemPreferences.unsubscribeNotification(saverOn);
+      systemPreferences.unsubscribeNotification(saverOff);
+    });
+    updates.installWhenIdle(
+      async () =>
+        idleInstallHold({
+          away: locked || saver,
+          idleMs: powerMonitor.getSystemIdleTime() * 1000,
+          engine: thisMac?.state ?? null,
+          unsent:
+            !!window &&
+            !window.isDestroyed() &&
+            committedPage?.contents === window.webContents &&
+            committedPage.unsent,
+          // A client that can't read the list leaves it unread, so the update waits.
+          devices: thisMac
+            ? await (thisMac as HostClient & Partial<Pick<EngineClient, "read">>)
+                .read?.("devices.list", {})
+                .catch(() => undefined)
+            : [],
+          asksPassword: asksForPassword(join(process.resourcesPath, "..", "..")),
+          now: Date.now(),
+        }) === null,
+      () => (thisMac && quitQuestion(thisMac.state) ? "keep" : undefined),
+    );
+  }
   // The platform, for This Mac in Machines.
   info.setup = { look: false, pair: false, platform: process.platform };
   // An install that connected to an OpenClaw gateway: its first launch on the engine says so, on a
@@ -1049,6 +1234,11 @@ async function startInterface(): Promise<void> {
       });
       session = engine!.session(policy, recovery);
       sessions.set(id, session);
+    }
+    // This Mac's background engine: the same guard, and none once the app quits.
+    if (isBackgroundEngineCommand(command)) {
+      const still = stillAppPage(event);
+      return answerBackgroundEngineCommand(command, backgroundEngine, still, () => quitting);
     }
     // Another computer's setup link is a credential: only the app's own page uses one, only while
     // that page is still there, and only values come back.
@@ -1141,6 +1331,55 @@ async function startInterface(): Promise<void> {
       handedSaves.delete(key);
     }
   });
+  // Saving several of them at once: ids alone, as above, of a task the page has open. Their names
+  // come from the engine, the folder from the person, and only each file's end goes back.
+  ipcMain.handle(
+    "clawtrate:saveHandedFiles",
+    async (event, raw: unknown): Promise<HandedFilesSaveResult> => {
+      const asked = raw as {
+        taskId?: unknown;
+        fileIds?: unknown;
+        stamp?: { gatewayId?: unknown; target?: unknown } | null;
+      } | null;
+      const { taskId, fileIds } = asked ?? {};
+      const runtime = engine;
+      if (runtime === null) throw new NotAvailable();
+      if (
+        typeof taskId !== "string" ||
+        !Array.isArray(fileIds) ||
+        fileIds.length === 0 ||
+        fileIds.length > MAX_HANDED_FILES ||
+        !fileIds.every((id): id is string => typeof id === "string")
+      )
+        throw new Error("invalid files");
+      if (!sessions.get(event.sender.id)?.openTasks().has(taskId))
+        throw new Error(NOT_OPEN_IN_VIEW);
+      const stamp = {
+        gatewayId: typeof asked?.stamp?.gatewayId === "string" ? asked.stamp.gatewayId : null,
+        target: Number(asked?.stamp?.target),
+      };
+      const files = fileIds.map((fileId) => {
+        try {
+          const file = runtime.handedFile(stamp, taskId, fileId);
+          return file.size > MAX_SENT_FILE_BYTES ? null : file;
+        } catch {
+          return null;
+        }
+      });
+      // None of them can be read: said before any picker.
+      if (files.every((file) => file === null))
+        return { status: "done", files: files.map(() => ({ status: "failed" })) };
+      const keys = new Set(fileIds.map((fileId) => JSON.stringify([taskId, fileId])));
+      if ([...keys].some((key) => handedSaves.has(key)))
+        return { status: "busy", message: ALREADY_SAVING };
+      for (const key of keys) handedSaves.add(key);
+      try {
+        return await saveHandedFiles(event.sender, files);
+      } finally {
+        for (const key of keys) handedSaves.delete(key);
+      }
+    },
+  );
   // A picture of the conversation, opened in the system's default app for its type (#1385):
   // a PNG the page drew arrives, never a path; only a whole PNG is written, to a file of this
   // process's making in a folder of the app's own data, and opened. Gone at start and quit;
@@ -1250,6 +1489,10 @@ async function startInterface(): Promise<void> {
       },
       count,
     );
+  });
+  ipcMain.on("clawtrate:unsent", (event, holds: unknown) => {
+    if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
+    committedPage.unsent = holds === true;
   });
   // This only leaves a real key with the focused page. It cannot send input by itself.
   ipcMain.on("clawtrate:computer-keys", (event, focused: unknown) => {

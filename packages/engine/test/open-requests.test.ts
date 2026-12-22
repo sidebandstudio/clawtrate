@@ -61,6 +61,21 @@ describe("open requests", () => {
     });
   });
 
+  it("#4317: a waiting task's request is live while its turn runs, and not once that turn has ended", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));
+    const turnId = started(record, taskId);
+    ask(record, turnId, "q1");
+    expect(listed(record, taskId)).toMatchObject({
+      status: "waiting",
+      asking: { requestId: "q1", live: true },
+    });
+    run(record, "turn.end", { turnId, status: "finished" });
+    const left = listed(record, taskId);
+    expect(left).toMatchObject({ status: "waiting", asking: { requestId: "q1" } });
+    expect(left.asking).not.toHaveProperty("live");
+  });
+
   it("#3923: a running task lists the question an earlier run left open, until it is answered", () => {
     const record = testRecord();
     const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));

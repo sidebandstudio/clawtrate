@@ -212,6 +212,7 @@ test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: remo
     // Added again from Machines; this time its service won't go.
     made.box.removes = false;
     await settings.getByRole("button", { name: /^Add a computer/ }).click();
+    await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     const add = page.getByTestId("add-machine");
     await add.getByRole("textbox").fill("box");
     await add.getByRole("button", { name: "Add" }).click();
@@ -377,9 +378,10 @@ test("#2627: a setup code that connects from Settings › Add a machine closes b
       .first()
       .click();
 
-    // Add a machine › Have a setup code?, the code pasted, Connect.
+    // Add a machine › Set up over SSH › Have a setup code?, the code pasted, Connect.
     const addButton = settings.getByRole("button", { name: /^Add a computer/ });
     await addButton.click();
+    await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     const add = page.getByTestId("add-machine");
     await add.getByRole("button", { name: /^Have a setup code/ }).click();
     const sheet = page.getByTestId("other-computer");
@@ -553,7 +555,7 @@ test("#3973: while one window adds a computer with a setup code, Add a computer 
     });
     const second = await context.newPage();
     await second.goto(page.url());
-    /** Settings › Computers in `window`, past the first run: its Add a computer button. */
+    /** Settings › Computers › Add a computer in `window`, past the first run: its Set up over SSH. */
     const computers = async (window: Page) => {
       const firstRun = window.getByTestId("where-bots-live");
       await expect(firstRun).toBeVisible();
@@ -565,7 +567,8 @@ test("#3973: while one window adds a computer with a setup code, Add a computer 
         .getByRole("button", { name: /^Computers/ })
         .first()
         .click();
-      return settings.getByRole("button", { name: /^Add a computer/ });
+      await settings.getByRole("button", { name: /^Add a computer/ }).click();
+      return settings.getByRole("button", { name: /^Set up over SSH/ });
     };
     const addHere = await computers(page);
     const addThere = await computers(second);

@@ -201,6 +201,20 @@ describe("the rows", () => {
     ]);
   });
 
+  it("#4355: name the bot that sent a message to another bot, shown, heard and on opening", () => {
+    const fromPip = hit(1, { role: "user", fromBot: "pip", snippet: "Clear the cache" });
+    const messages = view({ messages: done({ hits: [fromPip] }) });
+    const [row] = rows(messages.groups.find((g) => g.id === "messages")!);
+    const at = dayAndTime(NOW - 60_000);
+    expect(row!.sender).toBe("Pip to Otto");
+    expect(row!.spoken).toBe(
+      `Message in Disk almost full on the media box, from Pip to Otto, ${at}: Clear the cache`,
+    );
+    expect(row!.open).toMatchObject({
+      said: `Opened Disk almost full on the media box, at Pip's message of ${at}`,
+    });
+  });
+
   it("#3234: show a message's table as its words, and VoiceOver hears the same words", () => {
     const snippet = "At 61%. | What | Before | After | | --- | --- | --- | | Disk | 94% | 61% |";
     const messages = view({ messages: done({ hits: [hit(1, { snippet })] }) });

@@ -75,6 +75,7 @@
   ],
   "reads": [
     "askAgent",
+    "checkBotReferences",
     "importHomes",
     "importPreview",
     "importResult",
@@ -105,7 +106,9 @@
     "removeBotReference",
     "sendAgentSignInCode",
     "setGoogleAccess",
-    "undoBotName"
+    "undoBotName",
+    "workCode",
+    "workMachineRemove"
   ],
   "gateway": [
     "allowBotModel",

@@ -28,7 +28,7 @@ import type {
 } from "@modelcontextprotocol/sdk/types.js";
 import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
-import type { OwnerMarks } from "../turns/owner-marks.ts";
+import { ownerOnly as isOwnerOnly, wordsMayManage } from "../turns/speaker.ts";
 import type { EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
 import type { StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
@@ -58,12 +58,12 @@ import { readTask } from "./read-task.ts";
 import { renameBot } from "./rename-bot.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
 import { RUN_SETTING_TOOLS } from "./run-settings.ts";
-import { ROUTINE_TOOLS } from "./routines.ts";
+import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
 import { createTurnSignIns, signInAgent } from "./sign-in.ts";
-import { setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
+import { setBotModel, setOwnModel, SETTINGS_TOOLS } from "./subscriptions.ts";
 import {
   SESSION_ENDED,
   ToolRefusal,
@@ -136,6 +136,26 @@ const TOOLS_ELSEWHERE: readonly Tool[] = [
   setOwnModel,
 ];
 
+/**
+ * The tools that change a bot's settings or routines, or make a bot: refused to a turn with words
+ * said with less than `manage` (`wordsMayManage`).
+ */
+const MANAGING: ReadonlySet<Tool> = new Set([
+  renameBot,
+  setBotPicture,
+  scheduleCheckIn,
+  ...ROUTINE_TOOLS.filter((tool) => tool !== listRoutines),
+  makeBot,
+  setJob,
+  setInstructions,
+  setAsking,
+  ...RUN_SETTING_TOOLS,
+  setBotModel,
+  setOwnModel,
+]);
+const NOT_MANAGING =
+  "Someone in this task can't change bot settings, so you can't make this change here.";
+
 export interface ToolEndpointOptions {
   /** Absent while off. A standalone Mac engine without its app gets null. */
   computerHost?: ComputerHost | null;
@@ -144,8 +164,6 @@ export interface ToolEndpointOptions {
   record: EngineRecord;
   /** The agents' programs, for the tools of Settings › Subscriptions; absent where none are looked at. */
   programs?: ToolPrograms;
-  /** Which turns have only the owner's words; without it, none is taken to. */
-  owners?: Pick<OwnerMarks, "only">;
   botsRoot: string;
   /** The engine's own folder: handed-over files are stored under `files` in it. */
   home: string;
@@ -408,7 +426,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     return grant.started;
   };
   const signIns = createTurnSignIns(record);
-  const ownerOnly = (turnId: string): boolean => options.owners?.only(turnId) === true;
+  const ownerOnly = (turnId: string): boolean => record.view((state) => isOwnerOnly(state, turnId));
 
   const contextFor = (
     grant: Grant,
@@ -504,6 +522,12 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     if (rule !== undefined) throw new ToolRefusal(refusalText(deniedWords(rule)));
   };
 
+  /** Refuses a call of a tool in `MANAGING` to a turn whose words may not change settings. */
+  const heldToWords = (tool: Tool, turnId: string | undefined): void => {
+    if (MANAGING.has(tool) && !record.view((state) => wordsMayManage(state, turnId)))
+      throw new ToolRefusal(NOT_MANAGING);
+  };
+
   /** Which of the turn's `start_task` calls this one is, let through or asked, for a card. */
   const startsNow = (grant: Grant, turnId: string | undefined): number | undefined => {
     if (turnId === undefined) return undefined;
@@ -585,6 +609,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                     grant.onCall?.({ ...claim, tool: tool.name, startedTaskId: started }),
                 }),
           };
+          // Before any card, and again after a yes: words can join the turn while it waits.
+          heldToWords(tool, turnId);
           if (grant.asks) {
             const count = tool === startTask ? startsNow(grant, turnId) : undefined;
             // The bot's setting as it is at this call: turned on in the middle of a run, it holds.
@@ -593,6 +619,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
               const held = () => {
                 notHandedOff();
                 heldToRules(grant.botId, tool.name);
+                heldToWords(tool, turnId);
               };
               await askPerson(tool, input, call, held, count);
             }

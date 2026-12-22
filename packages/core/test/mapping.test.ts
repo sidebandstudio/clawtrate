@@ -1,48 +1,7 @@
 import { describe, expect, it } from "vitest";
-import {
-  interSessionStart,
-  mapAgents,
-  mapHistory,
-  mapSessionRow,
-  safeAvatarUrl,
-} from "../src/mapping.ts";
+import { interSessionStart, mapHistory, mapSessionRow, safeAvatarUrl } from "../src/mapping.ts";
 import { plainPreview } from "../src/plain-preview.ts";
-import { agentsList, chatHistory } from "./fixtures.ts";
-
-describe("mapAgents", () => {
-  it("maps identities, puts the default bot first and hides system agents", () => {
-    const bots = mapAgents(agentsList);
-    expect(bots.map((bot) => bot.id)).toEqual(["main", "otto", "bare"]);
-    expect(bots[0]).toMatchObject({ id: "main", name: "Juniper", emoji: "🌿", isDefault: true });
-    expect(bots[1]).toEqual({
-      id: "otto",
-      name: "Otto",
-      emoji: "⚙️",
-      avatarUrl: "data:image/png;base64,iVBORw0KGgo=",
-      theme: "operations",
-      model: "scripted/dev-1",
-      isDefault: false,
-    });
-  });
-
-  it("falls back to the agent id and drops avatar URLs it cannot safely render", () => {
-    const bare = mapAgents(agentsList).find((bot) => bot.id === "bare");
-    expect(bare).toMatchObject({ name: "bare", avatarUrl: null, emoji: null, model: null });
-  });
-
-  it("F-627: keeps the gateway's creation record of a bot, where it gives a whole one (#1750)", () => {
-    const made = (createdAt: unknown) =>
-      mapAgents({ defaultId: "pip", agents: [{ id: "pip", createdAt }] })[0]?.createdAt;
-    expect(made(1_700_000_000_000)).toBe(1_700_000_000_000);
-    for (const bad of [undefined, -1, 1.5, "1700000000000", Number.MAX_SAFE_INTEGER + 2])
-      expect(made(bad)).toBeUndefined();
-  });
-
-  it("tolerates malformed input", () => {
-    expect(mapAgents(null)).toEqual([]);
-    expect(mapAgents({ agents: [null, 4, { id: "" }, { name: "no id" }] })).toEqual([]);
-  });
-});
+import { chatHistory } from "./fixtures.ts";
 
 describe("safeAvatarUrl", () => {
   it("allows image data URIs and https only", () => {

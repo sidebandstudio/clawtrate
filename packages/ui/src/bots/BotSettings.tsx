@@ -280,6 +280,8 @@ export function BotSettings({
   // shown once. "Connect an account" was the gateway's sign-in: the Account page stands for it.
   const request = useBotSettingsRequest();
   const [requestShown, setRequestShown] = useState(0);
+  // The file the Knowledge page opens once it is drawn, from under an answer that read it (#3867).
+  const [knowledgeFile, setKnowledgeFile] = useState<{ name: string } | null>(null);
   // Another bot: a request still open for the bot left is applied again when its page is back.
   const [requestBot, setRequestBot] = useState(bot.id);
   if (requestBot !== bot.id) {
@@ -291,10 +293,11 @@ export function BotSettings({
     setView(
       request.part === "model" || request.part === "job" || request.part === "runs-on"
         ? "main"
-        : request.part === "rules"
-          ? "rules"
+        : request.part === "rules" || request.part === "knowledge"
+          ? request.part
           : "account",
     );
+    setKnowledgeFile(request.file === undefined ? null : { name: request.file });
     setError(null);
     setPick(null);
   }
@@ -365,6 +368,8 @@ export function BotSettings({
           admin={admin}
           connection={connection}
           announce={announce}
+          show={knowledgeFile}
+          onShow={() => setKnowledgeFile(null)}
           onBack={() => go("main", "[data-bs='knowledge']")}
         />
       </div>

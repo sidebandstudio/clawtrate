@@ -477,6 +477,11 @@ export interface WorkItemEvent {
    * is changing, a kind not known yet given as `changed`.
    */
   readonly changes?: readonly ChangedFile[];
+  /**
+   * The files the item reads, by the paths its program named, and only those it says are read: once
+   * the item is completed, it read them. A program need not report every read.
+   */
+  readonly reads?: readonly string[];
   /** On a completed call of the engine's tool that started a task: that task's id. */
   readonly startedTaskId?: string;
   /**

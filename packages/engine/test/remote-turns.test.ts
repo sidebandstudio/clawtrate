@@ -1349,6 +1349,43 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(read).toHaveProperty("refused");
   });
 
+  it("#3867: a file it reads there is never taken for the one of that name given at home", async () => {
+    const opened: string[] = [];
+    const agent: AgentAdapter = {
+      kind: "scripted",
+      capabilities: () => scripted().capabilities(),
+      openSession: (input) => {
+        opened.push(input.cwd);
+        const read = {
+          type: "work",
+          id: "r1",
+          kind: "tool_call",
+          title: "Read",
+          status: "completed",
+          reads: ["references/trip.txt", join(input.cwd, "references/trip.txt")],
+        } as const;
+        const say = { type: "say", pieces: ["It leaves at 9:15."] } as const;
+        return new ScriptedAgent({ turns: [[read, say]] }).openSession(input);
+      },
+    };
+    const at = await machineAndHome(agent, undefined, async (me, _taskId, botId) => {
+      // Given before anything on the home's stand-in clock, so only where it was read keeps it out.
+      const clock = vi.spyOn(Date, "now").mockReturnValue(0);
+      try {
+        const given = { botId, name: "trip.txt", text: "Departs at 9:15.\n" };
+        expect(await ask(me, "call", "bot.reference.add", given)).not.toHaveProperty("refused");
+      } finally {
+        clock.mockRestore();
+      }
+    });
+    await at.send("When does it leave?");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    expect(opened).toHaveLength(1);
+    const { items } = (await snapshot(at.me, at.taskId)) as unknown as { items: Frame[] };
+    expect(items).toMatchObject([{ id: "r1", title: "Read", status: "completed" }]);
+    expect(items[0]).not.toHaveProperty("filesRead");
+  });
+
   it("#2531: a turn there writes at most its limit to the home's record, and the run says why it stopped", async () => {
     const reply = "w".repeat(256 * 1024);
     const replies = KEPT_A_TURN / reply.length + 2;

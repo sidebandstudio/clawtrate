@@ -39,7 +39,12 @@ import { listedThreads } from "../../../packages/ui/src/thread-links.ts";
 import { railTaskTitle } from "../../../packages/ui/src/rail-task-title.ts";
 import { foldNeedsYou } from "../../../packages/ui/src/needs-you/fold.ts";
 import { awayMachine, WORKS_ON_WORDS } from "../../../packages/ui/src/bots/works-on-words.ts";
-import { needsYouWords, type NeedsYouRow } from "../../../packages/ui/src/needs-you/words.ts";
+import {
+  macAsk,
+  needsYouWords,
+  type NeedsYouRow,
+} from "../../../packages/ui/src/needs-you/words.ts";
+import { allowedOn } from "../../../packages/ui/src/format.ts";
 
 export type BotRow = {
   bot: Bot;
@@ -319,6 +324,7 @@ export function homeWork(
   const needs: WorkRow[] = [];
   const all: WorkRow[] = [];
   const current = state.connection.status === "connected" && state.discovery.status === "ready";
+  const on = allowedOn(state.connection);
   const marks = unreadSeenOnPhone(state, seen);
   for (const bot of state.bots) {
     const key = `new:${bot.id}`;
@@ -372,7 +378,8 @@ export function homeWork(
         ...(transcript?.approvals ?? [])
           .filter((card) => card.status === "pending")
           .map((card) => {
-            const prompt = card.plugin?.title ?? "";
+            const title = card.plugin?.title ?? "";
+            const prompt = card.action?.computer === "consent" ? macAsk(title, on) : title;
             const headline = card.action ? approvalHeadline(card.action, prompt) : null;
             return {
               card: card.id,
@@ -387,7 +394,7 @@ export function homeWork(
       const request = { ...row };
       delete request.draft;
       const { asking } = task;
-      const asked = asking && needsYouWords(askedRow(bot, task, asking));
+      const asked = asking && needsYouWords(askedRow(bot, task, asking), false, on);
       if (!first && (row.badge === "Question" || row.badge === "Approval")) {
         needs.push({
           ...request,
@@ -435,7 +442,7 @@ const askedRow = (bot: Bot, task: Task, asking: NonNullable<Task["asking"]>): Ne
  * as the Mac's rail folds them, open approvals first and never folded away.
  */
 export function needsList(
-  state: Pick<ClawtrateState, "bots" | "tasksByBot">,
+  state: Pick<ClawtrateState, "bots" | "tasksByBot" | "connection">,
   needs: readonly WorkRow[],
   settled: readonly NeedsYouRow[],
   unfolded: boolean,
@@ -455,7 +462,7 @@ export function needsList(
         key: task.key,
         task,
         title: task.isMain ? bot.name : task.title,
-        preview: needsYouWords(each, true).decision,
+        preview: needsYouWords(each, true, allowedOn(state.connection)).decision,
         badge: null,
         unread: false,
         at: each.asking.createdAt,
