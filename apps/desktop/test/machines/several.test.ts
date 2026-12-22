@@ -3422,3 +3422,146 @@ describe("#4269: another engine answers where a computer was", () => {
     expect(homeOf(runtime, studioId)).not.toHaveProperty("replaced");
   });
 });
+
+describe("#4509: a computer's own name, shown without .local", () => {
+  /** `mini.local` over SSH, and the computer by setup code `host`, in use. */
+  async function named(host: string) {
+    const { fakes } = await twoBoxes();
+    const transport = routed({ "mini.local": fakes.mini });
+    const code = await codeComputer(host, "Cy");
+    const files = keptFiles();
+    const runtime = await app(await thisMac(), transport, files);
+    await addMachine(runtime, "mini.local");
+    expect((await runtime.connect(await code.link())).kind).toBe("connected");
+    const its = (kind: string) =>
+      runtime.client.state.botHomes!.find((home) => home.kind === kind)!;
+    await until(runtime.client.store, () => its("code").ownName === host);
+    await runtime.written();
+    return { runtime, files, transport, its };
+  }
+  const rename = (runtime: App, homeId: string, name: string | null) =>
+    pressCode(runtime, { type: "otherComputerRename", homeId, name });
+
+  it("#4509: every place that names a computer says studio, and what is kept and reached stays studio.local", async () => {
+    const { runtime, files, transport, its } = await named("studio.local");
+    expect(its("ssh")).toMatchObject({ name: "mini", ownName: "mini.local", ownShown: "mini" });
+    expect(its("code")).toMatchObject({
+      name: "studio",
+      ownName: "studio.local",
+      ownShown: "studio",
+    });
+    expect(runtime.client.state.connection).toMatchObject({
+      computer: "studio",
+      gatewayName: "studio.local",
+      otherComputer: { name: "studio" },
+    });
+    await switchTo(runtime, "mini", "Bea");
+    // What each computer's own client writes from it, as "Runs on" in an action's details.
+    const own = await connectedEach(runtime);
+    expect(own.studio!.state.connection.computer).toBe("studio");
+    expect(own.mini!.state.connection.computer).not.toMatch(/\.local$/);
+    const { connection } = runtime.client.state;
+    expect(connection).toMatchObject({
+      computer: "mini",
+      otherComputer: { name: "mini", host: "mini.local" },
+      machine: { kept: { name: "mini" }, list: [{ name: "mini", target: "mini.local" }] },
+    });
+    await runtime.written();
+    const kept = await sealedComputerStore(files.computers, fakeBox()).load();
+    expect(kept).toMatchObject({ name: "studio.local" });
+    expect(await onDisk(files.machines)).toHaveProperty(["mini.local"]);
+
+    // The same computers after a restart.
+    await runtime.close();
+    const again = await app(await thisMac(), transport, files);
+    await connectedEach(again);
+    expect(
+      entries(again)
+        .map((each) => each.name)
+        .sort(),
+    ).toEqual(["mini", "studio"]);
+  });
+
+  it("#4509: two computers that would share a name both keep the full one, one a person named included", async () => {
+    const { runtime, its } = await named("mini");
+    expect([its("ssh").name, its("code").name]).toEqual(["mini.local", "mini"]);
+    expect(runtime.client.state.connection.machine?.list).toMatchObject([{ name: "mini.local" }]);
+    expect(await rename(runtime, its("code").id, "Den")).toEqual({ state: "renamed" });
+    expect([its("ssh").name, its("code").name]).toEqual(["mini", "Den"]);
+    expect(await rename(runtime, its("code").id, "Mini")).toEqual({ state: "renamed" });
+    expect([its("ssh").name, its("code").name]).toEqual(["mini.local", "Mini"]);
+    // Its own name beside the one given it: what the others are called decides, not that one.
+    expect([its("ssh").ownShown, its("code").ownShown]).toEqual(["mini.local", "mini"]);
+    expect(await rename(runtime, its("ssh").id, "Mini")).toEqual({ state: "renamed" });
+    expect(await rename(runtime, its("code").id, "Den")).toEqual({ state: "renamed" });
+    expect(its("ssh")).toMatchObject({ name: "Mini", ownShown: "mini" });
+  });
+
+  it("#4509: two computers over SSH that would share a name both keep the full one", async () => {
+    const { fakes } = await twoBoxes();
+    const transport = routed({ "mini.local": fakes.mini, mini: fakes.box });
+    const runtime = await app(await thisMac(), transport, keptFiles());
+    await addMachine(runtime, "mini.local");
+    expect(entries(runtime)).toMatchObject([{ name: "mini" }]);
+    await addMachine(runtime, "mini");
+    expect(
+      entries(runtime)
+        .map((each) => each.name)
+        .sort(),
+    ).toEqual(["mini", "mini.local"]);
+  });
+
+  it("#4509: the answer to a code for another computer names it without .local", async () => {
+    const { runtime, its } = await named("studio.local");
+    const attic = await codeComputer("attic.local", "Eve");
+    expect(await paste(runtime, its("code").id, await attic.link())).toMatchObject({
+      kind: "another",
+      name: "attic",
+    });
+  });
+
+  it("#4509: a name a person gave that ends in .local is shown as they wrote it, its own in full too", async () => {
+    const { runtime, its } = await named("studio.local");
+    for (const [kind, name] of [
+      ["code", "studio.local"],
+      ["ssh", "attic.local"],
+    ] as const) {
+      expect(await rename(runtime, its(kind).id, name)).toEqual({ state: "renamed" });
+      expect(its(kind)).toMatchObject({ name, called: name });
+    }
+    expect(runtime.client.state.connection).toMatchObject({
+      computer: "studio.local",
+      otherComputer: { name: "studio.local" },
+    });
+    expect(await rename(runtime, its("code").id, null)).toEqual({ state: "renamed" });
+    expect(its("code")).not.toHaveProperty("called");
+    expect(its("code").name).toBe("studio");
+  });
+
+  it("#4509: a computer that runs the bots is shown so too, and in full beside its namesake", async () => {
+    const { runtime, its } = await named("studio.local");
+    const work = (names: string[]) =>
+      runtime
+        .homeClients()
+        .get(its("code").id)!
+        .store.update((state) => ({
+          ...state,
+          workMachines: names.map((name) => ({ id: name, name, connected: true, lastSeenAt: 1 })),
+        }));
+    const shown = () => runtime.client.state.workMachines?.map((each) => each.name);
+    work(["attic.local", "spare"]);
+    expect(shown()).toEqual(["attic", "spare"]);
+    expect(its("code").name).toBe("studio");
+    // One listed here that runs the bots too has one name in both, and in its Name row.
+    work(["mini.local"]);
+    expect([shown(), its("ssh")]).toMatchObject([["mini"], { name: "mini", ownShown: "mini" }]);
+    work(["attic.local", "spare"]);
+    const before = runtime.client.state.workMachines;
+    work(["attic.local", "spare"]);
+    expect(runtime.client.state.workMachines).toBe(before);
+    work(["attic.local", "attic", "studio"]);
+    expect(shown()).toEqual(["attic.local", "attic", "studio"]);
+    expect(its("code").name).toBe("studio.local");
+    expect(runtime.client.state.connection.computer).toBe("studio.local");
+  });
+});

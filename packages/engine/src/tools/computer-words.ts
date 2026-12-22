@@ -2,7 +2,7 @@ import { data } from "../situation.ts";
 
 /**
  * What the computer tool and its view say when they can't go on, to the bot and in its action's
- * card. `host` is the engine's own name for its computer, the one its welcome gives every app: a
+ * card. `host` is the engine's own computer as its sentences name it (`computerNames`): a
  * sentence is read on any device, so it never says "this Mac". With no name it says the bot's.
  */
 export function computerWords(host?: string) {

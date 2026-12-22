@@ -44,6 +44,7 @@ import {
   type PairedDevice,
   type StartRecovery,
 } from "@clawtrate/engine-client";
+import { shownComputer } from "@clawtrate/engine/computer-name";
 import {
   connect,
   foundMachines,
@@ -536,7 +537,48 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const named = (homeId: string | undefined) =>
     homeId === undefined ? (current() ?? machines[0] ?? null) : byId(homeId);
   /** What it is called here. `ssh`, a run and a repeated Add go by `machine.name`, never by this. */
-  const shownName = (machine: Machine) => machine.kept?.called ?? machine.name;
+  const shownName = (machine: Machine) =>
+    machine.kept?.called ?? shownComputer(machine.name, knownNames());
+  /**
+   * What the computers a window shows are called, each in full: the ones listed, and the ones that
+   * run the bots of the engine in use. Without the one listed as `but`, to compare it with the rest.
+   */
+  const knownNames = (but?: string): string[] => {
+    const { state } = inUse()?.client ?? computers.client;
+    return [
+      ...machines.filter((each) => each.id !== but).map((each) => each.kept?.called ?? each.name),
+      ...(computers.client.state.botHomes ?? [])
+        .filter((each) => each.id !== but)
+        .map((each) => each.called ?? each.name),
+      ...(state.workMachines ?? []).map((each) => each.name),
+    ];
+  };
+  /** The other runtime's state with its computers' names as the windows show them. */
+  const withShownNames = (state: ClawtrateState): ClawtrateState => {
+    if (!state.botHomes) return state;
+    const known = knownNames();
+    const botHomes = state.botHomes.map((home) => ({
+      ...home,
+      name: home.called ?? shownComputer(home.name, known),
+      ...(home.ownName !== undefined && {
+        ownShown: shownComputer(home.ownName, knownNames(home.id)),
+      }),
+    }));
+    const { otherComputer } = state.connection;
+    if (!otherComputer) return { ...state, botHomes };
+    const name = codeName(otherComputer.name, known);
+    const connection = {
+      ...state.connection,
+      otherComputer: { ...otherComputer, name },
+      ...(otherComputer.current && { computer: name }),
+    };
+    return { ...state, botHomes, connection };
+  };
+  /** What a computer added with a setup code is shown as, by what the other runtime calls it. */
+  const codeName = (name: string, known = knownNames()) =>
+    computers.client.state.botHomes?.some((home) => home.called === name)
+      ? name
+      : shownComputer(name, known);
   const keptState = (machine: Machine): KeptMachineState => ({
     name: shownName(machine),
     current: machine.kept!.current,
@@ -588,6 +630,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const homeOf = (machine: Machine, used: boolean, state: ClawtrateState): BotHome => ({
     ...botHome(machine.id, shownName(machine), "ssh", used, state),
     ownName: machine.name,
+    ownShown: shownComputer(machine.name, knownNames(machine.id)),
     ...(machine.kept?.called === undefined ? {} : { called: machine.kept.called }),
   });
 
@@ -629,7 +672,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
                 }),
             ...(checking === null ? {} : { check: checkOf(checking)! }),
           };
-    const base = computers.client.state;
+    const base = withShownNames(computers.client.state);
     const here = base.connection;
     const used = inUse();
     const local = used ? base : savedOver(base, false);
@@ -772,8 +815,20 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   };
   const sidebars = new Map<string, Pick<SavedView, "engineId" | "bots" | "tasksByBot">>();
   let previous: BotHome[] | undefined;
+  let work: ClawtrateState["workMachines"];
+  /** The computers that run the bots, by their shown names; the same list while none changed. */
+  const withShownWork = (state: ClawtrateState): ClawtrateState => {
+    if (!state.workMachines?.length) return state;
+    const known = knownNames();
+    const next = state.workMachines.map((each) => ({
+      ...each,
+      name: shownComputer(each.name, known),
+    }));
+    if (JSON.stringify(next) !== JSON.stringify(work)) work = next;
+    return { ...state, workMachines: work! };
+  };
   const snapshot = () => {
-    const state = shown();
+    const state = withShownWork(shown());
     const homes = state.botHomes;
     if (sidebars.size) {
       const clients = homeClients();
@@ -824,6 +879,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.id !== last.id ||
           home.name !== last.name ||
           home.ownName !== last.ownName ||
+          home.ownShown !== last.ownShown ||
           home.called !== last.called ||
           home.current !== last.current ||
           home.connected !== last.connected ||
@@ -1111,6 +1167,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       open: (url) => open(socketPath, url),
       reconnect: false,
       fileLimits: ENGINE_SEND_LIMITS,
+      shownComputer: (name) => shownComputer(name),
     });
 
   /** Dials `url`: let in by `engineId`, refused as a session that engine ended, or anything else. */
@@ -2142,7 +2199,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           );
           // The machines' part of the switch, written before it answers.
           await written();
-          return answer;
+          return answer.kind === "added" ||
+            answer.kind === "another" ||
+            answer.kind === "connecting"
+            ? { ...answer, name: codeName(answer.name) }
+            : answer;
         }) ?? codeBusy(computerOf(link.host), homeId)
       );
     },

@@ -25,7 +25,7 @@ import { useBridge } from "../bridge.tsx";
 import { GetHelpButton } from "../help-context.tsx";
 import { EyeIcon, EyeOffIcon, ExpandIcon, HandIcon, ScreenIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { gatewayTitle } from "../format.ts";
+import { computerTitle } from "../computer-title.ts";
 import { browserReason, withoutPlugin } from "./computer-plain.ts";
 import { DesktopRow } from "./DesktopRow.tsx";
 import { ThisMacRow } from "./ThisMacRow.tsx";
@@ -321,7 +321,7 @@ export function ComputerTab(props: ComputerTabProps) {
       {thisMac ? (
         <ThisMacRow
           bridge={bridge}
-          name={gatewayTitle(connection)}
+          name={computerTitle(connection)}
           pane={computer!.thisMac}
           connection={connection}
         />
@@ -329,7 +329,7 @@ export function ComputerTab(props: ComputerTabProps) {
         desktop && (
           <DesktopRow
             bridge={bridge}
-            name={gatewayTitle(connection)}
+            name={computerTitle(connection)}
             desktop={pane?.desktop ?? noDesktop}
             working={props.working}
           />
