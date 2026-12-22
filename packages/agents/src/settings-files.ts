@@ -325,9 +325,15 @@ export class OwnSettings {
       // Windows takes `\` between a path's parts, as it takes `/`.
       for (const spelling of new Set(spellings.flatMap((each) => [each, slashed(each)]))) {
         for (const word of braces(spelling)) {
-          const climbs = moves && /(?:^|\/)\.\.(?:\/|$)/u.test(slashed(word));
-          const found = this.#reaches(word, folders, inWhole, anywhere || climbs, look);
-          if (found !== "none") return found;
+          // `$PWD` is the folder the command is in; once that could be any, it is any text too.
+          const placed = PWD.test(word)
+            ? [...folders].map((at) => word.replace(PWD, () => at))
+            : [];
+          for (const each of placed.length === 0 || anywhere ? [word, ...placed] : placed) {
+            const climbs = moves && /(?:^|\/)\.\.(?:\/|$)/u.test(slashed(each));
+            const found = this.#reaches(each, folders, inWhole, anywhere || climbs, look);
+            if (found !== "none") return found;
+          }
         }
       }
     }
@@ -357,7 +363,10 @@ export class OwnSettings {
         folder === "" ? "none" : this.#reaches(folder, folders, inWhole, anywhere, look);
       if (found !== "none") return found;
       const last = filled.at(-1)!;
-      const tail = spelled.slice(last.index + last[0].length).replace(/^(?:\/\.\.?(?=\/|$))+/u, "");
+      const tail = spelled
+        .slice(last.index + last[0].length)
+        .replace(/^.*\/\.\.(?=\/|$)/u, "")
+        .replace(/^(?:\/\.(?=\/|$))+/u, "");
       return /[^/.]/u.test(tail) &&
         this.#matches(`.*${patternSource(tail)}`, /[*?[]/u.test(tail) ? look : undefined)
         ? "unchecked"
@@ -511,6 +520,8 @@ function shellWords(command: string, depth = 0): string[][] {
   }
   return words;
 }
+
+const PWD = /^\$(?:PWD|\{PWD\})(?=\/|$)/u;
 
 /** The most folders a working computer's command is read from before it could be in any. */
 const MOST_FOLDERS = 32;

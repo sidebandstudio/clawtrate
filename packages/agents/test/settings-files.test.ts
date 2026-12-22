@@ -346,6 +346,9 @@ describe("a working computer's own settings in a command", () => {
     ["env -C", "env -C .. env -C .. env -C .. tee work.json"],
     ["~\\ on Windows", "type nul > ~\\.clawtrate-work\\work.json"],
     ["%USERPROFILE% on Windows", "type nul > %USERPROFILE%\\.clawtrate-work\\work.json"],
+    ["$PWD and the folders above it", 'rm -rf "$PWD/../../.."'],
+    ["$PWD and a name past ..", "echo {} > $PWD/x/../../../../work.json"],
+    ["a variable and a name past ..", "echo {} > $d/x/../work.json"],
   ])("#4484: are found through %s", (_, command) => {
     expect(working()(command)).not.toBe("none");
   });

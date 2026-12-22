@@ -152,6 +152,41 @@ describe("what a Codex request for more access lets it write", () => {
       }),
     ).toEqual({ kind: "access" });
   });
+
+  it("#4484: leaves a place to write unnamed when it starts from the home or a variable", () => {
+    expect(asked({ read: null, write: ["~/.clawtrate-work"] })).toEqual({ kind: "access" });
+    expect(
+      asked({
+        read: null,
+        write: null,
+        entries: [{ path: { type: "path", path: "$HOME/.clawtrate-work" }, access: "write" }],
+      }),
+    ).toEqual({ kind: "access" });
+    expect(asked({ read: ["~/notes"], write: null })).toEqual({ kind: "access", paths: [] });
+  });
+
+  it("#4484: shows the network and every place to write before the places to read", () => {
+    const read = Array.from({ length: 10 }, (_, n) => `/read/${n}`);
+    const prompt = describeAsk("item/permissions/requestApproval", {
+      ...ids,
+      cwd: "/work",
+      permissions: {
+        network: { enabled: true },
+        fileSystem: {
+          read,
+          write: ["/out/a"],
+          entries: [{ path: { type: "path", path: "/out/b" }, access: "write" }],
+        },
+      },
+    })!.parts[0]!.prompt;
+    expect(prompt.split("\n")).toEqual([
+      "Network",
+      "Write: /out/a",
+      "Write: /out/b",
+      ...read.slice(0, 8).map((path) => `Read: ${path}`),
+      "And 2 more.",
+    ]);
+  });
 });
 
 describe("the work item a Codex request waits on", () => {
