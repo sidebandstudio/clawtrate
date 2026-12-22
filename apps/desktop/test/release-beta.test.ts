@@ -2212,7 +2212,7 @@ describe("publishing", () => {
   };
   const seconds = () => Math.floor(Date.now() / 1000);
 
-  it("starts the site once GitHub takes requests again after its request limit, and repeats nothing else", async () => {
+  it("#4502: starts the site once GitHub takes requests again after its request limit, and repeats nothing else", async () => {
     const hub = github(dir);
     await publish(refusing(hub.runner, 1, seconds), VERSION, record, net, place.staging, null);
     expect(dispatched(hub.calls)).toHaveLength(2);
@@ -2223,7 +2223,7 @@ describe("publishing", () => {
     expect(output).toContain("Started the Site workflow on main.");
   });
 
-  it("waits for the time GitHub gives for its request limit, not less", async () => {
+  it("#4502: waits for the time GitHub gives for its request limit, not less", async () => {
     vi.useFakeTimers({ now: Date.UTC(2026, 11, 22, 14, 43), toFake: ["setTimeout", "Date"] });
     onTestFinished(() => void vi.useRealTimers());
     const hub = github(dir);
@@ -2240,7 +2240,7 @@ describe("publishing", () => {
     expect(output.join("\n")).toContain("until 2026-12-22T15:01:00.000Z");
   });
 
-  it("stops as before when GitHub's request limit gives no time within the hour, or doesn't end", async () => {
+  it("#4502: stops as before when GitHub's request limit gives no time within the hour, or doesn't end", async () => {
     for (const [times, reset, tries] of [
       [1, () => null, 1],
       [1, () => seconds() + 2 * 60 * 60, 1],
