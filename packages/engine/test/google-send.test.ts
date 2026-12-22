@@ -1137,6 +1137,50 @@ it("#4108: a family emoji, a coloured one and a Persian word reach the card and 
   expect(bodyRead(s.fake.sent[0]!)).toBe(words);
 });
 
+it("#4177: a long run of joiners in a subject and a body is cut to one emoji mark and one joiner, and Persian words and joined emoji stay whole", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  // A family, a heart on fire (a mark, then a joiner), an eye in a speech bubble (a second mark at its end), a
+  // flag with a skin-toned hand beside it, and a Persian word parted by U+200C.
+  const whole = [
+    "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}",
+    "\u2764\ufe0f\u200d\u{1f525}",
+    "\u{1f441}\ufe0f\u200d\u{1f5e8}\ufe0f",
+    "\u{1f3f3}\ufe0f\u200d\u{1f308} \u{1f44b}\u{1f3fd}",
+    "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+  ].join(" ");
+  const written = [
+    "Six\u200d\u200c\u200d\u200c\u200d\u200c",
+    // Parted by characters that are dropped, the joiners are one run all the same.
+    "o\u200c\u200b\u200c\u00ad\u200cclock",
+    // Marks and joiners mixed: the first of each, the mark first.
+    "\u2764\u200d\ufe0f\ufe0e\u200d\ufe0f\u{1f525}",
+    `${"\ufe0f".repeat(40)}${"\u200d".repeat(40)}.`,
+    whole,
+  ].join(" ");
+  const shown = [
+    "Six\u200d",
+    "o\u200cclock",
+    "\u2764\ufe0f\u200d\u{1f525}",
+    "\ufe0f\u200d.",
+    whole,
+  ].join(" ");
+  const opened = s.asked(taskId);
+  const reply = call({ to: ["ferry@example.com"], subject: written, body: written });
+  const request = await opened;
+  const { mail } = request.payload.action as { mail: MailSend };
+  expect(mail).toMatchObject({ subject: shown, body: shown });
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  // The email that goes is the one the card shows.
+  expect(subjectRead(s.fake.sent[0]!)).toBe(shown);
+  expect(bodyRead(s.fake.sent[0]!)).toBe(shown);
+  expect(createHash("sha256").update(Buffer.from(s.fake.sent[0]!, "base64url")).digest("hex")).toBe(
+    mail.digest,
+  );
+});
+
 /**
  * The header fields of a message as RFC 5322 reads them: the head ends at the first empty line, a
  * line break before white space is unfolded (section 2.2.3), and a field is its name, a colon and

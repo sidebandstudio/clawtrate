@@ -56,7 +56,8 @@ interface Input {
 /**
  * What a bot wrote with nothing in it that a person can't see on the card: no control, format or
  * other character that is never drawn. Line breaks and tabs stay, and so do the joiners Persian and
- * emoji need and the mark that says whether an emoji is drawn in colour.
+ * emoji need and the mark that says whether an emoji is drawn in colour: between two characters, one
+ * mark and one joiner at most, in the order an emoji takes them. A longer run would show nothing.
  */
 const seen = (text: string): string =>
   text
@@ -64,6 +65,10 @@ const seen = (text: string): string =>
     .replace(
       /(?![\n\t\p{Join_Control}\ufe0e\ufe0f])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu,
       "",
+    )
+    .replace(
+      /[\p{Join_Control}\ufe0e\ufe0f]{2,}/gu,
+      (run) => (/[\ufe0e\ufe0f]/.exec(run)?.[0] ?? "") + (/\p{Join_Control}/u.exec(run)?.[0] ?? ""),
     );
 
 /**
