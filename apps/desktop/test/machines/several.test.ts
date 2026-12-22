@@ -81,8 +81,15 @@ async function thisMac() {
   return runtime;
 }
 
-/** A computer paired by setup code: its engine, named `host`, with one bot, and a code for it. */
-async function codeComputer(host: string, bot: string, home = join(tempDir("code-"), "home")) {
+/**
+ * A computer paired by setup code: its engine, named `host`, with one bot, and a code for it. With
+ * no `bot`, its engine has what `home` holds already.
+ */
+async function codeComputer(
+  host: string,
+  bot: string | null,
+  home = join(tempDir("code-"), "home"),
+) {
   const engine = await startEngine({
     home,
     ownerSecret: SECRET,
@@ -98,7 +105,7 @@ async function codeComputer(host: string, bot: string, home = join(tempDir("code
   onTestFinished(() => owner.stop());
   void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
   await until(owner.store, (state) => state.connection.status === "connected");
-  await seedBox(owner, bot);
+  if (bot !== null) await seedBox(owner, bot);
   const link = async () => {
     const { code } = (await owner.call("device.code.create", {})) as { code: string };
     return engineLink(`127.0.0.1:${engine.port}`, code);
@@ -149,11 +156,15 @@ async function app(
   files: ReturnType<typeof keptFiles>,
   codeStore: ComputerStore = sealedComputerStore(files.computers, fakeBox()),
   sshStore: MachineStore = sealedMachineStore(files.machines, fakeBox()),
+  dialled: string[] = [],
 ) {
   const computers = await withOtherComputer({
     local,
     store: codeStore,
-    open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    open: (url) => {
+      dialled.push(url);
+      return new WebSocket(url) as unknown as EngineSocket;
+    },
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
   });
@@ -389,29 +400,6 @@ describe("several computers", () => {
     expect(clients.get(idOf(runtime, "office"))?.state.connection.status).toBe("connected");
     expect(clients.has(idOf(runtime, "box"))).toBe(false);
     expect((await mini.devices()).length).toBe(1);
-  });
-
-  it("#3973: a computer by setup code whose session ended there, not in use, leaves the list and the saved file", async () => {
-    const { transport } = await twoBoxes();
-    const studio = await codeComputer("studio", "Cy");
-    const office = await codeComputer("office", "Dee");
-    const files = keptFiles();
-    const runtime = await app(await thisMac(), transport, files);
-    for (const computer of [studio, office])
-      expect((await runtime.connect(await computer.link())).kind).toBe("connected");
-    const [onStudio] = await studio.devices();
-    const studioId = pairingId({ kind: "computer", device: onStudio!.id });
-    expect(runtime.client.state.botHomeId).not.toBe(studioId);
-
-    await studio.owner.call("device.revoke", { deviceId: onStudio!.id });
-    await until(
-      runtime.client.store,
-      (state) => !state.botHomes?.some((home) => home.id === studioId),
-    );
-    await runtime.written();
-    const [onOffice] = await office.devices();
-    const kept = await sealedComputerStore(files.computers, fakeBox()).load();
-    expect([kept, ...(kept?.others ?? [])].map((each) => each?.device.id)).toEqual([onOffice!.id]);
   });
 
   it("carries over a machine and a computer kept by an earlier build, with nothing set up again", async () => {
@@ -1181,7 +1169,7 @@ describe("#3973: one setup at a time, each write its own change, and a quit that
     ]);
   });
 
-  it("#3973: a code add and a revoked computer's removal written meanwhile both keep their change", async () => {
+  it("#4082: a session that ends while a code add is writing changes only its own entry, and the add keeps its own", async () => {
     const { transport } = await twoBoxes();
     const studio = await codeComputer("studio", "Cy");
     const office = await codeComputer("office", "Dee");
@@ -1199,17 +1187,22 @@ describe("#3973: one setup at a time, each write its own change, and a quit that
     const adding = pressCode(runtime, { type: "otherComputerConnect", text: await studio.link() });
     await code.saving;
     await office.owner.call("device.revoke", { deviceId: onOffice!.id });
-    await until(
-      runtime.client.store,
-      (state) => !state.botHomes?.some((home) => home.id === officeId),
+    await until(runtime.client.store, (state) =>
+      state.botHomes?.some((home) => home.id === officeId && home.ended),
     );
     code.release();
     expect(await adding).toEqual({ kind: "connected" });
     await runtime.written();
     const [onStudio] = await studio.devices();
     const kept = await sealedComputerStore(files.computers, fakeBox()).load();
-    expect([kept, ...(kept?.others ?? [])].map((each) => each?.device.id)).toEqual([onStudio!.id]);
+    expect(
+      [kept, ...(kept?.others ?? [])].map((each) => [each?.device.id, each?.device.token !== ""]),
+    ).toEqual([
+      [onStudio!.id, true],
+      [onOffice!.id, false],
+    ]);
     expect(entries(runtime).map((each) => each.id)).toEqual([
+      officeId,
       pairingId({ kind: "computer", device: onStudio!.id }),
     ]);
   });
@@ -2227,6 +2220,384 @@ describe("#4082: connect any computer over SSH again from its own page", () => {
       }
       const forwards = fakes.box.calls.filter((call) => call === "forward").length;
       expect(fakes.box.calls.filter((call) => call === "close")).toHaveLength(forwards);
+    },
+  );
+});
+
+/**
+ * `studio` and then `office` added by setup code, `office` in use; `studio`'s engine has ended this
+ * Mac's session, so it reads Not connected. Every write so far has landed.
+ */
+async function endedCode() {
+  const { transport } = await twoBoxes();
+  const home = join(tempDir("code-"), "home");
+  const studio = await codeComputer("studio", "Cy", home);
+  const office = await codeComputer("office", "Dee");
+  const files = keptFiles();
+  const code = held(sealedComputerStore(files.computers, fakeBox()));
+  const runtime = await app(await thisMac(), transport, files, code.store);
+  for (const computer of [studio, office])
+    expect((await runtime.connect(await computer.link())).kind).toBe("connected");
+  await until(runtime.client.store, () =>
+    ["studio", "office"].every((name) => entries(runtime).some((each) => each.name === name)),
+  );
+  const [studioId, officeId] = [idOf(runtime, "studio"), idOf(runtime, "office")];
+  expect(runtime.client.state.botHomeId).toBe(officeId);
+  await endSession(runtime, studio, studioId);
+  await runtime.written();
+  return { transport, home, studio, office, files, code, runtime, studioId, officeId };
+}
+
+/** `computer`'s engine ends this Mac's session, and the entry `id` says so. */
+async function endSession(
+  runtime: App,
+  computer: Awaited<ReturnType<typeof codeComputer>>,
+  id: string,
+) {
+  await computer.owner.call("device.revoke", { deviceId: (await computer.devices())[0]!.id });
+  await until(runtime.client.store, () => homeOf(runtime, id)?.ended);
+}
+
+/** The home `id` names, as the window is told it. */
+const homeOf = (runtime: App, id: string) =>
+  runtime.client.state.botHomes?.find((home) => home.id === id);
+
+/** What the file keeps of each computer by setup code, in its order. */
+const codesOnDisk = async (path: string) => {
+  const kept = await sealedComputerStore(path, fakeBox()).load();
+  return (kept === null ? [] : [kept, ...(kept.others ?? [])]).map((each) => ({
+    name: each.name,
+    current: each.current,
+    paired: each.device.token !== "",
+  }));
+};
+
+/** Paste a setup code on the page of the computer `homeId` names, in the window `by`. */
+const paste = (runtime: App, homeId: string, text: string, by = "this-window") =>
+  pressCode(runtime, { type: "otherComputerConnect", text, by, homeId });
+
+describe("#4082: a computer added with a setup code stays when its session ends, and takes a new code on its page", () => {
+  it("#4082: it stays listed as not connected, with no bots and no token, a relaunch keeps it so and never dials it, and Remove takes it off", async () => {
+    const { transport, studio, files, runtime, studioId, officeId } = await endedCode();
+    const gone = { connected: false, ended: true, current: false, bots: [], tasksByBot: {} };
+    expect(homeOf(runtime, studioId)).toMatchObject({ name: "studio", ...gone });
+    expect(runtime.homeClients().has(studioId)).toBe(false);
+    expect(runtime.pairings().has(studioId)).toBe(false);
+    // Nothing connects it, by itself or by a Retry or a Switch, without a new code.
+    await pressCode(runtime, { type: "retryBotHome", homeId: studioId });
+    expect(runtime.useBotHome(studioId)).toBe(false);
+    expect(runtime.client.state.botHomeId).toBe(officeId);
+    expect(await codesOnDisk(files.computers)).toEqual([
+      { name: "office", current: true, paired: true },
+      { name: "studio", current: false, paired: false },
+    ]);
+    await runtime.close();
+
+    const dialled: string[] = [];
+    const again = await app(await thisMac(), transport, files, undefined, undefined, dialled);
+    await until(again.client.store, () => homeOf(again, officeId)?.connected);
+    expect(homeOf(again, studioId)).toMatchObject({ name: "studio", ...gone });
+    expect(dialled.filter((url) => url.includes(`:${studio.engine.port}/`))).toEqual([]);
+    expect(dialled).not.toEqual([]);
+
+    expect(await pressCode(again, { type: "otherComputerForget", homeId: studioId })).toEqual({
+      state: "removed",
+    });
+    expect(entries(again).map((each) => each.id)).toEqual([officeId]);
+    expect((await codesOnDisk(files.computers)).map((each) => each.name)).toEqual(["office"]);
+  });
+
+  it("#4082: a new code on its page connects it again in its place, and the one in use keeps its connection", async () => {
+    const { studio, files, runtime, studioId, officeId } = await endedCode();
+    const officeClient = runtime.homeClients().get(officeId);
+    expect(await paste(runtime, studioId, await studio.link())).toEqual({ kind: "connected" });
+    expect(entries(runtime)).toEqual([
+      { id: studioId, kind: "code", name: "studio", current: false, connected: true },
+      { id: officeId, kind: "code", name: "office", current: true, connected: true },
+    ]);
+    expect(homeOf(runtime, studioId)?.ended).toBeUndefined();
+    await until(runtime.client.store, () => homeOf(runtime, studioId)?.bots.length === 1);
+    expect(runtime.client.state.botHomeId).toBe(officeId);
+    expect(runtime.homeClients().get(officeId)).toBe(officeClient);
+    expect(await studio.devices()).toHaveLength(1);
+    expect(await codesOnDisk(files.computers)).toEqual([
+      { name: "office", current: true, paired: true },
+      { name: "studio", current: false, paired: true },
+    ]);
+    // It is the entry it was: switched to and removed by the same id.
+    await switchTo(runtime, "studio", "Cy");
+    expect(runtime.client.state.botHomeId).toBe(studioId);
+  });
+
+  it("#4082: a code from the same engine at a new address takes its place", async () => {
+    const { home, studio, files, runtime, studioId, officeId } = await endedCode();
+    studio.owner.stop();
+    await studio.engine.close();
+    const moved = await codeComputer("studio", null, home);
+    expect(moved.engine.port).not.toBe(studio.engine.port);
+    expect(await paste(runtime, studioId, await moved.link())).toEqual({ kind: "connected" });
+    expect(entries(runtime).map((each) => [each.id, each.connected])).toEqual([
+      [studioId, true],
+      [officeId, true],
+    ]);
+    await runtime.written();
+    const kept = await sealedComputerStore(files.computers, fakeBox()).load();
+    expect(kept?.others?.map((each) => each.host)).toEqual([`127.0.0.1:${moved.engine.port}`]);
+  });
+
+  it("#4082: an entry that never stored its engine takes a code from the same address, and no other", async () => {
+    const { transport } = await twoBoxes();
+    const studio = await codeComputer("studio", "Cy");
+    const office = await codeComputer("office", "Dee");
+    const files = keptFiles();
+    await sealedComputerStore(files.computers, fakeBox()).save({
+      host: `127.0.0.1:${studio.engine.port}`,
+      device: { id: "an-earlier-pairing", token: "" },
+      name: "studio",
+      current: false,
+    });
+    const runtime = await app(await thisMac(), transport, files);
+    const id = pairingId({ kind: "computer", device: "an-earlier-pairing" });
+    expect(await paste(runtime, id, await office.link())).toEqual({
+      kind: "another",
+      name: "office",
+      was: "new",
+    });
+    expect(homeOf(runtime, id)?.ended).toBe(true);
+    expect(await paste(runtime, id, await studio.link())).toEqual({ kind: "connected" });
+    expect(homeOf(runtime, id)).toMatchObject({ name: "studio", connected: true });
+    expect(entries(runtime)).toHaveLength(2);
+  });
+
+  it("#4082: a code for another computer adds that one, says so, and leaves this one and the one in use as they are", async () => {
+    const { files, runtime, studioId, officeId } = await endedCode();
+    const attic = await codeComputer("attic", "Eve");
+    expect(await paste(runtime, studioId, await attic.link())).toEqual({
+      kind: "another",
+      name: "attic",
+      was: "new",
+    });
+    expect(homeOf(runtime, studioId)).toMatchObject({ ended: true, connected: false });
+    expect(entries(runtime).map((each) => [each.name, each.current])).toEqual([
+      ["studio", false],
+      ["office", true],
+      ["attic", false],
+    ]);
+    expect(runtime.client.state.botHomeId).toBe(officeId);
+    await runtime.written();
+    expect(await codesOnDisk(files.computers)).toEqual([
+      { name: "office", current: true, paired: true },
+      { name: "studio", current: false, paired: false },
+      { name: "attic", current: false, paired: true },
+    ]);
+  });
+
+  it("#4082: a code for another computer that is connected already says so, and leaves both listed as they were", async () => {
+    const { office, runtime, studioId } = await endedCode();
+    expect(await paste(runtime, studioId, await office.link())).toEqual({
+      kind: "another",
+      name: "office",
+      was: "connected",
+    });
+    expect(homeOf(runtime, studioId)).toMatchObject({ ended: true, connected: false });
+    // Its new pairing takes the place of its earlier one, and it is still the one in use.
+    await until(runtime.client.store, () =>
+      entries(runtime).some((each) => each.name === "office" && each.connected),
+    );
+    expect(entries(runtime).map((each) => [each.name, each.current])).toEqual([
+      ["studio", false],
+      ["office", true],
+    ]);
+    await expect.poll(async () => (await office.devices()).length).toBe(1);
+  });
+
+  it("#4082: one in use when its session ends stays in use, and a new code connects it there; left, it stays listed", async () => {
+    const { transport, studio, office, files, runtime, studioId, officeId } = await endedCode();
+    await endSession(runtime, office, officeId);
+    // As before: in use, with nothing of its bots, until the person leaves it or gives it a code.
+    expect(runtime.client.state).toMatchObject({
+      botHomeId: officeId,
+      bots: [],
+      connection: { status: "error", error: { code: "DEVICE_SESSION_ENDED" } },
+    });
+    expect(await paste(runtime, officeId, await office.link())).toEqual({ kind: "connected" });
+    await until(runtime.client.store, (state) => botNames(state).join() === "Dee");
+    expect(runtime.client.state.botHomeId).toBe(officeId);
+    await runtime.written();
+    expect((await codesOnDisk(files.computers))[0]).toEqual({
+      name: "office",
+      current: true,
+      paired: true,
+    });
+
+    // Its code for another computer, listed or not, goes to that one, as adding it does. Listed and
+    // not connected, that one connects again.
+    await endSession(runtime, office, officeId);
+    expect(await paste(runtime, officeId, await studio.link())).toEqual({
+      kind: "another",
+      name: "studio",
+      was: "away",
+    });
+    expect(runtime.client.state.botHomeId).toBe(studioId);
+    expect(homeOf(runtime, officeId)).toMatchObject({ ended: true, current: false });
+
+    // A relaunch after one in use ended opens on this Mac, with both listed.
+    await endSession(runtime, studio, studioId);
+    await runtime.close();
+    const again = await app(await thisMac(), transport, files);
+    expect(botNames(again.client.state)).toEqual(["Mia"]);
+    expect(
+      entries(again)
+        .map((each) => [each.id, each.current, homeOf(again, each.id)?.ended])
+        .sort(),
+    ).toEqual(
+      [
+        [officeId, false, true],
+        [studioId, false, true],
+      ].sort(),
+    );
+  });
+
+  it("#4082: a switch made while a new code is writing stands: it connects without switching back", async () => {
+    const { office, code, runtime, studioId, officeId } = await endedCode();
+    const here = runtime.client.state.botHomes!.find((home) => home.kind === "here")!.id;
+    await endSession(runtime, office, officeId);
+    await runtime.written();
+    code.hold();
+    const connecting = paste(runtime, officeId, await office.link());
+    await code.saving;
+    expect(runtime.useBotHome(here)).toBe(true);
+    code.release();
+    expect(await connecting).toEqual({ kind: "connected" });
+    expect(runtime.client.state.botHomeId).toBe(here);
+    expect(entries(runtime).map((each) => [each.id, each.connected, each.current])).toEqual([
+      [studioId, false, false],
+      [officeId, true, false],
+    ]);
+  });
+
+  it("#4082: a code pasted while another window sets a computer up or a removal runs answers busy, is never used later, and works once pressed again", async () => {
+    const { studio, code, runtime, studioId, officeId } = await endedCode();
+    const attic = await codeComputer("attic", "Eve");
+    const link = await studio.link();
+    code.hold();
+    const adding = pressCode(runtime, {
+      type: "otherComputerConnect",
+      text: await attic.link(),
+      by: "another-window",
+    });
+    await code.saving;
+    expect(await paste(runtime, studioId, link)).toEqual({ kind: "busy" });
+    code.release();
+    expect(await adding).toEqual({ kind: "connected" });
+    await runtime.written();
+    expect(await studio.devices()).toEqual([]);
+    expect(homeOf(runtime, studioId)?.ended).toBe(true);
+
+    // Remove and an add wait for no code's connect either.
+    const connecting = paste(runtime, studioId, link);
+    for (const homeId of [studioId, officeId])
+      expect(await pressCode(runtime, { type: "otherComputerForget", homeId })).toEqual({
+        state: "busy",
+      });
+    expect(await connecting).toEqual({ kind: "connected" });
+    expect(await studio.devices()).toHaveLength(1);
+    expect(entries(runtime)).toHaveLength(3);
+  });
+
+  it("#4082: a new session is used only once its entry is written, and a write that fails lets that session go there and leaves the entry as it was", async () => {
+    const { studio, files, code, runtime, studioId, officeId } = await endedCode();
+    const before = await readFile(files.computers);
+    code.hold();
+    const connecting = paste(runtime, studioId, await studio.link());
+    await code.saving;
+    // Paired there, and not yet used here.
+    expect(await studio.devices()).toHaveLength(1);
+    expect(homeOf(runtime, studioId)).toMatchObject({ ended: true, connected: false });
+    expect(runtime.homeClients().has(studioId)).toBe(false);
+    await failWrites(files.computers);
+    code.release();
+    expect(await connecting).toEqual({ kind: "failed", name: "127.0.0.1" });
+    expect(await studio.devices()).toEqual([]);
+    expect(homeOf(runtime, studioId)).toMatchObject({ ended: true, name: "studio" });
+    expect(runtime.homeClients().has(studioId)).toBe(false);
+    expect(runtime.client.state.botHomeId).toBe(officeId);
+    expect(await readFile(files.computers)).toEqual(before);
+  });
+
+  it("#4082: a removal under way when a code is pasted wins: the entry never comes back, on the list or in the file, and nothing is let in there", async () => {
+    const { studio, files, code, runtime, studioId, officeId } = await endedCode();
+    const link = await studio.link();
+    code.hold();
+    const removing = pressCode(runtime, { type: "otherComputerForget", homeId: studioId });
+    await code.saving;
+    expect(await paste(runtime, studioId, link, "another-window")).toEqual({ kind: "busy" });
+    code.release();
+    expect(await removing).toEqual({ state: "removed" });
+    // Its page's sheet, still open in that window: it isn't listed any more.
+    expect(await paste(runtime, studioId, link, "another-window")).toEqual({ kind: "gone" });
+    await runtime.written();
+    expect(entries(runtime).map((each) => each.id)).toEqual([officeId]);
+    expect(runtime.homeClients().has(studioId)).toBe(false);
+    expect(await studio.devices()).toEqual([]);
+    expect((await codesOnDisk(files.computers)).map((each) => each.name)).toEqual(["office"]);
+  });
+
+  it("#4082: a session that ends while a removal is writing, its own or another's, brings nothing back and loses nothing", async () => {
+    const { transport } = await twoBoxes();
+    const studio = await codeComputer("studio", "Cy");
+    const office = await codeComputer("office", "Dee");
+    const files = keptFiles();
+    const code = held(sealedComputerStore(files.computers, fakeBox()));
+    const runtime = await app(await thisMac(), transport, files, code.store);
+    for (const computer of [studio, office])
+      expect((await runtime.connect(await computer.link())).kind).toBe("connected");
+    await until(runtime.client.store, () =>
+      ["studio", "office"].every((name) => entries(runtime).some((each) => each.name === name)),
+    );
+    const [studioId, officeId] = [idOf(runtime, "studio"), idOf(runtime, "office")];
+    await runtime.written();
+    code.hold();
+    const removing = pressCode(runtime, { type: "otherComputerForget", homeId: studioId });
+    await code.saving;
+    await endSession(runtime, studio, studioId);
+    await endSession(runtime, office, officeId);
+    code.release();
+    expect(await removing).toEqual({ state: "removed" });
+    await runtime.written();
+    expect(entries(runtime).map((each) => each.id)).toEqual([officeId]);
+    expect(await codesOnDisk(files.computers)).toEqual([
+      { name: "office", current: false, paired: false },
+    ]);
+  });
+
+  it.each([
+    ["lands", true],
+    ["fails", false],
+  ] as const)(
+    "#4082: a quit while a new code's entry is writing waits for it: when the write %s, the file and that engine agree",
+    async (_, lands) => {
+      const { transport, studio, files, code, runtime, studioId } = await endedCode();
+      const before = await readFile(files.computers);
+      code.hold();
+      const connecting = paste(runtime, studioId, await studio.link());
+      await code.saving;
+      let quit = false;
+      const closing = runtime.close().then(() => (quit = true));
+      await later(0);
+      expect(quit).toBe(false);
+      if (!lands) await failWrites(files.computers);
+      code.release();
+      await closing;
+      await connecting;
+      if (!lands) {
+        expect(await readFile(files.computers)).toEqual(before);
+        expect(await studio.devices()).toEqual([]);
+        return;
+      }
+      expect(await studio.devices()).toHaveLength(1);
+      const again = await app(await thisMac(), transport, files);
+      await until(again.client.store, () => homeOf(again, studioId)?.connected);
     },
   );
 });

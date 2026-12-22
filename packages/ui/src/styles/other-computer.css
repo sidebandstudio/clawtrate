@@ -441,6 +441,10 @@
     display: inline;
   }
 
+  .mh-stop {
+    display: none;
+  }
+
   /* Tighter between the mark, the name, Switch and the chevron: the name's two lines get the room. */
   .mh-cards .settings-card-row.mh-row {
     gap: 8px;
@@ -493,6 +497,40 @@
 
 .mh-head > .mh-tag {
   margin-left: 0;
+}
+
+/* Another computer's page: its state and button at the row's end or, where all three don't fit,
+   together under how it is reached, so no word is cut. */
+.mh-away-end {
+  display: contents;
+}
+
+.mh-away-end > .button {
+  flex: none;
+}
+
+@container (max-width: 520px) {
+  .settings-card-row.mh-away {
+    flex-wrap: wrap;
+    row-gap: 10px;
+  }
+
+  .mh-away > .settings-card-text {
+    flex: 999 1 auto;
+  }
+
+  .mh-away .settings-card-title {
+    white-space: normal;
+  }
+
+  .mh-away-end {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+  }
 }
 
 /* Remove, at the end and set apart, as Delete bot… is. */

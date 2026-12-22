@@ -3,7 +3,6 @@
 // own. The forward stays open while another computer has focus.
 
 import {
-  COMPUTERS_BUSY,
   createStore,
   GIVE_UP_MS,
   initialState,
@@ -66,6 +65,7 @@ import { keep as keepLatest } from "./phone-wifi.ts";
 import {
   botHome,
   BUSY,
+  codeBusy,
   JOIN_WAIT_MS,
   NOT_FOUND,
   REMOVED,
@@ -677,7 +677,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     pairedMachines = pairedNow;
     const paired = computers.pairings();
     for (const [id, device] of pairedComputers) {
-      if (!paired.has(id)) void views.forget({ kind: "computer", device }).catch(() => {});
+      if (paired.get(id) !== device)
+        void views.forget({ kind: "computer", device }).catch(() => {});
     }
     pairedComputers = paired;
     const pairing = pairingNow();
@@ -754,6 +755,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.current !== last.current ||
           home.connected !== last.connected ||
           home.gatewayId !== last.gatewayId ||
+          home.ended !== last.ended ||
           home.bots !== last.bots ||
           home.tasksByBot !== last.tasksByBot ||
           home.sidebar !== last.sidebar
@@ -1750,11 +1752,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
 
   if (views) {
     // Inactive homes need only their sealed sidebar. A slow read must not delay the open chat.
-    const others: { id: string; pairing: Pairing }[] = [...computers.pairings().values()].map(
-      (device) => {
-        const pairing: Pairing = { kind: "computer", device };
-        return { id: pairingId(pairing), pairing };
-      },
+    const others: { id: string; pairing: Pairing }[] = [...computers.pairings()].map(
+      ([id, device]) => ({ id, pairing: { kind: "computer", device } }),
     );
     for (const { id, kept, revoked } of machines)
       if (!revoked) others.push({ id, pairing: { kind: "machine", device: kept!.device.id } });
@@ -1857,7 +1856,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     // The other computers' commands. While a machine is in use they are about it: its cards' way
     // back, Forget and Try now work for it, and a phone's code comes from its engine.
     read: (text) => computers.read(text),
-    async connect(text, by) {
+    async connect(text, by, homeId) {
       const link = parseEngineLink(text);
       if (link === null) return { kind: "invalid" };
       // One setup at a time across the app, of either kind: a press while one runs changes nothing.
@@ -1866,12 +1865,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           const answer = await computers.addCode(
             text,
             openAdded,
-            (homeId) => focusedId() === homeId,
+            (id) => focusedId() === id,
+            homeId,
           );
           // The machines' part of the switch, written before it answers.
           await written();
           return answer;
-        }) ?? { kind: "failed", name: computerOf(link.host), reason: COMPUTERS_BUSY }
+        }) ?? codeBusy(computerOf(link.host), homeId)
       );
     },
     async use(computer) {

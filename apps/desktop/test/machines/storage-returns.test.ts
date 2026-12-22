@@ -890,6 +890,10 @@ const recordsOf = (kept: Profile) => {
   return [first, ...others];
 };
 
+/** Each computer kept: its pairing, the engine it is of, and whether it still has a session there. */
+const sessionsOf = (kept: Profile) =>
+  recordsOf(kept).map((each) => [each.device.id, each.engineId, each.device.token !== ""]);
+
 /** The code homes a launch shows once every one of them is let in. */
 const codeHomesOnce = (runtime: Awaited<ReturnType<typeof launch>>["runtime"]) =>
   until(runtime.client.store, (state) => {
@@ -1181,7 +1185,12 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
       [...fourth.runtime.pairings().values()].every((device) => device !== older.device.id),
     );
     await fourth.quit();
-    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([newer.device.id]);
+    // Never taken for that engine: it keeps its own engine's id and has no session to use again. It
+    // stays in the list, not connected, until it is removed.
+    expect(sessionsOf(kept)).toEqual([
+      [newer.device.id, a.id, true],
+      [older.device.id, a.id, false],
+    ]);
   }, 40_000);
 
   it("#3872: the newer pairing let in later in the same launch leaves the older one connected, and nothing moves", async () => {
@@ -1248,7 +1257,10 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
       [...third.runtime.pairings().values()].every((device) => device !== older.device.id),
     );
     await third.quit();
-    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([newer.device.id]);
+    expect(sessionsOf(kept)).toEqual([
+      [newer.device.id, a.id, true],
+      [older.device.id, a.id, false],
+    ]);
   }, 40_000);
 
   it("#3872: pairing a computer again while one of its two pairings is turned away replaces the first, once the new one is on disk", async () => {
@@ -1407,7 +1419,10 @@ describe("the app's host, after a launch that couldn't use secure storage", () =
     );
     expect([...fourth.runtime.pairings().values()]).toEqual([newer.device.id]);
     await fourth.quit();
-    expect(recordsOf(kept).map((each) => each.device.id)).toEqual([newer.device.id]);
+    expect(sessionsOf(kept)).toEqual([
+      [older.device.id, a.id, false],
+      [newer.device.id, a.id, true],
+    ]);
     expect(await b.deviceIds()).toEqual([older.device.id]);
   }, 40_000);
 

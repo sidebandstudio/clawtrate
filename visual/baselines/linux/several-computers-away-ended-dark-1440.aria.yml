@@ -21,7 +21,7 @@
 - region "box":
   - button "Back to Computers"
   - heading "box" [level=3]
-  - text: Over SSH Not connected
+  - text: Over SSH It was removed there, or went unused for 30 days. Not connected
   - button "Connect again"
   - button "Remove Clawtrate from box…"
   - status

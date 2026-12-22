@@ -622,7 +622,7 @@ export function Shell({
       ((addedMachine !== null || state.connection.otherComputer?.current === true) &&
         !newBot &&
         state.botHomes.every(
-          (home) => home.current || (home.connected && home.bots.length === 0),
+          (home) => home.current || home.ended || (home.connected && home.bots.length === 0),
         ))) &&
     interactive &&
     state.connection.status === "connected" &&

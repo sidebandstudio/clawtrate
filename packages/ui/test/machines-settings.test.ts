@@ -19,6 +19,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { PhoneCodeSheet } from "../src/PhoneCodeSheet.tsx";
 import { removeFailed } from "../src/setup/machine-words.ts";
 import {
+  anotherLine,
   MachinePage,
   machineCode,
   MachinePhoneRow,
@@ -459,6 +460,69 @@ describe("#3973: several computers over SSH", () => {
     };
     expect(at(removed, "box")).toContain(">Not connected<");
     expect(at(removed, "box")).not.toContain(">Connect again<");
+  });
+
+  it("#4082: a computer over SSH whose session its engine ended says why on its page, and one offline or left by a failed removal doesn't", () => {
+    const box = (revoked: boolean, removal: { state: string } | null = null) => {
+      const entry = { id: "box", target: "box", name: "box", current: false, revoked, removal };
+      const connection: ConnectionState = {
+        ...base,
+        machine: { kept: entry, list: [entry], run: null },
+      };
+      const rows = machinesOf(connection, [], "darwin", [hereHome, sshHome("box", "box", false)]);
+      return page(connection, rows[1]);
+    };
+    const why = "It was removed there, or went unused for 30 days.";
+    const ended = box(true);
+    expect(ended).toContain(`${why}<`);
+    expect(ended).not.toContain("setup code");
+    expect(box(false)).not.toContain(why);
+    for (const state of ["remove-failed", "save-failed"])
+      expect(box(true, { state })).not.toContain(why);
+  });
+
+  it("#4082: a computer by setup code whose session ended reads Not connected and offers Paste a setup code, and one only offline doesn't", () => {
+    const code = (id: string, ended: boolean): BotHome => ({
+      ...sshHome(id, id, false),
+      kind: "code",
+      ...(ended && { ended: true as const }),
+    });
+    const rows = machinesOf(base, [], "darwin", [
+      hereHome,
+      code("studio", true),
+      code("office", false),
+    ]);
+    expect(rows.map(({ name, state }) => [name, state])).toEqual([
+      [hereHome.name, "connected"],
+      ["studio", "ended"],
+      ["office", "offline"],
+    ]);
+    const studio = page(base, rows[1]);
+    expect(studio).toContain(">Not connected<");
+    expect(studio).toContain(">Paste a setup code<");
+    // Why, for the one its engine ended only.
+    const why = "It was removed there, or went unused for 30 days.";
+    expect(studio).toContain(why);
+    expect(studio).toContain(">Remove studio from this Mac…<");
+    for (const button of [">Connect again<", ">Retry<", ">Switch<"])
+      expect(studio).not.toContain(button);
+    const office = page(base, rows[2]);
+    expect(office).not.toContain(">Paste a setup code<");
+    expect(office).not.toContain(why);
+  });
+
+  it("#4082: a code for another computer says which, whether it was added, connected already or connected again, and that this one still isn't", () => {
+    const said = (was: "new" | "connected" | "away") =>
+      anotherLine({ kind: "another", name: "office", was }, "studio");
+    expect(said("new")).toBe(
+      "That code was for office, so office was added. studio still isn't connected.",
+    );
+    expect(said("connected")).toBe(
+      "That code was for office, which is already connected. studio still isn't.",
+    );
+    expect(said("away")).toBe(
+      "That code was for office, so office is connected again. studio still isn't.",
+    );
   });
 
   it("#3973: a connected computer over SSH with no way said reads plain Connected", () => {

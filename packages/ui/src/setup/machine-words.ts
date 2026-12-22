@@ -301,9 +301,9 @@ export const MACHINES_WORDS = {
   /** The words at a row's end, as the rail says them. */
   connectedWord: "Connected",
   notConnected: "Not connected",
-  /** This computer's own line: where the bots live, and where they don't yet. */
+  /** This computer's own line: where the bots live, and where they don't yet (its row ends it). */
   hereOn: (here: string) => `Bots work while ${here} is on.`,
-  hereOff: (here: string) => `Bots here work while ${here} is on.`,
+  hereOff: (here: string) => `Bots here work while ${here} is on`,
   /** Before the line above, while the bots live here and there are none. */
   noBots: "No bots yet.",
   /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
@@ -367,6 +367,16 @@ export const MACHINES_WORDS = {
   busy: COMPUTERS_BUSY,
   /** A removal whose write to the list failed: nothing else changed. */
   saveFailed: (name: string) => `Couldn't update the list of computers. ${name} is still on it.`,
+  /**
+   * A setup code pasted on `name`'s page that was for `other`: added now, connected already, or
+   * listed and not connected until now.
+   */
+  codeAdded: (other: string, name: string) =>
+    `That code was for ${other}, so ${other} was added. ${name} still isn't connected.`,
+  codeConnected: (other: string, name: string) =>
+    `That code was for ${other}, which is already connected. ${name} still isn't.`,
+  codeReconnected: (other: string, name: string) =>
+    `That code was for ${other}, so ${other} is connected again. ${name} still isn't.`,
   /** A Remove for a computer the list no longer has. */
   gone: (name: string) => `${name} isn't on this list anymore.`,
 } as const;
