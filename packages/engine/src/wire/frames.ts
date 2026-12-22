@@ -1458,6 +1458,11 @@ export type BotFailure = BotErrorCode | "missing" | "interrupted";
 export const BOT_LABEL_MAX_CHARS = 40;
 /** Why `bot.rename` with `was` is refused: the bot's name is no longer the one the field opened on. */
 export const BOT_NAME_CHANGED = "That bot was renamed since its name was read.";
+/**
+ * Why Undo of a bot's change to its own settings didn't finish, when pressing it again may: said
+ * after "Undo didn't go through:", with the kind `undo-unfinished`.
+ */
+export const SETTING_UNDO_UNFINISHED = "the change couldn't be saved. Try again.";
 /** Why `bot.update` with `labelWas` is refused: the label is no longer the one the field opened on. */
 export const BOT_LABEL_CHANGED = "That bot's label changed since it was read.";
 /** Why `computer.input` that would land in Clawtrate is refused. The device keeps control. */
@@ -2458,11 +2463,13 @@ export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
  * What a refusal is about, beside its sentence, for a client to act on: `active-run`, a task that
  * has a turn running or a question open, which `task.archive` without `stop` leaves alone;
  * `undo-blocked`, an Undo on a bot's routine line that something made since is in the way of, which
- * works again once that is deleted, so the line keeps its Undo. A client reads this, never the
- * sentence; one that knows no kind reads the sentence as before.
+ * works again once that is deleted, so the line keeps its Undo; `undo-unfinished`, an Undo of a
+ * bot's own setting whose file or record failed, which may work when pressed again, so its line
+ * keeps Undo too. A client reads this, never the sentence; one that knows no kind reads the
+ * sentence as before.
  */
 type ConnectionRefusal = "group-unavailable" | "account-mismatch" | "identity-unavailable";
-export type RefusalKind = "active-run" | "undo-blocked" | ConnectionRefusal;
+export type RefusalKind = "active-run" | "undo-blocked" | "undo-unfinished" | ConnectionRefusal;
 export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
   return (
     kind === "group-unavailable" || kind === "account-mismatch" || kind === "identity-unavailable"

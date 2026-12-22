@@ -1157,7 +1157,7 @@ export type BridgeCommand =
   /**
    * On the engine: undo a change the bot made to its own job, instructions or Ask before changes,
    * its `bot-setting-changed` line's `changeId`: what was there before is put back. Refused once
-   * the setting changed again.
+   * the setting changed again; `refusedUndoUnfinished` when it failed and pressing it again may work.
    */
   | { type: "undoBotSetting"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
@@ -2113,8 +2113,9 @@ export type BridgeServerMessage =
       taskId?: string;
       linkState?: RefusedLinkState;
       /**
-       * An archive refused because its task is working (`refusedActiveRun`), or an Undo on a bot's
-       * routine line that something made since is in the way of (`refusedUndoBlocked`).
+       * An archive refused because its task is working (`refusedActiveRun`), an Undo on a bot's
+       * routine line that something made since is in the way of (`refusedUndoBlocked`), or an Undo
+       * of a bot's own setting that failed and may work next time (`refusedUndoUnfinished`).
        */
       kind?: RefusedKind;
       /** A send that went, whose answer never came (`unansweredSend`). */
@@ -2170,8 +2171,20 @@ export function refusedUndoBlocked(error: unknown): boolean {
   );
 }
 
+/**
+ * An Undo of a bot's own setting that failed in a way that may pass: pressing it again may work, so
+ * the line keeps its Undo. Said by the error's own field, never by its words.
+ */
+export function refusedUndoUnfinished(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "undo-unfinished"
+  );
+}
+
 /** What a refusal is about, as a field that crosses a host with it. */
-export type RefusedKind = "active-run" | "undo-blocked";
+export type RefusedKind = "active-run" | "undo-blocked" | "undo-unfinished";
 
 /**
  * A message the engine-client sent and never had an answer for: it is in its task, or still on its
@@ -2198,8 +2211,8 @@ export function newTaskMade(error: unknown): boolean {
 
 /**
  * A refusal's task and, with it, its link state, whether it is an archive refused for a working
- * task or an Undo something is in the way of, and whether it is an unanswered send (and of a task
- * made), as fields to copy onto what crosses a host.
+ * task, an Undo something is in the way of or one that may work next time, and whether it is an
+ * unanswered send (and of a task made), as fields to copy onto what crosses a host.
  */
 export function refusalFields(error: unknown): {
   taskId?: string;
@@ -2217,7 +2230,9 @@ export function refusalFields(error: unknown): {
     ? "active-run"
     : refusedUndoBlocked(error)
       ? "undo-blocked"
-      : null;
+      : refusedUndoUnfinished(error)
+        ? "undo-unfinished"
+        : null;
   const others = kind === null ? unanswered : { kind, ...unanswered };
   const taskId = refusedTaskId(error);
   if (taskId === null) return others;
@@ -2253,8 +2268,7 @@ export function crossedRefusal(error: unknown): CrossedRefusal {
 
 /**
  * A bridge error as it arrives: its words, the task it is for (and why) when one is named, whether
- * it is an unanswered send (and of a task made), and whether it is an archive refused for a
- * working task.
+ * it is an unanswered send (and of a task made), and what its refusal is about (`RefusedKind`).
  */
 export function bridgeError(
   error: string,
