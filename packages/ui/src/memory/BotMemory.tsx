@@ -440,7 +440,7 @@ export function BotMemory({
   const [revision, setRevision] = useState(0);
   const [actionError, setActionError] = useState<string | null>(null);
   const online = connection.status === "connected";
-  const canEdit = online && connection.canAdmin;
+  const canEdit = online && connection.canManage;
 
   useEffect(() => title.current?.focus(), []);
   const editing = draft !== null;

@@ -138,7 +138,7 @@ describe("the line a bot made a bot, on the engine", () => {
     const { me, make } = await ada();
     const line = await make();
     const state = me.client.state;
-    const viewer = { ...state, connection: { ...state.connection, canAdmin: false } };
+    const viewer = { ...state, connection: { ...state.connection, canManage: false } };
     expect(drawn(viewer, line).buttons).toEqual(["Open"]);
   });
 

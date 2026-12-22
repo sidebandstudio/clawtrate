@@ -181,6 +181,37 @@ describe("the task list", () => {
     say(record, taskId, "Thanks");
     expect(listed(record, taskId)?.unread).toBe(false);
   });
+
+  it("#4268: a follow its connection says no one reads leaves a bot's message unread, until someone does", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    const peer = await owner((await serve(record)).port);
+    const reply = (messageId: string) =>
+      run(record, "turn.message", { turnId, messageId, text: "Done", whole: true });
+    // Its answer, past the task's events on their way.
+    const unseen = async (id: string, payload: Record<string, unknown>) => {
+      peer.send({ t: "call", id, kind: "task.unseen", payload });
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.t === "answer") return frame;
+      }
+    };
+
+    // Only a task it follows.
+    expect(await unseen("early", { taskId, unseen: true })).toMatchObject({ ok: false });
+    peer.send({ t: "follow", stream: "task", taskId });
+    expect(await peer.next()).toMatchObject({ t: "task.snapshot", taskId });
+    expect(await unseen("held", { taskId, unseen: true })).toMatchObject({ ok: true });
+    reply("reply-1");
+    expect(listed(record, taskId)?.unread).toBe(true);
+
+    run(record, "task.mark", { taskId, unread: false });
+    expect(await unseen("shown", { taskId, unseen: false })).toMatchObject({ ok: true });
+    reply("reply-2");
+    expect(listed(record, taskId)?.unread).toBe(false);
+  });
 });
 
 describe("archiving and deleting", () => {

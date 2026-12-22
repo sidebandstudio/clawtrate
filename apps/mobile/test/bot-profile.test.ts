@@ -125,10 +125,10 @@ function fixture(admin = false) {
         scopes: admin
           ? ["operator.read", "operator.write", "operator.approvals", "operator.admin"]
           : ["operator.read"],
-        canWrite: admin,
+        canOperate: admin,
         canAnswer: admin,
         canApprove: admin,
-        canAdmin: admin,
+        canManage: admin,
       },
       bots: [plainBot(botId, "Pip", { theme: "Research", model: "demo/one" })],
       discovery: { ...initialState.discovery, status: "ready", tasksRead: read, botsRead: read },
@@ -313,7 +313,7 @@ it("F-034 F-627: the profile restores its draft only after the same bot and job 
     vi.spyOn(client, "refreshProfileBot").mockResolvedValue();
     const bot = client.state.bots[0]!;
     const route: ProfileRoute = { ...stamp, botId: bot.id, name: "profile", page: "overview" };
-    const hello = { ...client.state.connection, scopes: ["operator.admin"], canAdmin: true };
+    const hello = { ...client.state.connection, scopes: ["operator.admin"], canManage: true };
     const draw = async (
       connection: typeof hello,
       rosterAt = connection.connectedAt,
@@ -359,7 +359,7 @@ it("F-034 F-627: the profile restores its draft only after the same bot and job 
     await act(async () => field()!.props.onChangeText(edited));
     const oldSave = find("bot-job-save")!.props.onPress;
     read.mockImplementationOnce(() => slow.promise);
-    await draw({ ...hello, status: "reconnecting", gatewayId: null, canAdmin: false, scopes: [] });
+    await draw({ ...hello, status: "reconnecting", gatewayId: null, canManage: false, scopes: [] });
     expect(field()).toBeUndefined();
     const next = { ...hello, connectedAt: hello.connectedAt! + 1 };
     await draw(next, hello.connectedAt);
@@ -396,7 +396,7 @@ it("F-034 F-627: the profile restores its draft only after the same bot and job 
     expect(field()).toBeUndefined();
     await press("bot-job-change");
     await act(async () => field()!.props.onChangeText(edited));
-    await draw({ ...changed, scopes: ["operator.read"], canAdmin: false });
+    await draw({ ...changed, scopes: ["operator.read"], canManage: false });
     expect(field()).toBeUndefined();
     await draw(changed);
     expect(field()).toBeUndefined();
@@ -813,7 +813,7 @@ async function checkProfileEffort(available: boolean) {
       { bot: { ...bot, id: "other" } },
       { stamp: { ...stamp, gatewayId: "elsewhere" } },
       { bot: { ...bot, model: "demo/two" } },
-      { state: { ...state, connection: { ...state.connection, canAdmin: false } } },
+      { state: { ...state, connection: { ...state.connection, canManage: false } } },
       { visible: false },
     ]) {
       await draw();

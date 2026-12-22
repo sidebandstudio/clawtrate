@@ -128,7 +128,7 @@ export function useSettingsFoot({
 }): ReactNode {
   const bridge = useBridge();
   const settings = useClawtrateState().gatewaySettings;
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const line = useRef<HTMLDivElement>(null);

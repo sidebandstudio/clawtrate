@@ -5,6 +5,7 @@ import {
   CHANGED_WHILE_CHOOSING,
   HostReplyLost,
   initialAccountsState,
+  MADE_THEN_REMOVED,
   initialState,
   type AccountsState,
   type ClawtrateBridge,
@@ -32,6 +33,7 @@ import {
   CREATE,
   CREATE_AND_ASK,
   createOutcome,
+  createRefusedWords,
   draftHere,
   FILL_EXAMPLE,
   FIRST_REQUEST_EXAMPLE,
@@ -121,8 +123,8 @@ const connection: ConnectionState = {
   gatewayId: READ.gatewayId,
   target: READ.target,
   connectedAt: READ.connectedAt,
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   engine: true,
   computer: "this Mac",
 };
@@ -260,6 +262,17 @@ describe("New bot's first request", () => {
     expect(createOutcome(new Error(CHANGED_WHILE_CHOOSING))).toBe("not-sent");
     expect(createOutcome(new Error("A bot is already called Ada."))).toBe("refused");
     expect(createOutcome(new Error("The bot was not made (no folder)."))).toBe("refused");
+  });
+
+  it("#4268: a Create whose bot was made, then removed since, says so above Create instead of Couldn't create", () => {
+    expect(createRefusedWords("Ada", `${ELECTRON}Error: ${MADE_THEN_REMOVED}`)).toBe(
+      "Ada was made, then removed.",
+    );
+    expect(createRefusedWords("Ada", "The engine couldn't save the bot.")).toBe(
+      "Couldn't create Ada. The engine couldn't save the bot.",
+    );
+    // Answered, so the next press is a new Create.
+    expect(createOutcome(new Error(MADE_THEN_REMOVED))).toBe("refused");
   });
 
   it("#3734: every try of a Create goes under its id until the engine answers it", () => {

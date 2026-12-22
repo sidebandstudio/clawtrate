@@ -145,6 +145,8 @@ const MAC_CALLS = {
 export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // What this connection's app understands, said before a task is sent to it: it gives nothing.
   "connection.understands": "read",
+  // That a task this connection follows is only held, not read: a reply there is left unread.
+  "task.unseen": "read",
   "connection.connect": "owner",
   "connection.reconnect": "owner",
   "connection.scope.add": "owner",

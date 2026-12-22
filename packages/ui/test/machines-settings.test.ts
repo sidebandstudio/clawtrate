@@ -50,8 +50,8 @@ const base: ConnectionState = {
   gatewayUrl: "ws://127.0.0.1:1/ws",
   gatewayId: "gw",
   serverVersion: "1.0.0",
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   engine: true,
   computer: "this Mac",
 };

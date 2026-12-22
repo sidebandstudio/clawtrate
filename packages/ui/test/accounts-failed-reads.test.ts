@@ -24,8 +24,8 @@ const admin: ConnectionState = {
   ...initialState.connection,
   status: "connected",
   scopes: ["operator.read", "operator.write", "operator.admin"],
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   serverVersion: "2026.11.12",
 };
 const NAMES = ["Juniper", "Chooser", "Maple", "Marlow", "Otto", "Pip", "Wren", "Second", "Rook"];

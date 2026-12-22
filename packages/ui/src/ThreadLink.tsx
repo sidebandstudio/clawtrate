@@ -69,7 +69,7 @@ export const SentLinksContext = createContext<{
  * where the screen was drawn; a refusal goes to the task's notices, as a take-back's does.
  */
 export const SentLinkActionsContext = createContext<{
-  canWrite: boolean;
+  canOperate: boolean;
   stamp: GatewayStamp;
   notice: (notice: Omit<Notice, "id">) => void;
 } | null>(null);
@@ -158,7 +158,7 @@ export function ThreadLinkChip({ link, title }: { link: ThreadLink; title: strin
     };
     // Unlink is the chip's own ✕ at its end, the composer chip's part: a button of its own.
     const remove =
-      bridge && actions?.canWrite && messageId !== null && UNLINKABLE.has(sent.state) ? (
+      bridge && actions?.canOperate && messageId !== null && UNLINKABLE.has(sent.state) ? (
         <button
           type="button"
           className="chip-remove"

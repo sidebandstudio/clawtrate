@@ -112,9 +112,9 @@ export function messageOf(
 }
 
 /** A reaction's name: what it is, how many, and what choosing it does. */
-export function reactionName(reaction: MessageReaction, canWrite: boolean): string {
+export function reactionName(reaction: MessageReaction, canOperate: boolean): string {
   const count = `${reaction.count} ${reaction.count === 1 ? "reaction" : "reactions"}`;
-  if (!canWrite) return `${reaction.emoji} ${count}`;
+  if (!canOperate) return `${reaction.emoji} ${count}`;
   return reaction.mine
     ? `${reaction.emoji} ${count}, yours among them. Remove yours`
     : `${reaction.emoji} ${count}. Add yours`;

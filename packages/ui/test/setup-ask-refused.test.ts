@@ -69,7 +69,7 @@ function render(engine: boolean, refused: string | undefined): string {
   const connection: ConnectionState = {
     ...initialState.connection,
     status: "connected",
-    canWrite: true,
+    canOperate: true,
     ...(engine ? { engine: true } : {}),
   };
   const state = { ...initialState, connection, bots: [bot], tasksByBot: { pip: [task] } };

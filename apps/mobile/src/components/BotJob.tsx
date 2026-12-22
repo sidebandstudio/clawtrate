@@ -53,8 +53,8 @@ export function BotJob({
   const initial = masked ? "" : (job ?? "");
   const document = connection.engine === true && isJobDocument(job);
   const canEdit =
-    !document && active && connection.canAdmin && sameStamp(loaded?.stamp, connection);
-  if (draft && (!active || (connection.status === "connected" && !connection.canAdmin))) {
+    !document && active && connection.canManage && sameStamp(loaded?.stamp, connection);
+  if (draft && (!active || (connection.status === "connected" && !connection.canManage))) {
     setDraft(null);
     setProblem(null);
   } else if (draft && loaded && (draft.expected !== expected || draft.masked !== masked)) {
@@ -77,7 +77,7 @@ export function BotJob({
     return (
       canEdit &&
       field.current === view &&
-      now.connection.canAdmin &&
+      now.connection.canManage &&
       sameStamp(loaded?.stamp, roster) &&
       roster?.connectedAt === connection.connectedAt &&
       now.bots.some((row) => row.id === bot.id)
@@ -201,7 +201,7 @@ export function BotJob({
       ) : (
         <Txt color="text-muted">Loading…</Txt>
       )}
-      {!connection.canAdmin && (
+      {!connection.canManage && (
         <Access
           connection={connection}
           testID="bot-job-access"

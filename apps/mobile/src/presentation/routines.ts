@@ -122,7 +122,7 @@ export function routineActionTarget(state: ClawtrateState, routine: Routine) {
   const stamp = gatewayStamp(state.connection);
   if (
     state.connection.status !== "connected" ||
-    !state.connection.canAdmin ||
+    !state.connection.canManage ||
     stamp.gatewayId === null ||
     state.routines.status !== "loaded"
   )
@@ -149,7 +149,7 @@ export function canActOnRoutine(target: RoutineActionTarget, state: ClawtrateSta
       : latest?.botId === target.botId;
   return (
     sameRoutineConnection(target.drawn, state) &&
-    state.connection.canAdmin &&
+    state.connection.canManage &&
     routines.status === "loaded" &&
     routines.listedOn === target.listedOn &&
     owned

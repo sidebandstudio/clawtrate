@@ -119,7 +119,7 @@ export function ProfileRules({
     said: string,
   ) => {
     const now = client.store.get();
-    if (!shown || !now.connection.canAdmin) return;
+    if (!shown || !now.connection.canManage) return;
     setBusy(true);
     setFailure(undefined);
     send({ ...command, botId: bot.id, stamp: editStamp(now, shown) })

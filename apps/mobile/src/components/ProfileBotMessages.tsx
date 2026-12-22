@@ -42,7 +42,7 @@ export function ProfileBotMessages({
   const [failure, setFailure] = useState<string>();
   const { who, canMessage, choose, switchBot } = useBotMessages(bot, others, (closedTo) => {
     const now = client.store.get();
-    if (!shown || !now.connection.canAdmin) return;
+    if (!shown || !now.connection.canManage) return;
     setBusy(true);
     setFailure(undefined);
     send({ type: "setBotClosedTo", botId: bot.id, closedTo, stamp: editStamp(now, shown) })

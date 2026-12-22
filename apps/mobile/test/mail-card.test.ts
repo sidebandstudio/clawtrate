@@ -114,7 +114,7 @@ function stateWith(status: string, state: MailSend["state"], computer?: string):
       ...now,
       status: "connected",
       scopes: ["read", "operate", "manage"],
-      canWrite: true,
+      canOperate: true,
       canApprove: true,
       engine: true,
       ...(computer === undefined ? {} : { computer }),

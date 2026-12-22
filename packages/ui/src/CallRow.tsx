@@ -35,7 +35,7 @@ export function CallRow({
   said,
   taskKey,
   bot,
-  canWrite,
+  canOperate,
   announce,
   opened,
 }: {
@@ -44,7 +44,7 @@ export function CallRow({
   taskKey: string;
   bot: string;
   /** The connection may operate the task: Good call and Bad call can be pressed. */
-  canWrite: boolean;
+  canOperate: boolean;
   /** Says a refused write, as the chat's announcer does. */
   announce: (text: string) => void;
   opened: OpenedCalls;
@@ -56,7 +56,7 @@ export function CallRow({
       said={said}
       taskKey={taskKey}
       bot={bot}
-      canWrite={canWrite}
+      canOperate={canOperate}
       announce={announce}
       opened={opened}
     />
@@ -115,7 +115,7 @@ function EndedRow({
   said,
   taskKey,
   bot,
-  canWrite,
+  canOperate,
   announce,
   opened,
 }: {
@@ -123,7 +123,7 @@ function EndedRow({
   said: readonly TranscriptItem[];
   taskKey: string;
   bot: string;
-  canWrite: boolean;
+  canOperate: boolean;
   announce: (text: string) => void;
   opened: OpenedCalls;
 }) {
@@ -190,7 +190,7 @@ function EndedRow({
           aria-label={CALL_WORDS.good}
           title={CALL_WORDS.good}
           aria-pressed={call.feedback === "good"}
-          disabled={!canWrite}
+          disabled={!canOperate}
           onClick={() => rate("good")}
         >
           <ThumbUpIcon />
@@ -201,7 +201,7 @@ function EndedRow({
           aria-label={CALL_WORDS.bad}
           title={CALL_WORDS.bad}
           aria-pressed={call.feedback === "bad"}
-          disabled={!canWrite}
+          disabled={!canOperate}
           onClick={() => rate("bad")}
         >
           <ThumbDownIcon />

@@ -36,7 +36,7 @@ import {
   type ComputerProof,
 } from "./computer-proof.ts";
 import { bundleTrial, checkDesktopArtifact, trialOutput } from "./computer-desktop.ts";
-import { checkHaptics } from "./haptics.ts";
+import { checkHaptics, checkNotices } from "./haptics.ts";
 import { checkMicrophone } from "./mac-sign.ts";
 import { OUTPUT_VARIABLE, packageOutput } from "./output.ts";
 import { checkMacSignature, signingPlan, signingProblems, signingSummary } from "./signing.ts";
@@ -160,6 +160,8 @@ async function packageDesktop(target: "mac" | "win", proof?: ComputerProof) {
       // The trackpad feedback module, as signed into the app: it loads and answers.
       checkHaptics(app);
       console.log(`The trackpad feedback module of ${output.label}/${folder} loads.`);
+      checkNotices(app);
+      console.log(`The notification module of ${output.label}/${folder} loads.`);
       const module = join(app, "Contents", "Helpers", LINK_MODULE);
       execFileSync("codesign", ["--verify", "--strict", "--all-architectures", module]);
       checkLinkModule(app);

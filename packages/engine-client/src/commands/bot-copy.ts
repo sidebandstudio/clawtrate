@@ -1,6 +1,7 @@
 // Duplicating, exporting and importing a bot on the engine, in the shapes the gateway's screens
 // read. A copy is one `bot.duplicate`, which takes the source's files and settings itself; an
-// import is one `bot.create` with the file's instructions and soul. Export reads only.
+// import is one `bot.create` with the file's instructions and soul, then one `bot.reference.add`
+// for each file it holds for the bot (#3870). Export reads only.
 import {
   cleanJob,
   cleanLine,
@@ -8,6 +9,7 @@ import {
   fromBase64,
   gatewayStamp,
   CHANGED_WHILE_CHOOSING,
+  GIVEN_FILES_UNSHOWN,
   MAX_BOT_FILE_INSTRUCTION_BYTES,
   MAX_DOCUMENT_NAME_CHARS,
   MAX_SHOWN_NAME_CHARS,
@@ -21,6 +23,8 @@ import {
   type BotCopyOutcome,
   type BotExportRead,
   type BotFile,
+  type BotFileGiven,
+  type BotReferences,
   type CopySourceFile,
   type ExportFile,
   type ImportModelCheck,
@@ -29,7 +33,7 @@ import {
 } from "@clawtrate/core";
 import { BOT_LABEL_MAX_CHARS, type BotAgent, type BotPurged } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { OutcomeUnknownError } from "../errors.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { DEFAULT_MODEL, defaultModelName } from "../fold/accounts.ts";
 import { pictureUrl, type PictureRead } from "../pictures.ts";
 import { EngineRefusal } from "../requests.ts";
@@ -168,6 +172,57 @@ function copyFailed({ failure, file }: NonNullable<BotPurged["copy"]>, source: s
   return `The bot was not made (${failure}).`;
 }
 
+/** Of what `bot.references` answers, the files the bot still has. */
+const has = (answer: unknown) =>
+  (answer as BotReferences).files
+    .filter((file) => !file.missing)
+    .map(({ name, size }) => ({ name, size }));
+
+/** The files the owner gave the bot that it still has; none on an engine that keeps none. */
+async function givenFiles(client: EngineClient, botId: string) {
+  try {
+    return has(await client.read("bot.references", { botId }));
+  } catch (error) {
+    // From before a person could give a bot a file (#3857).
+    if (error instanceof NotAvailable) return [];
+    throw error;
+  }
+}
+
+/**
+ * Gives the made bot each file, one after another, only on the engine `stamp` names, and answers
+ * the names of those it was made without: the engine refused them, or the connection went.
+ * `unsure` when an answer was lost and that engine's list can't be read: the bot may have them.
+ */
+async function give(
+  client: EngineClient,
+  stamp: ReadStamp,
+  botId: string,
+  files: readonly BotFileGiven[],
+): Promise<{ notAdded: string[]; unsure?: true }> {
+  // Another engine can have a bot of this id.
+  const here = () => sameStamp(stamp, gatewayStamp(client.state.connection));
+  const missed: string[] = [];
+  let lost = false;
+  for (const { name, text } of files) {
+    try {
+      if (!here()) throw new Error(name);
+      await client.call("bot.reference.add", { botId, name, text });
+    } catch (error) {
+      missed.push(name);
+      lost ||= error instanceof OutcomeUnknownError;
+    }
+  }
+  if (!lost) return { notAdded: missed };
+  // One whose answer was lost may be there all the same.
+  const now = here()
+    ? await client.readNow("bot.references", { botId })?.then(has, () => null)
+    : null;
+  return now
+    ? { notAdded: missed.filter((name) => !now.some((file) => file.name === name)) }
+    : { notAdded: missed, unsure: true };
+}
+
 /** The made bot, ready, as a plan the screens open; a refusal or failure sent nothing more. */
 async function sent(
   client: EngineClient,
@@ -288,6 +343,7 @@ export const BOT_COPY_COMMANDS = {
       defaultModel: defaultModelName(bot.agent),
       files,
       job: jobOf(soul),
+      references: await givenFiles(client, botId),
     };
     // A view that takes less gets the files' line counts in place of their text, as on a gateway.
     const max = policy.maxResultChars;
@@ -319,6 +375,8 @@ export const BOT_COPY_COMMANDS = {
     if (!parsed.ok || reason !== null)
       return notSent(`Clawtrate can't read this file. ${reason} Nothing in it was used.`);
     const file = parsed.file;
+    if (file.references !== undefined && command.references !== true)
+      return notSent(GIVEN_FILES_UNSHOWN);
     const name = copyName(command.name);
     if (name === null) return notSent("The bot needs a name. Nothing was made.");
     // A bot's job is its `SOUL.md`: the file's, when it has one, else the job the review has.
@@ -336,7 +394,7 @@ export const BOT_COPY_COMMANDS = {
         `Clawtrate can't read this file. ${IMPORT_REFUSED.together} Nothing in it was used.`,
       );
     const { agent, model, effort } = importModel(client, file.model, file.effort);
-    return sent(
+    const outcome = await sent(
       client,
       "bot.create",
       {
@@ -352,5 +410,8 @@ export const BOT_COPY_COMMANDS = {
       },
       { stamp: command.stamp, sourceId: "file", name, origin: "file" },
     );
+    if (outcome.kind !== "made" || file.references === undefined) return outcome;
+    const gave = await give(client, command.stamp, outcome.plan.botId, file.references);
+    return gave.notAdded.length > 0 ? { ...outcome, ...gave } : outcome;
   },
 } satisfies Handlers;

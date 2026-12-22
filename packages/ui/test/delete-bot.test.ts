@@ -56,7 +56,7 @@ const answered = (over: Partial<Extract<BotDeleteOutcome, { kind: "answered" }>>
   }) satisfies BotDeleteOutcome;
 
 describe("Delete bot…: who may delete", () => {
-  const connected = { status: "connected" as const, canAdmin: true };
+  const connected = { status: "connected" as const, canManage: true };
 
   it("F-050: the Main Bot is never offered a delete, whatever the access", () => {
     expect(deleteOffer({ isDefault: true }, connected)).toBe("main");
@@ -64,10 +64,10 @@ describe("Delete bot…: who may delete", () => {
   });
 
   it("F-050: a connection without admin is told why; offline is its own state", () => {
-    expect(deleteOffer({ isDefault: false }, { ...connected, canAdmin: false })).toBe(
+    expect(deleteOffer({ isDefault: false }, { ...connected, canManage: false })).toBe(
       "needs-admin",
     );
-    expect(deleteOffer({ isDefault: false }, { status: "disconnected", canAdmin: true })).toBe(
+    expect(deleteOffer({ isDefault: false }, { status: "disconnected", canManage: true })).toBe(
       "offline",
     );
   });

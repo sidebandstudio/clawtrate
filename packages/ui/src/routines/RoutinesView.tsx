@@ -35,7 +35,7 @@ import { flushSync } from "react-dom";
 import { Menu, type MenuEntry } from "../Menu.tsx";
 import { GrantedBar, useAnnouncer, useGranted } from "../bots/parts.tsx";
 import {
-  canAdmin,
+  canManage,
   DeleteRoutine,
   deletesAtOnce,
   routineEntries,
@@ -841,7 +841,7 @@ export function RoutinesView({
     if (filteredBotMissing) onNav({ ...nav, bot: null });
   }, [filteredBotMissing, nav, onNav]);
   // Every way into a write passes here: below admin nothing opens.
-  const admin = canAdmin(state.connection);
+  const admin = canManage(state.connection);
   const granted = useGranted(state.connection);
   // A pause, a resume or a delete is said in the view's notice, with Undo, as Settle is.
   const notices = useActionRunner(announce);

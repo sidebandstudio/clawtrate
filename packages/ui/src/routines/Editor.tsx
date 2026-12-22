@@ -139,7 +139,7 @@ export function Editor({
   const { connection, bots, routines: store } = state;
   // The bots a new routine can be for: the ones the rail lists (F-562).
   const shown = listedBots(state);
-  const admin = connection.status === "connected" && connection.canAdmin;
+  const admin = connection.status === "connected" && connection.canManage;
   // The machine the routine runs on.
   const on = machineName(connection);
   const who = atStart(on);

@@ -64,8 +64,11 @@ export interface Viewer {
   policy: BridgePolicy;
   /** The key of a task this viewer has open; any other throws. */
   mine(key: string): string;
-  /** Opens a task for this viewer, within its limit. */
-  open(key: string): void;
+  /**
+   * Opens a task for this viewer, within its limit. A `preview` only holds it, and counts as no
+   * one reading it until the viewer opens it as its own.
+   */
+  open(key: string, preview?: boolean): void;
   close(key: string): void;
   /** A task this viewer creates counts against its limit from the start, and is open once made. */
   created(make: () => Promise<string>): Promise<{ key: string }>;
@@ -133,6 +136,8 @@ export function createEngineSession(
   recovery?: StartRecovery,
 ): BridgeSession {
   const opened = new Set<string>();
+  /** Of the tasks opened, those only a preview holds. */
+  const previews = new Set<string>();
   const limit = Math.min(policy.maxOpenTasks ?? MAX_VIEWER_OPEN_TASKS, MAX_VIEWER_OPEN_TASKS);
   let creating = 0;
   let inFlight = 0;
@@ -153,17 +158,23 @@ export function createEngineSession(
       if (!opened.has(key)) throw new Error(NOT_OPEN_IN_VIEW);
       return key;
     },
-    open(key) {
-      if (opened.has(key)) return;
+    open(key, preview = false) {
+      if (opened.has(key)) {
+        if (preview || !previews.delete(key)) return;
+        // The preview's follow becomes the viewer's own: it reads the task from now on.
+        client.follow(key);
+        return client.unfollow(key, true);
+      }
       checkRoom();
       opened.add(key);
-      client.follow(key);
+      if (preview) previews.add(key);
+      client.follow(key, preview);
     },
     close(key) {
       if (!opened.delete(key)) return;
       if (viewer.call?.key === key) viewer.call.leave();
       if (viewer.mac?.key === key) viewer.mac.leave();
-      client.unfollow(key);
+      client.unfollow(key, previews.delete(key));
     },
     async created(make) {
       checkRoom();
@@ -210,8 +221,9 @@ export function createEngineSession(
       disposed = true;
       viewer.call?.leave();
       viewer.mac?.leave();
-      for (const key of opened) client.unfollow(key);
+      for (const key of opened) client.unfollow(key, previews.has(key));
       opened.clear();
+      previews.clear();
       viewer.transfers.release(viewer);
       viewer.pages.marks.clear();
       gone.abort();

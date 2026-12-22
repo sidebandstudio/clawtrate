@@ -1125,7 +1125,7 @@ function RepeatHere({
       });
   }, [known, current, routine, listedHere, revision, missing, unverified]);
 
-  const admin = env.connection.canAdmin;
+  const admin = env.connection.canManage;
   const away = !env.connected;
   // Only an engine whose brief routines name their chat and honour the phone is offered the card.
   const offered = env.connection.briefRoutines === true;

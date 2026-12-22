@@ -7,7 +7,7 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { canWrite } from "../src/access.ts";
+import { canOperate } from "../src/access.ts";
 import {
   botAnswering,
   requestOpen,
@@ -249,12 +249,12 @@ describe("callOffer", () => {
     calls: true,
     gatewayId: "engine",
     scopes,
-    canWrite: scopes.includes("operate"),
+    canOperate: scopes.includes("operate"),
     ...change,
   });
   /** Call on a task with a composer, `interactive` as the shell reads it. */
   const offer = (connection: ConnectionState) =>
-    callOffer(connection, { interactive: canWrite(connection), elsewhere: false });
+    callOffer(connection, { interactive: canOperate(connection), elsewhere: false });
 
   it("#4175: an engine owner's or operate device's Call stays, disabled with no words, while the connection is away", () => {
     for (const scopes of [

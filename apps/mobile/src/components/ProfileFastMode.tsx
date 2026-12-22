@@ -56,7 +56,7 @@ export function ProfileFastMode({
   }, []);
 
   const change = async (on: boolean) => {
-    if (!shown || pressing.current || !client.store.get().connection.canAdmin) return;
+    if (!shown || pressing.current || !client.store.get().connection.canManage) return;
     pressing.current = true;
     setPending(on);
     setFailure(undefined);

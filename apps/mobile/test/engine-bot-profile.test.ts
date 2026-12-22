@@ -229,7 +229,7 @@ describe("a bot's profile on the engine", () => {
     act(() => {
       chosen.engine.store.update((state) => ({
         ...state,
-        connection: { ...state.connection, canAdmin: false },
+        connection: { ...state.connection, canManage: false },
       }));
     });
     expect(toggle().props.disabled).toBe(true);

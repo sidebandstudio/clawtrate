@@ -54,7 +54,9 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
   result: (f) =>
     strings(f, ["id"]) &&
     (f.ok === true
-      ? numbers(f, ["sequence"]) && Array.isArray(f.made)
+      ? numbers(f, ["sequence"]) &&
+        Array.isArray(f.made) &&
+        (f.at === undefined || numbers(f, ["at"]))
       : f.ok === false && strings(f, ["reason"])),
   answer: (f) =>
     strings(f, ["id"]) && (f.ok === true || (f.ok === false && strings(f, ["reason"]))),

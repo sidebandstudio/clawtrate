@@ -805,7 +805,7 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     const drawn = await drawEngine(await onEngine());
     const reading = (state: ClawtrateState): ClawtrateState => ({
       ...state,
-      connection: { ...state.connection, canWrite: false },
+      connection: { ...state.connection, canOperate: false },
     });
     await hold(drawn, theirs(drawn));
     await drawn.update({ state: reading });
@@ -823,7 +823,7 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
   it("F-243: Select Text on a connection that only reads has Copy and no Add to Chat, and Done closes it", async () => {
     const reading = (state: ClawtrateState): ClawtrateState => ({
       ...state,
-      connection: { ...state.connection, canWrite: false },
+      connection: { ...state.connection, canOperate: false },
     });
     const drawn = await drawEngine(await onEngine(), { state: reading });
     await hold(drawn, yours(drawn));
@@ -854,7 +854,7 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     });
     const reading = (state: ClawtrateState): ClawtrateState => ({
       ...state,
-      connection: { ...state.connection, canWrite: false },
+      connection: { ...state.connection, canOperate: false },
     });
     const drawn = await drawEngine(chat, { state: reading });
     await settle(() => badges(drawn).length === 1);
@@ -967,7 +967,7 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
       const transcript = state.transcripts[chat.key]!;
       return {
         ...state,
-        connection: { ...state.connection, canWrite: false },
+        connection: { ...state.connection, canOperate: false },
         transcripts: {
           ...state.transcripts,
           [chat.key]: {

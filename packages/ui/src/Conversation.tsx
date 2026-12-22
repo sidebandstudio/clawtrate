@@ -709,7 +709,7 @@ const TranscriptView = memo(function TranscriptView({
       taskKey: task.key,
       transcript,
       botName: bot.name,
-      canWrite: liveOptions.interactive,
+      canOperate: liveOptions.interactive,
       connected: liveOptions.connected,
       openThread,
       announce: onAnnounce,
@@ -1180,7 +1180,7 @@ const TranscriptView = memo(function TranscriptView({
             said={calls.said.get(call.id) ?? []}
             taskKey={task.key}
             bot={bot.name}
-            canWrite={callWrites}
+            canOperate={callWrites}
             announce={onAnnounce}
             opened={openedCalls}
           />,
@@ -2168,7 +2168,7 @@ export function Conversation({
   strip: ReactNode;
   /** The open task failed to refresh, and that is the conversation's news, not the strip's. */
   refreshNote: boolean;
-  /** This connection may send, stop and answer (`canWrite`). */
+  /** This connection may send, stop and answer (`canOperate`). */
   interactive: boolean;
   connection: ConnectionState;
   /** The gateway is connected, so a task without a transcript can load. */
@@ -2921,7 +2921,7 @@ export function Conversation({
             <MissingFolder
               botId={bot.id}
               words={folder}
-              onRemove={onDeleteBot && connection.canAdmin ? () => onDeleteBot(bot) : null}
+              onRemove={onDeleteBot && connection.canManage ? () => onDeleteBot(bot) : null}
             />
           )}
         </ReplyFiles>
@@ -3058,7 +3058,7 @@ export function Conversation({
       {/* A sent chip's Unlink; its refusal goes to the task's notices, as a take-back's does. */}
       <SentLinkActionsContext.Provider
         value={{
-          canWrite: connection.canWrite,
+          canOperate: connection.canOperate,
           stamp: gatewayStamp(connection),
           notice: addNotice,
         }}

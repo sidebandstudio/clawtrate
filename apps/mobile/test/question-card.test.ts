@@ -1182,7 +1182,7 @@ describe("a task's files on iPhone, on the engine", () => {
     const { chat, drawn, write } = await setup({
       state: (state) => ({
         ...state,
-        connection: { ...state.connection, engine: true, scopes: ["read"], canWrite: false },
+        connection: { ...state.connection, engine: true, scopes: ["read"], canOperate: false },
       }),
     });
     // Older than the note the turn wrote, z after a.

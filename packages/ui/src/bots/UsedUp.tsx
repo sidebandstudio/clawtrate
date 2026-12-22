@@ -114,7 +114,7 @@ export function UsedUp({
       ? undefined
       : accounts.accounts.find((each) => each.id === binding.account);
   // Its writes only on a connection that is connected and may manage, as the engine's other writes.
-  const live = connection.status === "connected" && connection.canAdmin;
+  const live = connection.status === "connected" && connection.canManage;
   // Try again only where it wouldn't just stop again: moved. Past the reset, the not-run card shows.
   const canRetry = live && retry !== null && movedTo !== undefined;
   const other =

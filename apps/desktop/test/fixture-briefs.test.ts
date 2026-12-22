@@ -59,8 +59,8 @@ function base(): ClawtrateState {
       ...initialState.connection,
       status: "connected",
       gatewayId: "engine-1",
-      canAdmin: true,
-      canWrite: true,
+      canManage: true,
+      canOperate: true,
     },
     transcripts: { [BRIEF_TASK]: open(BRIEF_TASK), [ASKING_TASK]: open(ASKING_TASK) },
   };
@@ -228,7 +228,7 @@ describe("#3365: the fixture's briefs", () => {
 
     const reader = bridge({
       ...state,
-      connection: { ...state.connection, canAdmin: false },
+      connection: { ...state.connection, canManage: false },
     });
     expect(await reader.apply({ type: "createBriefRoutine", input, stamp })).toEqual({
       status: "not-sent",

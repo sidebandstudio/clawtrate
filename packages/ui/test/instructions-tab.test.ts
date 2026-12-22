@@ -39,7 +39,7 @@ const connection = {
   gatewayId: "engine-a",
   target: 1,
   connectedAt: 1,
-  canAdmin: true,
+  canManage: true,
   engine: true,
   gatewayUrl: null,
   deviceId: null,
@@ -112,7 +112,7 @@ beforeEach(() => {
   instructions = "Waters the beds.";
   soul = "Calm.";
   parses.length = 0;
-  connection.canAdmin = true;
+  connection.canManage = true;
   connection.engine = true;
   backs = 0;
   held = null;
@@ -212,7 +212,7 @@ describe("F-772: the Instructions tab", () => {
   });
 
   it("without admin access the file is text, read only, with no field and no Save", async () => {
-    connection.canAdmin = false;
+    connection.canManage = false;
     await open();
     expect(fields()).toHaveLength(0);
     expect(button("Save")).toBeUndefined();
@@ -421,7 +421,7 @@ describe("F-040: a file's preview", () => {
   });
 
   it("without admin the preview still shows, from a pressed toggle, and one that can't be drawn is the file's text", async () => {
-    connection.canAdmin = false;
+    connection.canManage = false;
     await open();
     const eye = () => named("Preview formatting")!;
     expect(eye().props["aria-pressed"]).toBe(false);

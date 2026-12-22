@@ -892,7 +892,7 @@ export function MachinePage({
           )}
           <PairedDevices
             machine={machine.kind === "here" ? here : machine.name}
-            canManage={connection.canAdmin}
+            canManage={connection.canManage}
             connectedOn={`${connection.gatewayId} ${connection.target} ${connection.hello}`}
             announce={announce}
           />
@@ -930,7 +930,7 @@ export function MachinePage({
 /** What the bots run on, the first run's page, opened again. */
 function AgentsRow({ agents, onClose }: { agents: number; onClose: () => void }) {
   const { connection } = useClawtrateState();
-  if (!connection.canAdmin || agents === 0) return null;
+  if (!connection.canManage || agents === 0) return null;
   return (
     <div>
       <button

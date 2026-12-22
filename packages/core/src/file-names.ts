@@ -121,7 +121,14 @@ export function cleanFileName(raw: unknown): string {
     .trim();
   const last = shapeOf(text) === "link" ? linkFileName(text, false) : lastSegment(text);
   const name = last.replace(HIDDEN, "").trim().replace(/^\.+$/, "");
-  if (!name) return "File";
+  return name ? fitFileName(name) : "File";
+}
+
+/**
+ * A name of at most `MAX_FILE_NAME_BYTES` UTF-8 bytes: a longer one is cut between characters,
+ * ends in "…", and keeps its extension.
+ */
+export function fitFileName(name: string): string {
   if (utf8Length(name) <= MAX_FILE_NAME_BYTES) return name;
   const dot = name.lastIndexOf(".");
   const extension = dot > 0 && name.length - dot <= 16 ? name.slice(dot) : "";

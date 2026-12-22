@@ -34,7 +34,7 @@ const connection = {
   gatewayId: "engine-a",
   target: 1,
   connectedAt: 1,
-  canAdmin: true,
+  canManage: true,
   engine: true,
   gatewayUrl: null,
   deviceId: null,

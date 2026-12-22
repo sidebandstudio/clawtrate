@@ -424,12 +424,12 @@ export function askingAdmin(connection: ConnectionState): boolean {
 export function useGranted(connection: ConnectionState): boolean {
   // The gateway address and device the grant came on, or null.
   const [granted, setGranted] = useState<string | null>(null);
-  const [had, setHad] = useState(connection.canAdmin);
+  const [had, setHad] = useState(connection.canManage);
   const on = `${connection.gatewayUrl ?? ""}\n${connection.deviceId ?? ""}`;
-  const live = connection.status === "connected" && connection.canAdmin;
-  if (connection.canAdmin !== had) {
-    setHad(connection.canAdmin);
-    if (connection.canAdmin && askingAdmin(connection) && connection.upgrade.status === "approved")
+  const live = connection.status === "connected" && connection.canManage;
+  if (connection.canManage !== had) {
+    setHad(connection.canManage);
+    if (connection.canManage && askingAdmin(connection) && connection.upgrade.status === "approved")
       setGranted(on);
   }
   if (granted !== null && (!live || granted !== on)) setGranted(null);
