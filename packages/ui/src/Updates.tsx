@@ -522,8 +522,11 @@ export function Updates({
   setBackgroundDownload,
   setIdleInstall,
   waitingMessages = "",
+  version,
 }: ReturnType<typeof useDesktopUpdateSnapshot> & {
   waitingMessages?: string;
+  /** This copy's version as Settings' list shows it: said here too, in every state. */
+  version?: string | undefined;
 }) {
   const [confirmId, setConfirmId] = useState<string | null>(null);
   const engineResult = useEngineResult(true);
@@ -542,6 +545,11 @@ export function Updates({
             aria-label="Update status"
           >
             <span className="settings-card-text">
+              {version && (
+                <span className="settings-card-title" data-testid="update-version">
+                  Clawtrate {version}
+                </span>
+              )}
               <small role="status">{message}</small>
             </span>
             {message && (
@@ -676,7 +684,9 @@ export function Updates({
             <span className="settings-card-title" data-testid="update-version">
               {s.runningVersion
                 ? `Clawtrate ${versionLabel(s.runningVersion, s.runningTrack)}`
-                : "Clawtrate"}
+                : version
+                  ? `Clawtrate ${version}`
+                  : "Clawtrate"}
             </span>
             <small className="update-status-line" data-testid="update-line">
               {/* A check that failed: a small triangle before its sentence, never tinted, on a

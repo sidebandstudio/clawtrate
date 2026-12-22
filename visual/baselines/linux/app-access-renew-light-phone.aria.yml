@@ -1,7 +1,7 @@
 - status
-- region "App access":
+- region "Connections":
   - button "Back to settings"
-  - heading "App access" [level=3]
+  - heading "Connections" [level=3]
   - text: Google Connected
   - combobox "Account":
     - option "desk@example.com" [selected]
@@ -14,7 +14,7 @@
     - option "Otto" [selected]
     - option "Pip"
     - option "Quartermaster of the Family Calendar and Errands"
-  - tablist "App access":
+  - tablist "Connections":
     - tab "Access" [selected]
     - tab "Today"
   - tabpanel "Access":

@@ -586,18 +586,19 @@ describe("Settings' parts on the engine", () => {
       expect(words).not.toContain(hidden);
     // Each entry left keeps its name and, where it has one, its own line.
     expect(engine.map(([, name]) => name)).toEqual([
-      "Your plan",
-      "Subscriptions",
-      "Allowed without asking",
-      "Computers",
       "General",
       "Appearance",
+      "Providers",
+      "Usage",
+      "Allowed without asking",
+      "Computers",
       "Updates",
       "Advanced",
     ]);
-    // Your plan counts no tokens on the engine: found by its name alone.
-    expect(engine[0]![2]).toBeNull();
-    // Machines has the desk's line, and is found by what it holds.
+    // Usage counts no tokens on the engine: found by its name alone.
+    const usage = engine.find(([section]) => section === "usage")!;
+    expect(usage[2]).toBeNull();
+    // Computers has the desk's line, and is found by what it holds.
     const machines = engine.find(([section]) => section === "gateway")!;
     expect(machines[2]).toBe("Where your bots live, other computers, and phones");
     expect(machines[3]).toEqual([
@@ -609,8 +610,21 @@ describe("Settings' parts on the engine", () => {
       "iPhone",
       "pair",
       "devices",
+      "your phone",
+      "your iPhone",
     ]);
-    expect(settingEntries(false).map((entry) => entry.slice(0, 3))).toEqual(SETTINGS_SECTIONS);
+    // On a gateway, the sections as registered, in the list's order.
+    expect(settingEntries(false).map((entry) => entry[0])).toEqual([
+      "general",
+      "appearance",
+      "accounts",
+      "usage",
+      "gateway",
+      "updates",
+      "advanced",
+    ]);
+    for (const [section, name, line] of settingEntries(false))
+      expect([name, line]).toEqual(SETTINGS_SECTIONS.find(([id]) => id === section)!.slice(1));
   });
 });
 

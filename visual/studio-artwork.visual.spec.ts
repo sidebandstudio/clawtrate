@@ -355,14 +355,14 @@ test("without a ChatGPT plan Yes keeps No, offers Subscriptions and sends nothin
   await yes.click();
   await expect(no).toHaveAttribute("aria-pressed", "true");
   await expect(billing).toHaveText(
-    "GPT Image needs a ChatGPT plan. Connect one in Subscriptions, or continue without it.",
+    "GPT Image needs a ChatGPT plan. Connect one in Providers, or continue without it.",
   );
   expect(await request(page)).toBeNull();
   await no.click();
   await expect(billing).toHaveText("Only Claude Code Sonnet will design the theme.");
   await yes.click();
-  await billing.getByRole("link", { name: "Subscriptions" }).click();
-  await expect(settingsPage(page).locator("#b-section-title")).toHaveText("Subscriptions");
+  await billing.getByRole("link", { name: "Providers" }).click();
+  await expect(settingsPage(page).locator("#b-section-title")).toHaveText("Providers");
 });
 
 test("a reference keeps the local wallpaper until a new Yes discloses both actions, and Undo restores it", async ({

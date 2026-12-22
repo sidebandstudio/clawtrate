@@ -1,0 +1,19 @@
+- status
+- region "Notifications":
+  - button "Back to settings"
+  - heading "Notifications" [level=3]
+  - text: Notifications on this Mac
+  - button "About Notifications on this Mac"
+  - text: System alerts for every bot and task.
+  - switch "Notifications on this Mac" [checked]
+  - text: Quiet hours
+  - button "About Quiet hours"
+  - text: No notifications on this device between two times.
+  - switch "Quiet hours" [checked]
+  - group "Quiet hours":
+    - text: From
+    - textbox "From": 22:00
+    - text: To
+    - textbox "To": 08:00
+  - status
+- status
