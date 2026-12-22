@@ -63,6 +63,7 @@ import { checkMainTasks } from "./tasks/main.ts";
 import { recoverQuestionFolders } from "./tasks/question-folders.ts";
 import { createAsker, type Asker, type AskerOptions } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
+import { VIEW_UNAVAILABLE_CALLERS } from "./tools/computer-view.ts";
 import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
@@ -780,6 +781,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       callers: {
         ...accounts.callers,
         ...botCallers({ record, botsRoot, profile }),
+        // A host may come without a view, so one that has it, or a virtual screen, takes this over.
+        ...VIEW_UNAVAILABLE_CALLERS,
         ...tools.computer,
         ...(screen && { "computer.view": screen }),
         ...uploads.callers,
