@@ -331,6 +331,51 @@ describe("page edits", () => {
     expect(edits.versionFailed("a")).toBe(false);
   });
 
+  it("#4391: a revision past its time to start gives the edits back, and applies them if it starts after all", () => {
+    const before = [item("assistant", [page("a")])];
+    const revised = [...before, asked("m"), published("m", "a2", "a")];
+    edits.meetVersions([page("a2", "a")]);
+    edits.addEdit("a", heading, "Shorter");
+    applyOn("a", before);
+    edits.failVersion("a2", true);
+    edits.followEditRuns("a", talk(revised, { m: "completed" }));
+    expect(edits.editRunOf("a")).toBeNull();
+    expect(words("a")).toEqual(["Shorter"]);
+    // Marked meanwhile, it isn't in the revision.
+    edits.addEdit("a", figure, "In euros");
+    edits.startVersion("a2");
+    expect(edits.versionFailed("a2")).toBe(false);
+    edits.followEditRuns("a2", talk(revised, { m: "completed" }));
+    expect(edits.editOutcomeOf("a2")).toEqual({ kind: "applied", count: 1 });
+    expect(words("a2")).toEqual(["In euros"]);
+  });
+
+  it("#4391: a revision past its time to start that then stops with an error isn't tried again", () => {
+    const before = [item("assistant", [page("a")])];
+    const revised = [...before, asked("m"), published("m", "a2", "a")];
+    edits.meetVersions([page("a2", "a")]);
+    edits.addEdit("a", heading, "Shorter");
+    applyOn("a", before);
+    edits.failVersion("a2", true);
+    edits.failVersion("a2");
+    edits.startVersion("a2");
+    expect(edits.versionFailed("a2")).toBe(true);
+    edits.followEditRuns("a", talk(revised, { m: "completed" }));
+    expect(edits.editRunOf("a")).toBeNull();
+    expect(edits.editOutcomeOf("a2")).toBeNull();
+    expect(words("a")).toEqual(["Shorter"]);
+  });
+
+  it("#4391: once the latest version fails, the last that worked is drawn, not one after it that was still starting", () => {
+    edits.startVersion("a");
+    expect(edits.offeredVersions(["a", "a2", "a3"])).toEqual(["a", "a2", "a3"]);
+    edits.failVersion("a3");
+    expect(edits.offeredVersions(["a", "a2", "a3"])).toEqual(["a"]);
+    // With none that worked, the latest that didn't fail is tried.
+    edits.failVersion("b3");
+    expect(edits.offeredVersions(["b", "b2", "b3"])).toEqual(["b", "b2"]);
+  });
+
   it("#3866 a request that didn't go, or was taken back before the bot had it, gives its edits back", () => {
     const before = [item("assistant", [page("a")])];
     edits.addEdit("a", heading, "Shorter");

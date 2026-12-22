@@ -573,6 +573,10 @@
   place-content: center;
   background: var(--bg);
 }
+/* One still starting where nothing reaches it, under its note or the version drawn in its place. */
+.interactive-content > iframe[inert] {
+  opacity: 0;
+}
 .interactive-wait {
   place-self: center;
   color: var(--text-muted);
