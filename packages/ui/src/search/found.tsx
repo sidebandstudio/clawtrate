@@ -3,6 +3,7 @@
 // conversation. Nothing here touches the draft or focus.
 
 import type { Transcript, TranscriptItem } from "@clawtrate/core";
+import { createContext, useContext } from "react";
 import { findRanges, HighlightClass, highlights } from "../Find.tsx";
 
 /**
@@ -162,4 +163,105 @@ export function markWords(item: Element, term: string): () => void {
     redrawn.disconnect();
     registry.delete(MARKS);
   };
+}
+
+/** Where the chat draws a message: at its own element, or at its item's row (`foundElement`). */
+export type Place = { message: string } | { item: string };
+
+const placeOf = (element: HTMLElement): Place =>
+  element.dataset.message === undefined
+    ? { item: element.dataset.item! }
+    : { message: element.dataset.message };
+
+/** Where each message stands in the record, by every id it is drawn with. */
+function recordOrder(transcript: Transcript | undefined): (element: HTMLElement) => number {
+  const order = new Map<string, number>();
+  transcript?.items.forEach((item, n) => {
+    order.set(item.id, n);
+    if (item.messageId !== undefined) order.set(item.messageId, n);
+    for (const block of item.blocks)
+      if (block.kind === "text" && block.messageId !== undefined) order.set(block.messageId, n);
+  });
+  // One the record doesn't hold yet is still arriving: the newest.
+  return ({ dataset }) =>
+    order.get(dataset.message ?? dataset.item ?? "") ?? Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * The newest message below `found` whose own words say `term`, as the marks find them
+ * (`foundWords`), so Show it always lands on a mark. Null when none does. Newer goes by the record:
+ * what is said in a call is drawn at the call's start, above a message typed before it was said.
+ */
+export function newerMention(
+  scroller: Element,
+  transcript: Transcript | undefined,
+  found: HTMLElement,
+  term: string,
+): { at: Place; to: string } | null {
+  const order = recordOrder(transcript);
+  const least = order(found);
+  // A row holding messages is read message by message. The engine's own lines are not searched.
+  const drawn = scroller.querySelectorAll<HTMLElement>(
+    "[data-message]:not(.skill-note, .update-line), [data-item]:not(:has([data-message]), [data-message])",
+  );
+  const newest = [...drawn]
+    .filter(
+      (item) =>
+        order(item) >= least &&
+        found.compareDocumentPosition(item) & Node.DOCUMENT_POSITION_FOLLOWING,
+    )
+    .reverse()
+    .sort((a, b) => order(b) - order(a))
+    .find((item) => foundWords(item, term).length > 0);
+  return newest ? { at: placeOf(found), to: newest.dataset.message ?? newest.dataset.item! } : null;
+}
+
+/** The most of the words searched for that the line under a found message quotes, in characters. */
+export const NEWER_TERM_CHARS = 40;
+
+export function quotedTerm(term: string): string {
+  const characters = Array.from(
+    new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(term),
+    ({ segment }) => segment,
+  );
+  return characters.length <= NEWER_TERM_CHARS
+    ? term
+    : `${characters.slice(0, NEWER_TERM_CHARS).join("").trimEnd()}…`;
+}
+
+export const NEWER_WORDS = {
+  line: (term: string) => `A newer message below also says “${quotedTerm(term)}”.`,
+  show: "Show it",
+  /** Said once it is shown. */
+  shown: "Showing the newer message",
+} as const;
+
+/** The message found in the chat shown, when a newer one says the same words, and the way to it. */
+export type Newer = { at: Place; term: string; show: () => void };
+export const NewerContext = createContext<Newer | null>(null);
+
+/** Under the message found: that a newer one says the same words, and Show it. */
+export function NewerNote({
+  user = false,
+  ...drawn
+}: ({ message: string | undefined } | { item: string }) & {
+  /** Under the person's own message, on their side. */
+  user?: boolean;
+}) {
+  const newer = useContext(NewerContext);
+  if (!newer) return null;
+  const { at } = newer;
+  const here =
+    "item" in drawn
+      ? "item" in at && at.item === drawn.item
+      : "message" in at && at.message === drawn.message;
+  if (!here) return null;
+  return (
+    <p className="newer-note" data-side={user ? "user" : undefined} data-testid="newer-note">
+      {NEWER_WORDS.line(newer.term)}{" "}
+      <button type="button" className="link-button" onClick={newer.show}>
+        {NEWER_WORDS.show}
+      </button>
+    </p>
+  );
 }

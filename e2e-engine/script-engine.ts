@@ -95,6 +95,19 @@ export const KESTREL = {
   ].join("\n"),
 } as const;
 
+/** A reply with "20 lines" only in what the chat draws, and "kestrel" only in a link's address. */
+export const QUIET = {
+  ask: "Show the quiet log",
+  end: "That is the whole log.",
+  reply: [
+    "~~~text",
+    ...Array.from({ length: 20 }, (_, n) => `${String(n + 1).padStart(2, "0")} quiet`),
+    "~~~",
+    "",
+    "That is the whole log. See [the map](https://example.com/kestrel).",
+  ].join("\n"),
+} as const;
+
 /** A reply drafted for somewhere else, marked as the guide teaches (packages/core/src/drafts.ts). */
 export const DRAFT_REPLY =
   "Here's one that agrees with her.\n\nDraft reply for X\n\nIn reply to Rin Okabe (@rin)\n\n" +
@@ -205,6 +218,7 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
     const url = text.slice("Show the report again: ".length);
     return [{ type: "say", pieces: ["[Open report](" + url + ")"] }];
   }
+  if (text === QUIET.ask) return [{ type: "say", pieces: [QUIET.reply] }];
   if (text === KESTREL.ask) return [{ type: "say", pieces: [KESTREL.reply] }];
   if (/\bbold figure\b/i.test(text)) return [{ type: "say", pieces: [SAID.bold] }];
   if (/\blong answer\b/i.test(text)) {
