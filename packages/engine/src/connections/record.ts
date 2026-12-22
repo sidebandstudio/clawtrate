@@ -92,8 +92,11 @@ export class NewConnection extends ConnectionPerson {
 
 const LOCAL_PERSON = "local_person";
 
-/** Created in the first local sign-in's transaction. The reference never enters an event. */
-function localPerson(db: DatabaseSync): string {
+/**
+ * Created in the first transaction that needs it: a local sign-in, or the owner's first message.
+ * The reference never enters an event.
+ */
+export function localPerson(db: DatabaseSync): string {
   const existing = readMeta(db, LOCAL_PERSON);
   if (existing) return existing;
   const id = randomUUID();

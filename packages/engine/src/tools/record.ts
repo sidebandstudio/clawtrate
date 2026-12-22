@@ -38,6 +38,7 @@ import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { retriedTurns } from "./tool.ts";
 import { copyFiles, type NamedFile } from "./put.ts";
+import { carried } from "../turns/speaker.ts";
 
 /** The reply of a handoff's first turn as it came back to the task that asked, once it has. */
 export const cameBack = (state: StateView, handoff: Handoff): Message | undefined =>
@@ -520,6 +521,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const [message, ...rest] = sent.events;
     if (message === undefined) throw new Error("A sent message has its event.");
     if (files.length) message.payload.copiedFromTask = parent.id;
+    // It is the words of the turn that started it, whichever bot it goes to.
+    Object.assign(message.payload, carried(state, source?.id));
     // What did not fit is named in the new task, as a result's files that do not fit are.
     const leftLine: NewEvent[] = left.length
       ? [
@@ -640,7 +643,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       startedByTask: task.id,
       chainDepth: depth,
     };
-    const events: NewEvent[] = [{ kind: "checkin.created", payload: { checkIn } }];
+    // Its runs carry the words of the turn that scheduled it.
+    const speaker = carried(state, state.runningTurn(task.id)?.id);
+    const events: NewEvent[] = [{ kind: "checkin.created", payload: { checkIn, ...speaker } }];
     const first = clockTime(Number(checkIn.nextRunAt), lineZone(schedule));
     const line =
       `${bot.name} scheduled the routine "${checkIn.name}", ${howOften(schedule)}` +

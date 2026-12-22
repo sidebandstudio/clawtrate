@@ -22,6 +22,7 @@ import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
 import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
+import { stamped } from "./turns/speaker.ts";
 import type {
   Command,
   CommitResult,
@@ -582,7 +583,10 @@ export class EngineRecord {
         call ? CALL_SETTLED : SETTLED_LINE,
       );
     }
-    const events = decision.events.map((event) => this.#append(command, event));
+    // Who sent a client's messages and routines is the server's word, never the payload's.
+    const events = decision.events.map((event) =>
+      this.#append(command, stamped(command.kind, command.from, event)),
+    );
     if (command.kind === "connection.record") bindConnectionSubject(db, command.payload);
     markClientUse(db, command, events);
     for (const effect of decision.effects) {
