@@ -11543,20 +11543,18 @@ describe("the iOS app", () => {
           bottom: below.y1,
         };
       };
-      /**
-       * A drag of half of what shows, started in what shows: with the keyboard up on the
-       * folded Duo that is a strip above the composer, not the middle of the screen.
-       */
+      // Even a tall row must be read in overlapping pieces. With the keyboard up on the
+      // folded Duo the only room to start a drag is a narrow strip above the composer.
       const drag = (name: string, at: LayoutMap, toward: "above" | "below") => {
         const { x, top, bottom } = shown(at);
         const middle = (top + bottom) / 2;
-        const half = ((bottom - top) / 4) * (toward === "below" ? 1 : -1);
+        const half = ((bottom - top) * (toward === "below" ? 1 : -1) * 3) / 8;
         return steps(name, [
           {
             swipe: {
               start: `${x}, ${Math.round(middle + half)}`,
               end: `${x}, ${Math.round(middle - half)}`,
-              duration: 600,
+              duration: 900,
             },
           },
           still,
@@ -11586,6 +11584,10 @@ describe("the iOS app", () => {
             const to = Math.min(row?.y2 ?? 0, bottom);
             if (!row || to <= from) continue;
             const was = seen.get(letter);
+            if (was)
+              expect(from - row.y1, `${name}: skipped part of ${letter}`).toBeLessThanOrEqual(
+                was.to + 1,
+              );
             seen.set(letter, {
               text: row.text,
               height: row.y2 - row.y1,
@@ -11595,7 +11597,9 @@ describe("the iOS app", () => {
           }
           const own = at.get("question-own")?.[0];
           if (own && own.y1 >= top - 1 && own.y2 <= bottom + 1) break;
-          if (down === 30) throw new Error(`${name}: Own answer out of reach`);
+          // At the largest size each folded row can take more than six overlapping drags.
+          if (down === 12 * sent.length)
+            throw new Error(`${name}: Own answer out of reach after ${[...seen.keys()].join("")}`);
           await drag(`${name}-down-${down}`, at, "below");
         }
         return [..."ABCDE"].map((letter) => {
@@ -11653,6 +11657,9 @@ describe("the iOS app", () => {
             },
           },
           waitGone({ id: "answer-bar" }),
+          still,
+          // At AX5 a choice can span several screens. With the keyboard away a full swipe fits.
+          scrollTo({ id: "question-dismiss" }, "UP", LARGEST_TEXT_SCROLL_MS),
           still,
         ]);
         expect(await read("choices-3824-largest")).toEqual(sent);

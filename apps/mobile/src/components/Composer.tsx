@@ -197,8 +197,6 @@ type Menu = {
 const say = (words: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
 
-const FIELD_VERTICAL_PADDING = 10;
-
 /** Why a message with tasks waits: their links are made from the connected gateway's list. */
 export const TASK_LINKS_OFFLINE = "Tasks go with a message once you reconnect.";
 
@@ -314,6 +312,9 @@ export function Composer({
   const links = useContext(ThreadLinksContext);
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
+  // Leave room for a drag above the answer bar even at the largest text size.
+  const fieldPadding = fieldLines === 1 ? S["space-1"] : 10;
+  const oneLine = fieldMaxHeight(fontScale, height, 1) + 2 * fieldPadding;
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const [fieldHeight, setFieldHeight] = useState(0);
   // Where its draft is (`Drafts.place`).
@@ -1357,7 +1358,7 @@ export function Composer({
           <View
             style={
               stacked(fontScale) && {
-                height: fieldMaxHeight(fontScale, height, 1) + 2 * FIELD_VERTICAL_PADDING,
+                height: oneLine,
                 justifyContent: "center",
               }
             }
@@ -1407,13 +1408,13 @@ export function Composer({
             // A long draft gives way before Jump to latest leaves the chat above.
             maxHeight: yieldingFieldHeight(
               fieldMaxHeight(fontScale, height, fieldLines) +
-                (fieldLines === undefined ? 0 : 2 * FIELD_VERTICAL_PADDING),
-              fieldMaxHeight(fontScale, height, 1) + 2 * FIELD_VERTICAL_PADDING,
+                (fieldLines === undefined ? 0 : 2 * fieldPadding),
+              oneLine,
               fieldHeight,
               fieldShortfall,
             ),
-            paddingTop: FIELD_VERTICAL_PADDING,
-            paddingBottom: FIELD_VERTICAL_PADDING,
+            paddingTop: fieldPadding,
+            paddingBottom: fieldPadding,
             fontFamily: FONTS.regular,
             fontSize: TOUCH.bodyText,
             color: c.text,
