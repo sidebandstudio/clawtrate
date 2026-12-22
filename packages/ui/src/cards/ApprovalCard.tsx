@@ -30,6 +30,7 @@ import {
   WarningIcon,
   type RawContent,
 } from "./parts.tsx";
+import { MailCardView } from "./MailCard.tsx";
 import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
 import { availableMac, engineMachine, machineName } from "../format.ts";
@@ -251,6 +252,8 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
       }
     },
   };
+
+  if (card.action?.mail) return <MailCardView card={card} mail={card.action.mail} domId={domId} />;
 
   if (card.action?.computer) {
     const mac = availableMac(env.connection);

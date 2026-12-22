@@ -1287,6 +1287,28 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       );
     `,
   },
+  {
+    version: 77,
+    // Each of a bot's own settings changed from its chat (`bots/own-settings.ts`): what it was
+    // before, which Undo puts back, and what the change left (a file's hash, or `ask` or `full`).
+    // And for each bot, a count of the changes to its job and instructions and their Undo, which
+    // tells the apps to read them again.
+    sql: `
+      CREATE TABLE setting_changes (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        setting TEXT NOT NULL CHECK (setting IN ('job', 'instructions', 'asking')),
+        before_text TEXT,
+        after TEXT NOT NULL,
+        changed_at INTEGER NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX setting_changes_by_task ON setting_changes (task_id);
+      ALTER TABLE bots ADD COLUMN instructions_rev INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

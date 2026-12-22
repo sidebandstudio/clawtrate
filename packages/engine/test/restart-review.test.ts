@@ -347,7 +347,7 @@ describe("an engine from before attempts", () => {
       recovery: { generation: 1, outcome: "unknown", action: true, boundary: { item: 1 } },
     });
     const runFor = (recovery: boolean) =>
-      folded(taskId, viewHeld(source, { retries: true, recovery, quotes: true }));
+      folded(taskId, viewHeld(source, { retries: true, recovery, quotes: true, mail: true }));
     // This app: it couldn't continue, with the action to review; never Try again.
     expect(runFor(true).runs[0]).toMatchObject({
       restarted: true,

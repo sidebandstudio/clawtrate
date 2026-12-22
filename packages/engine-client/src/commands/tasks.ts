@@ -267,6 +267,18 @@ export const TASK_COMMANDS = {
     const request = requestOf(client, mine(command.key), command.approvalId, "approval");
     const optionId = optionFor(request, command.decision);
     if (optionId === undefined) throw new Error(NO_SUCH_DECISION);
+    // An email goes only as it was shown: Send names it by the digest the card showed.
+    if (request.action?.mail !== undefined) {
+      const send = command.decision === "allow-once";
+      if (send && typeof command.shownDigest !== "string") throw new Error(NO_SUCH_DECISION);
+      await client.command("request.answer", {
+        turnId: request.turnId,
+        requestId: request.id,
+        answer: { optionId },
+        ...(send && { digest: command.shownDigest }),
+      });
+      return;
+    }
     const permission = request.action?.computer;
     const install = permission === "consent" && request.action?.installClawtrate === true;
     if (install && request.action?.reinstallFor !== undefined && command.decision === "deny") {

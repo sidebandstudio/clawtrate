@@ -60,12 +60,14 @@ export function JobLine({
     since: number;
   }>();
   const [closed, setClosed] = useState(() => recall<string[]>(CLOSED) ?? []);
+  // Read again when the bot changes its job from a chat, or that is undone (`instructionsRev`).
+  const instructionsRev = bot.instructionsRev ?? 0;
   useEffect(() => {
     if (!online) return;
     return readBotJob(bridge, bot.id, ({ job, stamp, since }) =>
       setRead({ botId: bot.id, at, job, stamp, since }),
     );
-  }, [bridge, bot.id, at, online]);
+  }, [bridge, bot.id, at, online, instructionsRev]);
   const shown = read?.botId === bot.id && read.at === at ? read : undefined;
   const job = shown?.job;
   const scope = offerScope(shown?.stamp);

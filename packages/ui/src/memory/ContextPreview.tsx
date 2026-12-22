@@ -2,7 +2,7 @@
 // conversation, part by part in order, each with its size, read without sending anything.
 import type { ConnectionState, ContextPart, TurnContext } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { knowsHeading, remembersHeading } from "../bots/file-words.ts";
 import { size } from "../file-limits.ts";
 import { machineName } from "../format.ts";
@@ -186,6 +186,9 @@ export function ContextPreview({
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const online = connection.status === "connected";
+  // Read again when the bot changes its job or instructions from a chat, or that is undone.
+  const instructionsRev =
+    useClawtrateState().bots.find((bot) => bot.id === botId)?.instructionsRev ?? 0;
   useEffect(() => {
     if (!online) return;
     let active = true;
@@ -198,7 +201,7 @@ export function ContextPreview({
     return () => {
       active = false;
     };
-  }, [bridge, botId, online, revision, connection.connectedAt]);
+  }, [bridge, botId, online, revision, connection.connectedAt, instructionsRev]);
   return (
     <ContextView
       name={name}

@@ -1,0 +1,31 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:39 PM
+    - group "You":
+      - paragraph: Take care of the disks from now on.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - region "Otto's settings":
+      - status: Otto changed its job.
+      - paragraph: “Keeps the disks under 80% full and says which folders grew this week.”
+      - 'button "Undo: Otto changed its job."': Undo
+    - region "Otto's settings":
+      - status: Otto changed its instructions.
+      - 'button "Undo: Otto changed its instructions."': Undo
+    - region "Otto's settings":
+      - status: Otto turned on Ask before changes.
+      - 'button "Undo: Otto turned on Ask before changes."': Undo
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- status

@@ -33,6 +33,17 @@ export const SUBSCRIPTION_REFUSALS = {
   lookFailed: "Clawtrate couldn't look at that subscription's program just now. Nothing changed.",
 } as const;
 
+/**
+ * Its refusals on another computer, where a bot changes only itself and has neither
+ * list_subscriptions nor refresh_models to call (#2531).
+ */
+export const ELSEWHERE_REFUSALS = {
+  otherBot: "On another computer, a bot can change only its own model.",
+  noSubscription:
+    "That isn't a subscription's id. An agent's own is that agent's id, such as claude or codex.",
+  noModel: "That model isn't on that subscription's list.",
+} as const;
+
 /** Why a bot that asks first isn't moved to an agent the engine can't hold to it. */
 export const asksFirstRefusal = (bot: string) =>
   `${bot} asks before changes, and that agent can't be held to it. ` +
@@ -198,6 +209,7 @@ export const setBotModel = defineTool({
   },
   async run(input, context) {
     const programs = need(context);
+    const refusals = context.elsewhere ? ELSEWHERE_REFUSALS : SUBSCRIPTION_REFUSALS;
     const { bots, to } = context.record.view((state) => ({
       bots: state.bots().filter((each) => each.status !== "removed"),
       to: state.subscription(input.subscription),
@@ -206,22 +218,21 @@ export const setBotModel = defineTool({
       input.bot === undefined
         ? bots.find((each) => each.id === context.botId)
         : botNamed(bots, input.bot);
+    if (context.elsewhere && row?.id !== context.botId) return refuse(ELSEWHERE_REFUSALS.otherBot);
     if (row === undefined) return refuse(SUBSCRIPTION_REFUSALS.noBot);
     if (row.status !== "ready") return refuse(SUBSCRIPTION_REFUSALS.notReady);
-    if (to === undefined || !isOffered(to.agent))
-      return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
+    if (to === undefined || !isOffered(to.agent)) return refuse(refusals.noSubscription);
     // A bot that asks first stays on an agent the engine can hold to it (`canAskFirst` in
     // `agents/setup.ts`, as its row says): giving a bot more access is the person's press alone.
     const holds = to.agent === row.agent || agentRow(programs, to.agent)?.canAskFirst === true;
     if (row.permissions === "ask" && !holds) return refuse(asksFirstRefusal(row.name));
     // The agent's own choice only where a turn runs with no model chosen, as a turn checks it.
-    if (input.model === OWN_CHOICE && !runsWithoutModel(to.agent))
-      return refuse(SUBSCRIPTION_REFUSALS.noModel);
+    if (input.model === OWN_CHOICE && !runsWithoutModel(to.agent)) return refuse(refusals.noModel);
     const models = modelsOf(context, programs, to);
     const own = models.find((each) => each.isDefault);
     const chosen =
       input.model === OWN_CHOICE ? null : models.find((each) => each.id === input.model);
-    if (chosen === undefined) return refuse(SUBSCRIPTION_REFUSALS.noModel);
+    if (chosen === undefined) return refuse(refusals.noModel);
     const model = chosen === null ? null : chosen.id;
     const effort = effortOn(chosen ?? own, row.effort);
     const moving = to.id !== row.subscription || to.agent !== row.agent;
@@ -244,7 +255,7 @@ export const setBotModel = defineTool({
       const bot = state.bot(row.id);
       return bot && { bot, subscription: state.subscription(bot.subscription) };
     });
-    if (now?.subscription === undefined) return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
+    if (now?.subscription === undefined) return refuse(refusals.noSubscription);
     const { bot, subscription } = now;
     const listedNow = modelsOf(context, programs, subscription);
     const runs =
@@ -253,18 +264,47 @@ export const setBotModel = defineTool({
         : modelWords(
             listedNow.find((each) => each.id === bot.model) ?? { id: bot.model, name: bot.model },
           );
+    const effortWords = bot.effort === null ? "" : `, effort ${bot.effort}`;
+    const runsOn = `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}.`;
+    // There the machine's own sign-in runs the bot, never this engine's.
+    if (context.elsewhere) return runsOn;
     const signIn = subscription.isDefault
       ? agentRow(programs, subscription.agent)?.state
       : programs.signInOf(subscription)?.state;
-    const effortWords = bot.effort === null ? "" : `, effort ${bot.effort}`;
     const ready =
       signIn === "ready"
         ? `${subscriptionName(subscription)} is signed in.`
         : `${subscriptionName(subscription)} is ${signInWords(signIn, undefined)}, so ${bot.name} ` +
           "can't answer until the person signs it in from Settings › Subscriptions.";
-    return `${bot.name} now runs on ${subscriptionName(subscription)}, ${runs}${effortWords}. ${ready}`;
+    return `${runsOn} ${ready}`;
   },
 });
+
+/**
+ * set_bot_model as a session on another computer has it: the bot moves only itself, and nothing
+ * names list_subscriptions or refresh_models, which it doesn't have (#2531).
+ */
+export const setOwnModel: Tool = {
+  ...setBotModel,
+  description:
+    "Moves you to another agent or model, as your settings do: one change of what you run on, " +
+    "and nothing else. On another computer it changes only you. The subscription is an agent's " +
+    "own, named by that agent's id, such as claude or codex, and the model one of its model ids, " +
+    `or ${OWN_CHOICE} for the agent's own choice where it has one. Your effort stays when the new ` +
+    "model takes it. A bot that asks before changes isn't moved to an agent that can't be held to " +
+    "it: only the person can do that. The task shows a line saying what changed, and the person " +
+    "can undo it. Then it reads you back and returns what you run on now, or why it was refused.",
+  input: {
+    bot: z
+      .string()
+      .optional()
+      .describe("Leave it out: on another computer you move only yourself."),
+    subscription: z.string().describe("An agent's id, such as claude or codex."),
+    model: z
+      .string()
+      .describe(`A model id of that agent, or ${OWN_CHOICE} for the agent's own choice.`),
+  },
+};
 
 export const refreshModels = defineTool({
   name: "refresh_models",

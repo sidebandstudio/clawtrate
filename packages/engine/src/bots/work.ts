@@ -60,6 +60,7 @@ import {
 import { worksElsewhere } from "./bot.ts";
 import { asMessage, BotError } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
+import { undoSetting } from "./own-settings.ts";
 import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
 import { isSkillName } from "./skills.ts";
@@ -1002,6 +1003,14 @@ export function botCallers(options: {
         payload: { changeId, messageId: value.messageId },
         at,
       });
+      return {};
+    }),
+    // A change the bot made to its own job, instructions or Ask before changes, put back.
+    "bot.setting.undo": aboutReadyBot(record, (botId, payload) => {
+      if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
+        throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
+      }
+      undoSetting(record, botsRoot, botId, payloadText(payload, "changeId"), Date.now());
       return {};
     }),
   };

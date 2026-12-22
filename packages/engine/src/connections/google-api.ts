@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mailbox } from "./record.ts";
 
 /** At most this many events a call returns. */
@@ -198,9 +199,12 @@ function htmlText(html: string): string {
     .replace(/[ \t]+/g, " ");
 }
 
-/** A header value in RFC 2047 encoded words, each within 75 characters, when it is not ASCII. */
+/**
+ * A header value in RFC 2047 encoded words, each within 75 characters, when it is not ASCII or
+ * holds `=?`: written plain, words that look encoded would be read as something else.
+ */
 function encodedHeader(value: string): string {
-  if (/^[\x20-\x7e]*$/.test(value)) return value;
+  if (/^[\x20-\x7e]*$/.test(value) && !value.includes("=?")) return value;
   const words: string[] = [];
   let word = "";
   for (const char of value) {
@@ -238,6 +242,48 @@ export function draftMessage({ to, cc = [], subject, body }: DraftInput): string
   ];
   return Buffer.from(lines.join("\r\n")).toString("base64url");
 }
+
+export interface MailInput {
+  from: string;
+  to: readonly string[];
+  cc: readonly string[];
+  bcc: readonly string[];
+  subject: string;
+  body: string;
+}
+
+/**
+ * The email exactly as it would go, in Gmail's raw form, and the SHA-256 of that whole message:
+ * the same input always gives the same message, so its digest names it. Undefined when an address
+ * is not simple, or when it is to nobody.
+ */
+export function mailMessage(input: MailInput): { raw: string; digest: string } | undefined {
+  const { from, to, cc, bcc, subject, body } = input;
+  const addresses = [...to, ...cc, ...bcc];
+  if (!to.length || addresses.length > MAX_ADDRESSES || !addresses.every(mailbox) || !mailbox(from))
+    return undefined;
+  const text = Buffer.from(body.replace(/\r?\n/g, "\r\n")).toString("base64");
+  const message = [
+    `From: ${from}`,
+    `To: ${to.join(", ")}`,
+    ...(cc.length ? [`Cc: ${cc.join(", ")}`] : []),
+    ...(bcc.length ? [`Bcc: ${bcc.join(", ")}`] : []),
+    `Subject: ${encodedHeader(subject.replace(/[\r\n]+/g, " "))}`,
+    "MIME-Version: 1.0",
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: base64",
+    "",
+    ...(text.match(/.{1,76}/g) ?? []),
+  ];
+  const bytes = Buffer.from(message.join("\r\n"));
+  return {
+    raw: bytes.toString("base64url"),
+    digest: createHash("sha256").update(bytes).digest("hex"),
+  };
+}
+
+/** Gmail answered a send, but not with the message it sent: whether it went is not known. */
+export class SendUnconfirmed extends Error {}
 
 export interface CalendarEvent {
   id: string;
@@ -384,9 +430,27 @@ export function googleApi(testOrigin?: string) {
       const words = part ? decoded(data, part.charset) : "";
       return { ...message(item), body: cut(part?.html ? htmlText(words) : words, BODY_CHARS) };
     },
-    /** Only Gmail's drafts create call. Nothing here can send. */
+    /** Only Gmail's drafts create call. It never sends. */
     async draft(access: string, raw: string, signal: AbortSignal): Promise<void> {
       await call("gmail", "/users/me/drafts", access, signal, { message: { raw } });
+    },
+    /**
+     * Gmail's send, once, for a message the person approved: the sent message's id, Gmail's own
+     * receipt. An error status throws `GoogleRefused`; an answer without the sent message's id,
+     * or one that can't be read, throws `SendUnconfirmed`. Any other failure is passed on as it
+     * came. Nothing here sends again.
+     */
+    async send(access: string, raw: string, signal: AbortSignal): Promise<string> {
+      let sent: Record<string, unknown>;
+      try {
+        sent = await call("gmail", "/users/me/messages/send", access, signal, { raw });
+      } catch (error) {
+        // An answer that came with a success status but could not be read.
+        if (error instanceof GoogleRefused && error.status === 0) throw new SendUnconfirmed();
+        throw error;
+      }
+      if (typeof sent.id !== "string" || !googleId(sent.id)) throw new SendUnconfirmed();
+      return sent.id;
     },
   };
 }
