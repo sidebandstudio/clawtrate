@@ -12,7 +12,10 @@ import type { Caller } from "../src/devices/devices.ts";
 import {
   createLibrary,
   LIBRARY_BOT_ELSEWHERE,
+  LIBRARY_CLEAN_EVERY_MS,
+  LIBRARY_CONTROL_CHARACTER,
   LIBRARY_DISK_FULL,
+  LIBRARY_MAIN_TOO_LARGE,
   LIBRARY_SKILL_TOO_LARGE,
   LIBRARY_UNREADABLE,
 } from "../src/library/library.ts";
@@ -262,6 +265,70 @@ describe("shared skills", () => {
     expect(call("library.share", { name: "one-more", description: "x", text: "x" })).toEqual({
       refused: LIBRARY_FULL,
     });
+  });
+
+  it("#4321: a SKILL.md past 1 MB is refused in words of its own, shared from a bot or edited", () => {
+    const { put, call, share, home } = setUp();
+    put("skills/long/SKILL.md", SKILL + "x".repeat(1024 * 1024));
+    expect(call("library.share", { botId: "bot-1", name: "long" })).toEqual({
+      refused: LIBRARY_MAIN_TOO_LARGE,
+    });
+    expect(existsSync(join(home, "library"))).toBe(false);
+    const { skillId, versionId } = share("notes");
+    const text = "x".repeat(1024 * 1024 + 1);
+    expect(call("library.edit", { skillId, versionId, text })).toEqual({
+      refused: LIBRARY_MAIN_TOO_LARGE,
+    });
+  });
+
+  it("#4321: a bot's skill with a control character in it can be shared and renamed; what a person writes has none", () => {
+    const { put, call, read } = setUp();
+    put("skills/tide/SKILL.md", `${SKILL}\u0007`);
+    const { skillId, versionId } = valueOf<{ skillId: string; versionId: string }>(
+      call("library.share", { botId: "bot-1", name: "tide" }),
+    );
+    const next = valueOf<{ versionId: string }>(
+      call("library.rename", { skillId, versionId, name: "tides" }),
+    );
+    expect(valueOf(read("library.skill", { skillId })).text).toBe(
+      `${SKILL.replace("name: tide", "name: tides")}\u0007`,
+    );
+    const { versionId: now } = next;
+    expect(call("library.edit", { skillId, versionId: now, text: "a\u0007" })).toEqual({
+      refused: LIBRARY_CONTROL_CHARACTER,
+    });
+  });
+
+  it("#4321: a cleaning that fails stops neither the start, a change nor the next hour", () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    let swept = 0;
+    const { record, botsRoot, home, share } = setUp((store) => ({
+      ...store,
+      sweep() {
+        swept++;
+        throw new Error("busy");
+      },
+    }));
+    expect(share("notes").skillId).toBeTypeOf("string");
+    expect(swept).toBe(2);
+    let cleaned = 0;
+    const rows = record.libraryRows();
+    const busy = Object.assign(Object.create(record) as typeof record, {
+      libraryRows: () => ({
+        ...rows,
+        clean() {
+          cleaned++;
+          throw new Error("busy");
+        },
+      }),
+    });
+    const store = createFileStore(home, { under: "library" });
+    const library = createLibrary({ record: busy, botsRoot, store, now: () => 0 });
+    onTestFinished(() => library.close());
+    expect(cleaned).toBe(1);
+    vi.advanceTimersByTime(LIBRARY_CLEAN_EVERY_MS);
+    expect(cleaned).toBe(2);
   });
 
   it("#4321: the text of a version nothing uses goes 30 days on, a deleted skill's too; name, who and when stay", () => {

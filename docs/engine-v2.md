@@ -1426,7 +1426,7 @@ The bytes go in the home's `library/` folder, once per content, by the store tha
 
 One rule removes old text, `clean` in `rows.ts`, run at start, every hour and before each change. The files rows of a version that is neither a skill's current one nor in any bot's folder go 30 days after a later version replaced it; a deleted skill's current one goes 30 days after it was deleted. When a change would put the library past 1 GB, the same versions go at once, the oldest first; if that isn't enough, the change is refused and nothing it would have cleaned goes. The version rows stay, with their name, who and when. A deleted skill is listed apart (`library.skills` with `deleted`), and can be brought back while its text is kept.
 
-The limits: 100 files and 8 MB a skill, 200 skills that aren't deleted, 1 GB in all. A name is a bot skill's name (`isSkillName`), and no two skills that aren't deleted have one name in any case or Unicode form.
+The limits: 100 files and 8 MB a skill, 1 MB for its `SKILL.md`, 200 skills that aren't deleted, 1 GB in all. A name is a bot skill's name (`isSkillName`), and no two skills that aren't deleted have one name in any case or Unicode form.
 
 A bot deleted for good (`bot.purged`) leaves the library: its switches stay in each skill's history with no bot named, its copies go, and no version names it as where it came from. A bot made later under its id has none of them.
 

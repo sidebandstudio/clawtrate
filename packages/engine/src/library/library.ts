@@ -29,6 +29,8 @@ import {
 export const LIBRARY_CLEAN_EVERY_MS = 60 * 60 * 1000;
 
 export const LIBRARY_SKILL_TOO_LARGE = `A shared skill holds at most ${LIBRARY_SKILL_FILES_MAX} files and 8 MB in all, and this one holds more.`;
+export const LIBRARY_MAIN_TOO_LARGE =
+  "A skill's SKILL.md holds at most 1 MB, and this one holds more.";
 export const LIBRARY_UNREADABLE =
   "Part of this skill couldn't be copied: a file changed while it was read, or isn't a plain file. Try again.";
 export const LIBRARY_CONTROL_CHARACTER = "A skill's text can't hold control characters.";
@@ -63,12 +65,17 @@ const skillName = (payload: Payload): string => {
   return name;
 };
 
-/** A `SKILL.md` a person wrote: at most `BOT_FILE_MAX_BYTES`, with no control characters. */
+/** A `SKILL.md`: at most `BOT_FILE_MAX_BYTES`, as a bot's own is when it's edited. */
 const mainFile = (written: string): GivenFile => {
-  if (hasForbiddenControlCharacter(written)) throw new LibraryRefusal(LIBRARY_CONTROL_CHARACTER);
   const bytes = new TextEncoder().encode(written);
-  if (bytes.byteLength > BOT_FILE_MAX_BYTES) throw new LibraryRefusal(LIBRARY_SKILL_TOO_LARGE);
+  if (bytes.byteLength > BOT_FILE_MAX_BYTES) throw new LibraryRefusal(LIBRARY_MAIN_TOO_LARGE);
   return { path: MAIN, bytes, executable: false };
+};
+
+/** One a person wrote, which has no control characters. */
+const writtenFile = (written: string): GivenFile => {
+  if (hasForbiddenControlCharacter(written)) throw new LibraryRefusal(LIBRARY_CONTROL_CHARACTER);
+  return mainFile(written);
 };
 
 /** Every file of a skill fits the limits of a shared one. */
@@ -109,6 +116,9 @@ function readOwnSkill(botsRoot: string, botId: string, name: string): GivenFile[
     executable: (file.mode & 0o111) !== 0,
   }));
   withinLimits(given.map((file) => ({ size: file.bytes.byteLength })));
+  if (bytes.get(MAIN)!.byteLength > BOT_FILE_MAX_BYTES) {
+    throw new LibraryRefusal(LIBRARY_MAIN_TOO_LARGE);
+  }
   return given;
 }
 
@@ -133,7 +143,14 @@ export function createLibrary(options: {
 }): Library {
   const { record, botsRoot, store, now } = options;
   const rows: LibraryRows = record.libraryRows();
-  const sweep = () => store.sweep((hash) => rows.used(hash));
+  /** Bytes that can't be removed now wait for the next cleaning, and fail nothing. */
+  const sweep = () => {
+    try {
+      store.sweep((hash) => rows.used(hash));
+    } catch {
+      // Looked for again at the next change, start or hour.
+    }
+  };
   const clean = () => {
     rows.clean(now());
     sweep();
@@ -198,9 +215,17 @@ export function createLibrary(options: {
     return next;
   };
 
+  /** A cleaning by itself: one that fails is tried again in an hour, and stops nothing. */
+  const tidy = () => {
+    try {
+      clean();
+    } catch {
+      // Nothing was changed: the record's part is one transaction.
+    }
+  };
   // What a crash left between bytes and record, and text past its time.
-  clean();
-  const timer = setInterval(clean, LIBRARY_CLEAN_EVERY_MS);
+  tidy();
+  const timer = setInterval(tidy, LIBRARY_CLEAN_EVERY_MS);
   timer.unref();
 
   return {
@@ -258,7 +283,7 @@ export function createLibrary(options: {
             throw new LibraryRefusal(SKILL_DESCRIPTION_REFUSED);
           }
           const body = text(payload, "text");
-          given = [mainFile(joinSkill("", name, { description, body }))];
+          given = [writtenFile(joinSkill("", name, { description, body }))];
         }
         return keep(given, (files) =>
           rows.share({
@@ -276,7 +301,7 @@ export function createLibrary(options: {
         const skillId = text(payload, "skillId");
         const versionId = text(payload, "versionId");
         const { name } = rows.current(skillId);
-        const main = mainFile(text(payload, "text"));
+        const main = writtenFile(text(payload, "text"));
         return keep([main], ([kept]) =>
           rows.change(
             skillId,
