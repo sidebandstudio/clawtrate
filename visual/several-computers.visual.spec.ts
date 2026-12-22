@@ -1054,6 +1054,57 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
     await expect(sheet.getByTestId("setup-elsewhere")).toHaveCount(0);
   });
 
+  test("#4227: once a removal failed, Only remove it from this Mac and Try again go to the host before the window hears that the removal ended, and the host's busy is said", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", ["box", "mini"]);
+    // The host's own order: its answer first, and the state that its change ended after. Here that
+    // state never comes, so each press is made while the window still reads a removal under way.
+    await page.evaluate(() => {
+      const host = window as unknown as Fixture;
+      const fixture = host.clawtrateFixture;
+      const { invoke } = fixture;
+      let forgets = 0;
+      fixture.invoke = async (command) => {
+        if (command.type === "machineRemove") {
+          host.machineCalls.push(command);
+          fixture.setState((state) => ({
+            ...state,
+            connection: {
+              ...state.connection,
+              machine: { ...state.connection.machine!, setup: { removal: true } },
+            },
+          }));
+          return { state: "remove-failed", at: "service" };
+        }
+        if (command.type !== "machineForget") return invoke(command);
+        host.machineCalls.push(command);
+        return { state: ++forgets === 1 ? "busy" : "removed" };
+      };
+    });
+    await row(settings, "box").locator(".mh-open").click();
+    await settings.getByRole("button", { name: "Remove Clawtrate from box…" }).click();
+    const sheet = page.getByTestId("machine-remove");
+    await sheet.getByRole("button", { name: "Remove", exact: true }).click();
+    const remove = { type: "machineRemove", homeId: "home-box" };
+    const forget = { type: "machineForget", homeId: "home-box" };
+    const only = sheet.getByRole("button", { name: "Only remove it from This Mac", exact: true });
+    await only.click();
+    await expect.poll(() => calls(page)).toEqual([remove, forget]);
+    // Another change did run there: the host changed nothing, and the sheet says so.
+    const refused = sheet.getByTestId("setup-elsewhere");
+    await expect(refused).toHaveText(
+      "A computer is being added or removed. Try again when that's done.",
+    );
+    // Try again is sent too, and that line goes.
+    await sheet.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(() => calls(page)).toEqual([remove, forget, remove]);
+    await expect(refused).toHaveCount(0);
+    await only.click();
+    await expect(sheet).toHaveCount(0);
+    expect(await calls(page)).toEqual([remove, forget, remove, forget]);
+  });
+
   test("#4082: set up again from another window, the sheet of its unsaved removal asks afresh, and nothing is removed without that press", async ({
     page,
   }) => {
