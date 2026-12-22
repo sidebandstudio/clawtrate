@@ -11,13 +11,17 @@ export const REMOVED_KEEP_MS = 60 * 60 * 1000;
 /** A bot holds at most this many check-ins it scheduled itself. */
 export const MAX_BOT_CHECKINS = 10;
 export type PauseReason = "person" | "imported" | "bot-removed";
-/** `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here. */
+/**
+ * `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here.
+ * `skipped-away`: the machine its bot works on wasn't connected when it came due.
+ */
 export type RunStatus =
   | "sent"
   | "skipped-missed"
   | "skipped-busy"
   | "skipped-too-soon"
   | "skipped-no-subscription"
+  | "skipped-away"
   | "failed";
 export type MadeBy = "person" | "bot" | "import";
 

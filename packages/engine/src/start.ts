@@ -66,7 +66,7 @@ import { TOOLS_RULES } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
-import { createMachineHub } from "./remote.ts";
+import { createMachineHub, ITS_MACHINE } from "./remote.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
@@ -86,7 +86,7 @@ import {
 } from "./turns/runner.ts";
 import type { Command, CommitResult } from "./types.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
-import { EngineClosingError, type Worker } from "./worker.ts";
+import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
 
 export interface StartEngineOptions {
   google?: GoogleOptions;
@@ -667,7 +667,27 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
                 bot.id !== botId && bot.status !== "removed" && !isClosedTo(bot.closedTo, botId),
             )
             .map(({ id, name }) => ({ id, name })),
+        // Before the runner, a restart's `turns.recover` starts what waits for it.
+        back: (machineId) => {
+          if (runner === undefined) return;
+          try {
+            held.commit({
+              id: `${REPORT_ID_PREFIX}machine.back:${randomUUID()}`,
+              kind: "machine.back",
+              payload: { machineId },
+              at: clock.now(),
+            });
+          } catch {
+            // The record was closed first: the next start's `turns.recover` starts them.
+          }
+        },
       });
+    /** The name a machine bots work on has now; none once it is gone. */
+    const machineName = (machineId: string): string | undefined =>
+      held
+        .deviceRows()
+        .all()
+        .find((row) => row.id === machineId)?.name;
     const kept = suggested === undefined ? record.rememberedPort() : undefined;
     const { fixedPort } = options;
     const port = suggested ?? kept ?? fixedPort?.fallback;
@@ -827,7 +847,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           link: (botId) => linkBotSkills(botsRoot, botId),
           read: (botId) => readSkills(botsRoot, botId),
         },
-        ...(machines && { machines }),
+        ...(machines && { machines, machineName }),
       });
       const turns = runner;
       worker = record.startWorker({
@@ -859,6 +879,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         record,
         clock,
         recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+        ...(machines && {
+          away: (botId) => {
+            const machine = record.view((state) => state.bot(botId)?.worksOn ?? null);
+            if (machine === null || machines.linked(machine)) return undefined;
+            return machineName(machine) ?? ITS_MACHINE;
+          },
+        }),
       });
       scheduler.start();
       markWorking();

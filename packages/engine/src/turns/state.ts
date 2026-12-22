@@ -792,6 +792,17 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       ).run(event.occurredAt, event.occurredAt, turnId);
     }
   },
+  "turns.woken"(db, event) {
+    // Their starts are made anew behind this, in the order the turns were sent.
+    for (const turnId of event.payload.turnIds as string[]) {
+      db.prepare(
+        `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
+           updated_at = ?, last_error = 'Started again with its machine.'
+         WHERE kind = 'turn.start' AND status = 'pending'
+           AND json_extract(payload_json, '$.turnId') = ?`,
+      ).run(event.occurredAt, event.occurredAt, turnId);
+    }
+  },
   "agent.session"(db, event) {
     // Kept with the folder its session was opened in: the decider let it through only while that
     // folder is the one its subscription is confirmed on, in this same commit, so that is the one
