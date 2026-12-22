@@ -1,5 +1,5 @@
 export type * from "./adapter.ts";
-export { COULD_NOT_LOOK, MAX_SUBSCRIPTION_WINDOWS } from "./adapter.ts";
+export { COULD_NOT_LOOK, MAX_SUBSCRIPTION_WINDOWS, STOP_TASKS_WAIT_MS } from "./adapter.ts";
 export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
 export { OpenWork } from "./settle.ts";
@@ -74,7 +74,6 @@ export {
   type CodexAccount,
 } from "./codex/account.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
-export { STOP_TASKS_WAIT_MS } from "./claude/session.ts";
 export { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.ts";
 export { OPENCODE } from "./acp/opencode.ts";
 export { KIRO } from "./acp/kiro.ts";

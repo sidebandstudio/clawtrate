@@ -625,6 +625,12 @@ export interface NoticeEvent {
 /** At most this many notices are kept for a session's first listener. */
 export const UNHEARD_NOTICES = 16;
 
+/**
+ * How long a Stop waits for the program to say that the helpers and commands it was asked to end
+ * have ended. Past it, the session's program is ended, and they with it.
+ */
+export const STOP_TASKS_WAIT_MS = 15_000;
+
 export type AgentEvent =
   | SessionEvent
   | TurnStartedEvent
