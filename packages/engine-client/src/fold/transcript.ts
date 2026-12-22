@@ -172,6 +172,13 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
       const { check, agent, subscription, models } = line;
       return { kind: line.kind, check, agent, subscription, models };
     }
+    case "bot-setting-changed": {
+      const { botId, changeId, setting, undone } = line;
+      const said = { kind: line.kind, botId, changeId, setting, undone };
+      if (setting === "job" && typeof line.job === "string")
+        return { ...said, job: line.job, jobCut: line.jobCut === true };
+      return said;
+    }
     default:
       return null;
   }
