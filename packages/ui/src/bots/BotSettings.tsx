@@ -24,7 +24,7 @@ import { BotAskFirst } from "./AskFirstSwitch.tsx";
 import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
 import { RunLimit } from "./RunLimit.tsx";
-import { allowedRemoved, rulesOffered } from "./rule-words.ts";
+import { allowedRemoved, rulesOffered, rulesSeen } from "./rule-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
@@ -545,6 +545,7 @@ export function BotSettings({
           type: "setBotClosedTo",
           botId: bot.id,
           closedTo,
+          seen: bot.closedTo ?? null,
           stamp: await screenStamp(bridge, shownStamp(connection)),
         });
       }}
@@ -615,6 +616,7 @@ export function BotSettings({
               type: "setBotRules",
               botId: bot.id,
               rules,
+              seen: rulesSeen(bot.rules),
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
             announce(said);
