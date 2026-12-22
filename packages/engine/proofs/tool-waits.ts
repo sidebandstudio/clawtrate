@@ -58,6 +58,8 @@ const AFTER_MS = 2 * 60_000;
 const ASK_MS = 3 * 60_000;
 /** The tool, as the stand-in model asks for it. */
 const TOOL = "hold_call";
+/** Claude Code's own tool that finds the ones it keeps out of its first request. */
+const SEARCH = "ToolSearch";
 /** The stand-in model's name, at each program's own provider. */
 const MODEL = "stand-in";
 /** The words the person gives the bot. */
@@ -186,6 +188,10 @@ interface Asked {
   resultAt?: number;
   /** Requests it answered with words, not the tool. */
   other: number;
+  /** Whether it asked the program to find the tool first. */
+  searched?: boolean;
+  /** The tools the last request offered, by name. */
+  tools: string[];
 }
 
 type Json = Record<string, unknown>;
@@ -205,21 +211,18 @@ function textOf(value: unknown): string {
 }
 
 /**
- * The tool as a request offers it, by the name the program gave it and, where the program puts it
+ * The tools a request offers, by the names the program gave them and, where the program puts one
  * in a group, that group's name.
  */
-function offered(tools: unknown, group?: string): { name: string; group?: string } | undefined {
-  if (!Array.isArray(tools)) return undefined;
-  for (const tool of tools) {
-    if (!isObject(tool)) continue;
-    const fn = isObject(tool.function) ? tool.function : tool;
-    if (typeof fn.name === "string" && fn.name.endsWith(TOOL)) {
-      return { name: fn.name, ...(group === undefined ? {} : { group }) };
-    }
-    const inner = offered(tool.tools, typeof tool.name === "string" ? tool.name : group);
-    if (inner !== undefined) return inner;
-  }
-  return undefined;
+function offered(tools: unknown, group?: string): { name: string; group?: string }[] {
+  if (!Array.isArray(tools)) return [];
+  return tools.filter(isObject).flatMap((tool) => {
+    if (Array.isArray(tool.tools))
+      return offered(tool.tools, typeof tool.name === "string" ? tool.name : group);
+    const { name } = isObject(tool.function) ? tool.function : tool;
+    if (typeof name !== "string") return [];
+    return [{ name, ...(group === undefined ? {} : { group }) }];
+  });
 }
 
 const sse = (res: ServerResponse) => {
@@ -230,6 +233,8 @@ const sse = (res: ServerResponse) => {
 
 /** The one call the stand-in asks for, by the id it gave it. */
 const CALL_ID = "call_hold_1";
+/** The search for it, where the program keeps it out of its first request. */
+const SEARCH_ID = "call_search_1";
 
 /**
  * Speaks as much of a model's API as each program needs: Anthropic's messages (Claude Code),
@@ -237,7 +242,7 @@ const CALL_ID = "call_hold_1";
  * what came back for it, and answers anything else with a word. It forwards nothing.
  */
 async function standInModel() {
-  const asked: Asked = { other: 0 };
+  const asked: Asked = { other: 0, tools: [] };
   /** Whether this request carries the tool's result; keeps it the first time. */
   const resultIn = (found: unknown) => {
     if (found === undefined) return false;
@@ -249,10 +254,25 @@ async function standInModel() {
   };
   /** Whether to ask for the tool now: offered, and not asked before. */
   const askNow = (tools: unknown) => {
-    const tool = offered(tools);
-    if (tool === undefined || asked.askedAt !== undefined) return undefined;
-    asked.askedAt = Date.now();
+    const all = offered(tools);
+    if (asked.askedAt !== undefined) return undefined;
+    asked.tools = all.map(({ name }) => name);
+    const tool = all.find(({ name }) => name.endsWith(TOOL));
+    if (tool !== undefined) asked.askedAt = Date.now();
     return tool;
+  };
+  /**
+   * What to ask Claude Code for now: the tool, or its search for the tool, once, when the request
+   * leaves the tool out.
+   */
+  const askClaude = (tools: unknown) => {
+    const tool = askNow(tools);
+    if (tool !== undefined) return { id: CALL_ID, name: tool.name, input: {} };
+    if (asked.askedAt !== undefined || asked.searched || !asked.tools.includes(SEARCH))
+      return undefined;
+    asked.searched = true;
+    const query = `select:mcp__${TOOL_SERVER_NAME}__${TOOL}`;
+    return { id: SEARCH_ID, name: SEARCH, input: { query, max_results: 1 } };
   };
   const { server, port } = await listen((req, res) => {
     void (async () => {
@@ -283,12 +303,10 @@ async function standInModel() {
     const result = blocks.find(
       (b) => isObject(b) && b.type === "tool_result" && b.tool_use_id === CALL_ID,
     ) as Json | undefined;
-    const tool = resultIn(result?.content) ? undefined : askNow(body.tools);
+    const tool = resultIn(result?.content) ? undefined : askClaude(body.tools);
     if (tool === undefined && result === undefined) asked.other += 1;
     const block =
-      tool === undefined
-        ? { type: "text", text: "Done." }
-        : { type: "tool_use", id: CALL_ID, name: tool.name, input: {} };
+      tool === undefined ? { type: "text", text: "Done." } : { type: "tool_use", ...tool };
     const stop = tool === undefined ? "end_turn" : "tool_use";
     const message = {
       id: `msg_${randomBytes(6).toString("hex")}`,
@@ -310,7 +328,7 @@ async function standInModel() {
     send("content_block_start", {
       type: "content_block_start",
       index: 0,
-      content_block: tool === undefined ? { type: "text", text: "" } : block,
+      content_block: tool === undefined ? { type: "text", text: "" } : { ...block, input: {} },
     });
     send("content_block_delta", {
       type: "content_block_delta",
@@ -318,7 +336,7 @@ async function standInModel() {
       delta:
         tool === undefined
           ? { type: "text_delta", text: "Done." }
-          : { type: "input_json_delta", partial_json: "{}" },
+          : { type: "input_json_delta", partial_json: JSON.stringify(tool.input) },
     });
     send("content_block_stop", { type: "content_block_stop", index: 0 });
     send("message_delta", {
@@ -552,8 +570,8 @@ function setUp(
             models: { [MODEL]: { name: MODEL, tool_call: true } },
           },
         },
-        // OpenCode's own limit on a tool server's call, as its documentation names it.
-        ...(kase === "longer" ? { mcp: { timeout: { execution: LONGER_MS } } } : {}),
+        // OpenCode's own limit on a call to a tool server its config doesn't name.
+        ...(kase === "longer" ? { experimental: { mcp_timeout: LONGER_MS } } : {}),
       };
       mkdirSync(join(home, ".config", "opencode"));
       writeFileSync(join(home, ".config", "opencode", "opencode.json"), JSON.stringify(config));
@@ -605,7 +623,9 @@ async function runCase(agent: Agent, kase: Case): Promise<string> {
         .filter((event) => event.type === "notice")
         .map((event) => shown(JSON.stringify(event), home));
       throw new NotRun(
-        `${why}; the model was asked ${model.asked.other + (model.asked.askedAt ? 1 : 0)} times${
+        `${why}; the model was asked ${model.asked.other + (model.asked.searched ? 1 : 0)} times, last with ${
+          model.asked.tools.length
+        } tools (${model.asked.tools.slice(0, 40).join(", ")})${
           notices.length > 0 ? `; notices ${notices.join(", ")}` : ""
         }`,
       );
@@ -615,9 +635,13 @@ async function runCase(agent: Agent, kase: Case): Promise<string> {
     while (model.asked.result === undefined && since(called) < HOLD_MS + AFTER_MS)
       await sleep(1000);
     const held = tool.held;
-    const open = (held.closedAt ?? Date.now()) - called;
-    const by = held.closedBy ?? "nobody, still open";
     const result = model.asked.result;
+    // The program can give up on the call and leave its connection open.
+    const gaveUp = held.closedBy === undefined && result !== undefined;
+    const open = (held.closedAt ?? (gaveUp ? model.asked.resultAt! : Date.now())) - called;
+    const by =
+      held.closedBy ??
+      (gaveUp ? "the program, which left the connection open" : "nobody, still open");
     const reached =
       result === undefined
         ? "the model was told nothing"
@@ -628,7 +652,7 @@ async function runCase(agent: Agent, kase: Case): Promise<string> {
       kase === "stream"
         ? `; ${held.progressToken ? "progress was sent" : "the call asked for no progress, so log lines were sent"}`
         : "";
-    const cut = held.closedBy === "the program" ? "cut early" : "held";
+    const cut = held.closedBy === "the tool" ? "held" : "cut early";
     return `${agent} ${version} ${kase}: ${cut}: the call stayed open ${minutes(open)}, ended by ${by}; ${reached}${progress}.`;
   } finally {
     stop();
