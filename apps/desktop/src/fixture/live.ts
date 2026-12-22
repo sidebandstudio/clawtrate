@@ -633,7 +633,10 @@ const engineQueued = (at: number): engine.TaskRows => ({
   ],
 });
 
-/** The approval the waiting turn asks for, as Codex asks it: the command started, then the ask. */
+/**
+ * The approval the waiting turn asks for, as Codex asks it: the command started, then the ask,
+ * naming the command's item.
+ */
 const engineApproval = (now: number): engine.TaskRows => ({
   items: [
     engine.item({
@@ -659,6 +662,7 @@ const engineApproval = (now: number): engine.TaskRows => ({
         { id: "cancel", label: "Decline and stop" },
       ],
       action: { kind: "command", command: RM },
+      itemId: "call-exec-1",
       createdAt: now - 5 * SECOND,
     }),
   ],

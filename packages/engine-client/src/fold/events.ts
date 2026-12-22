@@ -793,6 +793,7 @@ export const PROJECT: Record<string, Projector> = {
         answer: null,
         createdAt: event.occurredAt,
         ...(payload.action === undefined ? {} : { action: payload.action as RequestAction }),
+        ...(typeof payload.itemId === "string" ? { itemId: payload.itemId } : {}),
       };
       next = { ...record, requests: [...record.requests, request] };
     } else if (action?.mail !== undefined) {

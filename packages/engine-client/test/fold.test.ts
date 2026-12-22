@@ -716,6 +716,55 @@ describe("F-721: an approval's action and when it was answered", () => {
   });
 });
 
+it("#4211: a call waiting for approval is its waiting card, then runs again once answered", () => {
+  const command = "rm -rf /srv/media/cache/thumbs";
+  let record = applyEvents(empty, [
+    event("message.sent", {
+      messageId: "m1",
+      role: "person",
+      text: "Clear the thumbnails",
+      ordinal: 1,
+      startsTurn: "u4",
+    }),
+    event("turn.began", { turnId: "u4", canSteer: false }),
+    event("item.changed", {
+      turnId: "u4",
+      itemId: "exec-1",
+      kind: "command",
+      status: "running",
+      title: command,
+    }),
+    event("request.changed", {
+      turnId: "u4",
+      requestId: "0",
+      kind: "approval",
+      prompt: command,
+      options: [
+        { id: "accept", label: "Allow" },
+        { id: "decline", label: "Decline" },
+      ],
+      status: "open",
+      action: { kind: "command", command },
+      itemId: "exec-1",
+    }),
+  ]);
+  let shown = transcriptOf("t1", record, 5);
+  const run = shown.runs[0]!;
+  expect(run.steps).toMatchObject([{ status: "waiting", approvalId: "u4:0" }]);
+  expect(shown.approvals).toMatchObject([{ id: "u4:0", status: "pending", toolCallId: "exec-1" }]);
+  expect(lineOf(callFromStep(run.steps[0]!, run))).toMatchObject({
+    outcome: "waiting",
+    spoken: `Wants to run ${command}, waiting for you`,
+  });
+
+  record = applyEvents(record, [
+    event("request.answered", { turnId: "u4", requestId: "0", answer: { optionId: "accept" } }),
+  ]);
+  shown = transcriptOf("t1", record, 5);
+  // Still linked, so its card can say which approval it waited on.
+  expect(shown.runs[0]!.steps).toMatchObject([{ status: "running", approvalId: "u4:0" }]);
+});
+
 it("#3348: Allow on a saved Mac grant waits for the verified installation on that request", () => {
   const ids = { turnId: "u1", requestId: "mac" };
   const action = {

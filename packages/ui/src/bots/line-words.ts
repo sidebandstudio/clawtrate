@@ -2,7 +2,7 @@
 // parts shows, for any screen: plain text and rules, no React and no DOM, so the phone takes them
 // too. The sentences themselves are `engineLineWords`'s; the desktop's lines are `MadeLine` and
 // `OwnRenameLine`.
-import type { Bot, ConnectionState, EngineLine } from "@clawtrate/core";
+import type { Bot, BotBinding, ConnectionState, EngineLine } from "@clawtrate/core";
 
 export const OPEN = "Open";
 export const UNDO = "Undo";
@@ -96,6 +96,19 @@ export function skillLineShows(line: Undoable, pressed: LineUndo | null, canChan
   const refused = line.undone ? null : (pressed?.refused ?? null);
   const offered = refused === null || pressed?.again === true;
   return { undoing, refused, undo: canChange && !line.undone && !undoing && offered };
+}
+
+/**
+ * Whether Undo of a bot's change to how hard it thinks would be refused as things are: the level it
+ * sets isn't one the bot's model offers now. `bindings` are the bots' own; one that doesn't say its
+ * levels says nothing against it.
+ */
+export function levelGone(
+  line: Extract<EngineLine, { kind: "run-setting-changed" }>,
+  bindings: readonly Pick<BotBinding, "botId" | "levels">[],
+): boolean {
+  const levels = bindings.find((each) => each.botId === line.botId)?.levels;
+  return line.back !== undefined && levels !== undefined && !levels.includes(line.back);
 }
 
 type Routine = Extract<EngineLine, { kind: "routine-changed" }>;

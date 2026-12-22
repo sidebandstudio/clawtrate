@@ -23,6 +23,34 @@ const ASK = "Show the club's seedling budget";
 const ASK_FOUR = "Show four budgets";
 const ASK_SLOWLY = "Show the budget, then check it";
 const ASK_WIDE = "Show the seed order";
+const ASK_JOBS = "Show the week's jobs";
+/** A list drawn anew at each change, so its rows are other elements each time and after a restart. */
+const JOBS_PAGE = `<main><h1>This week</h1><button id="add">Add a job</button><ul id="jobs"></ul></main><script>
+const jobs = ["Water the beds", "Mend the gate"];
+const draw = () => {
+  document.getElementById("jobs").innerHTML = jobs.map((job) => "<li>" + job + "</li>").join("");
+};
+document.getElementById("add").addEventListener("click", () => {
+  jobs.unshift("Count the seedlings");
+  draw();
+});
+draw();
+</script>`;
+const ASK_SEASON = "Show the season's plan";
+/**
+ * A plan of two weeks, each drawn anew. In the second a job is added on top, so each row's own name
+ * is now another job's, one of two equal rows is gone, and two lines have other words.
+ */
+const SEASON_PAGE = `<style>main{padding:32px}</style><main><h1>The season</h1><button id="next">Next week</button><div id="plan"></div></main><script>
+const jobs = (names) => "<ol>" + names.map((name, n) => '<li id="row-' + n + '">' + name + "</li>").join("") + "</ol>";
+const plan = document.getElementById("plan");
+plan.innerHTML = jobs(["Water the beds", "Mend the gate"]) +
+  "<ul><li>Weed a bed</li><li>Weed a bed</li></ul><p>Task 1</p><p>The gate is open until Friday</p>";
+document.getElementById("next").addEventListener("click", () => {
+  plan.innerHTML = jobs(["Count the seedlings", "Water the beds", "Mend the gate"]) +
+    "<ul><li>Weed a bed</li></ul><p>Task 2</p><p>The gate is shut until Friday</p>";
+});
+</script>`;
 /** Asked in the composer, not through Apply: the bot revises its page for its own reasons. */
 const ASK_AGAIN = "Count the seedlings too";
 const ASK_BROKEN = "Count the seedlings, badly";
@@ -100,6 +128,26 @@ function answer(text: string): ScriptStep[] | undefined {
         input: { html: WIDE_PAGE, title: "Seed order" },
       },
       { type: "say", pieces: ["Here is the order."] },
+    ];
+  if (text === ASK_JOBS)
+    return [
+      {
+        type: "tool",
+        id: "jobs",
+        tool: "render_page",
+        input: { html: JOBS_PAGE, title: "Jobs" },
+      },
+      { type: "say", pieces: ["Here are the jobs."] },
+    ];
+  if (text === ASK_SEASON)
+    return [
+      {
+        type: "tool",
+        id: "season",
+        tool: "render_page",
+        input: { html: SEASON_PAGE, title: "The season" },
+      },
+      { type: "say", pieces: ["Here is the plan."] },
     ];
   const revision = REVISIONS[text];
   if (revision)
@@ -505,6 +553,110 @@ test("#3866 a note being written stays when its page restarts, and when it is ex
   await expect(note).toHaveValue(UNSENT);
 });
 
+/** Waits until each pin sits just outside the top-left corner of the part it was marked on. */
+async function expectPinOn(page: Page, pin: Locator, part: Locator) {
+  await expect(pin).toHaveCount(1);
+  await expect
+    .poll(async () => {
+      const [at, words] = [await pin.boundingBox(), await partRect(page, part)];
+      return at && [words.x - at.x, words.y - at.y].map(Math.round);
+    })
+    .toEqual([24, 24]);
+}
+const LOST = "Can't find this part on the page now.";
+
+test("#3902 a pin finds its part again when the page draws it anew and when the page starts over, and the list says when it isn't there", async ({
+  page,
+}) => {
+  await askNew(page, "Ravenglass", ASK_JOBS);
+  const { host, surface } = sheet(page);
+  const row = (name: string) => surface.locator("li").filter({ hasText: name });
+  const add = surface.getByRole("button", { name: "Add a job" });
+  await expect(row("Mend the gate")).toHaveCount(1, { timeout: 30_000 });
+  await turnOver(page, "Ravenglass");
+  await add.click();
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, row("Mend the gate"), "Do this first");
+  await markOn(page, row("Count the seedlings"), "Say how many");
+  await host.getByRole("button", { name: "Done marking" }).click();
+  const mend = host.getByRole("img", { name: "Edit 1, The row “Mend the gate”" });
+  const count = host.getByRole("img", { name: "Edit 2, The row “Count the seedlings”" });
+  const items = host.getByRole("region", { name: "Pending edits · 2" }).getByRole("listitem");
+  await expectPinOn(page, mend, row("Mend the gate"));
+  await expectPinOn(page, count, row("Count the seedlings"));
+
+  // Started over, the page has two rows again, and the added one isn't there.
+  await host.getByRole("button", { name: "Restart page" }).click();
+  await expect(row("Count the seedlings")).toHaveCount(0);
+  await expectPinOn(page, mend, row("Mend the gate"));
+  await expect(count).toHaveCount(0);
+  await expect(items.nth(1)).toHaveText(`2The row “Count the seedlings”Say how many${LOST}`);
+  await expect(items.first()).toHaveText("1The row “Mend the gate”Do this first");
+
+  // Drawn again, it has its pin again, and the other row's pin moves down with its row.
+  await add.click();
+  await expectPinOn(page, count, row("Count the seedlings"));
+  await expectPinOn(page, mend, row("Mend the gate"));
+  await expect(host.getByText(LOST)).toHaveCount(0);
+});
+
+test("#3902 a part with a name of its own is found with another amount once the page starts over, and one without isn't", async ({
+  page,
+}) => {
+  await budgetOn(page, "Eskdale");
+  const { host, surface, left } = sheet(page);
+  const summary = surface.locator("#summary");
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, summary, "In euros");
+  await markOn(page, surface.locator("figure").filter({ hasText: "Left to spend" }), "Larger");
+  await host.getByRole("button", { name: "Restart page" }).click();
+  await expect(left).toHaveText(BUDGET.left.off);
+  await expect(summary).toHaveText(BUDGET.summary.off);
+  await expectPinOn(page, host.getByRole("img", { name: /^Edit 1, / }), summary);
+  const items = host.getByRole("region", { name: "Pending edits · 2" }).getByRole("listitem");
+  await expect(items.nth(1)).toContainText(LOST);
+  await expect(items.first()).not.toContainText(LOST);
+  await expect(host.getByRole("img", { name: /^Edit 2, / })).toHaveCount(0);
+});
+
+test("#3902 a pin never goes to a part that has the marked one's name, equal words or place, but isn't it", async ({
+  page,
+}) => {
+  await askNew(page, "Muncaster", ASK_SEASON);
+  const { host, surface } = sheet(page);
+  const gate = surface.locator("li").filter({ hasText: "Mend the gate" });
+  const weed = surface.locator("li").filter({ hasText: "Weed a bed" });
+  const pin = (n: number) => host.getByRole("img", { name: new RegExp(`^Edit ${n}, `) });
+  const items = host.getByRole("region", { name: /^Pending edits/ }).getByRole("listitem");
+  await expect(weed).toHaveCount(2, { timeout: 30_000 });
+  await turnOver(page, "Muncaster");
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, gate, "Do this first");
+  await markOn(page, weed.nth(1), "Say which");
+  await host.getByRole("button", { name: "Done marking" }).click();
+  await expectPinOn(page, pin(2), weed.nth(1));
+
+  // The row with the gate's old name has another job now. One of the equal rows is gone, and
+  // nothing says which.
+  await surface.getByRole("button", { name: "Next week" }).click();
+  await expect(weed).toHaveCount(1);
+  await expectPinOn(page, pin(1), gate);
+  await expect(items.nth(1)).toContainText(LOST);
+  await expect(pin(2)).toHaveCount(0);
+
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, surface.getByText("Task 2"), "Give it a name");
+  await markOn(page, surface.getByText("The gate is shut until Friday"), "Say why");
+  // Started over, the first week is back: both equal rows, another task, and the gate open.
+  await host.getByRole("button", { name: "Restart page" }).click();
+  await expect(weed).toHaveCount(2);
+  await expectPinOn(page, pin(1), gate);
+  await expectPinOn(page, pin(2), weed.nth(1));
+  await expectPinOn(page, pin(4), surface.getByText("The gate is open until Friday"));
+  await expect(items.nth(2)).toContainText(LOST);
+  await expect(pin(3)).toHaveCount(0);
+});
+
 test("#3866 a note being written is there again after another conversation", async ({ page }) => {
   await budgetOn(page, "Quillon");
   const { host, note } = sheet(page);
@@ -590,6 +742,9 @@ test("#3866 Apply sends only the notes added, and the one being written is there
   await expect(note).toHaveValue(UNSENT);
   await expect(add).toBeEnabled();
 
+  // The next request is a turn of its own, never one the last turn takes in.
+  await turnOver(page, "Silverbrook");
+
   // A reply with no page.
   next = "no page";
   await host.getByRole("button", { name: "Apply 1 edit" }).click();
@@ -625,6 +780,82 @@ async function expectNoMarks(page: Page) {
   await expect(host.getByRole("img", { name: /^Edit / })).toHaveCount(0);
   await expect(host.locator(".page-mark-outline[data-chosen]")).toHaveCount(0);
 }
+
+/**
+ * Once a page has stopped, holds what each page after it draws until `letStart`: its frame is there
+ * with nothing in it yet, as on a slow machine.
+ */
+async function holdStarts(page: Page) {
+  await page.addInitScript(() => {
+    if (window === parent) {
+      let stopped = false;
+      window.addEventListener("message", ({ data, source }) => {
+        if (!data?.clawtratePage) return;
+        if (data.error) stopped = true;
+        if (data.listening && stopped) (source as Window).postMessage({ holdStart: true }, "*");
+      });
+      return;
+    }
+    let held = false;
+    const waiting: (() => void)[] = [];
+    window.addEventListener("message", ({ data }) => {
+      if (data?.holdStart) held = true;
+      if (!data?.letStart) return;
+      held = false;
+      for (const go of waiting.splice(0)) go();
+    });
+    const Real = window.Worker;
+    window.Worker = class extends Real {
+      constructor(...args: ConstructorParameters<typeof Worker>) {
+        super(...args);
+        // Before the display's own listener. An answer to "still there?" passes.
+        this.addEventListener("message", (event) => {
+          if (!held || event.data?.pong) return;
+          event.stopImmediatePropagation();
+          waiting.push(() =>
+            this.dispatchEvent(new MessageEvent("message", { data: event.data as unknown })),
+          );
+        });
+      }
+    };
+  });
+}
+const letStart = (page: Page) =>
+  page.evaluate(() => {
+    for (const frame of document.querySelectorAll("iframe"))
+      frame.contentWindow?.postMessage({ letStart: true }, "*");
+  });
+
+test("#4287: a revision that doesn't start leaves Apply where it was while the version before it starts again, and it can be pressed", async ({
+  page,
+}) => {
+  await holdStarts(page);
+  await budgetOn(page, "Kirkoswald");
+  const { host, title, status } = sheet(page);
+  const height = async () => (await host.locator(".interactive-content").boundingBox())?.height;
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, title, "Shorter, please.");
+  await host.getByRole("button", { name: "Done marking" }).click();
+  const drawn = await height();
+  next = "broken";
+  await host.getByRole("button", { name: "Apply 1 edit" }).click();
+  await letGo();
+  await turnOver(page, "Kirkoswald");
+  await host.scrollIntoViewIfNeeded();
+  await expect(status).toHaveText(
+    "The revised page didn't start. This is the last version that worked.",
+    { timeout: 30_000 },
+  );
+  // The version before it hasn't drawn anything yet, and keeps its room.
+  await expect(title).toHaveCount(0);
+  await expect.poll(height).toBe(drawn);
+  next = "no page";
+  await host.getByRole("button", { name: "Apply 1 edit" }).click();
+  await expect(status).toHaveText("No revised page came back. Your edits are still here.");
+  await letStart(page);
+  await expect(title).toHaveText(BUDGET.title);
+  await expect.poll(height).toBe(drawn);
+});
 
 test("#3866 the next note goes on being written while the revision arrives, and is then sent once, without the first", async ({
   page,
@@ -968,15 +1199,15 @@ test("#3866 an edit applied again after a send never confirmed stays the person'
   await expect(apply).toBeEnabled();
 });
 
+type ReadAnswer = "gone" | "failed" | "pass";
 /**
  * The page's bridge socket, tapped before it opens: once `first` names the page, each read of
  * another version is answered as `answer` says at that moment, "pass" letting it through.
  */
-async function readRevisionsAs(
-  page: Page,
-  answer: () => "gone" | "failed" | "pass",
-  first: () => string,
-) {
+const readRevisionsAs = (page: Page, answer: () => ReadAnswer, first: () => string) =>
+  readVersionsAs(page, (version) => (first() === "" || version === first() ? "pass" : answer()));
+/** The same for every version's read, by its id. */
+async function readVersionsAs(page: Page, answer: (version: string) => ReadAnswer) {
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => {
@@ -985,9 +1216,8 @@ async function readRevisionsAs(
         command?: { type: string; artifactId?: string };
       };
       const read = sent.command?.type === "readChatFile" ? sent.command.artifactId : undefined;
-      const now = answer();
-      if (read === undefined || first() === "" || read === first() || now === "pass")
-        return server.send(message);
+      const now = read === undefined ? "pass" : answer(read);
+      if (now === "pass") return server.send(message);
       const value =
         now === "gone"
           ? { status: "failed", message: "This file is gone.", gone: true }
@@ -1060,6 +1290,142 @@ test("#4210: an answering page whose read only failed keeps Applying, and Try ag
   await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
   await expect(status).toHaveText("1 edit applied.");
   await expect(host.getByRole("region", { name: /^Pending edits/ })).toHaveCount(0);
+});
+
+test("#4210: an answering page that was gone and can be read again applies the edits it holds", async ({
+  page,
+}) => {
+  let first = "";
+  let read: ReadAnswer = "gone";
+  await readRevisionsAs(
+    page,
+    () => read,
+    () => first,
+  );
+  await budgetOn(page, "Corbridge");
+  const { host, title, status } = sheet(page);
+  first = (await host.getAttribute("data-page"))!;
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, title, "Shorter, please.");
+  next = "revise";
+  await host.getByRole("button", { name: "Apply 1 edit" }).click();
+  await letGo();
+  await turnOver(page, "Corbridge");
+  await host.scrollIntoViewIfNeeded();
+  await expect(host.getByRole("button", { name: "Apply 1 edit" })).toBeEnabled();
+  read = "pass";
+  await host.getByTestId("handed-note").getByRole("button", { name: "Try again" }).click();
+  await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
+  await expect(status).toHaveText("1 edit applied.");
+  await expect(host.getByRole("region", { name: /^Pending edits/ })).toHaveCount(0);
+});
+
+test("#4210: a chat opened again whose page's latest versions can't be read shows the last one that can, with its line and Try again", async ({
+  page,
+}) => {
+  let reads: string[] = [];
+  let refused: Record<string, ReadAnswer> = {};
+  await readVersionsAs(page, (version) => {
+    reads.push(version);
+    return refused[version] ?? "pass";
+  });
+  await budgetOn(page, "Haltwhistle");
+  const { host, title, left, note: field } = sheet(page);
+  const name = host.locator(".interactive-title");
+  const line = host.getByTestId("handed-note");
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, title, "Shorter, please.");
+  await title.click();
+  await field.fill(UNSENT);
+  // A second version with a name of its own, then a third.
+  for (const [ask, called] of [
+    [ASK_RENAMED, RENAMED],
+    [ASK_AGAIN, BUDGET.title],
+  ] as const) {
+    await askInChat(page, ask);
+    await turnOver(page, "Haltwhistle");
+    await host.scrollIntoViewIfNeeded();
+    await expect(name).toHaveText(called, { timeout: 30_000 });
+    await expect(title).toHaveText(REVISED_BUDGET.title);
+  }
+  const versions = [...new Set(reads)];
+  expect(versions).toHaveLength(3);
+  const [a, a2, a3] = versions as [string, string, string];
+  const reopen = async () => {
+    await showTask(page, "Haltwhistle", "Plant swap");
+    await expect(host).toHaveCount(0);
+    await showTask(page, "Haltwhistle", "Seedling budget");
+    await host.scrollIntoViewIfNeeded();
+  };
+
+  refused = { [a3]: "failed" };
+  await reopen();
+  await expect(name).toHaveText(RENAMED);
+  await expect(title).toHaveText(REVISED_BUDGET.title);
+  await expect(line).toHaveText(
+    `Couldn't open ${BUDGET.title}.html. The engine didn't answer.Try again`,
+  );
+
+  // Two that can't be read, one of them gone: the first is drawn, and can be used.
+  refused = { [a3]: "gone", [a2]: "failed" };
+  await reopen();
+  await expect(title).toHaveText(BUDGET.title);
+  await expect(line).toHaveText(`Couldn't open ${BUDGET.title}.html. This file is gone.Try again`);
+  await expect(host.getByRole("region", { name: "Pending edits · 1" })).toBeVisible();
+  await expect(field).toHaveValue(UNSENT);
+  await expect(left).toHaveText(BUDGET.left.off);
+  // Try again reads the ones in between again too: the newest that can be read is drawn.
+  refused = { [a3]: "gone" };
+  await line.getByRole("button", { name: "Try again" }).click();
+  await expect(name).toHaveText(RENAMED);
+  await expect(line).toContainText("This file is gone.");
+  // None can be read: only the line is there. Then the latest can, and it alone is drawn.
+  refused = { [a]: "failed", [a2]: "failed", [a3]: "failed" };
+  reads = [];
+  await reopen();
+  await expect.poll(() => [...new Set(reads)]).toEqual([a3, a2, a]);
+  await expect(line).toHaveCount(1);
+  await expect(host.locator("iframe")).toHaveCount(0);
+  refused = {};
+  await line.getByRole("button", { name: "Try again" }).click();
+  await expect(name).toHaveText(BUDGET.title);
+  await expect(title).toHaveText(REVISED_BUDGET.title);
+  await expect(line).toHaveCount(0);
+  await expect(host.getByRole("region", { name: "Pending edits · 1" })).toBeVisible();
+  await expect(field).toHaveValue(UNSENT);
+});
+
+test("#4210: a revision that doesn't start leaves the version before it drawn, as the person had it, also when that one can't be read again", async ({
+  page,
+}) => {
+  let first = "";
+  const refused: string[] = [];
+  await readVersionsAs(page, (version) => {
+    if (first === "" || version !== first) return "pass";
+    refused.push(version);
+    return "failed";
+  });
+  await budgetOn(page, "Allendale");
+  const { host, title, left, toggle, status } = sheet(page);
+  first = (await host.getAttribute("data-page"))!;
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, title, "Shorter, please.");
+  await host.getByRole("button", { name: "Done marking" }).click();
+  await askInChat(page, ASK_BROKEN);
+  await turnOver(page, "Allendale");
+  await host.scrollIntoViewIfNeeded();
+  await expect(status).toHaveText(
+    "The revised page didn't start. This is the last version that worked.",
+    { timeout: 30_000 },
+  );
+  await expect.poll(() => refused.length).toBeGreaterThan(0);
+  await expect(title).toHaveText(BUDGET.title);
+  await expect(left).toHaveText(BUDGET.left.on);
+  await expect(toggle).toBeChecked();
+  await expect(host.getByText("This page stopped working.")).toHaveCount(0);
+  await expect(host.getByTestId("handed-note")).toHaveCount(0);
+  await expect(host.getByRole("button", { name: "Apply 1 edit" })).toBeEnabled();
+  await expect(host.getByRole("img", { name: /^Edit 1, The heading/ })).toBeVisible();
 });
 
 /** The part of an element that is really drawn, cut by whatever cuts it; null when none is. */

@@ -7,7 +7,7 @@ import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { googleAccounts, type GoogleUse } from "../src/connections/accounts.ts";
-import { connectedAccounts, mailNotYours } from "../src/connections/record.ts";
+import { connectedAccounts, ConnectionPerson, mailNotYours } from "../src/connections/record.ts";
 import { briefOf } from "../src/devices/brief.ts";
 import {
   botEffectHandlers,
@@ -1658,6 +1658,29 @@ it("#4018: a Disconnect confirmed while another account change runs says to wait
   }
   expect(await first).toEqual({ outcome: "disconnected" });
   expect(await next.confirm()).toEqual({ outcome: "disconnected" });
+});
+
+it("#4018: an account with no confirmed identity sends nothing, and the bot hears it can only be disconnected", async () => {
+  const s = await setup();
+  const { receipt } = s.commit("connection.record", {
+    provider: "google",
+    address: HARBOUR,
+    state: "connected",
+    scopes: ["gmail.readonly", "gmail.compose"],
+    connectedAt: 600,
+    connectedBy: new ConnectionPerson(),
+  });
+  expect(receipt.status).toBe("accepted");
+  const harbour = s.record.view((view) => view.connectionFor(HARBOUR))!.id;
+  // Set on the bare record, as one kept from before the identity check. The engine refuses it now.
+  expect(s.grant("ask", "send", "ada", harbour).status).toBe("accepted");
+  const { call } = await s.working();
+  expect(await call({ ...note, account: HARBOUR })).toEqual({
+    text: `The identity of ${HARBOUR} is not confirmed, so it can't be used. The owner can only disconnect it.`,
+    error: true,
+  });
+  expect(s.history(harbour)).toEqual([{ capability: "send", outcome: "blocked", count: 0 }]);
+  expect(s.fake.sent).toHaveLength(0);
 });
 
 it("#4018: a Disconnect question with one waiting email names its bot and subject, and nothing else of it", async () => {

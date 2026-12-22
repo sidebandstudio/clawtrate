@@ -184,21 +184,23 @@ export function useHandedText(
   const tooLarge = file.sizeBytes !== null && file.sizeBytes > MAX_DRAWN_PAGE_BYTES;
   const [held, setHeld] = useState<{ on: string; id: string; read: HandedRead } | null>(null);
   const [attempt, setAttempt] = useState(0);
+  // What was read before Try again is no answer to it.
+  const asked = on === null ? null : `${on}\n${attempt}`;
   // The connection, attempt and file whose read has finished: a block back on screen isn't read
   // again, and another file in its place (a page's revision) is.
   const settled = useRef<string | null>(null);
   const artifactId = file.artifactId;
   useEffect(() => {
-    if (tooLarge || !artifactId || !onScreen || on === null) return;
-    const key = `${on}\n${attempt}\n${artifactId}`;
+    if (tooLarge || !artifactId || !onScreen || asked === null) return;
+    const key = `${asked}\n${artifactId}`;
     if (settled.current === key) return;
     let current = true;
     const settle = (next: HandedRead) => {
       if (!current) return;
       settled.current = key;
-      setHeld({ on, id: artifactId, read: next });
+      setHeld({ on: asked, id: artifactId, read: next });
     };
-    setHeld({ on, id: artifactId, read: { status: "loading" } });
+    setHeld({ on: asked, id: artifactId, read: { status: "loading" } });
     readHanded(bridge, taskKey, artifactId, row).then(settle, (error: unknown) =>
       settle({
         status: "failed",
@@ -209,13 +211,13 @@ export function useHandedText(
     return () => {
       current = false;
     };
-  }, [bridge, taskKey, artifactId, tooLarge, onScreen, attempt, on, row]);
+  }, [bridge, taskKey, artifactId, tooLarge, onScreen, asked, row]);
   const read: HandedRead =
     from === "elsewhere"
       ? { status: "unreadable" }
       : tooLarge
         ? { status: "too-large", bytes: file.sizeBytes! }
-        : held !== null && held.on === on && held.id === artifactId
+        : held !== null && held.on === asked && held.id === artifactId
           ? held.read
           : { status: "waiting" };
   return [read, () => setAttempt((n) => n + 1), shownStamp(connection)];

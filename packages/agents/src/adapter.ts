@@ -509,6 +509,11 @@ export interface RequestEvent {
   readonly options: readonly RequestOption[];
   readonly status: RequestStatus;
   readonly action?: RequestAction;
+  /**
+   * The work item an approval is for, by the id its `work_item` events carry, when the program
+   * names it: Codex's command or file change, Claude Code's tool call.
+   */
+  readonly itemId?: string;
 }
 
 /** The most usage windows kept for a subscription, including before a session has a listener. */

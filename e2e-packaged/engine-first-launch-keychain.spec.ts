@@ -21,6 +21,7 @@ import {
   closeSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readdirSync,
   readFileSync,
@@ -44,7 +45,7 @@ import {
   type EngineSocket,
 } from "../packages/engine-client/src/index.ts";
 import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
-import { ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
+import { backgroundEngineHome, ON_ENGINE } from "../apps/desktop/src/engine/mode.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
@@ -392,7 +393,11 @@ function sealedRecords(userData: string): Map<string, Buffer> {
   return records;
 }
 
-/** Another computer's engine in this process: a bot whose agent says `reply` to each message. */
+/**
+ * Another computer's engine in this process: a bot whose agent says `reply` to each message. The
+ * app reaches it at this computer's own address, so it runs in the folder the app looks in, with
+ * the control socket `serve` opens there.
+ */
 async function pairedComputer(home: string, secret: string, reply: string) {
   const engine = await startEngine({
     home,
@@ -404,6 +409,7 @@ async function pairedComputer(home: string, secret: string, reply: string) {
       ]),
     ),
     env: {},
+    control: { platform: process.platform },
     computer: { host: "keychain-check-studio", os: "macOS 26.1", arch: "arm64" },
   });
   expect(FORBIDDEN_PORTS.includes(engine.port), "the paired computer's port").toBe(false);
@@ -585,13 +591,13 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
   const question = `Remote question ${mark}`;
   const reply = `Remote reply ${mark}`;
   const remoteBot = `Studio ${mark}`;
-  const parent = join(run, "keychain-reopen");
-  mkdirSync(parent);
+  // Short, as a control socket's path has a limit.
+  const parent = mkdtempSync("/private/tmp/ck-");
   const written = writeSandbox({ instance: INSTANCE, parent });
   // The one absolute data folder of the whole sequence.
   const profile = { userData: realpathSync.native(written.appData), sandbox: written.file };
   const secret = ownerSecret();
-  const studioHome = join(parent, "studio-home");
+  const studioHome = backgroundEngineHome("sandbox", profile.userData, homedir);
   let studio: Awaited<ReturnType<typeof pairedComputer>> | undefined;
   let key = "";
   let problems: string[] = [];

@@ -1168,8 +1168,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * Puts back what a bot's own change `changeId` of what the bot `botId` runs on replaced, in the
-   * one `bot.update` that change was, while the bot still runs on all of what it set; its line
-   * says so. A bot made under that id after the change is another bot: nothing of it is undone.
+   * one `bot.update` that change was, while the bot still runs on all of what it set and nothing
+   * chose any of it since; its line says so. A bot made under that id after the change is another
+   * bot: nothing of it is undone.
    */
   "bot.runs-on.undo": (state, command, newId) =>
     decide(() => {
@@ -1186,6 +1187,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (row.botSequence > found!.sequence) return { refused: RUNS_ON_NOTHING_TO_UNDO };
       const { from, to } = shown;
       if (
+        shown.replacedBy !== undefined ||
         row.agent !== to.agent ||
         row.subscription !== to.subscriptionId ||
         row.model !== to.modelId ||
@@ -1427,6 +1429,9 @@ function setColumns(db: DatabaseSync, id: string, set: Payload, sequence: number
 /** The bot's tasks, for the statements that clear them. */
 const TASKS = "SELECT id FROM tasks WHERE bot_id = ?";
 
+/** What a bot's move sets: a write of any of them chose what the bot runs on again. */
+const MOVED = ["agent", "subscription", "model", "effort"];
+
 /**
  * Marks the lines of the bot's own changes to its effort and fast mode (`bots/run-settings.ts`)
  * that the write `commandId` of `set` comes after, so their Undo never replaces it, even once the
@@ -1447,6 +1452,29 @@ function markReplaced(db: DatabaseSync, id: string, set: Payload, commandId: str
          AND json_extract(line_json, '$.replacedBy') IS NULL`,
     ).run(commandId, id, setting);
   }
+  if (MOVED.some((setting) => setting in set)) markMovesReplaced(db, id, commandId);
+}
+
+/**
+ * Marks the lines that moved the bot `id`, in whichever bot's task, as `markReplaced` marks its
+ * effort's. One marked by a change of the bot's own effort that isn't undone is marked by this
+ * write instead: taking that effort back would not take this write back.
+ */
+function markMovesReplaced(db: DatabaseSync, id: string, commandId: string): void {
+  db.prepare(
+    `UPDATE messages SET line_json = json_set(line_json, '$.replacedBy', ?)
+     WHERE line_json IS NOT NULL
+       AND json_extract(line_json, '$.kind') = 'runs-on-changed'
+       AND json_extract(line_json, '$.botId') = ?
+       AND json_extract(line_json, '$.undone') = 0
+       AND (json_extract(line_json, '$.replacedBy') IS NULL
+         OR json_extract(line_json, '$.replacedBy') IN (
+           SELECT json_extract(line_json, '$.changeId') FROM messages
+           WHERE line_json IS NOT NULL
+             AND json_extract(line_json, '$.kind') = 'run-setting-changed'
+             AND json_extract(line_json, '$.botId') = ?
+             AND json_extract(line_json, '$.undone') = 0))`,
+  ).run(commandId, id, id);
 }
 
 /**
@@ -1523,6 +1551,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     );
   },
   "bot.subscribed"(db, event) {
+    markMovesReplaced(db, String(event.payload.botId), event.commandId);
     db.prepare("UPDATE bots SET subscription = ?, subscription_chosen = 1 WHERE id = ?").run(
       String(event.payload.subscription),
       String(event.payload.botId),

@@ -191,8 +191,22 @@ function listModels(agent: BotAgent, listed: readonly ShellModel[]): CatalogMode
   ];
 }
 
+/**
+ * The levels the bot's model offers now, as the engine reads them for Undo of its effort (`modelOf`
+ * in its `bots/run-settings.ts`): none for a model its list doesn't have. Undefined where the
+ * engine doesn't look at its agent.
+ */
+function levelsOf(bot: ShellBot, shell: Shell): string[] | undefined {
+  const looked = shell.agents?.some((each) => each.agent === bot.agent) === true;
+  const models =
+    subscriptionModels(bot, shell.subscriptions) ?? (looked ? agentModels(bot.agent, shell) : null);
+  if (models === null) return undefined;
+  return models.find((each) => each.id === (bot.model ?? DEFAULT_MODEL))?.levels ?? [];
+}
+
 /** A bot's binding: the account of its subscription, and its model or the agent's default. */
-function bindingOf(bot: ShellBot, accounts: readonly GatewayAccount[]): BotBinding {
+function bindingOf(bot: ShellBot, accounts: readonly GatewayAccount[], shell: Shell): BotBinding {
+  const levels = levelsOf(bot, shell);
   const account = accountIdOf({ agent: bot.agent, id: bot.subscription });
   const model = bot.model ?? DEFAULT_MODEL;
   return {
@@ -206,6 +220,7 @@ function bindingOf(bot: ShellBot, accounts: readonly GatewayAccount[]): BotBindi
     suffixLost: false,
     accountMissing: !accounts.some((each) => each.id === account),
     effort: bot.effort,
+    ...(levels === undefined ? {} : { levels }),
     fast: bot.fast,
     order: null,
     evidence: unreadEvidence,
@@ -245,7 +260,7 @@ export function foldAccounts(
   const models = agents.flatMap((agent) => agentModels(agent, shell));
   const bindings = keepBindings(
     held.bindings,
-    shownBots(shell).map((bot) => bindingOf(bot, accounts)),
+    shownBots(shell).map((bot) => bindingOf(bot, accounts, shell)),
   );
   const next: AccountsState = {
     ...held,

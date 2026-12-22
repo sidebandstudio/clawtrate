@@ -622,7 +622,8 @@ export type TaskLine =
    * `runs-on-changed`: the task's bot moved the bot `botId` (itself or another, named `bot` then,
    * one line) from what it ran on (`from`) to `to`, with its `set_bot_model` tool, in the one
    * `bot.update` the bot's settings send. `bot.runs-on.undo` naming `changeId` puts `from` back
-   * while the bot still runs on `to`; `undone` once it has.
+   * while the bot still runs on `to` and no newer change of it stands; `undone` once it has.
+   * `replacedBy` is the engine's own, as on `run-setting-changed`.
    */
   | {
       kind: "runs-on-changed";
@@ -632,6 +633,7 @@ export type TaskLine =
       from: RunsOnLine;
       to: RunsOnLine;
       undone: boolean;
+      replacedBy?: string;
     }
   /**
    * `subscription-checked`: the task's bot signed in the agent `agent`'s subscription (`signed-in`,
@@ -1296,6 +1298,11 @@ export interface AgentRequest {
   answeredAt?: number;
   /** An approval open when the engine restarted, which the restart closed. */
   closedByRestart?: true;
+  /**
+   * The work item an approval is for (`WorkItem.id` in the same turn), when its agent named it:
+   * Codex's command or file change, Claude Code's tool call. None on any other request.
+   */
+  itemId?: string;
 }
 
 /**
@@ -2105,6 +2112,21 @@ export interface ShellTask extends Task {
    * doesn't wait, and from an engine before it.
    */
   asking?: ShellAsking;
+  /**
+   * While it waits, runs or is queued: every request of it still open, oldest first, empty when
+   * none is. Absent at any other time, from an engine before it, and when it has more open than
+   * `OPEN_REQUESTS_MAX`: a request it doesn't list may still be open.
+   */
+  openRequests?: ShellOpenRequest[];
+}
+
+/** The most open requests a task's `openRequests` lists; past it the list is left out. */
+export const OPEN_REQUESTS_MAX = 16;
+
+/** An open request of a task, by its id and its turn's, as `request.answer` names it. */
+export interface ShellOpenRequest {
+  requestId: string;
+  turnId: string;
 }
 
 /** The longest request words a waiting task's `asking` carries, one line, cut at a word. */
@@ -2474,11 +2496,22 @@ export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
  * keeps Undo too. A client reads this, never the sentence; one that knows no kind reads the
  * sentence as before.
  */
-type ConnectionRefusal = "group-unavailable" | "account-mismatch" | "identity-unavailable";
+export type ConnectionRefusal =
+  | "group-unavailable"
+  | "account-mismatch"
+  | "identity-unavailable"
+  // A fresh Connect verified the subject of an account already kept.
+  | "already-connected"
+  // Consent came back with no permission a bot could use. Both keep an older client's sentence.
+  | "nothing-granted";
 export type RefusalKind = "active-run" | "undo-blocked" | "undo-unfinished" | ConnectionRefusal;
 export function isConnectionRefusal(kind: unknown): kind is ConnectionRefusal {
   return (
-    kind === "group-unavailable" || kind === "account-mismatch" || kind === "identity-unavailable"
+    kind === "group-unavailable" ||
+    kind === "account-mismatch" ||
+    kind === "identity-unavailable" ||
+    kind === "already-connected" ||
+    kind === "nothing-granted"
   );
 }
 
@@ -2572,7 +2605,8 @@ export type ServerFrame =
    */
   | { t: "result"; id: string; ok: false; reason: string; taskId?: string; kind?: RefusalKind }
   | { t: "answer"; id: string; ok: true; value: unknown }
-  | { t: "answer"; id: string; ok: false; reason: string; kind?: string }
+  /** `connectionId`: with `already-connected`, the id of the account row already kept. */
+  | { t: "answer"; id: string; ok: false; reason: string; kind?: string; connectionId?: string }
   | ({ t: "shell" } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
   | {

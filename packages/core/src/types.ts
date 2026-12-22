@@ -523,6 +523,12 @@ export type Task = {
    */
   asking?: TaskAsking;
   /**
+   * On the engine, while it waits, runs or is queued: the id of every request of it still open,
+   * each as `asking.requestId` names one. Absent at any other time, and from an engine that
+   * doesn't list them all: then a request it doesn't name may still be open.
+   */
+  openRequests?: string[];
+  /**
    * The gateway's explicit unread marker (`markedUnreadAt`), or null when it has
    * none: a read made on opening names it, so it never clears a newer "Mark as unread".
    */
@@ -1449,7 +1455,8 @@ export type EngineLine =
    * it had or the effort menu showed then (`from`) to `to`, or turned its own fast mode off
    * (`fast`, with neither); `undoRunSetting` naming `changeId` puts back what was there. `undone`
    * once the record says so: `from` is then the level that applies since, left out where its model
-   * offers none.
+   * offers none. `back` is the level Undo sets, left out where none was set: the engine refuses one
+   * the bot's model doesn't offer (`BotBinding`'s `levels`).
    */
   | {
       kind: "run-setting-changed";
@@ -1458,6 +1465,7 @@ export type EngineLine =
       setting: "effort" | "fast";
       from?: string;
       to?: string;
+      back?: string;
       undone: boolean;
     };
 

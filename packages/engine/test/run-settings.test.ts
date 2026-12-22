@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { botEffectHandlers } from "../src/index.ts";
+import { RUNS_ON_CHANGED_SINCE } from "../src/bots/record.ts";
 import { effortGoneRefusal } from "../src/bots/run-settings.ts";
 import { SETTING_CHANGED_SINCE, SETTING_NOTHING_TO_UNDO } from "../src/bots/own-settings.ts";
 import { setEffort, setFastMode } from "../src/tools/run-settings.ts";
@@ -557,6 +558,72 @@ describe("Undo of a bot's own effort and fast mode", () => {
     expect(u.undo(u.changeOf(1)).receipt.status).toBe("accepted");
     u.commit("bot.update", { botId: "pip", effort: "high" });
     expect(u.undo(u.changeOf(0)).receipt).toMatchObject({ error: SETTING_CHANGED_SINCE });
+  });
+
+  /** Pip, moved by its own tool from opus at Medium to sonnet at Low, and Undo of that move. */
+  const movedPip = () => {
+    const s = own();
+    const move = { botId: "pip", model: "sonnet", effort: "low", by: "bot", taskId: s.taskId };
+    s.record.commit({ id: "effect:move", kind: "bot.update", payload: move, at: 5500 });
+    expect(s.pip()).toMatchObject({ model: "sonnet", effort: "low" });
+    const undoMove = () =>
+      s.commit("bot.runs-on.undo", { botId: "pip", changeId: "effect:move" }).receipt;
+    return { ...s, undoMove };
+  };
+  const MOVED_SINCE = { status: "refused", error: RUNS_ON_CHANGED_SINCE };
+
+  it("#4279: Undo of a bot's move is refused once the person chose since, even the very level or model it had set", () => {
+    const newer: Record<string, Record<string, unknown>[]> = {
+      "another level and back": [{ effort: "medium" }, { effort: "low" }],
+      "the same level, chosen": [{ effort: "low" }],
+      "another model and back": [
+        { model: "opus", effort: "low" },
+        { model: "sonnet", effort: "low" },
+      ],
+      "the same subscription, chosen": [{ subscription: "claude" }],
+    };
+    for (const [what, changes] of Object.entries(newer)) {
+      const s = movedPip();
+      for (const change of changes)
+        expect(s.commit("bot.update", { botId: "pip", ...change }).receipt.error, what).toBeNull();
+      expect(s.undoMove(), what).toMatchObject(MOVED_SINCE);
+      expect(s.pip(), what).toMatchObject({ model: "sonnet", effort: "low" });
+      expect(s.lines()[0], what).toMatchObject({ undone: false });
+    }
+    // Fast mode is no part of a move.
+    const fast = movedPip();
+    fast.commit("bot.update", { botId: "pip", fast: true });
+    expect(fast.undoMove().status).toBe("accepted");
+    expect(fast.pip()).toMatchObject({ model: "opus", effort: "medium", fast: true });
+  });
+
+  it("#4279: a bot's move is undone once its own newer change of effort is taken back, but never past the person's", async () => {
+    // With the marks, and as an engine from before them left the lines.
+    for (const marked of [true, false]) {
+      const s = movedPip();
+      await s.run(setEffort, { effort: "high" });
+      if (!marked) s.unmark();
+      expect(s.undoMove()).toMatchObject(MOVED_SINCE);
+      expect(s.undo(s.changeOf(1)).receipt.status).toBe("accepted");
+      expect(s.undoMove().status).toBe("accepted");
+      expect(s.pip()).toMatchObject({ model: "opus", effort: "medium" });
+    }
+    // The person picks another model, then this one again, at the bot's level: its change of effort
+    // can still be undone, and the move before it can't.
+    const t = movedPip();
+    await t.run(setEffort, { effort: "high" });
+    for (const model of ["opus", "sonnet"])
+      t.commit("bot.update", { botId: "pip", model, effort: "high" });
+    expect(t.undo(t.changeOf(1)).receipt.status).toBe("accepted");
+    expect(t.pip()).toMatchObject({ model: "sonnet", effort: "low" });
+    expect(t.undoMove()).toMatchObject(MOVED_SINCE);
+    // The same after two changes of effort, both taken back.
+    const u = movedPip();
+    for (const effort of ["high", "medium"]) await u.run(setEffort, { effort });
+    u.commit("bot.update", { botId: "pip", model: "sonnet", effort: "medium" });
+    for (const index of [2, 1]) expect(u.undo(u.changeOf(index)).receipt.status).toBe("accepted");
+    expect(u.pip()).toMatchObject({ model: "sonnet", effort: "low" });
+    expect(u.undoMove()).toMatchObject(MOVED_SINCE);
   });
 
   it("#3873: Undo never sets an effort the bot's model no longer offers", async () => {
