@@ -12,6 +12,7 @@ import {
   type EngineClient,
   type EngineSocket,
 } from "@clawtrate/engine-client";
+import type { Transport } from "@clawtrate/machines";
 import {
   chmodSync,
   existsSync,
@@ -19,6 +20,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -39,6 +41,7 @@ import {
   withOtherComputer,
   type KeptComputer,
 } from "../src/host/other-computer.ts";
+import { withMachines } from "../src/host/machines.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { dialSameComputer } from "../src/host/same-computer.ts";
 import {
@@ -97,6 +100,8 @@ function mac() {
     own: join(run, "own"),
     notes: join(run, "notes"),
     kept: join(run, "kept"),
+    /** A made-up home folder of the person's, never the real one. */
+    person: join(run, "person"),
   };
 }
 type Mac = ReturnType<typeof mac>;
@@ -216,6 +221,7 @@ async function start(
   });
   const here = await openThisMac({
     home: at.home,
+    personHome: at.person,
     own: at.own,
     notes: at.notes,
     store: sealedComputerStore(at.kept, fakeBox()),
@@ -1360,7 +1366,7 @@ describe("each state the background engine can be in", () => {
     await close();
     const stopped = await start(at, { retryFirstMs: 60_000 });
     expect(stopped.here.status()).toEqual({
-      engine: { state: "stopped" },
+      engine: { state: "stopped", service: false, launcher: false },
       joined: true,
       offer: null,
     });
@@ -1371,6 +1377,45 @@ describe("each state the background engine can be in", () => {
     const gone = await start({ ...at, home: join(at.run, "x") }, { retryFirstMs: 60_000 });
     expect(gone.here.status()).toEqual({ engine: { state: "gone" }, joined: true, offer: null });
     expect(existsSync(at.own)).toBe(false);
+  });
+
+  it("#4124: a stopped engine says whether this Mac has its service and its program's link, and only that", async () => {
+    const at = mac();
+    const { close } = await background(at.home);
+    const first = await start(at);
+    await connected(first.client!);
+    await first.quit();
+    await close();
+    const service = join(at.person, "Library", "LaunchAgents", "dev.clawtrate.engine.plist");
+    const launcher = join(at.person, ".local", "bin", "clawtrate-engine");
+    const facts = async () => {
+      const again = await start(at, { retryFirstMs: 60_000 });
+      const shown = again.here.shown();
+      await again.quit();
+      return { service: shown?.service, launcher: shown?.launcher };
+    };
+    expect(await facts()).toEqual({ service: false, launcher: false });
+    // The two files, unreadable, so a look that opened either would fail.
+    mkdirSync(join(service, ".."), { recursive: true });
+    writeFileSync(service, "", { mode: 0o000 });
+    expect(await facts()).toEqual({ service: true, launcher: false });
+    mkdirSync(join(launcher, ".."), { recursive: true });
+    writeFileSync(launcher, "", { mode: 0o000 });
+    expect(await facts()).toEqual({ service: true, launcher: true });
+    rmSync(service);
+    expect(await facts()).toEqual({ service: false, launcher: true });
+    // A link to nowhere runs nothing, so it isn't there.
+    rmSync(launcher);
+    symlinkSync(join(at.person, "nowhere"), launcher);
+    expect(await facts()).toEqual({ service: false, launcher: false });
+    // Told only while it is stopped.
+    const open = await background(at.home);
+    const opened = await start(at);
+    await connected(opened.client!);
+    expect(opened.here.shown()).not.toHaveProperty("service");
+    expect(opened.here.shown()).not.toHaveProperty("launcher");
+    await opened.quit();
+    await open.close();
   });
 
   it("#4124: a start never waits longer than its limit, whatever the engine does", async () => {
@@ -1464,7 +1509,12 @@ describe("what the windows are told of this Mac's background engine", () => {
     await joined.quit();
     await first.close();
     const windows = await windowsOn(await start(at));
-    expect(told(windows.get())).toEqual({ state: "stopped", app: "on" });
+    expect(told(windows.get())).toEqual({
+      state: "stopped",
+      service: false,
+      launcher: false,
+      app: "on",
+    });
     const again = await background(at.home);
     await until(windows, (state) => told(state)?.state === "open");
     expect(told(windows.get())).toEqual({
@@ -1588,6 +1638,70 @@ describe("what the windows are told of this Mac's background engine", () => {
       });
       expect(started.here.status().engine).toEqual({ state, version });
       expect(told((await windowsOn(started)).get())).toEqual({ state, version, app: "on" });
+    },
+  );
+
+  it.each([
+    ["added by code and in use", "code"],
+    ["added by code and not in use", "code"],
+    ["added over SSH and not in use", "ssh"],
+  ] as const)(
+    "#4124: once the engine removed this app, no list has its bots, with another computer %s",
+    async (how, kind) => {
+      const at = mac();
+      const { owner, devices } = await background(at.home);
+      await createBot(owner, "Otto");
+      const other = await background(join(at.run, "other"));
+      await createBot(other.owner, "Ada");
+      const { code } = (await other.owner.call("device.code.create", {})) as { code: string };
+      const host = `127.0.0.1:${other.port}`;
+      const started = await start(at);
+      await connected(started.client!);
+      const computers = await withOtherComputer({
+        local: await started.here.engine!.started,
+        store: started.here.store,
+        open: (url) => dial(url),
+        deviceName: "Studio Mac",
+        left: started.here.left,
+        background: started.here,
+        revokeWaitMs: 500,
+      });
+      onTestFinished(() => computers.client.stop());
+      let store = computers.client.store;
+      if (kind === "code") {
+        expect(await computers.connect(engineLink(host, code))).toEqual({ kind: "connected" });
+        await until(store, ({ botHomes }) => botHomes?.[1]?.bots.length === 1);
+      } else {
+        // One kept over SSH, with no session left, so nothing dials it: only its place in the list
+        // matters here.
+        const machines = await withMachines({
+          computers,
+          transport: {} as Transport,
+          store: {
+            load: async () => ({
+              name: "office",
+              device: { id: "d-1", token: "" },
+              current: false,
+            }),
+            save: async () => true,
+          },
+          pkg: null,
+          deviceName: "Studio Mac",
+        });
+        onTestFinished(() => machines.close());
+        store = machines.client.store;
+      }
+      const here = () => store.get().botHomes!.find((home) => home.kind === "here")!;
+      await vi.waitFor(() => expect(here().bots.map((bot) => bot.name)).toEqual(["Otto"]));
+      const elsewhere = how === "added by code and in use";
+      if (kind === "code" && !elsewhere) computers.useBotHome(here().id);
+      expect(here().current).toBe(!elsewhere);
+      await owner.call("device.revoke", { deviceId: (await devices())[0]!.id });
+      await until(store, (state) => told(state)?.offer === "device-removed");
+      expect(here()).toMatchObject({ connected: false, ended: true, bots: [], tasksByBot: {} });
+      // The other computer's stay.
+      if (kind === "code")
+        expect(store.get().botHomes![1]!.bots.map((bot) => bot.name)).toEqual(["Ada"]);
     },
   );
 

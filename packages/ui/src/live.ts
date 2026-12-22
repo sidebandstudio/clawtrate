@@ -174,6 +174,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ],
   ["add_subscription", ["add a subscription", "Adding a subscription", "Added a subscription"]],
   ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
+  ["save_gmail_draft", ["save a draft", "Saving a draft", "Saved a draft"]],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
 
@@ -222,8 +223,17 @@ const TITLED: Record<string, [running: string, done: string]> = {
   replace_memory: ["Updating", "Updated"],
 };
 
-/** A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. */
-export type ToolRow = { action: string; running: string; done: string; title: string | null };
+/**
+ * A Clawtrate tool row's words: the verb and the confirmed title, else the verb and object. `failed`,
+ * for a failed call that may have done its work all the same, in place of "Couldn't ‹action›".
+ */
+export type ToolRow = {
+  action: string;
+  running: string;
+  done: string;
+  failed?: string;
+  title: string | null;
+};
 
 /**
  * The Clawtrate tool row of a recognized engine tool that has no row of its own; null for any
@@ -248,16 +258,29 @@ export function clawtrateToolRow(
       done: `Signed in to ${agent}`,
       title: agent,
     };
+  // Who the engine recorded the saved draft is to; an engine from before it kept that says no one.
+  const to = code === "save_gmail_draft" ? titleText(call.engineTitle) : null;
+  // It keeps that on a failed call only when Gmail never said no, so the draft may be there.
+  if (to !== null)
+    return {
+      action,
+      running,
+      done: `${done} to ${to}`,
+      failed: `Tried to ${action} to ${to}`,
+      title: to,
+    };
   const titled = TITLED[code];
   const title = titled ? titleText(call.engineTitle) : null;
-  if (!titled || title === null) return { action, running, done, title: null };
-  const [now, then] = titled;
-  // A save that found its item already there says so: the row made nothing.
-  const said =
-    call.existed === true && (code === "remember" || code === "replace_memory")
+  // A call that found what it makes already there says so: the row made nothing.
+  const said = (made: string) => {
+    if (call.existed !== true) return made;
+    return code === "replace_memory"
       ? "Already remembered"
-      : then;
-  return { action, running: `${now} “${title}”`, done: `${said} “${title}”`, title };
+      : `Already ${made.charAt(0).toLowerCase()}${made.slice(1)}`;
+  };
+  if (!titled || title === null) return { action, running, done: said(done), title: null };
+  const [now, then] = titled;
+  return { action, running: `${now} “${title}”`, done: `${said(then)} “${title}”`, title };
 }
 
 /**
@@ -317,6 +340,7 @@ const TOOL_NOUNS: Record<string, string> = {
   publish_brief: "Your brief",
   propose_brief: "Your brief",
   sign_in_agent: "An agent's sign-in",
+  save_gmail_draft: "A draft",
 };
 
 /** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */
@@ -1366,7 +1390,8 @@ export const REASON_UNDER_DETAILS = "The reason is under Details.";
 
 /**
  * On the engine, a failure of no kind of its own whose message is the engine's line, saying what to
- * do instead: a conversation too long to go on. The program's own words are beside it.
+ * do instead: a conversation too long to go on, or a rule the bot's agent can't be held to. The
+ * program's own words, or that line again, are beside it.
  */
 const saysWhatToDo = (run: Run): boolean =>
   run.error?.kind === "other" && run.error.detail !== undefined;
@@ -1434,10 +1459,13 @@ export function turnErrorOf(
   const engine = connection?.engine === true;
   // No message is known to have started it: said to be for an earlier one, with no Try again.
   const earlier = forEarlierMessage(run, transcript);
-  const notRun =
+  const instead =
+    engine && (ending.kind === "failed" || ending.kind === "not-run") && saysWhatToDo(run);
+  const words =
     ending.kind === "not-run" || ending.kind === "not-started"
       ? notRunWords(ending, bot, earlier, connection)
       : null;
+  const notRun = words && instead ? { ...words, reason: run.error!.message, ways: [] } : words;
   // A message the gateway couldn't run while the task was still being set up is a race of its own
   // (#1314): a second one is no sign that sending again won't help, and says the same.
   const repeated =
@@ -1447,7 +1475,6 @@ export function turnErrorOf(
     repeatedNotRun(run, transcript.runs, transcript.items);
   const cause = ending.kind === "not-run" ? ending.cause : null;
   const busy = engine && ending.kind === "failed" && run.error?.kind === "busy";
-  const instead = engine && ending.kind === "failed" && saysWhatToDo(run);
   // The app's own limit and the gateway's are worded apart: each says who ended the turn.
   const title = notRun
     ? notRun.title
@@ -1466,7 +1493,8 @@ export function turnErrorOf(
       ? retry
       : null;
   const reason = notRun
-    ? cause?.kind === "other" &&
+    ? !instead &&
+      cause?.kind === "other" &&
       namesModel(cause) &&
       (repeated || !resend) &&
       !run.retryGatewayChanged

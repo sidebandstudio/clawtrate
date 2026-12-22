@@ -212,9 +212,10 @@ test.describe("approvals", () => {
       // Rules lists it in words; Remove has the bot ask again.
       await line.getByRole("button", { name: "Rules" }).click();
       const allowed = page.getByTestId("bot-allowed");
-      await expect(allowed.getByRole("listitem")).toHaveText([
-        `Run a command${SPRINKLER.command}Remove`,
-      ]);
+      await expect(allowed.getByRole("listitem")).toHaveText([/^Run a command.*Remove$/u]);
+      await expect(allowed.locator(".b-allowed-call")).toHaveText(SPRINKLER.command);
+      // The engine says when it was allowed: today, in this test.
+      await expect(allowed.locator(".b-allowed-at")).toHaveText(/^\p{L}+ \d+$/u);
       await allowed
         .getByRole("button", { name: `Remove Run a command: ${SPRINKLER.command}` })
         .click();

@@ -213,8 +213,7 @@ const mayUse = (
   );
 
 /** A single turn owns the display. A second call cannot queue input behind a pending approval. */
-export function computerTool(host: ComputerHost | null, name?: string) {
-  const words = computerWords(name);
+export function computerTool(host: ComputerHost | null, name?: () => string | undefined) {
   let owner:
     | {
         botId: string;
@@ -305,6 +304,7 @@ export function computerTool(host: ComputerHost | null, name?: string) {
       "for x,y and drag to to_x,to_y. Scroll by lines. Give keys like cmd+space or enter, or text to type.",
     input,
     async run(args, context) {
+      const words = computerWords(name?.());
       const action = actionOf(args);
       const { record, taskId, botId } = context;
       const turn = record.snapshot(taskId, 1).turns.find((t) => t.status === "running");
@@ -493,7 +493,9 @@ export function computerTool(host: ComputerHost | null, name?: string) {
         "computer.set"({ botId, on }: Payload) {
           const { receipt } = commit("computer.permission", { botId, on });
           // The record refuses a switch only for a bot that is gone or works on another computer.
-          return receipt.status === "refused" ? { refused: words.otherBot } : { value: null };
+          return receipt.status === "refused"
+            ? { refused: computerWords(name?.()).otherBot }
+            : { value: null };
         },
         "computer.settings"({ turnId, requestId }: Payload) {
           if (!waiting || waiting.turnId !== turnId || waiting.requestId !== requestId)

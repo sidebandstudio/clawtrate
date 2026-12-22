@@ -9,6 +9,24 @@ import { join } from "node:path";
 export const defaultServeHome = (personHome: string): string =>
   join(personHome, ".clawtrate-engine");
 
+/** The launch agent's label: apart from the desktop app's bundle identifier, `dev.clawtrate.desktop`. */
+export const SERVICE_LABEL = "dev.clawtrate.engine";
+
+/** Where `service install` keeps its launch agent on macOS. */
+export const macUnitFolder = (personHome: string): string =>
+  join(personHome, "Library", "LaunchAgents");
+
+/** That launch agent's file. */
+export const macServiceFile = (personHome: string): string =>
+  join(macUnitFolder(personHome), `${SERVICE_LABEL}.plist`);
+
+/**
+ * The link to the engine's program that an install keeps on the person's `PATH` (the install script
+ * in `@clawtrate/machines`): `~/.local/bin/clawtrate-engine`.
+ */
+export const launcherFile = (personHome: string): string =>
+  join(personHome, ".local", "bin", "clawtrate-engine");
+
 /** The socket's file in the home. */
 export const CONTROL_SOCKET = "control.sock";
 

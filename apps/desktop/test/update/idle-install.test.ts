@@ -75,6 +75,82 @@ describe("#4317: the decision", () => {
     expect(idleInstallQuit(null)).toBeUndefined();
   });
 
+  it("#4525: the final quit holds an active move for another engine, even with no local runs", () => {
+    const move = (state: "moving" | "moved" | "stopped") =>
+      engine([], { engineWork: { joined: true, move: { id: "m", bots: [], moved: 0, state } } });
+    expect(idleInstallQuit(move("moving"))).toBe("keep");
+    expect(idleInstallQuit(move("moved"))).toBeUndefined();
+    expect(idleInstallQuit(move("stopped"))).toBeUndefined();
+    expect(idleInstallQuit(engine([], { engineWork: { joined: true } }))).toBeUndefined();
+  });
+
+  /** Another computer as this Mac's engine says it, joined and connected. */
+  const computer = (more: { bringing?: true } = {}) => ({
+    id: "mini",
+    name: "Mini",
+    connected: true,
+    lastSeenAt: NOW,
+    ...more,
+  });
+  const moveFrom = (state: "moving" | "moved" | "stopped") =>
+    engine([], { engineWork: { joined: true, move: { id: "m", bots: [], moved: 0, state } } });
+
+  it.each<[string, NonNullable<IdleFacts["engine"]>, string]>([
+    ["a bot's run", engine([task("running")]), "bot-working"],
+    [
+      "an approval a run still going waits on",
+      engine([task("waiting", { waitingFor: "approval", asking: live })]),
+      "run-waiting",
+    ],
+    [
+      "a question a run still going waits on",
+      engine([task("waiting", { waitingFor: "question", asking: { ...live, kind: "question" } })]),
+      "run-waiting",
+    ],
+    ["a move of bots from this Mac", moveFrom("moving"), "engine-busy"],
+    [
+      "a move of bots to this Mac",
+      engine([], { workMachines: [computer({ bringing: true })] }),
+      "engine-busy",
+    ],
+    ["an import", engine([], { engineImport: { id: "i" } as never }), "engine-busy"],
+    [
+      "an agent program's sign-in",
+      engine([], {
+        engineAgents: [{ agent: "claude", installing: false, signingIn: true }] as never,
+      }),
+      "engine-busy",
+    ],
+    [
+      "a subscription's sign-in",
+      engine([], { accounts: { accounts: [{ ownSigningIn: true }] } as never }),
+      "engine-busy",
+    ],
+    [
+      "an agent program's install",
+      engine([], {
+        engineAgents: [{ agent: "claude", installing: true, signingIn: false }] as never,
+      }),
+      "engine-busy",
+    ],
+  ])("#4529: %s holds the update at the early looks and at the quit", (_name, busy, hold) => {
+    expect(idleInstallHold({ ...idle(), engine: busy })).toBe(hold);
+    expect(idleInstallQuit(busy)).toBe("keep");
+  });
+
+  it("#4529: a finished move, a stopped move and a computer that has only joined let the update go at every look", () => {
+    for (const quiet of [
+      moveFrom("moved"),
+      moveFrom("stopped"),
+      engine([], { engineWork: { joined: true } }),
+      // A move to this Mac that ended, or an engine from before the engine said it: the same.
+      engine([], { workMachines: [computer()] }),
+    ]) {
+      expect(idleInstallHold({ ...idle(), engine: quiet })).toBeNull();
+      expect(idleInstallQuit(quiet)).toBeUndefined();
+    }
+  });
+
   it.each<[string, Partial<IdleFacts>, string]>([
     ["the screen is not locked and no screensaver is on", { away: false }, "awake"],
     [

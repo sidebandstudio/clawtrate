@@ -1,0 +1,21 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - button "Routines"
+  - button "This Mac, connecting to this Mac."
+  - button "Settings"
+- separator "Sidebar width"
+- status:
+  - heading "Your bots on this Mac aren't responding" [level=2]
+  - paragraph: Clawtrate keeps trying. If this goes on, restart this Mac.
+- button "Try now"
+- button "Open without them"
+- status

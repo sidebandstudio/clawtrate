@@ -191,6 +191,8 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         (old?.refresh !== refreshing.refresh || account(id).reported !== previous!.reported)
       )
         throw new Error();
+      // Nothing else would say this entry is there if the engine stops before the record has it.
+      if (created) record.signInStarted(id);
       await store!.set(id, value);
       try {
         signal.throwIfAborted();
@@ -213,11 +215,41 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         // Disconnected meanwhile: the newest sign-in stays, only to be revoked with the account.
         if (leaving(id)) return { refused: inFlight };
         if (old) await store!.set(id, old);
-        else await store!.delete(id);
+        // With its removal pending and no earlier sign-in, this one stays for the owner to end.
+        else if (!previous?.revokePending) await store!.delete(id);
+        if (created) record.signInEnded(id);
         throw new Error();
       }
+      if (created) record.signInEnded(id);
       return { value: { connectionId: id } };
     });
+  }
+
+  /**
+   * Deletes each new account's sign-in the engine kept and stopped before recording. An account the
+   * record has keeps its own. One the keychain can't delete now is tried again at the next sign-in
+   * or start.
+   */
+  async function clearUnfinished() {
+    for (const id of record.signInsUnfinished()) {
+      await inAccount(id, async () => {
+        if (!record.view((state) => state.connection(id))) await store!.delete(id);
+        record.signInEnded(id);
+      }).catch(() => {});
+    }
+  }
+
+  /**
+   * Google gave a sign-in for an account disconnected here, so it lists Clawtrate again. The record
+   * says its removal is pending before the sign-in is kept: whatever ends it, and even if the
+   * keychain refuses it, the owner sees that and chooses what happens next.
+   */
+  function removable(previous: Account): Account {
+    if (previous.state !== "disconnected") return previous;
+    report(previous, { ...previous, state: "needs-reconnect" }, undefined, undefined, {
+      revokePending: true,
+    });
+    return account(previous.id);
   }
 
   function stop(attempt: Attempt) {
@@ -302,6 +334,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         { once: true },
       );
       try {
+        await clearUnfinished();
         const pair = await keys("rsa", { modulusLength: 3072 });
         attempt.cancel.signal.throwIfAborted();
         attempt.privateKey = pair.privateKey;
@@ -361,8 +394,9 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
       // Adding access cannot trade away the credential that still serves the existing grants.
       if (attempt.adding && previous?.scopes.some((s) => !isGoogleScope(s) || !scopes.includes(s)))
         return { refused: failed };
-      const target =
-        previous ?? new NewConnection(attempt.localOwner && caller?.localOwner === true);
+      const target = previous
+        ? removable(previous)
+        : new NewConnection(attempt.localOwner && caller?.localOwner === true);
       return await save(target, value, scopes, requested, signal, subjectKey);
     } catch (error) {
       if (error instanceof IdentityUnavailable)
@@ -747,6 +781,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
           },
         }
       : undefined;
+  if (store) void clearUnfinished().catch(() => {});
   return {
     callers,
     ...(use && { use }),

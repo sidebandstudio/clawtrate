@@ -198,7 +198,7 @@ async function engine(
     home,
     clock,
     ...(options.computerHost !== undefined && { computerHost: options.computerHost }),
-    ...(options.computerName !== undefined && { computerName: options.computerName }),
+    computerName: () => options.computerName,
   });
   onTestFinished(() => endpoint.close());
   // Each answered request, so a test can wait until the endpoint has seen a call end.

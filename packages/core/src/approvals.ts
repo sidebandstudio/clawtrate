@@ -120,7 +120,7 @@ export type ApprovalAction = {
   exact?: true;
 };
 
-/** A tool by its own name, as a person reads it: "WebFetch", "mail's send", "mail". */
+/** A tool by its own name, as a person reads it: "Skill", "mail's send", "mail". */
 export function toolWords(tool: string): string {
   if (!tool.startsWith("mcp__")) return tool;
   const rest = tool.slice("mcp__".length);
@@ -128,6 +128,27 @@ export function toolWords(tool: string): string {
   if (at === -1) return rest;
   return `${rest.slice(0, at)}'s ${rest.slice(at + 2).replaceAll("_", " ")}`;
 }
+
+/** The built-in tools a person knows by what they do, not by the agent program's name for them. */
+const KNOWN_TOOLS: Readonly<Record<string, ToolUse>> = {
+  WebSearch: { once: "search the web", always: "search the web", does: "searches the web" },
+  WebFetch: { once: "open a web page", always: "open web pages", does: "opens web pages" },
+};
+type ToolUse = { once: string; always: string; does: string };
+
+/**
+ * What using a tool is, in plain words: one use of it ("open a web page"), every use ("open web
+ * pages"), and what a bot does with it ("opens web pages"). Any other is "use Skill".
+ */
+export function toolUse(tool: string): ToolUse {
+  const use = `use ${toolWords(tool)}`;
+  return Object.hasOwn(KNOWN_TOOLS, tool)
+    ? KNOWN_TOOLS[tool]!
+    : { once: use, always: use, does: `uses ${toolWords(tool)}` };
+}
+
+/** With its first letter a capital, to start a line. */
+const started = (words: string): string => `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 
 /** The action as the bot's list keeps it once it is allowed for good, or null when it can't be. */
 export function allowedActionOf(action: ApprovalAction | undefined): AllowedAction | null {
@@ -229,7 +250,10 @@ export function approvalHeadline(
       return { words, call: paths.length === 0 ? prompt : paths.join("\n") };
     }
     case "tool":
-      return { words: action.tool ? `Use ${toolWords(action.tool)}` : "Use a tool", call: prompt };
+      return {
+        words: action.tool ? started(toolUse(action.tool).once) : "Use a tool",
+        call: prompt,
+      };
     case "access":
       return action.mail
         ? { words: "Send an email", call: prompt }
@@ -303,6 +327,11 @@ export type ApprovalCard = {
   action?: ApprovalAction;
   /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
   ownerOnly?: true;
+  /**
+   * On the engine, the bot asks to turn its own Ask before changes off: only a connection that may
+   * change bots may allow it. `changed` once a change to that setting made elsewhere closed it.
+   */
+  stopAsking?: "asked" | "changed";
   systemAgent: SystemAgentApprovalDetail | null;
   /** The approval's `scope` (message send, payment, external post, standing grant), as sent. */
   scope: unknown;

@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { AgentWork } from "./agents/setup.ts";
+import { computerNames } from "./computer-names.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import { createDevices, deviceCalls, type Caller } from "./devices/devices.ts";
 import { briefOf } from "./devices/brief.ts";
@@ -398,6 +399,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         refuse(connection, "revoked", connection.scopes?.includes("work") ? deviceId : undefined);
       }
     });
+  const names = computerNames(record.deviceRows(), options.computer?.host);
   const devices = createDevices({
     rows: record.deviceRows(),
     clock,
@@ -504,15 +506,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   /** As `machines.list` reads them, which `manage` needs. */
   const seesMachines = (connection: Connection): boolean =>
     connection.scopes?.includes("manage") === true;
-  /** Each machine bots work on, with its agents' own sign-ins while its link says them. */
+  /**
+   * Each machine bots work on, with its agents' own sign-ins while its link says them, and whether
+   * it brings its own engine's bots here now.
+   */
   const shellMachines = (kinds: ReadonlySet<string>): ShellMachine[] =>
     devices.list(deviceConnected, "machines").map((machine) => {
+      const bringing = machines?.bringing(machine.id) === true && { bringing: true as const };
       const signIns = machine.connected ? machines?.signIns(machine.id) : undefined;
-      if (signIns === undefined) return machine;
+      if (signIns === undefined) return { ...machine, ...bringing };
       const agents = Object.entries(signIns)
         .filter(([agent]) => kinds.has(agent) && isOffered(agent))
         .map(([agent, state]) => ({ agent: agent as BotAgent, state }));
-      return { ...machine, agents };
+      return { ...machine, agents, ...bringing };
     });
   const seesAccounts = (connection: Connection): boolean =>
     connection.scopes?.includes("owner") === true;
@@ -657,7 +663,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               t: "result",
               id,
               ok: false,
-              reason: mailNotYours(mail.from, options.computer?.host),
+              reason: mailNotYours(mail.from, names.own()),
             };
           }
           // The normal answer check still requires this card's digest. Only the command
@@ -682,6 +688,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           const declines = chosen === DECLINE || chosen === DECLINE_AND_STOP;
           if (request?.ownerOnly && !declines && !scopes.includes("owner"))
             return { t: "result", id, ok: false, reason: "not allowed" };
+          // Turning a bot's asking off is a change to its settings: whoever may send that may.
+          const settings = commandScope("bot.update");
+          if (request?.stopAsking && !declines && !(settings && scopes.includes(settings)))
+            return { t: "result", id, ok: false, reason: "not allowed" };
           const permission = request?.action?.computer;
           const mayGrant =
             scopes.includes("owner") || (options.macComputer && scopes.includes("manage"));
@@ -697,7 +707,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ? { ...payload, startedBy: deviceId ?? null }
           : kind === "bot.relocate"
             ? { ...payload, there: thereNow(payload.worksOn) }
-            : payload;
+            : kind === "request.answer"
+              ? { ...payload, device: deviceId === undefined ? undefined : devices.name(deviceId) }
+              : payload;
       // Who sends it, as this connection proves: what it may do, and whether it is the original
       // owner's own, by their credential or a device they marked as theirs. A repeat of an earlier
       // command keeps who sent that one.
@@ -1090,7 +1102,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const signIns = linked ? machines!.signIns(machine.id) : undefined;
     return {
       known: true,
-      name: machine.name,
+      name: names.machine(machine.id) ?? machine.name,
       runs: machines !== undefined,
       connected: machine.connected && linked,
       reported: signIns !== undefined,
@@ -1696,6 +1708,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeTunnel = tunnel?.subscribe(queueShell);
   const unsubscribeLan = lan?.subscribe(queueShell);
   const unsubscribeWork = ownWork?.subscribe(queueShell);
+  const unsubscribeMachines = machines?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
@@ -1708,6 +1721,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeTunnel?.();
     unsubscribeLan?.();
     unsubscribeWork?.();
+    unsubscribeMachines?.();
     devices.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));
     http.closeAllConnections();

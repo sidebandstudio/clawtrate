@@ -54,8 +54,8 @@ export function computerView(
   host: Pick<ComputerHost, "preview" | "controller" | "installation"> | null,
   pause: () => Promise<ComputerResult> | undefined,
   activity?: ReturnType<typeof computerActivity>,
-  /** The engine's own name for its computer. */
-  name?: string,
+  /** What a sentence calls the engine's computer now. */
+  name?: () => string | undefined,
 ) {
   let held: Hold | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -187,7 +187,7 @@ export function computerView(
         socket.aborted
       )
         return unavailable;
-      if (!local(taskId)) return { refused: computerWords(name).otherTask };
+      if (!local(taskId)) return { refused: computerWords(name?.()).otherTask };
       const current = session;
       if (!current || stoppedTurns.has(taskId)) return ended;
       // Starting a view must never wake a missing app or retire a waiting Allow card.

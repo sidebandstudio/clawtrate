@@ -30,13 +30,13 @@ import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { NoAnswerError, NoEngineError, type ControlAnswer } from "./control.ts";
+import { SERVICE_LABEL } from "./control-client.ts";
 import { prepareHome } from "./home.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
 import { defaultServeHome } from "./serve.ts";
 import { PORT_TAKEN_EXIT, PortTakenError } from "./start.ts";
 
-/** The launch agent's label: apart from the desktop app's bundle identifier, `dev.clawtrate.desktop`. */
-export const SERVICE_LABEL = "dev.clawtrate.engine";
+export { SERVICE_LABEL };
 /** The systemd user unit's name. */
 export const SYSTEMD_UNIT = "clawtrate-engine.service";
 /** The service's output, in the engine's home. */

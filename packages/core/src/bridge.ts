@@ -1236,7 +1236,8 @@ export type BridgeCommand =
   /**
    * On the engine: undo a skill the bot made or changed in a turn, its `skill-learned` line's
    * `changeId`. A new skill is archived; a changed one gets its earlier text back, the replaced
-   * text archived. Refused once the skill changed again.
+   * text archived. Refused once the skill changed again; `refusedUndoUnfinished` when it failed and
+   * pressing it again may work.
    */
   | { type: "undoLearnedSkill"; botId: string; changeId: string; stamp: GatewayStamp }
   /**
@@ -2287,7 +2288,7 @@ export type BridgeServerMessage =
       /**
        * An archive refused because its task is working (`refusedActiveRun`), an Undo on a bot's
        * routine line that something made since is in the way of (`refusedUndoBlocked`), or an Undo
-       * of a bot's own setting that failed and may work next time (`refusedUndoUnfinished`).
+       * of a bot's own setting or skill that failed and may work next time (`refusedUndoUnfinished`).
        */
       kind?: RefusedKind;
       /** A send that went, whose answer never came (`unansweredSend`). */
@@ -2344,7 +2345,7 @@ export function refusedUndoBlocked(error: unknown): boolean {
 }
 
 /**
- * An Undo of a bot's own setting that failed in a way that may pass: pressing it again may work, so
+ * An Undo of a bot's own setting or skill that failed in a way that may pass: pressing it again may work, so
  * the line keeps its Undo. Said by the error's own field, never by its words.
  */
 export function refusedUndoUnfinished(error: unknown): boolean {

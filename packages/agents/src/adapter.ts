@@ -597,11 +597,14 @@ export interface CommandsEvent {
 /**
  * The tools a session of the program has, by the program's own names (`Bash`, `mcp__mail__send`,
  * and `mcp__<server>` for each tool server it names), whole, when the session learns them; each
- * report replaces the one before. The engine's own tool server is left out.
+ * report replaces the one before. The engine's own tool server is left out, and so is each tool
+ * server of `unheld`: those the session has that a rule could not take away, as `mcp__<server>`.
  */
 export interface ToolsEvent {
   readonly type: "tools";
   readonly tools: readonly string[];
+  /** There, even if empty, from an agent whose program can hold a rule for some servers only. */
+  readonly unheld?: readonly string[];
 }
 
 export type TurnFailure =
@@ -616,6 +619,8 @@ export type TurnFailure =
    * `tooLong`: the program said its conversation no longer fits its model. A mark on `other`, not a
    * kind of its own, so an engine from before it takes a machine's failure as it always did.
    * `acted`, beside it: the program did something in the turn that none of the turn's events show.
+   * `rulesNotHeld`: the program can't be held to a rule of the bot's, or couldn't be asked, and
+   * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
    */
   | {
       readonly kind: "other";
@@ -623,6 +628,7 @@ export type TurnFailure =
       readonly requestLimit?: true;
       readonly tooLong?: true;
       readonly acted?: true;
+      readonly rulesNotHeld?: true;
     }
   /**
    * The program said this attempt needs a sign-in for the model it was made on, `choice`, the

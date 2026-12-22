@@ -10,6 +10,7 @@
     - heading "Settings" [level=2]
     - button "Your plan"
     - button "Subscriptions"
+    - button "Allowed without asking"
     - button "Computers"
     - button "Your iPhone"
     - button "General"

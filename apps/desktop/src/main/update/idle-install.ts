@@ -22,6 +22,7 @@ export interface IdleFacts {
     | "engineWork"
     | "engineAgents"
     | "accounts"
+    | "workMachines"
   > | null;
   /** The window holds words or a file not yet sent. */
   unsent: boolean;
@@ -42,11 +43,27 @@ export type IdleHold =
   | "engine-busy"
   | "asks-password";
 
-/** The run an install would end now: one at work, or one still going that waits for an answer. */
-function runHold(engine: IdleFacts["engine"]): "bot-working" | "run-waiting" | null {
+/**
+ * The work an install would end now, one list for every look and for the quit: a run at work, an
+ * approval or question a run still going waits on, a move of bots from this Mac or to it, an
+ * import, a sign-in, and an agent program's install.
+ */
+function workHold(
+  engine: IdleFacts["engine"],
+): "bot-working" | "run-waiting" | "engine-busy" | null {
   if (!engine) return null;
   // The quit's own count: a bot with a run going (`quitQuestion`).
   if (workingBotIds(engine).length > 0) return "bot-working";
+  if (
+    // A move holds this app's link to another engine; runs it serves aren't in our task list.
+    engine.engineWork?.move?.state === "moving" ||
+    // Another computer brings its bots here; one that has only joined holds nothing.
+    engine.workMachines?.some((machine) => machine.bringing === true) ||
+    engine.engineImport !== undefined ||
+    engine.engineAgents?.some((agent) => agent.installing || agent.signingIn) ||
+    engine.accounts.accounts.some((account) => account.ownSigningIn)
+  )
+    return "engine-busy";
   // A question whose run has ended outlives the restart, so only a live run's request holds it.
   return Object.values(engine.tasksByBot)
     .flat()
@@ -57,18 +74,18 @@ function runHold(engine: IdleFacts["engine"]): "bot-working" | "run-waiting" | n
 
 /**
  * The quit's question for an install by itself, answered without a dialog: the app stays open for
- * a run that began after the last look, and the update goes in at the next quit.
+ * work that began after the last look, and the update goes in at the next quit.
  */
 export const idleInstallQuit = (engine: IdleFacts["engine"]): "keep" | undefined =>
-  runHold(engine) ? "keep" : undefined;
+  workHold(engine) ? "keep" : undefined;
 
 /** What holds the update now, or null when it may install. */
 export function idleInstallHold(facts: IdleFacts): IdleHold | null {
   const { engine, devices, now } = facts;
   if (!facts.away) return "awake";
   if (facts.idleMs < IDLE_INSTALL_AFTER_MS) return "recently-used";
-  const run = runHold(engine);
-  if (run) return run;
+  const work = workHold(engine);
+  if (work) return work;
   if (facts.unsent) return "unsent";
   // An upload from a device sends a piece at least once a minute or ends, so a device quiet for
   // this long has none running.
@@ -80,14 +97,6 @@ export function idleInstallHold(facts: IdleFacts): IdleHold | null {
     )
   )
     return "device-in-use";
-  if (
-    engine &&
-    (engine.engineImport !== undefined ||
-      engine.engineWork?.move?.state === "moving" ||
-      engine.engineAgents?.some((agent) => agent.installing || agent.signingIn) ||
-      engine.accounts.accounts.some((account) => account.ownSigningIn))
-  )
-    return "engine-busy";
   if (facts.asksPassword) return "asks-password";
   return null;
 }

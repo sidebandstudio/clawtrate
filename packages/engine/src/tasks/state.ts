@@ -110,7 +110,8 @@ const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String
 
 /** What an approval asks to do, as the list carries it: each part cut, and many files as none. */
 function askedAction(action: RequestAction | undefined): RequestAction | undefined {
-  // Kept there with no action: the whole text an engine tool's card cuts, and `ownerOnly`.
+  // Kept there with no action: the whole text an engine tool's card cuts, `ownerOnly` and
+  // `stopAsking`.
   if (action?.kind === undefined) return undefined;
   const paths = action.paths ?? [];
   return {
@@ -169,7 +170,10 @@ function openRequests(db: DatabaseSync): {
     const kept =
       row.action_json == null
         ? undefined
-        : (JSON.parse(String(row.action_json)) as RequestAction & Pick<ShellAsking, "ownerOnly">);
+        : (JSON.parse(String(row.action_json)) as RequestAction & {
+            ownerOnly?: true;
+            stopAsking?: string;
+          });
     const action = askedAction(kept);
     asks.set(taskId, {
       requestId: String(row.id),
@@ -180,6 +184,7 @@ function openRequests(db: DatabaseSync): {
       ...(action === undefined ? {} : { action }),
       ...(kept?.ownerOnly === true && { ownerOnly: true }),
       ...(running && { live: true }),
+      ...(kept?.stopAsking !== undefined && { stopAsking: true }),
     });
   }
   return { asks, open };

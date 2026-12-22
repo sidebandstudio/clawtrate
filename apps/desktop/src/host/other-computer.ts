@@ -3,6 +3,7 @@
 
 import {
   COMPUTERS_BUSY,
+  connectionEnded,
   createStore,
   GIVE_UP_MS,
   initialState,
@@ -43,6 +44,7 @@ import {
   type PairedDevice,
   type StartRecovery,
 } from "@clawtrate/engine-client";
+import { shownComputer } from "@clawtrate/engine/computer-name";
 import { isDeviceName } from "@clawtrate/engine/wire";
 import { createHash } from "node:crypto";
 import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -438,7 +440,7 @@ export const sealedComputerStore = (path: string, box: SecretBox | null): Comput
 
 /** The name this device gives the other engine: the computer's own, else the app's. */
 export function deviceNameOf(hostname: string): string {
-  const name = hostname.replace(/\.local\.?$/i, "").trim();
+  const name = shownComputer(hostname);
   return isDeviceName(name) ? name : "Clawtrate Desktop";
 }
 
@@ -535,14 +537,17 @@ export const NOT_FOUND: MachineResult = { state: "not-found" };
 export const SAVE_FAILED: MachineResult = { state: "save-failed" };
 export const RENAMED: MachineResult = { state: "renamed" };
 
-/** `kept` with the person's own name for it: `name`, or none when that is null or its own (`own`). */
+/**
+ * `kept` with the person's own name for it: `name`, or none when that is null or its own (`own`).
+ * One that is its own in full stays theirs where a screen would shorten it.
+ */
 export function calledBy<T extends { called?: string }>(
   kept: T,
   name: string | null,
   own: string,
 ): T {
   const next = { ...kept };
-  if (name === null || name === own) delete next.called;
+  if (name === null || (name === own && shownComputer(own) === own)) delete next.called;
   else next.called = name;
   return next;
 }
@@ -654,6 +659,17 @@ export function botHome(
         ),
   };
 }
+
+/** This computer's bots. This Mac's background engine having ended the session, they go with it. */
+export const homeHere = (
+  id: string,
+  name: string,
+  current: boolean,
+  state: ClawtrateState,
+): BotHome =>
+  connectionEnded(state.connection)
+    ? { ...botHome(id, name, "here", current, initialState), ended: true }
+    : botHome(id, name, "here", current, state);
 
 /**
  * Lets go of `client`'s session, the last of `deviceIds`, and of the others there: the revokes go
@@ -978,13 +994,13 @@ export async function withOtherComputer(
     for (const old of seen.keys()) if (seen.size > SEEN_CODES) seen.delete(old);
   };
   const shown = (): ClawtrateState => {
-    const state = listedShown();
     const told = background?.shown();
+    const state = listedShown(told);
     return told === undefined
       ? state
       : { ...state, connection: { ...state.connection, backgroundEngine: told } };
   };
-  const listedShown = (): ClawtrateState => {
+  const listedShown = (told: BackgroundEngine | undefined): ClawtrateState => {
     const here = localClient.state.connection.computer ?? "this computer";
     const botHomeId = focused?.id ?? localId;
     if (remotes.size === 0) return { ...localClient.state, botHomeId };
@@ -1001,7 +1017,13 @@ export async function withOtherComputer(
         : current().state;
     const beside = !local.joined && [...remotes.values()].some((remote) => isHere(remote.kept));
     const botHomes = [
-      botHome(localId, beside ? THIS_MAC_OWN : here, "here", !focused, localClient.state),
+      homeHere(localId, beside ? THIS_MAC_OWN : here, !focused, {
+        ...localClient.state,
+        connection: {
+          ...localClient.state.connection,
+          ...(told && { backgroundEngine: told }),
+        },
+      }),
     ];
     for (const remote of remotes.values()) {
       const gone = ended(remote);
@@ -1111,6 +1133,7 @@ export async function withOtherComputer(
       device: kept.device,
       open: (url) => open(url, remote.kept),
       fileLimits: ENGINE_SEND_LIMITS,
+      shownComputer: (name) => shownComputer(name),
       liveness: true,
     });
     const remote: Remote = {

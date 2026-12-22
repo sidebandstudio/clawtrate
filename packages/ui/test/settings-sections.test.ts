@@ -3,7 +3,8 @@
 import { initialState, type ConnectionState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { findIn } from "../src/search/match.ts";
-import { gatewayRowName } from "../src/format.ts";
+import { computerTitle } from "../src/computer-title.ts";
+import { gatewayRowName, gatewayTitle, machineName } from "../src/format.ts";
 import { gatewayWords, SETTINGS_PAGES, SETTINGS_SECTIONS, viewMove } from "../src/Settings.tsx";
 
 describe("Settings' sections", () => {
@@ -100,4 +101,27 @@ describe("the gateway's state in words", () => {
       "This computer",
     );
   });
+});
+
+it("#4509: the engine's screen is titled by its computer as every other screen calls it", () => {
+  const at = { gatewayUrl: "wss://studio.example.net", gatewayName: "studio.local" };
+  const engine = { ...at, engine: true as const };
+  expect(computerTitle({ ...engine, computer: "this Mac" })).toBe("studio");
+  expect(computerTitle({ ...engine, computer: "Desk" })).toBe("Desk");
+  // A gateway's name is the person's.
+  expect(computerTitle(at)).toBe("studio.local");
+  expect(computerTitle({ ...engine, gatewayName: null, computer: "studio" })).toBe(
+    "studio.example.net",
+  );
+});
+
+it("#4509: the words the iPhone app shares keep a computer's name in full", () => {
+  const connection = {
+    gatewayUrl: "wss://studio.example.net",
+    gatewayName: "studio.local",
+    engine: true as const,
+    computer: "studio.local",
+  };
+  expect(machineName(connection)).toBe("studio.local");
+  expect(gatewayTitle(connection)).toBe("studio.local");
 });

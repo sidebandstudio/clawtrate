@@ -18,6 +18,7 @@ import {
   type HostInfo,
   type SetupState,
 } from "@clawtrate/core";
+import { shownComputer } from "@clawtrate/engine/computer-name";
 
 /** Get help's own words, on the Mac's panel and the iPhone's sheet alike. */
 export const HELP_WORDS = {
@@ -206,6 +207,7 @@ export function helpPrompt(facts: HelpPromptFacts): string {
   const known = [
     host,
     connection.gatewayName,
+    connection.engine && connection.gatewayName ? shownComputer(connection.gatewayName) : null,
     connection.gatewayId,
     help.origin.gatewayId,
     connection.deviceId,

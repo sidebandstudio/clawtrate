@@ -37,6 +37,16 @@ describe("#3783: a row of what needs you", () => {
     });
   });
 
+  it("#4144: a bot asking to turn its Ask before changes off leads with that, and says it gives more access", () => {
+    const prompt = "Let Fern work without asking you first? From its next run, Fern changes…";
+    const words = needsYouWords(row(asking("a", "approval", prompt, { stopAsking: true })));
+    expect(words).toMatchObject({
+      kind: "Approval",
+      decision: "Let Fern work without asking you first?",
+      change: "Allowing gives Fern more access.",
+    });
+  });
+
   it("says what allowing an approval does, from what the engine says it would do, and nothing more", () => {
     const change = (action?: TaskAsking["action"]) =>
       needsYouWords(row(asking("a", "approval", "Go ahead?", action ? { action } : {}))).change;
@@ -54,6 +64,9 @@ describe("#3783: a row of what needs you", () => {
     expect(change({ kind: "tool", tool: "mcp__mail__send_draft" })).toBe(
       "Allowing lets Fern use mail's send draft.",
     );
+    // #4315: a built-in tool by what it does.
+    expect(change({ kind: "tool", tool: "WebSearch" })).toBe("Allowing lets Fern search the web.");
+    expect(change({ kind: "tool", tool: "WebFetch" })).toBe("Allowing lets Fern open a web page.");
     expect(change({ kind: "access" })).toBe("Allowing gives Fern more access.");
     expect(change({ kind: "access", computer: "consent" })).toBe(
       "Allowing lets Fern use this computer.",

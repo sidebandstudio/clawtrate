@@ -218,6 +218,7 @@ function middleCut(name: string, max = 48): string {
  */
 const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
   "accounts",
+  "allowed",
   "appearance",
   "usage",
   "updates",
@@ -241,13 +242,15 @@ export function settingEntries(
           section,
           sectionNameOn(true, section, name),
           ENGINE_NAME_ONLY.has(section) ? null : line,
-          section === "general" ? GENERAL_FOUND_BY : [],
+          section === "general" ? GENERAL_FOUND_BY : section === "allowed" ? ALLOWED_FOUND_BY : [],
         ],
   );
 }
 
 /** General's long-reply row went by Turn time limit: those words still find it. */
 const GENERAL_FOUND_BY = ["time limit", "turn"];
+/** The button on an approval that puts a row there. */
+const ALLOWED_FOUND_BY = ["always allow"];
 
 /** The connection as a read's stamp, once an engine has welcomed it; else null. */
 const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>

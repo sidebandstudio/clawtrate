@@ -5,11 +5,13 @@ import {
   playRecording,
   type AgentEvent,
   type AgentSession,
+  type AgentTransport,
   type Clock,
   type OpenSessionInput,
   type Recording,
   type RecordingEntry,
   type ReplayOptions,
+  type StartProgram,
 } from "../../src/index.ts";
 import type { CodexLaunch } from "../../src/codex/launch.ts";
 import { loadRecording } from "../recordings.ts";
@@ -20,7 +22,8 @@ const NOT_OURS = new Set(["config/read", "thread/name/set"]);
 /**
  * The recording as this client takes part in it. The recorded client read Codex's configuration
  * before each conversation and turn (`config/read`, to find the person's own tool servers) and
- * named its conversations (`thread/name/set`); this one does neither. Those exchanges, their
+ * named its conversations (`thread/name/set`); this one reads it once, later (`answeringConfig`),
+ * and names none. Those exchanges, their
  * answers and the rename notice are left out, and the requests that remain are numbered as this
  * client numbers them, from 1 again in each new process. Nothing else in the recording changes.
  */
@@ -140,11 +143,59 @@ export function heldClock() {
   return { clock, passAll: () => waiting.splice(0).forEach((wake) => wake()) };
 }
 
-/** `name`: a recording's folder, or a recording made from one in the test. */
+/**
+ * `transport` with each `config/read` answered here, as a person with these tool servers of their
+ * own: the recordings hold none of this client's. The other requests keep the recording's numbers.
+ */
+function answeringConfig(
+  transport: AgentTransport,
+  servers: readonly string[] | null | "not said",
+): AgentTransport {
+  const listeners = new Set<(frame: unknown) => void>();
+  const ours = new Map<number, number>();
+  let answered = 0;
+  return {
+    ...transport,
+    send(frame) {
+      const { id, method } = frame as { id?: number; method?: string };
+      if (method === "config/read") {
+        answered += 1;
+        const own = (names: readonly string[]) => Object.fromEntries(names.map((s) => [s, {}]));
+        const config = servers === "not said" ? {} : { mcp_servers: own(servers ?? []) };
+        const answer = servers
+          ? { result: { config } }
+          : { error: { code: -32603, message: "failed to read configuration layers" } };
+        queueMicrotask(() => listeners.forEach((listener) => listener({ id, ...answer })));
+      } else if (method === undefined || id === undefined) transport.send(frame);
+      else {
+        ours.set(id - answered, id);
+        transport.send({ ...(frame as object), id: id - answered });
+      }
+    },
+    onFrame(listener) {
+      listeners.add(listener);
+      const stop = transport.onFrame((frame) => {
+        const { id, method } = frame as { id?: number; method?: string };
+        const mine = method === undefined && id !== undefined ? ours.get(id) : undefined;
+        listener(mine === undefined ? frame : { ...(frame as object), id: mine });
+      });
+      return () => (listeners.delete(listener), stop());
+    },
+  };
+}
+
+/**
+ * `name`: a recording's folder, or a recording made from one in the test. `own`: the person's own
+ * tool servers, null when Codex refuses, "not said" when its answer has none. `startProgram` lists them, for a bot with a rule about one.
+ */
 export function playCodex(
   name: string | Recording,
   options: Omit<ReplayOptions, "clock"> = {},
   clock: Clock = heldClock().clock,
+  {
+    own = [],
+    startProgram,
+  }: { own?: readonly string[] | null | "not said"; startProgram?: StartProgram } = {},
 ) {
   const loaded = typeof name === "string" ? loadRecording(`${name}/codex_transcript.ndjson`) : name;
   const recording = forOurClient(loaded);
@@ -155,6 +206,7 @@ export function playCodex(
   const adapter = new CodexAdapter({
     version: "1.2.3",
     clock,
+    ...(startProgram && { startProgram }),
     start(launch) {
       launches.push(launch);
       const transport = {
@@ -164,7 +216,7 @@ export function playCodex(
           player.transport.send(frame);
         },
       };
-      return { transport, stop: () => void stops++ };
+      return { transport: answeringConfig(transport, own), stop: () => void stops++ };
     },
   });
   const events = new Events();

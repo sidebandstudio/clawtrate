@@ -1,0 +1,21 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - button "Routines"
+  - button "This Mac, not connected."
+  - button "Settings"
+- separator "Sidebar width"
+- status:
+  - heading "Clawtrate needs an update" [level=2]
+  - paragraph: Your bots on this Mac run version 1.6.0. This app is 0.1.0.
+- button "Check for updates"
+- button "Open without them"
+- status

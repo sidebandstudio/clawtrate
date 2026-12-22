@@ -279,6 +279,8 @@ export const MOBILE_PATHS = ["apps/mobile/**"];
 export const VISUAL_ENGINE_PATHS = [
   "packages/engine/package.json",
   "packages/engine/src/wire/frames.ts",
+  // The Mac app shows a computer's name by the engine's own rule.
+  "packages/engine/src/computer-name.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
