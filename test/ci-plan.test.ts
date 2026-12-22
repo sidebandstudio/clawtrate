@@ -1356,14 +1356,43 @@ describe("ci.yml", () => {
 
   it("ends in one check that needs every other job", () => {
     const check = workflow.jobs.check!;
-    expect(check.name).toBe("check");
-    expect(check.if).toBe("always()");
+    // GitHub counts a skipped required check as passed, so only a full run may use its name.
+    expect(check.name).toBe(
+      "${{ (needs.changes.result == 'skipped' || needs.changes.outputs.quick == 'true') && 'quick checks' || 'check' }}",
+    );
+    expect(check.if).toBe("always() && needs.changes.result != 'skipped'");
     expect([...(check.needs as string[])].sort()).toEqual(
       Object.keys(workflow.jobs)
         .filter((job) => job !== "check")
         .sort(),
     );
     expect(check.steps.at(-1)!.run).toBe("node .github/scripts/ci-plan.ts verdict");
+  });
+
+  it("#2761: a draft plans only the quick jobs until it is ready or labeled full checks", () => {
+    const quick = { ...ALL };
+    for (const job of Object.keys(ALL) as (keyof Plan)[])
+      quick[job] = ["code", "lint", "typecheck", "test"].includes(job);
+    expect(plan({ event: "pull_request", files: null, quick: true }).plan).toEqual(quick);
+    expect(pr(["package.json"], { quick: true })).toEqual(quick);
+    expect(pr(["package.json"], { quick: false })).toEqual(ALL);
+    // It never adds a job the changed files do not need.
+    expect(pr(["docs/README.md"], { quick: true })).toEqual(DOCS_ONLY);
+
+    expect(workflow.on.pull_request).toEqual({
+      types: ["opened", "synchronize", "reopened", "ready_for_review", "labeled"],
+    });
+    expect(workflow.jobs.changes).toMatchObject({
+      if: "github.event.action != 'labeled' || github.event.label.name == 'full checks'",
+      outputs: { quick: "${{ steps.plan.outputs.quick }}" },
+    });
+    expect(workflow.jobs.changes!.steps.at(-1)).toMatchObject({
+      env: {
+        QUICK:
+          "${{ github.event.pull_request.draft == true && " +
+          "!contains(github.event.pull_request.labels.*.name, 'full checks') }}",
+      },
+    });
   });
 
   it("#2761: browser jobs install the desktop and fixture tools without the iPhone toolchain", () => {
