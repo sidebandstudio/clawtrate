@@ -461,6 +461,10 @@ describe("the check before a connection to this computer opens", () => {
   it.each([
     ["another engine", (port: number) => status("another", port, "one")],
     ["an engine at another port", (port: number) => status("paired", port + 1, "one")],
+    [
+      "an engine that isn't open to apps",
+      (port: number) => ({ ...status("paired", port, "one"), ok: false, reason: "settling" }),
+    ],
   ])("dials nothing for %s", async (_, says) => {
     const { other, ended } = await dialled((port) => () => says(port));
     expect(await ended).toBe("closed");
