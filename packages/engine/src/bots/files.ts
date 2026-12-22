@@ -66,6 +66,16 @@ export const isDeviceName = (name: string): boolean => DEVICE_NAME.test(name);
 
 /** A plain name for a part of a path below a bot's own folders, such as a skill's. */
 export const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/**
+ * The longest plain name the engine gives, writes or makes, in bytes (one a character, as a plain
+ * name is ASCII): what it writes beside it first, `randomName`'s dot, dot, id and `.tmp`, 42 bytes
+ * more, still fits the 255 bytes most file systems allow a name. A longer name already there is
+ * still listed and read.
+ */
+export const PLAIN_NAME_MAX_BYTES = 200;
+/** A plain name short enough to be given, written or made (`PLAIN_NAME_MAX_BYTES`). */
+export const isNewPlainName = (name: string): boolean =>
+  PLAIN_NAME.test(name) && Buffer.byteLength(name) <= PLAIN_NAME_MAX_BYTES;
 
 /** The entry at `path` itself, never what a link points at; undefined when there is none. */
 export function entryAt(path: string): Stats | undefined {
@@ -121,10 +131,17 @@ function removeIfMade(path: string, made: Stats | undefined, remove: (path: stri
   }
 }
 
-/** Flushes a folder's list of names, so a rename into it survives a power cut. */
+/**
+ * Flushes a folder's list of names, so a rename into it survives a power cut. Only the folder
+ * itself is opened, never through a link, and without waiting: a link (to a folder or anything
+ * else), a pipe, a file or anything else put in its place fails at once, unopened.
+ */
 export function flushFolder(path: string): void {
   if (process.platform === "win32") return;
-  const fd = openSync(path, constants.O_RDONLY);
+  const fd = openSync(
+    path,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
   try {
     fsyncSync(fd);
   } finally {
@@ -359,7 +376,13 @@ export function writeFile(
     removeIfMade(temp, made, unlinkSync);
     throw error;
   }
-  flushFolder(parent);
+  // The file is in place: a folder that can't be flushed leaves only its surviving a power cut
+  // unsure, so the write still stands.
+  try {
+    flushFolder(parent);
+  } catch {
+    // Nothing to undo.
+  }
 }
 
 /** Writes a new file in a folder only this code knows yet, flushed. */

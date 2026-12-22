@@ -25,7 +25,7 @@ import {
   type UnreadableHome,
 } from "@clawtrate/import";
 import { checkLabel, checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
-import { BotError, codeOf, hashText } from "../bots/files.ts";
+import { BotError, codeOf, hashText, isNewPlainName } from "../bots/files.ts";
 import {
   addSkillFile,
   BOT_FILE_MAX_BYTES,
@@ -87,7 +87,8 @@ export const LEFT_ITEMS_MAX = 500;
 const WHERE_MAX_CHARS = 300;
 /** The running import's counts are written at most this often. */
 export const PROGRESS_EVERY_MS = 1000;
-const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+/** A name an import writes into a bot's folder: a plain one short enough to be made. */
+const SEGMENT = { test: isNewPlainName };
 /** A file named like a store of secrets: never copied out of a skill. */
 const SECRET_FILE =
   /^(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|auth\.json|credentials(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(\..*)?|.*\.(pem|key|p12|pfx)|.*token.*\.json)$/i;
