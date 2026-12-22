@@ -129,8 +129,8 @@ export function PageSurface({
   onMark?: (report: MarkReport) => void;
   /** The page started. */
   onStarted?: () => void;
-  /** The page stopped before it started. */
-  onFailed?: () => void;
+  /** The page stopped before it started. The height of the version drawn in its place, if any. */
+  onFailed?: () => number | undefined;
 }) {
   const element = useRef<HTMLIFrameElement>(null);
   const [error, setError] = useState("");
@@ -225,9 +225,10 @@ export function PageSurface({
     let up = false;
     const fail = (words: string) => {
       clearTimeout(timeout);
-      onHeight(96);
+      // With another version drawn in its place, what is under the page stays where it is: a press
+      // on Apply lands on it.
+      onHeight((up ? undefined : failed()) ?? 96);
       setError(words);
-      if (!up) failed();
     };
     const timeout = setTimeout(() => fail("The page didn’t start."), 10000);
     function receive(event: MessageEvent) {
@@ -412,12 +413,14 @@ function PageSheet({
   // stays, so a revision replaces the page only once it can be drawn, and begins with the values
   // of the frame it replaces (`begun`), read here while that frame still holds them. One that
   // didn't start may have written over its own: whatever takes its place begins as it did.
-  // `start` is those values until this version starts or is restarted.
+  // `start` is those values until this version starts or is restarted. `room` is the height of the
+  // version it took the place of, kept for that one if this one doesn't start.
   const [drawn, setDrawn] = useState<{
     file: ChatFile;
     text: string;
     begun?: PageValues;
     start?: PageValues;
+    room?: number;
   } | null>(() => (read.status === "shown" ? { file, text: read.text } : null));
   if (
     read.status === "shown" &&
@@ -426,8 +429,15 @@ function PageSheet({
     const old = drawn?.file.artifactId;
     if (!old || old === file.artifactId) setDrawn({ ...drawn, file, text: read.text });
     else {
-      const begun = versionFailed(old) ? drawn.begun : pageValues(pageResult(taskKey, old));
-      setDrawn({ file, text: read.text, ...(begun && { begun, start: begun }) });
+      const failed = versionFailed(old);
+      const begun = failed ? drawn.begun : pageValues(pageResult(taskKey, old));
+      const room = failed ? drawn.room : height;
+      setDrawn({
+        file,
+        text: read.text,
+        ...(begun && { begun, start: begun }),
+        ...(room !== undefined && { room }),
+      });
     }
   }
   const seedUsed = () =>
@@ -661,7 +671,9 @@ function PageSheet({
                           if (version !== null) startVersion(version);
                         }}
                         onFailed={() => {
-                          if (version !== null && version !== first) failVersion(version);
+                          if (version === null || version === first) return undefined;
+                          failVersion(version);
+                          return versionFailed(version) ? drawn.room : undefined;
                         }}
                       />
                       {editable && (marking || pins.length > 0 || chosen) && (
