@@ -19,6 +19,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
+import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/application-menu.ts";
@@ -712,7 +713,7 @@ test("runs its renderer in the operating system's sandbox", () => {
 test("F-143: the Mac app includes both computer executables and leaves the staged connection idle", () => {
   test.skip(process.platform !== "darwin", "Mac only");
   const module = realpathSync(join(APP, "Contents", "Helpers", "ClawtrateLink.node"));
-  execFileSync("/usr/bin/lipo", [module, "-verify_arch", "arm64", "x86_64"]);
+  checkUniversal(module);
   expect(computerLinkIdle(APP, APP_PID)).toBe(true);
   for (const name of ["ClawtrateConsole", "cua-driver"]) {
     const file = lstatSync(join(APP, "Contents", "Helpers", name));

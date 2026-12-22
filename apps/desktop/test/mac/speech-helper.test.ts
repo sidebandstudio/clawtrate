@@ -23,6 +23,7 @@ import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { beforeAll, describe, expect, it } from "vitest";
 import { checkMicrophone, entitlementKeys, signAdHoc } from "../../packaging/mac-sign.ts";
+import { checkUniversal } from "../../packaging/mac-slices.ts";
 import {
   buildSpeech,
   checkSpeechImports,
@@ -63,9 +64,9 @@ function app(): { app: string; helper: string } {
 `,
   );
   copyFileSync(speechBinary, join(contents, "Helpers", SPEECH_FILE));
-  // Any Mach-O executable stands in for the app's own and for the trackpad module.
-  copyFileSync("/usr/bin/true", join(contents, "MacOS", "Clawtrate"));
-  copyFileSync("/usr/bin/true", join(contents, "Helpers", HAPTICS_FILE));
+  // The fixture has both app architectures. System tools can have slices older Xcodes can't name.
+  copyFileSync(speechBinary, join(contents, "MacOS", "Clawtrate"));
+  copyFileSync(speechBinary, join(contents, "Helpers", HAPTICS_FILE));
   return { app, helper: join(contents, "Helpers", SPEECH_FILE) };
 }
 
@@ -122,7 +123,7 @@ describe.runIf(process.platform === "darwin")(
     beforeAll(buildFixture, 60_000);
     it("is universal, carries both usage strings in its own Info.plist, and imports only what it should", () => {
       const file = speechBinary;
-      execFileSync("/usr/bin/lipo", [file, "-verify_arch", "arm64", "x86_64"]);
+      checkUniversal(file);
       const binary = readFileSync(file, "latin1");
       for (const text of [SPEECH_ID, ...Object.values(USAGE_STRINGS)])
         expect(binary).toContain(`<string>${text}</string>`);
@@ -130,6 +131,15 @@ describe.runIf(process.platform === "darwin")(
         execFileSync("/usr/bin/otool", ["-L", "-arch", "all", file], { encoding: "utf8" }),
         execFileSync("/usr/bin/nm", ["-arch", "all", "-um", file], { encoding: "utf8" }),
       );
+    });
+
+    it.each([
+      ["arm64", "x86_64"],
+      ["x86_64", "arm64"],
+    ] as const)("#4579: a helper built only for %s is missing %s", (arch, missing) => {
+      const thin = join(tempDir("thin-"), SPEECH_FILE);
+      execFileSync("/usr/bin/lipo", ["-thin", arch, speechBinary, "-output", thin]);
+      expect(() => checkUniversal(thin)).toThrow(`lacks its ${missing} slice`);
     });
 
     it("answers --probe with one line, and does nothing without a mode", () => {
