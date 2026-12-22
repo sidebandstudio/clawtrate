@@ -9,6 +9,7 @@ import {
   defineTool,
   MAX_TASKS_PER_TURN,
   refuse,
+  SESSION_ENDED,
   startCounted,
   startRefusal,
   type ToolContext,
@@ -90,6 +91,17 @@ function endedOf(
   return { kind: "turn.ended", payload: { turnId, status } };
 }
 
+/**
+ * Whether a call that ended with no reply was given up by its program while its run goes on: not
+ * ended by its session, nor in a run that ended or is being stopped.
+ */
+const givenUpInRun = (context: ToolContext): boolean =>
+  context.signal.reason !== SESSION_ENDED &&
+  context.record.view((state) => {
+    const turn = context.turnId === undefined ? undefined : state.turn(context.turnId);
+    return turn?.status === "running" && !turn.stopRequested;
+  });
+
 /** Whether the reply of a started task came back to this one and started a turn here. */
 const hasItsTurn = (context: ToolContext, taskId: string): boolean =>
   context.record.view((state) => {
@@ -162,10 +174,18 @@ export const messageBot = defineTool({
       }
       if (waited) {
         // Its first turn's end, or that turn cancelled before it started (by a Stop of this turn).
+        // This run being stopped by what leaves the other bot working, as the run limit does, ends
+        // the wait too: its program may leave the call open, and a reply given to it would never
+        // reach the chat. A person's Stop, which reaches that run in the same commit, waits for its
+        // end, which says how it was stopped.
+        const id = asked.taskId;
         ended = await context.nextEvent(
           (event) =>
             ((event.kind === "turn.ended" || event.kind === "turn.cancelled") &&
               event.payload.turnId === turnId) ||
+            (event.kind === "turn.stopping" &&
+              event.payload.turnId === context.turnId &&
+              context.record.view((state) => state.handoffOf(id)?.stop === null)) ||
             personWrote(context, event),
         );
       }
@@ -189,9 +209,11 @@ export const messageBot = defineTool({
       context.elsewhere && context.turnId !== undefined
         ? context.startedThisTurn(context.turnId)
         : undefined;
-    if (ended === undefined || !ended.kind.startsWith("turn.")) {
-      // The reply still comes back here when it comes, with no turn of its own.
-      context.commit("handoff.late", { taskId });
+    if (ended?.kind !== "turn.ended" && ended?.kind !== "turn.cancelled") {
+      // The reply still comes back here when it comes, with no turn of its own; one whose call its
+      // program gave up while its run goes on starts one, as a call that didn't wait has it.
+      const back = ended === undefined && givenUpInRun(context);
+      context.commit("handoff.late", { taskId, ...(back && { back }) });
       return naming(
         `${started} Its reply did not come in time. It comes back to this task when it does.`,
       );

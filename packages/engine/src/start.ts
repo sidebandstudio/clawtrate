@@ -916,6 +916,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       });
       const turns = runner;
       worker = record.startWorker({
+        wakes: runner.wakes,
         handlers: {
           ...runner.handlers,
           ...namer.handlers,
