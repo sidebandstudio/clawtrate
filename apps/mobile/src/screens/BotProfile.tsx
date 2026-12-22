@@ -520,11 +520,16 @@ export function BotProfile({
       JSON.stringify([settingsKey, effortSaves]),
     ),
   );
-  const [agents, retryAgents] = useKeyedRead(scope, () =>
-    ask("agents", () => client.readProfileInstruction(bot.id, stamp, "AGENTS.md")),
+  const instructionsKey = scope === null ? null : JSON.stringify([scope, bot.instructionsRev ?? 0]);
+  const [agents, retryAgents] = useKeyedRead(instructionsKey, () =>
+    ask(
+      "agents",
+      () => client.readProfileInstruction(bot.id, stamp, "AGENTS.md"),
+      instructionsKey!,
+    ),
   );
-  const [soul, retrySoul] = useKeyedRead(scope, () =>
-    ask("soul", () => client.readProfileInstruction(bot.id, stamp, "SOUL.md")),
+  const [soul, retrySoul] = useKeyedRead(instructionsKey, () =>
+    ask("soul", () => client.readProfileInstruction(bot.id, stamp, "SOUL.md"), instructionsKey!),
   );
   const [memory, retryMemory] = useKeyedRead(scope, () =>
     ask("memory", () => send({ type: "listMemory", botId: bot.id })),
@@ -630,7 +635,7 @@ export function BotProfile({
   // The engine's scopes are its own, not the gateway's: every device it lets in reads.
   const jobScope =
     roster && (connection.engine === true || scopeSatisfied(connection.scopes, READ_SCOPE))
-      ? scope
+      ? instructionsKey
       : null;
   // The unsent picture belongs to this profile visit. A new socket must still confirm
   // admin access and read the bot list before the editor can send anything.
@@ -847,12 +852,16 @@ export function BotProfile({
                       scope={jobScope}
                       onPersonality={() => setDetail({ kind: "instruction", name: "SOUL.md" })}
                       load={() =>
-                        ask("job", async () => {
-                          const result = await send({ type: "readBotJob", botId: bot.id });
-                          if (!sameStamp(stamp, result.stamp))
-                            throw new Error("The bot profile's connection changed.");
-                          return result;
-                        })
+                        ask(
+                          "job",
+                          async () => {
+                            const result = await send({ type: "readBotJob", botId: bot.id });
+                            if (!sameStamp(stamp, result.stamp))
+                              throw new Error("The bot profile's connection changed.");
+                            return result;
+                          },
+                          jobScope!,
+                        )
                       }
                     />
                     {offline && <Txt color="text-muted">{notConnected(machine)}</Txt>}
