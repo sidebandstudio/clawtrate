@@ -90,10 +90,12 @@ export function editRequest(title: string, edits: readonly PageEdit[]): string {
   ].join("\n");
 }
 
-// The notes listed, the notes being written, and the page each version revises, as met here.
+// The notes listed, the notes being written, the page each version revises and the first version
+// of its page, as met here.
 let listed: readonly MarkedEdit[] = [];
 let drafts: readonly MarkedEdit[] = [];
 const revised = new Map<string, string>();
+const firsts = new Map<string, string>();
 let lastId = 0;
 
 const listeners = new Set<() => void>();
@@ -106,16 +108,29 @@ const subscribe = (listener: () => void) => {
 };
 
 /**
- * The page a version is of, named by the earliest version this window has met. An earlier one no
- * longer loaded still counts, so its notes are still found.
+ * The page a version is of, named by its first version when the engine names it, and otherwise by
+ * the earliest version this window has met. An earlier one no longer loaded still counts, so its
+ * notes are still found, and so does one never loaded here that the engine names.
  */
 function pageOf(version: string): string {
   let at = version;
   const seen = new Set<string>();
   for (;;) {
     seen.add(at);
-    const before = revised.get(at);
+    const before = firsts.get(at) ?? revised.get(at);
     if (before === undefined || seen.has(before)) return at;
+    at = before;
+  }
+}
+/** Whether `version` is `answer` or, by what each version revises, a revision of it. */
+function follows(version: string, answer: string): boolean {
+  let at = version;
+  const seen = new Set<string>();
+  for (;;) {
+    if (at === answer) return true;
+    seen.add(at);
+    const before = revised.get(at);
+    if (before === undefined || seen.has(before)) return false;
     at = before;
   }
 }
@@ -198,10 +213,15 @@ export function pageFiles(items: readonly TranscriptItem[]): ChatFile[] {
   );
 }
 
-/** Keeps which page each of `files` revises, so a page's notes are found on all its versions. */
+/**
+ * Keeps which page each of `files` revises, and the first version of its page, so a page's notes
+ * are found on all its versions, also with the versions between them not loaded.
+ */
 export function meetVersions(files: readonly ChatFile[]): readonly ChatFile[] {
-  for (const { artifactId, updates } of files)
+  for (const { artifactId, updates, page } of files) {
     if (artifactId && updates) revised.set(artifactId, updates);
+    if (artifactId && page && page !== artifactId) firsts.set(artifactId, page);
+  }
   return files;
 }
 
@@ -296,8 +316,11 @@ export function startEditRun(
 /**
  * What the send said: null when it didn't go, its message's id, or a null id when no answer came.
  * Sent again, a note is this request's: an earlier one that turns out to have arrived leaves it.
+ * A request already over, taken back before its send answered, is left as it is: its notes may be
+ * on their way again in another.
  */
 export function settleEditRun(run: EditRun, sent: { messageId: string | null } | null) {
+  if (!runs.includes(run)) return;
   if (sent === null) return endEditRun(run);
   for (const other of runs)
     if (other !== run) for (const note of run.notes) other.notes.delete(note);
@@ -339,10 +362,12 @@ export function followEditRuns(shown: string, conversation: Conversation, reopen
 
 /**
  * One request, known by its ids and never by its words. It is applied once a page that answers it,
- * or one after that, has started: a page from a turn its own message began or joined, never a
- * version made for anything else. Its turn ending with no page that starts gives its notes back,
- * and so does its message being neither waiting nor in the record: taken back before the bot had
- * it, or, in a long conversation opened much later, further back than what is loaded.
+ * or a revision of that page, has started: a page from a turn its own message began or joined,
+ * never a version made for anything else, and a revision by what it revises, never by where it
+ * came. Its turn ending with no page that starts gives its notes back, and so does its turn ending
+ * when the version drawn next is neither its answer nor a revision of it: that answer will never
+ * be drawn. So does its message being neither waiting nor in the record: taken back before the bot
+ * had it, or, in a long conversation opened much later, further back than what is loaded.
  */
 function follow(run: EditRun, shown: string, conversation: Conversation, reopened: boolean) {
   const { items, outbox } = conversation;
@@ -376,24 +401,33 @@ function follow(run: EditRun, shown: string, conversation: Conversation, reopene
     after.filter(({ runId }) => turns.some((turn) => turn.id === runId)),
     shown,
   ).filter((version) => !run.before.has(version));
-  const drawable = answers.filter((version) => !failed.has(version));
+  // A page whose contents are gone for good is never drawn, as one that never started.
+  const drawable = answers.filter((version) => !failed.has(version) && !gone.has(version));
   const latest = versions.at(-1) ?? shown;
-  if (
-    versionStarted(shown) &&
-    drawable.some((version) => versions.indexOf(version) <= versions.indexOf(shown))
-  )
+  const begun = versionStarted(shown);
+  if (begun && drawable.some((answer) => follows(shown, answer)))
     return endEditRun(run, { kind: "applied", latest });
   const over = turns.length
     ? !turns.some((turn) => isActive(turn.state))
     : activeRun(conversation as Transcript) === undefined;
   if (over && drawable.length === 0)
     return endEditRun(run, answers.length > 0 ? undefined : { kind: "no-page", latest });
+  // Its answers wait to be drawn only while the version drawn next is one of them, or revises one:
+  // the last that hasn't failed, as `InteractivePage` draws it.
+  const next = versions.filter((version) => !failed.has(version)).at(-1);
+  const coming =
+    next !== undefined && !gone.has(next) && drawable.some((answer) => follows(next, answer));
+  if (over && begun && !coming) return endEditRun(run);
   hold(run, true);
 }
 
-/** Versions that started, and versions that stopped before they started, here, in this window. */
+/**
+ * Versions that started, versions that stopped before they started, and versions whose contents
+ * are gone for good, here, in this window.
+ */
 const started = new Set<string>();
 const failed = new Set<string>();
+const gone = new Set<string>();
 const MAX_VERSIONS = 256;
 const add = (set: Set<string>, version: string) => {
   set.add(version);
@@ -413,6 +447,15 @@ export function startVersion(version: string) {
 export function failVersion(version: string) {
   if (started.has(version)) return;
   add(failed, version);
+  tell();
+}
+/**
+ * A version whose contents the engine no longer keeps: a read of it will never work, so a request
+ * it answers waits no more. A read that only failed this time is not this.
+ */
+export function goneVersion(version: string) {
+  if (gone.has(version)) return;
+  add(gone, version);
   tell();
 }
 

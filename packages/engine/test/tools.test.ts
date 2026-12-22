@@ -3129,6 +3129,29 @@ if (process.argv[2] === "serve") {
     ).toMatchObject({ error: true });
   });
 
+  it("#4210: each revision of a page names the page's first version, also a revision of a revision", async () => {
+    const e = await engine();
+    const { taskId, token } = await e.working();
+    const { call } = await e.client(token);
+    const last = () => e.record.snapshot(taskId).messages.at(-1)?.file;
+    const publish = async (html: string, revises?: string) => {
+      const input = { title: "Budget", html, ...(revises === undefined ? {} : { revises }) };
+      expect((await call("render_page", input)).error).toBe(false);
+      return last()!;
+    };
+    const first = await publish("<p>Budget</p>");
+    expect(first.page).toBeUndefined();
+    const second = await publish("<p>Revised</p>", first.id);
+    expect(second).toMatchObject({ updates: first.id, page: first.id });
+    const third = await publish("<p>Again</p>", second.id);
+    expect(third).toMatchObject({ updates: second.id, page: first.id });
+    // Another revision of the second is the same page too.
+    const branch = await publish("<p>Other</p>", second.id);
+    expect(branch).toMatchObject({ updates: second.id, page: first.id });
+    // A page that revises none starts a page of its own.
+    expect((await publish("<p>New</p>")).page).toBeUndefined();
+  });
+
   it("#3866 a message that replies to a page of this task gives the bot that page's name and id", async () => {
     const e = await engine();
     const { taskId, token } = await e.working();

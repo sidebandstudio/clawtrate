@@ -17,7 +17,17 @@ import {
   whyCommandRefused,
   whyNotRunnable,
 } from "../turns/commands.ts";
-import type { Decider, NewEvent, Payload, Projector, Reader, StateView, Turn } from "../types.ts";
+import type {
+  Decider,
+  Message,
+  NewEvent,
+  Payload,
+  Projector,
+  Reader,
+  StateView,
+  TaskFile,
+  Turn,
+} from "../types.ts";
 import { AGENT_NAMES, MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
 import { nameInLine } from "../bots/make.ts";
 import { shownName } from "../bots/index.ts";
@@ -609,17 +619,19 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const pathHash = typeof path === "string" ? hashPath(task.id, path) : undefined;
     // A page names the page of this task it revises; any other name is refused.
     const { revises } = command.payload;
-    const revised =
+    const revisedFile =
       typeof revises === "string"
         ? messages.find(
             (each) =>
               each.file?.id === revises &&
               each.file.type === "application/vnd.clawtrate.page" &&
               type === "application/vnd.clawtrate.page",
-          )?.file?.id
+          )?.file
         : undefined;
+    const revised = revisedFile?.id;
     if (revises !== undefined && revised === undefined)
       return { refused: "That page isn't one of this conversation's pages." };
+    const page = revisedFile && firstPageVersion(messages, revisedFile);
     const previous =
       revised ??
       (linked === true && pathHash !== undefined
@@ -642,6 +654,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       type: String(type),
       size,
       ...(previous && { updates: previous }),
+      ...(page && { page }),
       ...(named !== "" && { document: { id: same?.id ?? newId(), name: named } }),
     };
     const payload = {
@@ -656,6 +669,22 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "file.sent", taskId: task.id, payload }], effects: [] };
   },
 };
+
+/**
+ * The first version of the page `file` is a version of: the one each of its revisions names as its
+ * `page`. A revision recorded before revisions named it is followed back by what it `updates`.
+ */
+function firstPageVersion(messages: readonly Message[], file: TaskFile): string {
+  let at = file;
+  const seen = new Set<string>();
+  while (at.page === undefined && at.updates !== undefined && !seen.has(at.id)) {
+    seen.add(at.id);
+    const before = messages.find((each) => each.file?.id === at.updates)?.file;
+    if (!before) break;
+    at = before;
+  }
+  return at.page ?? at.id;
+}
 
 export const TOOL_PROJECTORS: Record<string, Projector> = {
   "computer.changed"(db, { payload }) {
