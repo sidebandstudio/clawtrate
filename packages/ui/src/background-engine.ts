@@ -43,6 +43,8 @@ export const BACKGROUND_WORDS = {
   turnOnSharing: "Turn on sharing and connect",
   noKeychain: "This Mac's keychain isn't available, so the connection can't be saved.",
   connect: "Connect",
+  /** Under a plain Connect, with no reason to tell. */
+  connectLine: "Connect to see its bots here.",
   connectAgain: "Connect again",
   failed: "Couldn't connect. Press Try again.",
   /** Open without them, failed. */
@@ -150,7 +152,7 @@ function offerRow(engine: BackgroundEngine): BackgroundRow {
   if (offer === "no-secure-storage") return row(W.noKeychain, LOOK_AGAIN);
   // No offer: connected by a look, which joins it as a start would. The host takes Connect only
   // for an offer.
-  if (offer === undefined) return row(null, { send: "look", label: W.connect });
+  if (offer === undefined) return row(W.connectLine, { send: "look", label: W.connect });
   if (offer === "sharing-off" || engine.sharing === false)
     return row(W.sharingOff, { send: "connect", sharing: true, label: W.turnOnSharing });
   return row(CONNECTS[offer] ?? null, { send: "connect", sharing: false, label: W.connectAgain });

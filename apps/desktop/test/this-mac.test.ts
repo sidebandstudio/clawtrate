@@ -2771,6 +2771,37 @@ describe("what the person can do about this Mac's background engine", () => {
     await vi.waitFor(async () => expect(await engine.devices()).toHaveLength(1));
   });
 
+  it.each(["first", "last"])(
+    "#4124: This Mac listed twice keeps the name the person typed when the start makes it one, with the named entry %s",
+    async (named) => {
+      const at = mac();
+      const engine = await background(at.home);
+      await typed(at, engine);
+      await typed(at, engine, "localhost");
+      const [one, other] = await keptAt(at);
+      const entries =
+        named === "first"
+          ? [{ ...other!, called: "Studio" }, one!]
+          : [one!, { ...other!, called: "Studio" }];
+      const [head, ...others] = entries;
+      await sealedComputerStore(at.kept, fakeBox()).save({ ...head!, others });
+      expect(await engine.devices()).toHaveLength(2);
+      // A write that fails drops nothing, and the name stays where it was.
+      const real = sealedComputerStore(at.kept, fakeBox());
+      const failing = await start(at, {
+        store: { load: () => real.load(), save: async () => false },
+      });
+      await connected(failing.client!);
+      expect(await keptAt(at)).toEqual(entries);
+      expect(await engine.devices()).toHaveLength(2);
+      await failing.quit();
+      const next = await start(at);
+      await connected(next.client!);
+      expect(await keptAt(at)).toMatchObject([{ called: "Studio" }]);
+      await vi.waitFor(async () => expect(await engine.devices()).toHaveLength(1));
+    },
+  );
+
   it("#4124: the app open on an engine that stops before it ever opened says it isn't running", async () => {
     const at = mac();
     const held = await standIn(at.home, () => ({

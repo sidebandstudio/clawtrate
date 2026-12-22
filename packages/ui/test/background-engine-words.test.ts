@@ -151,13 +151,22 @@ describe("what shows of this Mac's background engine", () => {
     const bare = at({ state: "open", sharing: true, app: "beside" })!;
     expect(bare).toMatchObject({
       title: "Clawtrate also runs in the background on this Mac",
-      line: null,
+      line: "Connect to see its bots here.",
       main: { send: "look", label: "Connect" },
     });
     expect(isBareOffer(bare)).toBe(true);
     // Every state not open says its own words beside it while nothing is listed.
     for (const state of ["starting", "no-answer", "held", "stopped", "gone", "too-old"] as const)
       expect(at({ state, app: "beside" })).not.toBeNull();
+  });
+
+  it("#4124: a plain Connect says to connect to see its bots here, and a reason stays the line", () => {
+    expect(at({ state: "open", sharing: true, app: "beside" })?.line).toBe(
+      "Connect to see its bots here.",
+    );
+    expect(
+      at({ state: "open", sharing: true, offer: "computer-removed", app: "beside" })?.line,
+    ).toBe("You removed it from this app.");
   });
 
   it("#4124: beside, a listed engine is shown already: only an offer shows", () => {

@@ -480,6 +480,11 @@ div.other-added p {
     display: inline;
   }
 
+  /* Under this Mac's background side's long line, the state starts a line of its own. */
+  .mh-sub.mh-sub-own {
+    display: block;
+  }
+
   .mh-stop {
     display: none;
   }

@@ -2,7 +2,7 @@
 - region "This Mac":
   - button "Back to Computers"
   - heading "This Mac" [level=3]
-  - text: Connected
+  - text: Bots here keep working after you quit Clawtrate. Connected
   - button "Switch to This Mac": Switch
   - text: Name This Mac
   - button "Rename This Mac": Rename

@@ -103,6 +103,8 @@ export type Machine = {
   connecting?: true;
   /** This Mac's background engine, listed beside the app's own (`BotHome.thisMac`). */
   thisMac?: true;
+  /** The app's own engine, while this Mac's background engine is listed beside it (#4124). */
+  beside?: true;
 };
 
 /**
@@ -154,6 +156,7 @@ export function machinesOf(
     // Each SSH machine by its own id; one kept by an earlier host has none.
     const mine = (each: Machine, home: BotHome) =>
       each.kind === home.kind && (each.kind !== "ssh" || !each.homeId || each.homeId === home.id);
+    const beside = homes.some((home) => home.thisMac);
     const machines = homes.map((home): Machine => {
       const kind = home.kind!;
       const existing = list.find((each) => mine(each, home));
@@ -181,6 +184,7 @@ export function machinesOf(
         ...(home.replaced && { replaced: home.replaced }),
         ...(home.connecting && { connecting: home.connecting }),
         ...(home.thisMac && { thisMac: home.thisMac }),
+        ...(kind === "here" && beside && { beside: true as const }),
       };
     });
     // Removal can stop an SSH machine's client before the machine answers.
@@ -200,10 +204,11 @@ const keptMachines = (
   return machine?.kept ? [{ ...machine.kept, target: machine.kept.name }] : [];
 };
 
-function Mark({ kind }: { kind: Machine["kind"] }) {
+/** A computer's icon: the laptop for this Mac, both its sides (#4124). */
+function Mark({ machine }: { machine: Pick<Machine, "kind" | "thisMac"> }) {
   return (
     <span className="other-mark" aria-hidden="true">
-      {kind === "here" ? <LaptopIcon /> : <ServerIcon />}
+      {machine.kind === "here" || machine.thisMac ? <LaptopIcon /> : <ServerIcon />}
     </span>
   );
 }
@@ -261,16 +266,19 @@ function listState(machine: Machine, waiting: string | null) {
   );
 }
 
-/** The same state, after the row's grey line, shown only at phone width. */
+/**
+ * The same state, after the row's grey line, shown only at phone width. Under this Mac's background
+ * side's long line it starts a line of its own, with no separator (#4124).
+ */
 function SubState({ machine, waiting }: { machine: Machine; waiting: string | null }) {
   const state = stateOf(machine, waiting);
   return (
     state && (
-      <span className="mh-sub">
+      <span className={machine.thisMac ? "mh-sub mh-sub-own" : "mh-sub"}>
         {" "}
         {/* The separator stays with the state when the line wraps. */}
         <span className="mh-sub-word">
-          {"· "}
+          {!machine.thisMac && "· "}
           <span className="settings-card-dot" data-tone={state.tone} aria-hidden="true" />
           {state.word}
         </span>
@@ -312,6 +320,7 @@ function IPhoneDownload() {
 /** Panel 9: the machines, Add a machine, and a phone for where the bots live. */
 function MachinesList({
   machines,
+  here,
   work,
   hereState,
   phones,
@@ -323,6 +332,8 @@ function MachinesList({
   onPhones,
 }: {
   machines: readonly Machine[];
+  /** This computer, as a sentence names it. */
+  here: string;
   /** The computers that run the bots of the one where they live now, listed after it. */
   work: readonly WorkMachine[];
   /** This computer's own state, while the bots live here. */
@@ -379,28 +390,23 @@ function MachinesList({
             machine.kind === "here" && machine.current ? null : (
               <SubState machine={machine} waiting={waitingHere} />
             );
-          const line = machine.thisMac ? (
-            <>
-              {W.keepsWorking}
-              {/* No full stop where its state follows on the same line, at phone width. */}
-              {stateOf(machine, null) ? <span className="mh-stop">.</span> : "."}
-            </>
-          ) : (
-            (howLine(machine) ??
-            (machine.current ? (
-              W.liveHere
-            ) : (
-              <>
-                {W.hereOff(machine.name)}
-                {/* No full stop where its state follows on the same line, at phone width. */}
-                {stateOf(machine, null) ? <span className="mh-stop">.</span> : "."}
-              </>
-            )))
-          );
+          // This Mac's background side's state is on a line of its own at phone width (`SubState`).
+          const line = machine.thisMac
+            ? `${W.keepsWorking}.`
+            : (howLine(machine) ??
+              (machine.current ? (
+                W.liveHere
+              ) : (
+                <>
+                  {hereOffOf(machine)}
+                  {/* No full stop where its state follows on the same line, at phone width. */}
+                  {stateOf(machine, null) ? <span className="mh-stop">.</span> : "."}
+                </>
+              )));
           return (
             <Fragment key={machine.homeId ?? `${machine.kind} ${machine.name}`}>
               <div className="settings-card-row mh-row" data-machine={machine.kind}>
-                <Mark kind={machine.kind} />
+                <Mark machine={machine} />
                 {opens ? (
                   <button type="button" className="mh-open" onClick={() => onOpen(machine)}>
                     <span className="settings-card-title">
@@ -474,7 +480,7 @@ function MachinesList({
           <div className="settings-card-row mh-row">
             <button type="button" className="mh-open" onClick={onPhones}>
               <span className="settings-card-title">{OTHER_WORDS.phones}</span>
-              <small>{W.phonesLine(living.name)}</small>
+              <small>{phonesLineOf(living, here)}</small>
             </button>
             <ChevronIcon className="mh-chev" aria-hidden="true" />
           </div>
@@ -500,6 +506,31 @@ function useSwitch() {
     );
   };
 }
+
+/**
+ * The phones row's line, for the computer the bots live on: either side of this Mac is this Mac, and
+ * the app's own, beside its background engine, says until when (#4124).
+ */
+export const phonesLineOf = (living: Machine, here: string) =>
+  living.beside ? W.phonesWhileOpen(here) : W.phonesLine(living.thisMac ? here : living.name);
+
+/**
+ * This computer's row's line while the bots shown are another's: beside this Mac's background
+ * engine, until when its own work (#4124).
+ */
+export const hereOffOf = (machine: Machine) =>
+  machine.beside ? W.whileOpen : W.hereOff(machine.name);
+
+/**
+ * This computer as a sentence names it: its bot home's name, as the host gives it. Beside this Mac's
+ * background engine that name is the row's long one, and a sentence says this Mac as ever (#4124).
+ */
+export const hereIn = (connection: ConnectionState, platform?: string, homes?: BotHome[]) => {
+  const own = homes?.find((home) => home.kind === "here");
+  return own !== undefined && !homes!.some((home) => home.thisMac)
+    ? own.name
+    : hereOf(connection, platform);
+};
 
 /** How a computer is reached, as its row's grey line says it; null for this computer. */
 const howLine = (machine: Machine) =>
@@ -549,7 +580,8 @@ function AwayCard({
   const own = useCheckLine(connection, check);
   // Its check that ended is what failed: said once, with Connect again's own button.
   const checked = failed === null ? own : null;
-  const line = howLine(machine);
+  // This Mac's background side, beside the app's own: what its bots do (#4124).
+  const line = machine.thisMac ? `${W.keepsWorking}.` : howLine(machine);
   const state =
     checked !== null || again.connecting
       ? { word: OTHER_WORDS.connectingWord }
@@ -973,7 +1005,9 @@ export function MachinePage({
       <div className="facts settings-card">
         <div className="settings-card-row">
           <span className="settings-card-text">
-            <span className="settings-card-title other-wrap">{W.hereOn(here)}</span>
+            <span className="settings-card-title other-wrap">
+              {machine.beside ? `${W.whileOpen}.` : W.hereOn(here)}
+            </span>
           </span>
           {machine.current && hereState}
         </div>
@@ -1004,6 +1038,11 @@ export function MachinePage({
     ) : machine.state === "connected" ? (
       <div className="facts settings-card">
         <div className="settings-card-row">
+          {machine.thisMac && (
+            <span className="settings-card-text">
+              <span className="settings-card-title">{`${W.keepsWorking}.`}</span>
+            </span>
+          )}
           {/* One listed past what the window is told of says nothing of how it connects. */}
           <State tone="ok">
             {machine.how && !machine.thisMac ? W.connected(W.how[machine.how]) : W.connectedWord}
@@ -1096,7 +1135,7 @@ export function MachinePage({
         >
           {machine.kind === "ssh"
             ? W.removeSsh(machine.name)
-            : W.removeCode(calledOf(machine), fromOf(machine, here))}
+            : W.removeCode(calledOf(machine, here), fromOf(machine, here))}
         </button>
       )}
     </div>
@@ -1111,9 +1150,9 @@ const removesThisMac = ({ backgroundEngine: engine }: ConnectionState) =>
   engine?.app === "on" && engine.offer === undefined;
 /** Whether Remove takes this Mac's background engine from this app. */
 const isThisMac = (machine: Machine) => machine.thisMac === true || machine.kind === "here";
-/** What Remove calls it: this computer by its name at the head of a sentence. */
-const calledOf = (machine: Machine) =>
-  machine.kind === "here" ? sentence(machine.name) : machine.name;
+/** What Remove calls it: this computer as a sentence names it, at the head of one. */
+const calledOf = (machine: Machine, here: string) =>
+  machine.kind === "here" ? sentence(here) : machine.name;
 /** Where Remove takes it from: this app, for this Mac's background engine. */
 const fromOf = (machine: Machine, here: string) => (isThisMac(machine) ? W.thisApp : here);
 
@@ -1200,7 +1239,7 @@ export function RemoveSheet({
     hosts.current = removal;
   }, [removal]);
   const infoId = useId();
-  const name = calledOf(machine);
+  const name = calledOf(machine, here);
   const from = fromOf(machine, here);
   const ssh = machine.kind === "ssh";
   const { connection } = useClawtrateState();
@@ -1508,7 +1547,7 @@ export function useEngineMachines({
   const platform = bridge.info.setup?.platform;
   // The computers that run the bots of the one where they live now, from its engine's shell.
   const { botHomes, workMachines: work = [] } = useClawtrateState();
-  const here = botHomes?.find((home) => home.kind === "here")?.name ?? hereOf(connection, platform);
+  const here = hereIn(connection, platform, botHomes);
   const machines = machinesOf(connection, found, platform, botHomes);
   // Only an engine that can be managed from here makes a work code.
   const canWork =
@@ -1554,7 +1593,7 @@ export function useEngineMachines({
   // A machine no longer listed (removed, or forgotten) takes the page back to the list.
   const page = shown || working || at.page === "add" ? at : ({ page: "list" } as const);
   const living = machines.find((each) => each.current)!;
-  const home = living.kind === "here" ? sentence(living.name) : living.name;
+  const home = living.kind === "here" ? sentence(here) : living.name;
   // A computer connected with a setup code is the one in use now: Add is done, so the list shows it.
   // Only once its sheets are closed, or Add could not take the keyboard back behind them.
   const livingKey = living.homeId ?? living.kind;
@@ -1611,7 +1650,7 @@ export function useEngineMachines({
   const onGone = () => {
     if (!shown) return;
     setRemoving(null);
-    setRemoved({ line: W.gone(shown.name), lingerOffCommand: null });
+    setRemoved({ line: W.gone(calledOf(shown, here)), lingerOffCommand: null });
     setAt({ page: "list" });
   };
   const sheets = (
@@ -1673,6 +1712,7 @@ export function useEngineMachines({
       <>
         <MachinesList
           machines={machines}
+          here={here}
           work={work}
           hereState={hereState}
           phones={machines[0]!.kind === "here" || machines[0]!.state === "connected"}
@@ -1720,7 +1760,7 @@ export function useEngineMachines({
       : {
           title: (
             <span className="mh-head">
-              <Mark kind="ssh" />
+              <Mark machine={{ kind: "ssh" }} />
               <span className="mh-head-name">{working.name}</span>
             </span>
           ),
@@ -1764,7 +1804,7 @@ export function useEngineMachines({
   return {
     title: (
       <span className="mh-head">
-        <Mark kind={shown.kind} />
+        <Mark machine={shown} />
         <span className="mh-head-name">{name}</span>
         {shown.current && <span className="mh-tag">{W.yourBots}</span>}
       </span>

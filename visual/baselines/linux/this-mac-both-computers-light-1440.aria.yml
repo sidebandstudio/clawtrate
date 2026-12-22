@@ -27,7 +27,7 @@
   - text: Connected
   - button "Switch to This Mac": Switch
   - button "Add a computer To run your bots, or over SSH"
-  - button "Phones and other apps Connect a phone to This Mac, while Clawtrate is open"
+  - button "Phones and other apps Connect a phone to this Mac. Works while Clawtrate is open."
   - link "Get the iPhone app on TestFlight":
     - /url: https://testflight.apple.com/join/eHGeScRV
   - button "Show QR code"

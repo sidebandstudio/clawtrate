@@ -397,6 +397,9 @@ export const MACHINES_WORDS = {
    * takes it from this app, not from this Mac.
    */
   keepsWorking: "Bots here keep working after you quit Clawtrate",
+  /** The app's own engine, while this Mac's background engine is listed beside it (#4124). */
+  whileOpen: "Bots here work while Clawtrate is open",
+  phonesWhileOpen: (here: string) => `Connect a phone to ${here}. Works while Clawtrate is open.`,
   thisApp: "this app",
   removeThisMacLine: "Its bots keep working. This app stops showing them and notifying you.",
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */

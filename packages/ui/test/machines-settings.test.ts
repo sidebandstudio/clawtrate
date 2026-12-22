@@ -25,6 +25,9 @@ import {
   machineCode,
   MachinePhoneRow,
   machinesOf,
+  hereIn,
+  hereOffOf,
+  phonesLineOf,
   refusalOf,
   RemoveSheet,
   type Machine,
@@ -947,4 +950,63 @@ it("#4509: a computer's own name under the person's is the one the host shows, a
   const row = rowOf("box");
   expect(row).toMatchObject({ name: "box", ownName: "box" });
   expect(row).not.toHaveProperty("called");
+});
+
+describe("#4124: both sides of this Mac", () => {
+  const OWN = "This Mac, while Clawtrate is open";
+  /** The app's own engine with this Mac's background engine beside it, as the host lists them. */
+  const both = (background = false): BotHome[] => [
+    { ...hereHome, name: OWN, current: !background },
+    {
+      ...sshHome("background", "This Mac"),
+      ownName: "This Mac",
+      kind: "code",
+      thisMac: true,
+      current: background,
+    },
+  ];
+  const listed = (homes: BotHome[]) => machinesOf(base, [], "darwin", homes);
+
+  it("#4124: beside the background engine a sentence says this Mac, never the row's long name", () => {
+    expect(hereIn(base, "darwin", both())).toBe("this Mac");
+    expect(hereIn(base, "darwin", both(true))).toBe("this Mac");
+    // Alone, this computer is its bot home's name, as before.
+    expect(hereIn(base, "darwin", [{ ...hereHome, name: "this Mac" }])).toBe("this Mac");
+    expect(hereIn(base, "darwin")).toBe("this Mac");
+  });
+
+  it("#4124: beside the background engine the app's own page says its bots work while Clawtrate is open, and alone while this Mac is on", () => {
+    const homes = both();
+    const own = listed(homes).find(({ kind }) => kind === "here")!;
+    const html = page(base, own, homes);
+    expect(html).toContain(">Bots here work while Clawtrate is open.<");
+    expect(html).not.toContain("Bots work while");
+    expect(page(base)).toContain("Bots work while this Mac is on.");
+    // Its row, while the bots shown are the background engine's, says the same.
+    const away = listed(both(true)).find(({ kind }) => kind === "here")!;
+    expect(hereOffOf(away)).toBe("Bots here work while Clawtrate is open");
+    expect(hereOffOf({ ...machine(base), current: false })).toBe(
+      "Bots here work while this Mac is on",
+    );
+  });
+
+  it("#4124: beside the app's own, the background side's page says its bots keep working after you quit Clawtrate", () => {
+    for (const background of [false, true]) {
+      const homes = both(background);
+      const shown = listed(homes).find(({ thisMac }) => thisMac)!;
+      expect(page(base, shown, homes)).toContain(
+        ">Bots here keep working after you quit Clawtrate.<",
+      );
+    }
+  });
+
+  it("#4124: the phones row says until when on the app's own side beside the background engine, and as before otherwise", () => {
+    const own = listed(both()).find(({ current }) => current)!;
+    expect(phonesLineOf(own, "this Mac")).toBe(
+      "Connect a phone to this Mac. Works while Clawtrate is open.",
+    );
+    expect(phonesLineOf(machine(base), "this Mac")).toBe("Connect a phone to this Mac");
+    const background = listed(both(true)).find(({ current }) => current)!;
+    expect(phonesLineOf(background, "this Mac")).toBe("Connect a phone to this Mac");
+  });
 });

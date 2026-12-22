@@ -21,7 +21,7 @@
 - separator "Sidebar width"
 - region "Computers":
   - heading "Computers" [level=3]
-  - text: Clawtrate also runs in the background on this Mac
+  - text: Clawtrate also runs in the background on this Mac Connect to see its bots here.
   - button "Connect"
   - button "This MacYour bots Your bots live here"
   - text: Running

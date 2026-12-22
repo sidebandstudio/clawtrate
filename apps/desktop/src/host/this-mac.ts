@@ -640,13 +640,26 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       return saved;
     });
 
-  /** Takes `gone` out of the list, before it is handed: whether that was written. */
-  const drop = (gone: KeptComputer[]) =>
+  /**
+   * Takes `gone` out of the list, before it is handed, and answers `stays` as written; null when
+   * that failed, and nothing changed. A name the person typed for one of `gone` goes to `stays`,
+   * which keeps its own, in the same write.
+   */
+  const drop = (gone: KeptComputer[], stays: KeptComputer) =>
     inTurn(async () => {
       const ids = new Set(gone.map(({ device }) => device.id));
       const all = listOf(await store.load());
-      return store.save(listed(all.filter(({ device }) => !ids.has(device.id))));
-    }).catch(() => false);
+      const called = all.find(
+        (kept) => ids.has(kept.device.id) && kept.called !== undefined,
+      )?.called;
+      const named = (kept: KeptComputer) =>
+        kept.device.id === stays.device.id && kept.called === undefined && called !== undefined
+          ? { ...kept, called }
+          : kept;
+      const list = all.filter(({ device }) => !ids.has(device.id)).map(named);
+      if (!(await store.save(listed(list)))) return null;
+      return list.find(({ device }) => device.id === stays.device.id) ?? stays;
+    }).catch(() => null);
 
   /** The person added this engine (`live`), with a setup link or by another address. */
   const listedAgain = (live: KeptComputer[]) => {
@@ -874,8 +887,12 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       // One engine is one computer, whatever address it was added by: the others there go.
       const extra =
         session === null || session === without ? [] : live.filter((kept) => kept !== session);
-      if (!handed && extra.length > 0 && (await drop(extra)))
+      const stays =
+        !handed && session !== null && extra.length > 0 ? await drop(extra, session) : null;
+      if (stays !== null) {
+        session = stays;
         for (const kept of extra) void letGoOf(kept);
+      }
       // One another engine's answer ended says nothing of a removal at this one.
       if (session === null && (live.length > 0 || its.some((kept) => kept.replaced)))
         return void (status.offer = "added-elsewhere");

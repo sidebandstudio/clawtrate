@@ -298,7 +298,7 @@ const OFFERS: { name: string; line: string | null; button: string }[] = [
     line: "This Mac's keychain isn't available, so the connection can't be saved.",
     button: "Try again",
   },
-  { name: "bare", line: null, button: "Connect" },
+  { name: "bare", line: "Connect to see its bots here.", button: "Connect" },
 ];
 
 /** A row's buttons, by their names, in the order the keyboard reaches them. */
@@ -1087,7 +1087,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(background).toContainText("Connected");
       // The long name breaks only between words.
       await expect(own.locator(".settings-card-title")).toHaveCSS("word-break", "normal");
+      // The background side's state starts a line of its own at phone width, with no "·" before it.
+      await expect(background.locator("small")).not.toContainText("·");
+      if (size.name === "phone")
+        await expect(background.locator(".mh-sub")).toHaveCSS("display", "block");
       await picture(page, `this-mac-both-computers-dark-${size.name}.png`);
+      // The laptop on both rows and both pages of this Mac.
+      const laptop = await own.locator(".other-mark").innerHTML();
+      expect(await background.locator(".other-mark").innerHTML()).toBe(laptop);
+      for (const side of [own, background]) {
+        await side.locator(".mh-open").click();
+        expect(await settings.locator(".mh-head .other-mark").innerHTML()).toBe(laptop);
+        await settings.getByRole("button", { name: "Back to Computers" }).click();
+      }
     });
 
     test("#4124: Settings › Computers has a row for each side, light", async ({ page }) => {
