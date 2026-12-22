@@ -387,14 +387,8 @@ describe("the turn limit", () => {
       const others = tasks.slice(1);
       for (const taskId of others) {
         const turnId = turnOf(taskId);
-        const work = {
-          type: "work_item",
-          turnId,
-          id: "w-1",
-          kind: "command",
-          title: "make",
-        } as const;
-        told.get(turnId)!({ ...work, status: "running" });
+        const work = { id: "w-1", kind: "command", title: "make", status: "running" } as const;
+        told.get(turnId)!({ type: "work_item", turnId, ...work });
       }
       const woken = wake(e, told.get(turnOf(e.taskId))!);
       await vi.waitFor(() => expect(woken()).toBe(true));
