@@ -620,6 +620,22 @@ export type TaskLine =
       models: number;
     }
   /**
+   * `bot-setting-changed`: one of the task's bot's own settings changed from its chat: its job
+   * (`job`, its `SOUL.md`, with the new job as a line shows it, cut to `LINE_JOB_CHARS` characters,
+   * `jobCut` when cut), its instructions (`instructions`, its `AGENTS.md`), or Ask before changes
+   * turned on (`asking`). `bot.setting.undo` naming `changeId` puts back what was there while the
+   * setting is as the change left it; `undone` once it has.
+   */
+  | {
+      kind: "bot-setting-changed";
+      botId: string;
+      changeId: string;
+      setting: "job" | "instructions" | "asking";
+      job?: string;
+      jobCut?: boolean;
+      undone: boolean;
+    }
+  /**
    * `skill-left`: the engine left something in a place of the bot's skills as it was. `reason` is
    * `in-the-way` for something that is not the link the engine makes, at a name it makes one or at
    * another case or form of that name, and `place` for a place (`.claude/skills` or
@@ -1578,6 +1594,11 @@ export interface ShellBot {
    * never down, and never a count an earlier bot of the same id had.
    */
   pictureRev: number;
+  /**
+   * Goes up each time the bot changes its own job or instructions from its chat, or a person
+   * undoes that change: a client then reads them again. There once it has gone up.
+   */
+  instructionsRev?: number;
   /** How many archived tasks this bot has; present only when at least one. */
   archivedTasks?: number;
 }

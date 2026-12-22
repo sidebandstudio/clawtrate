@@ -7,8 +7,11 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** No change a bot made to its own settings from its chat was kept before migration 77. */
+export const BEFORE_SETTING_CHANGES =
+  "DROP TABLE setting_changes; ALTER TABLE bots DROP COLUMN instructions_rev;";
 /** No record said which files in a bot's references/ a person gave before migration 76. */
-export const BEFORE_BOT_REFERENCES = "DROP TABLE bot_references;";
+export const BEFORE_BOT_REFERENCES = `${BEFORE_SETTING_CHANGES} DROP TABLE bot_references;`;
 /** No task or routine kept the chain of starts above it before migration 75. */
 export const BEFORE_TASK_CHAINS = `${BEFORE_BOT_REFERENCES} ALTER TABLE tasks DROP COLUMN chain_json; ALTER TABLE check_ins DROP COLUMN chain_json;`;
 /** No task kept when a person marked it unread before migration 74. */
@@ -34,8 +37,8 @@ export const BEFORE_CONNECTIONS = `${BEFORE_PROGRESS} DROP TABLE connection_log;
 export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
-/** A record from the release before the last migration (76): undoes that migration alone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_BOT_REFERENCES;
+/** A record from the release before the last migration (77): undoes that migration alone. */
+export const BEFORE_LAST_MIGRATION = BEFORE_SETTING_CHANGES;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
@@ -284,16 +287,18 @@ function migratedSchema(): Buffer {
  * put back with the columns that schema has. Never made by undoing a newer schema, so a migration
  * added after `version` can't break it. Nothing a newer engine wrote is lost unseen: it throws
  * when a column or a table that schema doesn't have holds any value, so a check that imitates an
- * older engine sets every value that engine wrote itself. `raw` is the closed record, opened alone.
+ * older engine sets every value that engine wrote itself. A column at its own default holds none:
+ * nothing wrote it. `raw` is the closed record, opened alone.
  */
 export function recordAt(raw: DatabaseSync, version: number): void {
   const target = new DatabaseSync(":memory:");
   try {
     migrateTo(target, version);
     const at = (db: DatabaseSync, table: string) =>
-      (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map(
-        ({ name }) => name,
-      );
+      db.prepare(`PRAGMA table_info("${table}")`).all() as {
+        name: string;
+        dflt_value: string | null;
+      }[];
     const kept = new Set(
       (
         target
@@ -311,9 +316,18 @@ export function recordAt(raw: DatabaseSync, version: number): void {
           throw new Error(`${table} has rows a record at schema ${version} can't keep.`);
         continue;
       }
-      const has = new Set(at(target, table));
-      for (const column of at(raw, table).filter((name) => !has.has(name)))
-        if (raw.prepare(`SELECT 1 FROM "${table}" WHERE "${column}" IS NOT NULL LIMIT 1`).get())
+      const has = new Set(at(target, table).map(({ name }) => name));
+      for (const { name: column, dflt_value: unset } of at(raw, table).filter(
+        ({ name }) => !has.has(name),
+      ))
+        if (
+          raw
+            .prepare(
+              `SELECT 1 FROM "${table}" WHERE "${column}" IS NOT NULL
+                AND "${column}" IS NOT ${unset ?? "NULL"} LIMIT 1`,
+            )
+            .get()
+        )
           throw new Error(
             `${table}.${column} holds a value a record at schema ${version} can't keep.`,
           );

@@ -128,6 +128,8 @@ export interface BotRow {
   commandsRev: number;
   /** Goes up each time its picture changes. */
   pictureRev: number;
+  /** Goes up each time it changes its own job or instructions from its chat, or that is undone. */
+  instructionsRev: number;
   /** The machine bots work on that it works on, by its session's id; null for this engine's own. */
   worksOn: string | null;
   /**
@@ -196,6 +198,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   renameId: row.rename_id == null ? null : String(row.rename_id),
   commandsRev: Number(row.commands_rev ?? 0),
   pictureRev: Number(row.picture_rev ?? 0),
+  instructionsRev: Number(row.instructions_rev ?? 0),
   worksOn: row.works_on == null ? null : String(row.works_on),
   subscriptionChosen: row.subscription_chosen !== 0,
 });
@@ -203,7 +206,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 /** A bot's usual columns. Reads that need its agent's list ask for it separately. */
 const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
   uses_profile, closed_to_json, rules_json, allowed_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
-  previous_name, rename_id, commands_rev, picture_rev, works_on, subscription_chosen`;
+  previous_name, rename_id, commands_rev, picture_rev, instructions_rev, works_on, subscription_chosen`;
 
 /** A tool report, as `tools_json` keeps it. */
 export interface BotTools {
@@ -278,6 +281,7 @@ export const toShellBot = (row: BotRow): ShellBot => {
     renameId,
     commandsRev,
     pictureRev,
+    ...(row.instructionsRev === 0 ? {} : { instructionsRev: row.instructionsRev }),
   };
 };
 
@@ -1590,6 +1594,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       "calls",
       "brief_handoffs",
       "skill_changes",
+      "setting_changes",
     ]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
     }
