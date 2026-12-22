@@ -191,11 +191,13 @@ export type ChatDelivery = ChatServicePlace & {
     /** "Ask" on one message. `own`: the linked person wrote it; else its words are a stranger's. */
     | { kind: "ask"; text: string; files: ChatServiceFile[]; own: boolean; question: string }
     /** Pressed on a card by the person it was shown to. */
-    | { kind: "press"; card: string; press: "post" | "dont" }
+    | { kind: "press"; card: string; press: ChatPress }
     | { kind: "stop" }
     /** The app was removed there, or its sign-in ended. The link is over at the service. */
     | { kind: "removed"; why: ChatEnded }
   );
+/** Post and Don't post stand on a card, "Start a new chat" on an offer. */
+export type ChatPress = "post" | "dont" | "new-chat";
 export interface ChatGot {
   t: "got";
   linkId: string;
@@ -212,6 +214,42 @@ export interface ChatLate {
   linkId: string;
   eventId: string;
 }
+
+// --- Files ----------------------------------------------------------------------------------------
+
+// A file travels over HTTPS beside the socket, streamed through and never kept. Each request is
+// signed with the engine's key: `x-clawtrate-key`, `x-clawtrate-at` and `x-clawtrate-signature`
+// over `chatFileText`. A GET of `chatFilePath(linkId, id)` reads one a delivery named. A POST to
+// `chatFilePath(linkId)` hands one over, with its name in `x-clawtrate-name`, percent-encoded, and
+// its size in `x-clawtrate-size`. For Slack it answers `ChatFileHandedOver`, whose id a `files`
+// send then posts. Discord takes a file only with its post, so there the request is the send:
+// `x-clawtrate-send` holds a `ChatFileSend` as JSON, and the answer is a `ChatSendOutcome`.
+
+export const chatFilePath = (linkId: string, fileId?: string): string =>
+  fileId === undefined ? `/file/${linkId}` : `/file/${linkId}/${fileId}`;
+export const chatFileText = (given: {
+  origin: string;
+  method: "GET" | "POST";
+  path: string;
+  at: number;
+  /** The three headers of a POST as they are sent, empty where there is none. */
+  name?: string;
+  size?: string;
+  send?: string;
+}): string =>
+  [
+    `clawtrate chat file ${CHAT_PROTOCOL}`,
+    given.origin,
+    `${given.method} ${given.path}`,
+    given.at,
+    given.name ?? "",
+    given.size ?? "",
+    given.send ?? "",
+  ].join("\n");
+export interface ChatFileHandedOver {
+  id: string;
+}
+export type ChatFileSend = Pick<ChatSend, "sendId" | "at" | "threadId"> & { reply: string };
 
 // --- What the engine wants posted --------------------------------------------------------------
 
@@ -232,14 +270,19 @@ export interface ChatSend {
   what:
     /** To everyone in the place. For a shared one the engine has its person's yes. */
     | { as: "post"; text: string }
-    /** Files the engine has already uploaded, by the ids it got for them: a post of their own. */
+    /** Slack: files handed over before, by the ids it got for them, as a post of their own. */
     | { as: "files"; files: string[] }
     /**
      * Shown to the linked person alone, with Post and Don't post. In the place itself when the
      * thread has no reply yet, as nobody would find it there.
      */
     | { as: "card"; card: string; text: string; note?: string }
-    /** The card is settled elsewhere, as in Clawtrate: it goes. */
+    /**
+     * One line with one button, "Start a new chat", for the linked person alone. In a private
+     * conversation it is an ordinary post that stays.
+     */
+    | { as: "offer"; card: string; text: string }
+    /** Settled, here or in Clawtrate: a card goes. An offer keeps its line and loses its button. */
     | { as: "card-gone"; card: string }
     /** The working line and its Stop, or that it waits for the person in Clawtrate, or neither. */
     | { as: "status"; status: "working" | "waiting" | "done" };
