@@ -252,12 +252,15 @@ vi.mock("electron", () => {
     },
     dialog: { showMessageBoxSync: recorded.ask, showErrorBox() {} },
     powerMonitor: app,
-    // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
+    // Subscriptions to macOS notifications, as the Low Power Mode and screensaver watches make
+    // them: none is posted here.
     systemPreferences: {
       isTrustedAccessibilityClient: () => false,
       getColor: (name: string) => (name === "window" ? "#000000ff" : "#FFFF00ff"),
       subscribeLocalNotification: () => 0,
       unsubscribeLocalNotification() {},
+      subscribeNotification: () => 0,
+      unsubscribeNotification() {},
     },
     autoUpdater: app,
     ipcMain: {

@@ -144,6 +144,8 @@ vi.mock("electron", () => {
       isTrustedAccessibilityClient: () => false,
       subscribeLocalNotification: () => 0,
       unsubscribeLocalNotification() {},
+      subscribeNotification: () => 0,
+      unsubscribeNotification() {},
     },
     session: {
       defaultSession: {

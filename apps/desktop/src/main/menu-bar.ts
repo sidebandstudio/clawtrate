@@ -29,7 +29,7 @@ export function staysOnLastClose(platform: string, engine: Engine, usingMac = fa
 }
 
 /** Count a bot once even when several tasks are running. */
-function workingBotIds(engine: NonNullable<Engine>): string[] {
+export function workingBotIds(engine: NonNullable<Engine>): string[] {
   return Object.keys(engine.tasksByBot).filter((id) =>
     engine.tasksByBot[id]!.some((task) => task.status === "running"),
   );

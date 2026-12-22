@@ -38,6 +38,11 @@ export type DesktopHostApi = {
   onStatePatch(listener: (patch: StatePatch) => void): () => void;
   /** The number of waiting or unread tasks, for the dock or taskbar badge. */
   setBadge(count: number): void;
+  /**
+   * Whether a composer holds words or a file not yet sent: no update installs by itself then. A
+   * Mac's only: absent on other systems.
+   */
+  setUnsent?(holds: boolean): void;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
   /** On Windows, leave F10 with the focused computer view while it handles keys. */
@@ -232,6 +237,7 @@ const api: DesktopHostApi = {
         ? ipcRenderer.invoke("clawtrate:update:download", id)
         : ipcRenderer.invoke("clawtrate:update:download"),
     setBackgroundDownload: (on) => ipcRenderer.invoke("clawtrate:update:background", on === true),
+    setIdleInstall: (on) => ipcRenderer.invoke("clawtrate:update:idle", on === true),
     subscribe(listener) {
       const changed = (_event: IpcRendererEvent, snapshot: DesktopUpdateSnapshot) => {
         try {
@@ -326,7 +332,10 @@ const api: DesktopHostApi = {
   },
   // Only the kind word crosses; the main process checks it, the window and the time since the last.
   ...(process.platform === "darwin"
-    ? { haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind) }
+    ? {
+        haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
+        setUnsent: (holds: boolean) => ipcRenderer.send("clawtrate:unsent", holds === true),
+      }
     : {}),
   onChatLink(listener) {
     // Each subscription is its own, even for a listener given twice.

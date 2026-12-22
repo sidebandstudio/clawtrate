@@ -37,7 +37,12 @@ import {
   type WebContents,
   webContents as allWebContents,
 } from "electron";
-import { fileTooLarge, NotAvailable, type HostClient } from "@clawtrate/engine-client";
+import {
+  fileTooLarge,
+  NotAvailable,
+  type EngineClient,
+  type HostClient,
+} from "@clawtrate/engine-client";
 import { botComputer } from "@clawtrate/engine/computer";
 import { acceptComputer, appComputer, installedComputer } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
@@ -67,6 +72,8 @@ import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
+import { idleInstallHold } from "./update/idle-install.ts";
+import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
 import {
   readWindowBackground,
@@ -95,7 +102,14 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { OpenedPictures } from "./open-picture.ts";
-import { addedOnceFile, afterLoginStart, loginItemKeeper, opensWindow } from "./login-item.ts";
+import {
+  addedOnceFile,
+  afterLoginStart,
+  cameBackClosed,
+  closedForUpdate,
+  loginItemKeeper,
+  opensWindow,
+} from "./login-item.ts";
 import { menuBarOf, quitQuestion, staysOnLastClose } from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
@@ -282,6 +296,8 @@ let committedPage: {
   frame: WebFrameMain;
   /** The focused picture takes function keys while the person controls another computer. */
   computerKeys: boolean;
+  /** Its composers hold words or a file not yet sent: no update installs by itself. */
+  unsent: boolean;
 } | null = null;
 /** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
 let pageCommits = 0;
@@ -299,7 +315,7 @@ function trackPage(contents: WebContents): void {
     pageCommits += 1;
     lastSentState.delete(contents);
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
-      committedPage = { contents, frame: contents.mainFrame, computerKeys: false };
+      committedPage = { contents, frame: contents.mainFrame, computerKeys: false, unsent: false };
     else if (committedPage?.contents === contents) committedPage = null;
   });
 }
@@ -378,6 +394,8 @@ const KEYCHAIN_CHECK = keychainCheckName(
 if (KEYCHAIN_CHECK) app.setName(KEYCHAIN_CHECK);
 
 const macMode = computerMode(process.platform, app.isPackaged, SETUP.kind);
+/** Kept by a quit for an update with no window open, for the launch that follows (#4317). */
+const closedForUpdatePath = () => join(app.getPath("userData"), "closed-for-update");
 /** A person's own installed Mac app, which nothing automates: the only one that opens at login. */
 const realMac = process.platform === "darwin" && app.isPackaged && SETUP.kind === "production";
 const invitation = process.platform === "darwin" ? computerInvitation(process.argv) : null;
@@ -980,6 +998,8 @@ async function main(): Promise<void> {
     });
     // The updater closes windows before before-quit. It already asked before staging.
     autoUpdater.on("before-quit-for-update", () => {
+      // With no window open, the new version comes back to the menu bar alone (#4317).
+      if (!window) closedForUpdate(closedForUpdatePath());
       quitting = true;
       computer?.close();
       menuItem.quit();
@@ -1091,10 +1111,18 @@ async function startInterface(): Promise<void> {
     "clawtrate:update:background",
     withUpdates((updates, on: unknown) => updates.setBackgroundDownload(on)),
   );
+  ipcMain.handle(
+    "clawtrate:update:idle",
+    withUpdates((updates, on: unknown) => updates.setIdleInstall(on)),
+  );
   const starting = startOnEngine();
-  // Opened by macOS at login (#4123): as after the last window closed, with no window and no Dock
-  // icon, until the person opens Clawtrate.
-  const atLogin = !opensWindow(realMac, realMac && app.getLoginItemSettings().wasOpenedAtLogin);
+  // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):
+  // as after the last window closed, with no window and no Dock icon, until the person opens it.
+  const atLogin = !opensWindow(
+    realMac,
+    realMac &&
+      (cameBackClosed(closedForUpdatePath()) || app.getLoginItemSettings().wasOpenedAtLogin),
+  );
   if (atLogin) app.dock?.hide();
   const firstWindow = atLogin ? null : createWindow(ready.promise);
   if (!(await starting)) {
@@ -1124,6 +1152,46 @@ async function startInterface(): Promise<void> {
   updater.resolve(updates);
   // At launch and every hour, by itself: nothing downloads unless background downloads are on.
   updates.checkHourly();
+  if (process.platform === "darwin") {
+    let locked = false;
+    let saver = false;
+    powerMonitor.on("lock-screen", () => (locked = true));
+    powerMonitor.on("unlock-screen", () => (locked = false));
+    const saverOn = systemPreferences.subscribeNotification(
+      "com.apple.screensaver.didstart",
+      () => (saver = true),
+    );
+    const saverOff = systemPreferences.subscribeNotification(
+      "com.apple.screensaver.didstop",
+      () => (saver = false),
+    );
+    app.on("will-quit", () => {
+      systemPreferences.unsubscribeNotification(saverOn);
+      systemPreferences.unsubscribeNotification(saverOff);
+    });
+    updates.installWhenIdle(
+      async () =>
+        idleInstallHold({
+          away: locked || saver,
+          idleMs: powerMonitor.getSystemIdleTime() * 1000,
+          engine: thisMac?.state ?? null,
+          unsent:
+            !!window &&
+            !window.isDestroyed() &&
+            committedPage?.contents === window.webContents &&
+            committedPage.unsent,
+          // A client that can't read the list leaves it unread, so the update waits.
+          devices: thisMac
+            ? await (thisMac as HostClient & Partial<Pick<EngineClient, "read">>)
+                .read?.("devices.list", {})
+                .catch(() => undefined)
+            : [],
+          asksPassword: asksForPassword(join(process.resourcesPath, "..", "..")),
+          now: Date.now(),
+        }) === null,
+      () => (thisMac && quitQuestion(thisMac.state) ? "keep" : undefined),
+    );
+  }
   // The platform, for This Mac in Machines.
   info.setup = { look: false, pair: false, platform: process.platform };
   // An install that connected to an OpenClaw gateway: its first launch on the engine says so, on a
@@ -1421,6 +1489,10 @@ async function startInterface(): Promise<void> {
       },
       count,
     );
+  });
+  ipcMain.on("clawtrate:unsent", (event, holds: unknown) => {
+    if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
+    committedPage.unsent = holds === true;
   });
   // This only leaves a real key with the focused page. It cannot send input by itself.
   ipcMain.on("clawtrate:computer-keys", (event, focused: unknown) => {
