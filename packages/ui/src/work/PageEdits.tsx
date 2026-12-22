@@ -150,6 +150,7 @@ export function PageNote({
 export function PageEditsBar({
   marking,
   edits,
+  lost,
   applying,
   status,
   offered,
@@ -160,6 +161,8 @@ export function PageEditsBar({
 }: {
   marking: boolean;
   edits: readonly MarkedEdit[];
+  /** The edits whose part the version drawn had, and doesn't show now. */
+  lost: ReadonlySet<number>;
   applying: boolean;
   status: string | null;
   /** This engine can apply edits. Without that they stay listed, with no Apply. */
@@ -210,6 +213,7 @@ export function PageEditsBar({
                 <span className="page-edit-words">
                   <span className="page-edit-part">{partName(edit.part)}</span>
                   <span className="page-edit-note">{edit.text}</span>
+                  {lost.has(edit.id) && <span className="page-edit-part">{WORDS.lost}</span>}
                 </span>
                 {!applying && (
                   <button

@@ -22,7 +22,24 @@ import {
 import { useSyncExternalStore } from "react";
 
 /** What the person pointed at: the page's own element, its kind and its words, cut short. */
-export type PagePart = { id: number; kind: "heading" | "figure" | "row" | "part"; label: string };
+export type PagePart = {
+  id: number;
+  kind: "heading" | "figure" | "row" | "part";
+  label: string;
+  at?: PartPlace;
+};
+/**
+ * What finds a part again once its page has started over and its ids are others: the start of the
+ * page it was picked in, its place, its element's own name, its words and how many parts had
+ * them. Made and read by the page's frame alone (packages/engine/pages/display.js).
+ */
+export type PartPlace = {
+  start: string;
+  place: string;
+  name: string;
+  words: string;
+  same: number;
+};
 export type PageEdit = { part: PagePart; text: string };
 /** A note in this window: `on` is the version it was written on. */
 export type MarkedEdit = PageEdit & { id: number; on: string };
@@ -42,6 +59,7 @@ export const PAGE_EDIT_WORDS = {
   add: "Add edit",
   cancel: "Cancel edit",
   pending: (count: number) => `Pending edits · ${count}`,
+  lost: "Can't find this part on the page now.",
   remove: (n: number) => `Remove edit ${n}`,
   removeAll: "Remove all",
   full: `This page has ${MAX_PAGE_EDITS} edits, the most it can hold. Remove one to add another.`,
@@ -141,11 +159,16 @@ export const editsOf = (version: string): readonly MarkedEdit[] =>
   listed.filter((note) => samePage(note.on, version));
 
 /** Adds an edit, false when the page holds the most it can or the note is empty. */
-export function addEdit(version: string, part: PagePart, text: string): boolean {
+export function addEdit(
+  version: string,
+  part: PagePart,
+  text: string,
+  id: number = ++lastId,
+): boolean {
   const note = text.trim().slice(0, MAX_PAGE_EDIT_CHARS);
   if (!note || editsOf(version).length >= MAX_PAGE_EDITS) return false;
   const label = partLabel(part.label);
-  listed = [...listed, { id: ++lastId, on: version, part: { ...part, label }, text: note }];
+  listed = [...listed, { id, on: version, part: { ...part, label }, text: note }];
   tell();
   return true;
 }
@@ -186,10 +209,10 @@ export function writeDraft(version: string, text: string) {
   tell();
 }
 
-/** Adds the note being written to the list. One the list doesn't take stays in its field. */
+/** Adds the note being written to the list, as itself. One the list doesn't take stays in its field. */
 export function addDraft(version: string) {
   const open = draftOf(version);
-  if (open && addEdit(open.on, open.part, open.text)) dropDraft(version);
+  if (open && addEdit(open.on, open.part, open.text, open.id)) dropDraft(version);
 }
 
 export function dropDraft(version: string) {

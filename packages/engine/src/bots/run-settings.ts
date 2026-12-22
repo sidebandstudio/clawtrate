@@ -3,10 +3,12 @@
 // that says it (`run-setting-changed`). The line keeps what was there and what the change set, so
 // its Undo puts back what was there, while the setting is still as the change left it. A bot turns
 // its fast mode off only: turning it on uses the person's plan faster, which only the person does.
+// A newer change of the setting marks the line (`replacedBy`, in the record's `bot.set`), so an
+// older Undo never replaces it, whatever it set.
 import { levelName } from "@clawtrate/agents";
 import { effortOn, shownList } from "../agents/models.ts";
 import type { BotRow } from "./record.ts";
-import { BOT_DECIDERS } from "./record.ts";
+import { BOT_DECIDERS, changeTakenBack } from "./record.ts";
 import { SETTING_CHANGED_SINCE, SETTING_NOTHING_TO_UNDO } from "./own-settings.ts";
 import type {
   Command,
@@ -63,7 +65,7 @@ export const modelOf = (
 /** What a line says, as the task's text holds it. */
 function lineText(line: Line, name: string): string {
   if (line.setting === "fast") return `${name} turned off fast mode.`;
-  const [from, to] = [levelName(line.fromShown), levelName(line.to)];
+  const [from, to] = [levelName(line.fromShown!), levelName(line.to)];
   return `${name} changed how hard it thinks from ${from} to ${to}.`;
 }
 
@@ -113,7 +115,8 @@ export const RUN_SETTING_DECIDERS: Record<string, Decider> = {
    * The engine's, for a bot's own `set_effort` or `set_fast_mode` in its task `taskId`; no client
    * sends it. `effort` sets one its model offers; `fast` turns fast mode off. Nothing is written,
    * and no line goes in, when the setting is already as asked: for effort, when the effort menu
-   * shows that level already.
+   * shows that level already and no level is set. A level set that the model doesn't offer is what
+   * its runs are still sent, so the line names it, and asking for the level shown sets that one.
    */
   "bot.run-setting.change"(state, command, newId) {
     const { botId, taskId, setting, effort } = command.payload;
@@ -128,8 +131,8 @@ export const RUN_SETTING_DECIDERS: Record<string, Decider> = {
     if (setting !== "effort" || typeof effort !== "string") return NOT_A_SETTING;
     const model = modelOf(state, bot);
     if (!(model?.efforts ?? []).includes(effort)) return NOT_OFFERED;
-    // The level the effort menu shows: the bot's own, or, with none its model offers, the model's.
-    const fromShown = effortOn(model, bot.effort)!;
+    // What its runs think at: the bot's own level, or, with none set, the one the effort menu shows.
+    const fromShown = bot.effort ?? effortOn(model, null)!;
     if (fromShown === effort) return NOTHING;
     const shown = { setting: "effort", from: bot.effort, fromShown, to: effort } as const;
     return changed(state, command, newId, bot, task.id, { effort }, shown);
@@ -137,10 +140,10 @@ export const RUN_SETTING_DECIDERS: Record<string, Decider> = {
 
   /**
    * Puts back what a bot's own change `changeId` of the bot `botId`'s effort or fast mode replaced,
-   * with the same `bot.update` its settings send, while the setting is still as the change left
-   * it; its line says so in the same commit. Refused for a line that isn't there, is another
-   * bot's or is undone, or names a bot made after the change; and for an effort the bot's model no
-   * longer offers, which is never set.
+   * with the same `bot.update` its settings send, while no newer change of the setting stands; its
+   * line says so in the same commit, with the level that applies from now. Refused for a line that
+   * isn't there, is another bot's or is undone, or names a bot made after the change; and for an
+   * effort the bot's model no longer offers, which is never set.
    */
   "bot.run-setting.undo"(state, command, newId) {
     const { botId, changeId } = command.payload;
@@ -154,24 +157,28 @@ export const RUN_SETTING_DECIDERS: Record<string, Decider> = {
     if (bot === undefined || bot.botSequence > found!.sequence) {
       return { refused: SETTING_NOTHING_TO_UNDO };
     }
+    if (line.replacedBy !== undefined) return { refused: SETTING_CHANGED_SINCE };
     let back: Payload;
+    let shown: Payload = {};
     if (line.setting === "fast") {
       if (bot.fast !== line.to) return { refused: SETTING_CHANGED_SINCE };
       back = { botId: bot.id, fast: line.from };
     } else {
       if (bot.effort !== line.to) return { refused: SETTING_CHANGED_SINCE };
-      const offered = modelOf(state, bot)?.efforts ?? [];
-      if (line.from !== null && !offered.includes(line.from)) {
+      const model = modelOf(state, bot);
+      if (line.from !== null && !(model?.efforts ?? []).includes(line.from)) {
         return { refused: effortGoneRefusal(line.from) };
       }
       back = { botId: bot.id, effort: line.from };
+      // With none set before, the level is the model's own as it is now, or none.
+      shown = { fromShown: effortOn(model, line.from) };
     }
     const put = update(state, command, back, newId);
     if ("refused" in put) return put;
     const undone: NewEvent = {
       kind: "bot.run-setting.undone",
       taskId: message!.taskId,
-      payload: { changeId, messageId: found!.messageId },
+      payload: { changeId, messageId: found!.messageId, ...shown },
     };
     return { ...put, events: [...put.events, undone] };
   },
@@ -182,6 +189,12 @@ export const RUN_SETTING_PROJECTORS: Record<string, Projector> = {
     db.prepare(
       "UPDATE messages SET line_json = json_set(line_json, '$.undone', json('true')) WHERE id = ?",
     ).run(String(event.payload.messageId));
+    if ("fromShown" in event.payload) {
+      db.prepare(
+        "UPDATE messages SET line_json = json_set(line_json, '$.fromShown', json(?)) WHERE id = ?",
+      ).run(JSON.stringify(event.payload.fromShown), String(event.payload.messageId));
+    }
+    changeTakenBack(db, String(event.payload.changeId), event.commandId);
     db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
       event.occurredAt,
       event.sequence,
