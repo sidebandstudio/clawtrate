@@ -75,6 +75,15 @@ describe("#4317: the decision", () => {
     expect(idleInstallQuit(null)).toBeUndefined();
   });
 
+  it("#4525: the final quit holds an active move for another engine, even with no local runs", () => {
+    const move = (state: "moving" | "moved" | "stopped") =>
+      engine([], { engineWork: { joined: true, move: { id: "m", bots: [], moved: 0, state } } });
+    expect(idleInstallQuit(move("moving"))).toBe("keep");
+    expect(idleInstallQuit(move("moved"))).toBeUndefined();
+    expect(idleInstallQuit(move("stopped"))).toBeUndefined();
+    expect(idleInstallQuit(engine([], { engineWork: { joined: true } }))).toBeUndefined();
+  });
+
   it.each<[string, Partial<IdleFacts>, string]>([
     ["the screen is not locked and no screensaver is on", { away: false }, "awake"],
     [
