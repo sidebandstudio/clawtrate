@@ -1491,6 +1491,21 @@ function storedVersion(db: DatabaseSync): number {
 }
 
 /**
+ * On macOS `fsync` leaves a write in the drive's cache, where a power cut loses it, and Node has no
+ * `F_FULLFSYNC`. With these on, SQLite asks the drive to store each commit, checkpoint and
+ * `VACUUM INTO` of the connection (#4286, #4368). Every connection to a record turns them on before
+ * its first statement: the last one to close folds the write-ahead file into the record. It adds
+ * about 4 ms a commit, and a streaming reply is written at most once each `STREAM_WRITE_MS`. The
+ * unit tests, which need no power cut's safety, turn them off with `CLAWTRATE_TEST_NO_FULLFSYNC`:
+ * their many records flushing at once took 30 ms a commit.
+ */
+export function flushToDrive(db: DatabaseSync): void {
+  if (process.platform === "darwin" && process.env.CLAWTRATE_TEST_NO_FULLFSYNC !== "1") {
+    db.exec("PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON");
+  }
+}
+
+/**
  * Opens or creates the database at `path` and brings its schema up to date. `exclusive` keeps it
  * locked for as long as it is open: no other connection, in this process or another, can open it
  * meanwhile, and the system lets the lock go when the process ends, however it ends.
@@ -1511,15 +1526,9 @@ export function openDatabase(
   const timeout = exclusive ? 0 : 5000;
   const db = new DatabaseSync(path, { enableForeignKeyConstraints: true, timeout });
   try {
+    flushToDrive(db);
     // Before the first read: from it on, the locks taken are kept. The write below takes them all.
     if (exclusive) db.exec("PRAGMA locking_mode = EXCLUSIVE");
-    // On macOS fsync leaves a commit in the drive's cache, where a power cut loses it; F_FULLFSYNC
-    // stores it. On every commit and checkpoint: it adds about 4 ms a commit, and a streaming
-    // reply is written at most once each STREAM_WRITE_MS (#4286). The unit tests, which need no
-    // power cut's safety, turn it off: their many records flushing at once took 30 ms a commit.
-    if (process.platform === "darwin" && process.env.CLAWTRATE_TEST_NO_FULLFSYNC !== "1") {
-      db.exec("PRAGMA fullfsync = ON; PRAGMA checkpoint_fullfsync = ON");
-    }
     // Checked before anything is written, so a newer database is left exactly as it was.
     const found = storedVersion(db);
     if (found > SCHEMA_VERSION) throw new RecordTooNewError(path, found);

@@ -24,7 +24,7 @@ import { join } from "node:path";
 import { Writable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { askControl, type ControlAnswer } from "../src/control.ts";
 import { HomeInUseError } from "../src/home.ts";
@@ -40,6 +40,7 @@ import {
   ATTEMPT_FILE,
   backFromNewer,
   CLOSED_MS,
+  HOME_LOCK,
   markOpened,
   MAX_FAILED_STARTS,
   NewerVersionError,
@@ -823,4 +824,41 @@ describe("a restore stopped after it carried things over, before it replaced the
     removeCopies(home);
     expect(readFileSync(join(home, temp.name), "utf8")).toBe("another file");
   });
+});
+
+describe("the connections a start and a restore open on the record without migrating it", () => {
+  it.each([
+    ["on a Mac into the drive itself, checkpoints too (fullfsync)", "darwin", 1],
+    ["elsewhere as before", "linux", 0],
+  ] as const)(
+    "#4368: flush what they write, and what their close folds in from the write-ahead file, %s",
+    (_, platform, full) => {
+      const { home, lock } = endedBeforeCommit();
+      lock();
+      // As the engine runs, without the unit tests' CLAWTRATE_TEST_NO_FULLFSYNC.
+      vi.stubGlobal(
+        "process",
+        Object.create(process, { platform: { value: platform }, env: { value: {} } }),
+      );
+      const { close, prepare } = DatabaseSync.prototype;
+      const closed: unknown[] = [];
+      vi.spyOn(DatabaseSync.prototype, "close").mockImplementation(function (this: DatabaseSync) {
+        if (!this.location()!.endsWith(HOME_LOCK)) {
+          closed.push({
+            ...prepare.call(this, "PRAGMA fullfsync").get(),
+            ...prepare.call(this, "PRAGMA checkpoint_fullfsync").get(),
+          });
+        }
+        close.call(this);
+      });
+      onTestFinished(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+      });
+      // The version it came from looks at the record, then puts the copy back.
+      expect(backAt(home, { version: "1.0.0", now: 2, reads: BEFORE })).toBe("restored");
+      expect(closed).not.toEqual([]);
+      expect(closed).toEqual(closed.map(() => ({ fullfsync: full, checkpoint_fullfsync: full })));
+    },
+  );
 });

@@ -27,6 +27,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { flushToDrive } from "./schema.ts";
 
 /** The record in a home. */
 export const RECORD = "record.sqlite";
@@ -370,6 +371,7 @@ function flush(path: string): void {
 function openStopped(path: string): DatabaseSync {
   const db = new DatabaseSync(path, { timeout: 0 });
   try {
+    flushToDrive(db);
     db.exec("PRAGMA locking_mode = EXCLUSIVE");
     return db;
   } catch (error) {
@@ -444,6 +446,7 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
     closeSync(openSync(temp, "wx", 0o600));
     made = true;
     noteWritten(home, [tempEntry(home, tempName, until)]);
+    // With its connection's flush (`flushToDrive`): on the drive before any name points to it.
     db.prepare("VACUUM INTO ?").run(temp);
     chmodSync(temp, 0o600);
     flush(temp);
