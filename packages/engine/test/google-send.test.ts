@@ -784,6 +784,48 @@ it("#4108: the subject the recipient reads is the one the card shows, even when 
   }
 });
 
+/** The body a recipient reads in `text`, Gmail's form of a message. */
+const bodyRead = (text: string) =>
+  Buffer.from(raw(text).split("\r\n\r\n")[1]!, "base64").toString("utf8").replaceAll("\r\n", "\n");
+
+it("#4108: an email holds nothing the card can't show: hidden and direction characters are gone from both", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({
+    to: ["ferry@example.com"],
+    subject: "Harbour\u202e supper\u2066 at\u200b six\u00ad\u{e0101}",
+    // A bell, a direction override, two hidden tags, a variation mark and an invisible letter.
+    body: "One\u0007\u202e two\u{e0041}\u{e007f}\r\n\tthree\u{e0120}\u3164\u2028four\ufeff",
+  });
+  const request = await opened;
+  const { mail } = request.payload.action as { mail: MailSend };
+  expect(mail).toMatchObject({ subject: "Harbour supper at six", body: "One two\n\tthree\nfour" });
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  expect(subjectRead(s.fake.sent[0]!)).toBe(mail.subject);
+  expect(bodyRead(s.fake.sent[0]!)).toBe(mail.body);
+});
+
+it("#4108: a family emoji, a coloured one and a Persian word reach the card and Gmail as written", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  // Joined by U+200D, coloured by U+FE0F, and parted by U+200C.
+  const words =
+    "\u{1f468}\u200d\u{1f469}\u200d\u{1f467} \u2600\ufe0f \u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645";
+  const reply = call({ to: ["ferry@example.com"], subject: words, body: words });
+  const request = await opened;
+  const { mail } = request.payload.action as { mail: MailSend };
+  expect(mail).toMatchObject({ subject: words, body: words });
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  expect(subjectRead(s.fake.sent[0]!)).toBe(words);
+  expect(bodyRead(s.fake.sent[0]!)).toBe(words);
+});
+
 /** A stand-in that holds the account's sign-in, before it is read or once it is, until let go. */
 function heldSignIn(when: "before" | "after") {
   let reached = () => {};

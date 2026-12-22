@@ -53,11 +53,28 @@ interface Input {
   body: string;
 }
 
-/** The email exactly as it would go; refused when an address is not simple. */
+/**
+ * What a bot wrote with nothing in it that a person can't see on the card: no control, format or
+ * other character that is never drawn. Line breaks and tabs stay, and so do the joiners Persian and
+ * emoji need and the mark that says whether an emoji is drawn in colour.
+ */
+const seen = (text: string): string =>
+  text
+    .replace(/\r\n?|[\u2028\u2029]/g, "\n")
+    .replace(
+      /(?![\n\t\p{Join_Control}\ufe0e\ufe0f])[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu,
+      "",
+    );
+
+/**
+ * The email exactly as it would go; refused when an address is not simple. The card and the message
+ * are made from the same words.
+ */
 function compose(from: string, input: Input) {
-  const { to, cc = [], bcc = [], body } = input;
+  const { to, cc = [], bcc = [] } = input;
+  const body = seen(input.body);
   // One line, as the email carries it, so the card shows the subject that goes.
-  const subject = input.subject.replace(/[\r\n]+/g, " ");
+  const subject = seen(input.subject).replace(/\n+/g, " ");
   const built = mailMessage({ from, to, cc, bcc, subject, body });
   if (built === undefined)
     return refuse(
