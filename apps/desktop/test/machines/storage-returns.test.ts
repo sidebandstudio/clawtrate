@@ -8,7 +8,15 @@
 import type { SecretBox } from "@clawtrate/core/node";
 import { createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
 import { startEngine } from "@clawtrate/engine";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+} from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -448,7 +456,7 @@ describe.each(lists)(
       }
     });
 
-    it("#4191: a write refused, failing on the disk, or cut off by a quit after the copy loses nothing", async () => {
+    it("#4191: a write refused, failing on the disk, or cut off by a quit leaves the file as it was, with no copy", async () => {
       const ways = {
         refused: (state: ReturnType<typeof switchable>["state"]) => {
           state.refuse = true;
@@ -469,20 +477,16 @@ describe.each(lists)(
         state.unopenable = 1;
         const { store } = await launch(path, box);
         const after = cut(state, path);
-        // Sealing the new file starts only once the copy is kept.
         const started = encrypting(state.encrypted + 1);
         const saving = store.save(entry(3, true));
         await started;
         // A quit: that write never lands, and the next launch reads what is on disk.
         if (way !== "a quit") await expect(saving, way).rejects.toThrow();
         after();
-        // The file and its copy are both as they were.
+        // The file is as it was, under its own name only.
         expect(readFileSync(path), way).toEqual(before);
-        expect(
-          copiesOf(path).map((at) => readFileSync(at)),
-          way,
-        ).toEqual([before]);
-        // The next launch opens them, and has its list once, not twice.
+        expect(copiesOf(path), way).toEqual([]);
+        // The next launch opens it.
         const next = await launch(path, box);
         expect(next.read, way).toEqual(listed(entry(1, true), entry(2)));
         await next.store.save(listed(entry(4, true), entry(1), entry(2)));
@@ -492,6 +496,80 @@ describe.each(lists)(
         );
       }
     });
+
+    it("#4191: after a write that failed, the next one in the same run keeps exactly one copy", async () => {
+      const { path, before, state, box } = await kept();
+      state.unopenable = 1;
+      const { store } = await launch(path, box);
+      state.refuse = true;
+      await expect(store.save(entry(3, true))).rejects.toThrow();
+      await expect(store.save(entry(3, true))).rejects.toThrow();
+      expect(readFileSync(path)).toEqual(before);
+      expect(copiesOf(path)).toEqual([]);
+      state.refuse = false;
+      expect(await store.save(entry(3, true))).toBe(true);
+      expect(await store.save(listed(entry(4, true), entry(3)))).toBe(true);
+      expect(copiesOf(path).map((at) => readFileSync(at))).toEqual([before]);
+      expect(onDisk(path)).toEqual(listed(entry(4, true), entry(3)));
+    });
+
+    it("#4191: after a write that failed and a relaunch, one removed stays removed, and an entry that can't be used is saved once", async () => {
+      const { path, state, box } = await kept();
+      const odd = { odd: "kept as it is" };
+      await writeFile(
+        path,
+        await box.encrypt(JSON.stringify(listed(entry(1, true), entry(2), odd))),
+      );
+      state.unopenable = 1;
+      const { store } = await launch(path, box);
+      state.refuse = true;
+      await expect(store.save(entry(3, true))).rejects.toThrow();
+      state.refuse = false;
+      // The file fails to open once more. Then the first entry is removed once it is listed again.
+      state.unopenable = 1;
+      let removed = false;
+      for (const launchNo of [1, 2, 3, 4]) {
+        const next = await launch(path, box);
+        const { others = [], ...first } = (next.read ?? {}) as { others?: object[] };
+        const list = [first, ...others].filter((each) => Object.keys(each).length > 0);
+        const isFirst = (each: object) =>
+          JSON.stringify({ ...each, current: true }) === JSON.stringify(entry(1, true));
+        if (removed) expect(list.some(isFirst), `launch ${launchNo}`).toBe(false);
+        else removed = list.some(isFirst);
+        const left = list.filter((each) => !isFirst(each));
+        await next.store.save(left.length > 0 ? listed(left[0]!, ...left.slice(1)) : entry(4));
+      }
+      expect(removed).toBe(true);
+      expect(copiesOf(path)).toEqual([]);
+      expect(JSON.stringify(onDisk(path)).split(odd.odd)).toHaveLength(2);
+    });
+
+    it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+      "#4191: with the folder impossible to list, a save says it wasn't kept and every file is as it was",
+      async () => {
+        const { path, state, box } = await kept();
+        // A copy already waits, and the file can't be opened either.
+        state.unopenable = 1;
+        await (await launch(path, box)).store.save(entry(3, true));
+        const [copy] = copiesOf(path);
+        const was = [readFileSync(path), readFileSync(copy!)];
+        state.unopenable = 2;
+        const { store } = await launch(path, box);
+        const folder = dirname(path);
+        // Files in it can still be written and moved, but not listed.
+        chmodSync(folder, 0o300);
+        try {
+          expect(await store.save(entry(4, true))).toBe(false);
+        } finally {
+          chmodSync(folder, 0o700);
+        }
+        expect(readdirSync(folder).sort()).toEqual([basename(path), basename(copy!)].sort());
+        expect([readFileSync(path), readFileSync(copy!)]).toEqual(was);
+        // Listed again, the next save goes through and keeps the file too.
+        expect(await store.save(entry(4, true))).toBe(true);
+        expect(copiesOf(path)).toHaveLength(2);
+      },
+    );
 
     it("#4191: a second file that can't be opened while a copy waits is kept too, and both come back", async () => {
       const { path, before, state, box } = await kept();
