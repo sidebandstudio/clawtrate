@@ -1603,6 +1603,11 @@ export type BotHome = {
   kind?: "here" | "code" | "ssh";
   current: boolean;
   connected: boolean;
+  /**
+   * For one added with a setup code: its engine ended this device's session. It is listed as not
+   * connected, with no bots, until a new code connects it again.
+   */
+  ended?: true;
   gatewayId?: string | null;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;

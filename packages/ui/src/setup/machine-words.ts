@@ -367,6 +367,16 @@ export const MACHINES_WORDS = {
   busy: COMPUTERS_BUSY,
   /** A removal whose write to the list failed: nothing else changed. */
   saveFailed: (name: string) => `Couldn't update the list of computers. ${name} is still on it.`,
+  /**
+   * A setup code pasted on `name`'s page that was for `other`: added now, connected already, or
+   * listed and not connected until now.
+   */
+  codeAdded: (other: string, name: string) =>
+    `That code was for ${other}, so ${other} was added. ${name} still isn't connected.`,
+  codeConnected: (other: string, name: string) =>
+    `That code was for ${other}, which is already connected. ${name} still isn't.`,
+  codeReconnected: (other: string, name: string) =>
+    `That code was for ${other}, so ${other} is connected again. ${name} still isn't.`,
   /** A Remove for a computer the list no longer has. */
   gone: (name: string) => `${name} isn't on this list anymore.`,
 } as const;

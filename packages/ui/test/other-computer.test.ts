@@ -204,6 +204,20 @@ describe("Connect to another computer", () => {
       line: "Couldn't connect to studio.",
     });
   });
+
+  it("#4082: says why a code pasted on a computer's page changed nothing: another change runs, or that computer isn't listed", () => {
+    const studio = { homeId: "home-studio", name: "studio" };
+    expect(connectProblem({ kind: "busy" }, "this Mac", studio)).toEqual({
+      line: "A computer is being added or removed. Try again when that's done.",
+    });
+    const elsewhere = "A computer is being set up in another window.";
+    expect(connectProblem({ kind: "busy" }, "this Mac", studio, elsewhere)).toEqual({
+      line: elsewhere,
+    });
+    expect(connectProblem({ kind: "gone" }, "this Mac", studio)).toEqual({
+      line: "studio isn't on this list anymore.",
+    });
+  });
 });
 
 describe("Settings › Machines", () => {

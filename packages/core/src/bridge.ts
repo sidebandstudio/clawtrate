@@ -292,7 +292,8 @@ export type BridgeCommand =
    * its engine running first, which makes its Tailscale entry).
    */
   | { type: "otherComputerRead"; text: string }
-  | { type: "otherComputerConnect"; text: string; by?: string }
+  // `homeId`: the listed computer whose page the code was pasted on, connected again where it is.
+  | { type: "otherComputerConnect"; text: string; by?: string; homeId?: string }
   | { type: "otherComputerUse"; computer: "this" | "other" }
   | { type: "otherComputerForget"; homeId?: string }
   | { type: "useBotHome"; homeId: string }
@@ -4057,7 +4058,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "otherComputerConnect":
       if (typeof command.text !== "string" || command.text.length > MAX_OTHER_COMPUTER_LINK_CHARS)
         throw new Error("That isn't a setup code Clawtrate can use.");
-      return { type: command.type, text: command.text, ...byOf(command.by) };
+      return {
+        type: command.type,
+        text: command.text,
+        ...byOf(command.by),
+        ...(command.type === "otherComputerRead" || command.homeId === undefined
+          ? {}
+          : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
+      };
     case "otherComputerUse":
       return {
         type: "otherComputerUse",

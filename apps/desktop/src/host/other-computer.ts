@@ -61,7 +61,10 @@ export const SEEN_CODES = 8;
 /** How long Forget waits for the other engine, to be let in and to take the revoke. */
 export const REVOKE_WAIT_MS = 5_000;
 
-/** What is kept of the other computer: its address, this device's session there, and its name. */
+/**
+ * What is kept of the other computer: its address, this device's session there, and its name. One
+ * whose session there ended is kept with an empty token, not in use, until a new code or a removal.
+ */
 export type KeptComputer = {
   host: string;
   device: PairedDevice;
@@ -69,6 +72,8 @@ export type KeptComputer = {
   name: string | null;
   current: boolean;
   engineId?: string;
+  /** Its bot home's id, once a new code took an ended session's place; else its pairing's. */
+  id?: string;
 };
 
 type Computers = KeptComputer & { others?: KeptComputer[] };
@@ -93,9 +98,21 @@ const isKept = (value: unknown): value is KeptComputer => {
     typeof kept.device.token === "string" &&
     (kept.name === null || typeof kept.name === "string") &&
     (kept.engineId === undefined || typeof kept.engineId === "string") &&
+    (kept.id === undefined || typeof kept.id === "string") &&
     typeof kept.current === "boolean"
   );
 };
+
+/** Its bot home's id: the id it was kept with, else its pairing's. */
+const idOf = (kept: KeptComputer) =>
+  kept.id ?? pairingId({ kind: "computer", device: kept.device.id });
+
+/** The entry once its session there ended: kept, not connected and not in use. */
+const endedOf = (kept: KeptComputer): KeptComputer => ({
+  ...kept,
+  device: { id: kept.device.id, token: "" },
+  current: false,
+});
 
 /**
  * A sealed list as it was saved, its first entry with the others under `others`, each read on its
@@ -326,15 +343,19 @@ export function sealedListStore<T extends { current: boolean }>(
 }
 
 /**
- * The computers paired by code, sealed. Two entries are the same computer by their pairing, or by
- * their engine at the same address: an engine id alone, or an address alone, doesn't say so.
+ * The computers paired by code, sealed. Two entries are the same computer by their id, by their
+ * pairing, or by their engine at the same address: an engine id alone, or an address alone, doesn't
+ * say so.
  */
 export const sealedComputerStore = (path: string, box: SecretBox | null): ComputerStore =>
   sealedListStore<KeptComputer>(path, box, {
     usable: isKept,
-    marks: ({ host, device, engineId }) => [
-      `device ${device.id}`,
-      ...(engineId === undefined ? [] : [`engine ${JSON.stringify([host, engineId])}`]),
+    marks: (kept) => [
+      `id ${idOf(kept)}`,
+      `device ${kept.device.id}`,
+      ...(kept.engineId === undefined
+        ? []
+        : [`engine ${JSON.stringify([kept.host, kept.engineId])}`]),
     ],
   });
 
@@ -371,6 +392,10 @@ export const BUSY: MachineResult = { state: "busy" };
 export const NOT_FOUND: MachineResult = { state: "not-found" };
 export const SAVE_FAILED: MachineResult = { state: "save-failed" };
 
+/** What a setup code answers while another change runs: `homeId`, the page it was pasted on. */
+export const codeBusy = (name: string, homeId: string | undefined): OtherComputerAnswer =>
+  homeId === undefined ? { kind: "failed", name, reason: COMPUTERS_BUSY } : { kind: "busy" };
+
 /**
  * The one change to the computers that runs at a time across the app: an add of either kind,
  * Connect again, or a removal.
@@ -396,9 +421,11 @@ export type OtherComputerRuntime = EngineHostRuntime & {
   read(text: string): OtherComputerRead;
   /**
    * Adds the computer a setup code is for, beside the others, then switches to it as Switch does.
-   * `by`: the window that pressed it.
+   * `by`: the window that pressed it. `homeId`: the listed computer whose page the code was pasted
+   * on, to connect it again where it is, in use or not as it was; `addCode` says the rest. `busy`,
+   * with nothing done and the code dropped, while another change runs.
    */
-  connect(text: string, by?: string): Promise<OtherComputerAnswer>;
+  connect(text: string, by?: string, homeId?: string): Promise<OtherComputerAnswer>;
   use(computer: "this" | "other"): Promise<void>;
   /**
    * Removes it from this Mac, in the one change at a time: `removed`; `busy`, with nothing done,
@@ -421,12 +448,16 @@ export type OtherComputerRuntime = EngineHostRuntime & {
   /**
    * The add itself, inside a setup already held: once its one write landed, `open` switches to the
    * new computer by its id, as the Switch button does, and says whether it did. A fresh code for
-   * the computer in use, which `inUse` says by that id, has nothing to switch.
+   * the computer in use, which `inUse` says by that id, has nothing to switch. `homeId`: the
+   * computer whose page the code was pasted on. `gone`, with nothing done, once it isn't listed;
+   * `another` when the code was for another computer, which is added and leaves that one as it is.
+   * It never switches, except away from that one, in use with its session ended, to another added.
    */
   addCode(
     text: string,
     open: (homeId: string) => boolean | Promise<boolean>,
     inUse: (homeId: string) => boolean,
+    homeId?: string,
   ): Promise<OtherComputerAnswer>;
 };
 
@@ -482,8 +513,14 @@ export async function withOtherComputer(
   let focused: Remote | null = null;
   let last: Remote | null = null;
   const current = () => focused?.client ?? localClient;
-  const ended = ({ client }: Remote) =>
-    client.state.connection.error?.code === DEVICE_SESSION_ENDED;
+  /** Its session there ended: that engine said so, or it was kept so. */
+  const ended = ({ client, kept }: Remote) =>
+    kept.device.token === "" || client.state.connection.error?.code === DEVICE_SESSION_ENDED;
+  /** The computer a call without an id is about: the one in use, else the last with a session. */
+  const remembered = () =>
+    focused ??
+    (last !== null && !ended(last) ? last : [...remotes.values()].find((each) => !ended(each))) ??
+    null;
   const nameOf = ({ kept }: Remote) => kept.name || computerOf(kept.host);
   const load = async () => {
     const saved = await kept$.load();
@@ -549,12 +586,9 @@ export async function withOtherComputer(
   };
   /** The entry kept for `remote`'s session there. */
   const isOf = (remote: Remote) => (each: KeptComputer) => each.device.id === remote.kept.device.id;
-  /** Takes the entry of `remote` out of the list; `removal`: a person's, as `keep` answers one. */
-  const keepWithout = (remote: Remote, removal = false) =>
-    keep(
-      (list) => list.filter((each) => !isOf(remote)(each)),
-      removal ? remote.kept.device.id : undefined,
-    );
+  /** Takes the entry of `remote` out of the list, as `keep` answers a removal. */
+  const keepWithout = (remote: Remote) =>
+    keep((list) => list.filter((each) => !isOf(remote)(each)), remote.kept.device.id);
   /** Writes which one is in use: `next`, first in the list, or (null) none of them. */
   const keepFocus = (next: Remote | null) =>
     keep((list) => {
@@ -585,28 +619,38 @@ export async function withOtherComputer(
   const shown = (): ClawtrateState => {
     const here = localClient.state.connection.computer ?? "this computer";
     const botHomeId = focused?.id ?? localId;
-    const other = focused ?? last;
-    if (!other) return { ...localClient.state, botHomeId };
+    if (remotes.size === 0) return { ...localClient.state, botHomeId };
     const state =
-      ended(other) && focused
+      focused && ended(focused)
         ? {
             ...initialState,
             connection: {
               ...initialState.connection,
               status: "error" as const,
-              error: other.client.state.connection.error,
+              error: focused.client.state.connection.error,
             },
           }
         : current().state;
-    const name = nameOf(other);
-    const otherComputer: OtherComputer = { name, host: other.kept.host, current: !!focused, here };
     const botHomes = [botHome(localId, here, "here", !focused, localClient.state)];
     for (const remote of remotes.values()) {
-      const own = remote === focused ? state : remote.client.state;
-      botHomes.push(
-        botHome(remote.id, remote.kept.name || "Other computer", "code", remote === focused, own),
-      );
+      const gone = ended(remote);
+      // Its bots go with its session.
+      const own = remote === focused ? state : gone ? initialState : remote.client.state;
+      botHomes.push({
+        ...botHome(
+          remote.id,
+          remote.kept.name || "Other computer",
+          "code",
+          remote === focused,
+          own,
+        ),
+        ...(gone && { ended: true as const }),
+      });
     }
+    const other = remembered();
+    if (other === null) return { ...state, botHomeId, botHomes };
+    const name = nameOf(other);
+    const otherComputer: OtherComputer = { name, host: other.kept.host, current: !!focused, here };
     const connection = focused
       ? {
           ...state.connection,
@@ -634,11 +678,6 @@ export async function withOtherComputer(
   };
   const focus = (next: Remote | null) => {
     if (focused === next) return;
-    // One whose session there ended goes once it is left.
-    if (focused && ended(focused)) {
-      remotes.delete(focused.id);
-      last = remotes.values().next().value ?? null;
-    }
     focused = next;
     if (next) last = next;
     for (const held of sessions) {
@@ -686,7 +725,7 @@ export async function withOtherComputer(
     remote.triedAt = retryAt;
   };
   const startRemote = (kept: KeptComputer) => {
-    const id = pairingId({ kind: "computer", device: kept.device.id });
+    const id = idOf(kept);
     const client = createEngineClient({
       device: kept.device,
       open,
@@ -722,14 +761,14 @@ export async function withOtherComputer(
       }
       waited(remote);
       if (ended(remote)) {
-        // Left out of the list: here once it is no longer in use, and on disk at once.
+        // Kept, here and on disk, as not connected: only its own entry changes, while it is there.
+        // One in use stays so until it is left, and the next launch opens on this computer.
         remote.stop();
         client.stop();
-        if (remote !== focused) {
-          remotes.delete(id);
-          if (last === remote) last = remotes.values().next().value ?? null;
-        }
-        void keepWithout(remote).catch(() => {});
+        remote.kept = endedOf(remote.kept);
+        void keep((list) => list.map((each) => (isOf(remote)(each) ? endedOf(each) : each))).catch(
+          () => {},
+        );
       } else if (
         status === "connected" &&
         gatewayId &&
@@ -743,7 +782,8 @@ export async function withOtherComputer(
       }
       refresh();
     });
-    void client.connect({ url: engineUrl(kept.host) });
+    // One whose session ended waits for a new code: nothing is dialled.
+    if (kept.device.token !== "") void client.connect({ url: engineUrl(kept.host) });
     return remote;
   };
 
@@ -880,7 +920,7 @@ export async function withOtherComputer(
   for (const kept of listed) {
     const remote = startRemote(kept);
     last ??= remote;
-    if (kept.current) focused = remote;
+    if (kept.current && !ended(remote)) focused = remote;
   }
   refresh();
 
@@ -907,27 +947,52 @@ export async function withOtherComputer(
    * and changes nothing else: which computer is in use stays as it is. A write that fails lets go
    * of the session just made there and touches nothing else. Once it landed, the new computer is
    * kept here, and `open` switches to it, as the Switch button does, unless it took the place of the
-   * computer in use and is that already.
+   * computer in use and is that already, or was pasted on the page of one that isn't in use
+   * (`homeId`).
    */
   const add = async (
     text: string,
     open: (homeId: string) => boolean | Promise<boolean>,
     inUse: (homeId: string) => boolean,
+    homeId?: string,
   ): Promise<OtherComputerAnswer> => {
     const link = parseEngineLink(text);
     if (link === null) return { kind: "invalid" };
+    // Read in the change's own turn: one removed before it is never made again.
+    const asked = homeId === undefined ? null : (remotes.get(homeId) ?? null);
+    if (homeId !== undefined && asked === null) return { kind: "gone" };
     see(link.code);
     const outcome = await pair(link.url, link.code, computerOf(link.host));
     if (!("device" in outcome)) return outcome;
     seen.delete(link.code);
     const { device, engineId, client: made } = outcome;
     // A second code for the same engine at the same address replaces only that pairing, where it
-    // is in the list: an engine id alone doesn't say it is the same computer.
+    // is in the list: an engine id alone doesn't say it is the same computer. It does for one whose
+    // session ended, which may have moved, and so does the address for one that never said its
+    // engine.
+    const listedNow = [...(asked === null ? [] : [asked]), ...remotes.values()];
     const before =
-      [...remotes.values()].find(
-        (each) => each.kept.engineId === engineId && each.kept.host === link.host,
-      ) ?? null;
+      listedNow.find((each) => each.kept.engineId === engineId && each.kept.host === link.host) ??
+      listedNow.find(
+        (each) =>
+          ended(each) &&
+          (each.kept.engineId === undefined
+            ? each.kept.host === link.host
+            : each.kept.engineId === engineId),
+      ) ??
+      null;
     const kept: KeptComputer = { host: link.host, device, engineId, name: null, current: false };
+    const was =
+      before === null
+        ? "new"
+        : before.client.state.connection.status === "connected"
+          ? "connected"
+          : "away";
+    // Connected again: the same computer in the list, by its id and its name.
+    if (before !== null && (before === asked || ended(before))) {
+      kept.id = before.id;
+      kept.name = before.kept.name;
+    }
     let wasCurrent = false;
     let saved: boolean;
     try {
@@ -951,24 +1016,29 @@ export async function withOtherComputer(
     const gone = before !== null && remotes.get(before.id) === before ? before : null;
     if (gone) {
       gone.stop();
-      remotes.delete(gone.id);
+      // One connected again keeps its id, and so its place.
+      if (gone.id !== kept.id) remotes.delete(gone.id);
       // Let go there once this pairing is kept; until then, it is what the next launch reads.
       if (ended(gone)) gone.client.stop();
       else if (saved) void revoke(gone.client, gone.kept.device.id);
       else replaced.add(gone);
     }
     const added = startRemote({ ...kept, current: wasCurrent });
-    if (last === gone) last = added;
+    if (last === null || last === gone) last = added;
     if (gone && focused === gone) focus(added);
     else refresh();
     // In use already, whatever its new connection does next. A machine over SSH may be in use over
     // it, so it is asked of whoever knows that.
-    if (focused === added && inUse(added.id)) return { kind: "connected" };
+    const its = homeId === undefined || added.id === homeId;
+    if (its && focused === added && inUse(added.id)) return { kind: "connected" };
     await settled(added.client);
-    const opened = await open(added.id);
+    // From a computer's page, only that one is ever left: in use, with its session still ended.
+    const switches = asked === null || (!its && ended(asked) && inUse(asked.id));
+    const opened = !switches || (await open(added.id));
     // It answers once the switch's own write has landed too.
     await written();
-    return opened ? { kind: "connected" } : { kind: "added", name: nameOf(added) };
+    if (!opened) return { kind: "added", name: nameOf(added) };
+    return its ? { kind: "connected" } : { kind: "another", name: nameOf(added), was };
   };
 
   let setupBy: string | null = null;
@@ -1058,7 +1128,7 @@ export async function withOtherComputer(
       see(link.code);
       return { kind: "read", host: link.host, here: link.loopback };
     },
-    async connect(text, by) {
+    async connect(text, by, homeId) {
       const link = parseEngineLink(text);
       if (link === null) return { kind: "invalid" };
       // One setup at a time across the app: a press while one runs changes nothing.
@@ -1066,18 +1136,15 @@ export async function withOtherComputer(
         setup.run(by, () =>
           add(
             text,
-            (homeId) => runtime.useBotHome(homeId),
-            () => true,
+            (id) => runtime.useBotHome(id),
+            (id) => store.get().botHomeId === id,
+            homeId,
           ),
-        ) ?? {
-          kind: "failed",
-          name: computerOf(link.host),
-          reason: COMPUTERS_BUSY,
-        }
+        ) ?? codeBusy(computerOf(link.host), homeId)
       );
     },
     async use(computer) {
-      const next = computer === "this" ? null : last;
+      const next = computer === "this" ? null : remembered();
       if (next === focused || (next && ended(next))) return;
       focus(next);
       await keepFocus(next);
@@ -1110,20 +1177,20 @@ export async function withOtherComputer(
       const forgetting = setup.run(
         undefined,
         async (free) => {
-          const remote = homeId === undefined ? last : remotes.get(homeId);
+          const remote = homeId === undefined ? remembered() : remotes.get(homeId);
           if (!remote) return NOT_FOUND;
           // The write first: until it landed, nothing of the computer changes here or there.
           leaving = remote;
-          const out = await keepWithout(remote, true).catch(() => false);
+          const out = await keepWithout(remote).catch(() => false);
           leaving = null;
           if (!out) {
             if (closed) remote.client.stop();
             return SAVE_FAILED;
           }
-          // Written. Its session there may have ended meanwhile, which took it out already.
+          // Written. Its session there may have ended meanwhile: the removal wins.
           remote.stop();
           if (remotes.get(remote.id) === remote) remotes.delete(remote.id);
-          if (last === remote) last = remotes.values().next().value ?? null;
+          if (last === remote) last = null;
           if (focused === remote) focus(null);
           // Done here: letting go there, last, holds no other change back.
           free();

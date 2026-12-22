@@ -424,12 +424,17 @@ describe("bots on another computer", () => {
     );
     expect(host.client.state.botHomeId).toBe(b);
     await back.owner.call("device.revoke", { deviceId: (await back.devices())[0]!.id });
-    await until(host.client.store, (state) => state.botHomes?.length === 2);
+    // #4082: it stays listed, with no bots, until it is removed or takes a new code.
+    const ended = await until(host.client.store, (state) =>
+      state.botHomes?.find((home) => home.id === a && home.ended),
+    );
+    expect(ended).toMatchObject({ connected: false, bots: [], tasksByBot: {} });
     expect(host.pairings().has(a)).toBe(false);
     expect(await select(a)).toBe(false);
     expect(host.client.state.botHomeId).toBe(b);
     expect(await select(here)).toBe(true);
     await host.forget(b);
+    await host.forget(a);
     expect(host.client.state.botHomes).toBeUndefined();
     expect(await second.devices()).toHaveLength(0);
   });
@@ -793,7 +798,7 @@ describe("bots on another computer", () => {
     expect(refused.dialled).toHaveLength(2);
   });
 
-  it("says this Mac is no longer let in when the other engine revokes it, and the way back drops it", async () => {
+  it("#4082: says this Mac is no longer let in when the other engine revokes it, and the way back keeps it listed as not connected", async () => {
     const local = await thisMac();
     const other = await otherComputer();
     const store = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
@@ -810,7 +815,15 @@ describe("bots on another computer", () => {
     await runtime.use("this");
     expect(botNames(runtime.client.state)).toEqual(["Mia"]);
     expect(runtime.client.state.connection.otherComputer).toBeUndefined();
-    expect(await store.load()).toBeNull();
+    expect(runtime.client.state.botHomes).toMatchObject([
+      { kind: "here", current: true },
+      { kind: "code", name: "studio", current: false, connected: false, ended: true, bots: [] },
+    ]);
+    expect(await store.load()).toMatchObject({
+      name: "studio",
+      device: { id: device!.id, token: "" },
+      current: false,
+    });
   });
 
   it("forgets: revokes this Mac on the other engine, then drops the session here", async () => {

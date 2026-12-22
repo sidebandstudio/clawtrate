@@ -403,6 +403,58 @@ async function endStudio(page: Page) {
   });
 }
 
+/** The session of `studio`, by setup code and not in use, ended there, as the host says it. */
+async function endStudioAway(page: Page) {
+  await page.evaluate(() => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    fixture.setState((state) => ({
+      ...state,
+      botHomes: state.botHomes!.map((home) =>
+        home.id === "home-studio"
+          ? { ...home, connected: false, ended: true as const, gatewayId: null }
+          : home,
+      ),
+    }));
+  });
+}
+
+/**
+ * Setup codes answered here: each reads as leading to studio, and Connect waits for the test's
+ * `answerCode`, which says what the host would.
+ */
+async function answerCodes(page: Page) {
+  await page.evaluate(() => {
+    const host = window as unknown as Fixture & { answerCode(answer: unknown): void };
+    const fixture = host.clawtrateFixture;
+    const invoke = fixture.invoke;
+    fixture.invoke = (command) => {
+      if (command.type === "otherComputerRead")
+        return Promise.resolve({ kind: "read", host: "studio.example.net", here: false });
+      if (command.type !== "otherComputerConnect") return invoke(command);
+      host.machineCalls.push(command);
+      return new Promise((resolve) => {
+        host.answerCode = (answer) => {
+          if ((answer as { kind: string }).kind === "connected")
+            fixture.setState((state) => ({
+              ...state,
+              botHomes: state.botHomes!.map((home) => {
+                if (home.id !== "home-studio") return home;
+                const { ended: _, ...rest } = home;
+                return { ...rest, connected: true };
+              }),
+            }));
+          resolve(answer);
+        };
+      });
+    };
+  });
+  return (answer: unknown) =>
+    page.evaluate(
+      (answer) => (window as unknown as { answerCode(answer: unknown): void }).answerCode(answer),
+      answer,
+    );
+}
+
 /** The machine row for `name` in Computers: its title starts with the name. */
 const row = (settings: Locator, name: string) =>
   settings
@@ -589,6 +641,90 @@ for (const theme of ["dark", "light"] as const) {
         expect((await calls(page)).slice(2)).toEqual([
           { type: "retryBotHome", homeId: "home-mini" },
         ]);
+      });
+
+      test("#4082: a computer by setup code whose session ended stays listed, and a new code pasted on its page connects it again there", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, ["mini"]);
+        const answer = await answerCodes(page);
+        await endStudioAway(page);
+        const studio = row(settings, "studio");
+        await expect(studio).toContainText("Not connected");
+        await expect(studio.getByRole("button", { name: /^(Retry|Switch)/ })).toHaveCount(0);
+        await picture(page, name("code-ended-list"));
+        await studio.locator(".mh-open").click();
+        const detail = settings.getByTestId("machine-page");
+        const away = detail.getByTestId("machine-away");
+        await expect(away.getByTestId("machine-state")).toHaveText("Not connected");
+        await expect(away.getByRole("button")).toHaveText(["Paste a setup code"]);
+        await expect(detail.getByRole("button", { name: /^Remove/ })).toHaveText([
+          "Remove studio from This Mac…",
+        ]);
+        await picture(page, name("code-ended"));
+
+        await away.getByRole("button", { name: "Paste a setup code" }).click();
+        const sheet = page.getByTestId("other-computer");
+        await expect(sheet.getByRole("textbox", { name: "Setup code" })).toBeFocused();
+        await picture(page, name("code-ended-paste"));
+        await sheet.getByRole("textbox", { name: "Setup code" }).fill("made-up-code");
+        await sheet.getByRole("button", { name: "Connect", exact: true }).click();
+        await expect
+          .poll(() => calls(page))
+          .toEqual([
+            {
+              type: "otherComputerConnect",
+              text: "made-up-code",
+              by: expect.any(String),
+              homeId: "home-studio",
+            },
+          ]);
+        // Its page says so meanwhile, with nothing to press; the code isn't shown a second time.
+        await sheet.getByRole("button", { name: "Close" }).click();
+        await expect(away.getByTestId("machine-state")).toHaveText("Connecting…");
+        await expect(away.getByRole("button")).toHaveCount(0);
+        await picture(page, name("code-ended-connecting"));
+
+        await answer({ kind: "connected" });
+        await expect(away.getByTestId("machine-state")).toHaveText("Connected");
+        await expect(away.getByRole("button")).toHaveText(["Switch"]);
+        // This Mac is still in use.
+        await settings.getByRole("button", { name: "Back to Computers" }).click();
+        await expect(row(settings, "This Mac")).toContainText("Your bots");
+      });
+
+      test("#4082: Paste a setup code while a change runs says why and sends nothing, on the page and in its sheet, where the text stays", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, ["mini"]);
+        await answerCodes(page);
+        await endStudioAway(page);
+        await row(settings, "studio").locator(".mh-open").click();
+        const press = settings
+          .getByTestId("machine-away")
+          .getByRole("button", { name: "Paste a setup code" });
+        await press.click();
+        const sheet = page.getByTestId("other-computer");
+        const field = sheet.getByRole("textbox", { name: "Setup code" });
+        await field.fill("made-up-code");
+        const connect = sheet.getByRole("button", { name: "Connect", exact: true });
+        await expect(connect).not.toHaveAttribute("aria-disabled", "true");
+        await setUpElsewhere(page);
+        await connect.click();
+        await expect(sheet.getByTestId("other-problem")).toHaveText(
+          "A computer is being set up in another window.",
+        );
+        await expect(field).toHaveValue("made-up-code");
+        await picture(page, name("code-ended-busy-sheet"));
+        await sheet.getByRole("button", { name: "Close" }).click();
+        await removingElsewhere(page);
+        await press.click();
+        await expect(settings.getByTestId("setup-elsewhere")).toHaveText(
+          "A computer is being added or removed. Try again when that's done.",
+        );
+        await expect(sheet).toHaveCount(0);
+        await picture(page, name("code-ended-busy"));
+        expect(await calls(page)).toEqual([]);
       });
 
       test("#4082: Connect again on another computer while a change runs says why, and starts nothing", async ({
@@ -1025,6 +1161,97 @@ test.describe("Settings › Computers, another computer, dark, at phone", () => 
     );
     await expect(row(settings, "studio")).toHaveCount(0);
     await expect(row(settings, "homelab")).toHaveCount(1);
+  });
+
+  test("#4082: a code pasted on a computer's page that was for another says that one is connected, there only, and one for a computer no longer listed says so", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", ["mini"]);
+    const answer = await answerCodes(page);
+    await endStudioAway(page);
+    await row(settings, "studio").locator(".mh-open").click();
+    const away = settings.getByTestId("machine-away");
+    const press = away.getByRole("button", { name: "Paste a setup code" });
+    const sheet = page.getByTestId("other-computer");
+    const field = sheet.getByRole("textbox", { name: "Setup code" });
+    const connect = async () => {
+      await press.click();
+      // Each time an empty field: no code is kept from the try before.
+      await expect(field).toHaveValue("");
+      await field.fill("made-up-code");
+      const before = (await calls(page)).length;
+      await field.press("Enter");
+      await expect.poll(async () => (await calls(page)).length).toBe(before + 1);
+    };
+    await connect();
+    await answer({ kind: "gone" });
+    await expect(sheet.getByTestId("other-problem")).toHaveText(
+      "studio isn't on this list anymore.",
+    );
+    await sheet.getByRole("button", { name: "Close" }).click();
+
+    await connect();
+    await answer({ kind: "another", name: "office", was: "new" });
+    await expect(sheet).toHaveCount(0);
+    const line = settings.getByTestId("code-another");
+    await expect(line).toHaveText(
+      "That code was for office, so office was added. studio still isn't connected.",
+    );
+    await expect(away.getByTestId("machine-state")).toHaveText("Not connected");
+    await expect(press).toBeVisible();
+    await picture(page, "several-computers-code-another-dark-phone.png");
+    await settings.getByRole("button", { name: "Back to Computers" }).click();
+    await row(settings, "studio").locator(".mh-open").click();
+    await expect(press).toBeVisible();
+    await expect(line).toHaveCount(0);
+
+    await connect();
+    await answer({ kind: "another", name: "office", was: "connected" });
+    await expect(line).toHaveText(
+      "That code was for office, which is already connected. studio still isn't.",
+    );
+    await picture(page, "several-computers-code-another-connected-dark-phone.png");
+
+    await connect();
+    await answer({ kind: "another", name: "office", was: "away" });
+    await expect(line).toHaveText(
+      "That code was for office, so office is connected again. studio still isn't.",
+    );
+    await picture(page, "several-computers-code-another-again-dark-phone.png");
+  });
+
+  test("#4082: a computer whose session ended is out of the sidebar, with no Retry there", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin`, "dark");
+    await page.evaluate(() => {
+      const fixture = (window as unknown as Fixture).clawtrateFixture;
+      fixture.setState((state) => {
+        const home = { tasksByBot: {}, bots: [], connected: false, current: false };
+        return {
+          ...state,
+          botHomeId: "home-here",
+          botHomes: [
+            {
+              id: "home-here",
+              name: "This Mac",
+              kind: "here",
+              current: true,
+              connected: true,
+              gatewayId: state.connection.gatewayId,
+              bots: state.bots,
+              tasksByBot: state.tasksByBot,
+            },
+            { ...home, id: "home-office", name: "office", kind: "code" },
+            { ...home, id: "home-studio", name: "studio", kind: "code", ended: true },
+          ],
+        };
+      });
+    });
+    await page.getByRole("button", { name: "Back to bots" }).click();
+    // One that is only offline keeps its Retry.
+    await expect(page.getByRole("button", { name: "Retry office" })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Retry studio" })).toHaveCount(0);
   });
 
   test("#4082: a Remove turned down while another change runs goes through after it, and that line goes", async ({

@@ -7,6 +7,7 @@ import {
   GIVE_UP_MS,
   type AvatarChoice,
   type AvatarVariation,
+  type BridgeCommand,
   type ChatLinkDelivery,
   type ConnectionState,
   type DiscoveryState,
@@ -140,12 +141,24 @@ export function syncHold(
 /** What the sheet says went wrong: its line, and the reason under it when one was given. */
 export type SheetProblem = { line: string; reason?: string };
 
-/** What a refused Connect says. */
+/** An answer the sheet closes on: its code connected a computer. */
+type Connected = Extract<OtherComputerAnswer, { kind: "connected" | "another" }>;
+
+/**
+ * What a refused Connect says. `again`: the computer whose page the code was for; `busy`: what runs
+ * meanwhile, when another window's setup does.
+ */
 export function connectProblem(
-  answer: Exclude<OtherComputerAnswer, { kind: "connected" }>,
+  answer: Exclude<OtherComputerAnswer, Connected>,
   here: string,
+  again?: ConnectAgain,
+  busy: string | null = null,
 ): SheetProblem {
   switch (answer.kind) {
+    case "busy":
+      return { line: busy ?? MACHINES_WORDS.busy };
+    case "gone":
+      return { line: MACHINES_WORDS.gone(again?.name ?? "") };
     case "unreachable":
       return { line: OTHER_WORDS.unreachable(answer.name, here) };
     case "added":
@@ -556,6 +569,17 @@ export function useSetupElsewhere() {
 }
 
 /**
+ * Why a press on the computers does nothing now, while a change to them runs: another window's
+ * setup, or anything else, a removal or a setup in this window. Null while none runs.
+ */
+export function useBusyLine(): string | null {
+  const { connection } = useClawtrateState();
+  const elsewhere = useSetupElsewhere();
+  if (connection.machine?.setup === undefined) return null;
+  return elsewhere ? MACHINES_WORDS.setupElsewhere : MACHINES_WORDS.busy;
+}
+
+/**
  * The check the cards of the computer in use read: a machine over SSH reads its own only, as its
  * entry says it, never one another machine's setup holds; a computer by setup code reads none. A
  * host that lists no entries says it by name.
@@ -568,18 +592,32 @@ export function ownCheck(connection: ConnectionState): MachineCheck | null {
   return machine.check?.name === machine.kept.name ? machine.check : null;
 }
 
+/** The listed computer a sheet's code is for, whose session there ended: its home's id and name. */
+export type ConnectAgain = { homeId: string; name: string };
+
 /**
  * Opens the sheet from anywhere in the window, filled in with a link when one came. `onConnected`:
- * called once its code connects, before the sheet closes, for a sheet under it to close too.
+ * called with the answer once its code connects, before the sheet closes, for a sheet under it to
+ * close too. `again`: the computer its code connects again.
  */
-const SheetOpener = createContext<(link?: string, onConnected?: () => void) => void>(() => {});
+const SheetOpener = createContext<
+  (link?: string, onConnected?: (answer: Connected) => void, again?: ConnectAgain) => void
+>(() => {});
 export const useOpenOtherComputer = () => useContext(SheetOpener);
 
-/** A setup code's add this window started, until its answer comes: its text, name and answer. */
-type CodeAdd = { text: string; name: string; answer: Promise<OtherComputerAnswer> };
+/**
+ * A setup code's add this window started, until its answer comes: its text, name and answer. For a
+ * computer connected again (`again`), never the text: its code isn't shown twice.
+ */
+type CodeAdd = {
+  text: string;
+  name: string;
+  again?: ConnectAgain | undefined;
+  answer: Promise<OtherComputerAnswer>;
+};
 const CodeAddUnderWay = createContext<CodeAdd | null>(null);
-/** Whether a setup code's add from this window is under way: Add a computer opens it again. */
-export const useCodeAddUnderWay = () => useContext(CodeAddUnderWay) !== null;
+/** The setup code's add from this window that is under way: Add a computer opens it again. */
+export const useCodeAddUnderWay = () => useContext(CodeAddUnderWay);
 
 /**
  * The latest chat link the host gave, held until the sidebar can open it: one that launched the app
@@ -606,7 +644,8 @@ export function OtherComputerSheetProvider({
   const [open, setOpen] = useState<{
     link: string;
     at: number;
-    onConnected?: (() => void) | undefined;
+    onConnected?: ((answer: Connected) => void) | undefined;
+    again?: ConnectAgain | undefined;
   } | null>(null);
   const [chatLink, setChatLink] = useState<Exclude<ChatLinkDelivery, { status: "pair" }> | null>(
     null,
@@ -614,11 +653,12 @@ export function OtherComputerSheetProvider({
   // The add stays under way when its sheet is closed: the sheet opened again shows it.
   const [adding, setAdding] = useState<CodeAdd | null>(null);
   const add = useCallback(
-    (text: string, name: string) => {
-      const held = {
-        text,
+    (text: string, name: string, again?: ConnectAgain) => {
+      const held: CodeAdd = {
+        text: again ? "" : text,
         name,
-        answer: bridge.invoke({ type: "otherComputerConnect", text, by: THIS_WINDOW }),
+        again,
+        answer: bridge.invoke(connectCommand(text, again)),
       };
       setAdding(held);
       const done = () => setAdding((now) => (now === held ? null : now));
@@ -642,7 +682,9 @@ export function OtherComputerSheetProvider({
   const held = useMemo(() => ({ link: chatLink, done }), [chatLink, done]);
   return (
     <SheetOpener.Provider
-      value={(link = "", onConnected) => setOpen({ link, at: Date.now(), onConnected })}
+      value={(link = "", onConnected, again) =>
+        setOpen({ link, at: Date.now(), onConnected, again })
+      }
     >
       <CodeAddUnderWay.Provider value={adding}>
         <HeldChatLink.Provider value={held}>{children}</HeldChatLink.Provider>
@@ -655,6 +697,7 @@ export function OtherComputerSheetProvider({
           adding={adding}
           onAdd={add}
           onConnected={open.onConnected}
+          again={open.again}
           onClose={() => setOpen(null)}
         />
       )}
@@ -662,9 +705,21 @@ export function OtherComputerSheetProvider({
   );
 }
 
+const connectCommand = (
+  text: string,
+  again?: ConnectAgain,
+): Extract<BridgeCommand, { type: "otherComputerConnect" }> => ({
+  type: "otherComputerConnect",
+  text,
+  by: THIS_WINDOW,
+  ...(again && { homeId: again.homeId }),
+});
+
 /**
  * Panels 2 and 3: paste the link; it says where it leads before anything connects. `adding`: an add
- * this window started, still under way, which the sheet shows; `onAdd` starts one.
+ * this window started, still under way, which the sheet shows; `onAdd` starts one. `again`: the
+ * computer it connects again; a press while another change runs then says why and sends nothing,
+ * and what was typed stays.
  */
 export function ConnectOtherSheet({
   here,
@@ -672,17 +727,25 @@ export function ConnectOtherSheet({
   adding = null,
   onAdd,
   onConnected,
+  again,
   onClose,
 }: {
   here: string;
   initial: string;
   adding?: CodeAdd | null;
-  onAdd?: (text: string, name: string) => CodeAdd;
+  onAdd?: (text: string, name: string, again?: ConnectAgain) => CodeAdd;
   /** Once its code connects, before it closes. */
-  onConnected?: (() => void) | undefined;
+  onConnected?: ((answer: Connected) => void) | undefined;
+  again?: ConnectAgain | undefined;
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const busyLine = useBusyLine();
+  // Read when an answer comes: what runs then, not at the press.
+  const why = useRef(busyLine);
+  useEffect(() => {
+    why.current = busyLine;
+  }, [busyLine]);
   const [text, setText] = useState(adding?.text ?? initial);
   // What the host read, for the text it read: a read of older text is never shown.
   const [held, setRead] = useState<{ text: string; read: OtherComputerRead } | null>(null);
@@ -712,8 +775,9 @@ export function ConnectOtherSheet({
       (answer) => {
         if (!current) return;
         setMine(null);
-        if (answer.kind !== "connected") return setProblem(connectProblem(answer, here));
-        onConnected?.();
+        if (answer.kind !== "connected" && answer.kind !== "another")
+          return setProblem(connectProblem(answer, here, again, why.current));
+        onConnected?.(answer);
         onClose();
       },
       () => {
@@ -725,16 +789,17 @@ export function ConnectOtherSheet({
     return () => {
       current = false;
     };
-  }, [mine, here, onConnected, onClose]);
+  }, [mine, here, again, onConnected, onClose]);
   const connect = () => {
     if (read?.kind !== "read" || busy) return;
+    if (again && why.current !== null) return setProblem({ line: why.current });
     const name = computerAt(read.host);
     setProblem(null);
     setMine(
-      onAdd?.(text, name) ?? {
+      onAdd?.(text, name, again) ?? {
         text,
         name,
-        answer: bridge.invoke({ type: "otherComputerConnect", text, by: THIS_WINDOW }),
+        answer: bridge.invoke(connectCommand(text, again)),
       },
     );
   };
@@ -1178,11 +1243,12 @@ export function EndedCard({
   connection?: ConnectionState;
   /** The check of the computer in use, in place of the window's (`ownCheck`). */
   check?: MachineCheck | null;
-  /** Connect again, as its page presses it; else for the machine in use. */
+  /** Connect again, or Paste a setup code, as its page presses it; else for the computer in use. */
   onAgain?: () => void;
 }) {
   const main = useFocusOnShow(cover);
   const bridge = useBridge();
+  const { botHomeId } = useClawtrateState();
   const open = useOpenOtherComputer();
   const checked = useCheckLine(connection, check);
   return (
@@ -1204,13 +1270,15 @@ export function EndedCard({
             ref={main}
             onClick={
               checked?.press ??
+              onAgain ??
               (() =>
                 ssh
-                  ? (
-                      onAgain ??
-                      (() => void bridge.send({ type: "machineConnectAgain", by: THIS_WINDOW }))
-                    )()
-                  : open())
+                  ? void bridge.send({ type: "machineConnectAgain", by: THIS_WINDOW })
+                  : open(
+                      "",
+                      undefined,
+                      botHomeId ? { homeId: botHomeId, name: other.name } : undefined,
+                    ))
             }
           >
             {checked?.label ?? (ssh ? MACHINES_WORDS.connectAgain : OTHER_WORDS.pasteCode)}

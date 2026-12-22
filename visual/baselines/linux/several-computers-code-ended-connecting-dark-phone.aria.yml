@@ -1,0 +1,8 @@
+- status
+- region "studio":
+  - button "Back to Computers"
+  - heading "studio" [level=3]
+  - text: Setup code Connecting…
+  - button "Remove studio from This Mac…"
+  - status
+- status
