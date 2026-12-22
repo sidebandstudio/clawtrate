@@ -1,21 +1,44 @@
-import { sign } from "node:crypto";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { chatEnginePath, chatSignInText, type ChatFromService } from "@clawtrate/core";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ObjectNamespace, ObjectState, WorkerSocket } from "../src/cloudflare.ts";
-import worker, { EngineObject, InstallationObject, type Env } from "../src/worker.ts";
-import { createSlackStandIn, engineKey, SIGNING_SECRET, slackRequest } from "./stand-ins.ts";
+import {
+  LISTENER_PATH,
+  listenerSignInText,
+  PING,
+  PONG,
+  type ToListener,
+} from "../src/listener/protocol.ts";
+import { LINES } from "../src/words.ts";
+import worker, {
+  EngineObject,
+  InstallationObject,
+  ListenerObject,
+  type Env,
+} from "../src/worker.ts";
+import {
+  createDiscordStandIn,
+  createSlackStandIn,
+  engineKey,
+  SIGNING_SECRET,
+  slackRequest,
+} from "./stand-ins.ts";
 
 const ORIGIN = "https://chat.example.com";
+// The Worker keeps the settings of its first request.
+const discord = createDiscordStandIn();
+const listenerKey = generateKeyPairSync("ed25519");
 
 /** A socket as an object sees it. What it sends is kept for the test to read. */
 class Socket implements WorkerSocket {
   readonly frames: ChatFromService[] = [];
   closed = false;
   #kept: unknown = null;
-  send(text: string) {
-    this.frames.push(JSON.parse(text) as ChatFromService);
+  send(data: string | Uint8Array) {
+    if (typeof data !== "string") throw new TypeError("No file goes here.");
+    this.frames.push(JSON.parse(data) as ChatFromService);
   }
   close() {
     this.closed = true;
@@ -28,12 +51,12 @@ class Socket implements WorkerSocket {
   }
 }
 
-type RoomObject = EngineObject | InstallationObject;
+type RoomObject = EngineObject | InstallationObject | ListenerObject;
 /** One class of objects: each has its own store and sockets, which outlive the object. */
 function namespace(make: (state: ObjectState) => RoomObject) {
   const objects = new Map<
     string,
-    { state: ObjectState; sockets: Socket[]; alarm: number | null }
+    { state: ObjectState; sockets: Socket[]; alarm: number | null; says?: unknown }
   >();
   const awake = new Map<string, RoomObject>();
   const working: Promise<unknown>[] = [];
@@ -42,7 +65,12 @@ function namespace(make: (state: ObjectState) => RoomObject) {
     if (!kept) {
       const values = new Map<string, unknown>();
       const sockets: Socket[] = [];
-      const made: { state: ObjectState; sockets: Socket[]; alarm: number | null } = {
+      const made: {
+        state: ObjectState;
+        sockets: Socket[];
+        alarm: number | null;
+        says?: unknown;
+      } = {
         sockets,
         alarm: null,
         state: {
@@ -59,6 +87,7 @@ function namespace(make: (state: ObjectState) => RoomObject) {
           waitUntil: (work) => void working.push(work),
           acceptWebSocket: (socket) => void sockets.push(socket as Socket),
           getWebSockets: () => sockets.filter((socket) => !socket.closed),
+          setWebSocketAutoResponse: (pair) => void (made.says = pair),
         },
       };
       kept = made;
@@ -88,23 +117,33 @@ let slack: ReturnType<typeof createSlackStandIn>;
 let env: Env;
 let engines: ReturnType<typeof namespace>;
 let installations: ReturnType<typeof namespace>;
+let listeners: ReturnType<typeof namespace>;
 beforeEach(() => {
-  slack = createSlackStandIn();
+  slack = createSlackStandIn(discord.fetch);
   engines = namespace((state) => new EngineObject(state, env));
   installations = namespace((state) => new InstallationObject(state, env));
+  listeners = namespace((state) => new ListenerObject(state, env));
   env = {
     CHAT_ORIGIN: ORIGIN,
     CHAT_SEAL_KEY: Buffer.alloc(32, 7).toString("base64url"),
     SLACK_CLIENT_ID: "stand-in-client",
     SLACK_CLIENT_SECRET: "stand-in-client-secret",
     SLACK_SIGNING_SECRET: SIGNING_SECRET,
+    DISCORD_APPLICATION_ID: "900000000000000001",
+    DISCORD_PUBLIC_KEY: discord.publicKey,
+    DISCORD_CLIENT_SECRET: "stand-in-discord-secret",
+    DISCORD_LISTENER_KEY: listenerKey.publicKey.export({ format: "jwk" }).x!,
     ENGINES: engines.stub,
     INSTALLATIONS: installations.stub,
+    LISTENER: listeners.stub,
   };
   vi.stubGlobal("fetch", slack.fetch);
   vi.stubGlobal("WebSocketPair", function (this: Record<number, Socket>) {
     this[0] = new Socket();
     this[1] = new Socket();
+  });
+  vi.stubGlobal("WebSocketRequestResponsePair", function (this: object, ...pair: string[]) {
+    Object.assign(this, { pair });
   });
   // Node refuses to make an answer with status 101, which only a real upgrade has.
   const Plain = Response;
@@ -205,6 +244,44 @@ describe("the service on Cloudflare", () => {
     expect(installations.objects.get("slack:T0")!.alarm).toBeGreaterThan(Date.now());
   });
 
+  it("#4187: a direct message goes from the listener to its person's room, and the answer back", async () => {
+    expect((await ask(LISTENER_PATH)).status).toBe(426);
+    await ask(LISTENER_PATH, { headers: { upgrade: "websocket" } });
+    const { sockets, says } = listeners.objects.get("listener")!;
+    // Answered without waking the object.
+    expect(says).toEqual({ pair: [PING, PONG] });
+    const [socket] = sockets;
+    const frames = () => socket!.frames as unknown as ToListener[];
+    const say = (frame: object) =>
+      (listeners.one("listener") as ListenerObject).webSocketMessage(
+        socket!,
+        JSON.stringify(frame),
+      );
+    const [hello] = frames();
+    if (hello?.t !== "hello") throw new Error("The service speaks first.");
+    listeners.rest();
+    const signature = sign(null, Buffer.from(listenerSignInText(hello)), listenerKey.privateKey);
+    await say({
+      t: "listener",
+      protocol: hello.protocol,
+      signature: signature.toString("base64url"),
+    });
+    expect(frames().at(-1)).toEqual({ t: "ready" });
+    listeners.rest();
+
+    const [user, channel] = ["800000000000000001", "610000000000000001"];
+    const message = { id: "1", user, channel, server: null, text: "hello", files: [] };
+    await say({ t: "heard", message });
+    expect(frames()).toContainEqual({ t: "taken", id: "1" });
+    await vi.waitFor(() => expect(frames().some(({ t }) => t === "call")).toBe(true));
+    const asked = frames().find((frame) => frame.t === "call")!;
+    expect(asked).toMatchObject({ call: { call: "post", channel, content: LINES.notLinked() } });
+    await say({ t: "answer", id: asked.id, answer: { ok: true, value: { id: "2" } } });
+    await installations.settled();
+    // Neither object has kept a word of it.
+    expect([...installations.objects.keys()]).toEqual([`discord:${user}`]);
+  });
+
   it("#4187: a service without all its settings isn't offered", async () => {
     const { SLACK_SIGNING_SECRET: _, ...rest } = env;
     const { path, init } = slackRequest("/slack/events", { type: "url_verification" }, Date.now());
@@ -215,7 +292,11 @@ describe("the service on Cloudflare", () => {
 
   it("#4187: nothing it runs needs Node", () => {
     const folder = join(import.meta.dirname, "../src");
-    for (const file of readdirSync(folder)) {
+    const listener = ["listener-room.ts", "mentions.ts", "protocol.ts"];
+    for (const file of [
+      ...readdirSync(folder).filter((name) => name.endsWith(".ts")),
+      ...listener.map((name) => join("listener", name)),
+    ]) {
       const text = readFileSync(join(folder, file), "utf8");
       expect(text, file).not.toMatch(/from "node:|\bBuffer\b|\bprocess\b/);
     }
