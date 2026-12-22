@@ -7,7 +7,7 @@ import { teamRequirement } from "../update.ts";
 import { TEAM_ID_PATTERN } from "../version.ts";
 
 const env = { PATH: "/usr/bin:/bin" };
-type Status = "ready" | "locked" | "display" | "missing" | "failed";
+type Status = "ready" | "locked" | "display" | "missing" | "copies" | "outside" | "failed";
 type Check = (file: string, requirement: string, signal: AbortSignal) => Promise<void>;
 
 const verify: Check = async (file, requirement, signal) => {
@@ -174,6 +174,8 @@ export function macConnection(lib: string, team: string, check: Check = verify) 
       }
       if (result === "display\n") return "display";
       if (result === "locked\n") return "locked";
+      if (result === "copies\n") return "copies";
+      if (result === "outside\n") return "outside";
       return "failed";
     },
 

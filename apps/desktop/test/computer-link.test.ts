@@ -22,6 +22,25 @@ const fixture = join(import.meta.dirname, "mac");
 const read = (name: string) => readFileSync(join(source, name), "utf8");
 const digest = createHash("sha256").update("engine").digest("hex");
 
+/** The rules on which installed app is used, built to run on files and lists the test makes. */
+function linkPolicy() {
+  const dir = tempDir("link-policy-");
+  const test = join(dir, "policy");
+  execFileSync("/usr/bin/xcrun", [
+    "clang",
+    "-fobjc-arc",
+    "-Wall",
+    "-Werror",
+    "-O2",
+    "-framework",
+    "Foundation",
+    join(fixture, "link-policy.m"),
+    "-o",
+    test,
+  ]);
+  return { dir, test };
+}
+
 it("#3348: a Mac engine with or without Link stays idle, including beside an older staged package", () => {
   expect(LINK_ENABLED).toBe(false);
   const lib = tempDir("link-off-");
@@ -170,21 +189,21 @@ it.skipIf(process.platform === "win32")(
 it.runIf(process.platform === "darwin")(
   "#3348: only the serving sibling, matching release and one compatible installed desktop qualify",
   () => {
-    const dir = tempDir("link-policy-");
-    const test = join(dir, "policy");
-    execFileSync("/usr/bin/xcrun", [
-      "clang",
-      "-fobjc-arc",
-      "-Wall",
-      "-Werror",
-      "-O2",
-      "-framework",
-      "Foundation",
-      join(fixture, "link-policy.m"),
-      "-o",
-      test,
-    ]);
+    const { dir, test } = linkPolicy();
     execFileSync(test, [dir, digest], { cwd: dir });
+  },
+  20_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "#4270: a second copy, and one outside Applications, each get an answer, and any other refusal keeps its own",
+  () => {
+    const { dir, test } = linkPolicy();
+    execFileSync(test, [dir], { cwd: dir });
+    // The answer names a refusal the two rules made. It never makes one, or takes one back.
+    expect(read("engine-link.m")).toMatch(
+      /if \(!uniqueDesktop\(path\) \|\| \(!path && !missing\)\)\s+return whyRefused\(folders, knownDesktops\(\), runningDesktops\(\)\);/,
+    );
   },
   20_000,
 );

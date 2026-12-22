@@ -277,6 +277,28 @@ describe.runIf(process.platform !== "win32")("the private Mac child", () => {
     expect(f.calls()).toEqual(["--inspect", "--inspect"]);
   });
 
+  it.each(["copies", "outside"] as const)(
+    "#4270: the answer %s is its own, and takes back an earlier ready or missing one",
+    async (state) => {
+      const f = fixture();
+      expect(await f.inspect(f.signal)).toBe("ready");
+      f.status(state + "\n");
+      expect(await f.inspect(f.signal)).toBe(state);
+      expect(() => f.open(f.signal)).toThrow(unavailable);
+      f.status("missing\n");
+      expect(await f.inspect(f.signal)).toBe("missing");
+      f.status(state + "\n");
+      expect(await f.inspect(new AbortController().signal)).toBe(state);
+      await expect(f.install(f.archive(), f.signal)).rejects.toThrow(unavailable);
+      for (const text of [state, state + "\n/", state.toUpperCase() + "\n"]) {
+        f.status(text);
+        expect(await f.inspect(f.signal)).toBe("failed");
+      }
+      f.status(state + "\n", 1);
+      expect(await f.inspect(f.signal)).toBe("failed");
+    },
+  );
+
   it("#3348: a cancelled Mac check cannot launch the app for another session", async () => {
     const f = fixture();
     const request = new AbortController();
