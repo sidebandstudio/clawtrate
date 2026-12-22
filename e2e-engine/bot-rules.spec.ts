@@ -3,8 +3,10 @@
 // tools the bot's agent reported are there to choose from. A viewer of the web host sends what a
 // screen sends, on an engine whose scripted agents report made-up tools (recording-engine.ts). Then
 // the Rules page and the chat of a bot whose program can't hold a rule for one of its servers.
+// Last, the chat of a bot that tries one of the engine's own tools its rules deny.
 import { expect, test } from "@playwright/test";
 import { SCRIPTED_TOOLS } from "../apps/desktop/src/engine/scripted-agents.ts";
+import type { ScriptStep } from "../packages/agents/src/index.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
 import { openMain, openViewer, sendFrom, stampOf, type Viewer } from "./viewer.ts";
@@ -135,5 +137,78 @@ test("#4320: a rule Codex can't be held to is not offered, says it isn't enforce
   } finally {
     screen.close();
     await codex.stop();
+  }
+});
+
+test("#4320: a bot that can't message other bots is blocked when it tries, and the chat says so", async ({
+  page,
+}) => {
+  const answer = (text: string): ScriptStep[] | undefined =>
+    text.includes("Tell Bo")
+      ? [
+          {
+            type: "tool",
+            id: "tell",
+            tool: "message_bot",
+            input: { bot: "Bo", message: "The tide tables changed." },
+          },
+          { type: "say", pieces: ["I couldn't tell Bo."] },
+        ]
+      : undefined;
+  const engine = await startRecordingEngine({ answer });
+  const screen = await openViewer(engine.url);
+  try {
+    const make = async (name: string, provider: string) => {
+      const { botId } = await screen.call<{ botId: string }>({
+        type: "createBot",
+        name,
+        avatar: null,
+        account: null,
+        provider,
+        model: "default",
+        effort: null,
+        job: "Watches the harbour.",
+        stamp: stampOf(screen),
+      });
+      await expect
+        .poll(() => screen.state().bots.find((each) => each.id === botId)?.name)
+        .toBe(name);
+      return botId;
+    };
+    await make("Bo", "codex");
+    const botId = await make("Juniper", "codex");
+    await screen.call({
+      type: "setBotRules",
+      botId,
+      rules: { deny: ["mcp__clawtrate__message_bot"] },
+      stamp: stampOf(screen),
+    });
+    const bot = () => screen.state().bots.find((each) => each.id === botId);
+    await expect
+      .poll(() => bot()?.rules?.status.deny)
+      .toEqual({ mcp__clawtrate__message_bot: "bypassable" });
+    await sendFrom(screen, await openMain(screen, botId), "Tell Bo about the tide");
+
+    const show = async () => {
+      await page.goto(engine.url);
+      await page
+        .getByTestId("bot-list")
+        .getByRole("button", { name: /^Juniper(,|$)/ })
+        .click();
+    };
+    await show();
+    const chat = page.getByTestId("transcript");
+    const row = chat.getByText(
+      "Blocked: using clawtrate's message bot. Rule: Can't use clawtrate to message bot.",
+    );
+    await expect(chat).toContainText("I couldn't tell Bo.");
+    await expect(row).toHaveCount(1);
+    await show();
+    await expect(row).toHaveCount(1);
+    // Nothing reached Bo.
+    expect(engine.turns.filter((text) => text.includes("The tide tables changed."))).toEqual([]);
+  } finally {
+    screen.close();
+    await engine.stop();
   }
 });

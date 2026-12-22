@@ -12,6 +12,7 @@ import {
   checkAllowed,
   checkRules,
   isRulePattern,
+  isServerForm,
   RULES_ENFORCED,
   ruleStatuses,
   sameAllowed,
@@ -249,8 +250,9 @@ export interface BotTools {
 
 /**
  * What a session's report of its tools changes: the tools to keep, sorted, only names `deny` takes
- * and at most `TOOLS_MAX`, or nothing when the bot keeps that list under that agent already, or the
- * report comes from a session of an agent the bot no longer runs on.
+ * (of `unheld`, each name a rule can be about) and at most `TOOLS_MAX`, or nothing when the bot
+ * keeps that list under that agent already, or the report comes from a session of an agent the bot
+ * no longer runs on.
  */
 export function toolsReported(
   state: { bot(id: string): BotRow | undefined },
@@ -259,18 +261,14 @@ export function toolsReported(
   const { botId, agent, tools, unheld } = report;
   const bot = typeof botId === "string" ? state.bot(botId) : undefined;
   if (bot === undefined || bot.agent !== agent || !Array.isArray(tools)) return undefined;
-  const named = (names: readonly unknown[]) =>
-    [
-      ...new Set(
-        names.filter((name): name is string => typeof name === "string" && isRulePattern(name)),
-      ),
-    ]
+  const named = (names: readonly unknown[], fits = isRulePattern) =>
+    [...new Set(names.filter((name): name is string => typeof name === "string" && fits(name)))]
       .sort()
       .slice(0, TOOLS_MAX);
   const kept: BotTools = {
     agent: bot.agent,
     tools: named(tools),
-    ...(Array.isArray(unheld) ? { unheld: named(unheld) } : {}),
+    ...(Array.isArray(unheld) ? { unheld: named(unheld, isServerForm) } : {}),
   };
   if (JSON.stringify(bot.tools) === JSON.stringify(kept)) return undefined;
   return { botId: bot.id, tools: kept };

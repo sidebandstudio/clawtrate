@@ -156,7 +156,8 @@ function hintOf(
 ) {
   if (status === "enforced") return null;
   if (status !== "bypassable") return `${name} won't run while this rule is set.`;
-  if (agent === "codex")
+  // Only Claude Code can be held to the files a bot may change.
+  if (agent !== null && agent !== "claude")
     return `${programOf(agent)} can't limit which files ${name} changes, so this can be got around.`;
   const writesHeld =
     rules.writeOnly !== undefined || FILE_TOOLS.every((tool) => rules.deny.includes(tool));
@@ -204,12 +205,16 @@ export function ruleRows(rules: Rules | undefined, agent: string | null, name: s
 
 export type RuleChoice = { pattern: string; title: string; detail: string };
 
+/** A tool server or tool in the one spelling the engine compares it in (`serverForm`). */
+const formOf = (pattern: string): string =>
+  pattern.startsWith("mcp__") ? pattern.replace(/[^A-Za-z0-9_]/gu, "_").toLowerCase() : pattern;
+
 /**
  * What a person can add: programs and the web always, then each tool server the bot's agent said
- * it has and each of their tools, servers first; none already set.
+ * it has and each of their tools, servers first; none already set, however it was spelled.
  */
 export function ruleChoices(bot: Pick<Bot, "rules" | "tools">): RuleChoice[] {
-  const set = new Set(bot.rules?.deny ?? []);
+  const set = new Set((bot.rules?.deny ?? []).map(formOf));
   const named = (bot.tools ?? []).filter((each) => {
     const kind = kindOf(each);
     return kind === "server" || kind === "tool";
@@ -217,7 +222,7 @@ export function ruleChoices(bot: Pick<Bot, "rules" | "tools">): RuleChoice[] {
   const servers = [...new Set(named.map((each) => `mcp__${partsOf(each).server}`))].sort();
   const tools = named.filter((each) => kindOf(each) === "tool").sort();
   return ["shell", "web", ...servers, ...tools]
-    .filter((pattern) => !set.has(pattern))
+    .filter((pattern) => !set.has(formOf(pattern)))
     .map((pattern) => ({ pattern, title: ruleTitle(pattern), detail: ruleDetail(pattern) }));
 }
 

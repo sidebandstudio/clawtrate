@@ -1941,6 +1941,30 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
   });
 
+  it("#4320: a call a rule blocks there is one row in the chat, whether the home or the program there refuses it", async () => {
+    const tool = "mcp__clawtrate__rename_bot";
+    const input = { name: "Pip the Second" };
+    const agent = scripted([
+      { type: "tool", id: "home", tool: "rename_bot", input },
+      { type: "use", id: "there", tool, input },
+      { type: "say", pieces: ["Tried."] },
+    ]);
+    const at = await machineAndHome(agent);
+    expect(
+      await command(at.me, "bot.update", { botId: at.botId, rules: { deny: [tool] } }),
+    ).toMatchObject({ ok: true });
+    await at.send("Take a new name.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const shown = await snapshot(at.me, at.taskId);
+    expect(shown.items).toMatchObject([
+      { id: "home", status: "failed" },
+      { id: "there", status: "failed" },
+    ]);
+    const line = { kind: "blocked", what: "using clawtrate's rename_bot", rule: `no ${tool}` };
+    expect(shown.messages.flatMap((each) => each.line ?? [])).toEqual([line, line]);
+    expect(shown.messages.at(-1)).toMatchObject({ text: "Tried." });
+  });
+
   it("#2531: a bot there is handed no file from its folder at home, by a tool or by a link in its reply", async () => {
     const agent = scripted([
       { type: "tool", id: "t1", tool: "send_file", input: { path: "notes.txt" } },

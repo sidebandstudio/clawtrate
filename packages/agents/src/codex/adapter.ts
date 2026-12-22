@@ -49,6 +49,7 @@ import {
   type BotRules,
   canTurnOff,
   deniedWords,
+  heldByEngine,
   isAboutServer,
   notCheckedLine,
   notHeldLine,
@@ -317,13 +318,16 @@ export class CodexAdapter implements AgentAdapter {
    * The person's enabled tool servers, when a rule denies one: the ones Codex takes a setting for,
    * read with the list of every server Codex has. A rule about one of those that Codex can't turn
    * off, or about two alike, can't be held, so nothing is started; one about none that is on has
-   * nothing to hold. While a list can't be read, nothing is started either.
+   * nothing to hold. While a list can't be read, nothing is started either. None of it is for a rule
+   * about the engine's own tools, which the engine holds.
    */
   async #ownServers(
     input: OpenSessionInput,
     rules: BotRules | undefined,
   ): Promise<string[] | undefined> {
-    const denied = rules?.deny.filter((pattern) => ruleKind(pattern) === "server") ?? [];
+    const denied =
+      rules?.deny.filter((pattern) => ruleKind(pattern) === "server" && !heldByEngine(pattern)) ??
+      [];
     if (denied.length === 0) return undefined;
     const list = (every: boolean) =>
       this.#toolServers(input, new AbortController().signal, true, every).catch(() => {
