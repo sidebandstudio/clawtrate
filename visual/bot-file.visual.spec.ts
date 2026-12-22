@@ -82,7 +82,7 @@ const holdReads = (page: Page) =>
     w.heldReads = [];
     w.clawtrateFixture.invoke = ((command: BridgeCommand) =>
       command.type === "readBotReference"
-        ? new Promise((resolve, reject) =>
+        ? new Promise<{ text: string }>((resolve, reject) =>
             w.heldReads.push({
               name: command.name,
               end: (text) => (text === null ? reject(new Error("Not read.")) : resolve({ text })),

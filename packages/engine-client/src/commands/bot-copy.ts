@@ -411,7 +411,7 @@ export const BOT_COPY_COMMANDS = {
       { stamp: command.stamp, sourceId: "file", name, origin: "file" },
     );
     if (outcome.kind !== "made" || file.references === undefined) return outcome;
-    const given = await give(client, command.stamp, outcome.plan.botId, file.references);
-    return given.notAdded.length > 0 ? { ...outcome, ...given } : outcome;
+    const gave = await give(client, command.stamp, outcome.plan.botId, file.references);
+    return gave.notAdded.length > 0 ? { ...outcome, ...gave } : outcome;
   },
 } satisfies Handlers;
