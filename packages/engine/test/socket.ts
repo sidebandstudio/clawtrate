@@ -1,4 +1,4 @@
-import { connect as connectTcp } from "node:net";
+import { connect as connectTcp, createServer, type Server } from "node:net";
 import { expect, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import {
@@ -98,6 +98,37 @@ export function rawRequest(port: number, request: string): Promise<string> {
     socket.on("close", () => resolve(text));
     socket.on("error", reject);
   });
+}
+
+/** A server on `port`, or undefined when another program has it. */
+export function listenOn(port: number) {
+  const server = createServer();
+  return new Promise<Server | undefined>((resolve, reject) => {
+    server.once("error", (error: NodeJS.ErrnoException) =>
+      error.code === "EADDRINUSE" ? resolve(undefined) : reject(error),
+    );
+    server.listen(port, "127.0.0.1", () => resolve(server));
+  });
+}
+
+/**
+ * What `closed` gives, and another program of the test's on its `port` until `free` or the test's
+ * end. `closed` lets an engine's port go: it runs again, on a fresh home and port, when a test
+ * running beside this one took that port first and won't free it when told.
+ */
+export async function heldAfter<T extends { port: number }>(closed: () => Promise<T>) {
+  for (let round = 1; ; round += 1) {
+    const given = await closed();
+    const holder = await listenOn(given.port);
+    if (holder !== undefined) {
+      const free = () => new Promise<void>((resolve) => holder.close(() => resolve()));
+      onTestFinished(free);
+      return { ...given, free };
+    }
+    // Five in a row is the engine keeping them.
+    if (round === 5)
+      throw new Error(`Port ${given.port} stayed taken after its engine closed, five in a row.`);
+  }
 }
 
 /** A clock that moves only when the test says; `jump` moves it without running its timers. */

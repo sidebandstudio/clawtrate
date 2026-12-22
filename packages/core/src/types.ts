@@ -198,6 +198,11 @@ export type ConnectionState = {
    */
   botEdits?: boolean;
   /**
+   * A message can be sent to wait for the running turn even when that turn would take it (its
+   * welcome's `queueSends`). False on an engine from before, which steers such a message.
+   */
+  queueSends?: boolean;
+  /**
    * True while the connection holds `operate`, so questions can be answered. On a gateway it is
    * `operator.questions`.
    */

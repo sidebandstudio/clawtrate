@@ -314,16 +314,19 @@ const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
 const SQL_SPEAKER = "SELECT person_id, allowed FROM messages WHERE id = ?";
 // The turn's own message, every person's message in the turns given, and all its bot was given late:
 // with its message, by the mark they share (`SQL_LATE_REPLIES`); an answer that came back to a call
-// of these turns and was given to a retry's call (`handoff.take`); and one a call waited for.
-const SQL_WORDS_OF = `SELECT person_id, allowed, id <> ?2 AND turn_id IS NULL AS late FROM messages
+// of these turns and was given to a retry's call (`handoff.take`); and one a call waited for. Oldest
+// first, each reply a call waited for at the end, under the id of the task that gave it.
+const SQL_WORDS_OF = `SELECT id, person_id, allowed, by_client,
+             id <> ?2 AND turn_id IS NULL AS late, ordinal FROM messages
            WHERE task_id = ?1 AND (id = ?2
              OR (role = 'person' AND turn_id IN (SELECT value FROM json_each(?3)))
              OR (${givenLate("messages")} AND handed_at IS NOT NULL
                AND (handed_at = (SELECT handed_at FROM messages WHERE id = ?2)
                  OR from_task IN (SELECT task_id FROM handoffs WHERE tool = 'message_bot'
                    AND source_turn_id IN (SELECT value FROM json_each(?3))))))
-           UNION ALL SELECT person_id, allowed, 1 FROM handoffs
-           WHERE reply_back = ${REPLY_GIVEN} AND source_turn_id IN (SELECT value FROM json_each(?3))`;
+           UNION ALL SELECT task_id, person_id, allowed, 0, 1, NULL FROM handoffs
+           WHERE reply_back = ${REPLY_GIVEN} AND source_turn_id IN (SELECT value FROM json_each(?3))
+           ORDER BY ordinal NULLS LAST`;
 // A message sent into a turn stays `steered` in it once given; an answer given in one never is.
 const SQL_FIRST_MESSAGE = `SELECT COALESCE(first_message_id, id) AS first FROM messages
            WHERE task_id = ?1 AND (id = ?2
@@ -432,7 +435,12 @@ export function stateView(
     wordsOf({ taskId, messageId }, turnIds) {
       return stmt(db, SQL_WORDS_OF)
         .all(taskId, messageId, JSON.stringify(turnIds))
-        .map((row) => ({ ...speakerFrom(row), late: row.late === 1 }));
+        .map((row) => ({
+          ...speakerFrom(row),
+          id: String(row.id),
+          byClient: row.by_client === 1,
+          late: row.late === 1,
+        }));
     },
     firstMessage({ taskId, messageId }, turnIds) {
       const row = stmt(db, SQL_FIRST_MESSAGE).get(taskId, messageId, JSON.stringify(turnIds));
