@@ -323,6 +323,9 @@ export const OPENCODE: AcpAgent = {
   majors: [1],
   bind: openCodeBinding,
   permissionModes: ["ask", "full-access"],
+  // Its "Always allow" answers later asks until OpenCode ends, and nobody could see or end that
+  // here: only the one-time choices are offered.
+  permissionKinds: ["allow_once", "reject_once"],
   bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,
   signInList: { args: ["auth", "list"], read: openCodeSignedIn },

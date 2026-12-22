@@ -67,6 +67,8 @@ const PORT = "port";
 /** The meta keys of whether the local network is on ("1") and of its port, kept once it had one. */
 const LAN_ON = "lan_on";
 const LAN_PORT = "lan_port";
+/** Before a new connection's id: its sign-in is being kept, and no account shows it yet. */
+const SIGN_IN = "sign_in:";
 
 const toReceipt = (row: Record<string, unknown>): Receipt => ({
   commandId: String(row.command_id),
@@ -411,6 +413,27 @@ export class EngineRecord {
       writeMeta(this.#db, LAN_ON, on ? "1" : "0");
       if (port !== undefined) writeMeta(this.#db, LAN_PORT, port);
     });
+  }
+
+  /**
+   * Names the keychain entry a new account's sign-in is about to write: the keychain can't list
+   * its entries, and the engine may stop before the record has the account. `signInEnded` once it
+   * does, or once the entry is deleted.
+   */
+  signInStarted(connectionId: string): void {
+    writeMeta(this.#db, SIGN_IN + connectionId, 1);
+  }
+
+  signInEnded(connectionId: string): void {
+    this.#db.prepare("DELETE FROM meta WHERE key = ?").run(SIGN_IN + connectionId);
+  }
+
+  /** The connections whose sign-in started and never ended. */
+  signInsUnfinished(): string[] {
+    return this.#db
+      .prepare("SELECT key FROM meta WHERE key GLOB ? ORDER BY key")
+      .all(`${SIGN_IN}*`)
+      .map((row) => String(row.key).slice(SIGN_IN.length));
   }
 
   /** Reads the state as a decider sees it, in one read. */

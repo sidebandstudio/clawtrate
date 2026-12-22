@@ -59,7 +59,13 @@ import { briefRunText, freezeBrief, handedBrief } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
-import { learnedSkills, type SeenSkill } from "../bots/learned.ts";
+import {
+  learnedSkills,
+  skillMarks,
+  skillsChanged,
+  type SeenSkill,
+  type SkillMarks,
+} from "../bots/learned.ts";
 import { givenFilesRead } from "../bots/references.ts";
 import {
   AGENT_NAMES,
@@ -612,6 +618,11 @@ interface Held {
   readonly home: string | null;
   /** The bot's setup it was opened with; a change opens a new one. */
   readonly key: string;
+  /**
+   * The bot's skills as they were just before it was opened; a change opens a new one. None on a
+   * machine, which gets no skills from the engine, or when they could not be read.
+   */
+  readonly skills: SkillMarks | undefined;
   readonly botId: string;
   /** The bot's agent it runs, which what it offers by name is about. */
   readonly agent: string;
@@ -1011,6 +1022,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return undefined; // The bot's folder could not be read now: this turn learns nothing.
     }
   };
+
+  /** What a session on `machine` is held to of the bot's skills as `seen`; none when it has none of them. */
+  const marksOf = (
+    machine: string | undefined,
+    seen: ReadonlyMap<string, SeenSkill | null> | undefined,
+  ): SkillMarks | undefined =>
+    machine === undefined && seen !== undefined ? skillMarks(seen) : undefined;
 
   /**
    * Tells the turn's task of each skill of its bot's own the turn made or changed, by any tool.
@@ -1818,23 +1836,29 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     return JSON.stringify({ ...setup, machine });
   };
 
-  /** Whether a turn on `choice` goes on in the session `kept`, or opens one anew. */
+  /** Whether a turn on `choice` goes on in the session `kept`, or opens one anew; `skills` are the bot's now. */
   const keeps = (
     kept: Held,
     bot: BotSetup,
     adapter: AgentAdapter,
     choice: TurnChoice,
     machine: string | undefined,
+    skills: SkillMarks | undefined,
   ) => {
     // An agent held to one model a session opens anew for another, carrying on the conversation.
     const remodel =
       adapter.capabilities().modelPerSession === true && kept.choice.model !== choice.model;
+    // A program may look for skills only as it starts. Skills that can't be read now are not taken as
+    // changed.
+    const reskilled =
+      skills !== undefined && (kept.skills === undefined || skillsChanged(kept.skills, skills));
     // A session belongs to the folder it was opened in: another confirmed in its place opens anew.
     return (
       kept.key === keyOf(bot, machine) &&
       kept.home === confirmedHome(bot) &&
       !drops(kept.choice, choice) &&
       !remodel &&
+      !reskilled &&
       kept.unconfirmed === 0
     );
   };
@@ -1886,7 +1910,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   ): Promise<Held> => {
     const key = keyOf(bot, machine);
     const kept = sessions.get(task.id);
-    if (kept !== undefined && keeps(kept, bot, adapter, choice, machine)) {
+    const skillsNow = marksOf(machine, turn.skillsBefore?.skills);
+    if (kept !== undefined && keeps(kept, bot, adapter, choice, machine, skillsNow)) {
       kept.closeIdle?.();
       kept.closeIdle = undefined;
       return kept;
@@ -1939,6 +1964,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       readTask: granted !== undefined,
       elsewhere,
     });
+    // Read last, so a change from here on, even while it opens, is one the next turn finds.
+    const openedWith = marksOf(machine, readSkills(task.botId));
     const opened = adapter.openSession({
       cwd: bot.folder,
       instructions: start?.text ?? ownAndRules.join("\n"),
@@ -1984,6 +2011,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           session,
           home: openedIn,
           key,
+          skills: openedWith,
           botId,
           agent: bot.agent,
           folder: bot.folder,
@@ -2606,8 +2634,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // resumed one was told nothing, so its note tells everything; a new one, since its start.
       const kept = sessions.get(task.id);
       const { choice } = choiceFor(task, bot, modelsOf(bot));
+      const skillsNow = kept && marksOf(machine, readSkills(task.botId));
       const told =
-        kept !== undefined && keeps(kept, bot, adapter, choice, machine)
+        kept !== undefined && keeps(kept, bot, adapter, choice, machine, skillsNow)
           ? kept.told
           : carriedOn(task, bot, adapter, confirmedHome(bot), machine).resume === null
             ? start.told

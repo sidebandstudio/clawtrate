@@ -23,7 +23,7 @@ import { BotFastMode, FastSwitch } from "./FastModeSwitch.tsx";
 import { BotAskFirst } from "./AskFirstSwitch.tsx";
 import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
-import { rulesOffered } from "./rule-words.ts";
+import { allowedRemoved, rulesOffered } from "./rule-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
@@ -622,7 +622,7 @@ export function BotSettings({
               action,
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
-            announce(`${name} asks again next time`);
+            announce(allowedRemoved(name, bot.permissions !== "full"));
           }}
           onBack={() => go("main", "[data-bs='rules']")}
         />

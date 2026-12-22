@@ -7,6 +7,7 @@ import type { Bot, ClawtrateState, EngineLine } from "../packages/core/src/index
 import {
   contextFor,
   expect,
+  NOW,
   openFixture,
   OTTO_DISK,
   picture,
@@ -39,8 +40,11 @@ const ON_CODEX: NonNullable<Bot["rules"]> = {
 const ALLOWED: NonNullable<Bot["allowed"]> = [
   { kind: "command", command: "git status" },
   { kind: "file_change", path: "notes/plan.md" },
-  { kind: "tool", tool: "mcp__course__read_page" },
+  { kind: "tool", tool: "WebSearch" },
 ];
+
+const DAY = 24 * 60 * 60 * 1000;
+const ALLOWED_AT = [NOW.getTime() - 8 * DAY, NOW.getTime() - 400 * DAY, null];
 
 const TOOLS = [
   "Bash",
@@ -269,25 +273,30 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       await withRules(page, "dark", "claude", STUDY, TOOLS);
-      await page.evaluate((allowed) => {
-        type Command = { type: string; action?: unknown };
-        const fixture = (
-          window as unknown as {
-            clawtrateFixture: Fixture & { invoke(command: Command): Promise<unknown> };
-          }
-        ).clawtrateFixture;
-        fixture.setState((state) => ({
-          ...state,
-          bots: state.bots.map((each) => (each.id === "otto" ? { ...each, allowed } : each)),
-        }));
-        const shown = window as unknown as { removed: unknown[] };
-        shown.removed = [];
-        const invoke = fixture.invoke.bind(fixture);
-        fixture.invoke = async (command) => {
-          if (command.type !== "removeAllowedAction") return invoke(command);
-          shown.removed.push(command.action);
-        };
-      }, ALLOWED);
+      await page.evaluate(
+        ({ allowed, allowedAt }) => {
+          type Command = { type: string; action?: unknown };
+          const fixture = (
+            window as unknown as {
+              clawtrateFixture: Fixture & { invoke(command: Command): Promise<unknown> };
+            }
+          ).clawtrateFixture;
+          fixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((each) =>
+              each.id === "otto" ? { ...each, allowed, allowedAt } : each,
+            ),
+          }));
+          const shown = window as unknown as { removed: unknown[] };
+          shown.removed = [];
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) => {
+            if (command.type !== "removeAllowedAction") return invoke(command);
+            shown.removed.push(command.action);
+          };
+        },
+        { allowed: ALLOWED, allowedAt: ALLOWED_AT },
+      );
       const tab = await openRules(page);
       const allowed = tab.getByTestId("bot-allowed");
       await expect(
@@ -296,12 +305,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(allowed.locator("li > .b-row-main > span")).toHaveText([
         "Run a command",
         "Change plan.md",
-        "Use course's read page",
+        "Search the web",
       ]);
       await expect(allowed.locator(".b-allowed-call")).toHaveText([
         "git status",
         "notes/plan.md",
-        "mcp__course__read_page",
+        "Every search.",
+      ]);
+      await expect(allowed.locator(".b-allowed-at")).toHaveText([
+        "Nov 8",
+        "Oct 12, 2025",
+        "Earlier",
       ]);
       await picture(page, `bot-rules-allowed-dark-${size.name}.png`);
       await allowed.getByRole("button", { name: "Remove Change plan.md: notes/plan.md" }).click();

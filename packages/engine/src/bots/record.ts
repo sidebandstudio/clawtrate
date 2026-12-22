@@ -14,6 +14,7 @@ import {
   isRulePattern,
   RULES_ENFORCED,
   ruleStatuses,
+  sameAllowed,
   TOOLS_MAX,
 } from "@clawtrate/agents";
 import { botChanged } from "../checkins/state.ts";
@@ -109,6 +110,10 @@ export interface BotRow {
   rules: BotRules | null;
   /** What it does without asking, as a person answered "Always allow"; the rules still win. */
   allowed: AllowedAction[];
+  /** When each of `allowed` was allowed, in its order; null where the record can't say. */
+  allowedAt: (number | null)[];
+  /** The agent programs told "always" themselves, by an app from before; none for most. */
+  keptAlways: string[];
   /** The tools a session of its agent last said it has, under that agent; null before any said. */
   tools: BotTools | null;
   /** The subscription it runs on; its agent's default unless one is named. */
@@ -201,6 +206,12 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   rules: row.rules_json == null ? null : (JSON.parse(String(row.rules_json)) as BotRules),
   allowed:
     row.allowed_json == null ? [] : (JSON.parse(String(row.allowed_json)) as AllowedAction[]),
+  allowedAt:
+    row.allowed_at_json == null
+      ? []
+      : (JSON.parse(String(row.allowed_at_json)) as (number | null)[]),
+  keptAlways:
+    row.kept_always_json == null ? [] : (JSON.parse(String(row.kept_always_json)) as string[]),
   tools: row.tools_json == null ? null : (JSON.parse(String(row.tools_json)) as BotTools),
   subscription: row.subscription == null ? String(row.agent) : String(row.subscription),
   createdAt: Number(row.created_at),
@@ -223,7 +234,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 
 /** A bot's usual columns. Reads that need its agent's list ask for it separately. */
 const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
-  uses_profile, closed_to_json, rules_json, allowed_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
+  uses_profile, closed_to_json, rules_json, allowed_json, allowed_at_json, kept_always_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, instructions_rev, works_on, subscription_chosen, arrival_unconfirmed, arrived, arrival_join`;
 
 /** A tool report, as `tools_json` keeps it. */
@@ -297,7 +308,13 @@ export const toShellBot = (row: BotRow): ShellBot => {
           rules: row.rules,
           ruleStatus: ruleStatuses(row.rules, RULES_ENFORCED[agent] ?? [], reported?.unheld),
         }),
-    ...(row.allowed.length === 0 ? {} : { allowed: row.allowed }),
+    ...(row.allowed.length === 0
+      ? {}
+      : {
+          allowed: row.allowed,
+          allowedAt: row.allowed.map((_, at) => row.allowedAt[at] ?? null),
+        }),
+    ...(row.keptAlways.length === 0 ? {} : { keptAlways: row.keptAlways }),
     // Codex can hold a rule for some servers only, which its report has to say.
     ...(reported === undefined || (agent === "codex" && reported.unheld === undefined)
       ? {}
@@ -1708,9 +1725,19 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   },
   /** "Always allow" adding an action, or a person's `bot.update` naming `allowed`. */
   "bot.allowed"(db, event) {
-    const { botId, allowed } = event.payload as { botId: string; allowed: unknown[] };
-    db.prepare("UPDATE bots SET allowed_json = ? WHERE id = ?").run(
-      allowed.length === 0 ? null : JSON.stringify(allowed),
+    const { botId, allowed } = event.payload as { botId: string; allowed: AllowedAction[] };
+    const row = db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE id = ?`).get(botId);
+    if (row === undefined) return;
+    // One already on the list keeps its time; one just answered takes this event's.
+    const before = toBot(row);
+    const allowedAt = allowed.map((action) => {
+      const at = before.allowed.findIndex((each) => sameAllowed(each, action));
+      return at === -1 ? event.occurredAt : (before.allowedAt[at] ?? null);
+    });
+    const kept = (list: unknown[]) => (list.length === 0 ? null : JSON.stringify(list));
+    db.prepare("UPDATE bots SET allowed_json = ?, allowed_at_json = ? WHERE id = ?").run(
+      kept(allowed),
+      kept(allowedAt),
       botId,
     );
   },

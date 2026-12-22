@@ -1496,6 +1496,30 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 89,
+    // When each of a bot's allowed actions is allowed from here on, in the same order. None for one
+    // from before: with its task gone, no answer left tells which one counted. Connector tools an
+    // older engine kept go: `allowedOf` takes none, so they allow nothing. And whether Claude Code itself was told "always" for the
+    // bot, before the engine only ever told it "once": it may still keep that.
+    sql: `
+      ALTER TABLE bots ADD COLUMN allowed_at_json TEXT;
+      ALTER TABLE bots ADD COLUMN kept_always_json TEXT;
+      UPDATE bots SET kept_always_json = '["claude"]' WHERE EXISTS (
+        SELECT 1 FROM tasks t JOIN requests r ON r.task_id = t.id
+        WHERE t.bot_id = bots.id AND r.kind = 'approval' AND r.status = 'answered'
+          AND json_extract(r.answer_json, '$.optionId') = 'always_allow'
+          AND json_extract(r.action_json, '$.computer') IS NULL
+      );
+      UPDATE bots SET allowed_json = (
+        SELECT CASE WHEN COUNT(*) = 0 THEN NULL ELSE json_group_array(json(value)) END FROM (
+          SELECT value FROM json_each(bots.allowed_json)
+          WHERE COALESCE(substr(json_extract(value, '$.tool'), 1, 5), '') <> 'mcp__'
+          ORDER BY key
+        )
+      ) WHERE allowed_json IS NOT NULL;
+    `,
+  },
+  {
+    version: 90,
     // The join a bot dropped in a move went to: the engine's id and this computer's session there
     // (`move.ts`). A null join predates this record, so only a matching landing can confirm it.
     sql: "ALTER TABLE bots ADD COLUMN arrival_join TEXT;",

@@ -437,6 +437,19 @@ export type AllowedAction =
 /** Each agent's option that allows a call once: Claude Code's, Codex's and Codex's older one. */
 export const ALLOW_ONCE: ReadonlySet<string> = new Set(["allow_once", "accept", "approved"]);
 
+/** Claude Code's option that allows for good. */
+export const ALLOW_ALWAYS = "always_allow";
+
+/**
+ * Each agent's option that has it keep an allowance of its own: Claude Code's for good, and Codex's
+ * two for as long as its session.
+ */
+export const ALLOW_LASTING: ReadonlySet<string> = new Set([
+  ALLOW_ALWAYS,
+  "acceptForSession",
+  "approved_for_session",
+]);
+
 /** At most this many allowed actions are kept for a bot. */
 export const ALLOWED_MAX = 64;
 /** The longest command, path or tool name kept. */

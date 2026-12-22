@@ -2,7 +2,7 @@
 // itself, then what answering it changes, then the task it came from. Only the request's own
 // words and what the engine says it would do: nothing is guessed.
 
-import { fileName, toolWords, type TaskAsking } from "@clawtrate/core";
+import { fileName, toolUse, type TaskAsking } from "@clawtrate/core";
 import { BOTS_COMPUTER } from "../bots-computer.ts";
 import { stopAskingTitle } from "../cards/stop-asking-words.ts";
 
@@ -50,7 +50,7 @@ function allowing(asking: TaskAsking, bot: string, on: string | undefined): stri
     }
     case "tool":
       return action.tool
-        ? `Allowing lets ${bot} use ${toolWords(action.tool)}.`
+        ? `Allowing lets ${bot} ${toolUse(action.tool).once}.`
         : `Allowing lets ${bot} use a tool.`;
     case "access":
       return `Allowing gives ${bot} more access.`;

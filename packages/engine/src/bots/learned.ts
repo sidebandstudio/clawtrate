@@ -186,17 +186,48 @@ function beforeOf(was: WholeSkill, now: WholeSkill): Before | NotWhole {
   return { files, added, removed };
 }
 
+/** What a skill as seen is told apart by, with none of its text; `hash` is null when not known whole. */
+interface SkillMark {
+  hash: string | null;
+  listed: string | null;
+  main: string;
+}
+
+/** A bot's skills by name, as told apart later; null for one not known at all. */
+export type SkillMarks = ReadonlyMap<string, SkillMark | null>;
+
+const markOf = ({ listed, main, whole }: SeenSkill): SkillMark => ({
+  hash: typeof whole === "string" ? null : whole.hash,
+  listed,
+  main,
+});
+
+export const skillMarks = (seen: ReadonlyMap<string, SeenSkill | null>): SkillMarks =>
+  new Map([...seen].map(([name, skill]) => [name, skill && markOf(skill)]));
+
 /**
  * Whether a skill changed between two looks: by its files where both know them, else by its
  * `SKILL.md` and, where both have one, its listing.
  */
-const isChanged = (was: SeenSkill, now: SeenSkill): boolean => {
-  if (typeof was.whole !== "string" && typeof now.whole !== "string") {
-    return was.whole.hash !== now.whole.hash;
-  }
+const isChanged = (was: SkillMark, now: SkillMark): boolean => {
+  if (was.hash !== null && now.hash !== null) return was.hash !== now.hash;
   const listed = was.listed !== null && now.listed !== null;
   return was.main !== now.main || (listed && was.listed !== now.listed);
 };
+
+/**
+ * Whether any skill was added, removed or changed since `was`. What is not known now is not taken as
+ * changed: the next look tells. What was not known then is, once it is.
+ */
+export function skillsChanged(was: SkillMarks, now: SkillMarks): boolean {
+  if (was.size !== now.size) return true;
+  return [...now].some(([name, mark]) => {
+    const old = was.get(name);
+    if (old === undefined) return true;
+    if (mark === null) return false;
+    return old === null || (old.listed === null && mark.listed !== null) || isChanged(old, mark);
+  });
+}
 
 /**
  * What a turn made or changed, from the skills as it began and as it ended, each with what Undo needs
@@ -209,7 +240,7 @@ export function learnedSkills(
   return [...after].flatMap(([name, now]): LearnedSkill[] => {
     const was = before.get(name);
     if (now === null || was === null) return [];
-    if (was !== undefined && !isChanged(was, now)) return [];
+    if (was !== undefined && !isChanged(markOf(was), markOf(now))) return [];
     const change = was === undefined ? "made" : "changed";
     const learned = { name, path: now.path, change } as const;
     const without = (why: NotWhole): LearnedSkill[] => [

@@ -233,7 +233,7 @@ export function ProfileRules({
             {bot.allowed.map((action, index) => {
               const row = allowedRow(action);
               return (
-                <SwipeActions key={`${action.kind}:${row.detail}`} modifiers={[surface]}>
+                <SwipeActions key={JSON.stringify(action)} modifiers={[surface]}>
                   <VStack
                     testID={`profile-allowed-${index}`}
                     alignment="leading"

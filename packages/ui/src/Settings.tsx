@@ -34,8 +34,10 @@ import { shownAccounts, useAppAccessSection } from "./connections/AppAccess.tsx"
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
+import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
+import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
 import "./bots/bots.css";
 import {
@@ -135,6 +137,8 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
       return <UsageIcon />;
     case "gateway":
       return engine ? <MachineIcon /> : <ShieldIcon />;
+    case "allowed":
+      return <ShieldIcon />;
     case "general":
       return <SettingsIcon />;
     case "appearance":
@@ -821,6 +825,13 @@ export function Settings({
         return usageSection;
       case "access":
         return appAccess;
+      case "allowed":
+        return {
+          title: ALLOWED_LABEL,
+          back: toNav,
+          body: <AllowedSection bots={bots} announce={announce} onClose={onClose} />,
+          foot: null,
+        };
       case "updates":
         return {
           title: "Updates",

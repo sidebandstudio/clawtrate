@@ -1,4 +1,6 @@
 import {
+  ALLOW_ALWAYS,
+  ALLOW_LASTING,
   ALLOW_ONCE,
   ALLOWED_LIST_CHARS,
   ALLOWED_MAX,
@@ -439,6 +441,16 @@ const requestOf = (state: StateView, command: Command): AgentRequest | undefined
 /** The option that sends an email a bot asks to send (`send_gmail`); `DECLINE` is its other. */
 export const MAIL_SEND = "send";
 
+/**
+ * Whether the option would have the agent keep an allowance of its own, which nobody could see or
+ * take back here. An older app still sends one: the agent is told "once" instead. This Mac's
+ * consent is the engine's own request, so its "Always allow" stands.
+ */
+const keepsItsOwn = (request: AgentRequest, optionId: unknown): boolean =>
+  request.kind === "approval" &&
+  request.action?.computer === undefined &&
+  ALLOW_LASTING.has(optionId as string);
+
 function answerOf(command: Command, request: AgentRequest): Answer | undefined {
   const given = command.payload.answer;
   if (typeof given !== "object" || given === null) return undefined;
@@ -464,7 +476,9 @@ function answerOf(command: Command, request: AgentRequest): Answer | undefined {
       return undefined;
   } else if (command.payload.installClawtrate !== undefined) return undefined;
   if (typeof optionId === "string" && request.options.some((option) => option.id === optionId)) {
-    return { optionId };
+    if (!keepsItsOwn(request, optionId)) return { optionId };
+    const once = request.options.find((option) => ALLOW_ONCE.has(option.id));
+    return once && { optionId: once.id };
   }
   return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;
 }
@@ -1358,9 +1372,20 @@ const PERSON: Record<string, Decider> = {
     }
     const answer = answerOf(command, request);
     if (answer === undefined) return { refused: "That is not an answer to the question." };
-    const always = (command.payload.answer as { always?: unknown }).always === true;
-    const forGood = always ? allowingForGood(state, request, answer) : { events: [] };
-    if ("refused" in forGood) return forGood;
+    const given = command.payload.answer as { optionId?: unknown; always?: unknown };
+    // An older app's "always" goes on the bot's list where it can, and counts as once where not.
+    // "For this session" always counts as once: it was never a yes for good.
+    const older = given.always !== true && keepsItsOwn(request, given.optionId);
+    const asked =
+      given.always === true ||
+      (older &&
+        given.optionId === ALLOW_ALWAYS &&
+        command.from !== undefined &&
+        command.from.allowed !== "operate");
+    const listed = asked ? allowingForGood(state, request, answer) : { events: [] };
+    if ("refused" in listed && !older) return listed;
+    const always = asked && !("refused" in listed);
+    const forGood = "refused" in listed ? { events: [] } : listed;
     const answered: NewEvent = {
       kind: "request.answered",
       taskId: request.taskId,
