@@ -169,9 +169,14 @@ export interface EngineClient extends HostClient {
   /**
    * Shows a person's message in its task's outbox at once, while `send` sends it with `command`.
    * The engine's own message replaces it; a send that is refused, or never went, takes it away; one
-   * whose answer never came stays, `unanswered`.
+   * whose answer never came stays, `unanswered`. `id`, when given, is the row's and the command's.
    */
-  sending<T>(taskId: string, shown: Shown, send: (outgoing: Outgoing) => Promise<T>): Promise<T>;
+  sending<T>(
+    taskId: string,
+    shown: Shown,
+    send: (outgoing: Outgoing) => Promise<T>,
+    id?: string,
+  ): Promise<T>;
   /**
    * A command that makes a task with a person's first message in it, which no task's outbox can
    * show on its way. As `sending` ends a send: one that went and whose answer never came throws,
@@ -979,9 +984,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       return tracked(asked.then(reached));
     },
-    sending(taskId, shown, send) {
-      // The quote button keeps this key when the recorded message replaces the outgoing row.
-      const id = randomId();
+    // The recorded message that replaces the outgoing row keeps this id, for what follows the row.
+    sending(taskId, shown, send, id = randomId()) {
       // Where the engine will put it, by what the record holds now: into the running turn, after
       // the turns waiting, or a turn of its own.
       const turns = records.get(taskId)?.turns ?? [];

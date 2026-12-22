@@ -93,6 +93,7 @@ export function deliver(
   caption?: string,
   path?: string,
   document?: string,
+  revises?: string,
 ) {
   const hash = context.files.hold(bytes);
   const sent = `Sent ${name} (${type}, ${bytes.byteLength} bytes).`;
@@ -106,6 +107,7 @@ export function deliver(
       ...(path === undefined ? {} : { path }),
       ...(caption === undefined ? {} : { caption }),
       ...(document === undefined ? {} : { document }),
+      ...(revises === undefined ? {} : { revises }),
     });
     if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
     const file = result.events.find((event) => event.kind === "file.sent")?.payload.file;

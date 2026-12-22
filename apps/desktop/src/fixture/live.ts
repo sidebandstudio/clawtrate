@@ -1437,7 +1437,7 @@ export function liveCommand(
       // As the engine refuses a message that links its own thread: the refusal names that task.
       if (get().connection.engine && command.linkKeys?.includes(command.key))
         return refusedFor(command.key, "LINK_OWN_TASK");
-      const id = `msg-${Math.random().toString(36).slice(2, 8)}`;
+      const id = command.sendId ?? `msg-${Math.random().toString(36).slice(2, 8)}`;
       const attachments = command.attachmentIds.flatMap((each) => {
         const file = files.get(each);
         return file ? [file] : [];

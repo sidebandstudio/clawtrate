@@ -105,3 +105,22 @@ export function withQuotes(text: string, quotes: Message["quotes"]): string {
   ]);
   return [...parts, text].filter(Boolean).join("\n\n");
 }
+
+/**
+ * A person's message that replies to a page this task's bot published begins, as its bot is given
+ * it, by naming that page and its id (#3866): the person's edits to a page travel as a reply to it,
+ * and the bot gives the id as `render_page`'s `revises`.
+ */
+export function withRepliedPage(state: StateView, message: Message, text: string): string {
+  const id = message.replyTo?.messageId;
+  const replied = id === undefined ? undefined : state.message(id);
+  const page = replied?.role === "bot" ? replied.file : null;
+  if (!page || page.type !== "application/vnd.clawtrate.page" || replied!.taskId !== message.taskId)
+    return text;
+  const name = page.name
+    .replace(/\.html?$/i, "")
+    .replace(/[\s"]+/g, " ")
+    .trim();
+  const line = `> Replying to your page "${name}" (id ${page.id})`;
+  return text ? `${line}\n\n${text}` : line;
+}

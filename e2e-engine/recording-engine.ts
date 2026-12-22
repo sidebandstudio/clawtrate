@@ -30,6 +30,8 @@ export type RecordingEngine = {
   turns: string[];
   /** How many times the engine asked the agent to stop a turn. */
   interrupts(): number;
+  /** How many turns wait now. */
+  waiting(): number;
   /** Ends every turn that waits now. */
   release(): void;
   stop(): Promise<void>;
@@ -48,7 +50,13 @@ export async function startRecordingEngine(
   let interrupts = 0;
   let release = () => {};
   let held = new Promise<void>((resolve) => (release = resolve));
-  const clock = { sleep: () => held };
+  let waiting = 0;
+  const clock = {
+    sleep: () => {
+      waiting += 1;
+      return held;
+    },
+  };
   const reports: ScriptStep[] = [
     ...(more.commands === undefined
       ? []
@@ -115,7 +123,9 @@ export async function startRecordingEngine(
       instructions,
       turns,
       interrupts: () => interrupts,
+      waiting: () => waiting,
       release() {
+        waiting = 0;
         release();
         held = new Promise<void>((resolve) => (release = resolve));
       },
