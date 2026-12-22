@@ -4471,10 +4471,8 @@ describe("the iOS app", () => {
           waitFor({ id: "setup-code-review" }),
           scrollTo({ id: "connect-setup-code" }, "DOWN"),
           tap({ id: "connect-setup-code" }),
-          waitFor(
-            { id: "setup-code-waiting", text: lit("Waiting for your yes on another device.") },
-            30_000,
-          ),
+          waitFor({ id: "setup-code-waiting" }, 30_000),
+          see(lit("Waiting for your yes on another device.")),
           see(lit("No other device? Run this in Terminal on your bots' computer:")),
           see({ id: "setup-code-command", text: lit(JOIN_COMMAND) }),
           see({ id: "setup-code-waiting-cancel" }),
