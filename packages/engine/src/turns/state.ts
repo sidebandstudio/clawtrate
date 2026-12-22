@@ -220,6 +220,7 @@ export const toRequest = (row: Row): AgentRequest => ({
     : { action: JSON.parse(String(row.action_json)) as RequestAction }),
   ...(row.answered_at == null ? {} : { answeredAt: Number(row.answered_at) }),
   ...(row.closed_by_restart === 1 ? { closedByRestart: true as const } : {}),
+  ...(row.item_id == null ? {} : { itemId: String(row.item_id) }),
 });
 
 export const turnsOf = (db: DatabaseSync, taskId: string): Turn[] =>
@@ -764,6 +765,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // The folder it began in goes with it.
     db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(value(event, "turnId"));
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
+    // An answer an archive set aside stays, its question answered, for the task's next turn.
+    if (event.payload.answerKept === true) return;
     // An answer the agent never had: its question is open again, as before it was answered.
     db.prepare(
       `UPDATE requests SET status = 'open', answer_json = NULL, answered_at = NULL
@@ -961,8 +964,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     attemptTo(db, value(event, "turnId"), "accepted", event.occurredAt);
     db.prepare(
       `INSERT INTO requests (turn_id, id, task_id, kind, prompt, options_json, status, created_at,
-         action_json)
-       VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?) ON CONFLICT (turn_id, id) DO NOTHING`,
+         action_json, item_id)
+       VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?) ON CONFLICT (turn_id, id) DO NOTHING`,
     ).run(
       ...key,
       event.taskId,
@@ -971,6 +974,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       JSON.stringify(event.payload.options ?? []),
       event.occurredAt,
       event.payload.action === undefined ? null : JSON.stringify(event.payload.action),
+      typeof event.payload.itemId === "string" ? event.payload.itemId : null,
     );
     // What became of an email a bot asked to send: the engine's own record of it (`mail.state`).
     if (action?.mail !== undefined) {

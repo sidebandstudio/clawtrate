@@ -622,7 +622,8 @@ export type TaskLine =
    * `runs-on-changed`: the task's bot moved the bot `botId` (itself or another, named `bot` then,
    * one line) from what it ran on (`from`) to `to`, with its `set_bot_model` tool, in the one
    * `bot.update` the bot's settings send. `bot.runs-on.undo` naming `changeId` puts `from` back
-   * while the bot still runs on `to`; `undone` once it has.
+   * while the bot still runs on `to` and no newer change of it stands; `undone` once it has.
+   * `replacedBy` is the engine's own, as on `run-setting-changed`.
    */
   | {
       kind: "runs-on-changed";
@@ -632,6 +633,7 @@ export type TaskLine =
       from: RunsOnLine;
       to: RunsOnLine;
       undone: boolean;
+      replacedBy?: string;
     }
   /**
    * `subscription-checked`: the task's bot signed in the agent `agent`'s subscription (`signed-in`,
@@ -1296,6 +1298,11 @@ export interface AgentRequest {
   answeredAt?: number;
   /** An approval open when the engine restarted, which the restart closed. */
   closedByRestart?: true;
+  /**
+   * The work item an approval is for (`WorkItem.id` in the same turn), when its agent named it:
+   * Codex's command or file change, Claude Code's tool call. None on any other request.
+   */
+  itemId?: string;
 }
 
 /**

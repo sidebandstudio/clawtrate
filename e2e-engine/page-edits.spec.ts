@@ -1199,15 +1199,15 @@ test("#3866 an edit applied again after a send never confirmed stays the person'
   await expect(apply).toBeEnabled();
 });
 
+type ReadAnswer = "gone" | "failed" | "pass";
 /**
  * The page's bridge socket, tapped before it opens: once `first` names the page, each read of
  * another version is answered as `answer` says at that moment, "pass" letting it through.
  */
-async function readRevisionsAs(
-  page: Page,
-  answer: () => "gone" | "failed" | "pass",
-  first: () => string,
-) {
+const readRevisionsAs = (page: Page, answer: () => ReadAnswer, first: () => string) =>
+  readVersionsAs(page, (version) => (first() === "" || version === first() ? "pass" : answer()));
+/** The same for every version's read, by its id. */
+async function readVersionsAs(page: Page, answer: (version: string) => ReadAnswer) {
   await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => {
@@ -1216,9 +1216,8 @@ async function readRevisionsAs(
         command?: { type: string; artifactId?: string };
       };
       const read = sent.command?.type === "readChatFile" ? sent.command.artifactId : undefined;
-      const now = answer();
-      if (read === undefined || first() === "" || read === first() || now === "pass")
-        return server.send(message);
+      const now = read === undefined ? "pass" : answer(read);
+      if (now === "pass") return server.send(message);
       const value =
         now === "gone"
           ? { status: "failed", message: "This file is gone.", gone: true }
@@ -1291,6 +1290,142 @@ test("#4210: an answering page whose read only failed keeps Applying, and Try ag
   await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
   await expect(status).toHaveText("1 edit applied.");
   await expect(host.getByRole("region", { name: /^Pending edits/ })).toHaveCount(0);
+});
+
+test("#4210: an answering page that was gone and can be read again applies the edits it holds", async ({
+  page,
+}) => {
+  let first = "";
+  let read: ReadAnswer = "gone";
+  await readRevisionsAs(
+    page,
+    () => read,
+    () => first,
+  );
+  await budgetOn(page, "Corbridge");
+  const { host, title, status } = sheet(page);
+  first = (await host.getAttribute("data-page"))!;
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, title, "Shorter, please.");
+  next = "revise";
+  await host.getByRole("button", { name: "Apply 1 edit" }).click();
+  await letGo();
+  await turnOver(page, "Corbridge");
+  await host.scrollIntoViewIfNeeded();
+  await expect(host.getByRole("button", { name: "Apply 1 edit" })).toBeEnabled();
+  read = "pass";
+  await host.getByTestId("handed-note").getByRole("button", { name: "Try again" }).click();
+  await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
+  await expect(status).toHaveText("1 edit applied.");
+  await expect(host.getByRole("region", { name: /^Pending edits/ })).toHaveCount(0);
+});
+
+test("#4210: a chat opened again whose page's latest versions can't be read shows the last one that can, with its line and Try again", async ({
+  page,
+}) => {
+  let reads: string[] = [];
+  let refused: Record<string, ReadAnswer> = {};
+  await readVersionsAs(page, (version) => {
+    reads.push(version);
+    return refused[version] ?? "pass";
+  });
+  await budgetOn(page, "Haltwhistle");
+  const { host, title, left, note: field } = sheet(page);
+  const name = host.locator(".interactive-title");
+  const line = host.getByTestId("handed-note");
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, title, "Shorter, please.");
+  await title.click();
+  await field.fill(UNSENT);
+  // A second version with a name of its own, then a third.
+  for (const [ask, called] of [
+    [ASK_RENAMED, RENAMED],
+    [ASK_AGAIN, BUDGET.title],
+  ] as const) {
+    await askInChat(page, ask);
+    await turnOver(page, "Haltwhistle");
+    await host.scrollIntoViewIfNeeded();
+    await expect(name).toHaveText(called, { timeout: 30_000 });
+    await expect(title).toHaveText(REVISED_BUDGET.title);
+  }
+  const versions = [...new Set(reads)];
+  expect(versions).toHaveLength(3);
+  const [a, a2, a3] = versions as [string, string, string];
+  const reopen = async () => {
+    await showTask(page, "Haltwhistle", "Plant swap");
+    await expect(host).toHaveCount(0);
+    await showTask(page, "Haltwhistle", "Seedling budget");
+    await host.scrollIntoViewIfNeeded();
+  };
+
+  refused = { [a3]: "failed" };
+  await reopen();
+  await expect(name).toHaveText(RENAMED);
+  await expect(title).toHaveText(REVISED_BUDGET.title);
+  await expect(line).toHaveText(
+    `Couldn't open ${BUDGET.title}.html. The engine didn't answer.Try again`,
+  );
+
+  // Two that can't be read, one of them gone: the first is drawn, and can be used.
+  refused = { [a3]: "gone", [a2]: "failed" };
+  await reopen();
+  await expect(title).toHaveText(BUDGET.title);
+  await expect(line).toHaveText(`Couldn't open ${BUDGET.title}.html. This file is gone.Try again`);
+  await expect(host.getByRole("region", { name: "Pending edits · 1" })).toBeVisible();
+  await expect(field).toHaveValue(UNSENT);
+  await expect(left).toHaveText(BUDGET.left.off);
+  // Try again reads the ones in between again too: the newest that can be read is drawn.
+  refused = { [a3]: "gone" };
+  await line.getByRole("button", { name: "Try again" }).click();
+  await expect(name).toHaveText(RENAMED);
+  await expect(line).toContainText("This file is gone.");
+  // None can be read: only the line is there. Then the latest can, and it alone is drawn.
+  refused = { [a]: "failed", [a2]: "failed", [a3]: "failed" };
+  reads = [];
+  await reopen();
+  await expect.poll(() => [...new Set(reads)]).toEqual([a3, a2, a]);
+  await expect(line).toHaveCount(1);
+  await expect(host.locator("iframe")).toHaveCount(0);
+  refused = {};
+  await line.getByRole("button", { name: "Try again" }).click();
+  await expect(name).toHaveText(BUDGET.title);
+  await expect(title).toHaveText(REVISED_BUDGET.title);
+  await expect(line).toHaveCount(0);
+  await expect(host.getByRole("region", { name: "Pending edits · 1" })).toBeVisible();
+  await expect(field).toHaveValue(UNSENT);
+});
+
+test("#4210: a revision that doesn't start leaves the version before it drawn, as the person had it, also when that one can't be read again", async ({
+  page,
+}) => {
+  let first = "";
+  const refused: string[] = [];
+  await readVersionsAs(page, (version) => {
+    if (first === "" || version !== first) return "pass";
+    refused.push(version);
+    return "failed";
+  });
+  await budgetOn(page, "Allendale");
+  const { host, title, left, toggle, status } = sheet(page);
+  first = (await host.getAttribute("data-page"))!;
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, title, "Shorter, please.");
+  await host.getByRole("button", { name: "Done marking" }).click();
+  await askInChat(page, ASK_BROKEN);
+  await turnOver(page, "Allendale");
+  await host.scrollIntoViewIfNeeded();
+  await expect(status).toHaveText(
+    "The revised page didn't start. This is the last version that worked.",
+    { timeout: 30_000 },
+  );
+  await expect.poll(() => refused.length).toBeGreaterThan(0);
+  await expect(title).toHaveText(BUDGET.title);
+  await expect(left).toHaveText(BUDGET.left.on);
+  await expect(toggle).toBeChecked();
+  await expect(host.getByText("This page stopped working.")).toHaveCount(0);
+  await expect(host.getByTestId("handed-note")).toHaveCount(0);
+  await expect(host.getByRole("button", { name: "Apply 1 edit" })).toBeEnabled();
+  await expect(host.getByRole("img", { name: /^Edit 1, The heading/ })).toBeVisible();
 });
 
 /** The part of an element that is really drawn, cut by whatever cuts it; null when none is. */

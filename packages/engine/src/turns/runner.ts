@@ -81,6 +81,7 @@ import {
   KEPT_A_TURN,
   MACHINE_GONE,
   MachineGoneError,
+  REMOTE_TURNS_OFF,
   SENT_TOO_MUCH,
   type MachineHub,
 } from "../remote.ts";
@@ -1485,7 +1486,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return;
       }
       case "request": {
-        const { id: requestId, kind, prompt, options: choices, status, action } = event;
+        const { id: requestId, kind, prompt, options: choices, status, action, itemId } = event;
         if (status === "open") turn.asking.add(requestId);
         else turn.asking.delete(requestId);
         report(turn, "turn.request", {
@@ -1495,6 +1496,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           options: [...choices],
           status,
           ...(action === undefined ? {} : { action }),
+          ...(itemId === undefined ? {} : { itemId }),
         });
         return;
       }
@@ -1750,12 +1752,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const machine = queued?.worksOn;
     if (machine !== undefined) {
       if (!machines) {
-        return finish(
-          turn,
-          "failed",
-          { kind: "other" },
-          "Running a bot on another computer isn't turned on yet.",
-        );
+        return finish(turn, "failed", { kind: "other" }, REMOTE_TURNS_OFF);
       }
       if (!machines.linked(machine)) return;
     }

@@ -1,8 +1,9 @@
 // A bot's own lines in a chat on iPhone on the engine: the line it wrote when it made a bot, its
-// own rename, its move of a bot to another agent, subscription or model, and its change to its own
-// job, instructions or Ask before changes. Their words and when each button shows are the
-// desktop's shared ones (`packages/ui/src/bots/line-words.ts`); each press sends the command the
-// desktop's does. Every name and text is invented.
+// own rename, its move of a bot to another agent, subscription or model, its change to its own
+// job, instructions or Ask before changes, to how hard it thinks or its fast mode, and to one of its
+// routines. Their words and when each button shows are the desktop's shared ones
+// (`packages/ui/src/bots/line-words.ts`); each press sends the command the desktop's does. Every
+// name and text is invented.
 
 import {
   createStore,
@@ -106,6 +107,38 @@ const ASKING: Extract<EngineLine, { kind: "bot-setting-changed" }> = {
   changeId: "s3",
   setting: "asking",
 };
+const EFFORT: Extract<EngineLine, { kind: "run-setting-changed" }> = {
+  kind: "run-setting-changed",
+  botId: "otto",
+  changeId: "e1",
+  setting: "effort",
+  from: "medium",
+  to: "high",
+  undone: false,
+};
+const FAST: Extract<EngineLine, { kind: "run-setting-changed" }> = {
+  kind: "run-setting-changed",
+  botId: "otto",
+  changeId: "e2",
+  setting: "fast",
+  undone: false,
+};
+const PAUSED: Extract<EngineLine, { kind: "routine-changed" }> = {
+  kind: "routine-changed",
+  checkInId: "k1",
+  messageId: "n1",
+  name: "Morning rounds",
+  change: "paused",
+  undone: false,
+};
+/** Removed, and kept to be put back for the next hour. */
+const REMOVED: Extract<EngineLine, { kind: "routine-changed" }> = {
+  ...PAUSED,
+  change: "removed",
+  until: Date.now() + 3_600_000,
+};
+/** A refusal the engine marks as one that works once what is in the way is deleted. */
+const blocked = (reason: string) => Object.assign(new Error(reason), { kind: "undo-blocked" });
 
 /** The engine's state: Otto, whose last rename is `r1`, and Pip, unless `bots` says otherwise. */
 function stateWith(canAdmin = true, bots = ["otto", "pip"]): ClawtrateState {
@@ -403,6 +436,161 @@ describe("a bot's change to its own settings on iPhone", () => {
     expect((await draw({ ...ASKING, undone: true })).words()).toBe(
       "Ask before changes is off again.",
     );
+  });
+});
+
+describe("a bot's change to its effort or fast mode on iPhone", () => {
+  it("#4277: says the bot changed how hard it thinks or turned off fast mode, in the Mac's words, each with Undo", async () => {
+    const effort = await draw(EFFORT);
+    expect(effort.words()).toBe("Otto changed how hard it thinks from Medium to High.");
+    expect(effort.buttons()).toEqual([
+      "Undo: Otto changed how hard it thinks from Medium to High.",
+    ]);
+    const fast = await draw(FAST);
+    expect(fast.words()).toBe("Otto turned off fast mode.");
+    expect(fast.buttons()).toEqual(["Undo: Otto turned off fast mode."]);
+  });
+
+  it("#4277: Undo sends the engine's undo for that change and says what it puts back; a refused one says why, without Undo, unless pressing it again may work", async () => {
+    const effort = await draw(EFFORT);
+    await effort.press("setting-line-undo");
+    expect(effort.sent).toEqual([
+      { type: "undoRunSetting", botId: "otto", changeId: "e1", stamp: STAMP },
+    ]);
+    expect(effort.words()).toBe("Putting back how hard Otto thinks…");
+    expect(effort.buttons()).toEqual([]);
+    const fast = await draw(FAST);
+    await fast.press("setting-line-undo");
+    expect(fast.words()).toBe("Turning fast mode back on…");
+    const refused = await draw(FAST, stateWith(), async () => {
+      throw new Error("Otto's fast mode changed again after this, so it was left as it is.");
+    });
+    await refused.press("setting-line-undo");
+    expect(refused.words()).toBe(
+      "Otto turned off fast mode. Undo didn't go through: Otto's fast mode changed again after this, so it was left as it is.",
+    );
+    expect(refused.buttons()).toEqual([]);
+    const unfinished = await draw(EFFORT, stateWith(), async () => {
+      throw Object.assign(new Error("Otto's effort could not be saved."), {
+        kind: "undo-unfinished",
+      });
+    });
+    await unfinished.press("setting-line-undo");
+    expect(unfinished.words()).toBe(
+      "Otto changed how hard it thinks from Medium to High. Undo didn't go through: Otto's effort could not be saved.",
+    );
+    expect(unfinished.buttons()).toEqual([
+      "Undo: Otto changed how hard it thinks from Medium to High.",
+    ]);
+    await unfinished.press("setting-line-undo");
+    expect(unfinished.sent).toHaveLength(2);
+  });
+
+  it("#4277: offers Undo only where the connection has manage, and none once undone, when the line says what is back", async () => {
+    // `canAdmin` is the connection's `manage` scope, which `bot.run-setting.undo` asks for.
+    for (const line of [EFFORT, FAST])
+      expect((await draw(line, stateWith(false))).buttons()).toEqual([]);
+    const effort = await draw({ ...EFFORT, undone: true });
+    expect(effort.words()).toBe("Otto thinks at Medium again.");
+    expect(effort.buttons()).toEqual([]);
+    // Its model offers no level to name now.
+    const { from: _, ...unnamed } = EFFORT;
+    expect((await draw({ ...unnamed, undone: true })).words()).toBe(
+      "How hard Otto thinks is back as it was.",
+    );
+    expect((await draw({ ...FAST, undone: true })).words()).toBe("Fast mode is on again.");
+  });
+});
+
+describe("a bot's change to one of its routines on iPhone", () => {
+  it("#4277: says what the bot did to its routine, in the Mac's words, a new kind of schedule named with the old, each with Undo", async () => {
+    const said = {
+      paused: "Otto paused the routine “Morning rounds”.",
+      resumed: "Otto resumed the routine “Morning rounds”.",
+      schedule: "Otto changed when the routine “Morning rounds” runs.",
+      message: "Otto changed the message of the routine “Morning rounds”.",
+      removed: "Otto removed the routine “Morning rounds”.",
+    } as const;
+    for (const [change, words] of Object.entries(said)) {
+      const line = await draw({ ...REMOVED, change: change as keyof typeof said });
+      expect(line.words()).toBe(words);
+      expect(line.buttons()).toEqual([`Undo: ${words}`]);
+    }
+    const kind = await draw({
+      ...PAUSED,
+      change: "schedule",
+      kinds: { from: "every", to: "days" },
+    });
+    expect(kind.words()).toBe(
+      "Otto changed when the routine “Morning rounds” runs: now on set days each week, instead of at a set interval.",
+    );
+  });
+
+  it("#4277: Undo sends the engine's undo for that line's message and says it is putting the routine back until the line says so", async () => {
+    const line = await draw(PAUSED, stateWith(), async () => undefined);
+    await line.press("routine-line-undo");
+    expect(line.sent).toEqual([{ type: "undoRoutineChange", messageId: "n1", stamp: STAMP }]);
+    expect(line.words()).toBe("Putting back “Morning rounds”…");
+    expect(line.buttons()).toEqual([]);
+    const undone = {
+      paused: "“Morning rounds” is on again.",
+      resumed: "“Morning rounds” is paused again.",
+      schedule: "“Morning rounds” runs as it did before.",
+      message: "“Morning rounds” has its earlier message again.",
+      removed: "“Morning rounds” is back.",
+    } as const;
+    for (const [change, words] of Object.entries(undone)) {
+      const back = await draw({ ...REMOVED, change: change as keyof typeof undone, undone: true });
+      expect(back.words()).toBe(words);
+      expect(back.buttons()).toEqual([]);
+    }
+  });
+
+  it("#4277: a refusal that says what to delete first keeps Undo beside it, to press again; another says why, without Undo", async () => {
+    const reason =
+      "Otto has already set up 20 routines, the most it can. Delete one of them, and Undo works again. A removed routine can be put back for an hour.";
+    let answers = 0;
+    const line = await draw(REMOVED, stateWith(), async () => {
+      answers += 1;
+      if (answers === 1) throw blocked(reason);
+    });
+    await line.press("routine-line-undo");
+    expect(line.words()).toBe(
+      `Otto removed the routine “Morning rounds”. Undo didn't go through: ${reason}`,
+    );
+    expect(line.buttons()).toEqual(["Undo: Otto removed the routine “Morning rounds”."]);
+    await line.press("routine-line-undo");
+    expect(line.sent).toEqual([
+      { type: "undoRoutineChange", messageId: "n1", stamp: STAMP },
+      { type: "undoRoutineChange", messageId: "n1", stamp: STAMP },
+    ]);
+    expect(line.words()).toBe("Putting back “Morning rounds”…");
+    const refused = await draw(PAUSED, stateWith(), async () => {
+      throw new Error("The routine has changed since, so there is nothing to undo.");
+    });
+    await refused.press("routine-line-undo");
+    expect(refused.words()).toBe(
+      "Otto paused the routine “Morning rounds”. Undo didn't go through: The routine has changed since, so there is nothing to undo.",
+    );
+    expect(refused.buttons()).toEqual([]);
+  });
+
+  it("#4277: offers Undo only where the connection has manage, on the routine's last line in the chat, and on a removed one only while it is kept", async () => {
+    expect((await draw(PAUSED, stateWith(false))).buttons()).toEqual([]);
+    const resumed = { ...PAUSED, messageId: "n2", change: "resumed" as const };
+    const chat = {
+      ...stateWith(),
+      transcripts: {
+        "agent:otto:main": { items: [{ engineLine: PAUSED }, { engineLine: resumed }] },
+      } as unknown as ClawtrateState["transcripts"],
+    };
+    expect((await draw(PAUSED, chat)).buttons()).toEqual([]);
+    expect((await draw(resumed, chat)).buttons()).toEqual([
+      "Undo: Otto resumed the routine “Morning rounds”.",
+    ]);
+    const gone = await draw({ ...REMOVED, until: Date.now() - 1 });
+    expect(gone.words()).toBe("Otto removed the routine “Morning rounds”.");
+    expect(gone.buttons()).toEqual([]);
   });
 });
 

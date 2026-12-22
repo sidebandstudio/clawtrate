@@ -42,6 +42,15 @@ import { BOT_FOLDER } from "./bots/bot.ts";
 import { isDeviceName as isWindowsDevice, walk } from "./bots/files.ts";
 import { prepareHome } from "./home.ts";
 import { PIN_PATTERN, pinOf } from "./lan/key.ts";
+import {
+  MOVE_LOST,
+  MOVE_NOT_JOINED,
+  MOVE_NOT_LINKED,
+  MOVE_TOO_OLD,
+  moveOut,
+  type Moved,
+  type OwnBots,
+} from "./move.ts";
 import { Refusal } from "./refusal.ts";
 import { HARD_FRAME_BYTES, PING_INTERVAL_MS } from "./server.ts";
 import { startToolProxy, type ToolAnswer, type ToolRequest } from "./tool-proxy.ts";
@@ -163,9 +172,11 @@ class Said extends Error {}
 /** A frame to the home stays within what the home takes from a socket. */
 const WORK_FRAME_BYTES = MAX_CLIENT_FRAME_BYTES;
 
-/** One link's turns, as `serve` makes them. */
+/** One link's turns, as `serve` makes them, and a move's parts it sends. */
 interface Served {
   receive(body: Record<string, unknown>): void;
+  /** Sends the home a part of a move: its answer, or the home's refusal. */
+  move(body: Record<string, unknown>): Promise<unknown>;
   close(): void;
 }
 
@@ -726,6 +737,8 @@ export interface WorkOptions {
   signal: AbortSignal;
   clock?: WorkClock;
   log?: (line: string) => void;
+  /** This computer's own engine, whose bots `move` takes to the home. */
+  own?: OwnBots;
 }
 
 export interface Work {
@@ -756,6 +769,11 @@ export interface Work {
      */
     heard(event: AgentEvent): void;
   }>;
+  /**
+   * Moves these of this computer's own engine's bots to the home it joined, over the link, one at a
+   * time (`move.ts`). Refused before it has joined, while it leaves, and while the link is down.
+   */
+  move(botIds: readonly string[]): Promise<Moved[]>;
   /** Settles once the work has ended: aborted, or the home ended this computer's session there. */
   readonly done: Promise<void>;
 }
@@ -773,7 +791,16 @@ export function startWork(options: WorkOptions): Work {
   /** Sessions still opening, for any link: each holds its place among the most there may be. */
   let opening = 0;
   /** The link, once the home has welcomed it. */
-  let link: { socket: WebSocket; joined: Joined; leaving: boolean } | undefined;
+  let link:
+    | {
+        socket: WebSocket;
+        joined: Joined;
+        leaving: boolean;
+        served: Served;
+        /** The home said in its welcome that it takes a move of this computer's bots. */
+        moves: boolean;
+      }
+    | undefined;
   let wake = (): void => {};
 
   /**
@@ -784,6 +811,7 @@ export function startWork(options: WorkOptions): Work {
   const serve = (out: (body: object) => void, joined: Joined): Served => {
     const opened = new Map<string, Serving>();
     const toolCalls = new Map<string, { sid: string; resolve: (answer: ToolAnswer) => void }>();
+    const moving = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
     let ended = false;
     /**
      * A session's own frames, either way, pass only while it may act: the switch on and its mode
@@ -995,8 +1023,29 @@ export function startWork(options: WorkOptions): Work {
     };
 
     return {
+      move: (body) =>
+        new Promise((resolve, reject) => {
+          if (ended) return reject(new Said(MOVE_LOST));
+          const id = randomUUID();
+          const cancel = clock.after(OPEN_WAIT_MS, () => {
+            if (moving.delete(id)) reject(new Said(MOVE_LOST));
+          });
+          moving.set(id, {
+            resolve: (value) => (cancel(), resolve(value)),
+            reject: (error) => (cancel(), reject(error)),
+          });
+          out({ ...body, kind: "move", id });
+        }),
       receive(body) {
         const { kind, id, sid } = body;
+        if (kind === "move.answer") {
+          const waiting = isText(id) ? moving.get(id) : undefined;
+          if (waiting === undefined) return;
+          moving.delete(id as string);
+          if (body.ok === true) return waiting.resolve(body.value);
+          const { reason } = body;
+          return waiting.reject(new Said(isText(reason) ? reason.slice(0, 500) : MOVE_LOST));
+        }
         if (kind === "tool.answer") {
           const waiting = isText(id) ? toolCalls.get(id) : undefined;
           if (waiting === undefined) return;
@@ -1031,6 +1080,8 @@ export function startWork(options: WorkOptions): Work {
         ended = true;
         for (const { resolve } of toolCalls.values()) resolve({ status: 502, body: "" });
         toolCalls.clear();
+        for (const { reject } of moving.values()) reject(new Said(MOVE_LOST));
+        moving.clear();
         // A turn the home can no longer hear is never left running here.
         for (const { session } of opened.values()) void session?.close().catch(() => {});
       },
@@ -1173,11 +1224,11 @@ export function startWork(options: WorkOptions): Work {
           log?.("The engine there is not the one this computer joined; it was not linked.");
           return socket.terminate();
         }
-        link = { socket, joined, leaving: false };
         // Every frame of work out passes here, as every one in passes above.
         const out = (body: object): void =>
           refusal(joined) === undefined ? sendWork(socket, body) : check();
         serving = serve(out, joined);
+        link = { socket, joined, leaving: false, served: serving, moves: frame.moves === true };
         const offered = [...agents]
           .filter(([kind]) => isOffered(kind))
           .map(([kind, adapter]) => [kind, adapter.capabilities()]);
@@ -1237,6 +1288,18 @@ export function startWork(options: WorkOptions): Work {
 
   const work: Work = {
     done,
+    async move(botIds) {
+      if (options.own === undefined) throw new Said(MOVE_NOT_JOINED);
+      const joined = now()?.home;
+      if (joined === undefined || refusal(joined) !== undefined) throw new Said(MOVE_NOT_JOINED);
+      const linked = link;
+      if (linked === undefined || !sameJoin(linked.joined, joined)) throw new Said(MOVE_NOT_LINKED);
+      // A home from before moves would leave every part unanswered.
+      if (!linked.moves) throw new Said(MOVE_TOO_OLD);
+      // Where this computer runs the home's bots, as `open` names each one's folder.
+      const parent = walk(botsRoot, [joined.engineId], true)!.at(-1)!.path;
+      return moveOut(options.own, (body) => linked.served.move(body), parent, botIds);
+    },
     async open(asked, own = {}, link) {
       const state = readWork(home);
       if (state.home === undefined || state.home.leaving === true) throw new Said(NOT_JOINED);
