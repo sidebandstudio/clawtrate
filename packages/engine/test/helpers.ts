@@ -287,16 +287,18 @@ function migratedSchema(): Buffer {
  * put back with the columns that schema has. Never made by undoing a newer schema, so a migration
  * added after `version` can't break it. Nothing a newer engine wrote is lost unseen: it throws
  * when a column or a table that schema doesn't have holds any value, so a check that imitates an
- * older engine sets every value that engine wrote itself. `raw` is the closed record, opened alone.
+ * older engine sets every value that engine wrote itself. A column at its own default holds none:
+ * nothing wrote it. `raw` is the closed record, opened alone.
  */
 export function recordAt(raw: DatabaseSync, version: number): void {
   const target = new DatabaseSync(":memory:");
   try {
     migrateTo(target, version);
     const at = (db: DatabaseSync, table: string) =>
-      (db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string }[]).map(
-        ({ name }) => name,
-      );
+      db.prepare(`PRAGMA table_info("${table}")`).all() as {
+        name: string;
+        dflt_value: string | null;
+      }[];
     const kept = new Set(
       (
         target
@@ -314,9 +316,18 @@ export function recordAt(raw: DatabaseSync, version: number): void {
           throw new Error(`${table} has rows a record at schema ${version} can't keep.`);
         continue;
       }
-      const has = new Set(at(target, table));
-      for (const column of at(raw, table).filter((name) => !has.has(name)))
-        if (raw.prepare(`SELECT 1 FROM "${table}" WHERE "${column}" IS NOT NULL LIMIT 1`).get())
+      const has = new Set(at(target, table).map(({ name }) => name));
+      for (const { name: column, dflt_value: unset } of at(raw, table).filter(
+        ({ name }) => !has.has(name),
+      ))
+        if (
+          raw
+            .prepare(
+              `SELECT 1 FROM "${table}" WHERE "${column}" IS NOT NULL
+                AND "${column}" IS NOT ${unset ?? "NULL"} LIMIT 1`,
+            )
+            .get()
+        )
           throw new Error(
             `${table}.${column} holds a value a record at schema ${version} can't keep.`,
           );
