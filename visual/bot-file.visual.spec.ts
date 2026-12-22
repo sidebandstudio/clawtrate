@@ -4,7 +4,7 @@
 // bot-copy.ts in the fixture lists its states. Dark first, at 1440 and phone width. Every file
 // here is made up.
 import { test, type Page } from "@playwright/test";
-import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/index.ts";
+import type { BridgeCommand, ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, settle, showList, SIZES } from "./fixture.ts";
 
 const PIP = "scene=main&bot=pip&panel=open&tab=settings";
@@ -45,13 +45,21 @@ const COMES_WITH = {
 };
 
 /**
- * The bot has `files` its owner gave it, and one it is made with ends without those `left` out,
- * `unsure` when it may have them.
+ * On the engine, the only one that keeps given files: the bot has `files` its owner gave it, and
+ * one it is made with ends without those `left` out, `unsure` when it may have them.
  */
 const giveFiles = (page: Page, files: (typeof TRIP)[], left: string[] = [], unsure = false) =>
   page.evaluate(
     ({ files, left, unsure }) => {
-      const w = window as unknown as { clawtrateFixture: ClawtrateBridge };
+      const w = window as unknown as {
+        clawtrateFixture: ClawtrateBridge & {
+          setState(next: (state: ClawtrateState) => ClawtrateState): void;
+        };
+      };
+      w.clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, engine: true, computer: "this Mac" },
+      }));
       const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
       w.clawtrateFixture.invoke = (async (command: BridgeCommand) => {
         if (command.type === "readBotReference")
@@ -60,6 +68,7 @@ const giveFiles = (page: Page, files: (typeof TRIP)[], left: string[] = [], unsu
         if (command.type === "readBotExport")
           return {
             ...answer,
+            defaultModel: "GPT-5.5",
             references: files.map(({ name, text }) => ({
               name,
               size: new TextEncoder().encode(text).length,
@@ -331,6 +340,7 @@ for (const size of SHOWN)
       const requests: string[] = [];
       page.on("request", (request) => requests.push(request.url()));
       const dialog = await openImport(page, "engine=on&access=admin");
+      await giveFiles(page, []);
       await dialog.getByTestId("import-input").setInputFiles(asFile(COMES_WITH));
       const given = dialog.getByTestId("import-given");
       await expect(given.getByRole("heading", { name: "Files it comes with" })).toBeVisible();

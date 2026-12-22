@@ -164,7 +164,7 @@ test("#3870: a bot exported and imported on another engine keeps the files its o
       type: "listBotReferences",
       botId: madeId,
     }));
-    expect(files.map(({ name, missing }) => [name, missing]).sort()).toEqual([
+    expect(files.map(({ name, missing }) => [name, missing === true]).sort()).toEqual([
       ["notes.md", false],
       ["trip.txt", false],
     ]);
