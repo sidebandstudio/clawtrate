@@ -217,7 +217,9 @@ test("#4469: a result for a message one bot sent another, or for a reply that ca
         await expect(found(page)).toHaveCount(1);
         await expect(received.and(found(page))).toHaveAttribute("data-found", "ring");
         await expect(received).toBeInViewport();
-        await expect(received).not.toHaveAttribute("open");
+        // A phone's line is cut off inside these words, so there the card opens to them.
+        if (width === 1440) await expect(received).not.toHaveAttribute("open");
+        else await expect(received).toHaveAttribute("open");
         await expect.poll(() => marked(page)).toEqual(["text: lantern code"]);
         await expect(page.getByTestId("chat-link-announcer")).toHaveText(/^Opened /);
         if (!reloaded && width === 1440) await picture(page, "bot-message-back");
@@ -322,6 +324,71 @@ test("#4469: a card whose first line doesn't say the words opens as the result l
     await back.click();
     await expect(found(page)).toHaveCount(0);
     await expect(card).toHaveAttribute("open");
+  } finally {
+    await e.remove();
+  }
+});
+
+test("#4469: a card stays shut only when its first line shows the words as they are marked: not cut off at its end, nor said apart", async ({
+  page,
+}) => {
+  const e = await startStopEngine();
+  try {
+    const pip = await e.bot("Pip");
+    await e.bot("June");
+    await openMain(page, e, "Pip");
+    const answers = transcript(page).getByText(ANSWER, { exact: true });
+    // A first line too long for its room at any width, then one that says "long" and "job" apart,
+    // with "long job" on the line below it.
+    const ferry = `${"The ferry is late again. ".repeat(30)}The heron waits.`;
+    const jobs = "A long and busy job.\n\nThe long job is done.";
+    for (const [n, words] of [ferry, jobs].entries()) {
+      await send(page, `Steps: message June about Steps: reply ${words}; reply Asked.`);
+      await expect(answers).toHaveCount(n + 1);
+    }
+    const taskId = e.mainTask(pip);
+    const write = (text: string) => e.wire.command("message.send", { taskId, text });
+    await write(`Steps: reply ${"The tide turns at noon. ".repeat(200)}`);
+    await write("Is it noon?");
+    await expect(answers).toHaveCount(3);
+
+    const received = transcript(page).getByTestId("received-card");
+    await expect(received).toHaveCount(2);
+    // What June sent back: the request to it says the same words, and goes on after them.
+    const ends = [/^Message in Main, .*The heron waits\.$/, /^Message in Main, .*job is done\.$/];
+    /** Opens the result for `words` in Pip's conversation, on the `nth` card. */
+    const open = async (words: string, nth: number) => {
+      await search(page, words);
+      await rows(page)
+        .and(page.getByRole("option", { name: ends[nth]! }))
+        .click();
+      await expect(palette(page)).toHaveCount(0);
+      await expect(received.nth(nth).and(found(page))).toHaveAttribute("data-found", "ring");
+    };
+    const goBack = async (nth: number) => {
+      await page.getByTestId("way-back").click();
+      await expect(found(page)).toHaveCount(0);
+      await expect(received.nth(nth)).not.toHaveAttribute("open");
+    };
+    for (const { width, height } of SIZES) {
+      await page.setViewportSize({ width, height });
+      for (const [words, nth] of [
+        ["heron waits", 0],
+        ["long job", 1],
+      ] as const) {
+        await open(words, nth);
+        await expect(received.nth(nth)).toHaveAttribute("open");
+        await expect.poll(() => marked(page)).toEqual([`text: ${words}`]);
+        await expect.poll(() => inView(page, 0)).toBe(true);
+        await goBack(nth);
+      }
+    }
+    // Said whole where the first line shows it, the card stays shut.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await open("long and busy", 1);
+    await expect.poll(() => marked(page)).toEqual(["text: long and busy"]);
+    await expect(received.nth(1)).not.toHaveAttribute("open");
+    expect(await inView(page, 0)).toBe(true);
   } finally {
     await e.remove();
   }

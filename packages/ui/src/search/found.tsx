@@ -131,11 +131,11 @@ export function onScreen(element: Element, scroller: Element): boolean {
 /**
  * The parts of an item that hold its message's own words: its Markdown, a passage it quotes, what a
  * draft card says of the draft, a brief's rows, a call's line, the names of its files, and another
- * bot's message where its card draws it: the first line, and the whole once the card is open.
+ * bot's message where its card draws it: the first line, or the whole once the card is open.
  */
 const OWN_WORDS = [
   "[data-markdown]",
-  "[data-received] .peer-line-first",
+  "[data-received]:not([open]) .peer-line-first",
   "[data-received] .exchange-text",
   ".cut-quote",
   ".sent-quote-from",
@@ -193,19 +193,36 @@ export function foundWords(item: Element, term: string): Range[] {
     .flatMap((part) => findRanges(part, term, GENERATED));
 }
 
+/** Whether `words` are drawn in full on `line`: one too long for its room ends in a "…". */
+function inFull(words: Range, line: Element): boolean {
+  const room = line.getBoundingClientRect();
+  const at = words.getBoundingClientRect();
+  // The "…" takes the place of what is under it.
+  const cut = line.scrollWidth > line.clientWidth ? parseFloat(getComputedStyle(line).fontSize) : 0;
+  return at.width > 0 && at.left >= room.left - 0.5 && at.right <= room.right - cut + 0.5;
+}
+
+/** The person pressed a card a landing opened: how it stands is theirs from here on. */
+function pressed({ currentTarget }: Event): void {
+  const summary = currentTarget as HTMLElement;
+  summary.removeEventListener("click", pressed);
+  delete summary.parentElement?.dataset.foundOpened;
+}
+
 /**
- * Opens another bot's message landed on when its closed card doesn't draw the words searched for.
- * The way back closes it again (`closeOpened`), unless the person has pressed it since.
+ * Opens another bot's message landed on, unless its closed card shows the words searched for as
+ * they are marked. The way back closes it again (`closeOpened`), unless the person has pressed it
+ * since.
  */
 export function openForWords(item: HTMLElement, term: string): void {
   if (!(item instanceof HTMLDetailsElement) || item.open || !item.matches("[data-received]"))
     return;
-  if (term.split(/\s+/).every((word) => foundWords(item, word).length > 0)) return;
+  const line = item.querySelector(".peer-line-first");
+  if (line && foundWords(item, term).some((words) => inFull(words, line))) return;
   item.open = true;
   markJump(item);
   item.dataset.foundOpened = "";
-  const pressed = () => delete item.dataset.foundOpened;
-  item.querySelector("summary")?.addEventListener("click", pressed, { once: true });
+  item.querySelector("summary")?.addEventListener("click", pressed);
 }
 
 /** Closes the cards a landing opened and the person has left as they were. */
@@ -213,6 +230,7 @@ export function closeOpened(scope: Element | null): void {
   for (const card of scope?.querySelectorAll<HTMLDetailsElement>("[data-found-opened]") ?? []) {
     card.open = false;
     delete card.dataset.foundOpened;
+    card.querySelector("summary")?.removeEventListener("click", pressed);
   }
 }
 
