@@ -360,6 +360,8 @@ vi.mock("../src/host/runtime.ts", async () => {
             setSetup() {},
             // The engine's word that a code was redeemed, followed for Connect a phone.
             onDevicePaired: () => () => {},
+            // What a bot asks of the person's computers, carried out by the app (#3873).
+            carryComputers: () => () => {},
           }),
           info: {},
           policy: watched("policy", {}),
@@ -457,6 +459,22 @@ it("connects to other computers only through the check, which looks in the launc
   expect(computers.mock.calls[0]![0].open).toBe(same.mock.results[0]!.value);
   expect(basename(same.mock.calls[0]![0].home)).toBe("background-engine");
   expect(asked.mock.calls.map(([name]) => name)).not.toContain("home");
+});
+
+it("#4124: says where it runs to every engine by the launch's own folder, though it looks for none", async () => {
+  const beside = vi.spyOn(await import("../src/host/same-computer.ts"), "runsBeside");
+  const computers = vi.spyOn(await import("../src/host/other-computer.ts"), "withOtherComputer");
+  const machines = vi.spyOn(await import("../src/host/machines.ts"), "withMachines");
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  await startUp("darwin", true);
+  await vi.waitFor(() => expect(machines).toHaveBeenCalledOnce());
+  expect(beside).toHaveBeenCalledOnce();
+  expect(basename(beside.mock.calls[0]![0].home)).toBe("background-engine");
+  const runsHere = beside.mock.results[0]!.value;
+  expect(computers.mock.calls[0]![0].runsHere).toBe(runsHere);
+  expect(machines.mock.calls[0]![0].runsHere).toBe(runsHere);
 });
 
 describe("this Mac's background engine as the app starts", () => {

@@ -11,6 +11,7 @@ import type {
   HandedFilesSaveResult,
   HandedSaveResult,
   HapticKind,
+  MacPermission,
   ClawtrateState,
   DesktopNotifications,
   HostInfo,
@@ -24,6 +25,7 @@ import type {
   VoiceSource,
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
+import { desktopCall } from "./call.ts";
 import { desktopSpeech, dictatePress } from "./dictate.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 
@@ -99,6 +101,8 @@ export type DesktopHostApi = {
   onThermalState(listener: (state: unknown) => void): () => void;
   /** Whether the Mac is in Low Power Mode, now and as it changes; the main process reads it. */
   onLowPower(listener: (on: unknown) => void): () => void;
+  /** Whether macOS lets the app see and use the screen, and each one's page in System Settings. */
+  macPermissions?: { read(): Promise<unknown>; open(permission: MacPermission): void };
   /**
    * System notifications: each bot's switch, quiet hours, the tasks' own settings, the system's
    * answer, and the one chosen.
@@ -193,10 +197,18 @@ function invokeUpdateTrack(
 // Keep the stamp delivered with this page's last state, including patches that beat hello.
 let origin: string | undefined;
 let homeId: string | undefined;
+/** A real press of Call or Call again. Both are read on every press, so neither keeps an old one. */
+const callPress = () => {
+  const presses = [dictatePress("call"), dictatePress("call-again")];
+  return () => presses.map((pressed) => pressed()).includes(true);
+};
 const api: DesktopHostApi = {
   platform: process.platform,
   ...(process.platform === "darwin" && process.argv.includes("--clawtrate-dictate-ready")
     ? { speech: desktopSpeech(ipcRenderer, dictatePress(), dictatePress("dictate-switch")) }
+    : {}),
+  ...(process.platform === "darwin" && process.argv.includes("--clawtrate-call-ready")
+    ? { call: desktopCall(ipcRenderer, callPress()) }
     : {}),
   zoomFactor: () => webFrame.getZoomFactor(),
   notifications: {
@@ -339,6 +351,11 @@ const api: DesktopHostApi = {
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
         setUnsent: (holds: boolean) => ipcRenderer.send("clawtrate:unsent", holds === true),
+        macPermissions: {
+          read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
+          open: (permission: MacPermission) =>
+            ipcRenderer.send("clawtrate:mac-permissions:open", permission),
+        },
       }
     : {}),
   onChatLink(listener) {

@@ -115,6 +115,7 @@ import {
 } from "./paired-devices.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
+import type { JoinAnswer } from "./joining.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -380,6 +381,8 @@ export type BridgeCommand =
    */
   | { type: "moveBots"; botIds: string[] }
   | { type: "moveAllow"; machineId: string; bots: number }
+  /** A yes or a no to a device waiting to join the engine in use (`ClawtrateState.joining`). */
+  | { type: "answerJoin"; requestId: string; yes: boolean }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend"; stamp?: GatewayStamp }
   | { type: "retry"; stamp?: GatewayStamp }
@@ -1210,9 +1213,17 @@ export type BridgeCommand =
   | { type: "setBotFastMode"; botId: string; on: boolean; stamp: GatewayStamp }
   /**
    * On the engine: what it stops the bot from doing (tools denied by pattern, the only files it may
-   * change), as a whole; null clears them.
+   * change), as a whole; null clears them. `seen` is what the screen showed when they were changed:
+   * the change is worked out from it, so a rule another device changed since stays. Without it, from
+   * the host's newest.
    */
-  | { type: "setBotRules"; botId: string; rules: BotRulesChange | null; stamp: GatewayStamp }
+  | {
+      type: "setBotRules";
+      botId: string;
+      rules: BotRulesChange | null;
+      seen?: BotRulesChange | null;
+      stamp: GatewayStamp;
+    }
   /** Takes one action off the bot's list: it asks again next time. */
   | { type: "removeAllowedAction"; botId: string; action: AllowedAction; stamp: GatewayStamp }
   /** On the engine: whether the bot asks before it changes anything, held to the screen's stamp. */
@@ -1221,8 +1232,17 @@ export type BridgeCommand =
   | { type: "setBotRunLimit"; botId: string; runsADay: number | null; stamp: GatewayStamp }
   /** On the engine: the bot's runs today, counted now. */
   | { type: "readBotRuns"; botId: string; stamp: GatewayStamp }
-  /** On the engine: which other bots may not message the bot; null opens it to every bot. */
-  | { type: "setBotClosedTo"; botId: string; closedTo: BotClosedTo | null; stamp: GatewayStamp }
+  /**
+   * On the engine: which other bots may not message the bot; null opens it to every bot. `seen` is
+   * what the screen showed, as `setBotRules` has it.
+   */
+  | {
+      type: "setBotClosedTo";
+      botId: string;
+      closedTo: BotClosedTo | null;
+      seen?: BotClosedTo | null;
+      stamp: GatewayStamp;
+    }
   /**
    * "Allow <model>" (#799): the model the button names, `provider` and `model` as the refusal
    * read them, onto the model list that refuses it, while the bot still runs on it.
@@ -1732,6 +1752,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   workMachineRemove: WorkMachineRemoval;
   moveBots: MoveStart;
   moveAllow: MoveAllow;
+  answerJoin: JoinAnswer;
   suspend: void;
   retry: void;
   helpCheck: void;
@@ -2196,6 +2217,15 @@ export type ClawtrateBridge = {
    */
   onLowPower?(listener: (on: boolean) => void): () => void;
   /**
+   * The two Mac permissions a bot needs to use this Mac (#4657): whether macOS has given each,
+   * read without asking it for anything, and that one's page in System Settings at a press.
+   * Absent where the host is no Mac app.
+   */
+  macPermissions?: {
+    read(): Promise<MacPermissions>;
+    open(permission: MacPermission): void;
+  };
+  /**
    * Speech turned into text on this device, for the composer's Dictate (`speech.ts`). Absent where
    * the host has no on-device recognition: the composer then shows no microphone.
    */
@@ -2222,6 +2252,19 @@ const THERMAL_STATES: readonly ThermalState[] = [
 
 /** Low Power Mode from the host, checked: on only when it says exactly true. */
 export const lowPowerOf = (raw: unknown): boolean => raw === true;
+
+export type MacPermission = "recording" | "accessibility";
+/** Whether macOS has given each. One the app can't tell now, or may not use, is left out. */
+export type MacPermissions = { [permission in MacPermission]?: boolean };
+
+/** The permissions from the host, checked: anything but true or false is left out. */
+export function macPermissionsOf(raw: unknown): MacPermissions {
+  const { recording, accessibility } = (raw ?? {}) as Record<string, unknown>;
+  return {
+    ...(typeof recording === "boolean" && { recording }),
+    ...(typeof accessibility === "boolean" && { accessibility }),
+  };
+}
 
 /** A thermal state from the host, checked: anything that isn't one is unknown. */
 export function thermalStateOf(raw: unknown): ThermalState {
@@ -3905,6 +3948,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotRules",
         botId: botId(command.botId),
         rules: command.rules === null ? null : botRules(command.rules),
+        ...(command.seen !== undefined && {
+          seen: command.seen === null ? null : botRules(command.seen),
+        }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "setBotPermissions":
@@ -3936,6 +3982,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "setBotClosedTo",
         botId: botId(command.botId),
         closedTo: closedTo(command.closedTo),
+        ...(command.seen !== undefined && { seen: closedTo(command.seen) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "undoModelAllowed":
@@ -4491,6 +4538,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("invalid bots");
       return { type: "moveAllow", machineId: id(command.machineId, "machine id"), bots };
     }
+    case "answerJoin":
+      if (typeof command.yes !== "boolean") throw new Error("invalid answer");
+      return {
+        type: "answerJoin",
+        requestId: id(command.requestId, "request id"),
+        yes: command.yes,
+      };
     case "machineConnectAgain":
       return {
         type: command.type,

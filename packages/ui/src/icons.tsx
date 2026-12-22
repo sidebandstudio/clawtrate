@@ -329,6 +329,21 @@ export const CollapseIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A screen that is shown to somebody: what Screen Recording lets a bot see. */
+export const ScreenShareIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M8.5 3H4a1.75 1.75 0 0 0-1.75 1.75v4.5C2.25 10.2 3 11 4 11h8a1.75 1.75 0 0 0 1.75-1.75V7.5" />
+    <path d="M6 13.5h4M8 11v2.5M10 6l3.75-3.5M10.75 2.5h3v3" />
+  </Icon>
+);
+
+/** The pointer: what a bot moves when it clicks and types. */
+export const PointerIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M3.5 2.5l9 4.25-3.9 1.35-1.35 3.9z" />
+  </Icon>
+);
+
 export const HandIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M5.5 8.5V4.25a1 1 0 0 1 2 0v3.5M7.5 7.5V3.25a1 1 0 0 1 2 0V7.5M9.5 7.5V4.25a1 1 0 0 1 2 0v5c0 2.5-1.6 4.25-4 4.25-1.6 0-2.6-.75-3.5-2L2.75 9.25a1 1 0 0 1 1.5-1.25L5.5 9.25" />

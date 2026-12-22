@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
 import type { AgentWork } from "./agents/setup.ts";
+import { type ComputerCarrier, type ComputerRequests, THIS_COMPUTER } from "./computer-requests.ts";
 import { computerNames } from "./computer-names.ts";
 import type { DirectRequest } from "./bots/work.ts";
 import {
@@ -199,6 +200,11 @@ export interface EngineServerOptions {
   administratorCommand?: string;
   /** Get help's: whether the engine's computer is almost out of space (`help.ts`). */
   lowOnSpace?: () => boolean | undefined;
+  /**
+   * The owner's apps that carry out a change to their computers (#3873): a connection joins with
+   * `connection.understands { computers: true }` and answers with `computers.answer`.
+   */
+  computers?: ComputerRequests;
 }
 
 type Answered =
@@ -255,6 +261,8 @@ export type OwnerCall =
 const UNDERSTANDS = "connection.understands";
 /** The call by which a connection says no one reads a task it follows, or reads it again. */
 const UNSEEN = "task.unseen";
+/** The call by which a carrier says what it did with a request the engine sent it (#3873). */
+const COMPUTERS_ANSWER = "computers.answer";
 
 interface Connection {
   /** A cursor belongs to one socket, including across reconnects of the same device. */
@@ -330,6 +338,8 @@ interface Connection {
   work?: MachineLink | undefined;
   /** It gave a code and waits for a yes: the request's id. It is sent nothing else meanwhile. */
   waiting?: string | undefined;
+  /** It said it carries out a change to the person's computers: the engine may ask it one. */
+  carrier?: ComputerCarrier;
 }
 
 /** The most agent kinds a connection may name, and the longest name of one. */
@@ -538,7 +548,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(managing && { machines: shellMachines(connection.kinds) }),
         ...(tunnel === undefined ? {} : { tunnel: tunnel.shell() }),
         ...(lan === undefined ? {} : { lan: lan.shell(seesLan(connection)) }),
-        ...(ownWork && { work: ownWork.shell() }),
+        // The computer this one joined is named only with the machines.
+        ...(ownWork && { work: ownWork.shell(managing) }),
         ...(managing &&
           joins.length > 0 && { joining: { letIn: letsIn(connection), requests: joins } }),
       },
@@ -788,6 +799,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // command keeps who sent that one.
       const allowed = allowedBy(scopes);
       const owner = isOwners(scopes, deviceId);
+      const person = deviceId === undefined ? null : devices.person(deviceId);
       const { committed, receipt } = record.commit({
         isTheirs: (device) => isTheirCall(device, scopes, deviceId),
         id,
@@ -795,7 +807,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         payload: given,
         at: clock.now(),
         ...(deviceId && { deviceId }),
-        ...(allowed && { from: { allowed, owner, ...(deviceId && { device: deviceId }) } }),
+        ...(allowed && {
+          from: {
+            allowed,
+            owner,
+            ...(deviceId && { device: deviceId }),
+            ...(person !== null && { person }),
+          },
+        }),
       });
       if (committed && receipt.status === "accepted") approved?.();
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
@@ -905,6 +924,71 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  const computerRequests = options.computers;
+  /**
+   * Whether the engine may ask `connection` a change to the person's computers now (#3873): only
+   * the owner's own app, by their credential on this computer, or on a device they marked as
+   * theirs, as each request finds it. An unmarked device, a phone or another person's app is never
+   * asked, whatever it says. The one place that decides it.
+   */
+  const isCarrier = (connection: Connection): boolean => {
+    const { scopes, deviceId } = connection;
+    if (scopes === undefined || connection.refused || connection.gone.signal.aborted) return false;
+    if (isLocalOwner(connection, scopes, deviceId)) return true;
+    return deviceId !== undefined && devices.ownerApproval(deviceId)();
+  };
+  // An app of the owner's on this computer that follows the shell and can't carry requests: an
+  // older one, said apart from none open. A device can't be told apart from a phone, so only this one.
+  computerRequests?.olderApp(() => {
+    for (const connection of connections) {
+      const { scopes, deviceId } = connection;
+      if (
+        connection.carrier === undefined &&
+        connection.shell &&
+        scopes !== undefined &&
+        !connection.refused &&
+        isLocalOwner(connection, scopes, deviceId)
+      )
+        return { mac: names.own() };
+    }
+    return undefined;
+  });
+  /** Makes `connection` one the engine may ask, once, until it closes; asked only while `isCarrier`. */
+  const carries = (connection: Connection): void => {
+    if (computerRequests === undefined || connection.carrier !== undefined) return;
+    const { scopes, deviceId } = connection;
+    if (scopes === undefined) return;
+    const carrier: ComputerCarrier = {
+      local: isLocalOwner(connection, scopes, deviceId),
+      from: deviceId ?? THIS_COMPUTER,
+      eligible: () => isCarrier(connection),
+      name: () => (deviceId === undefined ? names.own() : devices.name(deviceId)),
+      send: (request) => send(connection, { t: "computers.request", ...request }),
+    };
+    connection.carrier = carrier;
+    const leave = computerRequests.join(carrier);
+    if (connection.gone.signal.aborted) return leave();
+    connection.gone.signal.addEventListener("abort", leave, { once: true });
+  };
+  /**
+   * `computers.answer { requestId, answer }`: what this connection did with a request the engine
+   * sent it. Taken only from the connection it was sent to, and only once.
+   */
+  const computersAnswer = (
+    connection: Connection,
+    frame: ClientFrame & { t: "call" },
+  ): ServerFrame => {
+    const { id, payload } = frame;
+    const { carrier } = connection;
+    const taken =
+      computerRequests !== undefined &&
+      carrier !== undefined &&
+      computerRequests.answer(carrier, payload.requestId, payload.answer);
+    return taken
+      ? { t: "answer", id, ok: true, value: null }
+      : { t: "answer", id, ok: false, reason: "not allowed" };
+  };
+
   /**
    * `connection.understands`: what this connection's app understands, said once before anything of
    * a task is sent to it. `retries`: it folds a retry's own turn as kept. Answered with what the
@@ -936,6 +1020,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.files !== undefined && typeof payload.files !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     const named = payload.agents;
     if (
       named !== undefined &&
@@ -962,6 +1049,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.files !== undefined) {
       connection.files = payload.files;
     }
+    if (payload.computers === true) carries(connection);
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
       const kinds = new Set((named as string[]).filter(isKnown));
@@ -981,6 +1069,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.quotes === undefined ? {} : { quotes: connection.quotes }),
         ...(payload.mail === undefined ? {} : { mail: connection.mail }),
         ...(payload.files === undefined ? {} : { files: connection.files }),
+        ...(payload.computers === undefined || computerRequests === undefined
+          ? {}
+          : { computers: connection.carrier !== undefined && isCarrier(connection) }),
         ...(named === undefined ? {} : { agents: [...connection.kinds] }),
       },
     };
@@ -1297,6 +1388,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       proposalReceipts: true,
       pageRevisions: true,
       botEdits: true,
+      queueSends: true,
       ...(scopes.includes("operate") && { handTo: {} }),
       // A machine's own bots may be moved here on its link (`move.ts`).
       ...(scopes.includes("work") && { moves: true as const }),
@@ -1383,11 +1475,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       case "hello":
         return refuse(connection, "malformed");
       case "command": {
-        const answer = (): void =>
-          send(
-            connection,
-            command(scopes, frame, deviceId, isLocalOwner(connection, scopes, deviceId)),
-          );
+        const answer = (): void => {
+          const local = isLocalOwner(connection, scopes, deviceId);
+          const result = command(scopes, frame, deviceId, local);
+          // Which app a message came from, a new task's first one too, so a bot's list of computers
+          // asks that one (#3873).
+          // A repeat under a command's id, from wherever, changes nothing of where it came from.
+          if (
+            ["message.send", "task.create", "task.handTo"].includes(frame.kind) &&
+            result.t === "result" &&
+            result.ok &&
+            result.committed
+          ) {
+            const from = deviceId ?? (local ? THIS_COMPUTER : undefined);
+            if (from !== undefined) computerRequests?.heard(result.made, from);
+          }
+          send(connection, result);
+        };
         // A move onto a machine is judged on its sign-ins as it says them now, so it looks first:
         // one signed out there since it last said is seen (#2534).
         const { worksOn } = frame.payload;
@@ -1403,6 +1507,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       case "call": {
         if (frame.t === "call" && frame.kind === UNDERSTANDS) {
           return send(connection, understands(connection, scopes, frame));
+        }
+        if (frame.t === "call" && frame.kind === COMPUTERS_ANSWER) {
+          return send(connection, computersAnswer(connection, frame));
         }
         if (frame.t === "call" && frame.kind === UNSEEN) {
           return send(connection, unseen(connection, scopes, frame));
@@ -1451,6 +1558,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           deviceId,
           host: connection.host,
           ...(localOwner && { localOwner: true }),
+          ...(isOwners(scopes, deviceId) && { owner: true }),
           ...(deviceName && { deviceName }),
           ...(allowed && { from: { allowed, owner: isOwners(scopes, deviceId) } }),
           removed: () => deviceId !== undefined && devices.name(deviceId) === undefined,

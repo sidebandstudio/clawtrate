@@ -6,11 +6,23 @@
 // restart, the one the record says left here with no word yet that they arrived.
 import { randomUUID } from "node:crypto";
 import type { AgentAdapter } from "@clawtrate/agents";
+import { shownComputer } from "./computer-name.ts";
 import {
+  FOLDER_GONE,
+  MOVE_CHANGED,
+  MOVE_LOST,
   MOVE_NOT_ALLOWED,
+  MOVE_NOT_JOINED,
   MOVE_NOT_LINKED,
+  MOVE_NOT_TAKEN,
+  MOVE_OTHER_JOIN,
+  MOVE_TOO_MANY,
+  MOVE_TOO_OLD,
+  MOVE_UNKNOWN_JOIN,
   MoveRefused,
   NOT_OURS,
+  OTHER_DISK,
+  OTHER_SIGN_IN,
   OtherJoin,
   RemovedThere,
   type OwnBots,
@@ -34,12 +46,69 @@ export const MOVE_STOPPED = "The move stopped on this computer. Move the bots ag
 export const MOVE_UNCONFIRMED =
   "The computer this one joined hasn't confirmed the move finished. Move the bots again to finish.";
 export const MOVE_RUNNING = "A move is running already.";
-export const MOVE_HELD =
-  "Clawtrate is already working for the computer this one joined, from another program on this computer. Stop that program, then move the bots again.";
 export const moveCount = `Move from 1 to ${MOVE_BOTS_MAX} bots.`;
 
+/**
+ * A move's sentence as the app shows it. One is read on any device, so it names each computer it
+ * is about: `here`, this engine's, and `there`, the one it joined, as their engines named them.
+ * What `work` and the other engine say keeps its words, and is shown in these.
+ */
+export function moveWords(here = "the engine's computer", there = `the computer ${here} joined`) {
+  const at = (name: string) => name.replace(/^the /, "The ");
+  const shown = new Map([
+    [MOVE_STOPPED, `The move stopped on ${here}. Move the bots again to finish.`],
+    [
+      MOVE_UNCONFIRMED,
+      `${at(there)} hasn't confirmed the move finished. Move the bots again to finish.`,
+    ],
+    [MOVE_NOT_JOINED, `${at(here)} hasn't joined an engine to move its bots to.`],
+    [MOVE_NOT_LINKED, `${at(here)} isn't connected to ${there}.`],
+    [MOVE_LOST, `${at(there)} stopped answering part way. Move the bots again to finish.`],
+    [MOVE_NOT_ALLOWED, `${at(there)} hasn't allowed ${here} to bring bots.`],
+    [
+      MOVE_TOO_OLD,
+      `Clawtrate on ${there} is too old to take bots. Update it, then move them again.`,
+    ],
+    [
+      MOVE_TOO_MANY,
+      `${at(there)} allowed fewer bots than that. Allow more there, then move them again.`,
+    ],
+    [MOVE_NOT_TAKEN, `${at(there)} didn't take that.`],
+    [
+      WORK_HELD,
+      `Clawtrate is already working for ${there}, from another program on ${here}. Stop that program, then move the bots again.`,
+    ],
+    [
+      MOVE_CHANGED,
+      `That bot changed while it moved, so it stayed on ${here}. Move it again to finish.`,
+    ],
+    [FOLDER_GONE, `That bot's folder isn't on ${here}.`],
+    [
+      OTHER_DISK,
+      `That bot's folder is on another disk than the bots ${here} runs for ${there}, so it can't move.`,
+    ],
+    [
+      OTHER_SIGN_IN,
+      `That bot runs on another sign-in of its agent, and a bot moved to another engine can only run on its agent's own sign-in on ${here}.`,
+    ],
+    [
+      MOVE_OTHER_JOIN,
+      `That bot is already on the computer it moved to, but ${here} has left that one. Open Clawtrate there, choose the bot's subscription and turn its routines on.`,
+    ],
+    [
+      MOVE_UNKNOWN_JOIN,
+      `${at(here)} can't confirm where that bot went. Check the computer it moved to. If the bot is there, choose its subscription and turn its routines on.`,
+    ],
+  ]);
+  return (said: string): string => shown.get(said) ?? said;
+}
+
 export interface KeptWork {
-  shell(): ShellWork;
+  /**
+   * The computer joined, and the words that name it, go only to a device that `manages`, as the
+   * machines do.
+   */
+  shell(manages: boolean): ShellWork;
   /** `listener` is called when what `shell` shows has changed. */
   subscribe(listener: () => void): () => void;
   callers: { "bots.move": DirectCall };
@@ -54,6 +123,8 @@ export function keepWork(options: {
   own: OwnBots;
   /** A bot's name, a dropped one's too; none for a bot this engine never had. */
   name(botId: string): string | undefined;
+  /** What a sentence calls the engine's computer now (`computerNames`). */
+  computerName?: () => string | undefined;
   clock: Pick<TurnClock, "now" | "after">;
   log?: (line: string) => void;
 }): KeptWork {
@@ -64,6 +135,8 @@ export function keepWork(options: {
     for (const listener of [...listeners]) listener();
   };
   let joined: string | undefined;
+  /** The computer joined, as its engine named it. */
+  let there: string | undefined;
   let move: ShellMove | undefined;
   let running: Promise<void> | undefined;
   let cancel = (): void => {};
@@ -80,15 +153,23 @@ export function keepWork(options: {
   const look = (): void => {
     if (stop.signal.aborted) return;
     let now: string | undefined;
+    let name: string | undefined;
     try {
       const kept = readWork(home).home;
-      if (kept && !kept.leaving) now = joinKey(kept);
+      if (kept && !kept.leaving) {
+        now = joinKey(kept);
+        name = kept.name;
+      }
     } catch {
       now = undefined;
     }
     if (now !== joined) {
       joined = now;
+      there = name;
       if (move?.state !== "moving") restore();
+      changed();
+    } else if (name !== there) {
+      there = name;
       changed();
     }
     cancel = clock.after(JOIN_LOOK_MS, look);
@@ -140,18 +221,14 @@ export function keepWork(options: {
     const ended = new AbortController();
     let work: Work | undefined;
     try {
-      try {
-        work = startWork({
-          home,
-          agents,
-          env,
-          own,
-          signal: AbortSignal.any([stop.signal, ended.signal]),
-          ...(log && { log }),
-        });
-      } catch (error) {
-        throw error instanceof Said && error.message === WORK_HELD ? new Said(MOVE_HELD) : error;
-      }
+      work = startWork({
+        home,
+        agents,
+        env,
+        own,
+        signal: AbortSignal.any([stop.signal, ended.signal]),
+        ...(log && { log }),
+      });
       for (const bot of moving.bots) {
         try {
           await moveOne(work, bot.id, moving);
@@ -178,12 +255,31 @@ export function keepWork(options: {
       // The link is closed before the shell says the move ended.
       await work?.done.catch(() => {});
     }
+    // The home names its computer again in each welcome, and this one keeps the name it said.
+    cancel();
+    look();
     if (move === moving && startedOn !== joined) restore();
     changed();
   };
 
   return {
-    shell: () => ({ joined: joined !== undefined, ...(move && { move }) }),
+    shell(manages) {
+      const named = manages ? there : undefined;
+      const said = moveWords(options.computerName?.(), named && shownComputer(named));
+      return {
+        joined: joined !== undefined,
+        ...(named && { computer: named }),
+        ...(move && {
+          move: {
+            ...move,
+            bots: move.bots.map((bot) =>
+              bot.otherJoin === undefined ? bot : { ...bot, otherJoin: said(bot.otherJoin) },
+            ),
+            ...(move.reason !== undefined && { reason: said(move.reason) }),
+          },
+        }),
+      };
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

@@ -1271,6 +1271,7 @@ describe("the shell and the connection", () => {
   it("F-713 #2535: carries whether this computer joined another engine, and its move there", () => {
     const moving = {
       joined: true,
+      computer: "office.local",
       move: {
         id: "move-1",
         bots: [{ id: "wren", name: "Wren" }],
@@ -1282,7 +1283,7 @@ describe("the shell and the connection", () => {
     const on = foldShell(initialState, { ...shell("Garden"), work: moving }, read);
     expect(on.engineWork).toEqual(moving);
     expect(foldShell(on, { ...shell("Garden"), work: moving }, read)).toBe(on);
-    const moved = { joined: true, move: { ...moving.move, moved: 1, state: "moved" as const } };
+    const moved = { ...moving, move: { ...moving.move, moved: 1, state: "moved" as const } };
     delete (moved.move as { waitsForAllow?: true }).waitsForAllow;
     expect(foldShell(on, { ...shell("Garden"), work: moved }, read).engineWork).toEqual(moved);
     // An engine that moves no bots of this computer, as another computer's, gives no `work`.

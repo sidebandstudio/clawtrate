@@ -43,7 +43,9 @@ type ComputerStatus =
   | { status: "locked" | "display" | "accessibility" | "recording" | "failed" | "stale" }
   /** Clawtrate is on this Mac more than once, or only outside Applications: none is used. */
   | { status: "copies" }
-  | { status: "outside" };
+  | { status: "outside" }
+  /** Clawtrate on this Mac never answered: macOS may still be asking whether to open it. */
+  | { status: "unopened" };
 
 /** A preview never becomes an agent's screenshot. */
 export type ComputerPreview =

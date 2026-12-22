@@ -2722,6 +2722,11 @@ export interface JoinRequest {
 export interface ShellWork {
   /** It has joined an engine, and isn't leaving it. */
   joined: boolean;
+  /**
+   * The computer it joined, in full as that engine named it as it joined; absent from an engine
+   * not told its name, a join kept before it, and an engine before it.
+   */
+  computer?: string;
   move?: ShellMove;
 }
 
@@ -2867,6 +2872,17 @@ export interface BotPurged {
   botId: string;
   folder?: "trash" | "deleted";
   copy?: { failure: BotFailure; file?: string };
+}
+
+/**
+ * A change to the person's computers a bot asked for, sent to one app of the owner's that said it
+ * carries them (#3873): an action, and for one about a computer that app's own id for it. The app
+ * decides what it does, and answers with `computers.answer`.
+ */
+export interface ComputersRequest {
+  requestId: string;
+  action: string;
+  computer?: string;
 }
 
 /** The most characters of a device's name. */
@@ -3025,6 +3041,12 @@ export type ServerFrame =
        */
       botEdits?: true;
       /**
+       * `message.send` takes `queue: true`: the message waits for a turn of its own even beside a
+       * running turn that takes one. An engine without it ignores `queue` and steers, so an app
+       * offers to queue beside such a turn only after this.
+       */
+      queueSends?: true;
+      /**
        * It takes `task.handTo`: a person's message sent from a task straight to another bot, with
        * words and links. An app offers that only after this; an engine without it refuses the
        * command. What else such a message may carry is told inside, as `files: true` will be:
@@ -3129,6 +3151,8 @@ export type ServerFrame =
    * that no longer lists the bot. Not kept: a client not connected then learns only that it went.
    */
   | ({ t: "bot.purged" } & BotPurged)
+  /** Only to the one connection asked: never kept, never sent again (`computer-requests.ts`). */
+  | ({ t: "computers.request" } & ComputersRequest)
   | { t: "pong" }
   /** Only to a machine's session: what the home asks of the turns it runs there (`work.ts`). */
   | { t: "work"; body: Payload };

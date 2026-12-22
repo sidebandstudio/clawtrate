@@ -28,6 +28,7 @@ export function computerWords(host?: string) {
     outside:
       `Clawtrate has to be in the Applications folder before a bot can use ${it}. Move it ` +
       "there, open it, then ask again.",
+    unopened: `Clawtrate didn't open on ${it}. Open it there once, then ask again.`,
     "capture-failed": `Clawtrate couldn't capture the screen on ${it}.`,
     confirmation: `Screen capture needs confirmation on ${it}.`,
     dialog: `A person needs to answer the dialog on ${it}.`,

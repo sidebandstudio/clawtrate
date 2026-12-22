@@ -11,7 +11,7 @@ import {
 import type { ClawtrateState } from "@clawtrate/core";
 import { startEngine } from "@clawtrate/engine";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,7 +26,7 @@ import {
   type OtherComputerOptions,
 } from "../src/host/other-computer.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
-import { dialSameComputer, reachesThisComputer } from "../src/host/same-computer.ts";
+import { dialSameComputer, reachesThisComputer, runsBeside } from "../src/host/same-computer.ts";
 
 const SECRET = "owner-secret-6c1f-4a2b-9d0e-7b3a-11ce";
 const agents = () => new Map([["codex", new ScriptedAgent({ turns: [] })]]);
@@ -601,5 +601,70 @@ describe("the check before a connection to this computer opens", () => {
     expect(dialSameComputer({ home, open })(url, { engineId: "paired" })).toBe(socket);
     expect(open.mock.calls).toEqual([[url]]);
     expect(control.asked()).toBe(0);
+  });
+});
+
+describe("whether this app runs on an engine's computer", () => {
+  const AWAY = "wss://studio.example.com/ws";
+
+  it("#4124: here at this computer's own address, with no look in its folder", async () => {
+    const home = backgroundHome();
+    const control = await controlSays(home, () => ({ ok: false, reason: "busy" }));
+    const runsHere = runsBeside({ home });
+    expect(await runsHere("one", "wss://localhost:4790/ws")).toBe(true);
+    expect(await runsHere("one", "ws://127.0.0.1:4790/ws")).toBe(true);
+    expect(control.asked()).toBe(0);
+  });
+
+  it("#4124: by the engine in this computer's folder: here when it is that one, else on another computer", async () => {
+    const home = backgroundHome();
+    await controlSays(home, () => status("one", 4790));
+    const runsHere = runsBeside({ home });
+    // By another address, and over SSH, which gives none.
+    for (const url of [AWAY, undefined]) {
+      expect(await runsHere("one", url)).toBe(true);
+      expect(await runsHere("two", url)).toBe(false);
+    }
+  });
+
+  it("#4124: on another computer when this one has no such folder", async () => {
+    const runsHere = runsBeside({ home: join(backgroundHome(), "none") });
+    expect(await runsHere("one", AWAY)).toBe(false);
+    expect(await runsHere("one")).toBe(false);
+  });
+
+  it.each([
+    ["is busy", { ok: false, reason: "busy" }],
+    ["is still starting", { ok: false, reason: "starting" }],
+    ["doesn't answer in time", null],
+    ["names no engine", { ok: true }],
+  ])("#4124: can't be told while the engine in that folder %s", async (_, answer) => {
+    const home = backgroundHome();
+    await controlSays(home, () => answer);
+    const runsHere = runsBeside({ home, lookMs: 200 });
+    expect(await runsHere("one", AWAY)).toBeUndefined();
+    expect(await runsHere("one")).toBeUndefined();
+  });
+
+  it("#4124: can't be told where the folder can't be looked at", async () => {
+    const parent = backgroundHome();
+    mkdirSync(parent, { recursive: true });
+    writeFileSync(join(parent, "file"), "");
+    expect(await runsBeside({ home: join(parent, "file", "home") })("one")).toBeUndefined();
+  });
+
+  it("#4124: can't be told by a folder whose engine is stopped, or one that isn't this user's alone", async () => {
+    const home = backgroundHome();
+    const control = await controlSays(home, () => status("two", 4790));
+    const runsHere = runsBeside({ home });
+    chmodSync(home, 0o770);
+    expect(await runsHere("one")).toBeUndefined();
+    chmodSync(home, 0o700);
+    expect(await runsHere("one")).toBe(false);
+    await control.close();
+    expect(await runsHere("one")).toBeUndefined();
+    const link = join(backgroundHome(), "..", "link");
+    symlinkSync(join(home, "none"), link);
+    expect(await runsBeside({ home: link })("one")).toBeUndefined();
   });
 });

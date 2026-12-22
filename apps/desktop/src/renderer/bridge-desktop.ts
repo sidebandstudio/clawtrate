@@ -7,6 +7,7 @@ import {
   type ClawtrateState,
   type CrossedRefusal,
   lowPowerOf,
+  macPermissionsOf,
   thermalStateOf,
 } from "@clawtrate/core";
 import type { DesktopHostApi } from "../preload/index.ts";
@@ -177,5 +178,11 @@ export async function createDesktopBridge(
     ...(api.haptic ? { haptic: api.haptic } : {}),
     onThermalState: (listener) => api.onThermalState((raw) => listener(thermalStateOf(raw))),
     onLowPower: (listener) => api.onLowPower((raw) => listener(lowPowerOf(raw))),
+    ...(api.macPermissions && {
+      macPermissions: {
+        read: async () => macPermissionsOf(await api.macPermissions!.read()),
+        open: api.macPermissions.open,
+      },
+    }),
   };
 }

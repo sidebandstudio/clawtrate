@@ -156,16 +156,20 @@ export function ownSettingsRefusal(
   }
 }
 
-/** Where a profile asks to write: each path, pattern and special place with write access. */
+/**
+ * Where a profile asks to write: each path, pattern and special place with write access. A path
+ * that starts with what may be expanded (`~`, `$HOME`, `%USERPROFILE%`) can't be named here.
+ */
 function writes(profile: RequestPermissionProfile): { path?: string; other?: string }[] {
   const fileSystem = profile.fileSystem;
   if (fileSystem === null) return [];
+  const named = (path: string) => (/^[~$%]/u.test(path) ? { other: path } : { path });
   const entries = (fileSystem.entries ?? []).filter((entry) => entry.access === "write");
   return [
-    ...(fileSystem.write ?? []).map((path) => ({ path })),
+    ...(fileSystem.write ?? []).map(named),
     ...entries.map(({ path: at }) =>
       at.type === "path"
-        ? { path: at.path }
+        ? named(at.path)
         : { other: at.type === "glob_pattern" ? at.pattern : at.value.kind },
     ),
   ];
@@ -186,29 +190,37 @@ export function grantsOwnSettings(
   );
 }
 
-/** At most this many places a request for more access names on its card; the rest are counted. */
+/**
+ * At most this many places a request for more access names on its card besides the network and its
+ * writes; the rest are counted.
+ */
 export const PERMISSION_PLACES_SHOWN = 8;
 
-/** The places a request for more access asks for, one a line, as an approval names a path. */
+/**
+ * The places a request for more access asks for, one a line, as an approval names a path: the
+ * network and every write first, so no write is left out, then the rest up to the limit.
+ */
 function permissionLines(profile: RequestPermissionProfile): string[] {
   const fileSystem = profile.fileSystem;
-  const places = [
+  const entries = (fileSystem?.entries ?? []).map(({ path: at, access }) => {
+    const what =
+      at.type === "path"
+        ? shownPath(at.path)
+        : at.type === "glob_pattern"
+          ? shownPath(at.pattern)
+          : at.value.kind;
+    return { access, line: `${access[0]!.toUpperCase()}${access.slice(1)}: ${what ?? "a path"}` };
+  });
+  const others = [
     ...(fileSystem?.read ?? []).map((path) => `Read: ${shownPath(path) ?? "a path"}`),
-    ...(fileSystem?.write ?? []).map((path) => `Write: ${shownPath(path) ?? "a path"}`),
-    ...(fileSystem?.entries ?? []).map(({ path: at, access }) => {
-      const what =
-        at.type === "path"
-          ? shownPath(at.path)
-          : at.type === "glob_pattern"
-            ? shownPath(at.pattern)
-            : at.value.kind;
-      return `${access[0]!.toUpperCase()}${access.slice(1)}: ${what ?? "a path"}`;
-    }),
+    ...entries.filter(({ access }) => access !== "write").map(({ line }) => line),
   ];
-  const more = places.length - PERMISSION_PLACES_SHOWN;
+  const more = others.length - PERMISSION_PLACES_SHOWN;
   return [
     ...(profile.network?.enabled ? ["Network"] : []),
-    ...places.slice(0, PERMISSION_PLACES_SHOWN),
+    ...(fileSystem?.write ?? []).map((path) => `Write: ${shownPath(path) ?? "a path"}`),
+    ...entries.filter(({ access }) => access === "write").map(({ line }) => line),
+    ...others.slice(0, PERMISSION_PLACES_SHOWN),
     ...(more > 0 ? [`And ${more} more.`] : []),
   ];
 }
@@ -292,6 +304,12 @@ export function describeAsk(
     case "item/permissions/requestApproval": {
       const p = params as PermissionsRequestApprovalParams;
       const options = APPROVAL_OPTIONS.slice(0, 3);
+      // Each place it would let Codex write, none for network or reading alone; a pattern or a
+      // special place leaves them unnamed.
+      const written = writes(p.permissions).map(({ path }) => path);
+      const paths = written.every((path) => path !== undefined)
+        ? { paths: written.map((path) => fromFolder(p.cwd, path)) }
+        : {};
       return {
         codexTurnId: p.turnId,
         itemId: p.itemId,
@@ -299,7 +317,7 @@ export function describeAsk(
           approval(
             lines(p.reason, ...permissionLines(p.permissions)) || "Allow more access",
             options,
-            { kind: "access" },
+            { kind: "access", ...paths },
           ),
         ],
         reply: ([answer]): PermissionsRequestApprovalResponse => {

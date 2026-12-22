@@ -16,6 +16,7 @@ import {
   type OtherComputerAnswer,
   type OtherComputerPhoneCode,
   type WorkMachine,
+  wayBack,
 } from "@clawtrate/core";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import type { SectionView } from "../bots/AccountsSection.tsx";
@@ -966,7 +967,9 @@ export function MachinePage({
           failed: codeFailed,
         };
   // Its entry's last write is left, now or since an earlier launch: only Remove is offered.
-  const onlyRemove = entry?.removal?.state === "save-failed" || entry?.unfinished === true;
+  const onlyRemove =
+    machine.kind !== "here" &&
+    wayBack({ kind: machine.kind, ended: machine.state === "ended" }, entry) === null;
   const check = machine.current ? own : (entry?.check ?? null);
   const waits = check?.state === "waiting" ? check : null;
   const held = useHeldPress({
@@ -1014,7 +1017,7 @@ export function MachinePage({
         </div>
         {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
         {live && <BringOverRow name={here} onClose={onClose} />}
-        {live && <MoveBotsRow />}
+        {live && <MoveBotsRow here={here} />}
         {live && <AllowMovesRow here={here} />}
       </div>
     ) : machine.state === "trying" && other ? (

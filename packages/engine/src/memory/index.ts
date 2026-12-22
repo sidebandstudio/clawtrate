@@ -54,6 +54,35 @@ export interface MemoryPlace {
   readonly record: EngineRecord;
   readonly botsRoot: string;
   readonly profile?: string;
+  /**
+   * The profile's folder in place of `profile`, for a device that may neither see nor change it: a
+   * change of something there is refused saying so, not as one that is gone.
+   */
+  readonly shutProfile?: string;
+}
+
+/** Why a device that isn't the owner's can't change the person's profile. */
+export const profileShut = () => new BotError("invalid", "only the owner can change their profile");
+
+/** `place` with the profile it is shut from, or undefined when it is shut from none. */
+const shutFrom = ({ record, botsRoot, shutProfile }: MemoryPlace): MemoryPlace | undefined =>
+  shutProfile === undefined ? undefined : { record, botsRoot, profile: shutProfile };
+
+/**
+ * Whether the bot's turn `turnId` replaced an item of the profile `place` is shut from, or else
+ * forgot one. Goes by the turn alone, so no answer tells a device whether its guess of an item's
+ * words is right.
+ */
+function shutChange(place: MemoryPlace, botId: string, turnId: string, replaced: boolean): boolean {
+  const theirs = shutFrom(place);
+  if (theirs === undefined) return false;
+  return archived(read(theirs, botId, PROFILE_ARCHIVE).text).some(
+    ({ entry }) =>
+      entry.by.by === "bot" &&
+      entry.by.botId === botId &&
+      entry.by.turnId === turnId &&
+      (typeof entry.replacedBy === "string") === replaced,
+  );
 }
 
 interface MemoryFile {
@@ -704,6 +733,7 @@ export function restore(place: MemoryPlace, botId: string, turnId: string, title
     }
     return entry.text;
   }
+  if (shutChange(place, botId, turnId, false)) throw profileShut();
   throw new BotError("not-found", "that memory is no longer in the archive");
 }
 
@@ -925,6 +955,7 @@ function changeOf(
         ? PROFILE
         : memoryFileAt(found.entry.file);
   if (found === undefined || file === undefined) {
+    if (shutChange(place, botId, ref.turnId, true)) throw profileShut();
     throw new BotError("not-found", "that change is no longer in the archive");
   }
   return { ...found, file };
@@ -1332,6 +1363,14 @@ export function changeItem(
     }
     if (found) return;
   }
+  const theirs = shutFrom(place);
+  if (
+    theirs !== undefined &&
+    memoryItems(read(theirs, botId, PROFILE).text).some(
+      (each) => itemId(keyOf(botId, PROFILE), each.text) === id,
+    )
+  )
+    throw profileShut();
   throw new BotError("not-found", "that memory changed since it was listed");
 }
 

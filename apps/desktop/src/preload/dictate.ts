@@ -13,8 +13,8 @@ declare const window: {
 };
 
 /**
- * Consume a real press on Dictate, or on its switch with `testId` "dictate-switch", once, during
- * that click only (including keyboard activation).
+ * Consume a real press on Dictate, or on the button marked `testId` (Dictate's switch, Call, Call
+ * again), once, during that click only (including keyboard activation).
  */
 export function dictatePress(testId = "dictate") {
   let press: Click | undefined;

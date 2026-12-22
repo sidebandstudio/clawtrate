@@ -3,6 +3,7 @@ import { STOP_ASKING } from "../bots/stop-asking.ts";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
 import { GAVE_UP, REPLY_GIVEN, TASK_ONLY } from "./task-result.ts";
+import { speakerColumns } from "./speaker.ts";
 import type {
   AgentRequest,
   AskedFile,
@@ -320,7 +321,6 @@ type TurnView = Pick<
   | "turnsOfMessage"
   | "callCount"
   | "handoffsOf"
-  | "answersGiven"
   | "delegation"
   | "handoffTo"
   | "pendingHandoffsTo"
@@ -389,20 +389,6 @@ export function turnView(db: DatabaseSync): TurnView {
           .prepare("SELECT count(*) AS n FROM items WHERE turn_id = ? AND kind <> 'thinking'")
           .get(turnId)?.n,
       ),
-    answersGiven: (turnIds) =>
-      db
-        .prepare(
-          // Given to the call that waited; or back with no turn of its own, and then given to a
-          // retry's call (`handoff.take`), under a mark of its own.
-          `SELECT h.turn_id FROM handoffs AS h
-           WHERE h.source_turn_id IN (SELECT value FROM json_each(?1)) AND h.tool = 'message_bot'
-             AND h.turn_id IS NOT NULL
-             AND (h.reply_back = ?2 OR EXISTS (SELECT 1 FROM messages
-               WHERE messages.task_id = h.source_task_id AND messages.from_task = h.task_id
-                 AND messages.handed_at IS NOT NULL AND ${givenLate("messages")}))`,
-        )
-        .all(JSON.stringify(turnIds), REPLY_GIVEN)
-        .map((row) => String(row.turn_id)),
     handoffsOf: (turnId) =>
       db
         .prepare("SELECT * FROM handoffs WHERE source_turn_id = ? ORDER BY rowid")
@@ -971,7 +957,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     if (event.payload.answerKept === true) return;
     // An answer the agent never had: its question is open again, as before it was answered.
     db.prepare(
-      `UPDATE requests SET status = 'open', answer_json = NULL, answered_at = NULL
+      `UPDATE requests SET status = 'open', answer_json = NULL, answered_at = NULL, answered_by = NULL
        WHERE status = 'answered' AND (turn_id, id) =
          (SELECT json_extract(answers_json, '$.turnId'), json_extract(answers_json, '$.requestId')
           FROM messages WHERE id = ?)`,
@@ -1217,11 +1203,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "request.answered"(db, event) {
     db.prepare(
-      `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?
+      `UPDATE requests SET status = 'answered', answer_json = ?, answered_at = ?, answered_by = ?
        WHERE turn_id = ? AND id = ?`,
     ).run(
       JSON.stringify(event.payload.answer),
       event.occurredAt,
+      speakerColumns(db, event.payload.speaker)[0],
       value(event, "turnId"),
       value(event, "requestId"),
     );
@@ -1233,13 +1220,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     ).run(value(event, "turnId"), value(event, "requestId"));
   },
   // The target task's own event projects its state. This copy reaches the sender's followers, and
-  // keeps that a call was given the reply, which nothing else says.
+  // keeps that a call was given the reply, and whose words it holds, which nothing else says.
   "handoff.target"(db, { payload }) {
     if (payload.targetEnd !== "replied") return;
-    db.prepare("UPDATE handoffs SET reply_back = ? WHERE task_id = ?").run(
-      REPLY_GIVEN,
-      String(payload.taskId),
-    );
+    db.prepare(
+      "UPDATE handoffs SET reply_back = ?, person_id = ?, allowed = ? WHERE task_id = ?",
+    ).run(REPLY_GIVEN, ...speakerColumns(db, payload.speaker), String(payload.taskId));
   },
   /** What a Stop did to a started task's first turn, on the task of the turn that started it. */
   "handoff.stop"(db, event) {
