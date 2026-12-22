@@ -170,7 +170,7 @@ export interface StartEngineOptions {
    * Listens on `<home>/control.sock` as well, where the person at this computer may make a code,
    * read the status and turn sharing off, as the owner. Only `serve` asks for it.
    */
-  control?: Pick<ControlOptions, "platform" | "proof">;
+  control?: Pick<ControlOptions, "platform" | "terminal">;
   /**
    * Lets the engine look at Tailscale on this computer and add or remove its own entry there
    * (`tunnel.on`, `tunnel.off`, `tunnel.look`), for an engine started for the person at this
@@ -246,7 +246,7 @@ export interface Engine {
   close(): Promise<void>;
 }
 
-const SYSTEM_CLOCK: TurnClock = {
+export const SYSTEM_CLOCK: TurnClock = {
   now: Date.now,
   after(ms, fn) {
     const timer = setTimeout(fn, ms);
@@ -910,7 +910,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     // Only once the home's lock is held: a socket file left in the home is then this engine's.
     if (options.control !== undefined) {
       const { port, owner } = server;
-      const { platform, proof } = options.control;
+      const { platform, terminal } = options.control;
       control = await startControlSocket(
         folder,
         {
@@ -922,7 +922,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           turnsRunning: () => record!.turnsRunning(),
           version,
         },
-        { clock, platform, ...(proof && { proof }) },
+        { clock, platform, ...(terminal && { terminal }) },
       );
     }
     // Last, once nothing else can fail, and only on the engine an update ends on: what changes the
