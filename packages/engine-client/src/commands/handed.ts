@@ -66,18 +66,19 @@ async function allHanded(client: EngineClient, key: string): Promise<HandedFile[
 }
 
 /**
- * A file the bot handed over in the task, for the host to save: its size as the engine gave it, and
- * its bytes from the first, a `task.file` read at a time. The task must be one this client follows,
- * or one an exchange read here gave the file of, and every read is held to the engine `stamp` names: once another engine or none is connected,
- * the next read throws, as do a refused read, a piece that isn't where the last one ended and one
- * that isn't base64. Counting the bytes against the size is the caller's.
+ * A file the bot handed over in the task, for the host to save: its name as the conversation shows
+ * it, its size as the engine gave it, and its bytes from the first, a `task.file` read at a time.
+ * The task must be one this client follows, or one an exchange read here gave the file of, and every
+ * read is held to the engine `stamp` names: once another engine or none is connected, the next read
+ * throws, as do a refused read, a piece that isn't where the last one ended and one that isn't
+ * base64. Counting the bytes against the size is the caller's.
  */
 export function handedForSave(
   client: EngineClient,
   stamp: GatewayStamp,
   taskId: string,
   fileId: string,
-): { size: number; pieces(): AsyncGenerator<Uint8Array> } {
+): { name: string; size: number; pieces(): AsyncGenerator<Uint8Array> } {
   heldTo(client, stamp);
   const messages = client.record(taskId)?.messages ?? NO_MESSAGES;
   // One of the messages held, else one "Sent in chat" listed from the task's older messages.
@@ -90,6 +91,7 @@ export function handedForSave(
     exchangedFile(client, taskId, fileId);
   if (file === undefined || file === null) throw new Error(FILE_FAILED);
   return {
+    name: cleanFileName(file.name),
     size: file.size,
     async *pieces() {
       for (let at = 0; ;) {

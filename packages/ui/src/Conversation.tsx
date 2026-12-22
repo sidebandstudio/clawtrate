@@ -170,6 +170,7 @@ import { EngineLine, MissedRunLine } from "./EngineLine.tsx";
 import { UpdateLine } from "./UpdateLine.tsx";
 import { SkillNoteLine, type SkillNoteItem } from "./SkillNotes.tsx";
 import {
+  FilesMessage,
   itemText,
   MessageProvider,
   MessageUnit,
@@ -187,7 +188,10 @@ import { CitedOpen } from "./CitedOpen.tsx";
 import { citedPlace } from "./work/cited-place.ts";
 import type { Handed } from "./work/reader-steps.ts";
 import { createReplyCache, ReplyCache } from "./Markdown.tsx";
-import { ChatDocuments } from "./BotFiles.tsx";
+import { ChatDocuments, ChatDocumentsContext } from "./BotFiles.tsx";
+import { FilesSaved, MessageFilesProvider } from "./MessageFiles.tsx";
+import { messageFiles, type MessageFiles } from "./message-files.ts";
+import { WorkLinksContext } from "./work/links.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
 import { FollowingContext } from "./brief/Repeat.tsx";
 import { drawnBrief } from "./brief/words.ts";
@@ -275,7 +279,10 @@ const Turn = memo(function Turn({
         <>
           <ItemFeed itemId={item.id} />
           {(!!item.pictures?.length || !!item.files?.length) && (
-            <TurnPictures taskKey={taskKey} item={item} />
+            <>
+              <TurnPictures taskKey={taskKey} item={item} />
+              <FilesSaved itemId={item.id} />
+            </>
           )}
           <NewerNote item={item.id} />
         </>
@@ -448,8 +455,9 @@ function moveBetweenMessages(event: ReactKeyboardEvent<HTMLDivElement>) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
   const region = event.currentTarget;
   const at = event.target as HTMLElement;
-  const messages = [...region.querySelectorAll(".msg-unit")].flatMap(
-    (unit) => unit.querySelector<HTMLElement>(".msg") ?? [],
+  const messages = [...region.querySelectorAll<HTMLElement>(".msg-unit, .files-message")].flatMap(
+    (unit) =>
+      unit.matches(".files-message") ? unit : (unit.querySelector<HTMLElement>(".msg") ?? []),
   );
   const view = region.getBoundingClientRect();
   // The protected band at the top keeps the header and the strip clear, as Find's match does.
@@ -1162,6 +1170,24 @@ const TranscriptView = memo(function TranscriptView({
   );
   useHoldPlace(scroller, following, followTop, follow, firstDrawn, holdPlace);
 
+  // The messages with files, each to save from its menu (#4313). Read again as messages come, not
+  // as words do.
+  const documents = useContext(ChatDocumentsContext);
+  const opens = useContext(WorkLinksContext)?.openArtifact !== undefined;
+  const notesHidden = !commandsShown && !thinkingShown;
+  const echoed = [...live.echoes].join("\n");
+  const restarted = [...live.resumedBefore.keys()].join("\n");
+  const withFiles = useMemo(() => {
+    const { folded } = foldCalls({ items, calls: heldCalls, hasMore });
+    const hidden = new Set([...echoed.split("\n"), ...folded.keys()]);
+    if (notesHidden) for (const item of items) if (item.progress) hidden.add(item.id);
+    return messageFiles(items, {
+      documents: opens ? documents : null,
+      hidden,
+      restarts: new Set(restarted.split("\n")),
+    });
+  }, [items, heldCalls, hasMore, documents, opens, notesHidden, echoed, restarted]);
+
   // Drawing more history moves just the start of the window. Keep the previous rows
   // intact so a prepend does not rebuild and reconcile every message already shown.
   const { rows, starts } = useMemo(() => {
@@ -1223,6 +1249,11 @@ const TranscriptView = memo(function TranscriptView({
     };
     // Save each message's first row, including a stamp or group that introduces it.
     const starts = new Map<string, number>();
+    // The messages with only files, by their first item: their rows are one message's.
+    const filesOnly = new Map(
+      withFiles.flatMap((message) => (message.alone ? [[message.first, message] as const] : [])),
+    );
+    let gathering: { message: MessageFiles; at: number; from: number } | null = null;
     // Each call's first row: a message folded under it starts where its call's row does, so a
     // window of drawn rows, or a section, never begins inside a call and leaves its row out.
     const callStarts = new Map<string, number>();
@@ -1321,7 +1352,12 @@ const TranscriptView = memo(function TranscriptView({
         const next = items[index + 1];
         if (next?.role === "assistant" && next.runId === item.runId) earlier.push(item);
         else {
-          if (earlier.length >= 2) {
+          // One that carried a file never folds (`ReplyUpdates`), and its row may be a message's
+          // with others.
+          if (
+            earlier.length >= 2 &&
+            !earlier.some((each) => each.files?.length || each.pictures?.length)
+          ) {
             const messages = rows.splice(-earlier.length);
             rows.push(
               <ReplyUpdates
@@ -1371,6 +1407,20 @@ const TranscriptView = memo(function TranscriptView({
           )}
         </CardSlot>,
       );
+      const begins = filesOnly.get(item.id);
+      if (begins) gathering = { message: begins, at: rows.length - 1, from: index };
+      if (gathering?.message.last === item.id) {
+        const { message, at, from } = gathering;
+        const members = rows.splice(at);
+        rows.push(
+          <FilesMessage key={`files-${message.key}`} id={message.key}>
+            {members}
+          </FilesMessage>,
+        );
+        for (const member of items.slice(from, index + 1))
+          starts.set(member.id, Math.min(starts.get(member.id)!, at));
+        gathering = null;
+      }
       const answered =
         item.runId &&
         answers.get(item.runId) === item.id &&
@@ -1403,6 +1453,7 @@ const TranscriptView = memo(function TranscriptView({
     addExchanges(items.length);
     return { rows, starts };
   }, [
+    withFiles,
     heldCalls,
     hasMore,
     openedCalls,
@@ -1475,18 +1526,25 @@ const TranscriptView = memo(function TranscriptView({
               {note}
               <EarlierNotShown transcript={transcript} loading={loadingEarlier} />
               <FollowingContext.Provider value={followsEnd}>
-                <QuoteNavigation
-                  transcript={transcript}
-                  loadingEarlier={loadingEarlier}
-                  askEarlier={askEarlier}
-                  onOpen={drawWhole}
-                  jumps={jumps}
+                <MessageFilesProvider
+                  taskKey={task.key}
+                  items={items}
+                  messages={withFiles}
+                  announce={onAnnounce}
                 >
-                  {visible}
-                  <BudgetLine bot={bot} />
-                  <TrailingCards except={live.drawsCards} />
-                  {live.foot}
-                </QuoteNavigation>
+                  <QuoteNavigation
+                    transcript={transcript}
+                    loadingEarlier={loadingEarlier}
+                    askEarlier={askEarlier}
+                    onOpen={drawWhole}
+                    jumps={jumps}
+                  >
+                    {visible}
+                    <BudgetLine bot={bot} />
+                    <TrailingCards except={live.drawsCards} />
+                    {live.foot}
+                  </QuoteNavigation>
+                </MessageFilesProvider>
               </FollowingContext.Provider>
               {/* Where this view is in the task's transcript: never drawn, never read. */}
               <span hidden ref={mark} />
