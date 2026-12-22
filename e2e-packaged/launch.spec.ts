@@ -25,7 +25,7 @@ import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/app
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
-import { checkDictate } from "./dictate.ts";
+import { checkDictate, checkKeptDictate } from "./dictate.ts";
 import { debuggingPort } from "./desktop-driver.ts";
 import { computerLinkIdle } from "./first-run/computer.ts";
 import { quitWithin } from "./quit.ts";
@@ -718,7 +718,7 @@ test("F-143: the Mac app includes both computer executables and leaves the stage
   }
 });
 
-test("#3636: the Mac app includes its speech helper but offers no Dictate by default", async () => {
+test("#3636: the Mac app includes its speech helper, and a setup sandbox has no Dictate and never starts it", async () => {
   expect(
     await page.evaluate(
       () => "speech" in (window as unknown as { clawtrateHost: object }).clawtrateHost,
@@ -883,6 +883,19 @@ test("#3636: Dictate in a packaged Mac window keeps the draft on refusal, failur
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "dictate-")),
   );
   await withCopy(dir, ["--clawtrate-test-dictate"], () => {}, checkDictate);
+});
+
+test("#3636: Dictate left On is offered again after a relaunch, with no visit to Settings", async () => {
+  test.skip(process.platform !== "darwin", "Mac only");
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "dictate-kept-")),
+  );
+  await withCopy(
+    dir,
+    ["--clawtrate-test-dictate"],
+    (data) => writeFileSync(join(data, "dictate"), "on"),
+    checkKeptDictate,
+  );
 });
 
 /** Another launch, in its own sandbox, recorded and reaped even if the check fails. */

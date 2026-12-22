@@ -57,8 +57,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { watchLowPower } from "./low-power.ts";
-import { probe, type StartHelper } from "./dictate.ts";
-import { bindDictate } from "./dictate-window.ts";
+import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
+import { bindDictate, hideWhenAway } from "./dictate-window.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
@@ -231,8 +231,8 @@ let openedWith: string | null = null;
 app.on("ready", (_event, launch) => {
   if (typeof launch?.identifier === "string") openedWith = launch.identifier;
 });
-const speechShutdown = new AbortController();
-let speech: StartHelper | undefined;
+/** Dictate's helper, and the person's switch for it: read once at launch, off until they turn it on. */
+let speech: { start: StartHelper; choice: ReturnType<typeof dictateSwitch> } | undefined;
 let dictation: ReturnType<typeof bindDictate> | undefined;
 let endingSession = false;
 let refreshMenuBar: (() => void) | undefined;
@@ -407,10 +407,12 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   if (speech) {
     dictation = bindDictate(
       win,
-      speech,
+      speech.start,
       stillAppPage,
       () => quitting || app.isHidden(),
-      async () => {}, // The sandbox never opens System Settings.
+      // The setup sandbox never opens System Settings.
+      SETUP.kind === "sandbox" ? async () => {} : (url) => shell.openExternal(url),
+      speech.choice,
     );
   }
   rememberWindowBounds(win, boundsPath);
@@ -897,9 +899,13 @@ async function startInterface(): Promise<void> {
       return { info, state, origin: originOf(state) };
     },
   );
-  const helper = sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate"));
-  if (helper && (await probe(helper, speechShutdown.signal))) {
-    speech = helper;
+  // Nothing starts the helper until a press of Dictate with the person's switch on.
+  const helper =
+    sandboxSpeech(process.platform, SETUP.kind, hasSwitch("clawtrate-test-dictate")) ??
+    macSpeech(realMac, process.resourcesPath);
+  if (helper) {
+    speech = { start: helper, choice: dictateSwitch(join(app.getPath("userData"), "dictate")) };
+    hideWhenAway(powerMonitor, () => dictation?.hide());
     // Hiding the entire app (Command-H) need not hide each window separately.
     const id = systemPreferences.subscribeLocalNotification(
       "NSApplicationDidHideNotification",
@@ -1310,6 +1316,7 @@ async function startInterface(): Promise<void> {
   if (quitting || firstWindow?.isDestroyed()) return;
   started = true;
   window = firstWindow;
+  dictation?.tell();
   ready.resolve();
   // At login: the window the person asked for meanwhile, the menu bar, or, with nothing to keep
   // working here, it goes, as the last window's close would.
@@ -1462,7 +1469,6 @@ app.on("before-quit", (event) => {
     computer?.close();
     menuItem.quit();
   }
-  speechShutdown.abort();
   dictation?.hide();
   // The engine stops with the app: asked first, its process ended only past the deadline. A
   // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
