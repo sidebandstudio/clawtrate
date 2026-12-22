@@ -301,6 +301,7 @@ packages/ui/src/setup/machine-icons.tsx draws three of Rune Icons' outline icons
 | Tailscale logo, from Rune Icons (https://github.com/Runeicons/runeicons)               | Tailscale                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
 | Anthropic logo, from Rune Icons (https://github.com/Runeicons/runeicons)               | Anthropic                                                | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
 | OpenCode logo, from Simple Icons (https://simpleicons.org)                             | OpenCode                                                 | `packages/ui/src/agent-logos.ts`              | CC0 1.0                                                            |
+| Codex logo in colour, from Lobe Icons (https://github.com/lobehub/lobe-icons)          | Codex                                                    | `packages/ui/src/assets/codex-color.svg`      | MIT                                                                |
 | Kiro logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)                     | Kiro                                                     | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
 | GitHub Copilot logo, from Lobe Icons (https://github.com/lobehub/lobe-icons)           | GitHub Copilot                                           | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
 | OpenClaw logo (https://github.com/openclaw/openclaw)                                   | OpenClaw                                                 | `packages/ui/src/agent-logos.ts`              | MIT                                                                |
@@ -448,6 +449,34 @@ Rune Icons lists this logo as published under CC0 1.0 (constants/brand-logos.ts)
 Source: https://simpleicons.org (simple-icons 16.38.1 (icons/opencode.svg), the same path Providers draws).
 
 Simple Icons distributes its icon paths under CC0 1.0. The mark remains its owner's, shown only to identify the program.
+
+### Codex logo in colour, from Lobe Icons
+
+Source: https://github.com/lobehub/lobe-icons (@lobehub/icons-static-svg 1.106.0 (icons/codex-color.svg), its shapes and colours unchanged, spacing only between path numbers).
+
+```text
+MIT License
+
+Copyright (c) 2023-present LobeHub
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ### Kiro logo, from Lobe Icons
 

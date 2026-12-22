@@ -1,4 +1,4 @@
-// The Clawtrate tools of Settings › Subscriptions and a bot's model: a bot lists the subscriptions
+// The Clawtrate tools of Settings › Providers and a bot's model: a bot lists the subscriptions
 // and their models, moves a bot to another agent, subscription or model, reads a subscription's
 // models again, and adds a named subscription. Each goes through the one engine command or call the
 // app's own button sends (`agents.look`, `bot.update`, `subscription.add`), changes only what it
@@ -153,7 +153,7 @@ function listed(context: ToolContext, programs: ToolPrograms): string {
     subscriptions: state.subscriptions(),
     bots: state.bots().filter((bot) => bot.status === "ready"),
   }));
-  // The agents the engine looks at here, as Settings › Subscriptions groups them.
+  // The agents the engine looks at here, as Settings › Providers groups them.
   const shown = subscriptions.filter(
     (each) => isOffered(each.agent) && agentRow(programs, each.agent) !== undefined,
   );
@@ -186,7 +186,8 @@ function listed(context: ToolContext, programs: ToolPrograms): string {
 export const listSubscriptions = defineTool({
   name: "list_subscriptions",
   description:
-    "Lists the subscriptions the bots can run on, as Settings › Subscriptions shows them, after " +
+    "Lists the subscriptions the bots can run on, as Settings › Providers (called " +
+    "Subscriptions in the iPhone app and older apps) shows them, after " +
     "the same look at the agents' programs: each one's agent, name and id, whether it is signed " +
     "in, the models it offers (each model's id, then its name) and the bots on it with their " +
     "models. Use its ids with set_bot_model and refresh_models.",
@@ -320,7 +321,7 @@ export const setBotModel = defineTool({
         : `${name} is ${signInWords(signIn, undefined)}, so ${bot.name} can't answer until ` +
           (opensSignIn(context, programs, subscription)
             ? "it is signed in: open its sign-in page with sign_in_agent."
-            : "the person signs it in from Settings › Subscriptions.");
+            : "the person signs it in from Settings.");
     return `${runsOn} ${ready}`;
   },
 });
@@ -411,7 +412,8 @@ export const addSubscription = defineTool({
   name: "add_subscription",
   description:
     "Adds a named subscription of claude (Claude Code) or codex (Codex), such as a work account " +
-    "beside the person's own, as Add a subscription in Settings › Subscriptions does: Clawtrate " +
+    "beside the person's own, as Add a subscription in Settings › Providers (called " +
+    "Subscriptions in the iPhone app and older apps) does: Clawtrate " +
     "makes a new, empty folder for its sign-in. Use it only when the person asks for one, once a " +
     "turn, in a turn their own message started. It isn't signed in yet: its answer says whether " +
     "to open its sign-in page with sign_in_agent in the same turn, where the person signs in, or " +
@@ -468,7 +470,7 @@ export const addSubscription = defineTool({
     if (added === undefined) return refuse(SUBSCRIPTION_REFUSALS.noSubscription);
     const signIn = opensSignIn(context, programs, added)
       ? `open its sign-in page now with sign_in_agent, agent ${added.agent} and subscription ${added.id}`
-      : "the person signs it in from Settings › Subscriptions";
+      : "the person signs it in from Settings";
     return (
       `Added ${nameOf(context, added, "inside")}, id ${added.id}, in a new, empty folder Clawtrate made ` +
       `for it. It isn't signed in yet: ${signIn}. No bot runs on it.`

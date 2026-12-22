@@ -77,7 +77,7 @@ export const subscriptionName = (
  */
 export function homeChangedLine(name: string, turn = false): string {
   const what = turn ? ", so this didn't run" : "";
-  return `${name}'s folder has moved or changed${what}. Confirm it under Subscriptions.`;
+  return `${name}'s folder has moved or changed${what}. Confirm it in Settings.`;
 }
 
 /**
@@ -655,7 +655,7 @@ export const ADD_UNDO_REFUSALS = {
   nothing: "There is nothing to undo.",
   inUse: (name: string) =>
     `${name} is signed in or a bot has run on it since, ` +
-    "so this can't be undone. Remove it in Settings › Subscriptions instead.",
+    "so this can't be undone. Remove it in Settings instead.",
 } as const;
 
 /**

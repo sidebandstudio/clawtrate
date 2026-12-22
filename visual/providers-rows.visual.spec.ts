@@ -112,10 +112,10 @@ async function openProviders(
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
-    .getByRole("button", { name: /^Subscriptions/ })
+    .getByRole("button", { name: /^Providers/ })
     .first()
     .click();
-  await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+  await expect(settings.locator("#b-section-title")).toHaveText("Providers");
   return settings;
 }
 
@@ -252,7 +252,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await keepCommands(page);
         await connection(page, "away");
       });
-      await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       expect(await namedLooks(page)).toBe(0);
       await connection(page, "welcomed");
       await expect.poll(() => namedLooks(page)).toBe(1);
@@ -297,11 +297,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       // Another section and back, where the sections sit side by side: once more.
       if (size.phone) return;
       await settings
-        .getByRole("button", { name: /^Your plan/ })
+        .getByRole("button", { name: /^Usage/ })
         .first()
         .click();
       await settings
-        .getByRole("button", { name: /^Subscriptions/ })
+        .getByRole("button", { name: /^Providers/ })
         .first()
         .click();
       await expect

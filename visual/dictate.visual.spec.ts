@@ -918,7 +918,7 @@ test("#3636: where Dictate is a choice, it is offered only while its switch in S
   await expect(mic(page)).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: "Voice", exact: true }).click();
   const choice = settings.getByRole("switch", { name: "Dictate", exact: true });
   await expect(choice).toHaveAttribute("aria-checked", "false");
   await expect(choice).toHaveAccessibleDescription(
@@ -936,7 +936,7 @@ test("#3636: where Dictate is a choice, it is offered only while its switch in S
   // Nothing listened: turning it on asks for nothing.
   expect(await scripted(page)).toMatchObject({ listens: 0 });
   await page.keyboard.press("ControlOrMeta+,");
-  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: "Voice", exact: true }).click();
   await choice.click();
   await expect(choice).toHaveAttribute("aria-checked", "false");
   await escapeSettings(page);
@@ -956,7 +956,7 @@ for (const [name, choiceIs, said] of [
     await page.clock.resume();
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "General", exact: true }).click();
+    await settings.getByRole("button", { name: "Voice", exact: true }).click();
     const choice = settings.getByRole("switch", { name: "Dictate", exact: true });
     for (const text of said) {
       await choice.click();
@@ -971,7 +971,8 @@ test("#3636: Settings has no Dictate switch where Dictate is no choice", async (
   await expect(mic(page)).toBeVisible();
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  await settings.getByRole("button", { name: "General", exact: true }).click();
-  await expect(settings.getByRole("heading", { name: "General", level: 3 })).toBeVisible();
+  // Nothing else is under Voice, so it isn't listed.
+  await expect(settings.getByRole("button", { name: "General", exact: true })).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Voice", exact: true })).toHaveCount(0);
   await expect(settings.getByRole("switch", { name: "Dictate" })).toHaveCount(0);
 });

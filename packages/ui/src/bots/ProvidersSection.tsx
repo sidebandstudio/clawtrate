@@ -1,4 +1,4 @@
-// Settings › Subscriptions on the engine: every subscription the bots can run on, with its plan and
+// Settings › Providers on the engine: every subscription the bots can run on, with its plan and
 // how many bots are on it, a dot when it is signed in, amber when it is signed out, and the one new bots start on; and one
 // subscription's page, where new bots are started on it and a named one is renamed and removed, its
 // bots moved in the same write. One whose folder moved or changed says so, amber, in its row and on
@@ -29,6 +29,7 @@ import { LookAgain } from "./AccountChoices.tsx";
 import type { SectionView } from "./AccountsSection.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { StateDot } from "./parts.tsx";
+import { PROVIDERS_NAME } from "../settings-meta.ts";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
 import {
   addRefusedWords,
@@ -375,7 +376,7 @@ export function useProvidersSection({
       )}
     </div>
   );
-  return { title: W.section, back: toNav, body, foot: null };
+  return { title: PROVIDERS_NAME, back: toNav, body, foot: null };
 
   function openAdd() {
     setShown(null);
@@ -522,7 +523,7 @@ export function useProvidersSection({
           type="button"
           className="icon-button b-back"
           data-variant="quiet"
-          aria-label={`Back to ${W.section}`}
+          aria-label={`Back to ${PROVIDERS_NAME}`}
           onClick={() => go(null)}
         >
           <BackIcon />
@@ -816,7 +817,7 @@ export function useProvidersSection({
           type="button"
           className="icon-button b-back"
           data-variant="quiet"
-          aria-label={`Back to ${W.section}`}
+          aria-label={`Back to ${PROVIDERS_NAME}`}
           onClick={() => go(null)}
         >
           <BackIcon />

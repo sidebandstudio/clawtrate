@@ -1,4 +1,4 @@
-// Settings' frame (bots.md section 7): seven sections in their order, the pages one level down
+// Settings' frame (bots.md section 7): nine sections in their order, the pages one level down
 // with the section whose row opens them, what search finds, and how the pane moves between them.
 import { initialState, type ConnectionState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
@@ -8,13 +8,15 @@ import { gatewayRowName, gatewayTitle, machineName } from "../src/format.ts";
 import { gatewayWords, SETTINGS_PAGES, SETTINGS_SECTIONS, viewMove } from "../src/Settings.tsx";
 
 describe("Settings' sections", () => {
-  it("are seven, Accounts first, Advanced right after Updates (#3888), named as the iPhone app names Gateway and Usage", () => {
+  it("#4654: are nine, Notifications and Voice after Appearance, Advanced right after Updates (#3888)", () => {
     expect(SETTINGS_SECTIONS.map(([id, name]) => [id, name])).toEqual([
       ["accounts", "Accounts"],
       ["usage", "Usage"],
       ["gateway", "Gateway"],
       ["general", "General"],
       ["appearance", "Appearance"],
+      ["notifications", "Notifications"],
+      ["voice", "Voice"],
       ["updates", "Updates"],
       ["advanced", "Advanced"],
     ]);
@@ -23,7 +25,8 @@ describe("Settings' sections", () => {
   it("#3888: Advanced's search line names thinking, commands, credits and licenses, and General's no longer does", () => {
     const line = (id: string) => SETTINGS_SECTIONS.find(([each]) => each === id)?.[2];
     expect(line("advanced")).toBe("Thinking, commands, credits and licenses");
-    expect(line("general")).toBe("Long replies, notifications and quiet hours");
+    expect(line("general")).toBe("Long replies");
+    expect(line("notifications")).toBe("Notifications on this device, and quiet hours");
   });
 
   it("open their pages from a row of their own: the default model, credits and licenses", () => {
@@ -43,7 +46,7 @@ describe("Settings' sections", () => {
     expect(found("thinking")).toEqual(["advanced"]);
     expect(found("commands")).toEqual(["advanced"]);
     expect(found("credits")).toEqual(["advanced"]);
-    expect(found("quiet")).toEqual(["general"]);
+    expect(found("quiet")).toEqual(["notifications"]);
     expect(found("theme")).toEqual(["appearance"]);
     expect(found("dark")).toEqual(["appearance"]);
     expect(found("device access")).toEqual(["gateway"]);

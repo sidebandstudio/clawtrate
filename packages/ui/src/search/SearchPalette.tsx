@@ -43,12 +43,14 @@ import { withoutSaidErrors } from "../live.ts";
 import { railAge, railClock } from "../railTime.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
 import {
-  SETTINGS_SECTIONS,
   sectionNameOn,
   sectionsOn,
   type SettingsSection,
+  type SettingsShown,
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
+import { shownAccounts } from "../connections/AppAccess.tsx";
+import { computerUseShown } from "../settings/ComputerUsePage.tsx";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
@@ -95,7 +97,7 @@ export type SearchTarget =
   | { kind: "routine"; botId: string; id: string }
   | { kind: "file"; botId: string; path: string }
   | { kind: "theme"; id: string }
-  | { kind: "setting"; section: SettingsSection };
+  | { kind: "setting"; section: SettingsSection; row?: string };
 
 /** Bots whose files one batch searches. */
 const FILE_BATCH = 8;
@@ -224,25 +226,69 @@ const ENGINE_NAME_ONLY: ReadonlySet<SettingsSection> = new Set([
   "updates",
 ]);
 
+/** Settings' pages and rows that went by other words, found by them still, each at its row. */
+const FOUND_AT: ReadonlyArray<[string, SettingsSection, string | null]> = [
+  ["subscriptions", "accounts", null],
+  ["your plan", "usage", null],
+  ["app access", "access", null],
+  ["quiet hours", "notifications", "quiet-hours-switch"],
+  ["dictate", "voice", "dictate-switch"],
+  ["dictation", "voice", "dictate-switch"],
+  ["your phone", "gateway", "settings-your-phone"],
+  ["your iPhone", "gateway", "settings-your-phone"],
+];
+
+/** The row a section opens at for the words searched, when they are a row's old words. */
+export function settingRow(engine: boolean, section: SettingsSection, query: string) {
+  if (!engine && section === "gateway") return null;
+  return FOUND_AT.find(([word, at, row]) => at === section && row && findIn(word, query))?.[2];
+}
+
+const NONE_SHOWN: SettingsShown = {
+  access: false,
+  computerUse: false,
+  notifications: false,
+  voice: false,
+};
+
 /**
- * The Settings sections search offers, each with the line it shows and matches, if any, and the
- * other words it is found by. On the engine, Machines stands in the Gateway's place.
+ * The Settings sections search offers, as Settings lists them here, each with the line it shows
+ * and matches, if any, and the other words it is found by. On the engine, Computers stands in the
+ * Gateway's place.
  */
 export function settingEntries(
   engine: boolean,
+  shown: SettingsShown = NONE_SHOWN,
 ): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
-  if (!engine)
-    return SETTINGS_SECTIONS.map(([section, name, line]) =>
-      section === "general" ? [section, name, line, GENERAL_FOUND_BY] : [section, name, line],
+  const before = (section: SettingsSection) =>
+    FOUND_AT.filter(([, at]) => at === section && (engine || at !== "gateway")).map(
+      ([word]) => word,
     );
-  return sectionsOn(true).map(([section, name, line]) =>
+  if (!engine)
+    return sectionsOn(false, shown).map(([section, name, line]) =>
+      section === "general"
+        ? [section, name, line, GENERAL_FOUND_BY]
+        : [section, name, line, before(section)],
+    );
+  return sectionsOn(true, shown).map(([section, name, line]) =>
     section === "gateway"
-      ? [section, MACHINES_WORDS.name, MACHINES_WORDS.line, MACHINES_WORDS.foundBy]
+      ? [
+          section,
+          MACHINES_WORDS.name,
+          MACHINES_WORDS.line,
+          [...MACHINES_WORDS.foundBy, ...before(section)],
+        ]
       : [
           section,
           sectionNameOn(true, section, name),
-          ENGINE_NAME_ONLY.has(section) ? null : line,
-          section === "general" ? GENERAL_FOUND_BY : section === "allowed" ? ALLOWED_FOUND_BY : [],
+          ENGINE_NAME_ONLY.has(section) || line === "" ? null : line,
+          section === "general"
+            ? GENERAL_FOUND_BY
+            : section === "allowed"
+              ? ALLOWED_FOUND_BY
+              : section === "computer-use"
+                ? COMPUTER_USE_FOUND_BY
+                : before(section),
         ],
   );
 }
@@ -251,6 +297,8 @@ export function settingEntries(
 const GENERAL_FOUND_BY = ["time limit", "turn"];
 /** The button on an approval that puts a row there. */
 const ALLOWED_FOUND_BY = ["always allow"];
+/** What a bot's own settings call it, macOS's two permissions, and the button that pauses a bot. */
+const COMPUTER_USE_FOUND_BY = ["mac access", "screen recording", "accessibility", "take control"];
 
 /** The connection as a read's stamp, once an engine has welcomed it; else null. */
 const stampOf = (connection: ClawtrateState["connection"]): HelloStamp | null =>
@@ -934,6 +982,7 @@ export function SearchPalette({
 
   const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
 
+  const computerUse = computerUseShown(state);
   const groups = useMemo((): Group[] => {
     if (themeFilter !== null) {
       const filter = themeFilter.trim();
@@ -1116,7 +1165,13 @@ export function SearchPalette({
 
     if (routinesAsked) out.push(routinesGroup());
 
-    const settingRows: Row[] = settingEntries(state.connection.engine === true)
+    const engineHere = state.connection.engine === true;
+    const settingRows: Row[] = settingEntries(engineHere, {
+      access: engineHere && shownAccounts(state.connections?.accounts) !== null,
+      computerUse,
+      notifications: bridge.notifications !== undefined,
+      voice: bridge.speech?.choice !== undefined,
+    })
       .filter(
         ([, name, line, also = []]) =>
           findIn(name, query) ||
@@ -1135,7 +1190,10 @@ export function SearchPalette({
         first: <Marked text={name} query={query} />,
         ...(line === null ? {} : { second: line }),
         hint: "Open",
-        open: () => onOpen({ kind: "setting", section }),
+        open: () => {
+          const row = settingRow(engineHere, section, query);
+          onOpen({ kind: "setting", section, ...(row ? { row } : {}) });
+        },
       }));
     out.push({
       id: "settings",
@@ -1410,6 +1468,10 @@ export function SearchPalette({
     listedBotsNow,
     state.discovery,
     state.connection.engine,
+    state.connections?.accounts,
+    computerUse,
+    bridge.notifications,
+    bridge.speech?.choice,
     where,
     routinesAsked,
     tasks,

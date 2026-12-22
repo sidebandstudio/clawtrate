@@ -31,7 +31,7 @@ export interface ToolContext {
   readonly turnId?: string;
   readonly record: EngineRecord;
   /**
-   * The agents' programs on this computer, as Settings › Subscriptions reaches them: their looks,
+   * The agents' programs on this computer, as Settings › Providers reaches them: their looks,
    * sign-ins and the models they listed. Absent where the engine looks at none.
    */
   readonly programs?: ToolPrograms;

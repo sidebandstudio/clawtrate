@@ -2,6 +2,7 @@
 - region "Computers":
   - button "Back to settings"
   - heading "Computers" [level=3]
+  - button "Your iPhone"
   - button "This MacYour bots Your bots live here"
   - text: Running
   - button "studio Setup code · Connected"

@@ -1,6 +1,6 @@
 - status
 - region "Add a subscription":
-  - button "Back to Subscriptions"
+  - button "Back to Providers"
   - heading "Add a subscription" [level=3]
   - group "Add a subscription":
     - radiogroup "Agent":

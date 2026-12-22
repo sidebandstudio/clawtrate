@@ -180,7 +180,7 @@ export interface ToolEndpointOptions {
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
   google?: GoogleUse;
   record: EngineRecord;
-  /** The agents' programs, for the tools of Settings › Subscriptions; absent where none are looked at. */
+  /** The agents' programs, for the tools of Settings › Providers; absent where none are looked at. */
   programs?: ToolPrograms;
   /** The owner's apps that carry out a change to their computers, for the Computers tools. */
   computers?: ComputerRequests;
