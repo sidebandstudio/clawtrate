@@ -1,0 +1,25 @@
+- status
+- dialog "Get help":
+  - banner:
+    - heading "Get help" [level=2]
+    - button "Close"
+  - paragraph: These checks read what your bots' engine recorded and last saw of their programs. They ask no model anything, and send nothing anywhere else.
+  - list:
+    - listitem:
+      - text: "Problem: Clawtrate isn't connected to your bots' engine."
+      - button "About Clawtrate isn't connected to your bots' engine."
+      - button "Reconnect"
+  - status
+  - contentinfo:
+    - button "Check again"
+- main:
+  - heading "Clawtrate" [level=1]
+  - paragraph: Your agents, orchestrated.
+  - region "Couldn't start Clawtrate":
+    - heading "Couldn't start Clawtrate" [level=2]
+    - alert: Quit Clawtrate and open it again.
+    - group: Details
+    - button "Try again"
+    - button "Get help"
+    - link "Troubleshooting":
+      - /url: https://clawtrate.dev/docs/#troubleshooting
