@@ -44,6 +44,15 @@ const ask = (question: string, user = BEA) =>
     {},
     user,
   );
+/** What the engine needs to check a command on Discord's own word: every byte as it came. */
+const signedBy = ({ init }: { init: RequestInit }) => {
+  const headers = new Headers(init.headers);
+  return {
+    body: init.body,
+    signature: headers.get("x-signature-ed25519"),
+    timestamp: headers.get("x-signature-timestamp"),
+  };
+};
 const said = async (request: { path: string; init: RequestInit }) => {
   const answer = await world.post(request);
   return { status: answer.status, value: answer.ok ? await answer.json() : null };
@@ -144,7 +153,7 @@ describe("Discord", () => {
       kind: "message",
       text: "What's next?",
       audience: "private",
-      signed: { body: asked.init.body },
+      signed: signedBy(asked),
       reply: { token: TOKEN },
     });
     await send(engine, delivery, { as: "post", text: "first" });
@@ -171,9 +180,10 @@ describe("Discord", () => {
     expect(card.call).toBe(EDIT);
     expect(JSON.stringify(card.body.components)).toContain('"custom_id":"post card-1"');
     const press = { type: 3, data: { component_type: 2, custom_id: "post card-1" } };
-    expect((await said(command({}, press))).value).toEqual({ type: 6 });
+    const button = command({}, press);
+    expect((await said(button)).value).toEqual({ type: 6 });
     const pressed = await engine.seen("event", (one) => one.kind === "press");
-    expect(pressed).toMatchObject({ card: "card-1", press: "post" });
+    expect(pressed).toMatchObject({ card: "card-1", press: "post", signed: signedBy(button) });
     await send(engine, pressed, { as: "post", text: "the answer" });
     const post = answers().at(-1)!;
     expect(post.call).toBe(FOLLOW);
@@ -199,8 +209,10 @@ describe("Discord", () => {
       target_id: "9",
       resolved: { messages: { 9: message } },
     };
-    await world.post(command(data));
+    const asked = command(data);
+    await world.post(asked);
     expect(await engine.seen("event")).toMatchObject({
+      signed: signedBy(asked),
       kind: "ask",
       own: false,
       text: "look at this",

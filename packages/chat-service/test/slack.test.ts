@@ -1,5 +1,6 @@
 import type { ChatDelivery } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { EngineRoom, type Kept, type Parts, type RoomSocket } from "../src/handler.ts";
 import { createSlack, toSlackText, type SlackMethod } from "../src/slack.ts";
 import { LINES } from "../src/words.ts";
 import { engineKey } from "./stand-ins.ts";
@@ -382,6 +383,62 @@ describe("a post", () => {
     expect(world.slack.of("auth.revoke")).toHaveLength(1);
     expect(world.host.everything()).not.toMatch(/sign-in|sealed/);
     expect(await send("one")).toMatchObject({ value: { outcome: "failed", why: "not-linked" } });
+  });
+});
+
+describe("a removal", () => {
+  it("#4187: is confirmed to the engine, and again when it asks again", async () => {
+    const own = engineKey();
+    const engine = await world.engine({}, own);
+    const linkId = await world.link(engine);
+    expect(await engine.call({ kind: "end", linkId })).toMatchObject({ ok: true, value: null });
+    expect(world.host.everything()).not.toMatch(/link-1/);
+    // The first answer may have been lost with the socket.
+    const again = await world.engine({}, own);
+    expect(again.ready.links).toEqual([]);
+    expect(await again.call({ kind: "end", linkId })).toMatchObject({ ok: true, value: null });
+  });
+
+  it("#4187: is confirmed only once it is gone everywhere, and is seen through without the engine", async () => {
+    const store = new Map<string, unknown>([["link:link-1", { installationId: "slack:T0" }]]);
+    const told: string[] = [];
+    let reached = false;
+    const end = async (_: string, linkId: string) => {
+      if (!reached) throw new Error("away");
+      told.push(linkId);
+    };
+    const kept: Kept = {
+      get: <T>(key: string) => store.get(key) as T | undefined,
+      put: (key, value) => void store.set(key, value),
+      delete: (key) => void store.delete(key),
+      list: <T>(prefix: string) =>
+        [...store].filter(([key]) => key.startsWith(prefix)) as [string, T][],
+      wakeAt: () => {},
+    };
+    const answers: object[] = [];
+    const socket: RoomSocket = {
+      state: { id: "s", nonce: "", signed: true, at: 0 },
+      send: (text) => answers.push(JSON.parse(text)),
+      close: () => {},
+    };
+    const working: Promise<unknown>[] = [];
+    const parts = { now: Date.now, log: () => {}, installation: () => ({ end }) };
+    const room = new EngineRoom("engine", parts as unknown as Parts, {
+      kept,
+      background: (work) => void working.push(work),
+      sockets: () => [socket],
+    });
+    const ask = JSON.stringify({ t: "call", id: "c1", kind: "end", linkId: "link-1" });
+    await room.message(socket, ask);
+    expect(answers.at(-1)).toMatchObject({ ok: false });
+    expect(store.has("link:link-1")).toBe(false);
+    reached = true;
+    await room.wake();
+    await Promise.all(working);
+    expect(told).toEqual(["link-1"]);
+    expect([...store.keys()].filter((key) => key.includes("link-1"))).toEqual([]);
+    await room.message(socket, ask);
+    expect(answers.at(-1)).toMatchObject({ ok: true, value: null });
   });
 });
 

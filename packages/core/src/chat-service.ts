@@ -131,7 +131,11 @@ export type ChatCall =
       face: ChatFace;
     }
   | { t: "call"; id: string; kind: "face"; linkId: string; face: ChatFace }
-  /** Unlinked, or a request given up. The last link of an installation revokes its sign-in. */
+  /**
+   * Unlinked, or a request given up. The answer comes once the link is gone everywhere here, and the
+   * same for one that was gone already: ask again after a lost answer. The last link of an
+   * installation revokes its sign-in.
+   */
   | { t: "call"; id: string; kind: "end"; linkId: string }
   | { t: "call"; id: string; kind: "cancel"; request: string }
   | ChatSend;
@@ -187,6 +191,8 @@ export type ChatDelivery = ChatServicePlace & {
    * direct message, so those come without it and without `reply`.
    */
   signed?: { body: string; signature: string; timestamp: string };
+  /** What a Discord delivery without `signed` is. It is never a command or a press. */
+  unsigned?: "mention" | "direct";
 } & (
     | { kind: "message"; text: string; files: ChatServiceFile[] }
     /** "Ask" on one message. `own`: the linked person wrote it; else its words are a stranger's. */
