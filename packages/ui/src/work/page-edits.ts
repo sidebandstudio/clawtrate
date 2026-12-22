@@ -255,8 +255,9 @@ export type EditRun = {
   /** Its message's own id, once the send or the record has said it. */
   messageId: string | null;
   /**
-   * Its notes are held as sent. Not while its send was never confirmed: the person has them back,
-   * and it is only followed, in case it turns out to have arrived.
+   * Its notes are held as sent. Not while its send was never confirmed, or its answer can't be
+   * drawn: the person has them back, and it is only followed, in case it turns out to have
+   * arrived, or its answer comes back.
    */
   held: boolean;
   /** The page's versions from before the bot was given it. */
@@ -345,7 +346,9 @@ export function endEditRun(run: EditRun, outcome?: { kind: EditOutcome["kind"]; 
   tell();
 }
 
-function hold(run: EditRun, held: boolean) {
+/** Holds a request's notes, or gives them back. One whose notes the person has removed holds none. */
+function hold(run: EditRun, wanted: boolean) {
+  const held = wanted && listed.some((note) => run.notes.has(note.id));
   if (run.held === held) return;
   run.held = held;
   tell();
@@ -364,10 +367,12 @@ export function followEditRuns(shown: string, conversation: Conversation, reopen
  * One request, known by its ids and never by its words. It is applied once a page that answers it,
  * or a revision of that page, has started: a page from a turn its own message began or joined,
  * never a version made for anything else, and a revision by what it revises, never by where it
- * came. Its turn ending with no page that starts gives its notes back, and so does its turn ending
- * when the version drawn next is neither its answer nor a revision of it: that answer will never
- * be drawn. So does its message being neither waiting nor in the record: taken back before the bot
- * had it, or, in a long conversation opened much later, further back than what is loaded.
+ * came. The page's last version has to hold its edits too: an earlier one drawn because the last
+ * can't be read takes nothing the last hasn't. Its turn ending with no page that starts gives its
+ * notes back. So does its turn ending when the version drawn next doesn't hold its edits, but then
+ * it is still followed: an answer whose contents come back applies it. Its message being neither
+ * waiting nor in the record gives them back as well: taken back before the bot had it, or, in a
+ * long conversation opened much later, further back than what is loaded.
  */
 function follow(run: EditRun, shown: string, conversation: Conversation, reopened: boolean) {
   const { items, outbox } = conversation;
@@ -397,33 +402,33 @@ function follow(run: EditRun, shown: string, conversation: Conversation, reopene
       ? turn.id === joined && !((turn.startedAt ?? 0) > (asked.timestamp ?? Infinity))
       : turn.anchorItemId === asked.id,
   );
-  const answers = versionsIn(
+  const made = versionsIn(
     after.filter(({ runId }) => turns.some((turn) => turn.id === runId)),
     shown,
   ).filter((version) => !run.before.has(version));
-  // A page whose contents are gone for good is never drawn, as one that never started.
-  const drawable = answers.filter((version) => !failed.has(version) && !gone.has(version));
+  const answers = made.filter((version) => !failed.has(version));
+  const holds = (version: string | undefined) =>
+    version !== undefined && answers.some((answer) => follows(version, answer));
   const latest = versions.at(-1) ?? shown;
-  const begun = versionStarted(shown);
-  if (begun && drawable.some((answer) => follows(shown, answer)))
+  // The page's last version, and the one drawn when that one's contents are gone, as
+  // `InteractivePage` draws them: the last that hasn't failed, and the last there is to read.
+  const offered = versions.filter((version) => !failed.has(version));
+  const last = offered.at(-1);
+  const next = offered.filter((version) => !gone.has(version)).at(-1);
+  if (versionStarted(shown) && holds(shown) && holds(last))
     return endEditRun(run, { kind: "applied", latest });
   const over = turns.length
     ? !turns.some((turn) => isActive(turn.state))
     : activeRun(conversation as Transcript) === undefined;
-  if (over && drawable.length === 0)
-    return endEditRun(run, answers.length > 0 ? undefined : { kind: "no-page", latest });
-  // Its answers wait to be drawn only while the version drawn next is one of them, or revises one:
-  // the last that hasn't failed, as `InteractivePage` draws it.
-  const next = versions.filter((version) => !failed.has(version)).at(-1);
-  const coming =
-    next !== undefined && !gone.has(next) && drawable.some((answer) => follows(next, answer));
-  if (over && begun && !coming) return endEditRun(run);
+  if (over && answers.length === 0)
+    return endEditRun(run, made.length > 0 ? undefined : { kind: "no-page", latest });
+  if (over && !(holds(last) && holds(next))) return hold(run, false);
   hold(run, true);
 }
 
 /**
  * Versions that started, versions that stopped before they started, and versions whose contents
- * are gone for good, here, in this window.
+ * were gone when last read, here, in this window.
  */
 const started = new Set<string>();
 const failed = new Set<string>();
@@ -450,12 +455,13 @@ export function failVersion(version: string) {
   tell();
 }
 /**
- * A version whose contents the engine no longer keeps: a read of it will never work, so a request
- * it answers waits no more. A read that only failed this time is not this.
+ * What a read of a version found: its contents gone, so a request it answers waits no more, or
+ * there, also after they were gone. A read that only failed this time says neither.
  */
-export function goneVersion(version: string) {
-  if (gone.has(version)) return;
-  add(gone, version);
+export function goneVersion(version: string, isGone = true) {
+  if (gone.has(version) === isGone) return;
+  if (isGone) add(gone, version);
+  else gone.delete(version);
   tell();
 }
 
