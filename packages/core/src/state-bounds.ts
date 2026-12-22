@@ -2435,6 +2435,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
         8,
         object<NonNullable<WorkMachine["agents"]>[number]>()({ agent: ENUM, state: ENUM }),
       ),
+      bringing: FLAG,
     }),
   ),
   connections: object<ConnectionsState>()({

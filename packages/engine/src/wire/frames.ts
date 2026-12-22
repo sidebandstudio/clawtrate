@@ -2475,6 +2475,8 @@ export interface ConnectionAccess {
  */
 export interface ShellMachine extends DeviceSummary {
   agents?: { agent: BotAgent; state: Exclude<AgentState, "looking"> }[];
+  /** It brings its own engine's bots here now (`MachineHub.bringing`); absent from older engines. */
+  bringing?: true;
 }
 
 /**

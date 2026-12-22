@@ -116,3 +116,39 @@ test("#4491: a turn that changes, adds and removes files of a skill and leaves S
   expect(readFileSync(script, "utf8")).toBe("echo old\n");
   expect(statSync(script).mode & 0o777).toBe(0o755);
 });
+
+test("#4490: a skill a bot changes in one run, or a person changes after it, opens the next run a new session on the same conversation, and with none changed the session goes on", async () => {
+  const engine = await startRecordingEngine({ resumes: true });
+  let watching: Viewer | undefined;
+  try {
+    watching = await openViewer(engine.url);
+    const bot = await seedBot(engine.url, "Beacon");
+    const skill = join(engine.home, "bots", bot, "skills", "lights", "SKILL.md");
+    mkdirSync(join(skill, ".."), { recursive: true });
+    writeFileSync(skill, "Count the lights.\n");
+    const task = await openMain(watching, bot);
+    const runs = () => watching!.state().transcripts[task]?.runs.map(({ state }) => state);
+    let count = 0;
+    /** Runs one turn to its end, with `during` while it goes; what each session so far carries on. */
+    const run = async (during: () => void = () => {}) => {
+      count += 1;
+      await sendFrom(watching!, task, "wait");
+      await expect.poll(() => engine.waiting()).toBe(1);
+      during();
+      engine.release();
+      await expect.poll(runs).toEqual(Array(count).fill("completed"));
+      return engine.resumed;
+    };
+    const first = "conversation-1";
+    expect(await run()).toEqual([undefined]);
+    expect(await run()).toEqual([undefined]);
+    expect(await run(() => writeFileSync(skill, "Count them twice.\n"))).toEqual([undefined]);
+    expect(await run()).toEqual([undefined, first]);
+    writeFileSync(skill, "Count them once.\n");
+    expect(await run()).toEqual([undefined, first, first]);
+    expect(await run()).toEqual([undefined, first, first]);
+  } finally {
+    watching?.close();
+    await engine.stop();
+  }
+});
