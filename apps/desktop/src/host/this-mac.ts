@@ -506,7 +506,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       return;
     }
     const { device, client } = outcome;
-    const letGo = () => revokeDevice(client, device.id, REVOKE_WAIT_MS);
+    const letGo = () => revokeDevice(client, [device.id], REVOKE_WAIT_MS);
     if (before !== null) {
       const devices = await client.read("devices.list", {}).catch(() => null);
       if (devices === null) {
@@ -547,7 +547,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     status.joined = true;
     if (before === null) return client.stop();
     // Kept, so the one before it is let go of there.
-    await revokeDevice(client, before.device.id, REVOKE_WAIT_MS);
+    await revokeDevice(client, [before.device.id], REVOKE_WAIT_MS);
   };
 
   /** One look, and what follows from it: the session there is, a join, or an offer. */

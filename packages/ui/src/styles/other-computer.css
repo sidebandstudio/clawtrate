@@ -132,6 +132,26 @@
   overflow-wrap: anywhere;
 }
 
+.other-added {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 14px;
+}
+
+.other-added:has(p:empty) {
+  margin: 0;
+}
+
+div.other-added p {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+  overflow-wrap: anywhere;
+}
+
 .other-sheet .form-error {
   margin: 0 0 14px;
 }

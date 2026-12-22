@@ -8,6 +8,7 @@ import {
   loopbackHost,
   type AvatarChoice,
   type AvatarVariation,
+  type BotHome,
   type BridgeCommand,
   type ChatLinkDelivery,
   type ClawtrateState,
@@ -127,6 +128,16 @@ export const OTHER_WORDS = {
     `Clawtrate couldn't confirm an engine at ${address} on ${here}. Check that it's running. If it's on another computer, use that computer's address or SSH.`,
   /** What Switch says when it can't open a computer, as the sidebar says it. */
   cantOpen: (name: string) => `Couldn't open ${name}.`,
+  /**
+   * It was added and is kept, but its bots aren't here yet, so the app stays where it is: while
+   * they load; once it can't be reached, with Retry as in Computers; and once it ended the session,
+   * with Paste a setup code as on its page.
+   */
+  added: (name: string) => `${name} was added. Its bots are still loading.`,
+  addedOffline: (name: string) => `${name} was added, but it's offline now.`,
+  addedEnded: (name: string) =>
+    `${name} was added, but it's no longer connected. To use it again, paste a new setup code.`,
+  retry: "Retry",
   failed: (name: string) => `Couldn't connect to ${name}.`,
   /** When Try now can't start a fresh connection (saved details gone, or refused for good). */
   removeAndAddAgain: "Remove it and add it again with a new setup code.",
@@ -161,8 +172,76 @@ export function syncHold(
     : null;
 }
 
-/** What the sheet says went wrong: its line, and the reason under it when one was given. */
-export type SheetProblem = { line: string; reason?: string };
+/**
+ * What the sheet says went wrong: its line, and the reason under it when one was given. `added`:
+ * nothing did, and its code is used up; the bot home of the computer whose bots are still loading,
+ * which `AddedNote` draws as it goes on.
+ */
+export type SheetProblem = {
+  line: string;
+  reason?: string;
+  added?: { homeId: string; name: string };
+};
+
+/**
+ * What is said of a computer that was added while its bots weren't here yet, as its bot home is
+ * now, never as a failure to open it; null once its bots are here. `press`: the way on, which
+ * Computers offers too.
+ */
+export function addedNote(
+  home: BotHome | undefined,
+  name: string,
+): { line: string; press?: "retry" | "paste" } | null {
+  if (home === undefined) return { line: MACHINES_WORDS.gone(name) };
+  if (home.connected) return null;
+  if (home.ended) return { line: OTHER_WORDS.addedEnded(name), press: "paste" };
+  if (home.connecting) return { line: OTHER_WORDS.added(name) };
+  return { line: OTHER_WORDS.addedOffline(name), press: "retry" };
+}
+
+/**
+ * `addedNote`, with its button, of the computer called `name`; without one, empty. It is there
+ * before it is filled: a screen reader can skip a region that comes with its words. `onPasteCode`
+ * makes room for a new setup code.
+ */
+export function AddedNote({
+  home,
+  name,
+  onPasteCode,
+}: {
+  home: BotHome | undefined;
+  name: string | undefined;
+  onPasteCode?: () => void;
+}) {
+  const note = name === undefined ? null : addedNote(home, name);
+  return (
+    <div className="other-added" data-testid="added-note">
+      <p role="status">{note?.line}</p>
+      {note?.press === "retry" && home && <RetryHome homeId={home.id} name={name!} />}
+      {note?.press === "paste" && onPasteCode && (
+        <button type="button" className="button" data-size="sm" onClick={onPasteCode}>
+          {OTHER_WORDS.pasteCode}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Retry, as the computer's row in Computers has it. */
+function RetryHome({ homeId, name }: { homeId: string; name: string }) {
+  const bridge = useBridge();
+  return (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      aria-label={`${OTHER_WORDS.retry} ${name}`}
+      onClick={() => void bridge.send({ type: "retryBotHome", homeId })}
+    >
+      {OTHER_WORDS.retry}
+    </button>
+  );
+}
 
 /** Whether an address, with or without a port, is this computer's own. */
 function isOwnAddress(host: string): boolean {
@@ -200,7 +279,10 @@ export function connectProblem(
           : OTHER_WORDS.unreachable(answer.name, here),
       };
     case "added":
-      return { line: OTHER_WORDS.cantOpen(answer.name) };
+      return {
+        line: OTHER_WORDS.added(answer.name),
+        added: { homeId: answer.homeId, name: answer.name },
+      };
     case "failed":
       return {
         line: OTHER_WORDS.failed(answer.name),
@@ -921,7 +1003,8 @@ export function OtherComputerSheetProvider({
       setLeft(null);
       const done = (failed: SheetProblem | null) => {
         setAdding((now) => (now === held ? null : now));
-        if (again && failed && !shown.current) setLeft({ homeId: again.homeId, failed });
+        if (again && failed && !failed.added && !shown.current)
+          setLeft({ homeId: again.homeId, failed });
       };
       held.answer.then(
         (answer) => done(isConnected(answer) ? null : connectProblem(answer, here, again)),
@@ -1056,8 +1139,18 @@ export function ConnectOtherSheet({
       current = false;
     };
   }, [mine, here, again, onConnected, onClose]);
+  // Its bots came: the sheet closes, as it does on a code that connects.
+  const { botHomes } = useClawtrateState();
+  const added = problem?.added;
+  const addedHome = added && botHomes?.find((home) => home.id === added.homeId);
+  const loaded = addedHome?.connected === true;
+  useEffect(() => {
+    if (!loaded) return;
+    onConnected?.({ kind: "connected" });
+    onClose();
+  }, [loaded, onConnected, onClose]);
   const connect = () => {
-    if (read?.kind !== "read" || busy) return;
+    if (read?.kind !== "read" || busy || problem?.added) return;
     if (again && why.current !== null) return setProblem({ line: why.current });
     const name = computerAt(read.host);
     setProblem(null);
@@ -1089,6 +1182,7 @@ export function ConnectOtherSheet({
         text={text}
         read={read}
         problem={problem}
+        addedHome={addedHome}
         busy={busy}
         where={where}
         fieldId={fieldId}
@@ -1111,6 +1205,7 @@ export function ConnectOtherBody({
   text,
   read,
   problem,
+  addedHome,
   busy,
   where,
   fieldId,
@@ -1124,6 +1219,8 @@ export function ConnectOtherBody({
   text: string;
   read: OtherComputerRead | null;
   problem: SheetProblem | null;
+  /** The bot home of `problem.added`. */
+  addedHome?: BotHome | undefined;
   busy: boolean;
   where: boolean;
   fieldId: string;
@@ -1133,7 +1230,7 @@ export function ConnectOtherBody({
   onWhere: () => void;
   onClose: () => void;
 }) {
-  const ready = read?.kind === "read" && !busy;
+  const ready = read?.kind === "read" && !busy && !problem?.added;
   const shown =
     problem ?? (read && read.kind !== "read" ? { line: OTHER_WORDS.problems[read.kind] } : null);
   return (
@@ -1179,7 +1276,15 @@ export function ConnectOtherBody({
           {read.here ? OTHER_WORDS.leadsHere(read.host, here) : OTHER_WORDS.leadsTo(read.host)}
         </p>
       )}
-      {shown && (
+      <AddedNote
+        home={addedHome}
+        name={shown?.added?.name}
+        onPasteCode={() => {
+          onText("");
+          document.getElementById(fieldId)?.focus();
+        }}
+      />
+      {shown && !shown.added && (
         <div role="alert" data-testid="other-problem">
           <p className="form-error">{shown.line}</p>
           {shown.reason && <p className="other-fine">{shown.reason}</p>}
