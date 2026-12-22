@@ -469,7 +469,7 @@ describe("a request handed to a task of the same bot", () => {
     } as unknown as Handoff;
     const turn = { id: "turn", taskId: "child", stopRequested: false } as unknown as Turn;
     let made = 0;
-    const files = taskResult(state, handoff, turn, () => `new-${++made}`, undefined).map(
+    const files = taskResult(state, handoff, turn, () => `new-${++made}`, undefined, {}).map(
       ({ payload }) => payload.file as Frame,
     );
     const [b, b2, b3, sheet, sheet2] = files as [Frame, Frame, Frame, Frame, Frame];

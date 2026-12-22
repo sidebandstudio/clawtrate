@@ -123,6 +123,8 @@ export interface Joined {
   token: string;
   /** Left here and not yet confirmed there: `work` tells the home when it next reaches it. */
   leaving?: true;
+  /** The home's computer, as its engine named it in its welcome; none from an engine not told. */
+  name?: string;
 }
 
 export interface WorkState {
@@ -169,7 +171,7 @@ export const ASKED_TOO_MUCH =
   "The bot asked something too long to send to the engine it works for, so its turn was stopped.";
 /** Why a turn there ended when its program asked to change this computer's own work settings. */
 export const CHANGES_WORK =
-  "The machine stopped this run because it couldn't verify that the requested access was safe for its work settings.";
+  "The machine stopped this run because it couldn't verify that the requested access was safe for its work settings. What a bot may do there is set on that computer with clawtrate-engine work limit.";
 /** ...and of a turn, a steer or an answer its program wouldn't take. */
 export const PROGRAM_REFUSED = "The bot's program on the machine it works on didn't take that.";
 /** At most this many sessions run here for the home, on one link and in all. */
@@ -313,19 +315,25 @@ const realFolder = (folder: string): string | undefined => {
   }
 };
 
-/** A grant with no targets, or only part of one, can't rule out a change to this computer. */
+/**
+ * A grant with no targets, or only part of one, can't rule out a change to this computer. More
+ * access names every place it lets the program write: none for network or reading alone.
+ */
 function changesWork(settings: OwnSettings, action: RequestAction | undefined): boolean {
   if (action === undefined || action.kind === "tool") return false;
-  if (action.kind === "access") return true;
   settings.refresh();
   if (action.kind === "command") {
     return (
       !action.command?.trim() || settings.command(action.command, [settings.folder]) !== "none"
     );
   }
-  return (
-    !action.paths?.length ||
-    action.paths.some((path) => !path.trim() || path.includes("…") || settings.path(path))
+  const { kind, paths } = action;
+  if (paths === undefined || (kind !== "access" && paths.length === 0)) return true;
+  return paths.some(
+    (path) =>
+      !path.trim() ||
+      path.includes("…") ||
+      (kind === "access" ? settings.covers(path) : settings.path(path)),
   );
 }
 
@@ -511,8 +519,25 @@ const readSwitch = (home: string): Pick<WorkState, "on" | "limit"> => {
   return { on: kept?.on ?? false, limit: kept?.limit ?? null };
 };
 
-const readJoined = (home: string): Joined | undefined =>
-  readKept<Joined>(join(home, JOINED_FILE), isJoined);
+function readJoined(home: string): Joined | undefined {
+  const kept = readKept<Joined>(join(home, JOINED_FILE), isJoined);
+  // A name that doesn't read leaves the join as it is, unnamed.
+  if (kept?.name !== undefined && !isDeviceName(kept.name)) delete kept.name;
+  return kept;
+}
+
+/** Keeps the home's name as its engine says it now, while the join kept is still `joined`. */
+function rename(home: string, joined: Joined, name: string): void {
+  try {
+    locked(home, () => {
+      const kept = readJoined(home);
+      if (sameJoin(kept, joined) && kept!.name !== name)
+        writeKept(join(home, JOINED_FILE), { ...kept, name });
+    });
+  } catch {
+    // Unreadable, or busy: the next welcome names it.
+  }
+}
 
 /** What this computer keeps; switched off, at no limit and joined to nothing when it keeps nothing. */
 export function readWork(home: string): WorkState {
@@ -708,12 +733,14 @@ export async function joinHome(
       );
     }
     const { address, engineId, pin } = at;
+    const host = (answer.computer as Record<string, unknown> | undefined)?.host;
     const joined: Joined = {
       address,
       engineId,
       ...(pin !== undefined && { pin }),
       id: machine.id,
       token: machine.token,
+      ...(isDeviceName(host) && { name: host }),
     };
     try {
       prepareHome(home);
@@ -926,6 +953,8 @@ export function startWork(options: WorkOptions): Work {
         served: Served;
         /** The home said in its welcome that it takes a move of this computer's bots. */
         moves: boolean;
+        /** The home's version, as its welcome said it. */
+        version?: string;
       }
     | undefined;
   let wake = (): void => {};
@@ -1389,8 +1418,17 @@ export function startWork(options: WorkOptions): Work {
         // Every frame of work out passes here, as every one in passes above.
         const out = (body: object): void =>
           refusal(joined) === undefined ? sendWork(socket, body) : check();
+        const host = (frame.computer as Record<string, unknown> | undefined)?.host;
+        if (isDeviceName(host) && host !== joined.name) rename(home, joined, host);
         serving = serve(out, joined);
-        link = { socket, joined, leaving: false, served: serving, moves: frame.moves === true };
+        link = {
+          socket,
+          joined,
+          leaving: false,
+          served: serving,
+          moves: frame.moves === true,
+          ...(typeof frame.version === "string" && { version: frame.version }),
+        };
         const offered = [...agents]
           .filter(([kind]) => isOffered(kind))
           .map(([kind, adapter]) => [kind, adapter.capabilities()]);
@@ -1480,6 +1518,7 @@ export function startWork(options: WorkOptions): Work {
         parent,
         joinKey(joined),
         botIds,
+        linked.version,
       );
     },
     async open(asked, own = {}, link) {
@@ -1670,11 +1709,11 @@ export async function runWorkCommand(options: WorkCommandOptions): Promise<void>
     const [mode] = positionals as [string];
     if (mode !== "none" && !isMode(mode)) throw new Refusal(USAGE, "usage");
     setWork(home, { limit: mode === "none" ? null : mode });
-    return say(
-      mode === "none"
-        ? "A bot here may do as its own setting says."
-        : `The most a bot may do here: ${mode}.`,
-    );
+    if (mode === "none") return say("A bot here may do as its own setting says.");
+    say(`The most a bot may do here: ${mode}.`);
+    if (mode === "ask" || mode === "auto-edit")
+      say("A command you allow can still change anything on this computer.");
+    return;
   }
   if (verb === "join") {
     const given = values as Partial<Record<keyof typeof joining, string>>;

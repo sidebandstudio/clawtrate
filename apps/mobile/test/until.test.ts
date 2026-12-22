@@ -1,11 +1,12 @@
 // What a wait in the Simulator checks says when it runs out (#1218), and how screen reads
 // parse, retry and keep failure artifacts (#2015).
 
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  keepFailedScreen,
   parseLayout,
   saveScreen,
   screenText,
@@ -69,6 +70,57 @@ describe("whereAre", () => {
     expect(whereAre(new Map(), "bot-name-otto", "bot-time-otto")).toBe(
       "no bot-name-otto and no bot-time-otto",
     );
+  });
+});
+
+describe("keepFailedScreen", () => {
+  const check = `on the engine: F-043: on iPhone, a bot's effort changes ${"and changes ".repeat(30)}`;
+  const names = (dir: string) => readdirSync(dir, { recursive: true, encoding: "utf8" }).sort();
+
+  it("#1479: keeps one picture and the hierarchy of a failed check, with no credential in it", async () => {
+    const output = tempDir();
+    vi.stubEnv("CLAWTRATE_IOS_ENGINE_CREDENTIAL", "made-up-credential");
+    const pictures: string[] = [];
+    const saved = await keepFailedScreen(check, {
+      output,
+      takeScreenshot: (file) => {
+        pictures.push(file);
+        writeFileSync(file, "picture");
+      },
+      read: async () =>
+        `Waiting for driver\n${JSON.stringify({ attributes: { text: "made-up-credential" } })}`,
+    });
+    expect(pictures).toHaveLength(1);
+    expect(names(output).filter((name) => /\.(png|json)$/.test(name))).toEqual(
+      [saved.json, saved.png].sort(),
+    );
+    expect(saved.png).toMatch(
+      /^screen-reads\/screenshots\/failed-on-the-engine-f-043-[a-z0-9-]+\.png$/,
+    );
+    expect(readFileSync(join(output, saved.png!), "utf8")).toBe("picture");
+    expect(JSON.parse(readFileSync(join(output, saved.json!), "utf8"))).toEqual({
+      attributes: { text: "[redacted]" },
+    });
+  });
+
+  it("#1479: never fails itself: it keeps what there is when the picture or the read doesn't come", async () => {
+    const output = tempDir();
+    const fail = () => {
+      throw new Error("no answer");
+    };
+    const takeScreenshot = (file: string) => writeFileSync(file, "picture");
+    const read = async () => fail();
+    expect(await keepFailedScreen(check, { output, takeScreenshot, read })).toMatchObject({
+      png: expect.any(String),
+      json: null,
+    });
+    expect(
+      await keepFailedScreen(check, { output, takeScreenshot: fail, read: async () => "{}" }),
+    ).toMatchObject({ png: null, json: expect.any(String) });
+    expect(await keepFailedScreen(check, { output, takeScreenshot: fail, read })).toEqual({
+      png: null,
+      json: null,
+    });
   });
 });
 

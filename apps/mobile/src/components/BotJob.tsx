@@ -18,6 +18,7 @@ import { useRuntime } from "../runtime.ts";
 import { S } from "../theme/index.ts";
 import { Access } from "./Access.tsx";
 import { BotJobInput } from "./BotJobInput.tsx";
+import { KeyboardRoom } from "./KeyboardRoom.tsx";
 import { Button, Txt } from "./ui.tsx";
 
 type JobRead = { job: string | null; stamp: GatewayStamp };
@@ -157,35 +158,37 @@ export function BotJob({
               {value}
             </>
           )}
-          <BotJobInput
-            id="bot-job-field"
-            label={`What ${redact(bot.name)} is for`}
-            value={draft.text}
-            onChange={(job) => {
-              if (!current() || pending.current) return;
-              setDraft({ ...draft, text: job });
-              setProblem(null);
-            }}
-            editable={!busy}
-            autoFocus={!conflict}
-          />
-          {masked && (
-            <Txt color="text-muted" testID="bot-job-masked">
-              Part of it is hidden on this phone, so type all of what it's for again.
-            </Txt>
-          )}
-          {problem && problem !== JOB_CHANGED && (
-            <Txt color="danger" accessibilityRole="alert">
-              {problem}
-            </Txt>
-          )}
-          <Button
-            label="Save"
-            testID="bot-job-save"
-            onPress={() => void save()}
-            busy={busy}
-            disabled={busy || draft.text === initial}
-          />
+          <KeyboardRoom style={{ gap: S["space-2"] }}>
+            <BotJobInput
+              id="bot-job-field"
+              label={`What ${redact(bot.name)} is for`}
+              value={draft.text}
+              onChange={(job) => {
+                if (!current() || pending.current) return;
+                setDraft({ ...draft, text: job });
+                setProblem(null);
+              }}
+              editable={!busy}
+              autoFocus={!conflict}
+            />
+            {masked && (
+              <Txt color="text-muted" testID="bot-job-masked">
+                Part of it is hidden on this phone, so type all of what it's for again.
+              </Txt>
+            )}
+            {problem && problem !== JOB_CHANGED && (
+              <Txt color="danger" accessibilityRole="alert">
+                {problem}
+              </Txt>
+            )}
+            <Button
+              label="Save"
+              testID="bot-job-save"
+              onPress={() => void save()}
+              busy={busy}
+              disabled={busy || draft.text === initial}
+            />
+          </KeyboardRoom>
           <Button
             label="Cancel"
             disabled={busy}
