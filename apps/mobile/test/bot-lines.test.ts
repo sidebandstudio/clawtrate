@@ -487,7 +487,7 @@ describe("a bot's change to its effort or fast mode on iPhone", () => {
   });
 
   it("#4277: offers Undo only where the connection has manage, and none once undone, when the line says what is back", async () => {
-    // `canAdmin` is the connection's `manage` scope, which `bot.run-setting.undo` asks for.
+    // `canManage` is the connection's `manage` scope, which `bot.run-setting.undo` asks for.
     for (const line of [EFFORT, FAST])
       expect((await draw(line, stateWith(false))).buttons()).toEqual([]);
     const effort = await draw({ ...EFFORT, undone: true });
