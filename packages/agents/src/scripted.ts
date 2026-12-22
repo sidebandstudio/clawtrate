@@ -34,10 +34,14 @@ import { type BotRules, refusalText } from "./rules.ts";
 import { OpenWork } from "./settle.ts";
 
 export type ScriptStep =
-  /** One message, streamed piece by piece; the last piece ends its streaming. */
+  /**
+   * One message, streamed piece by piece; the last piece ends its streaming. With `found`, the
+   * last engine tool call's result text comes after the pieces, as an agent says what it found.
+   */
   | {
       readonly type: "say";
       readonly pieces: readonly string[];
+      readonly found?: true;
       readonly id?: string;
       readonly phase?: MessageEvent["phase"];
       readonly responseId?: string;
@@ -189,6 +193,8 @@ interface Turn {
   wake: (() => void) | null;
   /** The engine tool call in flight, ended with the turn. */
   calling: AbortController | null;
+  /** The last engine tool call's result text, or its failure's: what a `found` say says. */
+  found: string;
   /** The words of each steer no `heed` step has taken yet, in order. */
   steers: string[];
   /** Resumes a `heed` step waiting for a steer. */
@@ -260,6 +266,7 @@ class ScriptedSession implements AgentSession {
       asking: null,
       wake: null,
       calling: null,
+      found: "",
       steers: [],
       heeding: null,
     };
@@ -409,6 +416,7 @@ class ScriptedSession implements AgentSession {
       // The engine's ticket for this item, sent with this call alone: the engine marks the item.
       const ticket = server.ticket?.(turn.id, step.id);
       const result = await callTool(server, step.tool, input, calling.signal, ticket);
+      turn.found = result.text;
       if (result.isError) {
         this.#emitFor(turn, { ...item, status: "failed", detail: result.text });
       } else {
@@ -452,7 +460,8 @@ class ScriptedSession implements AgentSession {
   #say(turn: Turn, step: Extract<ScriptStep, { type: "say" }>) {
     turn.messages += 1;
     const id = step.id ?? `${turn.id}:message:${turn.messages}`;
-    const pieces = step.pieces.length > 0 ? step.pieces : [""];
+    const said = step.found ? [...step.pieces, turn.found] : step.pieces;
+    const pieces = said.length > 0 ? said : [""];
     let text = "";
     for (const [index, piece] of pieces.entries()) {
       if (this.#turn !== turn) return;

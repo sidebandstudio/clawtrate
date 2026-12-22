@@ -100,6 +100,7 @@ import {
 import { drawable, tileOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
 import { isNotAvailable, notAvailableWords } from "./NotAvailable.tsx";
+import { OTHER_WORDS } from "./OtherComputer.tsx";
 import {
   bindQuotes,
   editQuote,
@@ -126,6 +127,7 @@ import {
 } from "./work/reading-ask.ts";
 import { ThreadChipFace, ThreadLinksContext, ThreadStateFace } from "./ThreadLink.tsx";
 import { draggedThread } from "./thread-links.ts";
+import type { PageRequest } from "./work/InteractivePage.tsx";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -547,6 +549,7 @@ export function Composer({
   focusRef,
   addDraft,
   attachFiles,
+  pageRequest,
   limits,
   holding = null,
   canAnswer,
@@ -573,6 +576,8 @@ export function Composer({
   addDraft?: React.RefObject<AddDraft | null>;
   /** Attaches files through the same checks as "+" and paste: nothing is sent. */
   attachFiles?: React.RefObject<AttachFiles | null>;
+  /** Sends a page's edits as one message of this task, the draft left as it is (#3866). */
+  pageRequest?: React.RefObject<PageRequest | null>;
   /** What the gateway said one message may carry; Clawtrate's own ceilings until it has. */
   limits: SendLimits | null;
   /**
@@ -978,10 +983,13 @@ export function Composer({
   // On the engine the engine decides, by its running turn: a message sent now steers it, or waits
   // for a turn of its own. Only that one is offered, as on the iPhone.
   const decided = live?.steerable === undefined ? null : live.steerable ? "steer" : "queue";
+  // The engine keeps no message for later: while it is away, Send waits as a held chat's does,
+  // its reason on Send alone (`holding` is the chat's own, with its line).
+  const engineAway = engine && !connected && holding === null;
   const view: ComposerView = composerFor(transcript, {
     bot: bot.name,
     connected,
-    holding: holding !== null,
+    holding: holding !== null || engineAway,
     engine,
     canAnswer,
     wordsOnly:
@@ -1049,10 +1057,12 @@ export function Composer({
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent = holdsContent({ text, files, tokens, quotes, linked });
-  const ready = !bot.missingFolder && !refused && !uploading && !attaching && holding === null;
+  const ready =
+    !bot.missingFolder && !refused && !uploading && !attaching && holding === null && !engineAway;
   const canSend = hasContent && ready;
   const refusalReason =
     holding ??
+    (engineAway ? OTHER_WORDS.away : null) ??
     (refused
       ? (linkRefused ??
         quotesRefused ??
@@ -1077,6 +1087,49 @@ export function Composer({
     for (const notice of notices)
       if (notice.title === STILL_IN_COMPOSER) onDismissNotice(notice.id);
   }, [notices, onDismissNotice]);
+
+  // A page's edits, applied (#3866): one message of this task, sent as Send sends one, with its
+  // notices, as a reply to the message of the version on screen. Whatever is in the field stays
+  // there for the person's next message.
+  useImperativeHandle(
+    pageRequest,
+    () =>
+      async ({ text: words, replyTo, sendId }) => {
+        if (!connected || bot.missingFolder || holding !== null || submitting.current) {
+          onNotice({
+            title: "Couldn't send these edits.",
+            reason:
+              "This conversation can't send a message right now. Apply them again in a moment.",
+          });
+          return null;
+        }
+        submitting.current = true;
+        try {
+          for (const listener of [...sentListeners]) listener(taskKey);
+          const { messageId } = await bridge.invoke({
+            type: "sendMessage",
+            key: taskKey,
+            text: words,
+            mode: "auto",
+            attachmentIds: [],
+            sendId,
+            ...(replyTo === undefined ? {} : { replyToId: replyTo }),
+          });
+          return { messageId };
+        } catch (error) {
+          // Sent, and no answer came: its row says so, and it may still turn out to have arrived.
+          if (unansweredSend(error)) return { messageId: null };
+          onNotice({
+            title: "Couldn't send these edits.",
+            reason: error instanceof Error ? error.message : String(error),
+          });
+          return null;
+        } finally {
+          submitting.current = false;
+        }
+      },
+    [connected, bot.missingFolder, holding, onNotice, bridge, taskKey],
+  );
 
   /**
    * The one send operation: Enter, Send and the menu all come here. The send
@@ -1111,8 +1164,8 @@ export function Composer({
         return;
       }
       if (!ready || (!hasContent && !quoteOnly)) {
-        // Waiting for the chat's own read: nothing is sent, and the draft stays as it is.
-        if (holding !== null) return;
+        // Waiting for the chat's own read or the engine: nothing is sent, and the draft stays.
+        if (holding !== null || engineAway) return;
         // A refused file already says why beside it; a file on its way says nothing else.
         if (hasContent && uploading && !refused)
           onNotice({
@@ -1405,6 +1458,7 @@ export function Composer({
       reading,
       ready,
       holding,
+      engineAway,
       hasContent,
       uploading,
       attaching,

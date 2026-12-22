@@ -40,7 +40,8 @@ export const SUBSCRIPTION_REFUSALS = {
 export const ELSEWHERE_REFUSALS = {
   otherBot: "On another computer, a bot can change only its own model.",
   noSubscription:
-    "That isn't a subscription's id. An agent's own is that agent's id, such as claude or codex.",
+    "On another computer, a bot runs only on an agent's own subscription, named by that agent's " +
+    "id, such as claude or codex.",
   noModel: "That model isn't on that subscription's list.",
 } as const;
 
@@ -221,7 +222,9 @@ export const setBotModel = defineTool({
     if (context.elsewhere && row?.id !== context.botId) return refuse(ELSEWHERE_REFUSALS.otherBot);
     if (row === undefined) return refuse(SUBSCRIPTION_REFUSALS.noBot);
     if (row.status !== "ready") return refuse(SUBSCRIPTION_REFUSALS.notReady);
-    if (to === undefined || !isOffered(to.agent)) return refuse(refusals.noSubscription);
+    // There a machine runs only its own sign-in of an agent: never one this engine named.
+    if (to === undefined || !isOffered(to.agent) || (context.elsewhere && !to.isDefault))
+      return refuse(refusals.noSubscription);
     // A bot that asks first stays on an agent the engine can hold to it (`canAskFirst` in
     // `agents/setup.ts`, as its row says): giving a bot more access is the person's press alone.
     const holds = to.agent === row.agent || agentRow(programs, to.agent)?.canAskFirst === true;

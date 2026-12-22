@@ -346,16 +346,18 @@ export interface BotResolver {
  * Answers how a ready bot runs, or undefined when the bot is not ready. Its instructions are the
  * text of its own files, with its memory: the person's profile in the folder `profile` too, when
  * this engine keeps one and the bot uses it, and the notes of the task it runs for. `rules`, the
- * engine's own, go with them. Its settings are `botSettingsOf`'s, which `current` answers again for
- * the runner to hold a setup to.
+ * engine's own, go with them; for a bot on another machine, `elsewhereRules` when given, which name
+ * only the tools it has there. Its settings are `botSettingsOf`'s, which `current` answers again
+ * for the runner to hold a setup to.
  */
 export function createBotResolver(options: {
   record: EngineRecord;
   botsRoot: string;
   rules: string;
+  elsewhereRules?: string;
   profile?: string;
 }): BotResolver & Required<Pick<BotResolver, "current" | "missing" | "preview">> {
-  const { record, botsRoot, rules, profile } = options;
+  const { record, botsRoot, profile } = options;
   const current = (botId: string) => record.view((state) => botSettingsOf(state, botId));
   /** A preview (`look` false) changes nothing: it takes no memory in and marks no folder gone. */
   const setupOf = (botId: string, taskId: string | undefined, look: boolean) => {
@@ -368,6 +370,7 @@ export function createBotResolver(options: {
     if (identity === "missing") return undefined;
     const elsewhere = worksElsewhere(row.worksOn);
     const shared = !elsewhere && profile !== undefined ? { profile } : {};
+    const rules = elsewhere ? (options.elsewhereRules ?? options.rules) : options.rules;
     let parts: ContextPart[];
     try {
       // What changed in its memory since the engine last looked is not this turn's.

@@ -424,7 +424,10 @@ export interface HandedFile {
 /** A file in a task: what a message shows of it. Its bytes are read with `task.file`. */
 export interface TaskFile {
   id: string;
-  /** The previous file handed over from that path, when a reply links a changed version. */
+  /**
+   * The previous file handed over from that path, when a reply links a changed version; for a
+   * page, the page of this task it revises, when the bot named one.
+   */
   updates?: string;
   name: string;
   type: string;
@@ -575,6 +578,23 @@ export type TaskLine =
       renameId: string;
       from: string;
       to: string;
+      undone: boolean;
+    }
+  /**
+   * `routine-changed`: the task's bot changed its own routine `checkInId`, named `name` then (one
+   * line, as a routine's name is): `paused`, `resumed`, its `schedule` or its `message` changed, or
+   * `removed`. `checkin.line.undo` naming this line's message puts it back while `changeId` is
+   * still the routine's last change; `undone` once it has. A removed one can be put back until
+   * `until`.
+   */
+  | {
+      kind: "routine-changed";
+      botId: string;
+      checkInId: string;
+      name: string;
+      change: RoutineChange;
+      changeId: string;
+      until?: number;
       undone: boolean;
     }
   /**
@@ -745,6 +765,10 @@ export interface RunsOnLine {
   model: string | null;
   effort: string | null;
 }
+
+/** What a bot's own change to its routine did, as its `routine-changed` line says. */
+export const ROUTINE_CHANGES = ["paused", "resumed", "schedule", "message", "removed"] as const;
+export type RoutineChange = (typeof ROUTINE_CHANGES)[number];
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
 export const LINE_SKILL_CHARS = 100;
@@ -2423,6 +2447,12 @@ export type ServerFrame =
        * ignores one, so an app offers a proposal's Turn on and Save change only after this.
        */
       proposalReceipts?: true;
+      /**
+       * A person's reply to a page gives the bot that page's id, and the bot's next page can name
+       * the one it revises. Without it a bot can't answer edits marked on a page with a revision of
+       * it, so an app offers marking them only after this.
+       */
+      pageRevisions?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** A paired manager can approve and revoke this Mac's computer use. */

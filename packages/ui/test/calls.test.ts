@@ -1,11 +1,18 @@
 // A task's calls in its chat: where each held call's row sits, which messages fold under it, and
 // what the row says.
-import type { TaskCall, TranscriptItem } from "@clawtrate/core";
+import {
+  initialState,
+  type ConnectionState,
+  type TaskCall,
+  type TranscriptItem,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
+import { canWrite } from "../src/access.ts";
 import {
   botAnswering,
   requestOpen,
   CALL_WORDS,
+  callOffer,
   callSubject,
   callTime,
   foldCalls,
@@ -231,5 +238,41 @@ describe("botAnswering", () => {
     expect(botAnswering("working", runs("completed"))).toBe(true);
     expect(botAnswering("listening", runs("completed"))).toBe(false);
     expect(botAnswering("listening", runs())).toBe(false);
+  });
+});
+
+describe("callOffer", () => {
+  const engine = (scopes: string[], change: Partial<ConnectionState> = {}): ConnectionState => ({
+    ...initialState.connection,
+    status: "connected",
+    engine: true,
+    calls: true,
+    gatewayId: "engine",
+    scopes,
+    canWrite: scopes.includes("operate"),
+    ...change,
+  });
+  /** Call on a task with a composer, `interactive` as the shell reads it. */
+  const offer = (connection: ConnectionState) =>
+    callOffer(connection, { interactive: canWrite(connection), elsewhere: false });
+
+  it("#4175: an engine owner's or operate device's Call stays, disabled with no words, while the connection is away", () => {
+    for (const scopes of [
+      ["read", "operate", "manage", "owner"],
+      ["read", "operate"],
+    ]) {
+      expect(offer(engine(scopes))).toEqual({ shown: true, disabled: false });
+      for (const status of ["reconnecting", "connecting", "disconnected"] as const)
+        expect(offer(engine(scopes, { status }))).toEqual({
+          shown: true,
+          disabled: true,
+          reason: null,
+        });
+    }
+  });
+
+  it("#4175: a read-only engine device has no Call, online or not", () => {
+    expect(offer(engine(["read"]))).toEqual({ shown: false });
+    expect(offer(engine(["read"], { status: "reconnecting" }))).toEqual({ shown: false });
   });
 });

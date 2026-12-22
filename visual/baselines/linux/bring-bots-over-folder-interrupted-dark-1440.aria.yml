@@ -6,18 +6,10 @@
   - list:
     - listitem:
       - heading "Bots" [level=2]
-      - button "Fold all bots"
       - 'button "Sort bots: Recent activity"'
       - button "Add a bot"
     - listitem:
-      - list "Bot list":
-        - listitem:
-          - button "main's chats" [expanded]
-          - button "main, primary bot": main
-          - button "New task with main"
-          - list "main's tasks":
-            - listitem:
-              - button "Main"
+      - strong: No bots
   - status
   - button "Routines"
   - button "This Mac, running."
@@ -26,8 +18,6 @@
 - region "Conversation":
   - status "Synced":
     - strong: Synced
-  - button "main, no task selected. Show details.": main
-  - button "Show work panel"
   - heading "Set up your first bot" [level=1]
   - button "Get started"
   - status: Connected

@@ -129,7 +129,7 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
  * The line a system message carries, as this build draws it; null for a kind it does not draw,
  * which is left out, never shown as its fallback text. A kind it draws is one case more here.
  */
-function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
+function drawnLine(line: NonNullable<Message["line"]>, messageId: string): EngineLine | null {
   switch (line.kind) {
     case "fresh-start":
       return { kind: line.kind, product: line.product, at: line.at };
@@ -178,6 +178,11 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
       if (setting === "job" && typeof line.job === "string")
         return { ...said, job: line.job, jobCut: line.jobCut === true };
       return said;
+    }
+    case "routine-changed": {
+      const { checkInId, name, change, until, undone } = line;
+      const kept = until === undefined ? {} : { until };
+      return { kind: line.kind, checkInId, messageId, name, change, ...kept, undone };
     }
     default:
       return null;
@@ -274,16 +279,21 @@ function buildTurnIndexes(
 }
 
 /**
- * The last call of its turn a bot message began after, as the engine counted them then
- * (`callsBefore`), never by its time. Undefined when no call came first, or where it began was not
- * kept.
+ * The last call of its turn a bot message, or a person's answer to its question, came after, as
+ * the engine counted them then (`callsBefore`), never by its time. Undefined when no call came
+ * first, or where it came was not kept.
  */
 function followsOf(
   callsByTurn: ReadonlyMap<string, readonly WorkItem[]>,
   message: Message,
 ): string | undefined {
   const before = message.callsBefore;
-  if (before === undefined || before === 0 || message.role !== "bot" || message.turnId === null)
+  if (
+    before === undefined ||
+    before === 0 ||
+    (message.role !== "bot" && message.answers === undefined) ||
+    message.turnId === null
+  )
     return undefined;
   return callsByTurn.get(message.turnId)?.[before - 1]?.id;
 }
@@ -431,7 +441,7 @@ function itemOf(
     return known;
   const role = ROLES[message.role] ?? "system";
   const bot = role === "assistant";
-  const line = message.line === null ? null : drawnLine(message.line);
+  const line = message.line === null ? null : drawnLine(message.line, message.id);
   const missedRun = missedLine(message);
   const sender = brief ? "bot" : senderOf(message);
   const item: TranscriptItem = {
@@ -454,7 +464,8 @@ function itemOf(
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
     ...(message.quotes && { quotes: message.quotes }),
-    ...(message.quotes && message.commandId && { idempotencyKey: message.commandId }),
+    ...((message.quotes || message.replyTo) &&
+      message.commandId && { idempotencyKey: message.commandId }),
     ...(message.replyTo === undefined ? {} : { replyTo: answered(message.replyTo) }),
     ...handedOf(message),
     ...(missedRun === null ? {} : { missedRun }),
@@ -669,7 +680,10 @@ function outgoing(
     error: null,
     attachments: attachmentsOf(message),
     ...(message.quotes && { quotes: message.quotes }),
-    ...(message.replyTo && { replyToId: message.replyTo.messageId }),
+    ...(message.replyTo && {
+      replyToId: message.replyTo.messageId,
+      ...(message.commandId && { idempotencyKey: message.commandId }),
+    }),
     ...(message.call && { callId: message.call.id }),
   };
 }
@@ -974,7 +988,7 @@ function staticFoldOf(
     if (from !== null) incoming.push(from);
     if (turn !== undefined && own) {
       outbox.push(outgoing(message, turn, answerOf(turnIndexes.requestByKey, message)));
-    } else if (message.line && drawnLine(message.line) === null) {
+    } else if (message.line && drawnLine(message.line, message.id) === null) {
       // A system line is drawn from its fields, in place: one of a kind this build does not draw
       // is left out (`drawnLine`).
       continue;

@@ -1311,6 +1311,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 78,
+    // What a bot's own change to a routine replaced, with that change's id, so the Undo on its line
+    // can put it back. A routine changed before has none, and its changes had no line.
+    sql: "ALTER TABLE check_ins ADD COLUMN undo_json TEXT;",
+  },
+  {
+    version: 79,
     // The agent's work item an approval is for, by the id its item carries, when the agent named
     // it (`AgentRequest.itemId`). Null on every request before, and on any whose agent named none.
     sql: "ALTER TABLE requests ADD COLUMN item_id TEXT;",

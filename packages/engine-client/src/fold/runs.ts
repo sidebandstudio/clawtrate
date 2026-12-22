@@ -43,10 +43,23 @@ const COMMAND_TOOL = "Bash";
 export const commandArgs = (item: WorkItem): { command: string } | null =>
   item.title.trim() === "" || item.title === COMMAND_TOOL ? null : { command: item.title };
 
+/** Claude Code's tool that reads a file: its item holds the file's path as its detail. */
+const READ_TOOL = "Read";
+
+/** The file a Claude Code read names: none once it failed, when its detail is its error. */
+const readPath = (item: WorkItem): string | null =>
+  item.kind === "tool_call" &&
+  item.title === READ_TOOL &&
+  item.status !== "failed" &&
+  typeof item.detail === "string" &&
+  item.detail !== ""
+    ? item.detail
+    : null;
+
 /**
  * The tool the screens read an item's line from (`lineOf`), and its arguments, by the item's kind:
- * a command is its command line, a file change its path, a search its query. Any other is drawn
- * as the call its title names.
+ * a command is its command line, a file change its path, a search its query, Claude Code's read
+ * the file it reads. Any other is drawn as the call its title names.
  */
 function callOf(item: WorkItem): { toolName: string | null; args: Record<string, unknown> } {
   switch (item.kind) {
@@ -56,8 +69,11 @@ function callOf(item: WorkItem): { toolName: string | null; args: Record<string,
       return { toolName: "edit", args: { path: item.title } };
     case "search":
       return { toolName: "web_search", args: { query: item.title } };
-    case "tool_call":
-      return { toolName: item.title, args: {} };
+    case "tool_call": {
+      if (item.title !== READ_TOOL) return { toolName: item.title, args: {} };
+      const path = readPath(item);
+      return { toolName: "read", args: path === null ? {} : { path } };
+    }
     default:
       return { toolName: null, args: {} };
   }
@@ -109,7 +125,11 @@ export function stepOf(
   startedTask: string | null = null,
 ): Step {
   const reasoning = item.kind === "thinking";
-  const detail = typeof item.detail === "string" && item.detail !== "" ? item.detail : null;
+  // A read's path is its argument, not what it said.
+  const detail =
+    typeof item.detail === "string" && item.detail !== "" && readPath(item) === null
+      ? item.detail
+      : null;
   const status = STEP_STATUS[item.status] ?? "unknown";
   const open = status === "running";
   const { toolName, args } =
