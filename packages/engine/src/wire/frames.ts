@@ -728,6 +728,12 @@ export type TaskLine =
       undone: boolean;
     }
   /**
+   * `asking-turned-off`: the person turned the task's bot's Ask before changes off, on the card it
+   * asked with (`AgentRequest.stopAsking`), from its next run. `by`: the owner, or a paired device
+   * the owner hasn't marked as theirs, by its name `device` when it has one. Nothing to undo.
+   */
+  | { kind: "asking-turned-off"; botId: string; by: "owner" | "device"; device?: string }
+  /**
    * `run-setting-changed`: the task's bot changed its own effort with `set_effort`, or turned its
    * own fast mode off with `set_fast_mode`, in the one `bot.update` the bot's settings send. It
    * keeps what was there (`from`) and what the change set (`to`). An effort's `from` is null where
@@ -1419,6 +1425,13 @@ export interface AgentRequest {
   textCut?: true;
   /** Only a connection that holds `owner` may allow it; any that may answer it may decline. */
   ownerOnly?: true;
+  /**
+   * The engine's own card of a bot that asks to turn its Ask before changes off: `asked`, or
+   * `changed` once a change to that setting made anywhere else closed it. Its `stop_asking` option
+   * turns it off, for a connection that may send `bot.update`; `decline` keeps it on. An app from
+   * before it draws a question with those two options.
+   */
+  stopAsking?: "asked" | "changed";
 }
 
 /**
@@ -2299,6 +2312,8 @@ export interface ShellAsking {
    * open then outlives a restart of the engine.
    */
   live?: true;
+  /** It asks to turn the bot's Ask before changes off. An app from before it ignores it. */
+  stopAsking?: true;
 }
 
 /**

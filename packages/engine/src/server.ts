@@ -682,6 +682,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           const declines = chosen === DECLINE || chosen === DECLINE_AND_STOP;
           if (request?.ownerOnly && !declines && !scopes.includes("owner"))
             return { t: "result", id, ok: false, reason: "not allowed" };
+          // Turning a bot's asking off is a change to its settings: whoever may send that may.
+          const settings = commandScope("bot.update");
+          if (request?.stopAsking && !declines && !(settings && scopes.includes(settings)))
+            return { t: "result", id, ok: false, reason: "not allowed" };
           const permission = request?.action?.computer;
           const mayGrant =
             scopes.includes("owner") || (options.macComputer && scopes.includes("manage"));
@@ -697,7 +701,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ? { ...payload, startedBy: deviceId ?? null }
           : kind === "bot.relocate"
             ? { ...payload, there: thereNow(payload.worksOn) }
-            : payload;
+            : kind === "request.answer"
+              ? { ...payload, device: deviceId === undefined ? undefined : devices.name(deviceId) }
+              : payload;
       // Who sends it, as this connection proves: what it may do, and whether it is the original
       // owner's own, by their credential or a device they marked as theirs. A repeat of an earlier
       // command keeps who sent that one.

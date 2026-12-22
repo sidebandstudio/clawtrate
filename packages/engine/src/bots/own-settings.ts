@@ -3,7 +3,8 @@
 // change is said in a line in its task (`bot-setting-changed`) with Undo; what was there before is
 // kept in the record (`setting_changes`), never sent. Turning Ask before changes on is one commit
 // with its line, and only on an agent the engine can hold to it. Turning it off gives the bot more
-// access: only the person does it, with its switch in the bot's settings.
+// access: only the person does it, with its switch in the bot's settings or on the card the bot asks
+// with (`stop-asking.ts`).
 import { randomUUID } from "node:crypto";
 import { BotError, asMessage } from "./files.ts";
 import { isBotFileWrite, readBotFile, writeBotFile } from "./index.ts";
@@ -116,7 +117,7 @@ function changed(
 }
 
 /** The bot's `bot.update` of its permissions to `permissions`, as its switch in Settings sends it. */
-const permissionsTo = (
+export const permissionsTo = (
   state: Parameters<Decider>[0],
   command: Command,
   botId: string,
