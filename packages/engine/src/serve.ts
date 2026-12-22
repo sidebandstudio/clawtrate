@@ -421,21 +421,22 @@ async function askCode(
       "The engine couldn't confirm that the computer's administrator ran this. No code was made.",
       "not-administrator",
     );
-  const remove = writeProof(challenge, options.proofFolder);
-  if (remove === undefined) throw unconfirmed();
   // The person can't remove a file root left in /tmp, so none stays when `pair` is ended.
+  let remove: (() => void) | undefined;
   const ended = (signal: NodeJS.Signals) => {
-    remove();
+    remove?.();
     process.kill(process.pid, signal);
   };
   for (const signal of ENDS) process.once(signal, ended);
   try {
+    remove = writeProof(challenge, options.proofFolder);
+    if (remove === undefined) throw unconfirmed();
     return await ask(where, { ...request, admin: challenge }, (reason) =>
       reason === "not-administrator" ? unconfirmed() : refused(reason),
     );
   } finally {
+    remove?.();
     for (const signal of ENDS) process.off(signal, ended);
-    remove();
   }
 }
 
