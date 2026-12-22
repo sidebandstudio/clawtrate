@@ -179,6 +179,20 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         return { ...said, job: line.job, jobCut: line.jobCut === true };
       return said;
     }
+    case "run-setting-changed": {
+      // The words name the levels the effort menu showed; what Undo puts back stays the engine's.
+      const { botId, changeId, setting, undone } = line;
+      if (line.setting === "fast") return { kind: line.kind, botId, changeId, setting, undone };
+      return {
+        kind: line.kind,
+        botId,
+        changeId,
+        setting,
+        from: line.fromShown,
+        to: line.to,
+        undone,
+      };
+    }
     case "routine-changed": {
       const { checkInId, name, change, until, undone } = line;
       const kept = until === undefined ? {} : { until };

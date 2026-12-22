@@ -1300,6 +1300,67 @@ describe.each(ROWS)(
   },
 );
 
+// A bot's own change to how hard it thinks, or its fast mode turned off, leaves a line no released
+// app draws: each leaves it out, in a snapshot and live, as its Undo marks it, and draws the rest
+// of the conversation as before.
+describe.each(ROWS)(
+  "$tag, given the line of a bot's own change to its effort or fast mode",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#3873: leaves the effort and fast mode lines out in a snapshot and live, throws nothing, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const db = new DatabaseSync(e.path);
+      const listed = { isDefault: true, efforts: ["low", "medium", "high"], defaultEffort: null };
+      db.prepare(
+        "INSERT INTO subscription_state (subscription_id, models_json, models_at) VALUES (?, ?, 1)",
+      ).run("codex", JSON.stringify([{ id: "gpt", name: "GPT", fast: true, ...listed }]));
+      db.close();
+      e.ok("bot.update", { botId: "ada", model: "gpt", effort: "medium", fast: true });
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      /** A turn in which the bot makes one change to its own effort or fast mode. */
+      const turn = (text: string, change: Record<string, unknown>) => {
+        e.ok("message.send", { taskId, text });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        const made = e.ok("bot.run-setting.change", { botId: "ada", taskId, ...change });
+        e.ok("turn.end", { turnId: id, status: "finished" });
+        return made.receipt.commandId;
+      };
+      /** The task's messages as the engine holds them: the lines, and every other. */
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const line = (each: (typeof messages)[number]) => each.line?.kind === "run-setting-changed";
+        return {
+          lines: messages.filter(line).map((each) => each.id),
+          rest: messages.filter((each) => !line(each)).map((each) => each.id),
+        };
+      };
+      const harder = turn("Think harder", { setting: "effort", effort: "high" });
+      expect(held().lines).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(kept.history).toEqual(held().rest);
+
+      // Live, as Undo marks the first line and the bot leaves another.
+      e.ok("bot.run-setting.undo", { botId: "ada", changeId: harder });
+      turn("Not so fast", { setting: "fast" });
+      expect(held().lines).toHaveLength(2);
+      // An ordinary message after it: once the app has that one, it has been sent the line too.
+      e.ok("message.send", { taskId, text: "Thanks" });
+      e.ok("turn.begin", { turnId: e.turns(taskId).at(-1)!.id, subscriptionId: "codex" });
+      const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A bot's own change to its routine leaves a line no released app draws: each leaves it out, in a
 // snapshot and live, as its Undo marks it, and draws the rest of the conversation as before.
 describe.each(ROWS)(

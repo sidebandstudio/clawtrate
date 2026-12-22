@@ -1079,6 +1079,16 @@ const engineLine = union<EngineLine, "kind">("kind")({
     jobCut: FLAG,
     undone: FLAG,
   }),
+  // Its levels are efforts, as a move's line keeps them.
+  "run-setting-changed": object<Extract<EngineLine, { kind: "run-setting-changed" }>>()({
+    kind: ENUM,
+    botId: ID,
+    changeId: ID,
+    setting: ENUM,
+    from: LINE_EFFORT,
+    to: LINE_EFFORT,
+    undone: FLAG,
+  }),
 });
 const briefSource = union<BriefSource, "kind">("kind")({
   task: object<Extract<BriefSource, { kind: "task" }>>()({

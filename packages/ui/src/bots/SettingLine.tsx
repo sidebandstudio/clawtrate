@@ -1,13 +1,14 @@
 // On the engine, a change a bot made with its Clawtrate tools to what Settings holds, in place in
 // its task, drawn as its own rename is (`OwnRenameLine`): a bot moved to another agent,
 // subscription or model, with Undo that names what it puts back; a subscription it signed in or
-// whose models it read again, which has nothing to undo; and a change to its own job, instructions
-// or Ask before changes, with Undo. The words are the shared ones (`engine-lines.ts`), the phone's
-// too.
+// whose models it read again, which has nothing to undo; a change to its own job, instructions or
+// Ask before changes, with Undo; and a change to how hard it thinks or its fast mode turned off,
+// with Undo. The words are the shared ones (`engine-lines.ts`), the phone's too.
 import { gatewayStamp, type EngineLine } from "@clawtrate/core";
 import { useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import {
+  runSettingLineWords,
   runsOnLineWords,
   runsOnUndoWords,
   settingJobWords,
@@ -102,15 +103,16 @@ export function SubscriptionLine({
 
 /**
  * A bot's change to its own settings from its chat (#4094): its job, with the new job in grey under
- * the line, its instructions, or Ask before changes. Undo, while this connection may change bots,
- * puts back what was there; once the record says so, the line says what it did, on every device. A
- * refusal is said after the line, and Undo goes.
+ * the line, its instructions, or Ask before changes; or how hard it thinks, or its fast mode turned
+ * off (#3873). Undo, while this connection may change bots, puts back what was there; once the
+ * record says so, the line says what it did, on every device. A refusal is said after the line, and
+ * Undo goes.
  */
 export function SettingLine({
   line,
   bot,
 }: {
-  line: Extract<EngineLine, { kind: "bot-setting-changed" }>;
+  line: Extract<EngineLine, { kind: "bot-setting-changed" | "run-setting-changed" }>;
   bot: string;
 }) {
   const bridge = useBridge();
@@ -126,7 +128,7 @@ export function SettingLine({
     setPressed({ changeId, refused: null });
     bridge
       .invoke({
-        type: "undoBotSetting",
+        type: line.kind === "run-setting-changed" ? "undoRunSetting" : "undoBotSetting",
         botId: line.botId,
         changeId,
         stamp: gatewayStamp(state.connection),
@@ -140,8 +142,14 @@ export function SettingLine({
           }),
       );
   };
-  const words = settingLineWords(line, bot, shows.undoing);
-  const job = line.undone || shows.undoing ? null : settingJobWords(line);
+  const words =
+    line.kind === "run-setting-changed"
+      ? runSettingLineWords(line, bot, shows.undoing)
+      : settingLineWords(line, bot, shows.undoing);
+  const job =
+    line.kind === "run-setting-changed" || line.undone || shows.undoing
+      ? null
+      : settingJobWords(line);
   return (
     <section
       className="c-composer-note name-line engine-note made-line"

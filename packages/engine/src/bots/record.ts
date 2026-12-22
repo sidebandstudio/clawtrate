@@ -156,6 +156,11 @@ export interface BotView {
    * sequence that change was recorded at.
    */
   runsOnLine(changeId: string): { messageId: string; sequence: number } | undefined;
+  /**
+   * The message whose line is a bot's own change `changeId` of its effort or fast mode, and the
+   * sequence that change was recorded at.
+   */
+  runSettingLine(changeId: string): { messageId: string; sequence: number } | undefined;
 }
 
 type Row = Record<string, unknown>;
@@ -287,6 +292,22 @@ export const toShellBot = (row: BotRow): ShellBot => {
 };
 
 export function botView(db: DatabaseSync, botsRoot?: string): BotView {
+  /** The message whose line of `kind` is the change `changeId`, and when it was recorded. */
+  const changeLine = (kind: string, changeId: string) => {
+    // The change's own receipt says when it was recorded: receipts outlive pruned events.
+    const row = db
+      .prepare(
+        `SELECT m.id, r.result_sequence FROM messages m
+           JOIN receipts r ON r.command_id = ?
+         WHERE m.line_json IS NOT NULL
+           AND json_extract(m.line_json, '$.kind') = ?
+           AND json_extract(m.line_json, '$.changeId') = ?`,
+      )
+      .get(changeId, kind, changeId);
+    return row === undefined
+      ? undefined
+      : { messageId: String(row.id), sequence: Number(row.result_sequence) };
+  };
   return {
     bot(id) {
       const row = db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE id = ?`).get(id);
@@ -317,19 +338,10 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
         : { messageId: String(row.id), taskId: String(row.task_id) };
     },
     runsOnLine(changeId) {
-      // The change's own receipt says when it was recorded: receipts outlive pruned events.
-      const row = db
-        .prepare(
-          `SELECT m.id, r.result_sequence FROM messages m
-             JOIN receipts r ON r.command_id = ?
-           WHERE m.line_json IS NOT NULL
-             AND json_extract(m.line_json, '$.kind') = 'runs-on-changed'
-             AND json_extract(m.line_json, '$.changeId') = ?`,
-        )
-        .get(changeId, changeId);
-      return row === undefined
-        ? undefined
-        : { messageId: String(row.id), sequence: Number(row.result_sequence) };
+      return changeLine("runs-on-changed", changeId);
+    },
+    runSettingLine(changeId) {
+      return changeLine("run-setting-changed", changeId);
     },
     keptCommands(id) {
       const row = db.prepare("SELECT commands_json, commands_under FROM bots WHERE id = ?").get(id);

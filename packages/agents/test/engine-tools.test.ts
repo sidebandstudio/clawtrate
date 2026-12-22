@@ -123,6 +123,25 @@ describe("a card for one of the engine's tools", () => {
     );
   });
 
+  it("#3873: names the bot whose effort changes and the level as the effort menu names it", () => {
+    expect(engineToolPrompt("set_effort", { effort: "high" }, { botName: "Pip" })).toBe(
+      "Change how hard Pip thinks: High",
+    );
+    expect(engineToolPrompt("set_effort", { effort: "xhigh" }, { botName: "Pip" })).toBe(
+      "Change how hard Pip thinks: Xhigh",
+    );
+    // The longest level a model's list may name is said whole, so no two read the same.
+    const long = "x".repeat(100);
+    expect(engineToolPrompt("set_effort", { effort: long }, { botName: "Pip" })).toBe(
+      `Change how hard Pip thinks: X${long.slice(1)}`,
+    );
+    // Without the engine's words, the bot is "it"; with no level, none is said.
+    expect(engineToolPrompt("set_effort", { effort: "low" })).toBe(
+      "Change how hard it thinks: Low",
+    );
+    expect(engineToolPrompt("set_effort", {})).toBe("Change how hard it thinks");
+  });
+
   it("says which task of its own a turn's later start_task is", () => {
     const ordinals = [1, 2, 3, 4, 5, 11, 12, 13, 21, 22, 23, 101, 111].map(ordinal);
     expect(ordinals).toEqual(
@@ -205,6 +224,7 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
   list_routines: {},
   pause_routine: { routine_id: "routine-1" },
   remove_routine: { routine_id: "routine-1" },
+  set_fast_mode: { on: false },
 };
 
 /** Asking, with the engine's server given at launch; the events it raises. */
@@ -216,6 +236,10 @@ function asking(server: string | null = SERVER, ask = true, card?: EngineToolCar
     asks: new Asks((event) => events.push(event), ask, undefined, undefined, engine),
   };
 }
+
+/** The engine's words for the calling bot's own effort, as it is called now: Pip. */
+const PIP: EngineToolCard = (tool, input) =>
+  tool === "set_effort" ? engineToolPrompt(tool, input, { botName: "Pip" }) : undefined;
 
 /** The engine's words for a message to the bot first made as Scout, now called Helper. */
 const HELPER: EngineToolCard = (tool, input) =>
@@ -282,6 +306,32 @@ describe("in ask, Claude Code's permission callback", () => {
     ).toMatchObject({
       prompt: 'Message "Nobody": Check the build',
     });
+  });
+
+  it("#3873: an asking bot's change to its own effort asks, naming it and the level, and turning fast mode off doesn't", async () => {
+    const options = (tool: string) => ({ title: title(tool) });
+    for (const effort of ["high", "low"]) {
+      const raised = await decided(
+        asking(SERVER, true, PIP),
+        named("set_effort"),
+        { effort },
+        options("set_effort"),
+      );
+      expect(raised).toMatchObject({
+        kind: "approval",
+        prompt: `Change how hard Pip thinks: ${effort === "high" ? "High" : "Low"}`,
+      });
+    }
+    const off = asking(SERVER, true, PIP);
+    expect(
+      await decided(off, named("set_fast_mode"), { on: false }, options("set_fast_mode")),
+    ).toBe("allowed");
+    expect(off.events).toEqual([]);
+    // A bot that doesn't ask gets no card for either.
+    const full = asking(SERVER, false, PIP);
+    expect(await decided(full, named("set_effort"), { effort: "high" })).toBe("allowed");
+    expect(await decided(full, named("set_fast_mode"), { on: false })).toBe("allowed");
+    expect(full.events).toEqual([]);
   });
 
   it("asks with words for a tool of the engine's server on neither list", async () => {

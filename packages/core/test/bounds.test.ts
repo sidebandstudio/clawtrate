@@ -272,6 +272,30 @@ it("#4202: a line of a bot's own job keeps the engine's 300 characters whole, wh
   }
 });
 
+it("#3873: a line about a bot's own effort or fast mode keeps its 100-character levels whole", () => {
+  for (const each of ["e", '"', "\\"]) {
+    const level = each.repeat(100);
+    const effort = {
+      kind: "run-setting-changed",
+      botId: "pip",
+      changeId: "change",
+      setting: "effort",
+      from: level,
+      to: level,
+      undone: false,
+    };
+    const fast = {
+      kind: "run-setting-changed",
+      botId: "pip",
+      changeId: "change-2",
+      setting: "fast",
+      undone: true,
+    };
+    const kept = enforce(TRANSCRIPT, { items: [{ engineLine: effort }, { engineLine: fast }] });
+    expect(kept.items.map((item) => item.engineLine)).toEqual([effort, fast]);
+  }
+});
+
 it("#3612: retaining a missed run keeps an 80-character name with multi-code-point emoji", () => {
   const name = "👍🏽".repeat(80);
   const missedRun = {

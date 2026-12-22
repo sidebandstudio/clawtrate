@@ -56,6 +56,7 @@ import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
 import { renameBot } from "./rename-bot.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
+import { RUN_SETTING_TOOLS, setEffort } from "./run-settings.ts";
 import { ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
@@ -108,6 +109,7 @@ export const TOOLS: readonly Tool[] = [
   setJob,
   setInstructions,
   setAsking,
+  ...RUN_SETTING_TOOLS,
   ...SETTINGS_TOOLS,
 ];
 
@@ -684,9 +686,14 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           tell(placed, itemId);
           return call;
         },
-        // A card names the bot's own routine a change is for, as it is called now, or the bot a
-        // message will go to (`engineCard`); else the adapter's own words.
+        // A card names the bot whose effort changes, or the bot's own routine a change is for, as
+        // it is called now, or the bot a message will go to (`engineCard`); else the adapter's own
+        // words.
         card(tool, input) {
+          if (tool === setEffort.name) {
+            const botName = record.view((state) => state.bot(botId)?.name);
+            return botName === undefined ? undefined : engineToolPrompt(tool, input, { botName });
+          }
           if (ROUTINE_TOOLS.some((each) => each.name === tool)) {
             const { routine_id: id } = input;
             const routine =
