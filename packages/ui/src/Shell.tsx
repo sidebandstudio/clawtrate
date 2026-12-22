@@ -541,10 +541,10 @@ export function Shell({
   const [botComputer, setBotComputer] = useState<string | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);
   const setupBridge = useBridge();
-  // Another home can have the same bot and task ids before the first message goes out.
+  // Another home can have the same bot and task ids before the first message goes out: an ask to
+  // set up ends here. A first request stays for its own engine and bot, as unsent words do (#3934).
   const stillOnSetupHome = useMachineChange(state.botHomeId ?? null, () => {
-    setSetupAsks([]);
-    setHeldDrafts([]);
+    setSetupAsks((held) => held.filter((each) => each.ask.request === true));
     setFirstConversation(null);
     setFirstPromptedTarget(null);
   });

@@ -24,11 +24,12 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page, type WebSocketRoute } from "@playwright/test";
 import type { AgentModel } from "../packages/agents/src/index.ts";
-import type {
-  BridgeClientMessage,
-  BridgeCommand,
-  BridgeServerMessage,
-  BridgeSession,
+import {
+  setupMessage,
+  type BridgeClientMessage,
+  type BridgeCommand,
+  type BridgeServerMessage,
+  type BridgeSession,
 } from "../packages/core/src/index.ts";
 import { engineLink, type EngineSocket } from "../packages/engine-client/src/index.ts";
 import { sealedComputerStore, withOtherComputer } from "../apps/desktop/src/host/other-computer.ts";
@@ -108,8 +109,8 @@ async function picture(
   await page.setViewportSize(was);
 }
 
-/** A bot made as New bot makes one, so the next New bot is not the first run's. */
-async function makeBot(url: string, name: string) {
+/** A bot made as New bot makes one, so the next New bot is not the first run's. No `job`: none. */
+async function makeBot(url: string, name: string, job: string | null = "Keeps the other notes.") {
   await command<{ botId: string }>(url, ({ connection }) => ({
     type: "createBot",
     name,
@@ -118,7 +119,7 @@ async function makeBot(url: string, name: string) {
     provider: "codex",
     model: "default",
     effort: null,
-    job: "Keeps the other notes.",
+    ...(job === null ? {} : { job }),
     stamp: { gatewayId: connection.gatewayId, target: connection.target },
   }));
 }
@@ -1166,6 +1167,55 @@ test("#3734: a refused first request stays offered to its bot after another bot 
   }
 });
 
+test("#3933: a refused first request stays offered to its bot after another bot is asked to set up", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const attempts = await refuseFirstSetup(page);
+    const url = await engine.openAsOwner(page);
+    await makeBot(url, "Ostrel");
+    await makeBot(url, "Bramwick", null);
+    const dialog = await toRunsOn(page, "Pellucid");
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+    await madeOnClaude(engine, "Pellucid");
+    const retry = page.getByRole("button", { name: "Ask Pellucid", exact: true });
+    await inItsChat(page, "Pellucid");
+    await expect(retry).toBeVisible();
+
+    // Bramwick is given its first job, and asked to set up for it.
+    await listed(page, "Bramwick").click();
+    await inItsChat(page, "Bramwick");
+    await page.getByTestId("job-line").getByRole("button", { name: "Set what it's for" }).click();
+    const job = page.getByRole("textbox", { name: "What Bramwick is for" });
+    await job.fill(JOB);
+    await job.press("Enter");
+    await page
+      .getByTestId("setup-line")
+      .getByRole("button", { name: "Ask Bramwick to set up" })
+      .click();
+    await expect.poll(() => engine.turns.map((each) => each.agent)).toEqual(["codex"]);
+    expect(attempts.map((each) => each.text)).toEqual([ASKED, setupMessage(JOB)]);
+
+    // Pellucid still offers its request, and it goes once, to it.
+    await listed(page, "Pellucid").click();
+    await inItsChat(page, "Pellucid");
+    await expect(page.getByTestId("transcript")).toContainText(ASKED);
+    await retry.click();
+    await expect(page.getByTestId("transcript").locator('.msg[data-role="user"]')).toHaveText([
+      ASKED,
+    ]);
+    await expect
+      .poll(() => engine.turns.filter((each) => each.agent === "claude").map((each) => each.text))
+      .toEqual([ASKED]);
+    expect(attempts).toHaveLength(3);
+  } finally {
+    await engine.remove();
+  }
+});
+
 /**
  * The window's bridge with the first Create's answer, the bot made, held back until `release()`.
  * `ids`: each Create's name and the id it went under. `asks`: each first request as the page sent
@@ -1788,6 +1838,106 @@ async function twoMachines(page: Page, localEngine: AccountsEngine, remote: Acco
     },
   };
 }
+
+/** The bot `name`, opened from the sidebar, with the window on the machine whose engine is `on`. */
+async function openOn(
+  page: Page,
+  { computers }: Awaited<ReturnType<typeof twoMachines>>,
+  name: string,
+  on: AccountsEngine,
+) {
+  await listed(page, name).click();
+  await expect
+    .poll(() => computers.client.state.connection.gatewayId)
+    .toBe(on.address.engineId);
+  await inItsChat(page, name);
+  await expect(page.getByTestId("composer-input")).toBeEditable();
+}
+
+test("#3934: a refused first request is still offered to its bot after a change of machine and back, and goes once", async ({
+  page,
+}) => {
+  const local = await startAccountsEngine({ claude: true, codex: true });
+  const remote = await startAccountsEngine({ claude: true, codex: true });
+  let machines: Awaited<ReturnType<typeof twoMachines>> | undefined;
+  try {
+    const attempts = await refuseFirstSetup(page);
+    machines = await twoMachines(page, local, remote);
+    const dialog = await toRunsOn(page, "Pellucid");
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+    const botId = await madeOnClaude(remote, "Pellucid");
+    const retry = page.getByRole("button", { name: "Ask Pellucid", exact: true });
+    await inItsChat(page, "Pellucid");
+    await expect(retry).toBeVisible();
+
+    // The other machine's bot is offered nothing of it.
+    await openOn(page, machines, "Wexford", local);
+    await expect(
+      page.getByTestId("transcript").getByRole("heading", { name: "Nothing here yet" }),
+    ).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Ask / })).toHaveCount(0);
+
+    await openOn(page, machines, "Pellucid", remote);
+    await expect(retry).toBeVisible();
+    await expect(page.getByTestId("transcript")).toContainText(ASKED);
+    expect(attempts).toHaveLength(1);
+    await retry.click();
+    await chatHolds(page, remote, botId, ASKED);
+    const on = remote.address.engineId;
+    expect(attempts).toEqual([
+      { text: ASKED, on },
+      { text: ASKED, on },
+    ]);
+    expect(local.turns).toEqual([]);
+  } finally {
+    await machines?.close();
+    await remote.remove();
+    await local.remove();
+  }
+});
+
+test("#3934: words New bot left unsent for a bot are still put in its message field after a change of machine and back", async ({
+  page,
+}) => {
+  const local = await startAccountsEngine({ claude: true, codex: true });
+  const remote = await startAccountsEngine({ claude: true, codex: true });
+  let machines: Awaited<ReturnType<typeof twoMachines>> | undefined;
+  try {
+    const answers = await holdFirstAnswer(page);
+    machines = await twoMachines(page, local, remote);
+    // New bot closed while its Create waits, then opened again, the request edited, and closed:
+    // the press's request goes, and the edit waits in a chat not opened yet.
+    const dialog = await toRunsOn(page, "Tamsin");
+    await request(page).fill(ASKED);
+    answers.holdList();
+    await dialog.getByTestId("create").click();
+    const botId = await madeOnClaude(remote, "Tamsin");
+    await expect.poll(answers.held).toBe(true);
+    await closeWhileCreating(dialog);
+    await page.keyboard.press("ControlOrMeta+n");
+    await expect(dialog.getByTestId("create-unconfirmed")).toBeVisible();
+    await request(page).fill(EDITED);
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(dialog).toHaveCount(0);
+    answers.release();
+    answers.releaseList();
+    await expect.poll(() => answers.asks).toEqual([ASKED]);
+
+    await openOn(page, machines, "Wexford", local);
+    await expect(page.getByTestId("composer-input")).toHaveValue("");
+    await openOn(page, machines, "Tamsin", remote);
+    await expect(page.getByTestId("composer-input")).toHaveValue(EDITED);
+    await chatHolds(page, remote, botId, ASKED);
+    expect(answers.asks).toEqual([ASKED]);
+    expect(local.turns).toEqual([]);
+  } finally {
+    await machines?.close();
+    await remote.remove();
+    await local.remove();
+  }
+});
 
 // Each machine has its own subscriptions, so choosing one in New bot, Use included, starts the
 // subscription, model and effort fresh there. The words stay.
