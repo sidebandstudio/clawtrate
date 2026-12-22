@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readdirSync,
   readlinkSync,
+  realpathSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -16,10 +17,12 @@ import {
   COMMAND_MAX_CHARS,
   commandWords,
   OWN_SETTINGS,
+  OWN_SETTINGS_FOLDERS,
   OWN_SETTINGS_REFUSAL,
   OwnSettings,
 } from "../src/settings-files.ts";
 import { SYSTEM_LOOKUPS } from "../src/paths.ts";
+import { twoSpellings } from "./codex-folder.ts";
 
 /** A check of paths against the bot in `folder`'s listed places. */
 const ownSettings = (folder: string, look?: Lookups) => {
@@ -271,16 +274,36 @@ describe("the check's cost and its edges", () => {
     expect(huge.length).toBeGreaterThan(COMMAND_MAX_CHARS);
     expect(own.command(`${huge} > bot.json`, [bot])).toBe("unchecked");
     expect(count()).toBe(before);
-    // Words that can't name a listed place cost one look-up each.
+    // Words that can't name a listed place cost one look-up each, beside the one check of whether
+    // the folder the command runs in is in a folder listed whole.
+    expect(own.command("", [bot])).toBe("none");
+    const folderCheck = count() - before;
     const plain = Array.from({ length: 2_000 }, (_, n) => `w${n}`).join(" ");
     expect(own.command(plain, [bot])).toBe("none");
-    expect(count() - before).toBe(2_000);
-    // Words that must be looked up whole stop at the bound and are put to the person.
-    const deep = Array.from({ length: 1_000 }, (_, n) => `d${n}/bot.json`).join(" ");
+    expect(count() - before).toBe(2_000 + 2 * folderCheck);
+    // Words that need more than the bound stop there and are put to the person.
+    const deep = Array.from({ length: 500 }, (_, n) => `d${n}/a/b/c/d/e/f/g/h/i/bot.json`).join(
+      " ",
+    );
     expect(deep.length).toBeLessThan(COMMAND_MAX_CHARS);
     const spent = count();
     expect(own.command(deep, [bot])).toBe("unchecked");
     expect(count() - spent).toBeLessThanOrEqual(COMMAND_LOOKUPS + 1);
+  });
+
+  it("looks into a command of 400 ordinary paths to its end, each path looked at once", () => {
+    // Where the folder really is: below a link each path is looked at in both spellings.
+    const bot = realpathSync(folders().bot);
+    const { look, count } = counted();
+    const own = new OwnSettings(bot, look);
+    const paths = Array.from({ length: 400 }, (_, n) => `src/area-${n}/file-${n}.ts`).join(" ");
+    const before = count();
+    expect(own.command(`prettier --write ${paths}`, [bot])).toBe("none");
+    // Two parts of its own each, and what all of them share.
+    expect(count() - before).toBeLessThan(2 * 400 + 100);
+    expect(own.command(`prettier --write ${paths} .codex/config.toml`, [bot])).toBe("named");
+    const whole = Array.from({ length: 100 }, (_, n) => join(bot, "src", `file-${n}.ts`)).join(" ");
+    expect(own.command(whole, [bot])).toBe("none");
   });
 
   it("finds in a command a link to a listed file, or a second name of one, by any name", () => {
@@ -300,5 +323,93 @@ describe("the check's cost and its edges", () => {
     expect(decomposed).not.toBe(composed);
     expect(ownSettings(composed)(join(decomposed, ".mcp.json"))).toBe(true);
     expect(ownSettings(decomposed)(join(composed, ".claude", "settings.local.json"))).toBe(true);
+  });
+});
+
+describe("a bot that asks first can't change its own settings files, whichever agent it runs on", () => {
+  it("lists .codex whole, and finds it in another case only where the file system does not tell case apart", () => {
+    expect(OWN_SETTINGS_FOLDERS.map((parts) => parts.join("/"))).toEqual([".codex"]);
+    const { bot } = folders();
+    mkdirSync(join(bot, ".codex"));
+    const other = [
+      join(bot, ".CODEX"),
+      join(bot, ".Codex", "config.toml"),
+      join(bot, ".CODEX", "new", "a", "b", "x.rules"),
+    ];
+    const ignoring = ownSettings(bot, caseLookups(true));
+    for (const path of other) expect(ignoring(path), path).toBe(true);
+    expect(ignoring(join(bot, ".CODEX.md"))).toBe(false);
+    const telling = ownSettings(bot, caseLookups(false));
+    for (const path of other) expect(telling(path), path).toBe(false);
+    expect(telling(join(bot, ".codex", "config.toml"))).toBe(true);
+    const command = (look: Lookups) =>
+      new OwnSettings(bot, look).command("echo x > .CODEX/config.toml", [bot]);
+    expect(command(caseLookups(true))).toBe("named");
+    expect(command(caseLookups(false))).toBe("none");
+  });
+
+  it("finds .codex in the other Unicode form of the bot's folder, for a folder not made yet", () => {
+    const root = tempDir("own-settings-codex-form-");
+    const composed = join(root, "caf\u00e9");
+    mkdirSync(composed);
+    const decomposed = join(root, "cafe\u0301");
+    expect(ownSettings(composed)(join(decomposed, ".codex", "new", "config.toml"))).toBe(true);
+    expect(ownSettings(decomposed)(join(composed, ".codex"))).toBe(true);
+  });
+
+  it("goes by the file system's id of a folder as well as by its name, made or not yet", () => {
+    const { root, bot, other } = folders();
+    const second = join(parse(root).root, "second-name");
+    const look = twoSpellings(root, second);
+    const own = new OwnSettings(bot, look);
+    const at = (...parts: string[]) => join(second, "bot", ...parts);
+    const check = () => {
+      for (const path of [
+        at(".codex"),
+        at(".codex", "config.toml"),
+        at(".codex", "a", "b", "x.rules"),
+        at(".mcp.json"),
+        at(".claude", "settings.json"),
+        at(".claude", "settings.local.json"),
+      ]) {
+        expect(own.path(path), path).toBe(true);
+        expect(own.covers(path), path).toBe(true);
+        expect(own.command(`echo x > ${path}`, [bot]), path).toBe("named");
+      }
+      expect(own.command("echo x > .codex/config.toml", [at()])).toBe("named");
+      expect(own.command("echo x > config.toml", [at(".codex")])).toBe("named");
+      expect(own.covers(at())).toBe(true);
+      expect(own.covers(second)).toBe(true);
+      for (const path of [
+        at("notes", ".codex.md"),
+        at(".codex.bak", "config.toml"),
+        at(".agents", "skills", "plan", "SKILL.md"),
+        join(second, "other", ".codex", "config.toml"),
+        join(second, "other", ".mcp.json"),
+      ]) {
+        expect(own.path(path), path).toBe(false);
+        expect(own.covers(path), path).toBe(false);
+        expect(own.command(`echo x > ${path}`, [bot]), path).toBe("none");
+      }
+    };
+    check();
+    mkdirSync(join(bot, ".codex"));
+    mkdirSync(join(other, ".codex"));
+    check();
+    // A link in it to a file elsewhere is in it by either name.
+    symlinkSync(join(root, "outside.json"), join(bot, ".codex", "shared.toml"));
+    expect(own.path(at(".codex", "shared.toml"))).toBe(true);
+    // And the other way round: the bot's folder given by its second name.
+    const given = new OwnSettings(at(), look);
+    expect(given.path(join(bot, ".codex", "config.toml"))).toBe(true);
+    expect(given.path(join(bot, "notes.txt"))).toBe(false);
+  });
+
+  it("leaves .codex off for a check that keeps to the listed files", () => {
+    const { bot } = folders();
+    const files = new OwnSettings(bot, undefined, [], undefined, []);
+    expect(files.path(join(bot, ".codex", "config.toml"))).toBe(false);
+    expect(files.command("rm -rf .codex", [bot])).toBe("none");
+    expect(files.path(join(bot, ".mcp.json"))).toBe(true);
   });
 });

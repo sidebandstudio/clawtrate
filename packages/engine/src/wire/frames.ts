@@ -2558,6 +2558,12 @@ export interface HelpAnswer {
      * agent, as that computer last said it, absent while it hasn't said or isn't linked.
      */
     computer?: { name: string; connected: boolean; program?: Exclude<AgentState, "looking"> };
+    /**
+     * The bot works on another computer, to every connection, without which one (`computer`):
+     * neither this computer's program nor its subscription is the bot's then. Absent otherwise,
+     * and from an engine before it.
+     */
+    elsewhere?: true;
   };
   turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt">;
 }
