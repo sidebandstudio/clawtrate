@@ -1,0 +1,110 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Pip. Show details.": Pip
+  - button "Hide work panel" [pressed]
+  - heading "Pip" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Pip anything. Bigger work can go in its own task.
+  - button "Attach files"
+  - textbox "Message Pip"
+  - button "Send" [disabled]
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Back"
+  - heading "Settings" [level=2]
+  - button "Close work panel"
+  - button "Change Pip's picture"
+  - heading "Pip" [level=2]:
+    - button "Pip. Rename": Pip
+  - button "Change Pip's label, planning": planning
+  - region "Bot settings":
+    - region "Instructions":
+      - heading "Instructions" [level=3]
+      - term: What it's for
+      - definition:
+        - 'button "What it''s for: Plans my week and reminds me of what''s coming up. Change"': Plans my week and reminds me of what's coming up.
+      - button "How it works"
+      - button "Personality"
+    - region "Memory":
+      - button "Memory"
+      - button "Knowledge"
+    - region "Permissions":
+      - heading "Permissions" [level=3]
+      - text: Ask before changes Pip asks you before it changes anything or runs a command that changes something.
+      - switch "Ask before changes"
+    - region "Model":
+      - heading "Model" [level=3]
+      - button "Runs on, openai · Home. Open.": Runs on openai · Home
+      - 'button "Model: gpt-5.5-mini"': gpt-5.5-mini
+      - 'button "How hard it thinks: Low"': How hard it thinks Low
+    - region "Routines":
+      - button "Routines"
+    - heading "More" [level=3]
+    - text: Messages from other bots Any of your other bots can message Pip.
+    - combobox "Messages from other bots":
+      - option "Every bot" [selected]
+      - option "Every bot except…"
+      - option "No bot"
+    - heading "Skills" [level=3]
+    - paragraph: No skills yet.
+    - button "Add skill"
+    - heading "Manage" [level=3]
+    - button "Duplicate…"
+    - button "Export…"
+    - button "Delete bot…"
+  - status
+- dialog "Export Pip":
+  - banner:
+    - heading "Export Pip" [level=2]
+    - button "Close"
+  - paragraph: "A Clawtrate file: this app's own format, for another Clawtrate to read."
+  - heading "The file will hold exactly this" [level=3]
+  - term: Name
+  - definition: Pip
+  - term: Label
+  - definition: planning
+  - term: Picture
+  - definition: PNG, 1 by 1
+  - term: Model
+  - definition: openai/gpt-5.5-mini · its account, Home, left out
+  - term: How hard it thinks
+  - definition: low
+  - term: What it's for
+  - definition:
+    - button "Show"
+  - heading "Instructions, if you choose them" [level=3]
+  - list:
+    - listitem:
+      - checkbox "How it works · 3 lines"
+      - text: How it works · 3 lines
+      - button "About How it works"
+    - listitem:
+      - checkbox "Personality · 1 line"
+      - text: Personality · 1 line
+      - button "About Personality"
+  - heading "Files you gave Pip" [level=3]
+  - list:
+    - listitem:
+      - checkbox "trip.txt · 172 bytes"
+      - text: trip.txt · 172 bytes
+    - listitem:
+      - checkbox "packing-notes.md · 36 bytes" [checked]
+      - text: "packing-notes.md · 36 bytes # Packing - Rain coat - Spare keys"
+  - paragraph: A Clawtrate file with any of these opens only in this version of Clawtrate or a newer one.
+  - paragraph: The file leaves out accounts and sign-ins. Check the text for private details, passwords, keys or file paths before saving.
+  - heading "Never in a Clawtrate file" [level=3]
+  - list:
+    - listitem: Tool permissions and skills
+    - listitem: Memory, notes and what the bot knows about you
+    - listitem: Tasks and their messages
+    - listitem: Routines
+    - listitem: Approvals and rules
+    - listitem: Which messages go to the bot
+    - listitem: Other files in the bot's folder
+  - contentinfo:
+    - button "Reload from this Mac"
+    - button "Export file…"
+  - status
+- status
