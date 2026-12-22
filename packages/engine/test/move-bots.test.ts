@@ -37,7 +37,13 @@ import { createMachineHub, MOVE_ALLOW_MS } from "../src/remote.ts";
 import { noSubscriptionLine } from "../src/turns/commands.ts";
 import { processStartedAt } from "../src/update.ts";
 import type { Payload } from "../src/types.ts";
-import { ASK_AGAIN_MS, keepWork, MOVE_HELD, MOVE_UNCONFIRMED } from "../src/keep-work.ts";
+import {
+  ASK_AGAIN_MS,
+  keepWork,
+  MOVE_HELD,
+  MOVE_STOPPED,
+  MOVE_UNCONFIRMED,
+} from "../src/keep-work.ts";
 import {
   HOLDER_FILE,
   JOINED_FILE,
@@ -956,7 +962,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     link = at.startLink();
     await at.allowed();
     await expect(link.running.move([at.wren])).rejects.toThrow(
-      "Wren was removed on the engine this computer joined.",
+      "Wren was removed on the computer this one joined.",
     );
     expect(await wrenAtHome(at)).toEqual([
       expect.objectContaining({ id: arrived!.id, status: "removed" }),
@@ -1307,7 +1313,7 @@ describe("moving this computer's bots from the app, on a link held only while th
     expect(await workOf(at.mac.me)).toEqual({ joined: true });
   });
 
-  it("F-713 #4464: a move cut off after the drop, whose bot a person at home then removed, ends with those words, and shows no more after a restart", async () => {
+  it("F-713 #4464: a move cut off after the drop, whose bot a person at home then removed, ends for that bot, and shows no more after a restart", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const landing = await cutAfterDrop(at);
     expect(await command(at.home.me, "bot.remove", { botId: landing.id })).toMatchObject({
@@ -1325,10 +1331,9 @@ describe("moving this computer's bots from the app, on a link held only while th
     await settle(async () =>
       expect((await workOf(at.mac.me))?.move).toEqual({
         id,
-        bots,
-        moved: 0,
-        state: "stopped",
-        reason: "Wren was removed on the engine this computer joined.",
+        bots: [{ ...bots[0], removedThere: true }],
+        moved: 1,
+        state: "moved",
       }),
     );
     expect(await wrenAtHome(at)).toEqual([
@@ -1391,5 +1396,74 @@ describe("moving this computer's bots from the app, on a link held only while th
     // Kept once: keeping it again changes nothing.
     at.mac.running.own!.finished(at.wren);
     expect(at.mac.running.own!.unconfirmed()).toEqual([]);
+  });
+
+  it("F-713 #4464: in a move of three whose middle bot a person at home removed after it left here, Move again moves the third", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const pip = await readyBot(at.mac.me, "Pip");
+    const own = at.mac.running.own!;
+    // The move stops on this computer just after it dropped Otto.
+    let cut = true;
+    const kept = keepWork({
+      home: at.work,
+      agents: new Map([["codex", answering("On this Mac.")]]),
+      env: {},
+      own: {
+        ...own,
+        async drop(botId, ...rest) {
+          const refused = await own.drop(botId, ...rest);
+          if (cut && botId === at.otto) throw new Error("Cut.");
+          return refused;
+        },
+      },
+      name: (botId) => ({ [at.wren]: "Wren", [at.otto]: "Otto", [pip]: "Pip" })[botId],
+      clock: {
+        now: () => Date.now(),
+        after(ms, run) {
+          const timer = setTimeout(run, ms);
+          return () => clearTimeout(timer);
+        },
+      },
+    });
+    onTestFinished(() => kept.close());
+    const signal = new AbortController().signal;
+    const bots = [
+      { id: at.wren, name: "Wren" },
+      { id: at.otto, name: "Otto" },
+      { id: pip, name: "Pip" },
+    ];
+    await kept.callers["bots.move"]({ botIds: bots.map((bot) => bot.id) }, signal);
+    await at.allowed(3);
+    await settle(() =>
+      expect(kept.shell().move).toMatchObject({ moved: 1, state: "stopped", reason: MOVE_STOPPED }),
+    );
+    await linked(at.home.me, false);
+    const atHome = async (name: string) =>
+      (await shellNow(at.home.me)).bots.filter((bot) => bot.name === name);
+    const [otto] = await atHome("Otto");
+    expect(await command(at.home.me, "bot.remove", { botId: otto!.id })).toMatchObject({
+      ok: true,
+    });
+    await settle(async () =>
+      expect(await atHome("Otto")).toEqual([expect.objectContaining({ status: "removed" })]),
+    );
+
+    // Move again sends the bots after the one that went; Otto's move ends, and Pip goes on.
+    cut = false;
+    const left = kept.shell().move!.bots.slice(kept.shell().move!.moved);
+    expect(left).toEqual(bots.slice(1));
+    await kept.callers["bots.move"]({ botIds: left.map((bot) => bot.id) }, signal);
+    await at.allowed(1);
+    await settle(() =>
+      expect(kept.shell().move).toEqual({
+        id: expect.any(String),
+        bots: [{ ...bots[1], removedThere: true }, bots[2]],
+        moved: 2,
+        state: "moved",
+      }),
+    );
+    expect(await atHome("Pip")).toEqual([expect.objectContaining({ status: "ready" })]);
+    expect(await atHome("Otto")).toEqual([expect.objectContaining({ status: "removed" })]);
+    expect(own.unconfirmed()).toEqual([]);
   });
 });

@@ -6,7 +6,14 @@
 // restart, the one the record says left here with no word yet that they arrived.
 import { randomUUID } from "node:crypto";
 import type { AgentAdapter } from "@clawtrate/agents";
-import { MOVE_NOT_ALLOWED, MOVE_NOT_LINKED, MoveRefused, NOT_OURS, type OwnBots } from "./move.ts";
+import {
+  MOVE_NOT_ALLOWED,
+  MOVE_NOT_LINKED,
+  MoveRefused,
+  NOT_OURS,
+  RemovedThere,
+  type OwnBots,
+} from "./move.ts";
 import { MOVE_ALLOW_MS, MOVE_BOTS_MAX } from "./remote.ts";
 import type { DirectCall } from "./server.ts";
 import type { TurnClock } from "./turns/runner.ts";
@@ -24,7 +31,7 @@ export const LINK_WAIT_MS = 30_000;
 export const MOVE_STOPPED = "The move stopped on this computer. Move the bots again to finish.";
 /** Why a move shows as stopped when the engine starts: its bots left here, unconfirmed there. */
 export const MOVE_UNCONFIRMED =
-  "The engine this computer joined hasn't confirmed the move finished. Move the bots again to finish.";
+  "The computer this one joined hasn't confirmed the move finished. Move the bots again to finish.";
 export const MOVE_RUNNING = "A move is running already.";
 export const MOVE_HELD =
   "Clawtrate is already working for the computer this one joined, from another program on this computer. Stop that program, then move the bots again.";
@@ -137,8 +144,14 @@ export function keepWork(options: {
       } catch (error) {
         throw error instanceof Said && error.message === WORK_HELD ? new Said(MOVE_HELD) : error;
       }
-      for (const { id } of moving.bots) {
-        await moveOne(work, id, moving);
+      for (const bot of moving.bots) {
+        try {
+          await moveOne(work, bot.id, moving);
+        } catch (error) {
+          // Its move ended there, and the bots after it go on.
+          if (!(error instanceof RemovedThere)) throw error;
+          bot.removedThere = true;
+        }
         moving.moved += 1;
         changed();
       }

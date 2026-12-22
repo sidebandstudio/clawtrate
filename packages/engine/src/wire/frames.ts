@@ -2508,13 +2508,17 @@ export interface ShellWork {
 
 /**
  * A move of this engine's bots to the engine this computer joined. They go one at a time in the
- * order given, and a move stops at the first that can't: `moved` counts those that went.
+ * order given, and a move stops at the first that can't: `moved` counts those whose move ended,
+ * having gone or `removedThere`.
  */
 export interface ShellMove {
   /** Made for each `bots.move`, which answers it. */
   id: string;
-  /** Each bot asked for, with its name as the move began. */
-  bots: { id: string; name: string }[];
+  /**
+   * Each bot asked for, with its name as the move began. `removedThere`: it had left here, and a
+   * person on the engine this computer joined removed it since, so it is in neither place.
+   */
+  bots: { id: string; name: string; removedThere?: true }[];
   moved: number;
   state: "moving" | "moved" | "stopped";
   /** The engine this computer joined has yet to allow the bot moving now: the move waits for it. */

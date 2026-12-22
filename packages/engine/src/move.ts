@@ -76,9 +76,6 @@ export const MESSAGE_TOO_LONG = "That bot's chats have a message too long to mov
 export const PICTURE_TOO_LARGE = "That bot's picture is too large to move.";
 /** The home's line for a part it can't take, whatever the cause. */
 export const MOVE_NOT_TAKEN = "The engine this computer joined didn't take that.";
-/** How a move ends for a bot dropped here that a person at home has removed since. */
-export const removedThere = (name: string): string =>
-  `${name} was removed on the engine this computer joined.`;
 
 /** A move's frame is cut into parts of about this many bytes of entries... */
 const PAGE_BYTES = 512 * 1024;
@@ -95,6 +92,13 @@ const MAX_ROUTINES = 1000;
 
 /** A refusal in this file's own words: what the home tells the machine, and the machine its app. */
 export class MoveRefused extends Error {}
+
+/** How a move ends for a bot dropped here that a person at home has removed since. */
+export class RemovedThere extends MoveRefused {
+  constructor(name: string) {
+    super(`${name} was removed on the computer this one joined.`);
+  }
+}
 
 type Members = Record<string, unknown>;
 const isObject = (value: unknown): value is Members =>
@@ -528,7 +532,7 @@ export async function moveOut(
     // A person at home removed it after it was dropped here: it stays in neither place.
     if (isObject(landed) && landed.removed === true) {
       own.finished(from);
-      throw new MoveRefused(removedThere(bot.name));
+      throw new RemovedThere(bot.name);
     }
     const botId = isObject(landed) ? landed.botId : undefined;
     if (typeof botId !== "string" || !BOT_FOLDER.test(botId) || isDeviceName(botId)) {

@@ -87,29 +87,35 @@ export function MoveBotsRow() {
   );
 }
 
-/** Each bot of a move as it goes: those that went, the one going or that stopped it, the rest. */
+/**
+ * Each bot of a move as it goes: those whose move ended, the one going or that stopped it, the
+ * rest.
+ */
 function MoveList({ move }: { move: EngineMove }) {
   return (
     <ul className="fr-card">
       {move.bots.map((bot, at) => {
-        const went = at < move.moved;
+        const ended = at < move.moved;
         const now = at === move.moved;
         return (
           <li
             key={bot.id}
             className="fr-row bring-row"
-            data-next={went || now ? undefined : ""}
+            data-next={ended || now ? undefined : ""}
             data-testid="move-bot"
           >
             <div className="fr-grow">
               <p className="fr-name">{bot.name}</p>
+              {bot.removedThere && <p className="fr-line">{W.removedThere(bot.name)}</p>}
             </div>
             <span className="fr-state">
-              {went ? (
-                <>
-                  <i className="fr-dot" data-tone="ok" />
-                  {W.moved}
-                </>
+              {ended ? (
+                bot.removedThere ? null : (
+                  <>
+                    <i className="fr-dot" data-tone="ok" />
+                    {W.moved}
+                  </>
+                )
               ) : now && move.state === "stopped" ? (
                 <>
                   <WarningIcon className="move-warning" />
@@ -159,14 +165,16 @@ export function MoveSheet({ onClose }: { onClose: () => void }) {
   );
 
   if (shown?.state === "moved") {
-    const n = shown.bots.length;
+    const n = shown.bots.filter((bot) => !bot.removedThere).length;
     return (
       <Sheet title={W.title} testId="move-bots" onClose={onClose}>
-        <p className="bring-lede" role="status">
-          <strong>{W.landed(n)}</strong>
-          <br />
-          {W.stillWork(n)}
-        </p>
+        {n > 0 && (
+          <p className="bring-lede" role="status">
+            <strong>{W.landed(n)}</strong>
+            <br />
+            {W.stillWork(n)}
+          </p>
+        )}
         <MoveList move={shown} />
         <div className="bring-foot">
           <span className="fr-sp" />

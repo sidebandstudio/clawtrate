@@ -23,6 +23,7 @@ export const MOVE_WORDS = {
   moving: "Moving…",
   waiting: "Waiting",
   didntMove: "Didn't move",
+  removedThere: (name: string) => `${name} was removed on the computer this one joined.`,
   canClose: "You can close this. The move goes on.",
   waitingAllow:
     "Allow it on the computer this one joined, in its Settings › Computers. The move goes on once it does.",
