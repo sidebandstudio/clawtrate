@@ -151,6 +151,8 @@ export function keepWork(options: {
           // Its move ended there, and the bots after it go on.
           if (!(error instanceof RemovedThere)) throw error;
           bot.removedThere = true;
+          // The next bot waits for that engine to allow it only once it refuses it.
+          delete moving.waitsForAllow;
         }
         moving.moved += 1;
         changed();

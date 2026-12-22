@@ -90,6 +90,10 @@ const MAX_TASKS = 10_000;
 const MAX_ENTRIES = 20_000;
 const MAX_ROUTINES = 1000;
 
+/** Why a dropped bot isn't sent again: this computer left the engine it went to, and joined another. */
+export const MOVE_OTHER_JOIN =
+  "That bot was moving to a computer this one no longer joins, so its move can't finish.";
+
 /** A refusal in this file's own words: what the home tells the machine, and the machine its app. */
 export class MoveRefused extends Error {}
 
@@ -158,6 +162,8 @@ export interface Leaving {
   routines: MovingRoutine[];
   /** Dropped here by an earlier try whose home never confirmed it arrived: nothing more to send. */
   dropped: boolean;
+  /** The join it was dropped for, when it was: only that one finishes it. */
+  joinKey: string | null;
   /** Its folder here; none once an earlier try moved it to where `work` runs it. */
   folder?: string;
   /** All of the bot that goes, which `drop` finds unchanged before it drops the bot. */
@@ -175,10 +181,10 @@ export interface OwnBots {
   read(botId: string): Leaving | string;
   /**
    * Ends the bot here once its home holds it, unless it changed since `read` gave `digest`: its
-   * folder goes to `to`, where `work` runs it, and it is removed with no folder to put back.
-   * Undefined once done, or the refusal; one refused puts the folder back.
+   * folder goes to `to`, where `work` runs it, and it is removed with no folder to put back, kept
+   * as left for `joinKey`. Undefined once done, or the refusal; one refused puts the folder back.
    */
-  drop(botId: string, to: string, digest: string): Promise<string | undefined>;
+  drop(botId: string, to: string, digest: string, joinKey: string): Promise<string | undefined>;
   /** Keeps that nothing of the bot's move is left: its home confirmed it arrived, or removed it. */
   finished(botId: string): void;
   /** The bots dropped here whose home hasn't confirmed they arrived, oldest first. */
@@ -410,6 +416,7 @@ export function ownBots(options: {
       tasks,
       routines,
       dropped,
+      joinKey: row.arrivalJoin,
       ...(here && { folder }),
       digest: digest.digest("hex"),
       files: () =>
@@ -450,7 +457,7 @@ export function ownBots(options: {
   return {
     read: look,
 
-    async drop(botId, to, digest) {
+    async drop(botId, to, digest, joinKey) {
       const from = join(botsRoot, botId);
       if (record.view((state) => state.bot(botId))?.status === "removed") {
         if (!existsSync(to)) return FOLDER_GONE;
@@ -473,7 +480,7 @@ export function ownBots(options: {
       const { receipt } = record.commit({
         id: `move-drop:${randomUUID()}`,
         kind: "move.dropped",
-        payload: { botId },
+        payload: { botId, joinKey },
         at: now(),
       });
       if (receipt.status !== "accepted") {
@@ -510,18 +517,21 @@ export type Ask = (body: Payload) => Promise<unknown>;
 /**
  * The machine's side of a move, for each bot in turn: its parts to the home, each confirmed before
  * the next; its drop here; then its arrival there. `parent` is the folder `work` runs the home's
- * bots in.
+ * bots in, and `joinKey` names this computer's join of that home.
  */
 export async function moveOut(
   own: OwnBots,
   ask: Ask,
   parent: string,
+  joinKey: string,
   botIds: readonly string[],
 ): Promise<Moved[]> {
   const moved: Moved[] = [];
   for (const from of botIds) {
     const leaving = own.read(from);
     if (typeof leaving === "string") throw new MoveRefused(leaving);
+    // Only the engine it was dropped for holds what came of it: another would take it as removed.
+    if (leaving.dropped && leaving.joinKey !== joinKey) throw new MoveRefused(MOVE_OTHER_JOIN);
     // A folder renames only within its disk: refused before anything goes.
     if (leaving.folder !== undefined && statSync(leaving.folder).dev !== statSync(parent).dev) {
       throw new MoveRefused(OTHER_DISK);
@@ -530,7 +540,7 @@ export async function moveOut(
     const { bot, tasks, dropped } = leaving;
     const landed = await ask({ part: "bot", ...key, bot, tasks, ...(dropped && { dropped }) });
     // A person at home removed it after it was dropped here: it stays in neither place.
-    if (isObject(landed) && landed.removed === true) {
+    if (dropped && isObject(landed) && landed.removed === true) {
       own.finished(from);
       throw new RemovedThere(bot.name);
     }
@@ -561,7 +571,7 @@ export async function moveOut(
     // Arrived after a drop that finished here, in a try whose answer never came: its folder has
     // been the bot's own there since, and nothing of it is taken out again.
     if (!(arrived && dropped)) {
-      const refused = await own.drop(from, join(parent, botId), leaving.digest);
+      const refused = await own.drop(from, join(parent, botId), leaving.digest, joinKey);
       if (refused !== undefined) throw new MoveRefused(refused);
     }
     const on = leaving.routines.filter((routine) => routine.on).map((routine) => routine.from);
@@ -596,6 +606,12 @@ const isEntry = (entry: unknown): entry is ChatEntry => {
       return false;
   }
 };
+
+/**
+ * Whether a bot made by a move still lands: it works nowhere, with nothing chosen for it here. One
+ * that arrived, or that a person here has since moved or chosen a subscription for, no longer does.
+ */
+const isLanding = (row: BotRow): boolean => row.worksOn === null && !row.subscriptionChosen;
 
 /** Resolves with the bot's row once its make and its file work have settled. */
 const settled = (record: EngineRecord, botId: string) =>
@@ -691,7 +707,9 @@ export function moveLander(options: {
         const [botId] = taken("move.bot", { source, name, label, picture, agent }).receipt.made;
         const row = await settled(record, botId!);
         if (row?.status !== "ready") break;
-        if (row.worksOn === machineId) return { botId: row.id, arrived: true };
+        if (row.worksOn === machineId || (body.dropped === true && !isLanding(row))) {
+          return { botId: row.id, arrived: true };
+        }
         if (row.worksOn !== null) break;
         const { model, effort, fast, permissions, usesProfile, rules, closedTo } = bot;
         taken("bot.update", {
@@ -815,8 +833,9 @@ export function moveLander(options: {
         const row = held();
         const { on } = body;
         if (!Array.isArray(on) || on.length > MAX_ROUTINES || !on.every(isKey)) break;
-        if (row.worksOn === null) taken("move.arrived", { botId: row.id, machineId });
-        else if (row.worksOn !== machineId) break;
+        if (isLanding(row)) taken("move.arrived", { botId: row.id, machineId });
+        // It arrived, and a person here moved it on since: theirs now.
+        else if (row.worksOn !== machineId) return {};
         for (const id of on) {
           const made = record.view((state) => state.checkInOfSource(`${source}:routine:${id}`));
           // On as it was on the machine; one a person here changed since is theirs.
@@ -863,7 +882,9 @@ export const MOVE_DECIDERS: Record<string, Decider> = {
     if (row?.status !== "ready" && row?.status !== "failed") return { refused: NOT_OURS };
     if (state.botTurnRunning(botId) || state.botWorkWaiting(botId)) return { refused: WORKING };
     const removed = { kind: "bot.settled", payload: { botId, status: "removed", entry: null } };
-    return { events: [removed, { kind: "bot.left", payload: { botId } }], effects: [] };
+    const joinKey = command.payload.joinKey ?? null;
+    const left = { kind: "bot.left", payload: { botId, joinKey } };
+    return { events: [removed, left], effects: [] };
   },
 
   /**
@@ -886,8 +907,10 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
     ).run(String(event.payload.machineId), String(event.payload.botId));
   },
   "bot.left"(db, event) {
-    db.prepare("UPDATE bots SET arrival_unconfirmed = 1 WHERE id = ?").run(
-      String(event.payload.botId),
+    const { botId, joinKey } = event.payload;
+    db.prepare("UPDATE bots SET arrival_unconfirmed = 1, arrival_join = ? WHERE id = ?").run(
+      typeof joinKey === "string" ? joinKey : null,
+      String(botId),
     );
   },
   "bot.move.finished"(db, event) {

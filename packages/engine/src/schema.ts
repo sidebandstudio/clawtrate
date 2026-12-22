@@ -1488,6 +1488,12 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         CHECK (arrival_unconfirmed IN (0, 1));
     `,
   },
+  {
+    version: 88,
+    // The join a bot dropped in a move went to: the engine's id and this computer's session there
+    // (`move.ts`). Only that join can finish its move; a row dropped before, with none, can't.
+    sql: "ALTER TABLE bots ADD COLUMN arrival_join TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
