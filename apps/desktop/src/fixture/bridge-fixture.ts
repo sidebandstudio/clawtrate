@@ -1625,7 +1625,8 @@ export function createFixtureBridge(
       case "helpReadAgain":
       case "helpCheck":
       case "helpRepair": {
-        if (state.connection.engine) {
+        // On the engine from its start, its connection screen's Get help is the engine's too.
+        if (state.connection.engine || options.engine) {
           const subject =
             command.type === "helpCheck" ? (command.subject ?? state.help?.subject ?? null) : null;
           set({ ...state, help: engineHelp(state, subject, Date.now()) });

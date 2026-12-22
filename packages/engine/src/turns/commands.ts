@@ -1004,7 +1004,8 @@ function repliedBack(
   const handoff = state.handoffTo(turn.id);
   if (!handoff || handoff.taskId !== turn.taskId) return none;
   if (handoff.tool === "start_task") {
-    return { events: taskResult(state, handoff, turn, newId, answerIds), effects: [] };
+    const events = taskResult(state, handoff, turn, newId, answerIds, carried(state, turn.id));
+    return { events, effects: [] };
   }
   if (handoff.replyLate || (handoff.gaveUp && isStopping(state, handoff))) {
     return { events: lateReply(state, handoff, turn, newId), effects: [] };

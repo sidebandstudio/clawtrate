@@ -2398,6 +2398,8 @@ export const HELP: Bound = object<HelpState>()({
       source: text(MAX_HELP_LINE_CHARS),
       words: text(MAX_HELP_WORDS_CHARS),
       fix: ENUM,
+      account: ID,
+      instead: text(MAX_HELP_LINE_CHARS),
       causes: text(MAX_HELP_LINE_CHARS),
     }),
   ),

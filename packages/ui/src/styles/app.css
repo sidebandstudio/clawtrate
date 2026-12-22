@@ -5786,6 +5786,12 @@ button.settings-card-open:hover {
   margin-top: var(--space-2);
 }
 
+/* In place of a repair this person can't make from here: who can, or where. */
+.help-instead {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 /* Studio can offer both Open and Undo. Give a long theme name its own line. */
 .rail-notice[data-studio] {
   display: grid;
