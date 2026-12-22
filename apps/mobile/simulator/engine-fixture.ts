@@ -1946,6 +1946,15 @@ export function engineMovedLines(url: string, credential: string, botId: string)
  */
 export function engineOwnSettingLines(url: string, credential: string, botId: string) {
   return asOwner(url, credential, async (client, session) => {
+    // A new bot asks before changes already: turned off, as its switch does, so the bot can turn it on.
+    await settled(client, "the bot", (state) => state.bots.some((bot) => bot.id === botId));
+    const { gatewayId, target } = client.state.connection;
+    await session.apply({
+      type: "setBotPermissions",
+      botId,
+      permissions: "full",
+      stamp: { gatewayId, target },
+    });
     const { key } = await session.apply({
       type: "createTask",
       botId,
