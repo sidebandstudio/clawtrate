@@ -424,7 +424,8 @@ test.describe("reader find behaviour", () => {
   test("F-629 F-630: neither Find nor Wrap lines is offered for a picture or a page, and ⌘F there finds in the conversation; a PDF has Find over its pages and no Wrap lines", async ({
     page,
   }) => {
-    await open(page);
+    // A picture handed over as a file is a gateway's: the engine draws one in the conversation.
+    await openFixture(page, `gateway=on&scene=artifact-read&${OTTO_DISK}&panel=closed`, "dark");
     const none = async () => {
       await expect(reader(page).getByRole("heading")).toBeVisible();
       await expect(findButton(page)).toHaveCount(0);

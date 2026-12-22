@@ -2,8 +2,9 @@
 // a PDF's pages, a script coloured by language, a Markdown report rendered and as its source,
 // the whole window, and each state that can't show a preview (loading, couldn't load, no
 // content at the gateway, at an address elsewhere, too large, not handed over, and a recording
-// this device can't play). Dark, at 1440 and phone width. The scene is in the gateway's own
-// shapes (apps/desktop/src/fixture/bot-files.ts); the live check, on the engine, is
+// this device can't play). Dark, at 1440 and phone width. The scene is the engine's record
+// (apps/desktop/src/fixture/bot-files.ts); no content, elsewhere and not handed over are only a
+// gateway's, so they open on one (`gateway=on`). The live check, on the engine, is
 // e2e-engine/handed-files.spec.ts.
 import { test, type Page } from "@playwright/test";
 import {
@@ -20,8 +21,12 @@ import {
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 
-const open = (page: Page) =>
-  openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed`, "dark");
+const open = (page: Page, gateway = false) =>
+  openFixture(
+    page,
+    `${gateway ? "gateway=on&" : ""}scene=artifact-pane&${OTTO_DISK}&panel=closed`,
+    "dark",
+  );
 const opener = (page: Page, name: string) =>
   page
     .getByTestId("bot-file")
@@ -89,14 +94,14 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`artifact-failed-dark-${size.name}.png`);
     });
 
-    for (const [name, state, picture] of [
-      ["cleanup.log", "unsupported", "no-content"],
-      ["lending-faq.pdf", "elsewhere", "elsewhere"],
-      ["trail-photos.zip", "too-large", "too-large"],
-      ["gps-track.bin", "not-handed-over", "not-handed-over"],
+    for (const [name, state, picture, gateway] of [
+      ["cleanup.log", "unsupported", "no-content", true],
+      ["lending-faq.pdf", "elsewhere", "elsewhere", true],
+      ["trail-photos.zip", "too-large", "too-large", false],
+      ["gps-track.bin", "not-handed-over", "not-handed-over", true],
     ] as const) {
       test(`F-307: ${picture} matches its baseline`, async ({ page }) => {
-        await open(page);
+        await open(page, gateway);
         await show(page, name, state);
         await expect(page).toHaveScreenshot(`artifact-${picture}-dark-${size.name}.png`);
       });
