@@ -602,8 +602,9 @@ test.describe("action cards", () => {
     page,
   }) => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    // The check's time runs on the page's clock, held from before the page loads.
-    await page.clock.install({ time: NOW });
+    // The check's time runs on the page's clock, held from before the page loads. The clock
+    // starts a minute early: it runs until held, and holding at a time it has passed throws.
+    await page.clock.install({ time: new Date(NOW.getTime() - 60_000) });
     await page.clock.pauseAt(NOW);
     await open(page, "actions-short", "dark");
     const run = page.getByTestId("run-line");
