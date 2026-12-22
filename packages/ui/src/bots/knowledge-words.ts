@@ -124,6 +124,9 @@ export const removeMissingLine = (bot: string) =>
 export const removeStepsLine = (bot: string) => `${bot} stops following these steps.`;
 export const removedLine = (name: string) => `Removed ${name}.`;
 export const MEMORY_REMOVED = "Memory removed.";
+/** A file changed while its Remove card was open: the card closed, and nothing was removed. */
+export const notRemovedLine = (name: string, bot: string, missing: boolean) =>
+  `${name} changed, so it wasn't removed.${missing ? "" : ` It's still in ${bot}'s files.`}`;
 /** A memory whose file was removed: said under it, so it isn't taken for the file. */
 export const fileGoneLine = (file: string) =>
   `${file} was removed. This stays until you remove it.`;

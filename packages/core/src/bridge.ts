@@ -614,8 +614,17 @@ export type BridgeCommand =
   | { type: "readBotReference"; botId: string; name: string }
   /** On the engine: a person's text file put in the bot's `references/` for it to use. */
   | { type: "addBotReference"; botId: string; name: string; text: string; stamp: GatewayStamp }
-  /** On the engine: a file taken out of the bot's `references/`; what it remembered stays. */
-  | { type: "removeBotReference"; botId: string; name: string; stamp: GatewayStamp }
+  /**
+   * On the engine: a file taken out of the bot's `references/`; what it remembered stays. `listed`
+   * is the file as the person saw it (`BotReferences`): one that isn't so any more stays.
+   */
+  | {
+      type: "removeBotReference";
+      botId: string;
+      name: string;
+      listed?: { addedAt: number; missing: boolean };
+      stamp: GatewayStamp;
+    }
   | { type: "readMemory"; botId: string; path: string }
   | {
       type: "writeMemory";
@@ -2486,6 +2495,14 @@ const referenceName = (value: unknown): string => {
     throw new Error("invalid file name");
   return value;
 };
+/** A file as a bot's Knowledge page listed it: when it was given, and whether it is missing. */
+const listedReference = (value: unknown): { addedAt: number; missing: boolean } => {
+  const { addedAt, missing } = record(value, "listed file");
+  return {
+    addedAt: count(addedAt, Number.MAX_SAFE_INTEGER, "listed file"),
+    missing: flag(missing),
+  };
+};
 
 /** A command's `from`, when it has one: a file of the person's by its name, or a passage. */
 const originOf = (value: unknown): { from?: ReferenceOrigin } => {
@@ -3814,6 +3831,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: command.type,
         botId: botId(command.botId),
         name: referenceName(command.name),
+        ...(command.listed === undefined ? {} : { listed: listedReference(command.listed) }),
         stamp: gatewayStampOf(command.stamp),
       };
     case "saveBotSkill":

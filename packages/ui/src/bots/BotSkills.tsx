@@ -9,6 +9,7 @@ import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { OWN_MARK } from "../menu-rows.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { usePageDraft, type DraftKind } from "./page-drafts.ts";
 import { SKILLS_GROUP } from "./settings-sections.ts";
 
 /** A skill Remove archived, and the name Undo puts it back by. */
@@ -345,6 +346,17 @@ export function SkillPage({
   );
 }
 
+/** A new skill as typed so far, kept until it is added. */
+const SKILL_DRAFT: DraftKind<{ skill: string; description: string; text: string }> = {
+  page: "skill",
+  blank: { skill: "", description: "", text: "" },
+  typed: ({ skill, description, text }) => skill !== "" || description !== "" || text !== "",
+  parse: ({ skill, description, text }) =>
+    typeof skill === "string" && typeof description === "string" && typeof text === "string"
+      ? { skill, description, text }
+      : null,
+};
+
 /** A new skill of the bot's own: a name, a description and instructions. */
 export function AddSkillPage({
   botId,
@@ -362,9 +374,8 @@ export function AddSkillPage({
   onAdded: (skill: string) => void;
 }) {
   const bridge = useBridge();
-  const [skill, setSkill] = useState("");
-  const [description, setDescription] = useState("");
-  const [text, setText] = useState("");
+  const [draft, change] = usePageDraft(SKILL_DRAFT, connection, botId);
+  const { skill, description, text } = draft;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const add = async () => {
@@ -379,6 +390,7 @@ export function AddSkillPage({
         text,
         stamp: await screenStamp(bridge, shownStamp(connection)),
       });
+      change((was) => (was === draft ? SKILL_DRAFT.blank : was));
       announce(`Added ${skill.trim()}`);
       onAdded(skill.trim());
     } catch (failure) {
@@ -403,7 +415,8 @@ export function AddSkillPage({
           spellCheck={false}
           autoCapitalize="off"
           onChange={(event) => {
-            setSkill(event.target.value);
+            const { value } = event.target;
+            change((was) => ({ ...was, skill: value }));
             setError(null);
           }}
         />
@@ -417,7 +430,10 @@ export function AddSkillPage({
           maxLength={1024}
           placeholder="What it does and when to use it"
           disabled={busy}
-          onChange={(event) => setDescription(event.target.value)}
+          onChange={(event) => {
+            const { value } = event.target;
+            change((was) => ({ ...was, description: value }));
+          }}
         />
       </label>
       <label className="b-field">
@@ -426,7 +442,10 @@ export function AddSkillPage({
           className="input b-skill-text"
           value={text}
           disabled={busy}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            const { value } = event.target;
+            change((was) => ({ ...was, text: value }));
+          }}
         />
       </label>
       <div className="b-actions" style={{ marginTop: 8 }}>

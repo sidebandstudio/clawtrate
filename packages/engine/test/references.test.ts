@@ -11,11 +11,12 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot, TURN_MEMORY_MAX_BYTES } from "../src/bots/index.ts";
 import { flushFolder } from "../src/bots/files.ts";
 import {
+  REFERENCE_CHANGED,
   REFERENCE_GONE,
   REFERENCE_NAME_REFUSED,
   referenceTaken,
@@ -584,5 +585,78 @@ describe("references a person gives a bot", () => {
       refused: "Not a plain file.",
     });
     expect(readFileSync(at, "utf8")).toBe(TRIP);
+  });
+
+  it("#4228: a removal of a file given again since the person saw it is refused, and the new file stays", () => {
+    const { folder, call, read } = setUp();
+    // Everything in the same millisecond: the two are still told apart.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
+    onTestFinished(() => clock.mockRestore());
+    const at = join(folder, "references", "trip.txt");
+    const files = () =>
+      (
+        read("bot.references") as {
+          value: { files: { name: string; addedAt: number; missing?: true }[] };
+        }
+      ).value.files;
+    call("bot.reference.add", { name: "trip.txt", text: TRIP });
+    const seen = files()[0]!;
+    call("bot.reference.remove", { name: "trip.txt" });
+    call("bot.reference.add", { name: "trip.txt", text: "Leaves at noon.\n" });
+    const remove = (addedAt: number, missing: boolean) =>
+      call("bot.reference.remove", { name: "trip.txt", listed: { addedAt, missing } });
+    expect(remove(seen.addedAt, false)).toEqual({ refused: REFERENCE_CHANGED });
+    expect(readFileSync(at, "utf8")).toBe("Leaves at noon.\n");
+    expect(files()).toEqual([expect.objectContaining({ name: "trip.txt" })]);
+    expect(files()[0]).not.toHaveProperty("missing");
+
+    // As it is listed now, it goes.
+    expect(remove(files()[0]!.addedAt, false)).toEqual({ value: {} });
+    expect(existsSync(at)).toBe(false);
+    expect(files()).toEqual([]);
+  });
+
+  it("#4228: a removal of a file that went missing, or came back, since the person saw it is refused", () => {
+    const { folder, call, read } = setUp();
+    const at = join(folder, "references", "trip.txt");
+    call("bot.reference.add", { name: "trip.txt", text: TRIP });
+    const { addedAt } = (read("bot.references") as { value: { files: { addedAt: number }[] } })
+      .value.files[0]!;
+    const remove = (missing: boolean) =>
+      call("bot.reference.remove", { name: "trip.txt", listed: { addedAt, missing } });
+    // Seen as missing, and back: it isn't deleted by a press that said nothing would change.
+    expect(remove(true)).toEqual({ refused: REFERENCE_CHANGED });
+    expect(readFileSync(at, "utf8")).toBe(TRIP);
+    // Seen as there, and written over since: the row stays, and so does what is there.
+    writeFileSync(at, "Written by the bot.\n");
+    expect(remove(false)).toEqual({ refused: REFERENCE_CHANGED });
+    expect(readFileSync(at, "utf8")).toBe("Written by the bot.\n");
+    expect((read("bot.references") as { value: { files: unknown[] } }).value.files).toEqual([
+      expect.objectContaining({ name: "trip.txt", missing: true }),
+    ]);
+    // A listing that is none is refused, and nothing is removed.
+    expect(call("bot.reference.remove", { name: "trip.txt", listed: null })).toEqual({
+      refused: "The file's listing is when it was given and whether it is missing.",
+    });
+    expect((read("bot.references") as { value: { files: unknown[] } }).value.files).toHaveLength(1);
+  });
+
+  it("#4228: a file nobody can read is listed as missing, and a removal of it as listed takes it off the list", () => {
+    const { folder, call, read } = setUp();
+    call("bot.reference.add", { name: "trip.txt", text: TRIP });
+    const locked = join(folder, "references", "trip.txt");
+    chmodSync(locked, 0o000);
+    onTestFinished(() => chmodSync(locked, 0o644));
+    const files = () =>
+      (read("bot.references") as { value: { files: { addedAt: number; missing?: true }[] } }).value
+        .files;
+    expect(files()).toEqual([expect.objectContaining({ missing: true })]);
+    const { addedAt } = files()[0]!;
+    expect(
+      call("bot.reference.remove", { name: "trip.txt", listed: { addedAt, missing: true } }),
+    ).toEqual({ value: {} });
+    expect(files()).toEqual([]);
+    // The file itself is left where it is.
+    expect(existsSync(locked)).toBe(true);
   });
 });

@@ -6,7 +6,9 @@
 // it: the scripted agent answers only from what its session was given. A file gone from the folder
 // fails to open, saying what the person can do. A file still being read never replaces what came
 // after its pick, About you is written only while the bot uses the profile, and an open Remove card
-// never removes a newer file of the same name. With CLAWTRATE_REFERENCE_PICTURES set to a folder,
+// never removes a newer file of the same name. What is typed and not given stays (#4228), the list
+// follows a reconnect and is asked for only while it shows, the keyboard keeps its place on a row,
+// and a Remove card that closes by itself says why. With CLAWTRATE_REFERENCE_PICTURES set to a folder,
 // each place is also saved there: dark at 1440 wide and at phone width, then light at both.
 import { chmodSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -14,6 +16,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { ScriptStep } from "../packages/agents/src/index.ts";
 import { openBotSettings } from "./bot-settings-page.ts";
 import { startRecordingEngine, type RecordingEngine } from "./recording-engine.ts";
+import { startScriptEngine } from "./script-engine.ts";
 import { seedBot, seedCommand } from "./seed.ts";
 
 const PICTURES = process.env.CLAWTRATE_REFERENCE_PICTURES;
@@ -21,14 +24,18 @@ const HELLO = "Hello from the scripted bot.";
 const TRIP = "Trip: Harbour Line.\nDeparts 9:15 AM from platform 4.\nSeat: coach C, aisle.\n";
 const ASK = "When does my train leave?";
 const CHECKED = "Your train leaves at 9:15 AM from platform 4. I checked trip.txt.";
+const GREET = "Say good morning";
+const GREETED = "Good morning to you.";
 const NOT_THERE = "I don't have your trip file now, so I can't check. Add it again and I'll look.";
 const ADDED = "Added to Otto's files. Otto gets it with your next message.";
 
 /** What the bot says to ASK: from its file while its session is told it has one, else that it can't. */
 const answer = (text: string, opened: string): readonly ScriptStep[] | undefined =>
-  text !== ASK
-    ? undefined
-    : [{ type: "say", pieces: [opened.includes("- references/trip.txt") ? CHECKED : NOT_THERE] }];
+  text === GREET
+    ? [{ type: "say", pieces: [GREETED] }]
+    : text !== ASK
+      ? undefined
+      : [{ type: "say", pieces: [opened.includes("- references/trip.txt") ? CHECKED : NOT_THERE] }];
 
 let own: RecordingEngine;
 let botId: string;
@@ -637,4 +644,434 @@ test("#3857: an open Remove card closes once the list shows a newer file of the 
   await expect(confirm).toHaveCount(0);
   await expect(row(page, "route.txt")).not.toHaveAttribute("data-missing", "");
   expect(existsSync(join(own.home, "bots", botId, "references", "route.txt"))).toBe(true);
+});
+
+/** The three ways to give, each by its radio, and the text its page keeps. */
+const WAYS = [
+  { way: /^Use this file/, text: "Ferry at 8 from pier 2." },
+  { way: /^Remember this/, text: "Prefers the early ferry." },
+  { way: /^Follow these steps/, text: "Check the tide, then the pier." },
+];
+const openBot = (page: Page, name: string) =>
+  page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
+    .click();
+const pasted = (page: Page) => knowledge(page).getByRole("textbox", { name: "Or paste text" });
+
+test("#4228: text pasted for each way to give it is there again after leaving the page, closing the pane, opening another bot and a reload, and goes once it is given", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Pip");
+  await openOtto(page);
+  const leaves: Record<string, () => Promise<void>> = {
+    "leaving the page": () =>
+      knowledge(page).getByRole("button", { name: "Back to settings" }).click(),
+    "closing the pane": () => page.getByRole("button", { name: "Close work panel" }).click(),
+    "opening another bot": async () => {
+      await openBot(page, "Pip");
+      // What Otto was to be given isn't Pip's.
+      await openKnowledge(page);
+      await expect(pasted(page)).toHaveValue("");
+      await openBot(page, "Otto");
+    },
+    "a reload": async () => void (await page.reload()),
+  };
+  for (const { way, text } of WAYS)
+    for (const [how, leave] of Object.entries(leaves)) {
+      const words = `${text} Kept after ${how}.`;
+      await knowledge(page).getByRole("radio", { name: way }).click();
+      await pasted(page).fill(words);
+      await leave();
+      await openKnowledge(page);
+      await expect(pasted(page), how).toHaveValue(words);
+      await expect(knowledge(page).getByRole("radio", { name: way })).toHaveAttribute(
+        "aria-checked",
+        "true",
+      );
+    }
+
+  // Its own fields stay with the text, and all of it goes once it is given.
+  await knowledge(page).getByRole("textbox", { name: "Name" }).fill("before-the-ferry");
+  await leaves["leaving the page"]!();
+  await openKnowledge(page);
+  await expect(knowledge(page).getByRole("textbox", { name: "Name" })).toHaveValue(
+    "before-the-ferry",
+  );
+  await knowledge(page).getByRole("button", { name: "Save steps for Otto" }).click();
+  await expect(knowledge(page).getByRole("status")).toHaveText("Saved as one of Otto's skills.");
+  await expect(pasted(page)).toHaveValue("");
+  await page.reload();
+  await openKnowledge(page);
+  await expect(pasted(page)).toHaveValue("");
+  await expect(knowledge(page).getByRole("radio", { name: /^Use this file/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+
+  // A file picked stays while the app is open, and its text is never put in the browser's storage.
+  await addFile(page, "ferry.txt", "Private ferry notes.\n");
+  await leaves["closing the pane"]!();
+  await openKnowledge(page);
+  await expect(knowledge(page).getByTestId("knowledge-chosen")).toHaveText("ferry.txt");
+  await expect(pasted(page)).toHaveValue("Private ferry notes.\n");
+  expect(await page.evaluate(() => JSON.stringify({ ...localStorage }))).not.toContain(
+    "Private ferry notes.",
+  );
+});
+
+test("#4228: a memory being written and a new skill are there again after leaving their pages, and a cancelled memory isn't", async ({
+  page,
+}) => {
+  await openOtto(page);
+  const settings = page.getByTestId("work-panel");
+  const back = () => settings.getByRole("button", { name: "Back to settings" }).click();
+  await back();
+
+  await settings.getByRole("button", { name: "Memory", exact: true }).click();
+  const memory = page.getByTestId("memory-page");
+  await memory.getByRole("button", { name: "Add something Otto remembers" }).click();
+  await memory.getByRole("textbox", { name: "Memory text" }).fill("Likes the upper deck.");
+  await back();
+  await settings.getByRole("button", { name: "Memory", exact: true }).click();
+  await expect(memory.getByRole("textbox", { name: "Memory text" })).toHaveValue(
+    "Likes the upper deck.",
+  );
+  await memory.getByRole("button", { name: "Cancel" }).click();
+  await back();
+  await settings.getByRole("button", { name: "Memory", exact: true }).click();
+  await expect(memory.getByRole("button", { name: "Add something Otto remembers" })).toBeVisible();
+  await expect(memory.getByRole("textbox", { name: "Memory text" })).toHaveCount(0);
+  await back();
+
+  const add = page.getByTestId("skill-add");
+  await settings.getByRole("button", { name: "Add skill" }).click();
+  await add.getByRole("textbox", { name: "Name" }).fill("ferry-times");
+  await add.getByRole("textbox", { name: "Description" }).fill("Reads the ferry times");
+  await add.getByRole("textbox", { name: "Instructions" }).fill("Say the next two ferries.");
+  await back();
+  await settings.getByRole("button", { name: "Add skill" }).click();
+  await expect(add.getByRole("textbox", { name: "Name" })).toHaveValue("ferry-times");
+  await expect(add.getByRole("textbox", { name: "Description" })).toHaveValue(
+    "Reads the ferry times",
+  );
+  await expect(add.getByRole("textbox", { name: "Instructions" })).toHaveValue(
+    "Say the next two ferries.",
+  );
+  await add.getByRole("button", { name: "Add skill" }).click();
+  await expect(page.getByTestId("skill-page")).toBeVisible();
+  await back();
+  await settings.getByRole("button", { name: "Add skill" }).click();
+  await expect(add.getByRole("textbox", { name: "Name" })).toHaveValue("");
+});
+
+test("#4228: an About you memory being written is still there once Otto uses the profile again, whatever was written meanwhile", async ({
+  page,
+}) => {
+  await openOtto(page);
+  const settings = page.getByTestId("work-panel");
+  await settings.getByRole("button", { name: "Back to settings" }).click();
+  await settings.getByRole("button", { name: "Memory", exact: true }).click();
+  const memory = page.getByTestId("memory-page");
+  const words = memory.getByRole("textbox", { name: "Memory text" });
+  await memory.getByRole("button", { name: "Add something about you" }).click();
+  await words.fill("Gets seasick.");
+
+  const profile = (on: boolean) =>
+    seedCommand(own.url, (stamp) => ({ type: "setBotUsesProfile", botId, on, stamp }));
+  await profile(false);
+  try {
+    await expect(words).toHaveCount(0);
+    await memory.getByRole("button", { name: "Add something Otto remembers" }).click();
+    await words.fill("Books the front row.");
+  } finally {
+    await profile(true);
+  }
+  // The one being written stays open; saved, the other is back, with the keyboard in it.
+  await expect(memory.getByText("Otto doesn't use your profile")).toHaveCount(0);
+  await expect(words).toHaveValue("Books the front row.");
+  await memory.getByRole("button", { name: "Save memory" }).click();
+  await expect(words).toHaveValue("Gets seasick.");
+  await expect(words).toBeFocused();
+  await memory.getByRole("button", { name: "Cancel" }).click();
+  await expect(words).toHaveCount(0);
+});
+
+test("#4228: after a reconnect the open page lists what changed meanwhile", async ({ page }) => {
+  const engine = await startScriptEngine();
+  try {
+    const bot = await seedBot(engine.url, "Otto");
+    for (const name of ["kept.txt", "gone.txt"])
+      await seedCommand(engine.url, (stamp) => ({
+        type: "addBotReference",
+        botId: bot,
+        name,
+        text: `${name}\n`,
+        stamp,
+      }));
+    await page.goto(engine.url);
+    await openBot(page, "Otto");
+    await openKnowledge(page);
+    await expect(row(page, "gone.txt")).toBeVisible();
+    await expect(row(page, "gone.txt")).not.toHaveAttribute("data-missing", "");
+    await engine.drop();
+    await expect(page.getByTestId("status-strip")).toContainText(/onnecting to /);
+    rmSync(join(engine.home, "bots", bot, "references", "gone.txt"));
+    await engine.back();
+    // Nothing on the page is touched, and no turn runs.
+    await expect(row(page, "gone.txt")).toHaveAttribute("data-missing", "");
+    await expect(row(page, "kept.txt")).not.toHaveAttribute("data-missing", "");
+  } finally {
+    await engine.stop();
+  }
+});
+
+/**
+ * The page's commands from now on, by type, and the answers to those `holds` picks, each held until
+ * the check lets it go. A command `stops` picks is held the same way before it is sent. Set before
+ * the page opens.
+ */
+async function watchBridge(
+  page: Page,
+  holds: (command: { type: string; name?: string }) => boolean = () => false,
+  stops: (command: { type: string }) => boolean = () => false,
+) {
+  const sent: string[] = [];
+  const held: (() => void)[] = [];
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    const holding = new Set<string>();
+    ws.onMessage((message) => {
+      const { id, command } = JSON.parse(String(message)) as {
+        id: string;
+        command?: { type: string; name?: string };
+      };
+      if (command) sent.push(command.type);
+      if (command && holds(command)) holding.add(id);
+      if (command && stops(command)) held.push(() => server.send(message));
+      else server.send(message);
+    });
+    server.onMessage((message) => {
+      const { type, id } = JSON.parse(String(message)) as { type: string; id?: string };
+      if (type === "result" && id !== undefined && holding.delete(id))
+        held.push(() => ws.send(message));
+      else ws.send(message);
+    });
+  });
+  return { sent, held };
+}
+
+/** A row's Options pressed, then the button of that name in them. */
+async function choose(page: Page, name: string, button: "View file" | "Remove") {
+  await row(page, name)
+    .getByRole("button", { name: `Options for ${name}` })
+    .click();
+  await row(page, name).getByRole("button", { name: button, exact: true }).click();
+}
+
+test("#4228: a late answer to View file never replaces a file opened after it", async ({
+  page,
+}) => {
+  const { held } = await watchBridge(
+    page,
+    (command) => command.type === "readBotReference" && command.name === "slow.txt",
+  );
+  await giveAgain("slow.txt", "The slow one.\n");
+  await giveAgain("quick.txt", "The quick one.\n");
+  await openOtto(page);
+  await choose(page, "slow.txt", "View file");
+  await expect.poll(() => held.length).toBe(1);
+  await choose(page, "quick.txt", "View file");
+  const shown = page.getByTestId("knowledge-file");
+  await expect(shown).toContainText("The quick one.");
+  held[0]!();
+  // Answered after the held one, on the same connection: by now the page has had both.
+  await page.evaluate(
+    () => new Promise((frame) => requestAnimationFrame(() => requestAnimationFrame(frame))),
+  );
+  await expect(shown).toHaveCount(1);
+  await expect(shown).toContainText("The quick one.");
+});
+
+test("#4228: a page opened again while a give is still out waits for it, then lists what was given", async ({
+  page,
+}) => {
+  const { sent, held } = await watchBridge(page, (command) => command.type === "addBotReference");
+  await openOtto(page);
+  const give = knowledge(page).getByRole("button", { name: "Add to Otto" });
+  await pasted(page).fill("Leaves from pier 9.\n");
+  await knowledge(page).getByRole("textbox", { name: "File name" }).fill("pier-9.txt");
+  await give.click();
+  await expect.poll(() => held.length).toBe(1);
+  await page.getByRole("button", { name: "Close work panel" }).click();
+  await openKnowledge(page);
+  await expect(pasted(page)).toHaveValue("Leaves from pier 9.\n");
+  await expect(give).toBeDisabled();
+  held[0]!();
+  await expect(give).toBeEnabled();
+  await expect(pasted(page)).toHaveValue("");
+  await expect(row(page, "pier-9.txt")).toBeVisible();
+  expect(sent.filter((type) => type === "addBotReference")).toHaveLength(1);
+});
+
+test("#4228: with the page out of sight the engine is asked for nothing, and it is read again once it shows", async ({
+  page,
+}) => {
+  const { sent } = await watchBridge(page);
+  const asked = () => sent.filter((type) => type === "listBotReferences").length;
+  await giveAgain("sight.txt", "In sight.\n");
+  await openOtto(page);
+  await expect(row(page, "sight.txt")).toBeVisible();
+  await page.getByTestId("work-panel").getByRole("button", { name: "Back", exact: true }).click();
+  await expect(knowledge(page)).toBeHidden();
+  const before = asked();
+  rmSync(join(own.home, "bots", botId, "references", "sight.txt"));
+  await say(page, GREET, GREETED);
+  expect(asked()).toBe(before);
+  await openBotSettings(page);
+  await expect(row(page, "sight.txt")).toHaveAttribute("data-missing", "");
+  expect(asked()).toBeGreaterThan(before);
+});
+
+test("#4228: Cancel and Close file put the keyboard back on the file's row, and the arrow keys move through the choices", async ({
+  page,
+}) => {
+  await giveAgain("keys.txt", "For the keyboard.\n");
+  await openOtto(page);
+  const options = row(page, "keys.txt").getByRole("button", { name: "Options for keys.txt" });
+  const press = async (name: string) => {
+    const button = row(page, "keys.txt").getByRole("button", { name, exact: true });
+    await button.focus();
+    await page.keyboard.press("Enter");
+  };
+  await press("Options for keys.txt");
+  await press("Remove");
+  await press("Cancel");
+  await expect(options).toBeFocused();
+  await press("View file");
+  await expect(page.getByTestId("knowledge-file")).toContainText("For the keyboard.");
+  await expect(options).toBeFocused();
+  await press("Close file");
+  await expect(page.getByTestId("knowledge-file")).toHaveCount(0);
+  await expect(options).toBeFocused();
+
+  // One tab stop for each group of choices, on the one chosen; the arrows move it and choose.
+  const uses = knowledge(page).getByRole("radiogroup", { name: "Give Otto a reference" });
+  const use = (name: RegExp) => uses.getByRole("radio", { name });
+  await use(/^Use this file/).focus();
+  for (const [key, name] of [
+    ["ArrowUp", /^Follow these steps/],
+    ["ArrowDown", /^Use this file/],
+    ["End", /^Follow these steps/],
+    ["Home", /^Use this file/],
+    ["ArrowRight", /^Remember this/],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(use(name)).toBeFocused();
+    await expect(use(name)).toHaveAttribute("aria-checked", "true");
+    await expect(uses.locator('[role="radio"][tabindex="0"]')).toHaveCount(1);
+  }
+  const scopes = knowledge(page).getByRole("radiogroup", { name: "Keep it in" });
+  await scopes.getByRole("radio", { name: /^Otto remembers/ }).focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(scopes.getByRole("radio", { name: /^About you/ })).toBeFocused();
+  await expect(scopes.getByRole("radio", { name: /^About you/ })).toHaveAttribute(
+    "aria-checked",
+    "true",
+  );
+});
+
+test("#4228: a picked file whose name is taken is given another name on the page, and the bot has both", async ({
+  page,
+}) => {
+  const folder = join(own.home, "bots", botId, "references");
+  await giveAgain("menu.txt", "The first menu.\n");
+  await openOtto(page);
+  await addFile(page, "menu.txt", "The second menu.\n");
+  const field = knowledge(page).getByRole("textbox", { name: "File name" });
+  await expect(field).toHaveValue("menu.txt");
+  await picture(page, "14-file-name", field);
+  await knowledge(page).getByRole("button", { name: "Add to Otto" }).click();
+  await expect(knowledge(page).getByRole("alert")).toHaveText(
+    "This bot already has a file named menu.txt. Remove it first, or give yours another name.",
+  );
+  await field.fill("menu-2.txt");
+  await knowledge(page).getByRole("button", { name: "Add to Otto" }).click();
+  await expect(row(page, "menu-2.txt")).toBeVisible();
+  await expect(row(page, "menu.txt")).toBeVisible();
+  expect(readFileSync(join(folder, "menu.txt"), "utf8")).toBe("The first menu.\n");
+  expect(readFileSync(join(folder, "menu-2.txt"), "utf8")).toBe("The second menu.\n");
+});
+
+/** A file of Otto's taken back from another window, as someone else's Remove. */
+const takeBack = (name: string) =>
+  seedCommand(own.url, (stamp) => ({ type: "removeBotReference", botId, name, stamp }));
+
+test("#4228: a Remove card that closes because its file changed says so and that the file is still there, and the keyboard is on its row", async ({
+  page,
+}) => {
+  const path = join(own.home, "bots", botId, "references", "pier.txt");
+  await giveAgain("pier.txt", "Pier 2.\n");
+  await openOtto(page);
+  await choose(page, "pier.txt", "Remove");
+  const confirm = row(page, "pier.txt").getByRole("group", { name: "Remove pier.txt?" });
+  await confirm.getByRole("button", { name: "Cancel" }).focus();
+  await takeBack("pier.txt");
+  await giveAgain("pier.txt", "Pier 4.\n");
+  // Its Remove file reads the list first, with the newer file in it.
+  await confirm.getByRole("button", { name: "Remove file" }).click();
+  await expect(confirm).toHaveCount(0);
+  const why = "pier.txt changed, so it wasn't removed. It's still in Otto's files.";
+  await expect(row(page, "pier.txt")).toContainText(why);
+  await expect(page.getByTestId("work-announcer")).toHaveText(why);
+  await expect(
+    row(page, "pier.txt").getByRole("button", { name: "Options for pier.txt" }),
+  ).toBeFocused();
+  expect(readFileSync(path, "utf8")).toBe("Pier 4.\n");
+  await picture(page, "15-not-removed", row(page, "pier.txt"));
+
+  // Asked again, the line goes; taken out of the folder meanwhile, it says only that it changed.
+  await row(page, "pier.txt").getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(row(page, "pier.txt")).not.toContainText("it wasn't removed");
+  rmSync(path);
+  await confirm.getByRole("button", { name: "Remove file" }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(row(page, "pier.txt")).toHaveText(
+    /pier\.txt isn't in Otto's files now\.pier\.txt changed, so it wasn't removed\./,
+  );
+
+  // Taken back by someone else, its row is gone, and the page says so.
+  await row(page, "pier.txt").getByRole("button", { name: "Remove", exact: true }).click();
+  await takeBack("pier.txt");
+  await confirm.getByRole("button", { name: "Remove file" }).click();
+  await expect(row(page, "pier.txt")).toHaveCount(0);
+  await expect(has(page)).toContainText("pier.txt isn't in Otto's files now.");
+  await expect(has(page).getByRole("heading", { name: "What Otto has" })).toBeFocused();
+});
+
+test("#4228: a file replaced between the page's check and its removal is refused by the engine, and stays", async ({
+  page,
+}) => {
+  const path = join(own.home, "bots", botId, "references", "tide.txt");
+  const { held } = await watchBridge(
+    page,
+    () => false,
+    (command) => command.type === "removeBotReference",
+  );
+  await giveAgain("tide.txt", "High at 6.\n");
+  await openOtto(page);
+  await choose(page, "tide.txt", "Remove");
+  const confirm = row(page, "tide.txt").getByRole("group", { name: "Remove tide.txt?" });
+  await confirm.getByRole("button", { name: "Remove file" }).click();
+  // The page has checked, and its removal is on the way.
+  await expect.poll(() => held.length).toBe(1);
+  await takeBack("tide.txt");
+  await giveAgain("tide.txt", "High at 7.\n");
+  held[0]!();
+  await expect(confirm).toHaveCount(0);
+  await expect(row(page, "tide.txt")).toContainText(
+    "tide.txt changed, so it wasn't removed. It's still in Otto's files.",
+  );
+  await expect(knowledge(page).getByRole("alert")).toHaveCount(0);
+  expect(readFileSync(path, "utf8")).toBe("High at 7.\n");
 });

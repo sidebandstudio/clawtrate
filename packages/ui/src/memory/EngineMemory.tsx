@@ -10,6 +10,7 @@ import {
   type MemoryUnread,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
@@ -32,6 +33,31 @@ import {
 
 /** An edit keeps the item it began from: listed again without it, its form stays with the text. */
 type Draft = { item: MemoryEntry; text: string } | { scope: "personal" | "bot"; text: string };
+
+const isItem = (value: unknown): value is MemoryEntry => {
+  const item = value as Partial<MemoryEntry> | null | undefined;
+  return (
+    typeof item?.id === "string" && typeof item.scope === "string" && typeof item.text === "string"
+  );
+};
+/** The memory being written, kept until it is saved or cancelled. */
+const MEMORY_DRAFT: DraftKind<Draft | null> = {
+  page: "memory",
+  blank: null,
+  typed: (draft) => draft !== null && draft.text !== ("item" in draft ? draft.item.text : ""),
+  parse: ({ item, scope, text }) =>
+    typeof text !== "string"
+      ? null
+      : isItem(item)
+        ? { item, text }
+        : scope === "personal" || scope === "bot"
+          ? { scope, text }
+          : null,
+};
+/** An About you memory being written: kept apart, since it isn't shown while the bot doesn't use it. */
+const ABOUT_YOU_DRAFT: DraftKind<Draft | null> = { ...MEMORY_DRAFT, page: "about-you" };
+const isAboutYou = (draft: Draft) =>
+  ("item" in draft ? draft.item.scope : draft.scope) === "personal";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 /** An item as a notice names it: its first words. */
@@ -62,7 +88,10 @@ export function EngineMemory({
   // The files the engine couldn't read: each says so in its own group, the others stay usable.
   const [unread, setUnread] = useState<MemoryUnread[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [botDraft, changeBotDraft] = usePageDraft(MEMORY_DRAFT, connection, botId);
+  const [yourDraft, changeYourDraft] = usePageDraft(ABOUT_YOU_DRAFT, connection, botId);
+  const slotOf = (draft: Draft) => (isAboutYou(draft) ? changeYourDraft : changeBotDraft);
+  const setDraft = (next: Draft) => slotOf(next)(() => next);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -72,6 +101,9 @@ export function EngineMemory({
   // A missing folder keeps every change shown but unusable, and the page says why.
   const locked = busy || !!missingFolder;
   const usesProfile = state.bots.find((bot) => bot.id === botId)?.usesProfile !== false;
+  // About you isn't shown while the bot doesn't use it, so a draft kept for it isn't open then. It
+  // is again once the bot does, after any memory begun meanwhile is saved or cancelled.
+  const draft = botDraft ?? (usesProfile ? yourDraft : null);
   const names: MemoryNames = {
     bot: (id) => state.bots.find((bot) => bot.id === id)?.name ?? null,
     task: (id) =>
@@ -82,7 +114,7 @@ export function EngineMemory({
 
   // Back from Preview context too.
   useEffect(() => title.current?.focus(), [previewing]);
-  const editing = draft !== null;
+  const editing = draft && slotOf(draft);
   useEffect(() => editor.current?.focus(), [editing]);
   useEffect(() => {
     if (!online || !visible || missingFolder) return;
@@ -137,11 +169,10 @@ export function EngineMemory({
       () => ("item" in current ? change(current.item.id, text) : add(current.scope, text)),
       "Memory saved",
     );
-    if (done) setDraft(null);
+    if (done) slotOf(current)((was) => (was === current ? null : was));
   }
 
   async function forget(item: MemoryEntry) {
-    setDraft(null);
     if (!(await write(() => change(item.id, null), "Memory forgotten"))) return;
     notices.tell({
       tone: "info",
@@ -185,7 +216,7 @@ export function EngineMemory({
           className="button"
           disabled={busy}
           onClick={() => {
-            setDraft(null);
+            slotOf(current)(() => null);
             setActionError(null);
           }}
         >

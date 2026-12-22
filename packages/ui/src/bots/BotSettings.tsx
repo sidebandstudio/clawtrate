@@ -358,6 +358,7 @@ export function BotSettings({
           botId={bot.id}
           name={name}
           usesProfile={bot.usesProfile === true}
+          visible={visible}
           activity={tasks
             .map((task) => `${task.key}:${task.status}:${task.updatedAt ?? ""}`)
             .join("\n")}
