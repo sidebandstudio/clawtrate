@@ -7,9 +7,10 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** No routine kept what a bot's own change to it replaced before migration 78. */
+export const BEFORE_ROUTINE_UNDO = "ALTER TABLE check_ins DROP COLUMN undo_json;";
 /** No change a bot made to its own settings from its chat was kept before migration 77. */
-export const BEFORE_SETTING_CHANGES =
-  "DROP TABLE setting_changes; ALTER TABLE bots DROP COLUMN instructions_rev;";
+export const BEFORE_SETTING_CHANGES = `${BEFORE_ROUTINE_UNDO} DROP TABLE setting_changes; ALTER TABLE bots DROP COLUMN instructions_rev;`;
 /** No record said which files in a bot's references/ a person gave before migration 76. */
 export const BEFORE_BOT_REFERENCES = `${BEFORE_SETTING_CHANGES} DROP TABLE bot_references;`;
 /** No task or routine kept the chain of starts above it before migration 75. */
@@ -37,7 +38,7 @@ export const BEFORE_CONNECTIONS = `${BEFORE_PROGRESS} DROP TABLE connection_log;
 export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COLUMN tools_json;`;
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
-/** Migration 78 only widens a turn's failure kinds and a routine run's statuses. */
+/** Migration 79 only widens a turn's failure kinds and a routine run's statuses. */
 export const BEFORE_LAST_MIGRATION = "";
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}

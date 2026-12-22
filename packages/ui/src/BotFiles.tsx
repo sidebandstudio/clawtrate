@@ -153,7 +153,10 @@ function BotFile({
   // The connection this row was drawn from: Save reads the file only while the host still has it.
   const [shown] = useState(() => shownStamp(bridge.getState().connection));
   const hostReads = hostReadsSave(bridge, true);
-  const [phase, setPhase] = useState<Phase>({ status: "ready" });
+  // Each file's own: a page's row saves whichever of its versions is drawn.
+  const [phases, setPhases] = useState<Readonly<Record<string, Phase>>>({});
+  const phaseOf = (each: ChatFile): Phase => phases[each.artifactId ?? ""] ?? { status: "ready" };
+  const phase = phaseOf(file);
   const row = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const artifactId = file.artifactId;
@@ -165,18 +168,19 @@ function BotFile({
         : phase.status;
   const savable = state !== "unreadable" && state !== "too-large";
 
-  const save = () => {
+  const save = (which: ChatFile) => {
+    const id = which.artifactId;
     // Pressed again while saving: nothing. The button stays focusable, so focus stays on it.
-    if (phase.status === "saving") return;
+    if (id === null || phaseOf(which).status === "saving") return;
     void saveChatFile(
       bridge,
       taskKey,
-      file,
+      which,
       (next) => {
         // The button goes once the file turns out too large: focus stays in the row.
         if (next.status === "too-large" && document.activeElement === button.current)
           row.current?.focus();
-        setPhase(next);
+        setPhases((all) => ({ ...all, [id]: next }));
       },
       shown,
     );
@@ -191,8 +195,8 @@ function BotFile({
           taskKey={taskKey}
           file={file}
           onSave={save}
-          saving={phase.status === "saving"}
-          note={note}
+          saving={(each) => phaseOf(each).status === "saving"}
+          note={(each) => fileNote(each, phaseOf(each), hostReads)}
           {...(running ? { onStop: () => setRunning(false) } : {})}
         />
       </div>
@@ -251,7 +255,7 @@ function BotFile({
             data-size="sm"
             aria-label={`Save ${file.name}`}
             aria-disabled={phase.status === "saving" ? true : undefined}
-            onClick={save}
+            onClick={() => save(file)}
           >
             <DownloadIcon aria-hidden="true" />
             Save

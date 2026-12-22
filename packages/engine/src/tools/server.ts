@@ -13,6 +13,7 @@ import {
   ENGINE_RECEIPT,
   ENGINE_TICKET,
   ENGINE_TICKET_ARGUMENT,
+  engineToolPrompt,
   proofIn,
   refusalText,
   STARTED_TASK_ADDRESS,
@@ -49,6 +50,7 @@ import { setBotPicture } from "./set-bot-picture.ts";
 import { readTask } from "./read-task.ts";
 import { renameBot } from "./rename-bot.ts";
 import { setAsking, setInstructions, setJob } from "./own-settings.ts";
+import { ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
 import { startTask } from "./start-task.ts";
@@ -82,6 +84,7 @@ export const TOOLS: readonly Tool[] = [
   messageBot,
   readTask,
   scheduleCheckIn,
+  ...ROUTINE_TOOLS,
   makeBot,
   startBrief,
   publishBrief,
@@ -546,12 +549,23 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           tell(placed, itemId);
           return call;
         },
-        card: (tool, input) =>
-          engineCard(
+        // A card names the bot's own routine a change is for, as it is called now, or the bot a
+        // message will go to (`engineCard`); else the adapter's own words.
+        card(tool, input) {
+          if (ROUTINE_TOOLS.some((each) => each.name === tool)) {
+            const { routine_id: id } = input;
+            const routine =
+              typeof id === "string" ? record.view((state) => state.checkIn(id)) : undefined;
+            return routine?.botId === botId
+              ? engineToolPrompt(tool, input, { routineName: routine.name })
+              : undefined;
+          }
+          return engineCard(
             record.view((state) => state.bots()),
             tool,
             input,
-          ),
+          );
+        },
       };
     },
     answer(turnId, requestId, answer) {

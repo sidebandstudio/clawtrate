@@ -67,7 +67,7 @@ import {
   type ContextPart,
 } from "../wire/frames.ts";
 import { signedInBy } from "../agents/installers.ts";
-import { withQuotes } from "./quotes.ts";
+import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { whyNotRunnable } from "./commands.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import { fileChangeTitle, ITEM_CHANGES_MAX, namedChange } from "./changes.ts";
@@ -734,6 +734,12 @@ const engineFields = (
         ...(call.title === undefined ? {} : { engineTitle: call.title }),
         ...(call.existed === true ? { engineExisted: true } : {}),
       };
+
+/** Whether a message is a person's own, and runs one of the commands the bot's agent offers. */
+const isCommand = (state: StateView, message: Message, botId: string) =>
+  !message.quotes?.length &&
+  state.sentByClient(message.id) &&
+  runsCommand(state, botId, message.text);
 
 /**
  * Runs each turn with the bot's agent, one open session a task, and commits what the agent reports
@@ -1900,11 +1906,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // with no note ahead: the program takes it as the command only at the start. How the message
       // came into the record decides, never how it reads: a task a bot started, a bot's message and
       // a check-in's run are never the person's command.
-      const command =
-        !message.quotes?.length &&
-        record.view(
-          (state) => state.sentByClient(message.id) && runsCommand(state, task.botId, message.text),
-        );
+      const command = record.view((state) => isCommand(state, message, task.botId));
       const elsewhere = worksElsewhere(held.machine);
       const note = command ? undefined : situation?.note(task, held.told, elsewhere);
       if (note !== undefined) turn.told = note.told;
@@ -1914,7 +1916,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         message.fromBot === null
           ? undefined
           : record.view((state) => state.bot(message.fromBot as string));
-      const body = guardMark(withQuotes(message.text, message.quotes));
+      const quoted = withQuotes(message.text, message.quotes);
+      const body = guardMark(
+        command ? quoted : record.view((state) => withRepliedPage(state, message, quoted)),
+      );
       const ownCheckIn = message.checkInId !== null && message.fromBot === task.botId;
       const checkIn = ownCheckIn
         ? record.view((state) => state.checkIn(message.checkInId as string))
@@ -2077,7 +2082,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             const message = record.view((state) => state.message(messageId));
             const steered = message === undefined ? [] : given(turn, message);
             const links = turnLinks(record, held, message?.links ?? []);
-            const words = guardMark(withQuotes(text, message?.quotes));
+            const quoted = withQuotes(text, message?.quotes);
+            const botId = record.view((state) => state.task(turn.taskId)?.botId);
+            // A command keeps its words as written here too. The program runs none mid-turn, but a
+            // message it doesn't take gets a turn of its own.
+            const words = guardMark(
+              message === undefined ||
+                (botId !== undefined && record.view((state) => isCommand(state, message, botId)))
+                ? quoted
+                : record.view((state) => withRepliedPage(state, message, quoted)),
+            );
             const input = {
               // A steer said on a call carries the same note its turn would.
               text: message?.call === undefined ? words : `${SPOKEN_NOTE}\n\n${words}`,

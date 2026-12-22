@@ -420,6 +420,12 @@ export const PROJECT: Record<string, Projector> = {
       (line) =>
         line.kind === "runs-on-changed" && line.changeId === text(event.payload, "changeId"),
     ),
+  "checkin.line.undone": (record, event) =>
+    lineUndone(
+      record,
+      (line) =>
+        line.kind === "routine-changed" && line.changeId === text(event.payload, "changeId"),
+    ),
   "skill.undone": (record, event) =>
     lineUndone(
       record,

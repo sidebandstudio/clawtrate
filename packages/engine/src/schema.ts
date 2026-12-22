@@ -1311,6 +1311,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 78,
+    // What a bot's own change to a routine replaced, with that change's id, so the Undo on its line
+    // can put it back. A routine changed before has none, and its changes had no line.
+    sql: "ALTER TABLE check_ins ADD COLUMN undo_json TEXT;",
+  },
+  {
+    version: 79,
     // A turn cut off by its machine's disconnect fails as `machine-away`, and a routine whose bot's
     // machine isn't connected is skipped as `skipped-away`: the three tables are made again with
     // those allowed, as in 71 and 45.
@@ -1347,7 +1353,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX turns_by_task ON turns (task_id, status);
       INSERT INTO turn_attempts SELECT * FROM attempts_old;
       DROP TABLE attempts_old;
-      CREATE TABLE check_ins_v78 (
+      CREATE TABLE check_ins_v79 (
         id TEXT PRIMARY KEY,
         bot_id TEXT NOT NULL,
         name TEXT NOT NULL,
@@ -1372,12 +1378,13 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         purpose TEXT,
         reads_json TEXT,
         deliver_json TEXT,
-        chain_json TEXT
+        chain_json TEXT,
+        undo_json TEXT
       );
-      INSERT INTO check_ins_v78 SELECT * FROM check_ins;
-      CREATE TABLE check_in_runs_v78 (
+      INSERT INTO check_ins_v79 SELECT * FROM check_ins;
+      CREATE TABLE check_in_runs_v79 (
         id TEXT PRIMARY KEY,
-        check_in_id TEXT NOT NULL REFERENCES check_ins_v78 (id),
+        check_in_id TEXT NOT NULL REFERENCES check_ins_v79 (id),
         slot INTEGER NOT NULL,
         fired_at INTEGER NOT NULL,
         task_id TEXT,
@@ -1386,11 +1393,11 @@ const MIGRATIONS: { version: number; sql: string }[] = [
           'skipped-too-soon', 'skipped-no-subscription', 'skipped-away', 'failed')),
         reason TEXT
       );
-      INSERT INTO check_in_runs_v78 SELECT * FROM check_in_runs;
+      INSERT INTO check_in_runs_v79 SELECT * FROM check_in_runs;
       DROP TABLE check_in_runs;
       DROP TABLE check_ins;
-      ALTER TABLE check_ins_v78 RENAME TO check_ins;
-      ALTER TABLE check_in_runs_v78 RENAME TO check_in_runs;
+      ALTER TABLE check_ins_v79 RENAME TO check_ins;
+      ALTER TABLE check_in_runs_v79 RENAME TO check_in_runs;
       CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
       CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
     `,

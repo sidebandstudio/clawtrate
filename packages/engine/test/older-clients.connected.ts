@@ -1300,6 +1300,60 @@ describe.each(ROWS)(
   },
 );
 
+// A bot's own change to its routine leaves a line no released app draws: each leaves it out, in a
+// snapshot and live, as its Undo marks it, and draws the rest of the conversation as before.
+describe.each(ROWS)(
+  "$tag, given the line of a bot's own change to its routine",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4118: leaves the routine line out in a snapshot and live, throws nothing, and draws the rest as before", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      const schedule = { kind: "cron", expression: "0 8 * * *", timeZone: "Europe/Berlin" };
+      const routine = String(
+        e.ok("checkin.create", { botId: "ada", name: "Tides", text: "Check the tides.", schedule })
+          .receipt.made[0],
+      );
+      /** A turn in which the bot makes one change to its routine. */
+      const turn = (text: string, change: string) => {
+        e.ok("message.send", { taskId, text });
+        const { id } = e.turns(taskId).at(-1)!;
+        e.ok("turn.begin", { turnId: id, subscriptionId: "codex" });
+        e.ok("checkin.bot.change", { botId: "ada", taskId, checkInId: routine, change });
+        e.ok("turn.end", { turnId: id, status: "finished" });
+      };
+      /** The task's messages as the engine holds them: the lines, and every other. */
+      const held = () => {
+        const messages = e.record().snapshot(taskId).messages;
+        const line = (each: (typeof messages)[number]) => each.line?.kind === "routine-changed";
+        return {
+          lines: messages.filter(line).map((each) => each.id),
+          rest: messages.filter((each) => !line(each)).map((each) => each.id),
+        };
+      };
+      turn("Pause my tides", "paused");
+      expect(held().lines).toHaveLength(1);
+
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const kept = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(kept.history).toEqual(held().rest);
+
+      // Live, as Undo marks the first line and the bot leaves another.
+      e.ok("checkin.line.undo", { messageId: held().lines[0] });
+      turn("Remove my tides", "removed");
+      expect(held().lines).toHaveLength(2);
+      const live = await older.look((seen) => held().rest.every((id) => seen.history.includes(id)));
+      expect(live.history).toEqual(held().rest);
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A document a bot sends in several formats is recorded on each format's file (`document`). An app
 // from before reads none of it: each format is a file of its own, in a snapshot and live.
 describe.each(ROWS)(
