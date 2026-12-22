@@ -260,6 +260,9 @@ export function runOf(
   startedTask: (item: WorkItem) => string | null = () => null,
 ): Run {
   const open = requests.filter((request) => request.status === "open");
+  const approvals = new Map(
+    requests.flatMap((r) => (r.itemId === undefined ? [] : [[r.itemId, r] as const])),
+  );
   return {
     id: turn.id,
     bound: true,
@@ -278,7 +281,15 @@ export function runOf(
     // Only a turn that finished wrote its whole reply; one stopped or failed was cut short. A
     // running turn's reply is whole once the engine holds it so.
     textComplete: turn.status === "finished" || (turn.status === "running" && text?.whole === true),
-    steps: items.map((item) => stepOf(item, messaged(item), startedTask(item))),
+    steps: items.map((item) => {
+      const step = stepOf(item, messaged(item), startedTask(item));
+      const approval = approvals.get(item.id);
+      if (approval === undefined) return step;
+      // The call waits on its approval while it is open; the link stays, so its card can say which
+      // approval it waited on.
+      const waiting = approval.status === "open" && step.status === "running";
+      return { ...step, approvalId: cardId(approval), status: waiting ? "waiting" : step.status };
+    }),
     pendingCards: open.map(card),
     suspendedCards: [],
     closedCards: requests

@@ -259,6 +259,26 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(watched.open()).toEqual([]);
   });
 
+  it("#4211: an approval names the tool call it waits on, by its item's id", async () => {
+    const played = play("tool_call_denied_write/claude_transcript.ndjson");
+    const watched = await open(played, { permissionMode: "ask" });
+    await watched.session.startTurn({
+      turnId: "t1",
+      text: prompts(played.recording)[0]!,
+      files: [],
+    });
+    const asked = await watched.next((event) => event.type === "request");
+    const [write] = of(watched.events, "work_item").filter((item) => item.kind === "file_change");
+    expect(write).toMatchObject({ status: "running" });
+    expect(asked).toMatchObject({ itemId: write!.id });
+    await watched.session.respond({
+      requestId: (asked as { id: string }).id,
+      answer: { optionId: "decline" },
+    });
+    await watched.ended("t1");
+    played.player.finish();
+  });
+
   it("turns a question into a request and sends the answer back as the tool's result", async () => {
     // Hand-made: no recording of real traffic has a question to the person.
     const played = play("ask_user_question/claude_transcript.ndjson");

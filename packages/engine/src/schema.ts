@@ -1309,6 +1309,12 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       ALTER TABLE bots ADD COLUMN instructions_rev INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: 78,
+    // The agent's work item an approval is for, by the id its item carries, when the agent named
+    // it (`AgentRequest.itemId`). Null on every request before, and on any whose agent named none.
+    sql: "ALTER TABLE requests ADD COLUMN item_id TEXT;",
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

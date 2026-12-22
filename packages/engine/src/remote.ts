@@ -174,7 +174,8 @@ function fitsEvent(event: Members): boolean {
         isText(event.prompt) &&
         listOf(event.options, (option) => isName(option.id) && isLine(option.label)) &&
         (event.options as unknown[]).length <= MOST_OPTIONS &&
-        ["open", "answered", "dismissed"].includes(event.status as string)
+        ["open", "answered", "dismissed"].includes(event.status as string) &&
+        maybe(event.itemId, isName)
       );
     case "turn_ended": {
       if (!isText(turnId)) return false;

@@ -904,6 +904,25 @@ describe("migration 38", () => {
   });
 });
 
+describe("migration 78", () => {
+  it("#4211: keeps the work item an approval is for, in its event and in the record", async () => {
+    const agent = new ScriptedAgent({
+      turns: [
+        [
+          { type: "work", id: "w1", kind: "command", title: "rm -rf /srv/media/cache/thumbs" },
+          { type: "ask", id: "a1", kind: "approval", prompt: "rm", options: YES_NO, itemId: "w1" },
+        ],
+      ],
+    });
+    const { record } = engine(agent);
+    const taskId = taskIdOf(createTask(record));
+    const waiting = asked(record, taskId);
+    send(record, taskId);
+    expect((await waiting).payload).toMatchObject({ requestId: "a1", itemId: "w1" });
+    expect(record.snapshot(taskId).requests).toMatchObject([{ id: "a1", itemId: "w1" }]);
+  });
+});
+
 describe("migration 47", () => {
   it("F-721: keeps what an approval asks to do and when the person answered it", async () => {
     const action = { kind: "command", command: "rm -rf ~/Downloads/old-receipts" } as const;
