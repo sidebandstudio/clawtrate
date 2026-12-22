@@ -89,6 +89,92 @@ describe("a shared channel", () => {
   });
 });
 
+describe("no post shows a preview", () => {
+  const text = "![a cat](https://example.com/cat.png) https://example.com";
+  /** Every request that shows words, as it left for Slack. */
+  const looked = () => {
+    const posts = world.slack.calls.filter(({ method }) =>
+      /^chat\.(post|update)|^respond$/.test(method),
+    );
+    for (const { method, body } of posts) {
+      expect(body, method).toMatchObject({ unfurl_links: false, unfurl_media: false });
+      expect(JSON.stringify(body), method).not.toMatch(/image_url|"type":"image"/);
+    }
+    return posts.map(({ method }) => method);
+  };
+
+  it("#4187: in a private conversation, and in an answer to 'Ask' there, Slack is told so", async () => {
+    const engine = await world.engine();
+    await world.link(engine);
+    world.slack.next("agents.sessions.setStatus", {
+      answer: { ok: false, error: "feature_disabled" },
+    });
+    const { ts } = world.direct("go");
+    await world.post(world.event(world.direct("go", { ts })));
+    await engine.seen("event");
+    await world.host.settled();
+    const send = sender(engine);
+    await send(ts, { as: "post", text });
+    await send(ts, { as: "card", card: "card-1", text });
+    await send(ts, { as: "offer", card: "offer-1", text });
+    await send(ts, { as: "card-gone", card: "offer-1", text });
+    await send(ts, { as: "status", status: "waiting" });
+    expect(looked()).toEqual([
+      "chat.postMessage",
+      "chat.postMessage",
+      "chat.postEphemeral",
+      "chat.postMessage",
+      "chat.update",
+      "chat.postMessage",
+    ]);
+    world.slack.calls.length = 0;
+    const reply = "https://hooks.slack.com/actions/T0/1/abc";
+    await world.post(
+      world.slackAction({
+        type: "message_action",
+        callback_id: "ask",
+        trigger_id: "trigger-1",
+        response_url: reply,
+        channel: { id: "C0ELSE" },
+        message: { user: ANA, text: "this", ts: world.stamp() },
+      }),
+    );
+    await world.host.settled();
+    for (const what of [
+      { as: "post", text },
+      { as: "offer", card: "offer-2", text },
+    ])
+      await engine.call({
+        kind: "send",
+        sendId: world.sendId(),
+        linkId: "link-1",
+        threadId: "",
+        at: world.now(),
+        reply,
+        what,
+      });
+    expect(looked()).toEqual(["respond", "respond", "respond"]);
+  });
+
+  it("#4187: in a channel Slack is told so for the post, its card and every line", async () => {
+    const engine = await world.engine({ got: () => "full" });
+    await inChannel(engine);
+    const mention = world.mention("go");
+    await world.post(world.event(mention));
+    await world.host.settled();
+    const send = sender(engine);
+    await send(mention.ts, { as: "card", card: "card-1", text });
+    await send(mention.ts, { as: "post", text });
+    await send(mention.ts, { as: "offer", card: "offer-1", text });
+    expect(looked()).toEqual([
+      "chat.postEphemeral",
+      "chat.postEphemeral",
+      "chat.postMessage",
+      "chat.postEphemeral",
+    ]);
+  });
+});
+
 describe("a private conversation", () => {
   it("#4187: an offer stays, and loses its button once it is settled", async () => {
     const engine = await world.engine();

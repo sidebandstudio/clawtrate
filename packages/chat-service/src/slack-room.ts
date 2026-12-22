@@ -594,7 +594,7 @@ export class SlackRoom extends InstallationRoom {
           this.host.kept.delete(name);
           const { channel: at, ts } = offer;
           return outcome(
-            await this.#call("chat.update", { channel: at, ts, text, attachments: [] }),
+            await this.#call("chat.update", { channel: at, ts, text, attachments: [], ...QUIET }),
           );
         }
         const card = this.#cards.get(what.card);

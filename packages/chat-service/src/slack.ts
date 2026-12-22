@@ -148,25 +148,28 @@ export function toSlackText(markdown: string): string {
 function styled(text: string): string {
   // Links wait outside the text while the rest is formatted, so nothing inside an address changes.
   const links: string[] = [];
-  return text
-    .replaceAll("\u0000", "")
-    .replace(
-      /!?\[([^\]\n]*)\]\((https?:\/\/[^\s()|]+(?:\([^\s()|]*\)[^\s()|]*)*)\)/g,
-      (_, name, url) => {
-        links.push(name ? `<${url}|${name}>` : `<${url}>`);
-        return `\u0000${links.length - 1}\u0000`;
-      },
-    )
-    .replace(
-      /^#{1,6}[ \t]+(.+?)[ \t]*#*$/gm,
-      (_, title: string) => `**${title.replaceAll("**", "")}**`,
-    )
-    .replace(/^([ \t]*)[-*+][ \t]+/gm, "$1• ")
-    .replace(/(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])/g, "_$1_")
-    .replace(/\*\*(?!\s)([^\n]+?)(?<!\s)\*\*/g, "*$1*")
-    .replace(/~~(?!\s)([^\n]+?)(?<!\s)~~/g, "~$1~")
-    .replace(/^&gt; ?/gm, "> ")
-    .replace(/\u0000(\d+)\u0000/g, (_, index) => links[Number(index)]!);
+  return (
+    text
+      .replaceAll("\u0000", "")
+      .replace(
+        /!?\[([^\]\n]*)\]\((https?:\/\/[^\s()|]+(?:\([^\s()|]*\)[^\s()|]*)*)\)/g,
+        (_, name, url) => {
+          links.push(name ? `<${url}|${name}>` : `<${url}>`);
+          return `\u0000${links.length - 1}\u0000`;
+        },
+      )
+      .replace(
+        /^#{1,6}[ \t]+(.+?)[ \t]*#*$/gm,
+        (_, title: string) => `**${title.replaceAll("**", "")}**`,
+      )
+      .replace(/^([ \t]*)[-*+][ \t]+/gm, "$1• ")
+      .replace(/(?<![\w*])\*(?![\s*])([^*\n]+?)(?<![\s*])\*(?![\w*])/g, "_$1_")
+      .replace(/\*\*(?!\s)([^\n]+?)(?<!\s)\*\*/g, "*$1*")
+      .replace(/~~(?!\s)([^\n]+?)(?<!\s)~~/g, "~$1~")
+      .replace(/^&gt; ?/gm, "> ")
+      // eslint-disable-next-line no-control-regex -- the mark that stands in for a link
+      .replace(/\u0000(\d+)\u0000/g, (_, index) => links[Number(index)]!)
+  );
 }
 
 export const tooLong = (text: string): boolean => text.length > CHAT_PART_MAX.slack;

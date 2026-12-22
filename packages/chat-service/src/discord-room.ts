@@ -32,7 +32,7 @@ import {
   type Hold,
   type Link,
 } from "./installation-room.ts";
-import { MINUTE } from "./room.ts";
+import { KEEP_MS, MINUTE } from "./room.ts";
 import type { FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import { record, stableId } from "./slack.ts";
 import { LINES } from "./words.ts";
@@ -43,11 +43,18 @@ const FILE_MS = 10 * MINUTE;
 /** Discord's own bound on one message. */
 const MESSAGE_MAX = 2_000;
 
+/** What stands in the first answer of a command: Discord's own "thinking", our line or a post. */
+interface First {
+  at: number;
+  shows: "thinking" | "line" | "post";
+  /** The card in it, or the one a press was on. */
+  card?: string;
+}
+
 export class DiscordRoom extends InstallationRoom {
   protected readonly service = "discord";
+  protected override readonly keeps = { "seen:": KEEP_MS, "first:": TOKEN_MS };
   readonly #discord: Discord;
-  /** What stands in the first answer of a command: Discord's own "thinking", our line or a post. */
-  readonly #answers = new Map<string, { shows: "thinking" | "line" | "post"; until: number }>();
   /** Discord's addresses of the files a delivery named. They hold names, so only in memory. */
   readonly #files = new Map<string, { url: string; until: number }>();
 
@@ -109,9 +116,13 @@ export class DiscordRoom extends InstallationRoom {
     if ("text" in what && utf8Length(what.text) > CHAT_TEXT_MAX_BYTES)
       return say(LINES.refused(bot));
     const until = now + TOKEN_MS;
-    for (const [name, one] of this.#answers) if (one.until <= now) this.#answers.delete(name);
     const press = what.kind === "press";
-    this.#answers.set(digest(token), { shows: press ? "post" : "thinking", until });
+    this.#stands(token, {
+      at: now,
+      shows: press ? "post" : "thinking",
+      ...(what.kind === "press" && { card: what.card }),
+    });
+    this.plan(until);
     this.host.background(
       this.#deliver(link, token, {
         ...this.place(link.workspaceId, link.placeId, link.senderId, link.audience),
@@ -195,17 +206,33 @@ export class DiscordRoom extends InstallationRoom {
       silent: LINES.unreachable,
       duplicate: LINES.settled,
     }[result];
-    await this.#show(token, line(link.face.name));
+    await this.#toThem(token, "line", line(link.face.name));
   }
 
-  /** One fixed line in the command's own first answer, seen by this person alone. */
-  async #show(token: string, line: string) {
-    this.#stands(token, "line");
-    return this.#answer("edit", token, { ...quiet(line), components: [] });
+  /**
+   * Something this person alone sees. It takes the place of the command's own "thinking" or of an
+   * earlier line there, else it is a new message. A press has no such place: its first answer is
+   * the message its button stands on, which others may see too.
+   */
+  #toThem(
+    token: string,
+    shows: "line" | "post",
+    content: string,
+    card?: { id: string; presses: ChatPress[] },
+  ) {
+    const stands = this.#first(token);
+    const first = stands !== undefined && stands.shows !== "post";
+    if (first) this.#stands(token, { at: stands.at, shows, ...(card && { card: card.id }) });
+    const components = card ? [buttons(card.id, card.presses)] : [];
+    const body = { ...quiet(content, first ? 0 : PRIVATE), components };
+    return this.once(() => this.#answer(first ? "edit" : "follow", token, body));
   }
-  #stands(token: string, shows: "line" | "post"): void {
-    const one = this.#answers.get(digest(token));
-    if (one) one.shows = shows;
+  /** Kept by the token's hash: the token itself is in memory only. */
+  #first(token: string): First | undefined {
+    return this.host.kept.get<First>(`first:${digest(token)}`);
+  }
+  #stands(token: string, first: First): void {
+    this.host.kept.put(`first:${digest(token)}`, first);
   }
   #answer(call: "edit" | "remove" | "follow", token: string, json?: object) {
     const { applicationId } = this.parts.settings.discord!;
@@ -219,19 +246,20 @@ export class DiscordRoom extends InstallationRoom {
     // Without the command's token there is no way to answer it.
     const token = commandToken(send.reply);
     if (!token) return { outcome: "failed", why: "too-late" };
-    const stands = this.#answers.get(digest(token));
-    if (stands && stands.until <= this.parts.now()) return { outcome: "failed", why: "too-late" };
+    const stands = this.#first(token);
+    if (!stands || stands.at + TOKEN_MS <= this.parts.now())
+      return { outcome: "failed", why: "too-late" };
     switch (what.as) {
       case "post": {
         if (typeof what.text !== "string" || what.text.trim() === "")
           return { outcome: "failed", why: "refused" };
         if (what.text.length > CHAT_PART_MAX.discord) return { outcome: "failed", why: "too-long" };
-        // The first answer of a command is private, so only a private one goes there.
-        const first =
-          link.audience === "private" && stands !== undefined && stands.shows !== "post";
-        if (first) stands.shows = "post";
-        const body = quiet(what.text, link.audience === "private" && !first ? PRIVATE : 0);
-        return outcome(await this.once(() => this.#answer(first ? "edit" : "follow", token, body)));
+        // The first answer of a command is private, so what everyone sees never goes there.
+        return outcome(
+          link.audience === "private"
+            ? await this.#toThem(token, "post", what.text)
+            : await this.once(() => this.#answer("follow", token, quiet(what.text))),
+        );
       }
       case "card": {
         if (!cardId(what.card) || typeof what.text !== "string")
@@ -242,26 +270,23 @@ export class DiscordRoom extends InstallationRoom {
           what.text.length + note.length > MESSAGE_MAX
         )
           return { outcome: "failed", why: "too-long" };
-        this.#stands(token, "post");
-        const body = {
-          ...quiet(`${what.text}${note}`),
-          components: [buttons(what.card, ["post", "dont"])],
-        };
-        return outcome(await this.once(() => this.#answer("edit", token, body)));
+        return outcome(
+          await this.#toThem(token, "post", `${what.text}${note}`, {
+            id: what.card,
+            presses: ["post", "dont"],
+          }),
+        );
       }
       case "offer": {
         if (!cardId(what.card) || typeof what.text !== "string" || what.text.length > MESSAGE_MAX)
           return { outcome: "failed", why: "refused" };
-        const first = stands !== undefined && stands.shows !== "post";
-        if (first) stands.shows = "post";
-        const body = {
-          ...quiet(what.text, first ? 0 : PRIVATE),
-          components: [buttons(what.card, ["new-chat"])],
-        };
-        return outcome(await this.once(() => this.#answer(first ? "edit" : "follow", token, body)));
+        return outcome(
+          await this.#toThem(token, "post", what.text, { id: what.card, presses: ["new-chat"] }),
+        );
       }
       case "card-gone":
-        // With a press's own token this is the message the button stands on.
+        // With a press's own token the first answer is the message its button stands on.
+        if (stands.card !== what.card) return { outcome: "failed", why: "too-late" };
         return outcome(
           await (typeof what.text === "string"
             ? this.#answer("edit", token, {
@@ -272,10 +297,10 @@ export class DiscordRoom extends InstallationRoom {
         );
       case "status": {
         if (what.status === "waiting")
-          return outcome(await this.#show(token, LINES.waiting(link.face.name)));
+          return outcome(await this.#toThem(token, "line", LINES.waiting(link.face.name)));
         // Discord shows "thinking" by itself. Done without an answer takes it away.
-        if (what.status === "done" && stands && stands.shows !== "post") {
-          stands.shows = "post";
+        if (what.status === "done" && stands.shows !== "post") {
+          this.#stands(token, { at: stands.at, shows: "post" });
           return outcome(await this.#answer("remove", token));
         }
         return { outcome: "posted" };
@@ -303,7 +328,10 @@ export class DiscordRoom extends InstallationRoom {
   ): Promise<{ url: string; payload: string } | null> {
     const link = this.find(engineId, linkId);
     const token = commandToken(send.reply);
-    if (!link || !token || size > CHAT_FILE_MAX_BYTES.discord) return null;
+    const stands = token && this.#first(token);
+    if (!link || !stands || size > CHAT_FILE_MAX_BYTES.discord) return null;
+    // Discord puts it where "thinking" stood, so the next post goes below it.
+    this.#stands(token, { ...stands, shows: "post" });
     const { applicationId } = this.parts.settings.discord!;
     return {
       url: answersPath({ applicationId, token }),

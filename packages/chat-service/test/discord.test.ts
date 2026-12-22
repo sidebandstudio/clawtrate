@@ -232,6 +232,74 @@ describe("Discord", () => {
     expect(world.discord.files).toEqual([{ name: "plan.pdf", size: 5 }]);
   });
 
+  it("#4187: an answer takes the place of 'thinking' also after the service restarted", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    await world.post(ask("a long one"));
+    const delivery = await engine.seen("event");
+    await world.host.settled();
+    await world.restart();
+    const again = await world.engine({}, own);
+    await send(again, delivery, { as: "post", text: "done" });
+    expect(answers().map(({ call }) => call)).toEqual([EDIT]);
+  });
+
+  it("#4187: what one person alone may see after a press is new, and leaves the pressed message as it is", async () => {
+    const engine = await world.engine(
+      { got: (one) => (one.kind === "press" ? "full" : "running") },
+      own,
+    );
+    await shared(engine);
+    const press = { type: 3, data: { component_type: 2, custom_id: "post card-1" } };
+    await world.post(command({}, press));
+    const pressed = await engine.seen("event");
+    await world.host.settled();
+    await send(engine, pressed, { as: "card", card: "card-2", text: "the answer" });
+    await send(engine, pressed, { as: "status", status: "waiting" });
+    expect(
+      answers().map(({ call, body }) => [call, body.content, (body.flags as number) & 64]),
+    ).toEqual(
+      [LINES.busy("Otto"), "the answer", LINES.waiting("Otto")].map((line) => [FOLLOW, line, 64]),
+    );
+  });
+
+  it("#4187: no post shows a preview, whatever kind it is", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    await world.post(ask("What's next?"));
+    const delivery = await engine.seen("event");
+    const text = "https://example.com/cat.png";
+    await send(engine, delivery, { as: "status", status: "waiting" });
+    await send(engine, delivery, { as: "card", card: "card-1", text });
+    await send(engine, delivery, { as: "post", text });
+    await send(engine, delivery, { as: "offer", card: "offer-1", text });
+    // The offer is a message of its own, so what is in the first answer stays.
+    expect(await send(engine, delivery, { as: "card-gone", card: "offer-1", text })).toMatchObject({
+      value: { outcome: "failed", why: "too-late" },
+    });
+    await send(engine, delivery, { as: "card-gone", card: "card-1", text });
+    const given = {
+      name: "cat.png",
+      size: "5",
+      send: JSON.stringify({
+        sendId: "send-1",
+        at: world.now(),
+        threadId: delivery.threadId,
+        reply: TOKEN,
+      }),
+    };
+    await world.file(own, "POST", chatFilePath("link-1"), given, "hello");
+    expect(answers().map(({ call }) => call)).toEqual([EDIT, EDIT, FOLLOW, FOLLOW, EDIT, FOLLOW]);
+    for (const { body } of answers()) {
+      expect((body.flags as number) & 4).toBe(4);
+      expect(body).not.toHaveProperty("embeds");
+    }
+    // The service's own first line answers the command itself.
+    const stranger = await said(ask("let me in", "800000000000000002"));
+    expect(stranger.value.data.flags & 4).toBe(4);
+    expect(stranger.value.data).not.toHaveProperty("embeds");
+  });
+
   it("#4187: after fifteen minutes a command can't be answered any more", async () => {
     const engine = await world.engine({}, own);
     await link(engine);
