@@ -364,6 +364,21 @@ describe("tools for agents", () => {
     }
   });
 
+  it("#4296: a bot with the computer is told to ask before it sends, posts, buys, deletes or changes an account or a setting", async () => {
+    const e = await engine({ computerHost: null });
+    const { input, token } = await e.working();
+    const { mcp } = await e.client(token);
+    const tools = (await mcp.listTools()).tools;
+    const listing = tools.find((tool) => tool.name === "computer");
+    for (const words of [input.instructions, listing?.description])
+      expect(words).toContain(
+        "Before you click something that sends, posts, buys, deletes, or changes an account or a " +
+          "setting for the person, ask them with ask_question, unless they already asked for " +
+          "exactly that.",
+      );
+    expect(tools.some((tool) => tool.name === "ask_question")).toBe(true);
+  });
+
   it("F-141 #3348: a Mac whose engine runs in the background, with no host, says so plainly without opening a card", async () => {
     const e = await engine({ computerHost: null });
     const { token } = await e.working();
@@ -1338,6 +1353,35 @@ if (process.argv[2] === "serve") {
     e.commit("request.skip", { turnId: request.turnId, requestId: request.requestId });
     expect((await attempt).error).toBe(true);
     expect(perform).toHaveBeenCalledTimes(4);
+  });
+
+  it("#4296: once the person allows the computer for a task, no action after it puts up another card", async () => {
+    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => ({
+      status: action === "check" ? "ready" : "confirmed",
+    }));
+    const e = await engine({ computerHost: { perform, close: vi.fn() } });
+    const peer = await owner(e.server.port);
+    const { token } = await e.working();
+    const { call } = await e.client(token);
+    const asked = until(e.record, (event) => event.kind === "request.changed");
+    const first = call("computer", { action: "key", keys: "cmd+space" });
+    const { turnId, requestId } = (await asked).payload;
+    peer.send({
+      t: "command",
+      id: "allow",
+      kind: "request.answer",
+      payload: { turnId, requestId, answer: { optionId: "allow_once" } },
+    });
+    expect(await peer.next()).toMatchObject({ ok: true });
+    expect((await first).error).toBe(false);
+    for (const action of [
+      { action: "click", x: 5, y: 5 },
+      { action: "type", text: "Hello" },
+      { action: "key", keys: "enter" },
+    ])
+      expect((await call("computer", action)).error).toBe(false);
+    const cards = e.record.eventsAfter(0).filter((event) => event.kind === "request.changed");
+    expect(new Set(cards.map((event) => event.payload.requestId))).toEqual(new Set([requestId]));
   });
 
   it("F-721 Always allow carries to the next task and switching off stops the bot", async () => {

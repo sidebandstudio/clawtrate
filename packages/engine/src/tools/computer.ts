@@ -32,6 +32,9 @@ export const COMPUTER_RULES =
   "If screen capture fails or needs confirmation, stop and tell the person why in one line. " +
   "Do not retry or use a script or another tool to get around it. " +
   "Only the person answers Mac permission dialogs. Never answer one yourself. " +
+  "Before you click something that sends, posts, buys, deletes, or changes an account or a " +
+  "setting for the person, ask them with ask_question, unless they already asked for exactly " +
+  "that. " +
   "If computer says this Mac's engine runs in the background, tell the person that plainly in " +
   "one line, and don't send them to permissions, System Settings or a restart: none of them " +
   "changes it.";
