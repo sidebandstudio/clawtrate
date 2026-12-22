@@ -28,7 +28,7 @@
       - listitem:
         - checkbox "Quartermaster of the Family Calendar and Errands"
         - text: Quartermaster of the Family Calendar and Errands
-    - paragraph: Each bot keeps working on this computer, in the same folder, and its routines stay on. That engine must allow it first, in its Settings › Computers.
+    - paragraph: Each bot keeps working on this computer, in the same folder, and its routines stay on. Then allow it on that engine, in its Settings › Computers.
     - button "Move 3 bots"
   - heading "Phones and other apps" [level=4]
   - text: Connecting a phone isn't available yet.

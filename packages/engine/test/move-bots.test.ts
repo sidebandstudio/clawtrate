@@ -10,6 +10,7 @@ import {
   renameSync,
   writeFileSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type OpenSessionInput } from "@clawtrate/agents";
@@ -33,8 +34,17 @@ import {
 import { createMachineHub, MOVE_ALLOW_MS } from "../src/remote.ts";
 import { noSubscriptionLine } from "../src/turns/commands.ts";
 import type { Payload } from "../src/types.ts";
-import { JOINED_FILE, joinHome, readWork, setWork, startWork } from "../src/work.ts";
-import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { ASK_AGAIN_MS, keepWork, MOVE_HELD } from "../src/keep-work.ts";
+import {
+  HOLDER_FILE,
+  JOINED_FILE,
+  joinHome,
+  readWork,
+  setWork,
+  startWork,
+  WORK_HELD,
+} from "../src/work.ts";
+import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 /** A folder whose disk this file says is another, as `statSync` answers for it. */
 let otherDisk: string | undefined;
@@ -788,10 +798,10 @@ describe("moving this computer's bots to the engine it joined", () => {
   });
 });
 
-describe("moving this computer's bots from the app, on the engine that keeps its link", () => {
+describe("moving this computer's bots from the app, on a link held only while the move runs", () => {
   type Work = {
     joined: boolean;
-    move?: { id: string; bots: Frame[]; moved: number; state: string };
+    move?: { id: string; bots: Frame[]; moved: number; state: string; waitsForAllow?: true };
   };
   /** A move asked of this computer's engine: its id, which the shell's move carries. */
   const moving = async (peer: Peer, botIds: string[]) => {
@@ -800,10 +810,15 @@ describe("moving this computer's bots from the app, on the engine that keeps its
     return (asked.value as { moveId: string }).moveId;
   };
   const workOf = async (peer: Peer) => (await shellNow(peer)).work as Work | undefined;
+  /** Whether the home sees this computer linked: only while a move runs. */
+  const linked = (home: Peer, connected: boolean) =>
+    settle(async () =>
+      expect((await ask(home, "read", "machines.list")).value).toMatchObject([{ connected }]),
+    );
 
   /**
-   * A home with remote turns on, and this computer's engine keeping its `work` there: joined to
-   * the home before it starts when `joined`.
+   * A home with remote turns on, and this computer's engine given its `work` home: joined to the
+   * home before it starts when `joined`.
    */
   async function fromTheApp(options: { joined: boolean }) {
     const start = async (more: { remoteTurns?: boolean; workHome?: string }) => {
@@ -829,28 +844,34 @@ describe("moving this computer's bots from the app, on the engine that keeps its
       machineId = readWork(work).home!.id;
     }
     const mac = await start({ workHome: work });
-    /** A person at home lets `bots` come, once this computer's engine has linked there. */
+    /** A person at home lets `bots` come, while this computer's move waits linked there. */
     const allowed = (bots: number) =>
       settle(async () =>
         expect(await ask(home.me, "call", "machine.move.allow", { machineId, bots })).toEqual({
           value: null,
         }),
       );
-    return { home, mac, allowed };
+    return { home, mac, work, allowed };
   }
 
-  it("F-713 #2535: the app moves this computer's bots, and the shell shows each one go", async () => {
+  it("F-713 #2535: the app moves this computer's bots once the home allows them, and the shell shows each one go", async () => {
     const { home, mac, allowed } = await fromTheApp({ joined: true });
     const wren = await readyBot(mac.me, "Wren");
     const pip = await readyBot(mac.me, "Pip");
     expect(await workOf(mac.me)).toEqual({ joined: true });
-    await allowed(2);
 
     const id = await moving(mac.me, [wren, pip]);
     const bots = [
       { id: wren, name: "Wren" },
       { id: pip, name: "Pip" },
     ];
+    await settle(async () =>
+      expect(await workOf(mac.me)).toEqual({
+        joined: true,
+        move: { id, bots, moved: 0, state: "moving", waitsForAllow: true },
+      }),
+    );
+    await allowed(2);
     await settle(async () =>
       expect(await workOf(mac.me)).toEqual({
         joined: true,
@@ -863,14 +884,27 @@ describe("moving this computer's bots from the app, on the engine that keeps its
     expect(await named(mac.me)).toEqual([]);
   });
 
-  it("F-713 #2535: a move the home hasn't allowed stops with the home's words, and moving again finishes it", async () => {
-    const { home, mac, allowed } = await fromTheApp({ joined: true });
+  it("F-713 #2535: the app's engine holds no link to the engine this computer joined before a move or after it", async () => {
+    const { home, mac, work, allowed } = await fromTheApp({ joined: true });
     const wren = await readyBot(mac.me, "Wren");
-    await settle(async () =>
-      expect((await ask(home.me, "read", "machines.list")).value).toMatchObject([
-        { connected: true },
-      ]),
-    );
+    expect(await workOf(mac.me)).toEqual({ joined: true });
+    await linked(home.me, false);
+
+    await moving(mac.me, [wren]);
+    await settle(async () => expect((await workOf(mac.me))?.move?.waitsForAllow).toBe(true));
+    await linked(home.me, true);
+    expect(existsSync(join(work, HOLDER_FILE))).toBe(true);
+    await allowed(1);
+    await settle(async () => expect((await workOf(mac.me))?.move?.state).toBe("moved"));
+    await linked(home.me, false);
+    expect(existsSync(join(work, HOLDER_FILE))).toBe(false);
+  });
+
+  it("F-713 #2535: a move stops while another program here keeps the link, and moving again once it stops finishes it", async () => {
+    const { home, mac, work, allowed } = await fromTheApp({ joined: true });
+    const wren = await readyBot(mac.me, "Wren");
+    // `clawtrate-engine work` in a process that still runs: the one that started this test's.
+    writeFileSync(join(work, HOLDER_FILE), JSON.stringify({ pid: process.ppid }));
 
     const first = await moving(mac.me, [wren]);
     const bots = [{ id: wren, name: "Wren" }];
@@ -880,19 +914,70 @@ describe("moving this computer's bots from the app, on the engine that keeps its
         bots,
         moved: 0,
         state: "stopped",
-        reason: MOVE_NOT_ALLOWED,
+        reason: MOVE_HELD,
       }),
     );
+    await linked(home.me, false);
     expect((await shellNow(mac.me)).bots).toContainEqual(
       expect.objectContaining({ id: wren, status: "ready" }),
     );
 
-    await allowed(1);
+    // That program stopped without letting go, as when it is killed.
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
+    writeFileSync(join(work, HOLDER_FILE), JSON.stringify({ pid: gone }));
     const again = await moving(mac.me, [wren]);
-    expect(again).not.toBe(first);
+    await allowed(1);
     await settle(async () =>
       expect((await workOf(mac.me))?.move).toEqual({ id: again, bots, moved: 1, state: "moved" }),
     );
+  });
+
+  it("F-713 #2535: startWork is refused while another program here keeps the link", async () => {
+    const work = join(tempDir("app-work-"), "work");
+    setWork(work, { on: true });
+    writeFileSync(join(work, HOLDER_FILE), JSON.stringify({ pid: process.ppid }));
+    const stop = new AbortController();
+    onTestFinished(() => stop.abort());
+    const begin = () =>
+      startWork({ home: work, agents: new Map(), env: {}, signal: stop.signal }).done;
+    expect(begin).toThrow(WORK_HELD);
+    writeFileSync(join(work, HOLDER_FILE), JSON.stringify({ pid: 1 }));
+    await begin();
+    expect(existsSync(join(work, HOLDER_FILE))).toBe(false);
+  });
+
+  it("F-713 #2535: a move the home doesn't allow within 15 minutes stops with the home's words", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const clock = manualClock();
+    const kept = keepWork({
+      home: at.work,
+      agents: new Map([["codex", answering("On this Mac.")]]),
+      env: {},
+      own: at.mac.running.own!,
+      name: () => "Wren",
+      clock,
+    });
+    onTestFinished(() => kept.close());
+    expect(
+      await kept.callers["bots.move"]({ botIds: [at.wren] }, new AbortController().signal),
+    ).toMatchObject({ value: { moveId: expect.any(String) } });
+    await linked(at.home.me, true);
+    await settle(() => {
+      clock.advance(ASK_AGAIN_MS);
+      expect(kept.shell().move?.waitsForAllow).toBe(true);
+    });
+
+    clock.advance(MOVE_ALLOW_MS);
+    await settle(() =>
+      expect(kept.shell().move).toMatchObject({
+        moved: 0,
+        state: "stopped",
+        reason: MOVE_NOT_ALLOWED,
+      }),
+    );
+    expect(kept.shell().move).not.toHaveProperty("waitsForAllow");
+    await linked(at.home.me, false);
+    await stillHere(at);
   });
 
   it("F-713 #2535: before this computer has joined, the shell says so and a move stops at once", async () => {
@@ -918,7 +1003,7 @@ describe("moving this computer's bots from the app, on the engine that keeps its
     );
   });
 
-  it("F-713 #2535: an engine that keeps no link here has no work in its shell and moves nothing", async () => {
+  it("F-713 #2535: an engine given no work home has no work in its shell and moves nothing", async () => {
     const running = await startEngine({
       home: join(tempDir("app-move-"), "home"),
       ownerSecret: SECRET,

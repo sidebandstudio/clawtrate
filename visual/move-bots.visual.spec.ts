@@ -1,7 +1,7 @@
 // Moving this computer's bots to the engine it joined (#2535), from Settings › Computers. On this
-// computer, whose engine keeps its link there: Move bots, Choose, a move going, one stopped with the
-// engine's words and Move again, and one that went. On the engine the bots go to: letting a
-// computer that joined it bring some of its bots. The engine's frames are the test's, shaped as the
+// computer: Move bots, Choose, a move waiting for that engine to allow it, one going, one stopped
+// with the engine's words and Move again, and one that went. On the engine the bots go to: letting
+// a computer that joined it, linked while its move waits, bring some of its bots. The engine's frames are the test's, shaped as the
 // engine's shell carries them. Every name is made up.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, EngineMove, EngineWork } from "../packages/core/src/index.ts";
@@ -127,8 +127,21 @@ for (const theme of ["dark", "light"] as const) {
         expect(await asked(page)).toEqual([
           { type: "moveBots", botIds: bots.map((bot) => bot.id) },
         ]);
-        await said(page, { id: "move-1", bots, moved: 1, state: "moving" });
+        // Linked now, it waits for the engine it joined to allow it.
+        await said(page, { id: "move-1", bots, moved: 0, state: "moving", waitsForAllow: true });
         const rows = sheet.getByTestId("move-bot");
+        await expect(sheet.getByRole("status")).toHaveText(
+          "Allow it on the engine this computer joined, in its Settings › Computers. The move goes on once it does.",
+        );
+        await expect(rows.nth(0)).toContainText("Waiting");
+        await expect(rows.nth(2)).toContainText("Waiting");
+        await expect(settings.getByRole("button", { name: /^Move bots/ })).toContainText(
+          "Waiting for the engine this computer joined to allow it.",
+        );
+        await picture(page, name("waiting"));
+
+        await said(page, { id: "move-1", bots, moved: 1, state: "moving" });
+        await expect(sheet.getByRole("status")).toHaveCount(0);
         await expect(rows.nth(0)).toContainText("Moved");
         await expect(rows.nth(1)).toContainText("Moving…");
         await expect(rows.nth(2)).toContainText("Waiting");

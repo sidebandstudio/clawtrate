@@ -1,22 +1,29 @@
-// This computer's own `work` (`work.ts`), kept by its engine for the app (#2535). A move of this
-// engine's bots goes on the link `work` holds to the engine this computer joined, and only this
-// engine can read and drop its bots (`move.ts`'s `OwnBots`), so the two run in one process: the
-// app's engine keeps the link while this computer has joined, and moves the bots a person picks
-// (`bots.move`). The shell says whether it has joined, and how the last move went, bot by bot.
+// Moving this engine's bots to the engine this computer joined, for the app (#2535). A move goes on
+// the link `work` (`work.ts`) holds to that engine, and only this engine can read and drop its bots
+// (`move.ts`'s `OwnBots`), so the two run in one process. The engine holds that link only while a
+// move runs: opened by `bots.move`, closed once the move ends or stops. The shell says whether this
+// computer has joined, read from the work home, and how the last move went, bot by bot.
 import { randomUUID } from "node:crypto";
 import type { AgentAdapter } from "@clawtrate/agents";
-import { MOVE_NOT_JOINED, MoveRefused, NOT_OURS, type OwnBots } from "./move.ts";
-import { MOVE_BOTS_MAX } from "./remote.ts";
+import { MOVE_NOT_ALLOWED, MOVE_NOT_LINKED, MoveRefused, NOT_OURS, type OwnBots } from "./move.ts";
+import { MOVE_ALLOW_MS, MOVE_BOTS_MAX } from "./remote.ts";
 import type { DirectCall } from "./server.ts";
+import type { TurnClock } from "./turns/runner.ts";
 import type { Payload, ShellMove, ShellWork } from "./wire/frames.ts";
-import { readWork, Said, startWork, type Work, type WorkClock } from "./work.ts";
+import { readWork, Said, startWork, WORK_HELD, type Work } from "./work.ts";
 
-/** How often the home folder is read for a join made meanwhile, as `work join` makes one. */
+/** How often the work home is read for a join made or left meanwhile, as `work join` does. */
 const JOIN_LOOK_MS = 10_000;
+/** How often a move asks again while its link comes up, or while the home has yet to allow it. */
+export const ASK_AGAIN_MS = 2_000;
+/** A link not up this long after a bot's turn to move came won't come. */
+export const LINK_WAIT_MS = 30_000;
 
 /** Why a move stopped for a cause of this computer's own, whose words aren't the engine's. */
 export const MOVE_STOPPED = "The move stopped on this computer. Move the bots again to finish.";
 export const MOVE_RUNNING = "A move is running already.";
+export const MOVE_HELD =
+  "Clawtrate is already working for the engine this computer joined from another program on this computer. Stop it, then move the bots again.";
 export const moveCount = `Move from 1 to ${MOVE_BOTS_MAX} bots.`;
 
 export interface KeptWork {
@@ -35,7 +42,7 @@ export function keepWork(options: {
   own: OwnBots;
   /** A bot's name, a dropped one's too; none for a bot this engine never had. */
   name(botId: string): string | undefined;
-  clock: WorkClock;
+  clock: Pick<TurnClock, "now" | "after">;
   log?: (line: string) => void;
 }): KeptWork {
   const { home, agents, env, own, clock, log } = options;
@@ -44,12 +51,11 @@ export function keepWork(options: {
   const changed = (): void => {
     for (const listener of [...listeners]) listener();
   };
-  let work: Work | undefined;
   let joined = false;
   let move: ShellMove | undefined;
+  let running: Promise<void> | undefined;
   let cancel = (): void => {};
 
-  /** Starts `work` once this computer has joined; a session the home ended is looked at again. */
   const look = (): void => {
     if (stop.signal.aborted) return;
     let kept;
@@ -57,21 +63,6 @@ export function keepWork(options: {
       kept = readWork(home).home;
     } catch {
       kept = undefined;
-    }
-    if (kept !== undefined && work === undefined) {
-      const started = startWork({
-        home,
-        agents,
-        env,
-        own,
-        signal: stop.signal,
-        ...(log && { log }),
-      });
-      work = started;
-      const ended = (): void => {
-        if (work === started) work = undefined;
-      };
-      started.done.then(ended, ended);
     }
     const now = kept !== undefined && kept.leaving !== true;
     if (now !== joined) {
@@ -82,11 +73,64 @@ export function keepWork(options: {
   };
   look();
 
+  /** Waits `ms`, or less once the engine closes. */
+  const pause = (ms: number): Promise<void> =>
+    new Promise((resolve) => {
+      const done = (): void => {
+        cancelWait();
+        stop.signal.removeEventListener("abort", done);
+        resolve();
+      };
+      const cancelWait = clock.after(ms, done);
+      stop.signal.addEventListener("abort", done, { once: true });
+    });
+
+  /**
+   * Moves one bot, asking again while the link comes up, and while the home has yet to allow it:
+   * a person there can allow it only while this computer is linked, and the allowance ends with
+   * the link.
+   */
+  const moveOne = async (work: Work, botId: string, moving: ShellMove): Promise<void> => {
+    const began = clock.now();
+    let refusedSince: number | undefined;
+    for (;;) {
+      try {
+        await work.move([botId]);
+        delete moving.waitsForAllow;
+        return;
+      } catch (error) {
+        const said = error instanceof Said ? error.message : undefined;
+        const now = clock.now();
+        if (stop.signal.aborted) throw error;
+        if (said === MOVE_NOT_ALLOWED && now - (refusedSince ??= now) < MOVE_ALLOW_MS) {
+          if (moving.waitsForAllow !== true) {
+            moving.waitsForAllow = true;
+            changed();
+          }
+        } else if (said !== MOVE_NOT_LINKED || now - began >= LINK_WAIT_MS) throw error;
+      }
+      await pause(ASK_AGAIN_MS);
+    }
+  };
+
   const run = async (moving: ShellMove): Promise<void> => {
+    const ended = new AbortController();
+    let work: Work | undefined;
     try {
+      try {
+        work = startWork({
+          home,
+          agents,
+          env,
+          own,
+          signal: AbortSignal.any([stop.signal, ended.signal]),
+          ...(log && { log }),
+        });
+      } catch (error) {
+        throw error instanceof Said && error.message === WORK_HELD ? new Said(MOVE_HELD) : error;
+      }
       for (const { id } of moving.bots) {
-        if (work === undefined) throw new Said(MOVE_NOT_JOINED);
-        await work.move([id]);
+        await moveOne(work, id, moving);
         moving.moved += 1;
         changed();
       }
@@ -96,6 +140,11 @@ export function keepWork(options: {
       // A path or a program's own words never reach the screen.
       moving.reason =
         error instanceof Said || error instanceof MoveRefused ? error.message : MOVE_STOPPED;
+    } finally {
+      delete moving.waitsForAllow;
+      ended.abort();
+      // The link is closed before the shell says the move ended.
+      await work?.done.catch(() => {});
     }
     changed();
   };
@@ -130,14 +179,14 @@ export function keepWork(options: {
         };
         move = moving;
         changed();
-        void run(moving);
+        running = run(moving);
         return { value: { moveId: moving.id } };
       },
     },
     async close() {
       stop.abort();
       cancel();
-      await work?.done;
+      await running;
     },
   };
 }

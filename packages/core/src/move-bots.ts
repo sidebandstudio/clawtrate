@@ -3,7 +3,7 @@
 // the bots a person moves. On the engine they go to: the computers that joined it, and a person
 // letting one of them bring some bots.
 
-/** This computer's engine's link to the engine it joined, and its last move there. */
+/** Whether this computer has joined another engine, and its last move there. */
 export type EngineWork = {
   joined: boolean;
   move?: EngineMove;
@@ -15,6 +15,8 @@ export type EngineMove = {
   bots: { id: string; name: string }[];
   moved: number;
   state: "moving" | "moved" | "stopped";
+  /** That engine has yet to allow the bot moving now, and the move waits for it. */
+  waitsForAllow?: true;
   /** Why it stopped, in the engine's words. */
   reason?: string;
 };

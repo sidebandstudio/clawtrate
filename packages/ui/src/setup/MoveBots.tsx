@@ -1,7 +1,8 @@
 // Moving this computer's bots to the engine it joined (#2535), from a computer's page in Settings ›
 // Computers. On this computer: Move bots, whose sheet shows the move as its engine says it goes,
-// bot by bot, and Move again once it stopped. On the engine the bots go to: a person letting a
-// computer that joined it bring at most some of its bots.
+// bot by bot, waiting for the other engine to allow it, and Move again once it stopped. On the
+// engine the bots go to: a person letting a computer that joined it, linked while its move waits,
+// bring at most some of its bots.
 import { MOVE_BOTS_MAX, type EngineMove, type MoveMachinesRead } from "@clawtrate/core";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -72,7 +73,9 @@ export function MoveBotsRow() {
   if (!connection.canManage || !(engineWork?.joined || move?.state === "moving")) return null;
   const line =
     move?.state === "moving"
-      ? W.rowMoving(move.moved, move.bots.length)
+      ? move.waitsForAllow
+        ? W.rowWaiting
+        : W.rowMoving(move.moved, move.bots.length)
       : move?.state === "stopped"
         ? W.rowStopped
         : W.rowLine;
@@ -112,7 +115,7 @@ function MoveList({ move }: { move: EngineMove }) {
                   <WarningIcon className="move-warning" />
                   {W.didntMove}
                 </>
-              ) : now ? (
+              ) : now && !move.waitsForAllow ? (
                 W.moving
               ) : move.state === "moving" ? (
                 W.waiting
@@ -178,6 +181,11 @@ export function MoveSheet({ onClose }: { onClose: () => void }) {
     const left = shown.bots.slice(shown.moved).map((bot) => bot.id);
     return (
       <Sheet title={W.title} testId="move-bots" onClose={onClose}>
+        {shown.waitsForAllow && (
+          <p className="bring-lede" role="status">
+            {W.waitingAllow}
+          </p>
+        )}
         <MoveList move={shown} />
         {shown.state === "stopped" && (
           <p className="form-error move-reason" role="alert">
@@ -236,7 +244,7 @@ export function MoveSheet({ onClose }: { onClose: () => void }) {
         </ul>
       )}
       <p className="other-fine bring-fine">
-        {W.keepWorking} {W.allowFirst}
+        {W.keepWorking} {W.allowThere}
       </p>
       {errorLine}
       <div className="bring-foot">

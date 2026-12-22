@@ -4,6 +4,7 @@
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { ASK_AGAIN_MS } from "../../engine/src/keep-work.ts";
 import { joinHome, readWork, setWork } from "../../engine/src/work.ts";
 import { bot, connected, engine, peer, until } from "./engine.ts";
 
@@ -23,19 +24,27 @@ describe("moving this computer's bots through the client", () => {
     const wren = await bot(here, "Wren");
     await until(here.client, (state) => state.engineWork?.joined);
 
-    const machine = { id: machineId, name: "This Mac", connected: true };
-    await vi.waitFor(async () =>
-      expect(await there.apply({ type: "moveMachines" })).toEqual({
-        kind: "listed",
-        machines: [machine],
-      }),
-    );
+    const machines = async (connected: boolean) =>
+      vi.waitFor(async () =>
+        expect(await there.apply({ type: "moveMachines" })).toEqual({
+          kind: "listed",
+          machines: [{ id: machineId, name: "This Mac", connected }],
+        }),
+      );
+    // This computer links there only for a move.
+    await machines(false);
+    const started = await here.apply({ type: "moveBots", botIds: [wren] });
+    expect(started).toEqual({ kind: "started", moveId: expect.any(String) });
+    // It asks again on this engine's clock once its link is up, and the home hasn't allowed it.
+    await machines(true);
+    mac.clock.advance(ASK_AGAIN_MS);
+    await until(here.client, (state) => state.engineWork?.move?.waitsForAllow);
     expect(await there.apply({ type: "moveAllow", machineId, bots: 1 })).toEqual({
       kind: "allowed",
     });
-    const started = await here.apply({ type: "moveBots", botIds: [wren] });
-    expect(started).toEqual({ kind: "started", moveId: expect.any(String) });
+    mac.clock.advance(ASK_AGAIN_MS);
     await until(here.client, (state) => state.engineWork?.move?.state === "moved");
+    await machines(false);
     expect(here.client.state.engineWork).toEqual({
       joined: true,
       move: {

@@ -170,7 +170,7 @@ export interface EngineServerOptions {
    * it, and `sharing.off` turns it off.
    */
   lan?: Pick<Lan, "attach" | "hosts" | "shown" | "shell" | "subscribe" | "off">;
-  /** This computer's own link to the engine it joined, and its move there, sent in the shell. */
+  /** Whether this computer joined another engine, and its move there, sent in the shell. */
   ownWork?: Pick<KeptWork, "shell" | "subscribe">;
   /** A device session has been made or has ended. */
   sessionsChanged?: () => void;

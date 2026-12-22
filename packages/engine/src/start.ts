@@ -176,9 +176,9 @@ export interface StartEngineOptions {
   lan?: LanSetUp;
   /**
    * This computer's `work` home (`work.ts`), for an engine started for the person at this
-   * computer: while it has joined another engine there, this engine keeps the link and moves its
-   * own bots there when a person asks (`bots.move`, `keep-work.ts`). Without it, the shell has no
-   * `work` and `bots.move` is refused.
+   * computer: once it has joined another engine there, this engine moves its own bots there when a
+   * person asks, on a link it holds only while the move runs (`bots.move`, `keep-work.ts`). Without
+   * it, the shell has no `work` and `bots.move` is refused.
    */
   workHome?: string;
   /**

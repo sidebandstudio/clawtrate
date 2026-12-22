@@ -325,7 +325,7 @@ export function foldShell(
     agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
   const running = importOf(shell);
   const sameImport = JSON.stringify(running) === JSON.stringify(state.engineImport);
-  // This computer's link to the engine it joined, and its last move there.
+  // Whether this computer joined another engine, and its last move there.
   const work = shell.work;
   const sameWork = JSON.stringify(work) === JSON.stringify(state.engineWork);
   // The local network: whether it is on and listens, and, to the engine's owner alone, why it
@@ -351,7 +351,7 @@ export function foldShell(
     sameWork
   )
     return state;
-  // An import that ended leaves the state, and so does a link an engine no longer keeps.
+  // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, ...base } = state;
   const { engineImport: _ended, engineWork: _work, ...rest } = base;
   const { lan: _gone, ...connection } = state.connection;

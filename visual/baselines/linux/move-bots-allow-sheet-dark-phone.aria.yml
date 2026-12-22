@@ -17,7 +17,7 @@
       - listitem:
         - paragraph: Studio
         - text: Not connected
-    - paragraph: Start the move on that computer. Its bots join your list as they arrive.
+    - paragraph: "Start the move on that computer first: it shows as connected here while it waits. Its bots join your list as they arrive."
   - heading "Phones and other apps" [level=4]
   - text: Connecting a phone isn't available yet.
   - region "Paired devices":

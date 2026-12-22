@@ -13,6 +13,7 @@ import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
+import { MOVE_HELD } from "../../engine/src/keep-work.ts";
 import {
   fileTooLarge,
   MESSAGE_FILES,
@@ -86,6 +87,9 @@ describe("Move bots on this computer", () => {
       "They go to the engine this computer joined, and keep working here.",
     );
     expect(row({ joined: true, move: move({ moved: 1 }) })).toContain("Moving 2 of 2…");
+    expect(row({ joined: true, move: move({ waitsForAllow: true }) })).toContain(
+      "Waiting for the engine this computer joined to allow it.",
+    );
     expect(row({ joined: true, move: move({ state: "stopped", reason: MOVE_CHANGED }) })).toContain(
       "The move stopped. Move the bots again to finish.",
     );
@@ -99,6 +103,7 @@ describe("Move bots on this computer", () => {
       MESSAGE_FILES,
       fileTooLarge("notes.md"),
       MOVE_NOT_ALLOWED,
+      MOVE_HELD,
     ]) {
       const sheet = drawn(createElement(MoveSheet, { onClose() {} }), {
         joined: true,
@@ -121,6 +126,13 @@ describe("Move bots on this computer", () => {
     expect(moving).toMatch(/Pip<\/p><\/div><span class="fr-state">Moving…/);
     expect(moving).toContain("You can close this. The move goes on.");
     expect(moving).not.toContain("Move again");
+    expect(moving).not.toContain("Allow it on the engine this computer joined");
+    // Until the engine it joined allows it, no bot is moving.
+    const waiting = sheet({ waitsForAllow: true });
+    expect(waiting).toContain(
+      "Allow it on the engine this computer joined, in its Settings › Computers. The move goes on once it does.",
+    );
+    expect(waiting).not.toContain("Moving…");
     // The bots that went are gone from here: the next move is chosen afresh.
     const went = sheet({ moved: 2, state: "moved" });
     expect(went).toContain("Bots go to the engine this computer joined");
