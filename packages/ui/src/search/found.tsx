@@ -1,8 +1,9 @@
 // An item opened from search, while its conversation is the one shown (search.md): ringed where it
-// is, until the record drops it or the reader leaves the conversation. Nothing here touches the
-// draft or focus.
+// is, with the words searched for marked in it, until the record drops it or the reader leaves the
+// conversation. Nothing here touches the draft or focus.
 
 import type { Transcript, TranscriptItem } from "@clawtrate/core";
+import { findRanges, HighlightClass, highlights } from "../Find.tsx";
 
 /**
  * The element a search hit's item is drawn as, found by its id and never by its words: the message
@@ -76,4 +77,89 @@ export function onScreen(element: Element, scroller: Element): boolean {
   const box = element.getBoundingClientRect();
   const view = scroller.getBoundingClientRect();
   return box.height > 0 && box.bottom > view.top && box.top < view.bottom;
+}
+
+/**
+ * The parts of an item that hold its message's own words: its Markdown, a passage it quotes, what a
+ * draft card says of the draft, a brief's rows, a call's line, and the names of its files.
+ */
+const OWN_WORDS = [
+  "[data-markdown]",
+  ".cut-quote",
+  ".sent-quote-from",
+  ".sent-quote-text",
+  ".draft-where",
+  ".draft-quote",
+  ".draft-fields dd",
+  ".draft-text",
+  ".rbrief-title",
+  ".rbrief-read",
+  ".rbrief-card-text",
+  ".rbrief-row-text",
+  ".call-line-words",
+  ".sent-file-name",
+  ".bot-file-name",
+  ".bot-document-name",
+].join(", ");
+
+/** What is folded away or hidden from reading. */
+const UNREAD = '[hidden], [aria-hidden="true"], details:not([open]) > :not(summary)';
+
+/**
+ * What the chat writes among a message's words: a control ("Show all 16 lines"), but not a link
+ * drawn as one, a footnote's number, a code block's name and notes, a linked task's state.
+ */
+const GENERATED = [
+  UNREAD,
+  "button:not(.reply-file-link, .thread-link, .thread-link-open)",
+  '[role="button"]',
+  '[role="status"]',
+  "[data-generated]",
+  ".visually-hidden",
+  ".sr-only",
+  ".ln",
+  "svg",
+  ".reply-code-head",
+  ".reply-code-note",
+  ".md-diagram-why",
+  ".thread-link-state",
+  ".call-line-cut",
+].join(", ");
+
+/** Where `term` is said in the item's own words, in order, letter case ignored as Search does. */
+export function foundWords(item: Element, term: string): Range[] {
+  const parts = [...item.querySelectorAll(OWN_WORDS)].filter((part) => {
+    const unread = part.closest(UNREAD);
+    return !(unread && item.contains(unread));
+  });
+  return parts
+    .filter((part) => !parts.some((other) => other !== part && other.contains(part)))
+    .flatMap((part) => findRanges(part, term, GENERATED));
+}
+
+/** The words marked in the item found, drawn by `::highlight` as Find's matches are (app.css). */
+const MARKS = "clawtrate-found";
+
+/**
+ * Marks `term` in the item landed on, and again whenever the item is drawn anew: a code block shown
+ * whole, or its Preview. Gives back what takes the marks away.
+ */
+export function markWords(item: Element, term: string): () => void {
+  const registry = highlights();
+  const Marks = HighlightClass;
+  if (!registry || !Marks) return () => {};
+  const mark = () => registry.set(MARKS, new Marks(...foundWords(item, term)));
+  mark();
+  const redrawn = new MutationObserver(mark);
+  redrawn.observe(item, {
+    childList: true,
+    characterData: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["open", "hidden"],
+  });
+  return () => {
+    redrawn.disconnect();
+    registry.delete(MARKS);
+  };
 }

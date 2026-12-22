@@ -3436,9 +3436,12 @@ button.thread-link:hover {
 }
 
 /* Matches darken or lighten the text's own surface, so they read on every
-   bubble, yours included; the current one more strongly. */
+   bubble, yours included; the current one more strongly. The words searched for
+   in the message a result opened are marked the same way. */
 .transcript::highlight(clawtrate-find),
-:where([data-host="web"]) .transcript ::highlight(clawtrate-find) {
+.transcript::highlight(clawtrate-found),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-find),
+:where([data-host="web"]) .transcript ::highlight(clawtrate-found) {
   background-color: color-mix(in srgb, currentColor 16%, transparent);
 }
 

@@ -148,7 +148,15 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { foundElement, itemOf, onScreen, ringTarget, unfound } from "./search/found.tsx";
+import {
+  foundElement,
+  foundWords,
+  itemOf,
+  markWords,
+  onScreen,
+  ringTarget,
+  unfound,
+} from "./search/found.tsx";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
@@ -495,9 +503,13 @@ export function Shell({
     if (canFocus(opener)) opener.focus();
   }, []);
   /** A message opened from search: scrolled into view and ringed once its conversation shows. */
-  const [reveal, setReveal] = useState<{ key: string; messageId: string; said: string } | null>(
-    null,
-  );
+  const [reveal, setReveal] = useState<{
+    key: string;
+    messageId: string;
+    said: string;
+    /** The words searched for, marked in the message. */
+    term: string;
+  } | null>(null);
   /** The words typed when a result was opened: Search opens with them again, until closed. */
   const [searchTerm, setSearchTerm] = useState("");
   /** The message last opened from search, ringed in its chat while that chat is shown. */
@@ -1460,7 +1472,12 @@ export function Shell({
       else selection.selectTask(target.botId, target.key);
       if (target.kind === "message") {
         setLanded({ key: target.key, messageId: target.messageId, shown: false });
-        setReveal({ key: target.key, messageId: target.messageId, said: target.said });
+        setReveal({
+          key: target.key,
+          messageId: target.messageId,
+          said: target.said,
+          term: term.trim(),
+        });
         // As a drawer Work closes, so the message can be seen.
         if (drawerOpen) {
           keepFocus.current = true;
@@ -1510,8 +1527,8 @@ export function Shell({
   useEffect(() => {
     shownTranscript.current = transcript;
   });
-  /** The element a search hit landed on, ringed while its chat is shown. */
-  const foundElementRef = useRef<HTMLElement | null>(null);
+  /** Ends the ring and the marks on what a search hit landed on, there while its chat is shown. */
+  const endFound = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!revealReady || !reveal) return;
     const still = stillOnMachine;
@@ -1524,14 +1541,18 @@ export function Shell({
       const unit = main && foundElement(main, shownTranscript.current, reveal.messageId);
       const scroller = main?.querySelector(".transcript");
       if (unit && scroller) {
+        // One item at a time: what an earlier result landed on in this chat keeps no ring.
+        endFound.current?.();
+        endFound.current = null;
         openFoldsAround(unit);
         // Kept clear of the header as it is brought into view (search.css), ringed only where the
         // ring sits on it whole.
         const ring = ringTarget(unit);
         unit.dataset.found = ring ? "ring" : "";
         if (ring) ring.dataset.foundRing = "";
-        // With room above and below it: centred when it fits in the chat, else at its top.
-        landOn(unit);
+        // With room above and below it: centred when it fits in the chat, else at its top, or at
+        // the first of the words searched for when they are further down.
+        landOn(unit, foundWords(unit, reveal.term)[0]);
       }
       if (!unit || !scroller || !onScreen(unit, scroller)) {
         if (unit) unfound(unit);
@@ -1546,7 +1567,11 @@ export function Shell({
       setReveal(null);
       // On screen, and ringed while its chat is shown. A call's line has a ring on its words. The
       // landing only scrolls and rings: it never moves focus, which the person may have moved.
-      foundElementRef.current = unit;
+      const unmark = markWords(unit, reveal.term);
+      endFound.current = () => {
+        unmark();
+        unfound(unit);
+      };
       const bubbles = [...unit.querySelectorAll<HTMLElement>(".call-line-words")];
       for (const bubble of bubbles) {
         bubble.classList.remove("search-hit");
@@ -1589,9 +1614,8 @@ export function Shell({
     ringed === null || transcript?.status !== "ready" || itemOf(transcript, ringed) !== undefined;
   useEffect(() => {
     if (ringed !== null && itemHeld) return;
-    const element = foundElementRef.current;
-    if (element) unfound(element);
-    foundElementRef.current = null;
+    endFound.current?.();
+    endFound.current = null;
   }, [ringed, itemHeld]);
 
   // The way between a step and its file (work-pane.md, section 10).

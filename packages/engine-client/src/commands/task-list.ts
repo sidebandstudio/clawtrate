@@ -44,6 +44,7 @@ type Hit = {
   checkInId?: string;
   createdAt: number;
   excerpt: string;
+  excerptPlain?: true;
 };
 
 /** The task as the list holds it now. */
@@ -180,6 +181,7 @@ export const TASK_LIST_COMMANDS = {
           ...(hit.checkInId === undefined ? {} : { routine: true as const }),
           timestamp: hit.createdAt,
           snippet: client.hideOwnExcerpt(hit.excerpt),
+          ...(hit.excerptPlain ? { plain: true as const } : {}),
         });
         found.titles[hit.taskId] = titleOf(hit.title);
       }

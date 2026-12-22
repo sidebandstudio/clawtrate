@@ -20,9 +20,9 @@ const ALL = "clawtrate-find";
 const CURRENT = "clawtrate-find-current";
 
 type Highlights = { set(name: string, value: unknown): void; delete(name: string): void };
-const highlights = (): Highlights | null =>
+export const highlights = (): Highlights | null =>
   (globalThis.CSS as unknown as { highlights?: Highlights } | undefined)?.highlights ?? null;
-const HighlightClass = (
+export const HighlightClass = (
   globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }
 ).Highlight;
 
@@ -51,9 +51,9 @@ function blockOf(node: Node, root: Element, cache: Map<Element, boolean>): Eleme
  * Every case-insensitive occurrence of `needle` in the text under `root`. Text
  * reads as it is rendered: a phrase matches across inline markup (bold, a link,
  * inline code) inside one block, but never runs on from one block into the next
- * or across a line break.
+ * or across a line break. What matches `skip` under `root` is not read, and no match runs across it.
  */
-export function findRanges(root: Element, needle: string): Range[] {
+export function findRanges(root: Element, needle: string, skip?: string): Range[] {
   const query = foldCase(needle);
   if (!query) return [];
   const ranges: Range[] = [];
@@ -99,11 +99,18 @@ export function findRanges(root: Element, needle: string): Range[] {
     words = "";
     nodes.length = 0;
   };
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
+  const skipped = (node: Node | null) =>
+    skip !== undefined && node !== root && node instanceof Element && node.matches(skip);
+  const walker = document.createTreeWalker(
+    root,
+    NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT,
+    (node) => (skipped(node.parentElement) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  );
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     if (
       node instanceof HTMLBRElement ||
-      (node instanceof Element && node.classList.contains("turn"))
+      (node instanceof Element && node.classList.contains("turn")) ||
+      skipped(node)
     ) {
       search();
     } else if (node instanceof Text && node.data) {
