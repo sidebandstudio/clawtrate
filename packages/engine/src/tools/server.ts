@@ -165,8 +165,8 @@ const NOT_MANAGING =
 export interface ToolEndpointOptions {
   /** Absent while off. A standalone Mac engine without its app gets null. */
   computerHost?: ComputerHost | null;
-  /** The engine's own name for its computer, as its welcome gives it. */
-  computerName?: string;
+  /** What a sentence calls the engine's computer now (`computerNames`). */
+  computerName?: () => string | undefined;
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
   google?: GoogleUse;
   record: EngineRecord;

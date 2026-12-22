@@ -85,7 +85,7 @@ export type Machine = {
   homeId?: string;
   /** What it is called here, with a short code when two share a name. */
   name: string;
-  /** Another computer's own name, and the person's for it while they gave one (`BotHome`). */
+  /** Another computer's own name as shown, and the person's for it while they gave one (`BotHome`). */
   ownName?: string;
   called?: string;
   /** For one added over SSH, the name `ssh` reaches it by. */
@@ -153,14 +153,16 @@ export function machinesOf(
     const machines = homes.map((home): Machine => {
       const kind = home.kind!;
       const existing = list.find((each) => mine(each, home));
+      const own = home.ownShown ?? home.ownName;
       // One listed past what the window is told of has its own name still: the one ssh knows.
       const target = existing?.target ?? (kind === "ssh" ? home.ownName : undefined);
       return {
         homeId: home.id,
         kind,
         name: home.name,
-        ...(home.ownName === undefined ? {} : { ownName: home.ownName }),
-        ...(home.called === undefined ? {} : { called: home.called }),
+        ...(own === undefined ? {} : { ownName: own }),
+        // One that reads as its own does needs no line under it that says so again.
+        ...(home.called === undefined || home.called === own ? {} : { called: home.called }),
         ...(target ? { target } : {}),
         current: home.current,
         how: kind === "code" ? "code" : (existing?.how ?? null),

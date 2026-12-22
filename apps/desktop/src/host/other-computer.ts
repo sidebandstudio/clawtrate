@@ -44,6 +44,7 @@ import {
   type PairedDevice,
   type StartRecovery,
 } from "@clawtrate/engine-client";
+import { shownComputer } from "@clawtrate/engine/computer-name";
 import { isDeviceName } from "@clawtrate/engine/wire";
 import { createHash } from "node:crypto";
 import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -439,7 +440,7 @@ export const sealedComputerStore = (path: string, box: SecretBox | null): Comput
 
 /** The name this device gives the other engine: the computer's own, else the app's. */
 export function deviceNameOf(hostname: string): string {
-  const name = hostname.replace(/\.local\.?$/i, "").trim();
+  const name = shownComputer(hostname);
   return isDeviceName(name) ? name : "Clawtrate Desktop";
 }
 
@@ -536,14 +537,17 @@ export const NOT_FOUND: MachineResult = { state: "not-found" };
 export const SAVE_FAILED: MachineResult = { state: "save-failed" };
 export const RENAMED: MachineResult = { state: "renamed" };
 
-/** `kept` with the person's own name for it: `name`, or none when that is null or its own (`own`). */
+/**
+ * `kept` with the person's own name for it: `name`, or none when that is null or its own (`own`).
+ * One that is its own in full stays theirs where a screen would shorten it.
+ */
 export function calledBy<T extends { called?: string }>(
   kept: T,
   name: string | null,
   own: string,
 ): T {
   const next = { ...kept };
-  if (name === null || name === own) delete next.called;
+  if (name === null || (name === own && shownComputer(own) === own)) delete next.called;
   else next.called = name;
   return next;
 }
@@ -1129,6 +1133,7 @@ export async function withOtherComputer(
       device: kept.device,
       open: (url) => open(url, remote.kept),
       fileLimits: ENGINE_SEND_LIMITS,
+      shownComputer: (name) => shownComputer(name),
       liveness: true,
     });
     const remote: Remote = {

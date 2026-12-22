@@ -55,6 +55,7 @@ import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan
 import { EngineRecord } from "./record.ts";
 import type { Payload } from "./wire/frames.ts";
 import { COMPUTER_USE, type ComputerHost } from "./computer.ts";
+import { computerNames } from "./computer-names.ts";
 import { ENGINE_RULES } from "./rules.ts";
 import { botsToAsk, createSituation, type Computer } from "./situation.ts";
 import { checkOwnerSecret, startEngineServer, type EngineServer } from "./server.ts";
@@ -673,6 +674,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clock,
       ...(setUp === undefined ? {} : { setUp }),
     });
+    const names = computerNames(record.deviceRows(), options.computer?.host);
     tools = createToolEndpoint({
       record,
       programs,
@@ -686,7 +688,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         : COMPUTER_USE && options.control?.platform === "darwin"
           ? { computerHost: null }
           : {}),
-      ...(options.computer && { computerName: options.computer.host }),
+      computerName: names.own,
     });
     const held = record;
     uploads = createUploads({
@@ -744,12 +746,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...(log && { log }),
       });
     }
-    /** The name a machine bots work on has now; none once it is gone. */
-    const machineName = (machineId: string): string | undefined =>
-      held
-        .deviceRows()
-        .all()
-        .find((row) => row.id === machineId)?.name;
     const kept = suggested === undefined ? record.rememberedPort() : undefined;
     const { fixedPort } = options;
     const port = suggested ?? kept ?? fixedPort?.fallback;
@@ -793,7 +789,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const screen =
       options.control?.platform === "linux" &&
       !tools.computer &&
-      virtualScreen(env, record, options.computer?.host);
+      virtualScreen(env, record, names.own);
     server = await startEngineServer({
       record,
       ownerSecret,
@@ -933,7 +929,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           link: (botId) => linkBotSkills(botsRoot, botId),
           read: (botId) => readSkills(botsRoot, botId),
         },
-        ...(machines && { machines, machineName }),
+        ...(machines && { machines, machineName: names.machine }),
       });
       const turns = runner;
       worker = record.startWorker({
@@ -974,7 +970,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             if (clock.now() - scheduledFrom < RECONNECT_MAX_MS + DIAL_MS) return undefined;
             const machine = record.view((state) => state.bot(botId)?.worksOn ?? null);
             if (machine === null || machines.linked(machine)) return undefined;
-            return machineName(machine) ?? ITS_MACHINE;
+            return names.machine(machine) ?? ITS_MACHINE;
           },
         }),
       });
