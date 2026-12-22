@@ -1,7 +1,8 @@
 // A bot's own lines in a chat on iPhone on the engine: the line it wrote when it made a bot, its
-// own rename, and its move of a bot to another agent, subscription or model. Their words and when each button shows are the desktop's shared ones
-// (`packages/ui/src/bots/line-words.ts`); each press sends the command the desktop's does. Every
-// name and text is invented.
+// own rename, its move of a bot to another agent, subscription or model, and its change to its own
+// job, instructions or Ask before changes. Their words and when each button shows are the
+// desktop's shared ones (`packages/ui/src/bots/line-words.ts`); each press sends the command the
+// desktop's does. Every name and text is invented.
 
 import {
   createStore,
@@ -86,6 +87,24 @@ const MOVED: Extract<EngineLine, { kind: "runs-on-changed" }> = {
     model: "Opus",
   },
   undone: false,
+};
+const SETTING = { kind: "bot-setting-changed", botId: "otto", undone: false } as const;
+const JOB: Extract<EngineLine, { kind: "bot-setting-changed" }> = {
+  ...SETTING,
+  changeId: "s1",
+  setting: "job",
+  job: "Plans hikes for the weekend",
+  jobCut: true,
+};
+const INSTRUCTIONS: Extract<EngineLine, { kind: "bot-setting-changed" }> = {
+  ...SETTING,
+  changeId: "s2",
+  setting: "instructions",
+};
+const ASKING: Extract<EngineLine, { kind: "bot-setting-changed" }> = {
+  ...SETTING,
+  changeId: "s3",
+  setting: "asking",
 };
 
 /** The engine's state: Otto, whose last rename is `r1`, and Pip, unless `bots` says otherwise. */
@@ -322,6 +341,68 @@ describe("a bot's move to another model on iPhone", () => {
     const undone = await draw({ ...MOVED, undone: true });
     expect(undone.words()).toBe("Otto moved Pip back to Codex.");
     expect(undone.buttons()).toEqual([]);
+  });
+});
+
+describe("a bot's change to its own settings on iPhone", () => {
+  it("#4142: says the bot changed its job or instructions or turned on Ask before changes, in the Mac's words, the new job in grey under its line, each with Undo", async () => {
+    const job = await draw(JOB);
+    expect(job.words()).toBe("Otto changed its job.");
+    expect(job.job()).toBe("“Plans hikes for the weekend…”");
+    expect(job.buttons()).toEqual(["Undo: Otto changed its job."]);
+    const instructions = await draw(INSTRUCTIONS);
+    expect(instructions.words()).toBe("Otto changed its instructions.");
+    expect(instructions.job()).toBeNull();
+    expect(instructions.buttons()).toEqual(["Undo: Otto changed its instructions."]);
+    const asking = await draw(ASKING);
+    expect(asking.words()).toBe("Otto turned on Ask before changes.");
+    expect(asking.buttons()).toEqual(["Undo: Otto turned on Ask before changes."]);
+  });
+
+  it("#4142: Undo sends the engine's undo for that change and says what it puts back; a refused one says why, without Undo", async () => {
+    const job = await draw(JOB);
+    await job.press("setting-line-undo");
+    expect(job.sent).toEqual([
+      { type: "undoBotSetting", botId: "otto", changeId: "s1", stamp: STAMP },
+    ]);
+    expect(job.words()).toBe("Putting back Otto's earlier job…");
+    expect(job.job()).toBeNull();
+    expect(job.buttons()).toEqual([]);
+    const asking = await draw(ASKING);
+    await asking.press("setting-line-undo");
+    expect(asking.sent).toEqual([
+      { type: "undoBotSetting", botId: "otto", changeId: "s3", stamp: STAMP },
+    ]);
+    expect(asking.words()).toBe("Turning Ask before changes off…");
+    const refused = await draw(INSTRUCTIONS, stateWith(), async () => {
+      throw new Error(
+        "Otto's instructions changed again after this, so they were left as they are.",
+      );
+    });
+    await refused.press("setting-line-undo");
+    expect(refused.words()).toBe(
+      "Otto changed its instructions. Undo didn't go through: Otto's instructions changed again after this, so they were left as they are.",
+    );
+    expect(refused.buttons()).toEqual([]);
+  });
+
+  it("#4142: offers Undo only where the connection has manage, and none once undone, when the line says what is back", async () => {
+    // `canAdmin` is the connection's `manage` scope, which `bot.setting.undo` asks for.
+    expect((await draw(ASKING, stateWith(true))).buttons()).toEqual([
+      "Undo: Otto turned on Ask before changes.",
+    ]);
+    for (const line of [JOB, INSTRUCTIONS, ASKING])
+      expect((await draw(line, stateWith(false))).buttons()).toEqual([]);
+    const job = await draw({ ...JOB, undone: true });
+    expect(job.words()).toBe("Otto's earlier job is back.");
+    expect(job.job()).toBeNull();
+    expect(job.buttons()).toEqual([]);
+    expect((await draw({ ...INSTRUCTIONS, undone: true })).words()).toBe(
+      "Otto's earlier instructions are back.",
+    );
+    expect((await draw({ ...ASKING, undone: true })).words()).toBe(
+      "Ask before changes is off again.",
+    );
   });
 });
 
