@@ -1004,6 +1004,8 @@ export const FILE_GONE = "This file is gone.";
 export const FILE_UNREADABLE = "The bot can't read this file.";
 
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
+/** A turn's `failureChoice` when a rule of its bot's that its agent can't be held to stopped it. */
+export const RULES_CHOICE = "rules";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 /** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
 /**
@@ -1133,14 +1135,15 @@ export interface Turn {
    * For `model-refused` or `busy`, the program's own words beside `failureMessage`, which is the line a person
    * reads: one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS`. Not there
    * when it gave none. For `other` it is there only when `failureMessage` is such a line, which says
-   * what to do instead of sending the same again: a conversation too long to go on. An app that
-   * doesn't read it there shows that line under its Details.
+   * what to do instead of sending the same again: a conversation too long to go on, or rules of the
+   * bot's to change. An app that doesn't read it there shows that line under its Details.
    */
   failureDetail?: string;
   /**
    * For `auth-required`, the model choice the agent said needs signing in, as the turn named it
    * (an agent's own model id, which may name its provider). For `model-refused`, the model the turn
-   * asked for, when it named one. Not there for any other failure.
+   * asked for, when it named one. For `other`, `RULES_CHOICE` when a rule of the bot's its agent
+   * can't be held to stopped it: what to change is the bot's rules. Not there for any other failure.
    */
   failureChoice?: string;
   /** When a usage limit resets, in milliseconds since the epoch. */

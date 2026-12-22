@@ -58,6 +58,8 @@ export const LIVE_SCENES = [
   "run-finished-before-stop",
   "run-failed",
   "run-too-long",
+  "run-rules-not-held",
+  "run-rules-not-checked",
   "not-run-api-key",
   "not-run-no-account",
   "not-run-other",
@@ -896,6 +898,28 @@ function engineScene(
           { items: [engineRead(at(12))] },
         ),
       );
+    case "run-rules-not-held":
+    case "run-rules-not-checked": {
+      // A rule of Otto's that Codex can't be held to, or couldn't be asked about, stopped it before
+      // its program started: the engine's line, again as its detail, and its mark.
+      const line =
+        name === "run-rules-not-held"
+          ? "This bot's rules are not enforced on Codex: using docs. Change its rules or what it runs on."
+          : "This bot's rules can't be checked on Codex: using docs. Try again, or change its rules or what it runs on.";
+      return onEngine(
+        base,
+        now,
+        engineRun(now, {
+          status: "failed",
+          endedAt: at(2),
+          handed: false,
+          failureKind: "other",
+          failureMessage: line,
+          failureDetail: line,
+          failureChoice: "rules",
+        }),
+      );
+    }
     case "run-turn-limit":
       // The engine stopped the turn at its limit, 50 minutes.
       return onEngine(base, now, engineRun(now, { ...stopped, stopReason: "limit" }), 50);
@@ -1391,6 +1415,8 @@ export function liveScene(
       };
     // The engine's own card: a gateway's run fails as any other.
     case "run-too-long":
+    case "run-rules-not-held":
+    case "run-rules-not-checked":
     case "run-failed":
       return {
         initial: withRun(base, now, {
