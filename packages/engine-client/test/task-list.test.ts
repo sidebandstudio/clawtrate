@@ -1,6 +1,9 @@
 // The task list's commands, search and earlier messages through the session, against a real
 // engine in this process.
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ActiveRunError, MAX_HISTORY_ITEMS, tasksUnderBot, type Task } from "@clawtrate/core";
+import { SEARCH_SCAN_ROWS } from "@clawtrate/engine";
 import { describe, expect, it } from "vitest";
 import type { EngineClient } from "../src/client.ts";
 import { TASK_LIST_COMMANDS } from "../src/commands/task-list.ts";
@@ -270,37 +273,32 @@ describe("the task list on the engine", () => {
   }, 20_000);
 
   it("finds a word older than one read of the engine's search scans", async () => {
-    const { address } = await engine([
-      [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }],
-    ]);
-    const me = await peer(address);
+    const first = await engine([[{ type: "say", pieces: ["Done."] }]]);
+    const me = await peer(first.address);
     const botId = await bot(me);
-    const { key } = await me.apply({
-      type: "createTask",
-      botId,
-      text: "Where did the turnip go",
-      label: "Roots",
-    });
-    // More messages after it than one search read scans (the engine's 2,000), in tasks of their
-    // own this client does not follow, so it folds none of them, and as many at once as a session
-    // takes: their order does not matter here.
-    for (let task = 0; task < 21; task += 1) {
-      const { made } = await me.client.command("task.create", { botId, title: "" });
-      const texts = notes(1, 100);
-      for (let at = 0; at < texts.length; at += 16) {
-        const batch = texts.slice(at, at + 16);
-        await Promise.all(
-          batch.map((text) => me.client.command("message.send", { taskId: made[0], text })),
-        );
-      }
+    const text = "Where did the turnip go";
+    const { key } = await me.apply({ type: "createTask", botId, text, label: "Roots" });
+    await settled(me, botId, [key]);
+    // More messages after it than one search read scans, put straight in the record: sending each
+    // takes seconds. An open engine holds its record, so it is closed first and started again.
+    await first.close();
+    const db = new DatabaseSync(join(first.home, "record.sqlite"));
+    try {
+      db.prepare(
+        `WITH RECURSIVE note (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM note WHERE n < ?)
+         INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+         SELECT 'note-' || n, ?, 'bot', 'Note ' || n, 'whole', ? + n, 2 + n FROM note`,
+      ).run(SEARCH_SCAN_ROWS + 1, key, first.clock.now());
+    } finally {
+      db.close();
     }
 
-    const found = await me.apply({ type: "searchMessages", query: "turnip", botId: null });
-    expect(found.hits.map((hit) => [hit.sessionKey, hit.snippet])).toEqual([
-      [key, "Where did the turnip go"],
-    ]);
+    const reader = await peer((await engine([], { home: first.home })).address);
+    await until(reader.client, () => row(reader, botId, key));
+    const found = await reader.apply({ type: "searchMessages", query: "turnip", botId: null });
+    expect(found.hits.map((hit) => [hit.sessionKey, hit.snippet])).toEqual([[key, text]]);
     expect(found.truncated).toBe(false);
-  }, 30_000);
+  });
 
   it("leaves archived tasks out of a search and counts them", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
