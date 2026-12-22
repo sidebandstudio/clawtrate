@@ -276,9 +276,11 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut } : {}),
     ...(ownerOnly === true ? { ownerOnly } : {}),
-    ...(stopAsking === undefined ? {} : { stopAsking }),
+    // The engine's own mark: never from an action, which an agent's program words.
+    stopAsking,
   };
-  return Object.keys(kept).length === 0 ? null : JSON.stringify(kept);
+  const json = JSON.stringify(kept);
+  return json === "{}" ? null : json;
 }
 
 export const turnsOf = (db: DatabaseSync, taskId: string): Turn[] =>

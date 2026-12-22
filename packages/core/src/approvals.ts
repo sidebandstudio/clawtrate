@@ -303,6 +303,11 @@ export type ApprovalCard = {
   action?: ApprovalAction;
   /** On the engine, only a connection that holds `owner` may allow it; any other may only decline. */
   ownerOnly?: true;
+  /**
+   * On the engine, the bot asks to turn its own Ask before changes off: only a connection that may
+   * change bots may allow it. `changed` once a change to that setting made elsewhere closed it.
+   */
+  stopAsking?: "asked" | "changed";
   systemAgent: SystemAgentApprovalDetail | null;
   /** The approval's `scope` (message send, payment, external post, standing grant), as sent. */
   scope: unknown;

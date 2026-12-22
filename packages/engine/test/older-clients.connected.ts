@@ -30,6 +30,7 @@ import { ScriptedAgent, type AskOnceAnswer, type AskOnceInput } from "@clawtrate
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { botEffectHandlers, createAsker, type EngineRecord } from "../src/index.ts";
+import { STOP_ASKING_WORDS, stopAskingRequest } from "../src/bots/stop-asking.ts";
 import { handBrief, handPayload, type BriefMaterial } from "../src/briefs/state.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { KNOWN_AGENTS, offerUnreleased } from "../src/wire/frames.ts";
@@ -2188,6 +2189,72 @@ describe.each(ROWS)(
       expect(there.calls.every((call) => call.messaged === null)).toBe(true);
       expect(older.errors()).not.toMatch(/TypeError|is not a function/);
       expect(sender.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
+// A bot that asks to turn its Ask before changes off: an app from before the card draws a question
+// with the engine's own words and both choices, and each choice does what it says. Its line, once
+// allowed, is of a kind no such app draws: it is left out.
+describe.each(PINNED.filter((each) => each.asks || each.rowsOnly || each.briefsOnly))(
+  "$tag, following a task where a bot asks to turn its Ask before changes off",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4144: shows the open card with both buttons, each does what it says, and the line is left out", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      e.ok("bot.update", { botId: "ada", permissions: "ask" });
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      let turnId = "";
+      const ask = (requestId: string) => {
+        // At the server's own time, which an app's answer is kept with.
+        e.ok("message.send", { taskId, text: "Stop asking me" }, Date.now());
+        turnId = e.turns(taskId).at(-1)!.id;
+        e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+        e.ok("turn.request", stopAskingRequest(turnId, requestId, "Ada"));
+      };
+      const permissions = () => e.record().view((state) => state.bot("ada")?.permissions);
+      type Cards = { cards: { words: string; offers: string[] }[]; thrown: string[] };
+      const card = { words: STOP_ASKING_WORDS.prompt("Ada"), offers: ["Allow", "Don't allow"] };
+      ask("card-1");
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      const drawn = (count: number) =>
+        vi.waitFor(async () => {
+          const seen = (await older.ask("cards none")) as Cards;
+          expect(seen).toMatchObject({ cards: Array(count).fill(card), thrown: [] });
+        }, 5000);
+      await drawn(1);
+      expect(await older.ask("choose Don't allow")).toEqual({ chosen: "Don't allow", thrown: [] });
+      expect(permissions()).toBe("ask");
+      e.ok("turn.end", { turnId, status: "finished" });
+
+      // Live, in a later turn.
+      ask("card-2");
+      await drawn(2);
+      expect(await older.ask("choose Allow")).toEqual({ chosen: "Allow", thrown: [] });
+      expect(permissions()).toBe("full");
+      e.ok("turn.end", { turnId, status: "finished" });
+      e.ok("message.send", { taskId, text: "Thanks" });
+      e.ok("turn.begin", { turnId: e.turns(taskId).at(-1)!.id, subscriptionId: "codex" });
+      const { messages } = e.record().snapshot(taskId);
+      const line = messages.find((each) => each.line?.kind === "asking-turned-off")!;
+      const last = messages.at(-1)!.id;
+      const { history } = await older.look((seen) => seen.history.includes(last));
+      expect(history).not.toContain(line.id);
+
+      // A card closed by a change can't be answered from it either.
+      e.ok("bot.update", { botId: "ada", permissions: "ask" });
+      e.ok("turn.end", { turnId: e.turns(taskId).at(-1)!.id, status: "finished" });
+      ask("card-3");
+      await drawn(3);
+      e.ok("bot.update", { botId: "ada", permissions: "full" });
+      const status = () => e.record().view((state) => state.request(turnId, "card-3")?.status);
+      expect(status()).toBe("closed");
+      const { state } = (await older.ask("state")) as { state: Held };
+      expect(state.thrown).toEqual([]);
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
     });
   },
 );

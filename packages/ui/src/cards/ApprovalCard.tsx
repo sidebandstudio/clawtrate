@@ -413,7 +413,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
             {outcome.winner ? ` ${outcome.winner}` : ""}
           </p>
           {outcome.saved && <p>{outcome.saved}</p>}
-          <FullRequest view={view} card={card} whole={null} open />
+          {!view.stopAsking && <FullRequest view={view} card={card} whole={null} open />}
           <CardFoot disclosure={raw} raw={approvalRaw(card, on)} />
         </div>
       </details>
@@ -540,9 +540,10 @@ function PendingApproval({
   const phase = decisionPhase(card);
   // The engine takes an allow of such a card from its owner's own app alone: here it only declines.
   const elsewhere = card.ownerOnly === true ? allowedOn(env.connection) : undefined;
-  const sendable: ReadonlySet<ApprovalDecision> = elsewhere
-    ? new Set(["deny"])
-    : sendableDecisions(card, whole !== null && fullOpen);
+  // Turning a bot's asking off is a change to its settings: only who may change them may allow it.
+  const notHere = view.stopAsking && !env.connection.canManage ? view.stopAsking.notHere : null;
+  const sendable: ReadonlySet<ApprovalDecision> =
+    elsewhere || notHere ? new Set(["deny"]) : sendableDecisions(card, whole !== null && fullOpen);
   const name = env.bot?.name ?? "The bot";
   // Without approval access nothing here decides: no button, no shortcut, no command.
   const away = env.connection.engine === true && !env.connected;
@@ -739,7 +740,7 @@ function PendingApproval({
       id={domId}
       tabIndex={-1}
       role="region"
-      aria-label={`${view.title}. Needs approval.`}
+      aria-label={`${view.title}${view.stopAsking ? " Needs your answer." : ". Needs approval."}`}
       data-testid="approval-card"
       onKeyDown={onKeyDown}
       {...track}
@@ -783,7 +784,9 @@ function PendingApproval({
           {name}'s run has ended. This request is still open, and you can still answer it.
         </p>
       )}
-      <FullRequest view={view} card={card} whole={whole} open={fullOpen} onToggle={setFullOpen} />
+      {!view.stopAsking && (
+        <FullRequest view={view} card={card} whole={whole} open={fullOpen} onToggle={setFullOpen} />
+      )}
       {readOnly ? (
         <>
           <p className="request-ended">
@@ -828,6 +831,7 @@ function PendingApproval({
           {elsewhere && (
             <p className="request-ended">This can only be allowed in Clawtrate on {elsewhere}.</p>
           )}
+          {notHere && <p className="request-ended">{notHere}</p>}
           {!formShown && (
             <>
               {failureOrSending && outcomeLine(null)}
