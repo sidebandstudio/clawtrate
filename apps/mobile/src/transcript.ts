@@ -148,8 +148,8 @@ export type ChatRow =
   | { kind: "engine-line"; id: string; before: string; path: string | null; after: string }
   /**
    * A bot's own line on the engine, one it made, its own rename, a skill it learned, its move of
-   * a bot or its change to its own settings, with its buttons (`BotLine`). `maker` and `makerId`
-   * are the task's bot's.
+   * a bot, or its change to its own settings, effort, fast mode or a routine, with its buttons
+   * (`BotLine`). `maker` and `makerId` are the task's bot's.
    */
   | { kind: "bot-line"; id: string; line: BotOwnLine; maker: string; makerId: string }
   /** A run going on now: the status line (`RunningLine`). */
@@ -544,7 +544,9 @@ function rowsOf(
       line.kind === "bot-renamed" ||
       line.kind === "skill-learned" ||
       line.kind === "runs-on-changed" ||
-      line.kind === "bot-setting-changed"
+      line.kind === "bot-setting-changed" ||
+      line.kind === "run-setting-changed" ||
+      line.kind === "routine-changed"
     ) {
       rows.push({ kind: "bot-line", id: item.id, line, maker: botName, makerId: botId });
       return rows;

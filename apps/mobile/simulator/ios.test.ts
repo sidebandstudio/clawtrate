@@ -211,6 +211,7 @@ import {
   engineMovedLines,
   ENGINE_NEW_JOB,
   engineOwnSettingLines,
+  engineRunSettingLines,
   engineQueuedRounds,
   ENGINE_ROUNDS,
   engineMessagedBot,
@@ -7979,6 +7980,77 @@ describe("the iOS app", () => {
           still,
         ]);
         await shoot("engine-own-setting-undone", "light");
+      } finally {
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
+      }
+    },
+  );
+
+  it(
+    "on the engine: #4277: a bot's change to how hard it thinks, its fast mode and one of its routines is each its own line with Undo, in the Mac's words, the routine's naming its new kind of schedule; Undo puts each back and says so",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      const name = "Willow";
+      onTestFinished(() => engineRemoveBots(url, credential, [name]));
+      const [bot] = await engineBots(url, credential, [name]);
+      const { made } = await engineCommand(url, credential, "checkin.create", {
+        botId: bot,
+        name: "Morning rounds",
+        text: "Water the beds.",
+        schedule: { kind: "every", ms: 3_600_000, anchor: Date.now() },
+        target: "new-task",
+      });
+      const checkInId = made[0]!;
+      onTestFinished(async () => {
+        await engineCommand(url, credential, "checkin.remove", { checkInId });
+      });
+      const key = await engineRunSettingLines(url, credential, bot!);
+      const task = { id: `task-${lit(key)}` };
+      const said = (words: string) => ({ id: "bot-line-words", text: lit(words) });
+      const undo = (words: string) => ({ id: "setting-line-undo", text: lit(`Undo: ${words}`) });
+      const effort = `${name} changed how hard it thinks from Medium to High.`;
+      const fast = `${name} turned off fast mode.`;
+      const routine = `${name} changed when the routine “Morning rounds” runs: now on set days each week, instead of at a set interval.`;
+      const routineUndo = { id: "routine-line-undo", text: lit(`Undo: ${routine}`) };
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-run-setting-lines", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${bot}` }),
+          ...openBotTasks(bot!),
+          waitFor(task, 60_000),
+          tap(task),
+          waitFor({ id: "composer-field" }, 60_000),
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitFor(said(routine), 60_000),
+          see(routineUndo),
+          see(said(fast)),
+          see(undo(fast)),
+          see(said(effort)),
+          see(undo(effort)),
+          still,
+        ]);
+        await shoot("engine-run-setting-lines", "dark");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await pause(1500);
+        await picturedSteps("engine-run-setting-undone", [
+          see(said(routine)),
+          still,
+          capture("engine-run-setting-lines", "light"),
+          tap(routineUndo),
+          waitFor(said("“Morning rounds” runs as it did before."), 60_000),
+          notSee(routineUndo),
+          tap(undo(fast)),
+          waitFor(said("Fast mode is on again."), 60_000),
+          notSee(undo(fast)),
+          see(undo(effort)),
+          still,
+        ]);
+        await shoot("engine-run-setting-undone", "light");
       } finally {
         await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }
