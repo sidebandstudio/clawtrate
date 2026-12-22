@@ -75,6 +75,8 @@
     - paragraph: Otto is waiting for an approval or an answer. This device can't see it on a read-only connection.
     - 'group "Otto, thinking: Waiting for an answer."': Waiting for an answer
     - status
-  - region "Access": Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
   - status
 - status

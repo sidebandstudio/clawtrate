@@ -74,8 +74,16 @@
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: Can you check the backup log from last night too?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "Otto":
       - paragraph: The backup finished at 02:14 and wrote 41 GB. Two folders were skipped because they were
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - paragraph: Stopped after 40s. Completed actions are not undone.
     - list:
       - listitem: Another bot's run for this message had already ended.

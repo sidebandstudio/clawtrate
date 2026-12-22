@@ -406,7 +406,7 @@ test.describe("sending", () => {
   });
 
   test("F-075: a failed send says so, and Resend and Delete act on it", async ({ page }) => {
-    await open(page, "send-failed");
+    await open(page, "send-failed", "&gateway=on");
     const bubble = page.getByTestId("outgoing");
     await expect(bubble).toContainText("Failed to send");
     // Not in your colour: the gateway never accepted it.
@@ -414,7 +414,7 @@ test.describe("sending", () => {
     await bubble.getByRole("button", { name: "Resend" }).click();
     await expect(bubble).toHaveAttribute("data-status", "sending");
     await expect(bubble).not.toContainText("Failed to send");
-    await open(page, "send-failed");
+    await open(page, "send-failed", "&gateway=on");
     await page.getByTestId("outgoing").getByRole("button", { name: "Delete" }).click();
     await expect(page.getByTestId("outgoing")).toHaveCount(0);
   });
@@ -422,7 +422,7 @@ test.describe("sending", () => {
   test("F-075: a send whose outcome is unknown is never shown as received, and Resend sends it again", async ({
     page,
   }) => {
-    await open(page, "send-unknown");
+    await open(page, "send-unknown", "&gateway=on");
     const bubble = page.getByTestId("outgoing");
     await expect(bubble).toContainText("Not known whether the gateway received it");
     await expect(bubble).not.toContainText(/took it|Sent|Steer/);
@@ -578,8 +578,9 @@ test.describe("the status line", () => {
   test("F-082 F-086 F-087: a running step's title is the phrase, the avatar works, and the phrase is its own tooltip", async ({
     page,
   }) => {
-    // With commands shown the phrase is the card's own words (7.8); F-529 checks the default.
-    await open(page, "run-working", "&commands=show");
+    // With commands shown the phrase is the card's own words (7.8); F-529 checks the default. On
+    // the gateway until a Claude Code read on the engine names its file (#4209).
+    await open(page, "run-working", "&commands=show&gateway=on");
     const line = page.getByTestId("status-line");
     await expect(line.getByTestId("status-phrase")).toHaveText("Reading backup-2026-11-15.log");
     await expect(line.locator(".presence")).toHaveAttribute("data-state", "working");
@@ -860,8 +861,9 @@ test.describe("the status line", () => {
   test("F-163: an approval card the reader has open stays open when its run settles into history, and Raw stays usable", async ({
     page,
   }) => {
-    // Raw on a card: with "Show commands" on (conversation.md, 7.11).
-    await open(page, "run-waiting", "&commands=show");
+    // Raw on a card: with "Show commands" on (conversation.md, 7.11). The gateway's: its run
+    // settles into history and its Raw is the gateway's call.
+    await open(page, "run-waiting", "&commands=show&gateway=on");
     const card = page.getByTestId("approval-card");
     await card.getByRole("button", { name: "Allow", exact: true }).click();
     await expect(card.locator(".tag")).toHaveText("Allowed once", { timeout: 5_000 });
@@ -932,7 +934,7 @@ test.describe("the status line", () => {
     await expect(card.locator(".tag")).toHaveText("Allowed once");
     await expect(card).toHaveAttribute("open", "");
     await card.getByRole("button", { name: "Raw" }).click();
-    const panel = card.getByRole("region", { name: "What this Mac sent" });
+    const panel = card.getByRole("region", { name: "What the gateway sent" });
     await expect(panel).toContainText("What this app sent (exec.approval.resolve)");
     await expect(panel).toContainText('"decision": "allow-once"');
   });
@@ -1046,7 +1048,8 @@ test.describe("the status line", () => {
       ["run-failed", 1, 0],
     ] as const) {
       await open(page, scene);
-      const reply = page.getByTestId("live-turn");
+      // On the engine the cut-off reply is the engine's message, not the live turn's text.
+      const reply = page.locator('.turn[data-role="assistant"]').last();
       await expect(reply).toContainText("Two folders were skipped because they were");
       await expect(reply.getByTestId("incomplete")).toHaveCount(incomplete);
       await expect(page.getByTestId("stop-note")).toHaveCount(stopNote);
@@ -1247,7 +1250,7 @@ test.describe("Stop", () => {
     await expect(page.getByTestId("stop-note")).toHaveText(
       "Stopped after 40s. Completed actions are not undone.",
     );
-    await open(page, "run-stopped-elsewhere");
+    await open(page, "run-stopped-elsewhere", "&gateway=on");
     await expect(page.getByTestId("stop-note")).toContainText(
       "with no local Stop confirmed. Completed actions are not undone.",
     );
@@ -1327,7 +1330,7 @@ test.describe("Stop", () => {
   });
 
   test("F-419: a run that completed before Stop took effect says so", async ({ page }) => {
-    await open(page, "run-finished-before-stop");
+    await open(page, "run-finished-before-stop", "&gateway=on");
     await expect(page.getByTestId("stop-note")).toHaveText(
       "Finished before Stop took effect. The turn completed normally.",
     );
@@ -1477,7 +1480,7 @@ test.describe("steering, queueing and holding", () => {
   test("F-101: a run stopped after three steps in a row got no answer says so, in the stop note's form", async ({
     page,
   }) => {
-    await open(page, "run-stopped-timeouts");
+    await open(page, "run-stopped-timeouts", "&gateway=on");
     const note = page.getByTestId("stop-note");
     await expect(note.locator("b")).toHaveText("Stopped: 3 steps in a row got no answer.");
     await expect(note).toContainText("The computer Otto works on may not be responding.");
@@ -1487,7 +1490,7 @@ test.describe("steering, queueing and holding", () => {
   test("F-296: when some of the run's actions are no longer kept, the Stop note says other bots' work may continue", async ({
     page,
   }) => {
-    await open(page, "run-stopped-with");
+    await open(page, "run-stopped-with", "&gateway=on");
     const note = page.getByTestId("stop-note");
     await expect(note).not.toContainText("Some actions are no longer shown.");
     await setRun(page, { omittedTools: 3 });
@@ -1499,7 +1502,7 @@ test.describe("steering, queueing and holding", () => {
   test("F-298 F-296: after a Stop the note lists what stopped with the run, named, and what may not have been delivered", async ({
     page,
   }) => {
-    await open(page, "run-stopped-with");
+    await open(page, "run-stopped-with", "&gateway=on");
     const note = page.getByTestId("stop-note");
     await expect(note.locator("p")).toContainText("Completed actions are not undone.");
     await expect(note.getByTestId("stopped-with").getByRole("listitem")).toHaveText([
@@ -1572,7 +1575,8 @@ test.describe("steering, queueing and holding", () => {
   test("F-061: the mode word's menu is keyboard operable; Send when it's done queues as a shelf row", async ({
     page,
   }) => {
-    await open(page, "run-working");
+    // The gateway's choice: on the engine a turn that takes steers offers no queue.
+    await open(page, "run-working", "&gateway=on");
     await field(page).fill("Then send me a summary");
     const word = page.getByRole("button", { name: "How to send: Now" });
     await word.focus();
@@ -1601,7 +1605,8 @@ test.describe("steering, queueing and holding", () => {
   });
 
   test("F-061: Alt+Enter queues one message without changing the mode", async ({ page }) => {
-    await open(page, "run-working");
+    // The gateway's choice: on the engine a turn that takes steers offers no queue.
+    await open(page, "run-working", "&gateway=on");
     await field(page).fill("Queue just this one");
     await page.keyboard.press("Alt+Enter");
     await expect(page.getByTestId("shelf-row")).toContainText("Queue just this one");
@@ -1628,7 +1633,8 @@ test.describe("steering, queueing and holding", () => {
   test("F-468: after a confirmed Stop a queued message stays on the shelf, Not sent, until Send or Remove", async ({
     page,
   }) => {
-    await open(page, "run-working");
+    // The gateway's choice: on the engine a turn that takes steers offers no queue.
+    await open(page, "run-working", "&gateway=on");
     await field(page).fill("Then send me a summary.");
     await page.keyboard.press("Alt+Enter");
     await expect(page.getByTestId("shelf-row")).toContainText("Sends when it's done");
@@ -1645,7 +1651,7 @@ test.describe("steering, queueing and holding", () => {
     await expect(page.getByTestId("outgoing").filter({ hasText: "Then send me" })).toHaveCount(1);
     await expect(page.getByTestId("status-line")).toBeVisible();
 
-    await open(page, "stopped-not-sent");
+    await open(page, "stopped-not-sent", "&gateway=on");
     await page.getByTestId("shelf-row").getByRole("button", { name: "Remove" }).click();
     await expect(page.getByTestId("shelf-row")).toHaveCount(0);
     await expect(field(page)).toBeFocused();
@@ -1654,7 +1660,7 @@ test.describe("steering, queueing and holding", () => {
   test("F-061: a queued message the gateway refused to start stays on the shelf: Couldn't start, Try again, Delete", async ({
     page,
   }) => {
-    await open(page, "queued-refused");
+    await open(page, "queued-refused", "&gateway=on");
     const row = page.getByTestId("shelf-row");
     await expect(row).toHaveAttribute("data-tone", "danger");
     await expect(row).toContainText("Couldn't start");
@@ -1663,7 +1669,7 @@ test.describe("steering, queueing and holding", () => {
     await row.getByRole("button", { name: "Try again" }).click();
     await expect(page.getByTestId("shelf-row")).toHaveCount(0);
     await expect(page.getByTestId("outgoing")).toHaveCount(1);
-    await open(page, "queued-refused");
+    await open(page, "queued-refused", "&gateway=on");
     await page.getByTestId("shelf-row").getByRole("button", { name: "Delete" }).click();
     await expect(page.getByTestId("shelf-row")).toHaveCount(0);
   });
@@ -1812,13 +1818,13 @@ test.describe("keyboard", () => {
   test("F-075 F-089: focus moves to the field when a failed message's Delete or Resend, or the status line, goes", async ({
     page,
   }) => {
-    await open(page, "send-failed");
+    await open(page, "send-failed", "&gateway=on");
     await page.getByTestId("outgoing").getByRole("button", { name: "Delete" }).focus();
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("outgoing")).toHaveCount(0);
     await expect(field(page)).toBeFocused();
 
-    await open(page, "send-failed");
+    await open(page, "send-failed", "&gateway=on");
     await page.getByTestId("outgoing").getByRole("button", { name: "Resend" }).focus();
     await page.keyboard.press("Enter");
     await expect(page.getByTestId("outgoing").getByRole("button", { name: "Resend" })).toHaveCount(
@@ -2002,7 +2008,8 @@ test.describe("errors and resync", () => {
   test("F-301: a failure's Raw is not in the state the window holds until it is opened", async ({
     page,
   }) => {
-    await open(page, "run-failed");
+    // The gateway's raw event: the engine keeps none.
+    await open(page, "run-failed", "&gateway=on");
     const held = () =>
       page.evaluate(() =>
         JSON.stringify(
@@ -2071,7 +2078,8 @@ test.describe("errors and resync", () => {
   test("#3774: a failed reply leads with Try again; its request id and Copy request ID are behind Details", async ({
     page,
   }) => {
-    await open(page, "run-failed");
+    // The gateway's request id: the engine's turn has none.
+    await open(page, "run-failed", "&gateway=on");
     const card = page.getByTestId("turn-error");
     const actions = card.locator(".turn-error-actions button");
     await expect(actions).toHaveText(["Try again", "Get help", "Details"]);
@@ -2140,7 +2148,8 @@ test.describe("errors and resync", () => {
   test("F-102: Try again sends the failed turn's message again with its files", async ({
     page,
   }) => {
-    await open(page, "run-failed");
+    // The files this device still holds: on the engine, the engine sends its own record again.
+    await open(page, "run-failed", "&gateway=on");
     await page.evaluate(() => {
       const fixture = (
         window as unknown as {
@@ -2177,14 +2186,14 @@ test.describe("errors and resync", () => {
   test("F-103 F-300: errors collect above the composer, each can be dismissed, and Clear all clears them", async ({
     page,
   }) => {
-    await open(page, "stop-failed");
+    await open(page, "stop-failed", "&gateway=on");
     const notices = page.getByRole("group", { name: "Notifications" }).getByRole("alert");
     await expect(notices).toHaveCount(1);
     await expect(notices).toContainText("Couldn't stop Otto.");
     await notices.getByRole("button", { name: "Dismiss" }).click();
     await expect(notices).toHaveCount(0);
 
-    await open(page, "stop-failed");
+    await open(page, "stop-failed", "&gateway=on");
     // A second error: a message too long for the gateway.
     await field(page).fill("x");
     await page.evaluate(() => {
@@ -2327,7 +2336,8 @@ test.describe("errors and resync", () => {
   test("F-107: after a reconnect the conversation catches up without showing a message twice", async ({
     page,
   }) => {
-    await open(page, "run-working");
+    // The gateway's catch-up, from its history.
+    await open(page, "run-working", "&gateway=on");
     await expect(page.getByTestId("outgoing")).toHaveCount(1);
     await page.evaluate(() => {
       const fixture = (
@@ -2340,7 +2350,7 @@ test.describe("errors and resync", () => {
         connection: { ...state.connection, status: "reconnecting", retryAt: Date.now() + 4000 },
       }));
     });
-    await expect(page.getByTestId("status-strip")).toContainText("Connecting to this Mac");
+    await expect(page.getByTestId("status-strip")).toContainText("Reconnecting");
     await page.evaluate(() => {
       const fixture = (
         window as unknown as {
@@ -2408,9 +2418,7 @@ test.describe("the phone", () => {
     await page.keyboard.press("ControlOrMeta+Enter");
     await page.keyboard.press("ControlOrMeta+.");
     await page.waitForTimeout(200);
-    await expect(page.getByTestId("outgoing").locator(".bubble")).toHaveText([
-      "Can you check the backup log from last night too?",
-    ]);
+    await expect(page.getByTestId("outgoing")).toHaveCount(0);
     await expect(page.getByTestId("status-phrase")).not.toHaveText("Stopping…");
     // Back on the conversation: the draft was not sent.
     await page.getByTestId("task").filter({ hasText: "Disk almost full" }).click();
@@ -2435,7 +2443,8 @@ test.describe("the phone", () => {
   test("F-061 F-282: the Send menu opens as a sheet from the foot of the screen with 52 px rows, from the mode word or a long press on Send, and Escape returns focus", async ({
     page,
   }) => {
-    await open(page, "run-working");
+    // The gateway's choice: on the engine a turn that takes steers offers no queue.
+    await open(page, "run-working", "&gateway=on");
     await field(page).fill("Then look at the photos");
     await page.getByRole("button", { name: "How to send: Now" }).tap();
     const sheet = page.getByTestId("send-sheet");
@@ -2586,7 +2595,7 @@ test("F-480 F-654: a failed turn's actions stay on one line at desktop widths", 
 });
 
 test("F-480 #988: an unknown reason is behind Details", async ({ page }) => {
-  await open(page, "not-run-other");
+  await open(page, "not-run-other", "&gateway=on");
   const card = page.getByTestId("turn-error");
   const raw = "The session is being moved to another machine. Try again in a minute.";
   await expect(card.getByText(raw, { exact: true })).toHaveCount(0);
@@ -2598,7 +2607,7 @@ test("F-480 #988: an unknown reason is behind Details", async ({ page }) => {
 test("F-480 #988: Try again sends the message again, shown once and with no card while it goes", async ({
   page,
 }) => {
-  await open(page, "not-run-other");
+  await open(page, "not-run-other", "&gateway=on");
   const card = page.getByTestId("turn-error");
   const mine = page.locator('.msg[data-role="user"]');
   const before = await mine.count();
@@ -2608,7 +2617,7 @@ test("F-480 #988: Try again sends the message again, shown once and with no card
 });
 
 test("F-480 #988: Try again on a reply goes as the same reply", async ({ page }) => {
-  await open(page, "not-run-other");
+  await open(page, "not-run-other", "&gateway=on");
   type Fixture = {
     clawtrateFixture: {
       setState: (update: (state: ClawtrateState) => ClawtrateState) => void;
@@ -2643,7 +2652,7 @@ test("F-480 #988: Try again on a reply goes as the same reply", async ({ page })
 });
 
 test("F-480 #988: Try again comes back once its queued retry is cancelled", async ({ page }) => {
-  await open(page, "not-run-other");
+  await open(page, "not-run-other", "&gateway=on");
   const card = page.getByTestId("turn-error");
   const again = card.getByRole("button", { name: "Try again" });
   await again.click();

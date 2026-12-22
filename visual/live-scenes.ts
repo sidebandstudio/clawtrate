@@ -59,16 +59,21 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "read-wait",
+    // On the gateway until a read-only device stops saying it can't see what the engine shows it
+    // (#4212).
+    query: "&gateway=on",
     rows: "F-086",
     ready: (page) => expect(page.getByTestId("status-line")).toContainText("Waiting for an answer"),
   },
   {
     scene: "run-stopped-timeouts",
+    query: "&gateway=on",
     rows: "F-101",
     ready: (page) => expect(page.getByTestId("stop-note")).toContainText("got no answer"),
   },
   {
     scene: "run-stopped-with",
+    query: "&gateway=on",
     rows: "F-298 F-296 F-297",
     ready: (page) => expect(page.getByTestId("stopped-with")).toBeVisible(),
   },
@@ -120,6 +125,7 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "run-quiet",
+    query: "&gateway=on",
     rows: "F-642",
     // Opened while its run goes on: counted from the newest time its history read gives (F-642).
     ready: (page) =>
@@ -127,13 +133,16 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "run-waiting",
+    // On the gateway until the engine links an approval to the call it waits on (#4211).
+    query: "&gateway=on",
     rows: "F-292",
     ready: (page) => expect(page.getByTestId("needs-you")).toBeVisible(),
   },
   {
     scene: "run-question",
     rows: "F-468",
-    ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Held until you answer"),
+    // On the engine a message sent while the question waits goes into the turn at once.
+    ready: (page) => expect(page.getByTestId("steer-waiting")).toBeVisible(),
   },
   {
     scene: "run-queued",
@@ -152,12 +161,14 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "run-stopped-elsewhere",
+    query: "&gateway=on",
     rows: "F-097",
     ready: (page) =>
       expect(page.getByTestId("stop-note")).toContainText("with no local Stop confirmed."),
   },
   {
     scene: "run-finished-before-stop",
+    query: "&gateway=on",
     rows: "F-419",
     ready: (page) => expect(page.getByTestId("stop-note")).toContainText("Finished before Stop"),
   },
@@ -169,16 +180,20 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "not-run-other",
-    rows: "F-480",
-    ready: (page) =>
-      expect(page.getByTestId("turn-error")).toContainText("The reason is under Details."),
-  },
-  {
-    scene: "not-run-setting-up",
+    query: "&gateway=on",
     rows: "F-480",
     ready: (page) =>
       expect(page.getByTestId("turn-error")).toContainText(
-        "The task was still being set up. Try again.",
+        "The gateway's reason is under Details.",
+      ),
+  },
+  {
+    scene: "not-run-setting-up",
+    query: "&gateway=on",
+    rows: "F-480",
+    ready: (page) =>
+      expect(page.getByTestId("turn-error")).toContainText(
+        "The gateway was still setting up this task, so this message didn't run. Try again.",
       ),
   },
   {
@@ -247,8 +262,9 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "not-started",
+    query: "&gateway=on",
     rows: "",
-    ready: (page) => expect(page.getByTestId("turn-error")).toContainText("No reason was given."),
+    ready: (page) => expect(page.getByTestId("turn-error")).toContainText("didn't start a run"),
   },
   {
     scene: "run-failed",
@@ -263,21 +279,25 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "stop-failed",
+    query: "&gateway=on",
     rows: "F-103",
     ready: (page) => expect(page.getByRole("alert")).toContainText("Couldn't stop Otto."),
   },
   {
     scene: "send-failed",
+    query: "&gateway=on",
     rows: "F-075",
     ready: (page) => expect(page.getByTestId("outgoing")).toContainText("Failed to send"),
   },
   {
     scene: "stopped-not-sent",
+    query: "&gateway=on",
     rows: "F-468",
     ready: (page) => expect(page.getByTestId("shelf-row")).toContainText("Not sent"),
   },
   {
     scene: "not-sent-stopped-before-it-ran",
+    query: "&gateway=on",
     rows: "F-468",
     ready: (page) =>
       expect(page.getByTestId("shelf-row")).toContainText("Stopped before it reached the bot."),
@@ -300,6 +320,7 @@ export const LIVE_VIEWS: Array<{
   },
   {
     scene: "queued-refused",
+    query: "&gateway=on",
     rows: "F-061",
     // The one refused start on the shelf, and the frame final around it.
     ready: async (page) => {

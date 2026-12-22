@@ -77,18 +77,13 @@
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: Can you check the backup log from last night too?
-    - group: Wants to run a command Waiting for approval
+    - toolbar "Actions for your message":
+      - button "More for your message"
     - region "Otto wants to run a command. Needs approval.":
       - heading "Otto wants to run a command" [level=2]
-      - text: Needs approval
-      - paragraph:
-        - text: Run
-        - code: rm -rf /srv/media/cache/thumbs
-        - text: on media-box.
-      - group: Show full request
+      - group: Details
       - button "Allow" [disabled]
-      - button "Deny" [disabled]
-      - paragraph: Expires in 25 minutes; the command is not run if it does.
+      - button "Don't allow" [disabled]
     - 'group "Otto, blocked: Reconnecting. Last seen waiting for an answer."': Reconnecting. Last seen waiting for an answer · 1 action
     - status
   - status: Can't reach this bot's computer right now.

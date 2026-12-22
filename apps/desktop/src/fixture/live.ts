@@ -31,8 +31,10 @@ import {
   type TranscriptItem,
   withoutHeld,
 } from "@clawtrate/core";
-import { MAIN_BOT, OPEN_TASK } from "./data.ts";
+import type { Turn, WorkItem } from "@clawtrate/engine/wire";
+import { MAIN_BOT, OPEN_BOT, OPEN_TASK } from "./data.ts";
 import { interactive } from "./engine-connection.ts";
+import * as engine from "./engine-task.ts";
 
 export const LIVE_SCENES = [
   "access-asking",
@@ -467,7 +469,10 @@ function withMessages(state: ClawtrateState): ClawtrateState {
   });
 }
 
-/** A bot's drafts for somewhere else, one of each kind, the first one discarded (`drafts.ts`). */
+/**
+ * A bot's drafts for somewhere else, one of each kind, the first one discarded (`drafts.ts`): the
+ * task's turns as the engine keeps them, and nothing before them.
+ */
 function withDrafts(state: ClawtrateState, now: number): ClawtrateState {
   const turns: Array<[string, string]> = [
     [
@@ -491,32 +496,383 @@ function withDrafts(state: ClawtrateState, now: number): ClawtrateState {
       "Draft post for Bluesky\n\nThe media box update is out: faster thumbnails, and it finally tells you when the disk is nearly full.\n\nEnd draft",
     ],
   ];
-  const items: TranscriptItem[] = turns.flatMap(([ask, answer], index) => {
+  const rows = turns.map(([ask, answer], index) => {
     const at = now - (turns.length - index) * 120 * SECOND;
-    return [
-      {
-        id: `draft-ask-${index}:${index * 2}`,
-        role: "user",
-        timestamp: at,
-        blocks: [{ kind: "text", text: ask }],
-        model: null,
+    const turnId = `draft-turn-${index}`;
+    return {
+      messages: [
+        engine.message({
+          id: `draft-ask-${index}`,
+          role: "person",
+          text: ask,
+          createdAt: at,
+          ordinal: index * 2 + 1,
+        }),
+        engine.message({
+          id: `draft-${index}`,
+          role: "bot",
+          text: answer,
+          turnId,
+          createdAt: at + 20 * SECOND,
+          ordinal: index * 2 + 2,
+          reactions: index === 0 ? ["🗑️"] : [],
+        }),
+      ],
+      turn: engine.turn({
+        id: turnId,
         messageId: `draft-ask-${index}`,
-      },
-      {
-        id: `draft-${index}:${index * 2 + 1}`,
-        role: "assistant",
-        timestamp: at + 20 * SECOND,
-        blocks: [{ kind: "text", text: answer, messageId: `draft-${index}` }],
-        model: null,
-        messageId: `draft-${index}`,
-      },
-    ];
+        status: "finished",
+        createdAt: at,
+        endedAt: at + 20 * SECOND,
+      }),
+    };
   });
-  return withTranscript(state, (transcript) => ({
-    ...transcript,
-    items,
-    reactions: { "draft-0": [{ emoji: "🗑️", count: 1, mine: true }] },
-  }));
+  return withTranscript(state, () =>
+    engine.folded(
+      OPEN_TASK,
+      OPEN_BOT,
+      { messages: rows.flatMap((each) => each.messages), turns: rows.map((each) => each.turn) },
+      now,
+      { bots: state.bots },
+    ),
+  );
+}
+
+const TURN = "run-live";
+const RM = "rm -rf /srv/media/cache/thumbs";
+
+/**
+ * Otto's disk task on this Mac's engine: the history it shows, then the scene's rows as the
+ * engine's snapshot gives them, folded as the engine client folds them.
+ */
+function onEngine(
+  state: ClawtrateState,
+  now: number,
+  rows: engine.TaskRows,
+  turnLimitMinutes?: number,
+): ClawtrateState {
+  return withTranscript(state, (transcript) => {
+    const folded = engine.folded(OPEN_TASK, OPEN_BOT, rows, now, {
+      bots: state.bots,
+      ...(turnLimitMinutes === undefined ? {} : { turnLimitMinutes }),
+    });
+    return { ...folded, items: [...transcript.items, ...folded.items] };
+  });
+}
+
+/** The person's message and the turn it started, `change`d, with more of the task's rows. */
+function engineRun(
+  now: number,
+  change: Partial<Turn>,
+  rows: engine.TaskRows = {},
+  at = now - 42 * SECOND,
+): engine.TaskRows {
+  return {
+    ...rows,
+    messages: [
+      engine.message({ id: "msg-1", role: "person", text: ASK, createdAt: at, ordinal: 1 }),
+      ...(rows.messages ?? []),
+    ],
+    turns: [
+      engine.turn({ id: TURN, messageId: "msg-1", createdAt: at, ...change }),
+      ...(rows.turns ?? []),
+    ],
+  };
+}
+
+/** The backup log read, as Otto's scripted agent reports its read: the engine keeps no path. */
+const engineRead = (at: number, change: Partial<WorkItem> = {}) =>
+  engine.item({
+    id: "call-read-1",
+    turnId: TURN,
+    kind: "tool_call",
+    title: "read",
+    ordinal: 1,
+    startedAt: at,
+    ...(change.status === "running" ? {} : { endedAt: at + SECOND }),
+    ...change,
+  });
+
+/** The reply the turn wrote before it ended, after its read. */
+const engineReply = (at: number) =>
+  engine.message({
+    id: "reply-1",
+    role: "bot",
+    text: REPLY,
+    turnId: TURN,
+    createdAt: at,
+    ordinal: 2,
+    callsBefore: 1,
+  });
+
+/** "Then send me a summary.", waiting for a turn of its own behind the running one. */
+const engineQueued = (at: number): engine.TaskRows => ({
+  messages: [
+    engine.message({
+      id: "msg-3",
+      role: "person",
+      text: "Then send me a summary.",
+      createdAt: at,
+      ordinal: 3,
+    }),
+  ],
+  turns: [
+    engine.turn({
+      id: "turn-3",
+      messageId: "msg-3",
+      status: "queued",
+      createdAt: at,
+      startedAt: null,
+      handed: false,
+    }),
+  ],
+});
+
+/** The approval the waiting turn asks for, as Codex asks it: the command started, then the ask. */
+const engineApproval = (now: number): engine.TaskRows => ({
+  items: [
+    engine.item({
+      id: "call-exec-1",
+      turnId: TURN,
+      kind: "command",
+      title: RM,
+      status: "running",
+      ordinal: 1,
+      startedAt: now - 6 * SECOND,
+    }),
+  ],
+  requests: [
+    engine.request({
+      id: "approval-1",
+      turnId: TURN,
+      kind: "approval",
+      prompt: RM,
+      options: [
+        { id: "accept", label: "Allow" },
+        { id: "acceptForSession", label: "Allow for this session" },
+        { id: "decline", label: "Decline" },
+        { id: "cancel", label: "Decline and stop" },
+      ],
+      action: { kind: "command", command: RM },
+      createdAt: now - 5 * SECOND,
+    }),
+  ],
+});
+
+/** The scene's state on this Mac's engine, for the scenes the engine has; undefined for the rest. */
+function engineScene(
+  name: LiveScene,
+  base: ClawtrateState,
+  now: number,
+): ClawtrateState | undefined {
+  const at = (seconds: number) => now - seconds * SECOND;
+  const read = engineRead(at(30));
+  const stopped = { status: "stopped", stopRequested: true, endedAt: at(2) } as const;
+  switch (name) {
+    case "read-wait":
+      return onEngine(base, now, engineRun(now, {}, engineApproval(now), at(75)));
+    case "run-thinking":
+      return onEngine(base, now, engineRun(now, {}));
+    case "run-reasoning":
+      // A read done, then thinking still coming, with nothing after it yet.
+      return onEngine(
+        base,
+        now,
+        engineRun(
+          now,
+          {},
+          {
+            items: [
+              read,
+              engine.item({
+                id: "thinking-1",
+                turnId: TURN,
+                kind: "thinking",
+                title: "Thinking",
+                status: "running",
+                detail: THINKING,
+                ordinal: 2,
+                startedAt: at(4),
+              }),
+            ],
+          },
+        ),
+      );
+    case "run-working":
+      return onEngine(
+        base,
+        now,
+        engineRun(now, {}, { items: [engineRead(at(3), { status: "running" })] }),
+      );
+    case "steer-no-reply":
+      // A steer the turn took, which then finished with no message after it (#1244).
+      return onEngine(
+        base,
+        now,
+        engineRun(
+          now,
+          { status: "finished", endedAt: at(20) },
+          {
+            items: [read],
+            messages: [
+              engine.message({
+                id: "msg-steer",
+                role: "person",
+                text: STEER,
+                status: "steered",
+                turnId: TURN,
+                handed: true,
+                createdAt: at(26),
+                ordinal: 2,
+                callsBefore: 1,
+              }),
+            ],
+          },
+        ),
+      );
+    case "run-streaming":
+      return onEngine(
+        base,
+        now,
+        engineRun(
+          now,
+          {},
+          {
+            items: [read],
+            live: { turnId: TURN, messageId: "reply-1", text: REPLY },
+          },
+        ),
+      );
+    case "run-waiting":
+      return onEngine(base, now, engineRun(now, {}, engineApproval(now)));
+    case "run-question":
+      // A message sent while the question waits goes into the turn, with its file, and waits there
+      // until the agent's program takes it.
+      return onEngine(
+        base,
+        now,
+        engineRun(
+          now,
+          {},
+          {
+            messages: [
+              engine.message({
+                id: "msg-2",
+                role: "person",
+                text: "Also keep anything from this month.",
+                status: "steered",
+                turnId: TURN,
+                handed: false,
+                files: [{ id: "file-keep", name: "keep-list.txt", type: "text/plain", size: 2048 }],
+                createdAt: at(2),
+                ordinal: 2,
+              }),
+            ],
+            requests: [
+              engine.request({
+                id: "question-1",
+                turnId: TURN,
+                kind: "question",
+                prompt: "Which old backups should I keep?",
+                options: [
+                  { id: "The last two weeks", label: "The last two weeks" },
+                  { id: "Only the monthly ones", label: "Only the monthly ones" },
+                ],
+                createdAt: at(5),
+              }),
+            ],
+          },
+        ),
+      );
+    case "run-queued": {
+      const queued = engineQueued(at(4));
+      return onEngine(
+        base,
+        now,
+        engineRun(
+          now,
+          {},
+          {
+            items: [engineRead(at(3), { status: "running" })],
+            messages: [
+              engine.message({
+                id: "msg-2",
+                role: "person",
+                text: "Skip the photos folder.",
+                status: "steered",
+                turnId: TURN,
+                handed: false,
+                createdAt: at(20),
+                ordinal: 2,
+              }),
+              ...queued.messages!,
+            ],
+            turns: queued.turns!,
+          },
+        ),
+      );
+    }
+    case "run-stopping":
+      return onEngine(
+        base,
+        now,
+        engineRun(
+          now,
+          { stopRequested: true },
+          {
+            ...engineQueued(at(1)),
+            live: { turnId: TURN, messageId: "reply-1", text: REPLY },
+          },
+        ),
+      );
+    case "run-stopped":
+      return onEngine(
+        base,
+        now,
+        engineRun(now, stopped, { items: [read], messages: [engineReply(at(8))] }),
+      );
+    case "run-stopped-handoffs":
+      // What the Stop did to each run Otto's messages to other bots started, as the engine's record
+      // keeps it: two stopped with it, one cancelled before it started and one already ended.
+      return onEngine(
+        base,
+        now,
+        engineRun(
+          now,
+          {
+            ...stopped,
+            handoffs: [
+              { taskId: "task-marlow", botId: "marlow", stop: "stopped" },
+              { taskId: "task-pip", botId: "pip", stop: "stopped" },
+              { taskId: "task-quartermaster", botId: "quartermaster", stop: "cancelled" },
+              { taskId: "task-juniper", botId: MAIN_BOT, stop: "finished" },
+            ],
+          },
+          { items: [read], messages: [engineReply(at(8))] },
+        ),
+      );
+    case "run-failed":
+      return onEngine(
+        base,
+        now,
+        engineRun(
+          now,
+          {
+            status: "failed",
+            endedAt: at(2),
+            failureKind: "other",
+            failureMessage:
+              "The model provider is overloaded. Nothing ran after step 1, and steps already completed are not undone.",
+          },
+          { messages: [engineReply(at(8))] },
+        ),
+      );
+    case "run-turn-limit":
+      // The engine stopped the turn at its limit, 50 minutes.
+      return onEngine(base, now, engineRun(now, { ...stopped, stopReason: "limit" }), 50);
+    default:
+      return undefined;
+  }
 }
 
 export function liveScene(
@@ -527,6 +883,8 @@ export function liveScene(
   initial: ClawtrateState;
   steps: Array<{ after: number; change: (s: ClawtrateState) => ClawtrateState }>;
 } {
+  const onThisMac = base.connection.engine ? engineScene(name, base, now) : undefined;
+  if (onThisMac) return { initial: onThisMac, steps: [] };
   switch (name) {
     case "access-asking":
       return { initial: upgrade(base, { status: "requesting" }), steps: [] };
@@ -1648,9 +2006,19 @@ export function liveCommand(
       return Promise.resolve(command.restore ? "restored" : "off");
     }
     case "sendAgain": {
-      const original = get().transcripts[OPEN_TASK]?.outbox.find(
-        (each) => each.id === command.messageId,
-      );
+      const transcript = get().transcripts[OPEN_TASK];
+      const recorded = transcript?.items.find((each) => each.id === command.messageId);
+      // On the engine the message is the engine's record, not one this device holds.
+      const original =
+        transcript?.outbox.find((each) => each.id === command.messageId) ??
+        (recorded &&
+          message(
+            recorded.id,
+            recorded.blocks
+              .flatMap((block) => (block.kind === "text" ? [block.text] : []))
+              .join(""),
+            now,
+          ));
       if (!original) return Promise.reject(new Error("That message is no longer held here."));
       const id = `msg-${Math.random().toString(36).slice(2, 8)}`;
       update((transcript) => ({

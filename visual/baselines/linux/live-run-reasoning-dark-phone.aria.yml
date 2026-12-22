@@ -76,6 +76,10 @@
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: Can you check the backup log from last night too?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - group "Otto, thinking.": Thinking · 1 action
     - paragraph: "The backup log ends with a clean summary, so last night's run finished. The disk is the open question: the media folder grew by about 40 GB this week, and the transcode cache is the likeliest reason. I'll check its size before suggesting anything."
     - status

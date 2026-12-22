@@ -169,7 +169,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await onEngine(page, "run-waiting");
       const card = page.getByTestId("approval-card");
       const allow = card.getByRole("button", { name: "Allow", exact: true });
-      const deny = card.getByRole("button", { name: "Deny" });
+      const deny = card.getByRole("button", { name: "Don't allow" });
       await expect(allow).toBeEnabled();
       const from = (await commands(page)).length;
       await drop(page);
