@@ -69,16 +69,7 @@ export function stageComputer(helpers: string, proof?: ComputerProof) {
     "x86_64",
     "-mmacosx-version-min=12.0",
     ...(proof
-      ? [
-          ...linkDefinitions(proof.team, "desktop", proof),
-          "-framework",
-          "Security",
-          "-framework",
-          "ApplicationServices",
-          "-framework",
-          "AppKit",
-          "-lbsm",
-        ]
+      ? [...linkDefinitions(proof.team, "desktop", proof), "-framework", "Security", "-lbsm"]
       : []),
     "-framework",
     "Foundation",
@@ -86,6 +77,10 @@ export function stageComputer(helpers: string, proof?: ComputerProof) {
     "IOKit",
     "-framework",
     "CoreGraphics",
+    "-framework",
+    "ApplicationServices",
+    "-framework",
+    "AppKit",
     "-weak_framework",
     "ScreenCaptureKit",
     "-framework",

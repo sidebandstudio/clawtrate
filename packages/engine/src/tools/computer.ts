@@ -7,6 +7,7 @@ import { input, actionOf } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
 import { computerView } from "./computer-view.ts";
 import {
+  characters,
   inspectInstallation,
   type ComputerAction,
   type ComputerHost,
@@ -35,11 +36,27 @@ export const COMPUTER_RULES =
   "one line, and don't send them to permissions, System Settings or a restart: none of them " +
   "changes it.";
 
-function resultOf(result: ComputerResult) {
+/** Said first when typing stopped part-way, so the bot types only what is missing. */
+function typedSoFar(action: ComputerAction, { typed }: ComputerResult) {
+  if (action.action !== "type" || !typed) return "";
+  const all = characters(action.text);
+  const ending = all.slice(Math.max(0, typed.count - 10), typed.count).join("");
+  return (
+    `Typed the first ${typed.count} of ${all.length} characters, ending in ` +
+    `${JSON.stringify(ending)}, then stopped. Don't type that part again. ` +
+    (typed.unsure ? "The next few characters may have been typed too. " : "")
+  );
+}
+
+function resultOf(result: ComputerResult, typed = "") {
+  const refuse = (reason: string): never => {
+    throw new ToolRefusal(typed + reason);
+  };
   switch (result.status) {
     case "picture":
       return { text: `Screenshot, ${result.width} by ${result.height} pixels.`, png: result.png };
     case "sent":
+      if (typed) return typed + "Type the rest next.";
       return "Input sent. Check the result with a screenshot.";
     case "confirmed":
       return "Done.";
@@ -49,6 +66,10 @@ function resultOf(result: ComputerResult) {
       return refuse("This Mac is locked.");
     case "display":
       return refuse("This Mac has no available display.");
+    case "own-window":
+      return refuse(
+        "Clawtrate's own window is only for the person. Press cmd+space to open another app.",
+      );
     case "accessibility":
       return refuse("Clawtrate needs Accessibility access on this Mac.");
     case "recording":
@@ -394,11 +415,14 @@ export function computerTool(host: ComputerHost | null) {
               break;
             }
           }
+          // Asking again after a grant would type the first part twice.
+          if (result.typed) break;
           if (result.status !== "accessibility" && result.status !== "recording") break;
           missing = result.status;
           result = await waitForGrant(context, turn.id, missing, signal);
         }
         if (signal.aborted) return refuse(stopped);
+        const typed = typedSoFar(action, result);
         if (
           result.status === "capture-failed" ||
           result.status === "confirmation" ||
@@ -411,10 +435,10 @@ export function computerTool(host: ComputerHost | null) {
           }[result.status];
           run.stop.abort();
           host.close();
-          return run.stopReason;
+          return typed + run.stopReason;
         }
         if (result.status === "locked" || result.status === "display") run.stop.abort();
-        return resultOf(result);
+        return resultOf(result, typed);
       } catch (error) {
         if (signal.aborted && !(error instanceof ToolRefusal)) return refuse(stopped);
         throw error;

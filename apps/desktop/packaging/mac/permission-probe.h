@@ -5,6 +5,7 @@
 #import <ScreenCaptureKit/ScreenCaptureKit.h>
 #import <poll.h>
 #import <unistd.h>
+#import "own-window.h"
 
 extern const char *unavailable(CGDirectDisplayID display);
 
@@ -91,6 +92,7 @@ static int probe(void) {
     int command;
     while ((command = getchar()) != EOF) {
         @autoreleasepool {
+            if (answerInput(command)) continue;
             CGDirectDisplayID display = CGMainDisplayID();
             const char *blocked = check(display);
             if (command == 'i' && !blocked && needsPerson()) blocked = "dialog";

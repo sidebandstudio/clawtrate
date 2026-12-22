@@ -1769,7 +1769,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   changeSidebar: void;
   viewMac: MacView;
   controlMac: boolean;
-  inputMac: boolean;
+  /** `own-window`: it would have landed in Clawtrate, so it wasn't sent. Control stays. */
+  inputMac: boolean | "own-window";
   computerShow: { viewer: string };
   computerLeave: void;
   computerTabs: void;

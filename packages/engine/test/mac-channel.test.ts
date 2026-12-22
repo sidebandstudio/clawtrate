@@ -197,6 +197,7 @@ it("#3348: input expires in transit and during the last Mac checks before dispat
     controller: () =>
       macComputer(
         async () => "ready",
+        async () => true,
         async () => ({ call: driver, close: vi.fn() }),
         undefined,
         true,
@@ -310,4 +311,28 @@ it.each([
   peer.destroy();
   expect(perform).not.toHaveBeenCalled();
   expect(app.destroyed).toBe(true);
+});
+
+it("#4192: the linked Mac says when input would land in Clawtrate, and the session stays open", async () => {
+  const perform = vi.fn<ComputerHost["perform"]>(async (input) =>
+    input.action === "screenshot" ? picture : { status: "own-window" },
+  );
+  const engine = viaMacSession({
+    perform,
+    close: vi.fn(),
+    controller: () => ({ perform, close: vi.fn() }),
+  });
+  const active = actor();
+  engine.activity!(active);
+  expect(await engine.perform(key, signal)).toEqual({ status: "own-window" });
+  expect(await engine.perform(shot, signal)).toEqual(picture);
+  const lease = engine.controller!();
+  await lease.perform(shot, signal);
+  engine.activity!({ kind: "controlling", name: "Desk", stop: active.stop });
+  for (let press = 0; press < 2; press++)
+    expect(await lease.perform(key, signal, macTime() + FRAME_MS)).toEqual({
+      status: "own-window",
+    });
+  expect(active.stop).not.toHaveBeenCalled();
+  engine.activity!(null);
 });

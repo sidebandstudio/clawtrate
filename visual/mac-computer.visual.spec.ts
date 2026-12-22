@@ -83,7 +83,7 @@ async function computer(page: Page, host = "") {
       }
       if (command.type === "inputMac") {
         fixture.sent.push(command);
-        return true;
+        return document.body.hasAttribute("data-own-window") ? "own-window" : true;
       }
       if (command.type === "controlMac") {
         fixture.sent.push(command);
@@ -398,6 +398,34 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await expect(panel.getByRole("alert")).toHaveCount(0);
       await page.mouse.up();
       expect(await inputs(page)).toHaveLength(6);
+    });
+    test("#4192: a device controlling the screen is told to use Clawtrate directly, and keeps control", async ({
+      page,
+    }) => {
+      await computer(page);
+      await pairedMac(page);
+      await page.getByRole("button", { name: "Open Studio Mac, Working" }).click();
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      const image = panel.getByRole("img");
+      const take = panel.getByRole("button", { name: "Take control" });
+      await take.click();
+      await expect(image).toBeFocused();
+      const current = () => page.evaluate(() => document.body.dataset.macFrame);
+      await page.evaluate(() => document.body.setAttribute("data-own-window", ""));
+      const first = await current();
+      await image.click();
+      const alert = panel.getByRole("alert");
+      await expect(alert).toHaveText(
+        "Clawtrate can’t be used through the screen. Use it on this device.",
+      );
+      await expect(take).toHaveAttribute("aria-pressed", "true");
+      await expect(image).toBeFocused();
+      await picture(panel, `mac-paired-own-window-dark-${size.name}.png`);
+      await page.evaluate(() => document.body.removeAttribute("data-own-window"));
+      await expect.poll(current).not.toBe(first);
+      await image.click();
+      await expect(alert).toHaveCount(0);
+      await expect(take).toHaveAttribute("aria-pressed", "true");
     });
     test("#3348: two clicks across refreshed frames send two clicks and an expired press sends none", async ({
       page,
