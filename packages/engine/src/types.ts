@@ -30,6 +30,7 @@ import type {
 
 export type {
   AgentRequest,
+  AskedFile,
   FailureKind,
   HandoffOutcome,
   HandoffStop,
@@ -364,6 +365,8 @@ export interface StateView
   handedAtPath(taskId: string, pathHash: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
+  /** The SHA-256 of that file's bytes, by which the engine keeps them. */
+  fileHash(id: string): string | undefined;
   /**
    * A file of the task `taskId` that a message of that task carries, where the message is a
    * person's own that a client sent; undefined for any other id.

@@ -64,6 +64,7 @@ function exchange() {
     text: string,
     tool = "message_bot",
     replyBack = false,
+    files?: string[],
   ) => {
     const { taskId: fromTask, turnId: fromTurn } = from;
     const startedBy = { botId: from.botId, taskId: fromTask, turnId: fromTurn, tool };
@@ -77,7 +78,7 @@ function exchange() {
       status: "completed",
       title: tool,
       detail: null,
-      input: { bot: botId, message: text },
+      input: { bot: botId, message: text, ...(files && { files }) },
       engineTool: tool,
       startedTaskId: taskId,
     });
@@ -298,6 +299,18 @@ describe("task.exchange", () => {
         [undefined, undefined],
       ]);
     });
+
+  it("#4325: once the other bot's task is deleted, a message still names the files that went with it", () => {
+    const e = exchange();
+    const otto = e.source();
+    const files = ["survey/tide-table.csv", "photo-log.txt"];
+    const asked = e.ask(otto, "fern", "Check these.", "message_bot", false, files);
+    expect(e.page(otto.taskId).messages[0]).not.toHaveProperty("fileNames");
+    e.commit("task.delete", { taskId: asked.taskId });
+    expect(e.page(otto.taskId).messages).toMatchObject([
+      { text: "Check these.", files: [], fileNames: ["tide-table.csv", "photo-log.txt"] },
+    ]);
+  });
 
   it("#4326: once the other bot's task is deleted, a reply that came back here stays, and one cut on its way says so", () => {
     const e = exchange();

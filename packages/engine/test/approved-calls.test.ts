@@ -5,6 +5,7 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   type AgentAdapter,
   ClaudeAdapter,
@@ -165,7 +166,8 @@ async function engine(
   script: ScriptStep[] = [],
   { inMain = false, claude }: { inMain?: boolean; claude?: AgentAdapter } = {},
 ) {
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
   const root = tempDir("bots-");
   const clock = manualClock();
   clock.jump(NOON);
@@ -270,6 +272,8 @@ async function engine(
     commit("request.answer", { turnId, requestId, answer: { optionId } }).receipt;
   return {
     record,
+    path,
+    root,
     agent,
     endpoint,
     worker,
@@ -529,6 +533,21 @@ describe("#4168: a bot that asks waits for the person's yes before a call", () =
     e.answer(next.card.id, "decline");
     expect(await next.said).toEqual(refused(DECLINED));
   });
+});
+
+it("#4325: files go with no message to a bot that works on another computer, and nobody is asked", async () => {
+  for (const permissions of ["ask", "full"] as const) {
+    const e = await engine(permissions);
+    writeFileSync(join(e.root, "ada", "tides.csv"), "6:12,low");
+    const db = new DatabaseSync(e.path);
+    db.exec("UPDATE bots SET works_on = 'machine-1' WHERE id = 'bo'");
+    db.close();
+    expect(await e.call("message_bot", { ...MESSAGE, files: ["tides.csv"] })).toEqual(
+      refused("Bo works on another computer. Files can't go with a message there yet."),
+    );
+    expect(e.cards()).toEqual([]);
+    expect(e.started()).toEqual([]);
+  }
 });
 
 describe("#4168: a call the person has not answered does nothing", () => {

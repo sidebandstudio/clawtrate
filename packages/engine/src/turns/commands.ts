@@ -17,7 +17,7 @@ import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { mailChanged } from "../connections/record.ts";
 import { messageQuotes } from "./quotes.ts";
-import { askedOfCall, keptInput } from "./call-asked.ts";
+import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
 import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
 import { firstMessageOf } from "./first-message.ts";
@@ -92,7 +92,6 @@ import type {
   Task,
   TaskLink,
   Turn,
-  WorkItem,
 } from "../types.ts";
 import {
   CHOICE_NEEDED_LINE,
@@ -805,16 +804,21 @@ export function replyWords(messages: Message[]): string {
  */
 export function askedOf(
   state: StateView,
-  turn: Pick<Turn, "taskId">,
+  turn: Pick<Turn, "id" | "taskId">,
   item: {
     status: unknown;
     engineTool: unknown;
     startedTaskId: unknown;
     input: () => unknown;
   },
-): Pick<WorkItem, "asked" | "askedBot"> {
+): Asked {
   const handoff =
     typeof item.startedTaskId === "string" ? state.handoffOf(item.startedTaskId) : undefined;
+  // As this very turn's call bound it, as `ITEMS` reads it.
+  const first =
+    handoff?.sourceTurnId === turn.id && handoff.turnId !== null
+      ? state.turn(handoff.turnId)
+      : undefined;
   return askedOfCall({
     status: item.status,
     engineTool: item.engineTool,
@@ -825,6 +829,7 @@ export function askedOf(
           ? "asked"
           : "other",
     input: item.input,
+    sent: () => (first && state.message(first.messageId)?.files) ?? [],
   });
 }
 
@@ -1803,7 +1808,8 @@ const RUNNER: Record<string, Decider> = {
     const { itemId, kind, status, title, detail, input, inputCut, startedTaskId } = command.payload;
     // A call of the engine's own tool, as the runner proved it: the tool's name, and the record's
     // title it gave, cut to the limit.
-    const { engineTool, engineTitle, engineExisted, engineRefused, filesRead } = command.payload;
+    const { engineTool, engineTitle, engineExisted, engineRefused, refusedFiles, filesRead } =
+      command.payload;
     const engine =
       typeof engineTool === "string" && ENGINE_TOOL_NAME.test(engineTool)
         ? {
@@ -1813,6 +1819,7 @@ const RUNNER: Record<string, Decider> = {
               : {}),
             ...(engineExisted === true ? { engineExisted } : {}),
             ...(engineRefused === true ? { engineRefused } : {}),
+            ...(engineRefused === true && refusedFiles !== undefined ? { refusedFiles } : {}),
           }
         : {};
     const started = startedFields(state, turn, startedTaskId);
@@ -1878,7 +1885,7 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
-    const { text: given, textCut, ownerOnly, stopAsking } = command.payload;
+    const { text: given, textCut, ownerOnly, stopAsking, files } = command.payload;
     if (stopAsking === "asked" && status === "open") {
       const why = stopAskingRefusal(state, turn);
       if (why !== undefined) return { refused: why };
@@ -1901,6 +1908,7 @@ const RUNNER: Record<string, Decider> = {
       ...whole,
       ...(ownerOnly === true && { ownerOnly }),
       ...(stopAsking === "asked" && { stopAsking }),
+      ...(Array.isArray(files) && { files }),
     };
     const changed: NewEvent = { kind: "request.changed", taskId: turn.taskId, payload };
     if (standing === undefined) {

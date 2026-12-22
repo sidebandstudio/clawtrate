@@ -1,0 +1,45 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Show work panel"
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:21 PM
+    - group "You":
+      - paragraph: Have Marlow check the quarterly report before it goes to the board.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group:
+      - text: Messaged Marlow · Check these figures against last quarter's before I send them on. Sent
+      - list:
+        - listitem:
+          - text: Otto sent Check these figures against last quarter's before I send them on.
+          - button "Q3 revenue report.pdf, PDF, 2.3 MB. Open in the Work pane.": Q3 revenue report.pdf PDF · 2.3 MB
+          - button "Save Q3 revenue report.pdf": Save
+          - status
+          - button "Revenue by region.xlsx, Spreadsheet, 48 KB. Open in the Work pane.": Revenue by region.xlsx Spreadsheet · 48 KB
+          - button "Save Revenue by region.xlsx": Save
+          - status
+          - button "Notes for the board.docx, Word document, 21 KB. Open in the Work pane.": Notes for the board.docx Word document · 21 KB
+          - button "Save Notes for the board.docx": Save
+          - status
+        - listitem:
+          - text: Marlow
+          - paragraph: The conversation is in Marlow's task.
+      - button "Open this message in Marlow's task": Open in Marlow
+    - group "Otto":
+      - paragraph: Marlow has the report, the figures by region and the board notes.
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status: "Otto: Marlow has the report, the figures by region and the board notes."
+- status

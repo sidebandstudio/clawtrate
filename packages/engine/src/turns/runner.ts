@@ -88,6 +88,7 @@ import {
   WARNING_LINES_A_TURN,
   type BotAgent,
   type ContextPart,
+  type FilesRefused,
 } from "../wire/frames.ts";
 import { signedInBy } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
@@ -349,6 +350,8 @@ export interface EngineCall {
   readonly existed?: true;
   /** The call was refused before it did anything (`message_bot`). */
   readonly refused?: true;
+  /** With `refused`, when it was for the message's files: why. */
+  readonly refusedFiles?: FilesRefused;
   /** The task the call has started, told while it still waits (`message_bot`). */
   readonly startedTaskId?: string;
 }
@@ -866,6 +869,7 @@ const engineFields = (call: Omit<EngineCall, "turnId" | "itemId"> | undefined): 
         ...(call.title === undefined ? {} : { engineTitle: call.title }),
         ...(call.existed === true ? { engineExisted: true } : {}),
         ...(call.refused === true ? { engineRefused: true } : {}),
+        ...(call.refusedFiles === undefined ? {} : { refusedFiles: call.refusedFiles }),
         ...(call.startedTaskId === undefined ? {} : { startedTaskId: call.startedTaskId }),
       };
 
@@ -977,12 +981,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const title = known?.title ?? call.title;
     const existed = known?.existed ?? call.existed;
     const refused = known?.refused ?? call.refused;
+    const refusedFiles = known?.refusedFiles ?? call.refusedFiles;
     const startedTaskId = known?.startedTaskId ?? call.startedTaskId;
     if (
       known !== undefined &&
       known.title === title &&
       known.existed === existed &&
       known.refused === refused &&
+      known.refusedFiles === refusedFiles &&
       known.startedTaskId === startedTaskId
     )
       return;
@@ -991,6 +997,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(title === undefined ? {} : { title }),
       ...(existed === true ? { existed } : {}),
       ...(refused === true ? { refused } : {}),
+      ...(refusedFiles === undefined ? {} : { refusedFiles }),
       ...(startedTaskId === undefined ? {} : { startedTaskId }),
     };
     turn.engine.set(call.itemId, kept);
@@ -1400,14 +1407,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
 
-  /** The files the message carries, as the turn's agent is handed them. */
-  const given = (turn: Running, message: Message) =>
-    files === undefined || message.files.length === 0
-      ? []
-      : files.give(
+  /**
+   * The files the message carries, as the turn's agent is handed them. `givenBefore`: the message
+   * was given before a send now cleared its mark.
+   */
+  const given = (turn: Running, message: Message, givenBefore = false) => {
+    if (files === undefined || message.files.length === 0) return [];
+    const ids = message.files.map((file) => file.id);
+    const botId = record.view((state) => state.task(turn.taskId)?.botId);
+    return message.fromBot !== null && botId !== undefined && message.fromBot !== botId
+      ? files.receive(
           turn.taskId,
-          message.files.map((file) => file.id),
-        );
+          botId,
+          ids,
+          givenBefore || record.view((state) => state.given(message.id)),
+        )
+      : files.give(turn.taskId, ids);
+  };
 
   /**
    * Starts or ends the turn's wait on a person. It waits while it asks (its program's requests, and
@@ -2429,6 +2445,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const late = command ? [] : record.view((state) => state.lateReplies(turn.id));
       const replies = late.map((each) => each.id);
       const givenBefore = late.some((each) => record.view((state) => state.given(each.id)));
+      // Its files are there before that commit: a restart half-way through them runs it again, and
+      // one that can't be put there leaves the message not given.
+      const attached = given(turn, message);
       // The attempt is `sending` in this commit, flushed before the input goes: a restart from
       // here on never gives it again.
       mustCommit(turn.taskId, `${turn.prefix}:handed`, "turn.hand", {
@@ -2516,7 +2535,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               : message.fromBot
                 ? fromBotText(from?.name, body)
                 : body,
-        files: given(turn, message),
+        files: attached,
         ...(links.length > 0 && { links }),
         ...(context.length === 0 ? {} : { context: context.join("\n\n") }),
         ...(history !== undefined && !owing && { history }),
@@ -2610,7 +2629,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             // A steer carries its message's files and links into the turn: both agents take them
             // mid-turn.
             const message = record.view((state) => state.message(messageId));
-            const steered = message === undefined ? [] : given(turn, message);
+            const steered = message === undefined ? [] : given(turn, message, givenBefore);
             const links = turnLinks(record, held, message?.links ?? []);
             const quoted = withQuotes(text, message?.quotes);
             const botId = record.view((state) => state.task(turn.taskId)?.botId);

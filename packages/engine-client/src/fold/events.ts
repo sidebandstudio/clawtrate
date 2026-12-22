@@ -9,6 +9,8 @@ import {
   MAX_STARTED_TASK_ID_CHARS,
   recoveryOf,
   type AgentRequest,
+  type AskedFile,
+  type FilesRefused,
   type Call,
   type Brief,
   type ReferenceRead,
@@ -90,14 +92,20 @@ const startedTask = (
  * `item` with what a `message_bot` call asked as this event says it. Each event says it anew: the
  * bot it named goes once a task is started, and an event that says nothing leaves nothing.
  */
-const asking = (item: WorkItem, { asked, askedBot }: Payload): WorkItem => {
+const asking = (item: WorkItem, { asked, askedBot, askedFiles }: Payload): WorkItem => {
   const next = { ...item };
   delete next.asked;
   delete next.askedBot;
+  delete next.askedFiles;
   if (typeof asked !== "string" || asked === "" || asked.length > MAX_ASKED_CHARS) return next;
   const named =
     typeof askedBot === "string" && askedBot !== "" && askedBot.length <= MAX_ASKED_BOT_CHARS;
-  return { ...next, asked, ...(named ? { askedBot } : {}) };
+  return {
+    ...next,
+    asked,
+    ...(named ? { askedBot } : {}),
+    ...(Array.isArray(askedFiles) ? { askedFiles: askedFiles as AskedFile[] } : {}),
+  };
 };
 
 /**
@@ -107,7 +115,7 @@ const asking = (item: WorkItem, { asked, askedBot }: Payload): WorkItem => {
  */
 const engineCallOf = (
   payload: Payload,
-): Pick<WorkItem, "engineTool" | "engineTitle" | "existed" | "refused"> => {
+): Pick<WorkItem, "engineTool" | "engineTitle" | "existed" | "refused" | "refusedFiles"> => {
   const tool = payload.engineTool;
   if (typeof tool !== "string" || !ENGINE_TOOL_NAME.test(tool)) return {};
   const title = payload.engineTitle;
@@ -118,6 +126,9 @@ const engineCallOf = (
     ...(titled ? { engineTitle: title } : {}),
     ...(payload.engineExisted === true ? { existed: true } : {}),
     ...(payload.engineRefused === true ? { refused: true } : {}),
+    ...(payload.engineRefused === true && payload.refusedFiles !== undefined
+      ? { refusedFiles: payload.refusedFiles as FilesRefused }
+      : {}),
   };
 };
 
@@ -833,7 +844,10 @@ export const PROJECT: Record<string, Projector> = {
           ...(item.engineTool !== undefined &&
           engine.engineTool === item.engineTool &&
           engine.refused === true
-            ? { refused: true as const }
+            ? {
+                refused: true as const,
+                ...(engine.refusedFiles === undefined ? {} : { refusedFiles: engine.refusedFiles }),
+              }
             : {}),
           ...(item.endedAt === undefined ? ended : {}),
         }),
@@ -884,6 +898,7 @@ export const PROJECT: Record<string, Projector> = {
         ...(typeof payload.text === "string" ? { text: payload.text } : {}),
         ...(payload.textCut === true ? { textCut: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
+        ...(Array.isArray(payload.files) ? { files: payload.files as AskedFile[] } : {}),
       };
       next = { ...record, requests: [...record.requests, request] };
     } else if (action?.mail !== undefined) {

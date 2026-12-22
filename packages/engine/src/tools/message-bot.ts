@@ -1,12 +1,15 @@
 import { z } from "zod";
 import { engineToolPrompt } from "@clawtrate/agents";
+import { botCanReceive } from "../bots/index.ts";
 import { sameName, type BotRow } from "../bots/record.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { answersReply, cameBack, MAX_TASK_CHAIN } from "./record.ts";
+import { type OutgoingFile, readOutgoing, takeOutgoing } from "./outgoing.ts";
 import type { StoredEvent } from "../types.ts";
 import {
   defineTool,
+  goesOn,
   MAX_TASKS_PER_TURN,
   refuse,
   SESSION_ENDED,
@@ -14,7 +17,12 @@ import {
   startRefusal,
   type ToolContext,
 } from "./tool.ts";
-import { isKnown, MAX_ASKED_BOT_CHARS, MAX_ASKED_CHARS } from "../wire/frames.ts";
+import {
+  isKnown,
+  MAX_ASKED_BOT_CHARS,
+  MAX_ASKED_CHARS,
+  MAX_MESSAGE_FILES,
+} from "../wire/frames.ts";
 import { subscriptionNameOf } from "../wire/subscription-name.ts";
 
 /** The other bot's reply that `message_bot` returns is cut to this many characters. */
@@ -25,6 +33,8 @@ export const MAX_REPLY_CHARS = 8000;
  * stays well below the worker's `MAX_LANES`; past it a call returns the new task's id at once.
  */
 export const MAX_WAITING_CALLS = 2;
+/** A path `message_bot` takes for a file is at most this long. */
+const MAX_FILE_PATH_CHARS = 4096;
 
 /**
  * The bot `bot` names, as `message_bot` sends to it: the bot with that id, else the one bot with
@@ -117,8 +127,11 @@ const hasItsTurn = (context: ToolContext, taskId: string): boolean =>
     return back !== undefined && state.turnOfMessage(back.id) !== undefined;
   });
 
-/** The bot a message to `bot` goes to, or why none can be sent to it. */
-function recipient(context: ToolContext, bot: string) {
+/**
+ * The bot a message to `bot` goes to, or why none can be sent to it. Throws why none can go
+ * `withFiles`.
+ */
+function recipient(context: ToolContext, bot: string, withFiles: boolean) {
   const target = botNamed(
     context.record.view((state) => state.bots()),
     bot,
@@ -126,11 +139,34 @@ function recipient(context: ToolContext, bot: string) {
   if (target === undefined) return { refused: `No bot is named ${bot}.` };
   if (target.id === context.botId) return { refused: "You cannot message yourself." };
   if (target.status !== "ready") return { refused: whyNotReady(target) };
+  if (withFiles && target.worksOn !== null) {
+    return refuse(filesElsewhere(target.name), { why: "to-elsewhere" });
+  }
+  if (withFiles && !botCanReceive(context.botsRoot, target.id)) {
+    return refuse(`Files can't be put in ${target.name}'s folder. Nothing was sent.`, {
+      why: "no-folder",
+    });
+  }
   return { target };
 }
 
-/** What a message starts: a task of `botId` with `text`, its reply sent back unless waited for. */
-const startOf = (botId: string, text: string, replyBack: boolean) => ({ botId, text, replyBack });
+/** Why nothing goes out once the call's run is over. */
+const RUN_OVER = "This run was stopped or ended first. Nothing was sent.";
+
+/** Why a message to a bot that works on another computer carries no files. */
+const filesElsewhere = (name: string): string =>
+  `${name} works on another computer. Files can't go with a message there yet.`;
+
+/**
+ * What a message starts: a task of `botId` with `text` and `files`, its reply sent back unless
+ * waited for.
+ */
+const startOf = (
+  botId: string,
+  text: string,
+  replyBack: boolean,
+  files: readonly OutgoingFile[] = [],
+) => ({ botId, text, replyBack, ...(files.length > 0 && { files }) });
 
 export const messageBot = defineTool({
   name: "message_bot",
@@ -138,7 +174,10 @@ export const messageBot = defineTool({
     "Sends a message to another bot: it starts a new task of that bot, marked as coming from you, " +
     "which that bot works on by itself. On another computer you can only message bots working " +
     "on that same computer. Your message is all it is given of this task, so say " +
-    "what it needs. With wait, holds until that bot's first turn ends and returns its reply; " +
+    "what it needs. files sends that bot its own copies of files, from your folder or from what " +
+    `the person gave you in this chat: at most ${MAX_MESSAGE_FILES}, and when one can't go, ` +
+    "neither do the others nor the message. " +
+    "With wait, holds until that bot's first turn ends and returns its reply; " +
     "without, returns the new task's id at once, and the reply comes back " +
     "to this task as a message from that bot. When too many calls already wait, it returns the " +
     "id at once, says it did not wait, and the reply comes back the same way. A reply that comes " +
@@ -152,23 +191,51 @@ export const messageBot = defineTool({
     bot: z.string().min(1).max(MAX_ASKED_BOT_CHARS).describe("The other bot's name or id."),
     message: z.string().min(1).max(MAX_ASKED_CHARS).describe("What to say to it."),
     wait: z.boolean().optional().describe("Whether to wait for its reply."),
+    files: z
+      .array(z.string().min(1).max(MAX_FILE_PATH_CHARS))
+      .optional()
+      .describe(
+        "Files to send with it: each a path inside your folder, such as out/report.pdf, or the " +
+          "path you were told of a file the person gave you in this chat.",
+      ),
+  },
+  async outgoing({ files = [] }, context) {
+    return files.length === 0 ? undefined : readOutgoing(context, files);
   },
   refusal({ bot, message, wait = false }, context) {
-    const to = recipient(context, bot);
+    const files = context.approved;
+    const to = recipient(context, bot, files !== undefined);
     if ("refused" in to) return to.refused;
-    return startRefusal(context, startOf(to.target.id, message, !wait), "message_bot");
+    return startRefusal(context, startOf(to.target.id, message, !wait, files), "message_bot");
   },
-  async run({ bot, message, wait = false }, context) {
-    const to = recipient(context, bot);
+  async run({ bot, message, wait = false, files: paths = [] }, context) {
+    const to = recipient(context, bot, paths.length > 0);
     if ("refused" in to) return refuse(to.refused);
     const { target } = to;
     // Held before the start, so a call that does not wait has its reply come back to this task.
     const release = wait ? context.holdWait() : undefined;
+    let taken;
     let asked;
     let ended;
     let waited = false;
     try {
-      const payload = startOf(target.id, message, release === undefined);
+      if (paths.length > 0) {
+        const why = (files?: readonly OutgoingFile[]) =>
+          startRefusal(
+            context,
+            startOf(target.id, message, release === undefined, files),
+            "message_bot",
+            // Said in no chat before the files are read: the reason may be theirs, or there is none.
+            files !== undefined,
+          );
+        // Refused before any bytes are kept, unless an earlier attempt sent these very files.
+        const refused = why() === undefined ? undefined : why(await readOutgoing(context, paths));
+        if (refused !== undefined) return refuse(refused);
+        taken = await takeOutgoing(context, paths);
+        // Reading them takes time: nothing goes out for a run that was stopped or ended meanwhile.
+        if (context.signal.aborted || !goesOn(context)) return refuse(RUN_OVER);
+      }
+      const payload = startOf(target.id, message, release === undefined, taken?.files);
       asked = startCounted(context, payload, "message_bot");
       if (!asked.found) context.tellStarted?.(asked.taskId);
       const turnId = asked.firstTurnId;
@@ -203,6 +270,7 @@ export const messageBot = defineTool({
       }
     } finally {
       release?.();
+      taken?.release();
     }
     const { taskId, found } = asked;
     const started = `Started task ${taskId} of ${target.name}.`;
