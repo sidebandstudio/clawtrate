@@ -22,8 +22,10 @@ import { sealedComputerStore, withOtherComputer } from "../apps/desktop/src/host
 import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
 import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
 import {
+  CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,
   CLAUDE_SIGN_IN_AWAY,
+  CODEX_HOME_VARIABLE,
   CODEX_SIGN_IN,
   programOnPath,
   ScriptedAgent,
@@ -138,12 +140,15 @@ export async function startAccountsEngine(
       asked.push({ agent: kind, home: input.home, away: input.away === true });
       const command = await programOnPath(kind, input.env);
       if (command === undefined) return undefined;
+      // A named subscription's folder, as the agents' own launches give it.
+      const variable = kind === "claude" ? CLAUDE_HOME_VARIABLE : CODEX_HOME_VARIABLE;
+      const env = { ...input.env, ...(input.home !== undefined && { [variable]: input.home }) };
       if (input.away !== true) {
         const args = kind === "claude" ? CLAUDE_SIGN_IN : CODEX_SIGN_IN;
-        return { command, args, cwd: input.cwd, env: { ...input.env } };
+        return { command, args, cwd: input.cwd, env };
       }
-      const env = { ...input.env, BROWSER: SIGN_IN_BROWSER };
-      return { command, args: CLAUDE_SIGN_IN_AWAY, cwd: input.cwd, env };
+      const away = { ...env, BROWSER: SIGN_IN_BROWSER };
+      return { command, args: CLAUDE_SIGN_IN_AWAY, cwd: input.cwd, env: away };
     },
     // Codex signs in from another computer the device way.
     ...(kind === "codex"
