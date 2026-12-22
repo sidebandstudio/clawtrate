@@ -3,7 +3,7 @@
 // own. The chat's own controls and a link's address are not a message's words. With
 // CLAWTRATE_SEARCH_PICTURES set to a folder, the line is saved there as pictures.
 import { expect, test, type Page } from "@playwright/test";
-import { QUIET, startScriptEngine, type ScriptEngine } from "./script-engine.ts";
+import { BIRD_PAGE, QUIET, startScriptEngine, TIDES, type ScriptEngine } from "./script-engine.ts";
 import {
   composer,
   found,
@@ -162,4 +162,29 @@ test("#3972: the line quotes at most 40 characters of the words searched for", a
   await expect(note(page)).toHaveText(
     "A newer message below also says “the long path beside the old canal near…”. Show it",
   );
+});
+
+test("#4271: a newer message with the words only behind its Show all gets the line, and they are marked once shown", async ({
+  page,
+}) => {
+  await chat(page, "Shore watch", ["Was there a cormorant?", TIDES.ask]);
+  await open(page, "cormorant", "Was there a cormorant?");
+  await expect(note(page)).toHaveText("A newer message below also says “cormorant”. Show it");
+  await note(page).getByRole("button", { name: "Show it" }).click();
+  await expect(found(page)).toContainText(TIDES.intro);
+  await found(page).getByRole("button", { name: "Show all 120 lines" }).click();
+  await expect.poll(() => marked(page)).toEqual(["pre: cormorant"]);
+});
+
+test("#4271: a newer page with the words in its name gets the line, and Show it marks them there", async ({
+  page,
+}) => {
+  await chat(page, "Bird watch", ["Where do we count each cormorant?"]);
+  await say(page, BIRD_PAGE.ask);
+  await expect(transcript(page).getByText(BIRD_PAGE.end)).toHaveCount(1);
+  await open(page, "cormorant", "Where do we count each cormorant?");
+  await expect(note(page)).toHaveText("A newer message below also says “cormorant”. Show it");
+  await note(page).getByRole("button", { name: "Show it" }).click();
+  await expect(found(page).locator(".interactive-title")).toHaveText(BIRD_PAGE.title);
+  await expect.poll(() => marked(page)).toEqual(["text: Cormorant"]);
 });

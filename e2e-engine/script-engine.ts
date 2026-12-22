@@ -129,6 +129,35 @@ export const QUIET = {
   ].join("\n"),
 } as const;
 
+/**
+ * A reply with more text behind "Show all 120 lines" than a chat is tall, above the long answer,
+ * and "cormorant" only in what that hides.
+ */
+export const TIDES = {
+  ask: "Show the tides, then the long answer",
+  intro: "The tides, by the hour.",
+  reply: [
+    "The tides, by the hour.",
+    "",
+    "~~~text",
+    ...Array.from(
+      { length: 120 },
+      (_, n) => `Tide ${String(n + 1).padStart(3, "0")}${n === 99 ? " with a cormorant" : ""}`,
+    ),
+    "~~~",
+    "",
+    LONG_REPLY,
+  ].join("\n"),
+} as const;
+
+/** A page a bot makes, named by its title alone. */
+export const BIRD_PAGE = {
+  ask: "Show the bird page",
+  title: "Cormorant count",
+  html: "<main><h1>Birds seen</h1></main>",
+  end: "The page is ready.",
+} as const;
+
 /** A reply drafted for somewhere else, marked as the guide teaches (packages/core/src/drafts.ts). */
 export const DRAFT_REPLY =
   "Here's one that agrees with her.\n\nDraft reply for X\n\nIn reply to Rin Okabe (@rin)\n\n" +
@@ -274,6 +303,17 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
     return [{ type: "say", pieces: ["[Open report](" + url + ")"] }];
   }
   if (text === QUIET.ask) return [{ type: "say", pieces: [QUIET.reply] }];
+  if (text === TIDES.ask) return [{ type: "say", pieces: [TIDES.reply] }];
+  if (text === BIRD_PAGE.ask)
+    return [
+      {
+        type: "tool",
+        id: "birds",
+        tool: "render_page",
+        input: { html: BIRD_PAGE.html, title: BIRD_PAGE.title },
+      },
+      { type: "say", pieces: [BIRD_PAGE.end] },
+    ];
   if (text === KESTREL.ask) return [{ type: "say", pieces: [KESTREL.reply] }];
   if (/\bbold figure\b/i.test(text)) return [{ type: "say", pieces: [SAID.bold] }];
   if (/\blong answer\b/i.test(text)) {
