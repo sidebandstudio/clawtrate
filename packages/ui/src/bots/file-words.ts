@@ -213,8 +213,11 @@ export const reviewTitle = (name: string) => `Add ${name}?`;
 export function reviewLine(file: BotFile, fileName: string): string {
   return `${file.label ? `Label: ${file.label} · ` : ""}${fileName}.${file.writtenBy ? ` The file says it was written by ${file.writtenBy}.` : ""}`;
 }
-export const REVIEW_NOTE =
-  "How it works and Personality will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot.";
+const reviewNote = (texts: string) =>
+  `${texts} will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot.`;
+export const REVIEW_NOTE = reviewNote("How it works and Personality");
+/** On the engine what a bot is for is its Personality, from the file or typed in the review. */
+export const ENGINE_REVIEW_NOTE = reviewNote("What it's for and How it works");
 
 const lines = (text: string) => {
   const count = text === "" ? 0 : text.replace(/\n$/, "").split("\n").length;

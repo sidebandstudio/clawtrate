@@ -360,9 +360,8 @@ for (const size of SHOWN)
     test("#3870: Import's texts start at one edge, each “i” is at its row's right edge, and the files stand clear of the line above", async ({
       page,
     }) => {
-      const dialog = await openImport(page, "engine=on&access=admin");
-      await giveFiles(page, []);
       const box = async (at: Locator) => (await at.boundingBox())!;
+      const dialog = await openImport(page, "access=admin");
       await dialog.getByTestId("import-input").setInputFiles(asFile(COMES_WITH));
       const given = dialog.getByTestId("import-given");
       await expect(given).toBeVisible();
@@ -380,9 +379,8 @@ for (const size of SHOWN)
         expect(middle).toBeLessThan(words.y + words.height);
         expect(Math.abs(tip.x + tip.width - (edge.x + edge.width))).toBeLessThanOrEqual(4);
       }
-      await page.keyboard.press("Escape");
 
-      // A file with a Personality: its text is what the bot is for, in the first box.
+      // On the engine a file's Personality is what the bot is for, in the first box.
       const soul = { ...FILE.bot.instructions, "SOUL.md": "Keeps the garden notes.\n" };
       const { job: _job, ...bot } = COMES_WITH.bot;
       const again = await openImport(page, "engine=on&access=admin");
@@ -396,6 +394,33 @@ for (const size of SHOWN)
       const below = await box(rows.locator("pre"));
       expect(top.x).toBe(below.x);
       expect(top.width).toBe(below.width);
+    });
+
+    test("#3870: Import names the texts the new bot may follow: on the engine what it's for, never a Personality of its own", async ({
+      page,
+    }) => {
+      const rest =
+        "will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot.";
+      const { job: _job, ...bot } = FILE.bot;
+      const soul = { ...bot.instructions, "SOUL.md": "Keeps the garden notes.\n" };
+      // The job as the review has it, and as the file's Personality.
+      for (const each of [FILE.bot, { ...bot, instructions: soul }]) {
+        const dialog = await openImport(page, "engine=on&access=admin");
+        await giveFiles(page, []);
+        await dialog.getByTestId("import-input").setInputFiles(asFile({ ...FILE, bot: each }));
+        await expect(
+          dialog.getByText(`What it's for and How it works ${rest}`, { exact: true }),
+        ).toBeVisible();
+        await expect(dialog.getByTestId("import-file-AGENTS.md")).toBeVisible();
+        await expect(dialog.getByTestId("import-file-SOUL.md")).toHaveCount(0);
+        await expect(dialog).not.toContainText("Personality");
+      }
+      const dialog = await openImport(page, "access=admin");
+      await dialog.getByTestId("import-input").setInputFiles(asFile(FILE));
+      await expect(
+        dialog.getByText(`How it works and Personality ${rest}`, { exact: true }),
+      ).toBeVisible();
+      await expect(dialog.getByTestId("import-file-SOUL.md")).toBeVisible();
     });
 
     test("#3870: a bot made without some of its files says which, and Open goes to it", async ({

@@ -37,6 +37,7 @@ import { Dialog } from "./Dialog.tsx";
 import {
   DROP_LIMIT,
   ENGINE_DROP_LIMIT,
+  ENGINE_REVIEW_NOTE,
   LABEL_CUT,
   labelCut,
   DROP_LINE,
@@ -495,8 +496,8 @@ export function ImportBot({
     const check = phase.at === "review" ? phase.check : null;
     const settings = settingsRow(file, check, engine);
     const soul = engine ? soulOf(file) : null;
-    // The file's `SOUL.md` shown as the job is not shown again among its files.
-    const rows = fileRows(file).filter((row) => soul === null || row.name !== "SOUL.md");
+    // On the engine the job is written to `SOUL.md`, so that file has no row of its own.
+    const rows = fileRows(file).filter((row) => !engine || row.name !== "SOUL.md");
     const named = copyName(name);
     const canAdd =
       !adding &&
@@ -541,7 +542,7 @@ export function ImportBot({
         <p className="b-hint b-import-line">{reviewLine(file, chosen.fileName)}</p>
         {engine && labelCut(file.label) && <p className="b-hint">{LABEL_CUT}</p>}
         <Note>
-          <p>{REVIEW_NOTE}</p>
+          <p>{engine ? ENGINE_REVIEW_NOTE : REVIEW_NOTE}</p>
         </Note>
         {check?.model === "unknown" && (
           <Note tone="warn" testId="import-models-unread">
