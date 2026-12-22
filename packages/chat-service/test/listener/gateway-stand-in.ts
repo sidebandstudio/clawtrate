@@ -1,0 +1,148 @@
+// A stand-in for Discord as the listener meets it: the gateway over a real socket, and the calls
+// made with the bot login. It keeps what it sent, so a session can be resumed, and it can drop the
+// connection, refuse a session, answer late or not at all. It refuses every call it doesn't know.
+import type { AddressInfo } from "node:net";
+import { WebSocketServer, type WebSocket as Socket } from "ws";
+
+export const LOGIN = "canary-stand-in-login";
+export const ME = "900000000000000009";
+export const HOST = "wss://gateway.discord.gg";
+export const AGAIN = "wss://again.discord.gg";
+
+export interface Asked {
+  call: string;
+  body: Record<string, unknown>;
+}
+export interface Shown {
+  id: string;
+  channel: string;
+  body: Record<string, unknown>;
+}
+
+export async function createGatewayStandIn() {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise((resolve) => server.once("listening", resolve));
+  const { port } = server.address() as AddressInfo;
+  const said: { op: number; d: Record<string, unknown> | number | null; url: string }[] = [];
+  const asked: Asked[] = [];
+  /** What stands in each channel now. */
+  const shown = new Map<string, Shown>();
+  const next: (Response | "drop" | "taken-and-gone")[] = [];
+  let log: { s: number; t: string; d: object }[] = [];
+  let session = 0;
+  let seq = 0;
+  let ids = 1_000;
+  let socket: Socket | null = null;
+  const control = {
+    heartbeatMs: 45_000,
+    acks: true,
+    resumes: true,
+    /** Closes the next connection with this, at once after it said who it is. */
+    closeNext: [] as number[],
+    /** Sent in place of an answer to the next sign-in. */
+    limit: { total: 1_000, remaining: 1_000, reset_after: 0, max_concurrency: 1 },
+    status: 200,
+  };
+
+  const send = (frame: object) => socket?.send(JSON.stringify(frame));
+  server.on("connection", (made, request) => {
+    socket = made;
+    made.on("error", () => {});
+    made.send(JSON.stringify({ op: 10, d: { heartbeat_interval: control.heartbeatMs } }));
+    made.on("message", (data) => {
+      const frame = JSON.parse(data.toString()) as (typeof said)[number];
+      said.push({ ...frame, url: request.url ?? "" });
+      if (frame.op === 1 && control.acks) made.send(JSON.stringify({ op: 11 }));
+      if (frame.op !== 2 && frame.op !== 6) return;
+      const code = control.closeNext.shift();
+      if (code !== undefined) return code === 0 ? made.terminate() : made.close(code);
+      const given = frame.d as Record<string, unknown>;
+      if (given.token !== LOGIN) return made.close(4004);
+      if (frame.op === 2) {
+        session += 1;
+        seq = 1;
+        log = [];
+        const user = { id: ME, username: "canary-app" };
+        const d = { session_id: `session-${session}`, resume_gateway_url: AGAIN, user, guilds: [] };
+        return made.send(JSON.stringify({ op: 0, t: "READY", s: seq, d }));
+      }
+      if (!control.resumes || given.session_id !== `session-${session}`)
+        return made.send(JSON.stringify({ op: 9, d: false }));
+      for (const one of log)
+        if (one.s > Number(given.seq)) made.send(JSON.stringify({ op: 0, ...one }));
+      made.send(JSON.stringify({ op: 0, t: "RESUMED", s: (seq += 1), d: {} }));
+    });
+  });
+
+  const fetch = async (url: URL, init: RequestInit): Promise<Response> => {
+    const { method = "GET" } = init;
+    const path = url.pathname.replace("/api/v10", "");
+    if (new Headers(init.headers).get("authorization") !== `Bot ${LOGIN}`)
+      return new Response("{}", { status: 401 });
+    if (`${method} ${path}` === "GET /gateway/bot")
+      return control.status === 200
+        ? Response.json({ url: HOST, shards: 1, session_start_limit: control.limit })
+        : new Response("{}", { status: control.status });
+    const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+    const turn = next.shift();
+    if (turn instanceof Response) return turn;
+    if (turn === "drop") throw new TypeError("fetch failed");
+    asked.push({ call: `${method} ${path}`, body });
+    const [, channel, message, rest] =
+      /^\/channels\/(\d+)\/messages(?:\/(\d+)(\/threads)?)?$/.exec(path) ?? [];
+    const answer = (): Response => {
+      if (method === "POST" && channel && !message) {
+        const id = String((ids += 1));
+        shown.set(id, { id, channel, body });
+        return Response.json({ id, channel_id: channel, ...body });
+      }
+      if (method === "POST" && message && rest)
+        return Response.json({ id: message, parent_id: channel }, { status: 201 });
+      const there = message && !rest && shown.get(message);
+      if (!channel || !message || rest) throw new TypeError("Nothing else may be called.");
+      if (!there) return new Response("{}", { status: 404 });
+      if (method === "PATCH") {
+        shown.set(message, { id: message, channel, body });
+        return Response.json({ id: message });
+      }
+      if (method !== "DELETE") throw new TypeError("Nothing else may be called.");
+      shown.delete(message);
+      return new Response(null, { status: 204 });
+    };
+    const made = answer();
+    if (turn === "taken-and-gone") throw new TypeError("fetch failed");
+    return made;
+  };
+
+  return {
+    port,
+    control,
+    said,
+    asked,
+    shown,
+    next,
+    fetch,
+    /** The texts that stand in a channel or thread, oldest first. */
+    texts: (channel: string) =>
+      [...shown.values()].filter((one) => one.channel === channel).map(({ body }) => body.content),
+    send,
+    /** Something happened there. It is kept for a session that comes back. */
+    happen(t: string, d: object) {
+      const one = { s: (seq += 1), t, d };
+      log.push(one);
+      send({ op: 0, ...one });
+      return one;
+    },
+    repeat: (one: { s: number; t: string; d: object }) => send({ op: 0, ...one }),
+    /** Cuts the connection: with a code of Discord's, or without a word. */
+    cut: (code?: number) => (code === undefined ? socket?.terminate() : socket?.close(code)),
+    get connected() {
+      return socket?.readyState === 1;
+    },
+    async close() {
+      for (const one of server.clients) one.terminate();
+      await new Promise((resolve) => server.close(resolve));
+    },
+  };
+}
+export type GatewayStandIn = Awaited<ReturnType<typeof createGatewayStandIn>>;

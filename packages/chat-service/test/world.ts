@@ -26,7 +26,7 @@ export const APP = "900000000000000001";
 export const TEAM = "T0TEAM";
 export const ANA = "U0ANA";
 
-export async function createWorld() {
+export async function createWorld(more: { listenerKey?: string } = {}) {
   const folder = mkdtempSync(join(tmpdir(), "chat-service-"));
   const discord = createDiscordStandIn();
   const slack = createSlackStandIn(discord.fetch);
@@ -49,6 +49,7 @@ export async function createWorld() {
           applicationId: APP,
           publicKey: discord.publicKey,
           clientSecret: "stand-in-discord-secret",
+          ...more,
         },
       },
       fetch: slack.fetch,
