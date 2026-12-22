@@ -2,12 +2,12 @@
 - region "Computers":
   - button "Back to settings"
   - heading "Computers" [level=3]
-  - button "This MacYour bots Bots here work while This Mac is on."
+  - button "This MacYour bots Your bots live here"
   - text: Running
   - button "studio Setup code · Not connected"
   - button "mini Over SSH · Connected"
   - button "Switch to mini": Switch
-  - button "Add a computer Over SSH, or with a setup code"
+  - button "Add a computer To run your bots, or over SSH"
   - button "Phones and other apps Connect a phone to This Mac"
   - link "Get the iPhone app on TestFlight":
     - /url: https://testflight.apple.com/join/eHGeScRV

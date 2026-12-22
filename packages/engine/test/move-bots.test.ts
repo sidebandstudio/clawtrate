@@ -429,6 +429,28 @@ describe("moving this computer's bots to the engine it joined", () => {
     for (const input of at.atWork) expect(input.cwd).toBe(folder);
   });
 
+  it("F-713 #4357: a bot moved in from a machine needs a subscription chosen here once that machine goes, though Codex is signed in here", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { botId } = await movedHome(at);
+    await settle(async () =>
+      expect((await shellNow(at.home.me)).subscriptions).toContainEqual(
+        expect.objectContaining({ id: "codex", state: "ready" }),
+      ),
+    );
+    expect(await ask(at.home.me, "call", "machine.remove", { machineId: at.machineId })).toEqual({
+      value: null,
+    });
+    await settle(async () =>
+      expect(await wrenAtHome(at)).toEqual([
+        expect.objectContaining({ id: botId, needsSubscription: true }),
+      ]),
+    );
+    const main = await mainOf(at, botId);
+    expect(
+      await command(at.home.me, "message.send", { taskId: main.id, text: "Go." }),
+    ).toMatchObject({ ok: false, reason: noSubscriptionLine("Wren") });
+  });
+
   it("F-713 #2535: a move stopped part way leaves both engines whole, and moving again finishes it once", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const own = at.mac.running.own!;

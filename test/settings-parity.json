@@ -106,7 +106,9 @@
     "removeBotReference",
     "sendAgentSignInCode",
     "setGoogleAccess",
-    "undoBotName"
+    "undoBotName",
+    "workCode",
+    "workMachineRemove"
   ],
   "gateway": [
     "allowBotModel",

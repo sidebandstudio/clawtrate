@@ -34,7 +34,7 @@ export type Note = { text: string; alert: boolean };
 type Action = "remove" | "rename";
 
 /** "Last seen today 5:36 PM", "Last seen Wed, Nov 11 5:40 PM": a device's last time there. */
-const lastSeen = (at: number) =>
+export const lastSeen = (at: number) =>
   W.lastSeen(stampTime(at).replace(/^(Today|Yesterday)\b/, (day) => day.toLowerCase()));
 
 /** "Jan 1, 12:11:10 PM": when it paired, to the second. */

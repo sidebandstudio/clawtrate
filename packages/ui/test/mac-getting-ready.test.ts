@@ -207,7 +207,8 @@ function view(
   {
     reinstall = false,
     status = "connected",
-  }: { reinstall?: boolean; status?: ConnectionStatus } = {},
+    paired = false,
+  }: { reinstall?: boolean; status?: ConnectionStatus; paired?: boolean } = {},
 ) {
   const tr = transcript(after, reinstall);
   state = {
@@ -219,7 +220,8 @@ function view(
       canWrite: true,
       canApprove: true,
       canAnswer: true,
-      scopes: ["read", "manage", "operate", "owner"],
+      computer: paired ? "studio" : "this Mac",
+      scopes: ["read", "manage", "operate", ...(paired ? [] : ["owner"])],
     },
     discovery: { status: "ready", error: null, detail: null, partial: false, tasksRead: null },
     bots: [otto],
@@ -305,6 +307,23 @@ afterEach(async () => {
   page.activeElement = null;
   sent.length = 0;
 });
+
+it.each([
+  [true, "Otto wants to use studio"],
+  [false, "Otto wants to use this Mac"],
+])(
+  "#4445: a screen reader hears the waiting request as its card says it (on another device: %s)",
+  async (paired, title) => {
+    await show(view("not loaded", { paired }));
+    await show(view("asked", { paired }));
+    const [status] = tree!.root.findAll(
+      (node) => typeof node.type === "string" && node.props["data-testid"] === "announcer",
+    );
+    expect(words(status)).toBe(title);
+    const [heading] = tree!.root.findAll((node) => node.type === "h2");
+    expect(words(heading)).toBe(title);
+  },
+);
 
 describe("a bot allowed to use this Mac, while the engine checks it", () => {
   for (const end of ["granted", "closed"] as const) {

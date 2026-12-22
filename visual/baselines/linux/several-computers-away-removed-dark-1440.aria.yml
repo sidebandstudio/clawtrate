@@ -21,7 +21,7 @@
 - region "Computers":
   - heading "Computers" [level=3]
   - status: Removed Clawtrate from mac-mini. Your bots and their files stay there.
-  - button "This MacYour bots Bots here work while This Mac is on."
+  - button "This MacYour bots Your bots live here"
   - text: Running
   - button "studio Setup code"
   - text: Connected
@@ -29,7 +29,7 @@
   - button "homelab Over SSH"
   - text: Connected
   - button "Switch to homelab": Switch
-  - button "Add a computer Over SSH, or with a setup code"
+  - button "Add a computer To run your bots, or over SSH"
   - button "Phones and other apps Connect a phone to This Mac"
   - link "Get the iPhone app on TestFlight":
     - /url: https://testflight.apple.com/join/eHGeScRV
