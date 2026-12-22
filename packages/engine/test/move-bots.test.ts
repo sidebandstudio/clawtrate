@@ -51,6 +51,7 @@ import {
   HOLDER_FILE,
   JOINED_FILE,
   joinHome,
+  joinKey,
   leaveHome,
   readWork,
   setWork,
@@ -1859,6 +1860,36 @@ describe("moving this computer's bots from the app, on a link held only while th
     // Kept once: keeping it again changes nothing.
     at.mac.running.own!.finished(at.wren);
     expect(at.mac.running.own!.unconfirmed()).toEqual([]);
+  });
+
+  it("F-713 #4495: a join made during a move shows its own unfinished bots once the move stops", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const next = { ...readWork(at.work).home!, id: "00000000-0000-4000-8000-000000000002" };
+    const bots = [{ id: at.otto, name: "Otto" }];
+    const clock = manualClock();
+    const kept = keepWork({
+      home: at.work,
+      agents: new Map([["codex", answering("On this Mac.")]]),
+      env: {},
+      own: {
+        ...at.mac.running.own!,
+        unconfirmed: (key) => (key === joinKey(next) ? bots : []),
+      },
+      name: () => "Wren",
+      clock,
+    });
+    onTestFinished(() => kept.close());
+    await kept.callers["bots.move"]({ botIds: [at.wren] }, new AbortController().signal);
+    await linked(at.home.me, true);
+    await settle(() => {
+      clock.advance(ASK_AGAIN_MS);
+      expect(kept.shell().move?.waitsForAllow).toBe(true);
+    });
+    writeFileSync(join(at.work, JOINED_FILE), JSON.stringify(next));
+    clock.advance(MOVE_ALLOW_MS);
+    await settle(() => expect(kept.shell().move?.state).toBe("stopped"));
+    clock.advance(MOVE_ALLOW_MS);
+    expect(kept.shell().move).toMatchObject({ bots, reason: MOVE_UNCONFIRMED });
   });
 
   it("F-713 #4495: a retry tied to a former join leaves the other bots free to finish", async () => {

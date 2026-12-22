@@ -68,6 +68,15 @@ export function keepWork(options: {
   let running: Promise<void> | undefined;
   let cancel = (): void => {};
 
+  const restore = (): void => {
+    if (!joined) return;
+    const bots = own.unconfirmed(joined).slice(0, MOVE_BOTS_MAX);
+    move =
+      bots.length === 0
+        ? undefined
+        : { id: randomUUID(), bots, moved: 0, state: "stopped", reason: MOVE_UNCONFIRMED };
+  };
+
   const look = (): void => {
     if (stop.signal.aborted) return;
     let now: string | undefined;
@@ -77,15 +86,9 @@ export function keepWork(options: {
     } catch {
       now = undefined;
     }
-    if (now && now !== joined && move?.state !== "moving") {
-      const bots = own.unconfirmed(now).slice(0, MOVE_BOTS_MAX);
-      move =
-        bots.length === 0
-          ? undefined
-          : { id: randomUUID(), bots, moved: 0, state: "stopped", reason: MOVE_UNCONFIRMED };
-    }
     if (now !== joined) {
       joined = now;
+      if (move?.state !== "moving") restore();
       changed();
     }
     cancel = clock.after(JOIN_LOOK_MS, look);
@@ -133,6 +136,7 @@ export function keepWork(options: {
   };
 
   const run = async (moving: ShellMove): Promise<void> => {
+    const startedOn = joined;
     const ended = new AbortController();
     let work: Work | undefined;
     try {
@@ -174,6 +178,7 @@ export function keepWork(options: {
       // The link is closed before the shell says the move ended.
       await work?.done.catch(() => {});
     }
+    if (move === moving && startedOn !== joined) restore();
     changed();
   };
 
