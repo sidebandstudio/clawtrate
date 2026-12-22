@@ -197,7 +197,7 @@ import { changesHere, modelChanges } from "../presentation/task-model.ts";
 import type { Attachment } from "../task-files.ts";
 import { TaskInfo } from "./TaskInfo.tsx";
 import { useRuntime } from "../runtime.ts";
-import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { accessibilitySize, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadHere } from "../presentation/bot-files.ts";
 import { rowsOnScreen } from "../presentation/sent-files.ts";
 import {
@@ -1255,6 +1255,7 @@ export function Chat({
       : null;
   const answering = answerMode?.active && !extras && !filesAttached ? answerMode.card : null;
   const previewId = answering?.id ?? draft;
+  const tightAnswer = previewId && keyboardHeight > 0 && accessibilitySize(fontScale);
   // The answer bar or Answer takes the reply bar's place: a reply would go unseen, or as the answer.
   const replies = !previewId && !(answerMode && !extras && !filesAttached);
   const actions = useMessageActions({
@@ -1742,7 +1743,7 @@ export function Chat({
   // Risen at the chat's end while the composer answers a card, the keyboard leaves only the card's
   // foot in view on a short screen: its question and choices come into view instead (#3824).
   const revealAnswered = () => {
-    const box = answering && following.current ? boxOf(`question:${answering.id}`) : undefined;
+    const box = answering ? boxOf(`question:${answering.id}`) : undefined;
     if (!box) return;
     const y = revealOffset(box, {
       scrollY: scrollY.current,
@@ -1757,16 +1758,27 @@ export function Chat({
     scrollY.current = y;
   };
   // Once the keyboard has risen, and the list's foot with it.
-  const revealNow = useRef(revealField);
+  const revealNow = useRef<(atEnd: boolean) => void>(revealField);
   useLayoutEffect(() => {
-    revealNow.current = () => {
+    revealNow.current = (atEnd) => {
       revealField();
-      revealAnswered();
+      if (atEnd) revealAnswered();
     };
   });
   useEffect(() => {
-    const shown = Keyboard.addListener("keyboardDidShow", () => revealNow.current());
-    return () => shown.remove();
+    // The new inset can put the old end off screen before the keyboard finishes rising.
+    let followed: number | null = null;
+    const rising = Keyboard.addListener("keyboardWillShow", () => {
+      followed = following.current && !moving.current ? drags.current : null;
+    });
+    const shown = Keyboard.addListener("keyboardDidShow", () => {
+      revealNow.current(followed === drags.current);
+      followed = null;
+    });
+    return () => {
+      rising.remove();
+      shown.remove();
+    };
   }, []);
   /** Mark the messages with files that are on screen now; a message once seen stays so. */
   const look = () => {
@@ -2673,7 +2685,7 @@ export function Chat({
                 )
               )
             }
-            fieldLines={tightChat ? 1 : undefined}
+            fieldLines={tightChat || tightAnswer ? 1 : undefined}
             fieldShortfall={
               hasMessages && jumpHeight > 0 && viewHeight > 0
                 ? jumpShortfall(viewHeight - keyboardInset, readingTop, jumpHeight)
