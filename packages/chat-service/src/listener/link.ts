@@ -6,6 +6,8 @@ import type { CallAnswer } from "../slack.ts";
 import { record } from "../slack.ts";
 import {
   callOf,
+  FILE_PIECE,
+  FILE_WINDOW,
   LISTENER_FRAME_MAX_BYTES,
   LISTENER_PATH,
   listenerSignInText,
@@ -29,6 +31,56 @@ export const MAX_WAITING = 200;
 const MAX_WAITING_CHARS = 2 * 1024 * 1024;
 const MAX_CALLS = 100;
 
+interface Incoming {
+  body: ReadableStream<Uint8Array>;
+  /** False for more than was agreed. */
+  piece(bytes: Uint8Array): boolean;
+  cut(): void;
+  /** Discord has answered: what is still on its way belongs to nobody. */
+  over(): void;
+}
+/** A file on its way through: a few pieces wait here, and each one that left asks for another. */
+function incoming(size: number, more: () => void): Incoming {
+  const pieces: Uint8Array[] = [];
+  let came = 0;
+  let cut = false;
+  let over = false;
+  let wake = () => {};
+  async function* read() {
+    for (let left = size; left > 0; ) {
+      while (pieces.length === 0) {
+        if (cut) throw new Error("The file was cut.");
+        const { promise, resolve } = Promise.withResolvers<void>();
+        wake = resolve;
+        await promise;
+      }
+      const piece = pieces.shift()!;
+      left -= piece.length;
+      yield piece;
+      more();
+    }
+  }
+  return {
+    body: ReadableStream.from(read()) as ReadableStream<Uint8Array>,
+    piece(bytes) {
+      if (over) return true;
+      came += bytes.length;
+      if (came > size || pieces.length >= FILE_WINDOW || bytes.length > FILE_PIECE) return false;
+      pieces.push(bytes);
+      wake();
+      return true;
+    },
+    cut() {
+      cut = true;
+      wake();
+    },
+    over() {
+      over = true;
+      pieces.length = 0;
+    },
+  };
+}
+
 export interface LinkParts {
   origin: string;
   sign(text: string): string;
@@ -37,7 +89,7 @@ export interface LinkParts {
   random(): number;
   now(): number;
   log(line: string): void;
-  call(call: ListenerCall): Promise<CallAnswer>;
+  call(call: ListenerCall, file?: ReadableStream<Uint8Array>): Promise<CallAnswer>;
   /** The service has it, or it was given up. */
   done(id: string): void;
 }
@@ -112,6 +164,8 @@ export class ServiceLink {
     const { call, now, open, origin, sign } = this.#parts;
     const { promise, resolve } = Promise.withResolvers<{ code: number | null; wasUp: boolean }>();
     const socket = open(`${origin.replace(/^http/, "ws")}${LISTENER_PATH}`);
+    socket.binaryType = "arraybuffer";
+    let file: Incoming | null = null;
     this.#socket = socket;
     let last = now();
     const pings = setInterval(() => {
@@ -124,6 +178,7 @@ export class ServiceLink {
       clearInterval(pings);
       this.#socket = null;
       this.up = false;
+      file?.cut();
       if (socket.readyState < WebSocket.CLOSING) socket.close(4_000);
       resolve({ code, wasUp });
     };
@@ -135,6 +190,10 @@ export class ServiceLink {
     socket.addEventListener("message", ({ data }) => {
       if (this.#socket !== socket) return;
       last = now();
+      if (data instanceof ArrayBuffer) {
+        if (!file?.piece(new Uint8Array(data))) finish(null);
+        return;
+      }
       let frame: Record<string, unknown> | null = null;
       try {
         frame = record(JSON.parse(String(data)));
@@ -158,6 +217,7 @@ export class ServiceLink {
       if (!this.up) return;
       if (frame.t === "taken" && typeof frame.id === "string" && this.#waiting.has(frame.id))
         return this.#forget(frame.id);
+      if (frame.t === "cut") return file?.cut();
       if (frame.t !== "call" || typeof frame.id !== "string") return;
       const { id } = frame;
       const asked = callOf(frame.call);
@@ -166,10 +226,13 @@ export class ServiceLink {
         return send({ t: "answer", id, answer: { ok: false, why: "slow-down" } });
       this.#calls += 1;
       this.asked += 1;
-      void call(asked)
+      const own = asked.call === "file" ? incoming(asked.size, () => send({ t: "more", id })) : null;
+      file = own ?? file;
+      void call(asked, own?.body)
         .catch((): CallAnswer => ({ ok: null }))
         .then((answer) => {
           this.#calls -= 1;
+          own?.over();
           send({ t: "answer", id, answer });
         });
     });

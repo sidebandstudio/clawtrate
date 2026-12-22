@@ -25,6 +25,7 @@ export async function createGatewayStandIn() {
   const { port } = server.address() as AddressInfo;
   const said: { op: number; d: Record<string, unknown> | number | null; url: string }[] = [];
   const asked: Asked[] = [];
+  const files: { channel: string; name: string; size: number; sum: number }[] = [];
   /** What stands in each channel now. */
   const shown = new Map<string, Shown>();
   const next: (Response | "drop" | "taken-and-gone")[] = [];
@@ -83,6 +84,14 @@ export async function createGatewayStandIn() {
       return control.status === 200
         ? Response.json({ url: HOST, shards: 1, session_start_limit: control.limit })
         : new Response("{}", { status: control.status });
+    if (init.body instanceof ReadableStream) {
+      const form = await new Response(init.body, { headers: init.headers! }).formData();
+      const file = form.get("files[0]") as File;
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const sum = bytes.reduce((all, one) => all + one, 0);
+      files.push({ channel: path.split("/")[2]!, name: file.name, size: file.size, sum });
+      return Response.json({ id: String((ids += 1)) });
+    }
     const body = init.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
     const turn = next.shift();
     if (turn instanceof Response) return turn;
@@ -119,6 +128,7 @@ export async function createGatewayStandIn() {
     control,
     said,
     asked,
+    files,
     shown,
     next,
     fetch,

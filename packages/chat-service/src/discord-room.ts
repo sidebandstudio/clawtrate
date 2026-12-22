@@ -356,6 +356,14 @@ export class DiscordRoom extends InstallationRoom {
     return { url: file.url, max: CHAT_FILE_MAX_BYTES.discord };
   }
 
+  override async heardFile(engineId: string, linkId: string, threadId: string) {
+    const link = this.find(engineId, linkId);
+    return link && this.#mentions.goesTo(link, threadId) ? threadId : null;
+  }
+  override async heardFileSent(engineId: string, linkId: string, threadId: string) {
+    const link = this.find(engineId, linkId);
+    if (link) await this.turn(`${linkId} ${threadId}`, () => this.#mentions.posted(link, threadId));
+  }
   override async discordFile(
     engineId: string,
     linkId: string,

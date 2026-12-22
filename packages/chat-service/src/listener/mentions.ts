@@ -301,11 +301,13 @@ export class Mentions {
 
   // --- Out -------------------------------------------------------------------------------------
 
+  /** An engine posts nowhere but where its person was heard. */
+  goesTo(link: Link, thread: string): boolean {
+    return this.#kept.get<{ placeId: string }>(threadKey(thread))?.placeId === link.placeId;
+  }
   /** A send with no address of its own: it goes to the thread or the direct conversation. */
   async post(link: Link, { threadId: thread, what }: ChatSend): Promise<ChatSendOutcome> {
-    const known = this.#kept.get<{ placeId: string }>(threadKey(thread));
-    // An engine posts nowhere but where its person was heard.
-    if (known?.placeId !== link.placeId) return failed("refused");
+    if (!this.goesTo(link, thread)) return failed("refused");
     const shared = link.audience === "shared";
     const { linkId } = link;
     switch (what.as) {

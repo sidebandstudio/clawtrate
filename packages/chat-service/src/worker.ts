@@ -20,6 +20,7 @@ import {
   type SocketState,
 } from "./handler.ts";
 import { LISTENER_PATH, PING, PONG } from "./listener/protocol.ts";
+import type { CallAnswer } from "./slack.ts";
 
 /** The host's settings, by name. Only the host holds a value. */
 export interface Env {
@@ -38,6 +39,7 @@ export interface Env {
 }
 
 const ROOM = "x-clawtrate-room";
+const FILE = "x-clawtrate-file";
 /** The listener's one room. */
 const LISTENER = "listener";
 const ENGINE_CALLS = [
@@ -60,6 +62,8 @@ const INSTALLATION_CALLS = [
   "fileArrived",
   "fileSource",
   "fileTarget",
+  "heardFile",
+  "heardFileSent",
   "install",
   "link",
   "release",
@@ -83,6 +87,22 @@ function far<T extends object>(rooms: ObjectNamespace, id: string, calls: readon
       return ((await answer.json()) as { value?: unknown }).value;
     };
   return Object.fromEntries(calls.map((name) => [name, call(name)])) as T;
+}
+/** The listener's room. A file goes to it as a stream, beside its own few words. */
+function listenerOf(rooms: ObjectNamespace): ListenerPort {
+  return {
+    ...far<Pick<ListenerPort, "call">>(rooms, LISTENER, LISTENER_CALLS),
+    async file(given, body) {
+      const answer = await rooms.get(rooms.idFromName(LISTENER)).fetch("https://room/file", {
+        method: "POST",
+        headers: { [ROOM]: LISTENER, [FILE]: encodeURIComponent(JSON.stringify(given)) },
+        body,
+        duplex: "half",
+      } as RequestInit);
+      if (answer.status !== 200) throw new Error("A room didn't answer.");
+      return (await answer.json()) as CallAnswer;
+    },
+  };
 }
 async function answerCall(room: object, calls: readonly string[], request: Request) {
   const { name, given } = (await request.json()) as { name: string; given: unknown[] };
@@ -125,7 +145,7 @@ function partsOf(env: Env): Parts {
     log: (line) => console.log(line),
     engine: (id) => far<EnginePort>(env.ENGINES, id, ENGINE_CALLS),
     installation: (id) => far<InstallationPort>(env.INSTALLATIONS, id, INSTALLATION_CALLS),
-    listener: far<ListenerPort>(env.LISTENER, LISTENER, LISTENER_CALLS),
+    listener: listenerOf(env.LISTENER),
   };
 }
 
@@ -193,7 +213,7 @@ abstract class SocketObject<Room extends SocketRoom> extends RoomObject<Room> {
         set state(value) {
           socket.serializeAttachment(value);
         },
-        send: (text) => socket.send(text),
+        send: (data) => socket.send(data),
         close: (code, reason) => socket.close(code, reason),
       };
       this.#sockets.set(socket, made);
@@ -237,6 +257,12 @@ export class ListenerObject extends SocketObject<ListenerRoom> {
     };
     this.state.setWebSocketAutoResponse(new Pair(PING, PONG));
     return new ListenerRoom(parts, { ...host, sockets: () => this.sockets() });
+  }
+  override async fetch(request: Request): Promise<Response> {
+    const given = request.headers.get(FILE);
+    if (given === null || !request.body) return super.fetch(request);
+    const file = JSON.parse(decodeURIComponent(given)) as Parameters<ListenerPort["file"]>[0];
+    return Response.json(await this.room(request)!.file(file, request.body));
   }
 }
 

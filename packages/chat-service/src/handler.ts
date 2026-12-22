@@ -2,6 +2,7 @@
 // request on the raw bytes, hands it to the room it belongs to and answers. The engines' sockets
 // are the host's (`engineIdOf`), since each host opens one in its own way.
 import {
+  CHAT_FILE_MAX_BYTES,
   chatEngineId,
   chatFilePath,
   chatFileText,
@@ -298,6 +299,19 @@ export function createHandler(parts: Parts): Handler {
       return there ? Response.json({ id: target.id }) : answer(502);
     }
     const send = fileSend(given.send);
+    if (send && send.reply === undefined) {
+      const { threadId } = send;
+      const channel =
+        size <= CHAT_FILE_MAX_BYTES.discord && (await room.heardFile(engineId, linkId, threadId));
+      if (!channel) return answer(400);
+      let came = await engine.beginFileSend(linkId, send);
+      if (came === null) {
+        came = outcome(await parts.listener.file({ channel, name, size }, request.body));
+        await engine.endFileSend(send, came);
+        if (came.outcome !== "failed") await room.heardFileSent(engineId, linkId, threadId);
+      }
+      return Response.json(came);
+    }
     const target = send && (await room.discordFile(engineId, linkId, send, name, size));
     if (!send || !target) return answer(400);
     let came: ChatSendOutcome | null = await engine.beginFileSend(linkId, send);

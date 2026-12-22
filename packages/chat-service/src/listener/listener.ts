@@ -46,7 +46,7 @@ export function startListener(parts: ListenerParts): Listener {
     random,
     now,
     log,
-    call: (call) => posts.call(call),
+    call: (call, file) => posts.call(call, file),
     done: (id) => void untaken.delete(id),
   });
   const gateway = new Gateway({

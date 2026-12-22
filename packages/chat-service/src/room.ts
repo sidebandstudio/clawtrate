@@ -137,6 +137,10 @@ export interface InstallationPort {
     size: number,
   ): Promise<{ url: string; id: string } | null>;
   fileArrived(engineId: string, linkId: string, id: string): Promise<boolean>;
+  /** The thread or direct conversation a file with no address of its own goes to, or null. */
+  heardFile(engineId: string, linkId: string, threadId: string): Promise<string | null>;
+  /** That file is there, or may be. */
+  heardFileSent(engineId: string, linkId: string, threadId: string): Promise<void>;
   /** Discord: where a file goes together with its post. */
   discordFile(
     engineId: string,
@@ -150,6 +154,11 @@ export interface InstallationPort {
 /** Discord through the bot login, which only the listener holds. */
 export interface ListenerPort {
   call(call: ListenerCall): Promise<CallAnswer>;
+  /** A post of one file and nothing else, streamed through. */
+  file(
+    given: { channel: string; name: string; size: number },
+    body: ReadableStream<Uint8Array>,
+  ): Promise<CallAnswer>;
 }
 
 export const MINUTE = 60_000;

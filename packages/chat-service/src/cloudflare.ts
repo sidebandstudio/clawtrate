@@ -2,7 +2,7 @@
 // ones the rest of the repository is checked with.
 
 export interface WorkerSocket {
-  send(text: string): void;
+  send(data: string | Uint8Array): void;
   close(code?: number, reason?: string): void;
   /** Kept with the socket while its object rests. */
   serializeAttachment(value: unknown): void;

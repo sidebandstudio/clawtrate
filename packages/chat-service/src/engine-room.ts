@@ -38,7 +38,7 @@ export interface SocketState {
 }
 export interface RoomSocket {
   state: SocketState | null;
-  send(text: string): void;
+  send(data: string | Uint8Array): void;
   close(code: number, reason: string): void;
 }
 

@@ -3,7 +3,7 @@
 import { CHAT_PROTOCOL, utf8Length } from "@clawtrate/core";
 import { engineSigned, randomToken } from "../crypto.ts";
 import { CLOSED, SIGN_IN_MS, type RoomSocket } from "../engine-room.ts";
-import { minuteLimit } from "../room.ts";
+import { MINUTE, minuteLimit } from "../room.ts";
 import type { ListenerPort, Parts, RoomHost } from "../room.ts";
 import { record, type CallAnswer } from "../slack.ts";
 import {
@@ -13,12 +13,17 @@ import {
   listenerSignInText,
   PING,
   PONG,
+  FILE_PIECE,
+  FILE_WINDOW,
   type ListenerCall,
   type ToListener,
 } from "./protocol.ts";
 
 /** Longer than the listener itself waits for Discord. */
 export const CALL_MS = 12_000;
+/** Longer than a file may take, and how long one piece of it may. */
+const FILE_MS = 6 * MINUTE;
+const PIECE_MS = 30_000;
 const MAX_UNSIGNED = 4;
 const MAX_CALLS = 500;
 const HEARD_A_MINUTE = 1_200;
@@ -28,6 +33,10 @@ export class ListenerRoom implements ListenerPort {
   readonly #host: RoomHost & { sockets(): RoomSocket[] };
   readonly #calls = new Map<string, (answer: CallAnswer) => void>();
   readonly #heard: () => boolean;
+  /** Set while a file is on its way: tells it that another piece may go. */
+  #more: ((id: string) => void) | null = null;
+  /** One file at a time, since a piece doesn't say whose it is. */
+  #files: Promise<unknown> = Promise.resolve();
 
   constructor(parts: Parts, host: RoomHost & { sockets(): RoomSocket[] }) {
     this.#parts = parts;
@@ -64,6 +73,7 @@ export class ListenerRoom implements ListenerPort {
       const answer = answerOf(frame.answer);
       return void (typeof frame.id === "string" && this.#calls.get(frame.id)?.(answer));
     }
+    if (frame.t === "more") return void (typeof frame.id === "string" && this.#more?.(frame.id));
     const heard = frame.t === "heard" ? heardOf(frame.message) : null;
     if (!heard) return socket.close(CLOSED.frame, "frame");
     // Not taken: the listener sends it again when it comes back.
@@ -122,20 +132,84 @@ export class ListenerRoom implements ListenerPort {
 
   async call(given: ListenerCall): Promise<CallAnswer> {
     const call = callOf(given);
-    if (!call) return { ok: false, why: "refused" };
-    const socket = this.#host.sockets().find((one) => one.state?.signed);
-    if (!socket || this.#calls.size >= MAX_CALLS) return { ok: false, why: "slow-down" };
+    if (!call || call.call === "file") return { ok: false, why: "refused" };
+    return this.#ask(call, CALL_MS).answer;
+  }
+
+  #ask(call: ListenerCall, ms: number): { answer: Promise<CallAnswer>; id: string; at?: RoomSocket } {
     const id = randomToken(12);
-    return new Promise((resolve) => {
-      const settle = (answer: CallAnswer) => {
+    const busy = { ok: false, why: "slow-down" } as const;
+    const at = this.#host.sockets().find((one) => one.state?.signed);
+    if (!at || this.#calls.size >= MAX_CALLS) return { id, answer: Promise.resolve(busy) };
+    const answer = new Promise<CallAnswer>((resolve) => {
+      const settle = (given: CallAnswer) => {
         clearTimeout(timer);
         this.#calls.delete(id);
-        resolve(answer);
+        resolve(given);
       };
-      const timer = setTimeout(() => settle({ ok: null }), CALL_MS);
+      const timer = setTimeout(() => settle({ ok: null }), ms);
       this.#calls.set(id, settle);
-      if (!this.#frame(socket, { t: "call", id, call })) settle({ ok: false, why: "slow-down" });
+      if (!this.#frame(at, { t: "call", id, call })) settle(busy);
     });
+    return { answer, id, at };
+  }
+
+  file(
+    given: { channel: string; name: string; size: number },
+    body: ReadableStream<Uint8Array>,
+  ): Promise<CallAnswer> {
+    const work = this.#files.then(() => this.#carry(given, body));
+    this.#files = work.catch(() => {});
+    return work;
+  }
+  /** Piece by piece, no faster than the listener hands them on. */
+  async #carry(
+    given: { channel: string; name: string; size: number },
+    body: ReadableStream<Uint8Array>,
+  ): Promise<CallAnswer> {
+    const reader = body.getReader();
+    const call = callOf({ call: "file", ...given });
+    try {
+      if (!call) return { ok: false, why: "refused" };
+      const { answer, at, id } = this.#ask(call, FILE_MS);
+      if (!at) return await answer;
+      let over = false;
+      let room = FILE_WINDOW;
+      let go = () => {};
+      this.#more = (one) => {
+        if (one !== id) return;
+        room += 1;
+        go();
+      };
+      void answer.then(() => {
+        over = true;
+        go();
+      });
+      try {
+        while (!over) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          for (let from = 0; from < value.length && !over; from += FILE_PIECE) {
+            if (room === 0) {
+              const { promise, resolve } = Promise.withResolvers<void>();
+              go = resolve;
+              const late = setTimeout(resolve, PIECE_MS);
+              await promise;
+              clearTimeout(late);
+              if (room === 0) throw new Error("The listener takes no more.");
+            }
+            room -= 1;
+            at.send(value.slice(from, from + FILE_PIECE));
+          }
+        }
+      } catch {
+        this.#frame(at, { t: "cut", id });
+      }
+      return await answer;
+    } finally {
+      this.#more = null;
+      await reader.cancel().catch(() => {});
+    }
   }
 
   async wake(): Promise<void> {

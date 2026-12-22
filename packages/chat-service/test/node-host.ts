@@ -15,6 +15,7 @@ import {
   ListenerRoom,
   type InstallationRoom,
   type Kept,
+  type ListenerPort,
   type Parts,
   type RoomHost,
   type RoomSocket,
@@ -24,6 +25,7 @@ import { LISTENER_PATH } from "../src/listener/protocol.ts";
 
 export interface NodeHost {
   port: number;
+  listener: ListenerPort;
   /** Every request still running, and all work begun by one that was answered. */
   settled(): Promise<void>;
   /** Runs what each room planned for a time that has come. */
@@ -128,7 +130,10 @@ export async function startNodeHost(options: {
     log,
     engine: (id) => far(() => engine(id).room),
     installation: (id) => far(() => installation(id)),
-    listener: far(() => listener.room),
+    listener: {
+      call: (call) => listener.room.call(structuredClone(call)),
+      file: (given, body) => listener.room.file(given, body),
+    },
   };
   const listening = new Set<RoomSocket>();
   const listener = {
@@ -176,6 +181,7 @@ export async function startNodeHost(options: {
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 
   return {
+    listener: parts.listener,
     port: (server.address() as AddressInfo).port,
     async settled() {
       while (working.size > 0) await Promise.allSettled(working);
@@ -207,9 +213,9 @@ export async function startNodeHost(options: {
 function roomSocket(made: WebSocket): RoomSocket {
   return {
     state: null,
-    send(text) {
+    send(data) {
       if (made.readyState !== made.OPEN) throw new Error("closed");
-      made.send(text);
+      made.send(data);
     },
     close: (code, reason) => made.close(code, reason),
   };

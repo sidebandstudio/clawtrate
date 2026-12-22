@@ -5,7 +5,8 @@
 //
 // Both sides read every frame through the checks here. The service can ask for the few calls of
 // `ListenerCall` and for no other one, and never sees the login. No frame is kept or logged.
-import { CHAT_FILES_MAX, CHAT_PROTOCOL } from "@clawtrate/core";
+import { CHAT_FILE_MAX_BYTES, CHAT_FILES_MAX, CHAT_PROTOCOL } from "@clawtrate/core";
+import { fileName } from "../files.ts";
 import type { CallAnswer } from "../slack.ts";
 import { record } from "../slack.ts";
 
@@ -54,18 +55,28 @@ export type ListenerCall =
   | { call: "thread"; channel: string; message: string; name: string }
   | { call: "post"; channel: string; content: string; button?: Button }
   | { call: "edit"; channel: string; message: string; content: string; button?: Button }
-  | { call: "remove"; channel: string; message: string };
+  | { call: "remove"; channel: string; message: string }
+  /** The file follows in binary frames, `FILE_PIECE` bytes at most in each. */
+  | { call: "file"; channel: string; name: string; size: number };
 
 export type FromListener =
   | { t: "listener"; protocol: number; signature: string }
   | { t: "heard"; message: Heard }
-  | { t: "answer"; id: string; answer: CallAnswer };
+  | { t: "answer"; id: string; answer: CallAnswer }
+  /** One piece of the file has left the listener, so another one may come. */
+  | { t: "more"; id: string };
 export type ToListener =
   | { t: "hello"; protocol: number; origin: string; nonce: string }
   | { t: "ready" }
   /** The message is recorded: it needn't come again. */
   | { t: "taken"; id: string }
-  | { t: "call"; id: string; call: ListenerCall };
+  | { t: "call"; id: string; call: ListenerCall }
+  /** The rest of the file won't come. */
+  | { t: "cut"; id: string };
+
+export const FILE_PIECE = 64 * 1024;
+/** How many pieces may be on their way at once. One file goes at a time. */
+export const FILE_WINDOW = 8;
 
 /** One of Discord's ids: a number of its own, never anything a person wrote. */
 export const snowflake = (value: unknown): value is string =>
@@ -107,7 +118,7 @@ export function heardOf(value: unknown): Heard | null {
 
 /** A call on the list, with nothing else in it, or null. */
 export function callOf(value: unknown): ListenerCall | null {
-  const { call, channel, message, name, content, button } = record(value) ?? {};
+  const { call, channel, message, name, content, button, size } = record(value) ?? {};
   if (!snowflake(channel)) return null;
   if (call === "post" || call === "edit") {
     if (!text(content, CONTENT_MAX) || content.trim() === "") return null;
@@ -117,6 +128,14 @@ export function callOf(value: unknown): ListenerCall | null {
     if (call === "post") return { call, ...what };
     return snowflake(message) ? { call, message, ...what } : null;
   }
+  if (call === "file")
+    return text(name, 255) &&
+      fileName(encodeURIComponent(name)) === name &&
+      Number.isSafeInteger(size) &&
+      (size as number) > 0 &&
+      (size as number) <= CHAT_FILE_MAX_BYTES.discord
+      ? { call, channel, name, size: size as number }
+      : null;
   if (!snowflake(message)) return null;
   if (call === "remove") return { call, channel, message };
   return call === "thread" && text(name, NAME_MAX) && name.trim() !== ""

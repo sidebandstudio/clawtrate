@@ -3,6 +3,7 @@
 // whatever asks for one can't make it notify anyone, show a preview or carry anything else.
 import type { ChatSendFailure } from "@clawtrate/core";
 import { DISCORD_API, DISCORD_TIMEOUT_MS, quiet } from "../discord.ts";
+import { postFile } from "../files.ts";
 import { record, type CallAnswer } from "../slack.ts";
 import { LINES } from "../words.ts";
 import type { Button, ListenerCall } from "./protocol.ts";
@@ -38,7 +39,7 @@ const bodyOf = (content: string, button?: Button) => ({
   components: button ? [buttonOf(button)] : [],
 });
 
-function requestOf(call: ListenerCall): [method: string, path: string, body?: object] {
+function requestOf(call: PlainCall): [method: string, path: string, body?: object] {
   const messages = `/channels/${call.channel}/messages`;
   switch (call.call) {
     case "thread": {
@@ -54,6 +55,9 @@ function requestOf(call: ListenerCall): [method: string, path: string, body?: ob
   }
 }
 
+/** Every call but the one that brings a file. */
+type PlainCall = Exclude<ListenerCall, { call: "file" }>;
+
 /** Where to connect, and how many new sessions Discord still allows and for how long not. */
 export interface GatewayAddress {
   url: string;
@@ -61,7 +65,7 @@ export interface GatewayAddress {
   resetAfterMs: number;
 }
 export interface Posts {
-  call(call: ListenerCall): Promise<CallAnswer>;
+  call(call: ListenerCall, file?: ReadableStream<Uint8Array>): Promise<CallAnswer>;
   /** "refused" when Discord doesn't take the login, null when it can't say now. */
   gateway(): Promise<GatewayAddress | "refused" | null>;
 }
@@ -118,12 +122,31 @@ export function createPosts(given: {
         resetAfterMs: Number(reset_after) || 0,
       };
     },
-    async call(call) {
+    async call(call, file) {
       if (refused) return { ok: false, why: "refused" };
       const kind = `${call.call} ${call.channel}`;
       for (const [one, until] of rests) if (until <= now()) rests.delete(one);
       const rest = Math.max(rests.get("all") ?? 0, rests.get(kind) ?? 0) - now();
       if (rest > 0) return { ok: false, why: "slow-down", retryAfterMs: rest };
+      if (call.call === "file") {
+        if (!file) return { ok: false, why: "refused" };
+        const url = `${DISCORD_API}/channels/${call.channel}/messages`;
+        const payload = { ...quiet(""), attachments: [{ id: 0, filename: call.name }] };
+        const send: typeof fetch = (to, init) =>
+          given.fetch(to, {
+            ...init,
+            headers: {
+              ...(init?.headers as Record<string, string>),
+              authorization: `Bot ${login}`,
+              "user-agent": AGENT,
+            },
+          });
+        const target = { url, payload: JSON.stringify(payload) };
+        const came = await postFile(send, target, call.name, file, call.size);
+        // There is no address here that could be over, so what is gone is the place.
+        if (came.ok !== false || came.why !== "too-late") return came;
+        return { ok: false, why: "place-gone" };
+      }
       const response = await ask(...requestOf(call));
       if (!response) return { ok: null };
       const { headers, status } = response;

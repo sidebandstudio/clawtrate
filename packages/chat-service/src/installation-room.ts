@@ -93,6 +93,12 @@ export abstract class InstallationRoom implements InstallationPort {
     return null;
   }
   async discordHeard(_: Heard): Promise<void> {}
+  async heardFile(
+    ..._: Parameters<InstallationPort["heardFile"]>
+  ): ReturnType<InstallationPort["heardFile"]> {
+    return null;
+  }
+  async heardFileSent(..._: Parameters<InstallationPort["heardFileSent"]>): Promise<void> {}
   async discordFile(
     ..._: Parameters<InstallationPort["discordFile"]>
   ): Promise<null | { url: string; payload: string }> {
