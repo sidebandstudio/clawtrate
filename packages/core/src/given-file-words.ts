@@ -21,7 +21,10 @@ export const GIVEN_FILE_REFUSED = {
 /** Said in place of making a bot where the review can't show the files that come with it. */
 export const GIVEN_FILES_UNSHOWN = "This bot comes with files. Import it on your Mac.";
 
-/** Export's list of them, and what a file with any needs to open. */
+/** A file of a later format than this version reads. */
+export const NEEDS_NEWER = "This file needs a newer Clawtrate. Update Clawtrate, then try again.";
+
+/** Export's list of them, and under it what goes: none, or what a file with any needs to open. */
 export const givenFilesHeading = (bot: string) => `Files you gave ${bot}`;
 export const GIVEN_FILES_NEED =
   "A Clawtrate file with any of these opens only in this version of Clawtrate or a newer one.";
@@ -34,7 +37,7 @@ export const GIVEN_FILES_TOO_LARGE = "These files are over 5 MB together. Untick
 /** Import's list of them: a file may come from anyone, so not said to be the person's own. */
 export const COMES_WITH_HEADING = "Files it comes with";
 export const comesWithLine = (bot: string) =>
-  `${bot} reads these when they help. They can't change what ${bot} is allowed to do.`;
+  `${bot} reads these when they help, so look through them first. They can't change what ${bot} is allowed to do.`;
 
 const list = (names: readonly string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;

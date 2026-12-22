@@ -438,7 +438,6 @@ export function ExportBot({
         {read.references !== undefined && read.references.length > 0 && (
           <>
             <h3 className="b-group">{givenFilesHeading(read.name)}</h3>
-            <p className="b-hint">{GIVEN_FILES_NEED}</p>
             <ul className="b-copy-checks" data-testid="export-given">
               {read.references.map((file) => {
                 const text = given.get(file.name);
@@ -464,7 +463,7 @@ export function ExportBot({
                 );
               })}
             </ul>
-            {given.size === 0 && <p className="b-hint">{NO_GIVEN_FILES}</p>}
+            <p className="b-hint">{given.size === 0 ? NO_GIVEN_FILES : GIVEN_FILES_NEED}</p>
           </>
         )}
         <Note tone="warn">
