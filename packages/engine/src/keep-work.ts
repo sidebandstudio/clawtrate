@@ -40,17 +40,27 @@ export const ASK_AGAIN_MS = 2_000;
 /** A link not up this long after a bot's turn to move came won't come. */
 export const LINK_WAIT_MS = 30_000;
 
+/** Why a move stopped for a cause of this computer's own, whose words aren't the engine's. */
+export const MOVE_STOPPED = "The move stopped on this computer. Move the bots again to finish.";
+/** Why a move shows as stopped when the engine starts: its bots left here, unconfirmed there. */
+export const MOVE_UNCONFIRMED =
+  "The computer this one joined hasn't confirmed the move finished. Move the bots again to finish.";
 export const MOVE_RUNNING = "A move is running already.";
 export const moveCount = `Move from 1 to ${MOVE_BOTS_MAX} bots.`;
 
 /**
- * A move's sentences as the app shows them. One is read on any device, so it names each computer
- * it is about: `here`, this engine's, and `there`, the one it joined, as their engines named them.
+ * A move's sentence as the app shows it. One is read on any device, so it names each computer it
+ * is about: `here`, this engine's, and `there`, the one it joined, as their engines named them.
  * What `work` and the other engine say keeps its words, and is shown in these.
  */
 export function moveWords(here = "the engine's computer", there = `the computer ${here} joined`) {
   const at = (name: string) => name.replace(/^the /, "The ");
   const shown = new Map([
+    [MOVE_STOPPED, `The move stopped on ${here}. Move the bots again to finish.`],
+    [
+      MOVE_UNCONFIRMED,
+      `${at(there)} hasn't confirmed the move finished. Move the bots again to finish.`,
+    ],
     [MOVE_NOT_JOINED, `${at(here)} hasn't joined an engine to move its bots to.`],
     [MOVE_NOT_LINKED, `${at(here)} isn't connected to ${there}.`],
     [MOVE_LOST, `${at(there)} stopped answering part way. Move the bots again to finish.`],
@@ -90,17 +100,15 @@ export function moveWords(here = "the engine's computer", there = `the computer 
       `${at(here)} can't confirm where that bot went. Check the computer it moved to. If the bot is there, choose its subscription and turn its routines on.`,
     ],
   ]);
-  return {
-    /** For a cause of this computer's own, whose words aren't the engine's. */
-    stopped: `The move stopped on ${here}. Move the bots again to finish.`,
-    /** As the engine starts: its bots left here, unconfirmed there. */
-    unconfirmed: `${at(there)} hasn't confirmed the move finished. Move the bots again to finish.`,
-    said: (text: string) => shown.get(text) ?? text,
-  };
+  return (said: string): string => shown.get(said) ?? said;
 }
 
 export interface KeptWork {
-  shell(): ShellWork;
+  /**
+   * The computer joined, and the words that name it, go only to a device that `manages`, as the
+   * machines do.
+   */
+  shell(manages: boolean): ShellWork;
   /** `listener` is called when what `shell` shows has changed. */
   subscribe(listener: () => void): () => void;
   callers: { "bots.move": DirectCall };
@@ -133,16 +141,13 @@ export function keepWork(options: {
   let running: Promise<void> | undefined;
   let cancel = (): void => {};
 
-  const words = () => moveWords(options.computerName?.(), there && shownComputer(there));
-
   const restore = (): void => {
     if (!joined) return;
     const bots = own.unconfirmed(joined).slice(0, MOVE_BOTS_MAX);
-    const reason = words().unconfirmed;
     move =
       bots.length === 0
         ? undefined
-        : { id: randomUUID(), bots, moved: 0, state: "stopped", reason };
+        : { id: randomUUID(), bots, moved: 0, state: "stopped", reason: MOVE_UNCONFIRMED };
   };
 
   const look = (): void => {
@@ -162,6 +167,9 @@ export function keepWork(options: {
       joined = now;
       there = name;
       if (move?.state !== "moving") restore();
+      changed();
+    } else if (name !== there) {
+      there = name;
       changed();
     }
     cancel = clock.after(JOIN_LOOK_MS, look);
@@ -227,7 +235,7 @@ export function keepWork(options: {
         } catch (error) {
           // Its move ended there, and the bots after it go on.
           if (error instanceof RemovedThere) bot.removedThere = true;
-          else if (error instanceof OtherJoin) bot.otherJoin = words().said(error.message);
+          else if (error instanceof OtherJoin) bot.otherJoin = error.message;
           else throw error;
           // The next bot waits for that engine to allow it only once it refuses it.
           delete moving.waitsForAllow;
@@ -240,25 +248,38 @@ export function keepWork(options: {
       moving.state = "stopped";
       // A path or a program's own words never reach the screen.
       moving.reason =
-        error instanceof Said || error instanceof MoveRefused
-          ? words().said(error.message)
-          : words().stopped;
+        error instanceof Said || error instanceof MoveRefused ? error.message : MOVE_STOPPED;
     } finally {
       delete moving.waitsForAllow;
       ended.abort();
       // The link is closed before the shell says the move ended.
       await work?.done.catch(() => {});
     }
+    // The home names its computer again in each welcome, and this one keeps the name it said.
+    cancel();
+    look();
     if (move === moving && startedOn !== joined) restore();
     changed();
   };
 
   return {
-    shell: () => ({
-      joined: joined !== undefined,
-      ...(there && { computer: there }),
-      ...(move && { move }),
-    }),
+    shell(manages) {
+      const named = manages ? there : undefined;
+      const said = moveWords(options.computerName?.(), named && shownComputer(named));
+      return {
+        joined: joined !== undefined,
+        ...(named && { computer: named }),
+        ...(move && {
+          move: {
+            ...move,
+            bots: move.bots.map((bot) =>
+              bot.otherJoin === undefined ? bot : { ...bot, otherJoin: said(bot.otherJoin) },
+            ),
+            ...(move.reason !== undefined && { reason: said(move.reason) }),
+          },
+        }),
+      };
+    },
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);

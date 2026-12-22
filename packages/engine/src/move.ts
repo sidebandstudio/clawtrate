@@ -33,6 +33,7 @@ import type { CheckIn } from "./checkins/state.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import type { EngineRecord } from "./record.ts";
 import type { Decider, Payload, Projector } from "./types.ts";
+import { compareVersions, VERSION_PATTERN } from "./version.ts";
 import { isOffered } from "./wire/frames.ts";
 import { REPORT_ID_PREFIX } from "./worker.ts";
 
@@ -535,7 +536,8 @@ export type Ask = (body: Payload) => Promise<unknown>;
 /**
  * The machine's side of a move, for each bot in turn: its parts to the home, each confirmed before
  * the next; its drop here; then its arrival there. `parent` is the folder `work` runs the home's
- * bots in, and `joinKey` names this computer's join of that home.
+ * bots in, `joinKey` names this computer's join of that home, and `homeVersion` is that home's
+ * version, as its welcome said it.
  */
 export async function moveOut(
   own: OwnBots,
@@ -543,7 +545,12 @@ export async function moveOut(
   parent: string,
   joinKey: string,
   botIds: readonly string[],
+  homeVersion?: string,
 ): Promise<Moved[]> {
+  const older =
+    homeVersion !== undefined &&
+    VERSION_PATTERN.test(homeVersion) &&
+    compareVersions(homeVersion, "0.2.190") < 0;
   const moved: Moved[] = [];
   for (const from of botIds) {
     const leaving = own.read(from);
@@ -569,7 +576,7 @@ export async function moveOut(
       // A home from before 0.2.190 refuses a bot's part without its settings, in words of its
       // own, such as MOVE_NOT_TAKEN. A lost link and the home's allowing keep theirs.
       const kept = [MOVE_LOST, MOVE_NOT_ALLOWED, MOVE_TOO_MANY];
-      if (unknown && error instanceof Error && !kept.includes(error.message))
+      if (unknown && older && error instanceof Error && !kept.includes(error.message))
         throw new MoveRefused(MOVE_UPDATE_THERE);
       throw error;
     });

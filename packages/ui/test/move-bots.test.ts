@@ -13,7 +13,7 @@ import type * as React from "react";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
-import { moveWords } from "../../engine/src/keep-work.ts";
+import { MOVE_UNCONFIRMED, moveWords } from "../../engine/src/keep-work.ts";
 import {
   fileTooLarge,
   MESSAGE_FILES,
@@ -100,10 +100,7 @@ describe("Move bots on this computer", () => {
 
   it("F-713 #2535: a stopped move says why in the engine's words, for each refusal, with Move again", () => {
     const said = [MOVE_CHANGED, MOVE_TOO_OLD, OTHER_DISK, MESSAGE_FILES, fileTooLarge("notes.md")];
-    for (const reason of [
-      ...[...said, MOVE_NOT_ALLOWED, WORK_HELD].map((text) => words.said(text)),
-      words.unconfirmed,
-    ]) {
+    for (const reason of [...said, MOVE_NOT_ALLOWED, WORK_HELD, MOVE_UNCONFIRMED].map(words)) {
       const sheet = drawn(createElement(MoveSheet, { here, onClose() {} }), {
         ...joined,
         move: move({ moved: 1, state: "stopped", reason }),

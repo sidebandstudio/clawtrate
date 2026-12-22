@@ -865,7 +865,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             ? { value: null }
             : { refused: "That machine isn't connected." };
         },
-        "bots.move": async () => ({ refused: moveWords(names.own()).said(MOVE_NOT_JOINED) }),
+        "bots.move": async () => ({ refused: moveWords(names.own())(MOVE_NOT_JOINED) }),
         // A move drops bots from the record: only on the engine an update ends on.
         ...(ownWork && heldUntilWorking(ownWork.callers)),
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),

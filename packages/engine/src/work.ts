@@ -487,11 +487,10 @@ function socketUrl(address: string, pin?: string): string {
 }
 
 const isJoined = (kept: Record<string, unknown>): boolean => {
-  const { address, engineId, pin, id, token, leaving, name } = kept;
+  const { address, engineId, pin, id, token, leaving } = kept;
   if (typeof address !== "string" || !isId(engineId) || !isId(id) || !isToken(token)) return false;
   if (pin !== undefined && !(typeof pin === "string" && PIN_PATTERN.test(pin))) return false;
   if (leaving !== undefined && leaving !== true) return false;
-  if (name !== undefined && !isDeviceName(name)) return false;
   try {
     socketUrl(address, pin);
     return true;
@@ -514,8 +513,25 @@ const readSwitch = (home: string): Pick<WorkState, "on" | "limit"> => {
   return { on: kept?.on ?? false, limit: kept?.limit ?? null };
 };
 
-const readJoined = (home: string): Joined | undefined =>
-  readKept<Joined>(join(home, JOINED_FILE), isJoined);
+function readJoined(home: string): Joined | undefined {
+  const kept = readKept<Joined>(join(home, JOINED_FILE), isJoined);
+  // A name that doesn't read leaves the join as it is, unnamed.
+  if (kept?.name !== undefined && !isDeviceName(kept.name)) delete kept.name;
+  return kept;
+}
+
+/** Keeps the home's name as its engine says it now, while the join kept is still `joined`. */
+function rename(home: string, joined: Joined, name: string): void {
+  try {
+    locked(home, () => {
+      const kept = readJoined(home);
+      if (sameJoin(kept, joined) && kept!.name !== name)
+        writeKept(join(home, JOINED_FILE), { ...kept, name });
+    });
+  } catch {
+    // Unreadable, or busy: the next welcome names it.
+  }
+}
 
 /** What this computer keeps; switched off, at no limit and joined to nothing when it keeps nothing. */
 export function readWork(home: string): WorkState {
@@ -931,6 +947,8 @@ export function startWork(options: WorkOptions): Work {
         served: Served;
         /** The home said in its welcome that it takes a move of this computer's bots. */
         moves: boolean;
+        /** The home's version, as its welcome said it. */
+        version?: string;
       }
     | undefined;
   let wake = (): void => {};
@@ -1394,8 +1412,17 @@ export function startWork(options: WorkOptions): Work {
         // Every frame of work out passes here, as every one in passes above.
         const out = (body: object): void =>
           refusal(joined) === undefined ? sendWork(socket, body) : check();
+        const host = (frame.computer as Record<string, unknown> | undefined)?.host;
+        if (isDeviceName(host) && host !== joined.name) rename(home, joined, host);
         serving = serve(out, joined);
-        link = { socket, joined, leaving: false, served: serving, moves: frame.moves === true };
+        link = {
+          socket,
+          joined,
+          leaving: false,
+          served: serving,
+          moves: frame.moves === true,
+          ...(typeof frame.version === "string" && { version: frame.version }),
+        };
         const offered = [...agents]
           .filter(([kind]) => isOffered(kind))
           .map(([kind, adapter]) => [kind, adapter.capabilities()]);
@@ -1485,6 +1512,7 @@ export function startWork(options: WorkOptions): Work {
         parent,
         joinKey(joined),
         botIds,
+        linked.version,
       );
     },
     async open(asked, own = {}, link) {
