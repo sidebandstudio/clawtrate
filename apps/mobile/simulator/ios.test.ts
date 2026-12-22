@@ -10283,8 +10283,10 @@ describe("the iOS app", () => {
         waitFor(lit(`Noted: ${words}`), 90_000),
         // The system's Back: held, it lists the pages beneath (#3490).
         { longPressOn: back },
-        // The Back button also says Home. Wait for the menu to settle before choosing it.
         still,
+        // Held, Back opens its menu and the chat stays. If it went back instead, "Home" would name
+        // the whole list, and a tap on it would open the task in the middle.
+        notSee(home),
         waitFor("Home"),
         capture("home-back-menu", "dark"),
         tap("Home"),
