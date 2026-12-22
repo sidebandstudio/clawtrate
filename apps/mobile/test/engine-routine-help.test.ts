@@ -135,12 +135,14 @@ describe("#1649: Get help on a routine's failed run, on iPhone", () => {
     await waitForScreen(
       () => all(drawn, "help-sheet").length === 1 && all(drawn, "help-status").length === 0,
     );
-    // About the bot, with no run to ask about: the engine, its program, subscription and folder.
+    // About the bot, with no run to ask about: the engine, its program, subscription and folder,
+    // and the free space on its computer.
     expect(chat.me.client.state.help!.checks.map((each) => each.id)).toEqual([
       "engine",
       "program",
       "subscription",
       "folder",
+      "space",
     ]);
     expect(all(drawn, "help-engine")).toHaveLength(1);
     expect(all(drawn, "help-attempt")).toHaveLength(0);

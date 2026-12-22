@@ -170,7 +170,8 @@ async function app(
     revokeWaitMs: 2_000,
     quietRetryMs: QUIET_MS,
   });
-  onTestFinished(() => runtime.client.stop());
+  // The app's own quit, which waits for its last save: a folder removed under one can stay (#4624).
+  onTestFinished(() => runtime.stop());
   return { runtime, dialled };
 }
 
