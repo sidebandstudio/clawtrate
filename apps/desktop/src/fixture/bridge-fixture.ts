@@ -4,6 +4,11 @@
 
 import { engineWelcomed, withEngineTier } from "./engine-connection.ts";
 import { otherComputerAnswer } from "./other-computer.ts";
+import {
+  backgroundEngineAnswer,
+  backgroundEngineOf,
+  onBackgroundEngine,
+} from "./background-engine.ts";
 import { onThisMac, phoneWifiAnswer } from "./phone-wifi.ts";
 import { taskModelAnswer, withTaskModels } from "./task-model.ts";
 import { holdableTimers } from "./timers.ts";
@@ -718,6 +723,12 @@ export function createFixtureBridge(
     phone?: string | null;
     /** Bots on another computer (`?other=`, `other-computer.ts`): the desktop host answers them. */
     other?: string | null;
+    /**
+     * This Mac's background engine (`?background=`, `background-engine.ts`): what the desktop host
+     * found there, and what every press of its buttons ends in (`?backgroundanswer=`).
+     */
+    background?: string | null;
+    backgroundAnswer?: string | null;
     /** The host runs on the engine from its start (`?engine=on`): its connection screen is the engine's. */
     engine?: boolean;
     /**
@@ -1088,6 +1099,9 @@ export function createFixtureBridge(
   };
   // Last, over what the scene and its access set: this Mac's engine, as its owner.
   if (options.wifi) state = onThisMac(state, options.wifi);
+  const backgroundEngine = options.background ? backgroundEngineOf(options.background) : null;
+  if (backgroundEngine)
+    state = onBackgroundEngine(state, backgroundEngine, options.background === "ready");
   let snapshot = pageState(state);
   let holdSnapshots = false;
   let snapshotPending = false;
@@ -2075,6 +2089,15 @@ export function createFixtureBridge(
       sent.push({ ...command });
       return (await wifi.value) as BridgeResultFor<C>;
     }
+    const background = backgroundEngine
+      ? backgroundEngineAnswer(command, options.backgroundAnswer ?? null, (run) =>
+          timers.deferred(run, 0),
+        )
+      : undefined;
+    if (background) {
+      sent.push({ ...command });
+      return (await background.value) as BridgeResultFor<C>;
+    }
     const other = options.other
       ? otherComputerAnswer(command, options.other, () => state, set)
       : undefined;
@@ -2205,7 +2228,11 @@ export function createFixtureBridge(
     info: {
       ...FIXTURE_INFO,
       ...(!gateway && { engine: true }),
-      ...((options.engine || options.other || options.wifi || options.phone) && {
+      ...((options.engine ||
+        options.other ||
+        options.wifi ||
+        options.phone ||
+        backgroundEngine) && {
         kind: "desktop",
       }),
       ...(options.phone &&

@@ -30,7 +30,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useBridge } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { rowAtEdge } from "./reading-line.ts";
 import { copyText } from "./clipboard.ts";
@@ -1219,6 +1219,7 @@ export function ThreadView({
 }) {
   const env = useMessages();
   const bridge = useBridge();
+  const workMachines = useClawtrateSelector((state) => state.workMachines);
   const text = useSyncExternalStore(onThreadDraft, () => readDraft(draftKey));
   const setText = (next: string | ((current: string) => string)) => {
     writeDraft(draftKey, typeof next === "string" ? next : next(readDraft(draftKey)));
@@ -1424,6 +1425,7 @@ export function ThreadView({
               <ShelfRow
                 key={message.id}
                 message={message}
+                machines={workMachines}
                 taskKey={env.taskKey}
                 stopping={stopping}
                 asking={asking}

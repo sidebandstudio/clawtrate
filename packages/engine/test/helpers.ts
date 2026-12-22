@@ -7,8 +7,11 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** No bot kept when each of its allowed actions was allowed before migration 89. */
+export const BEFORE_ALLOWED_AT =
+  "ALTER TABLE bots DROP COLUMN allowed_at_json; ALTER TABLE bots DROP COLUMN kept_always_json;";
 /** No bot was kept as arrived from a machine's move before migration 88. */
-export const BEFORE_ARRIVED = "ALTER TABLE bots DROP COLUMN arrived;";
+export const BEFORE_ARRIVED = `${BEFORE_ALLOWED_AT} ALTER TABLE bots DROP COLUMN arrived;`;
 /** No bot was kept as dropped in a move its home hadn't confirmed before migration 87. */
 export const BEFORE_MOVE_ARRIVALS = `${BEFORE_ARRIVED} ALTER TABLE bots DROP COLUMN arrival_unconfirmed;`;
 /** No item said which of the files a person gave the bot it read before migration 86. */
@@ -59,7 +62,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_ARRIVED;
+export const BEFORE_LAST_MIGRATION = BEFORE_ALLOWED_AT;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

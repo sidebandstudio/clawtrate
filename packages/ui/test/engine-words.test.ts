@@ -223,6 +223,96 @@ describe("F-102: a failed turn's card on the engine words what its record says",
   });
 });
 
+describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
+  const RULES_LINE =
+    "This bot's rules are not enforced on Codex: using docs. Change its rules or what it runs on.";
+  const transcriptOf = (run: Run) =>
+    ({
+      ...emptyActivity,
+      sessionKey: "agent:otto:task",
+      status: "ready",
+      items: [],
+      runs: [run],
+      outbox: [],
+      error: null,
+      hasMore: false,
+    }) as unknown as Transcript;
+  /** What the card says, and the card as drawn, for a turn that failed so. */
+  const card = (error: NonNullable<Run["error"]>, change: Partial<Run> = {}) => {
+    const run: Run = { ...notRun(error.message), error, ...change };
+    const transcript = transcriptOf(run);
+    const connection = { ...initialState.connection, status: "connected" as const, ...MAC };
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge: {
+          info: { kind: "desktop", version: "test", engine: true },
+          getState: () => ({ ...initialState, connection }),
+          subscribe: () => () => {},
+          send: async () => {},
+          invoke: async () => undefined,
+        } as unknown as ClawtrateBridge,
+        children: createElement(RunEndingCard, {
+          run,
+          bot: { id: "otto", name: "Otto" },
+          transcript,
+          taskKey: "agent:otto:task",
+          connection,
+        } as never),
+      }),
+    );
+    const ending = endingOf(run, transcript, MAC)!;
+    const said = turnErrorOf(run, ending as never, transcript, "agent:otto:task", "Otto", MAC);
+    return { ending: ending.kind, said, html: html.replaceAll("&#x27;", "'") };
+  };
+  /** The failure as the engine records it: its line, and the line again as its detail. */
+  const ruled = (line: string) => ({ message: line, kind: "other", detail: line });
+  const shown = (line: string) => `<p class="turn-error-reason">${line}</p>`;
+
+  it("shows the engine's line on the card, whether it stopped before the run or during it", () => {
+    for (const [ending, change] of [
+      ["not-run", {}],
+      ["failed", { reportedStartAt: NOW }],
+    ] as const) {
+      const { said, html, ...drawn } = card(ruled(RULES_LINE), change);
+      expect(drawn.ending).toBe(ending);
+      expect(said).toMatchObject({
+        reason: RULES_LINE,
+        details: RULES_LINE,
+        retryLeads: false,
+      });
+      expect(html).toContain('role="alert"');
+      expect(html).toContain(shown(RULES_LINE));
+      expect(html).not.toContain("The reason is under Details.");
+    }
+  });
+
+  it("shows the line whole where a server is named for a model, and offers no other model", () => {
+    const line =
+      "This bot's rules are not enforced on Codex: using model. Change its rules or what it runs on.";
+    const { html } = card(ruled(line));
+    expect(html).toContain(shown(line));
+    expect(html).not.toContain("Change model");
+  });
+
+  it("shows the line that its rules couldn't be checked, and still offers Try again", () => {
+    const line =
+      "This bot's rules can't be checked on Codex: using docs. Try again, or change its rules or what it runs on.";
+    const { html } = card(ruled(line), { anchorItemId: "m1" });
+    expect(html).toContain(shown(line));
+    expect(html).toContain(">Try again</button>");
+  });
+
+  it("keeps the reason of any other failure, or of a kind it doesn't know, under Details", () => {
+    for (const change of [{}, { reportedStartAt: NOW }])
+      for (const kind of ["other", "later-kind"]) {
+        const { said, html } = card({ message: RULES_LINE, kind }, change);
+        expect(said).toMatchObject({ reason: "The reason is under Details.", details: RULES_LINE });
+        expect(html).toContain(shown("The reason is under Details."));
+        expect(html).not.toContain(shown(RULES_LINE));
+      }
+  });
+});
+
 describe("the machine's name", () => {
   it("is this Mac, its name, or your computer; at a sentence's head, capitalised only as words", () => {
     expect(machineName({ computer: "this Mac" })).toBe("this Mac");

@@ -33,7 +33,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { listMemory, memoryChange, revert } from "../src/memory/index.ts";
 import { viaMacSession } from "./mac-session.ts";
 import { botComputer } from "../src/computer.ts";
-import { COPY_REFUSALS } from "../src/tools/computer.ts";
+import { computerWords } from "../src/tools/computer-words.ts";
 import { installedComputer } from "../src/mac/installed.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
@@ -127,6 +127,8 @@ async function engine(
   options: {
     listening?: boolean;
     computerHost?: ComputerHost | null;
+    /** The engine's own name for its computer; none when not given. */
+    computerName?: string;
     allowedHosts?: string[];
     /** Each session waits on this before it opens. */
     open?: () => Promise<void>;
@@ -196,6 +198,7 @@ async function engine(
     home,
     clock,
     ...(options.computerHost !== undefined && { computerHost: options.computerHost }),
+    computerName: () => options.computerName,
   });
   onTestFinished(() => endpoint.close());
   // Each answered request, so a test can wait until the endpoint has seen a call end.
@@ -386,7 +389,7 @@ describe("tools for agents", () => {
       );
       // The background engine's refusal is said plainly, never as a permission to fix.
       expect(words).toContain(
-        "If computer says this Mac's engine runs in the background, tell the person that plainly " +
+        "If computer says the engine runs in the background, tell the person that plainly " +
           "in one line, and don't send them to permissions, System Settings or a restart: none " +
           "of them changes it.",
       );
@@ -415,7 +418,7 @@ describe("tools for agents", () => {
     expect(await call("computer", { action: "screenshot" })).toEqual({
       error: true,
       text:
-        "This Mac's engine runs in the background, where computer use isn't available. " +
+        "The engine on the bot's computer runs in the background, where computer use isn't available. " +
         "System Settings and restarting Clawtrate won't change that.",
     });
     expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(false);
@@ -431,7 +434,10 @@ describe("tools for agents", () => {
       const result = await call("computer", { action: "screenshot" });
       expect(result).toEqual({
         error: true,
-        text: status === "locked" ? "This Mac is locked." : "This Mac has no available display.",
+        text:
+          status === "locked"
+            ? "The bot's computer is locked."
+            : "The bot's computer has no available display.",
       });
       expect((await call("computer", { action: "key", keys: "enter" })).error).toBe(true);
       expect(perform).toHaveBeenCalledTimes(1);
@@ -728,7 +734,10 @@ describe("tools for agents", () => {
         expect(result.text).toBe("Take a fresh screenshot before continuing.");
         expect((await call("computer", { action: "screenshot" })).error).toBe(false);
       } else if (outcome === "fail" || outcome === "missing") {
-        expect(result).toEqual({ error: true, text: "Computer use is unavailable on this Mac." });
+        expect(result).toEqual({
+          error: true,
+          text: "Computer use is unavailable on the bot's computer.",
+        });
         expect((await call("computer", { action: "screenshot" })).error).toBe(true);
       } else expect(result.error).toBe(true);
       if (outcome === "skip") {
@@ -757,14 +766,83 @@ describe("tools for agents", () => {
         error: true,
         text:
           status === "failed"
-            ? "Computer use is unavailable on this Mac."
+            ? "Computer use is unavailable on the bot's computer."
             : status === "locked"
-              ? "This Mac is locked."
-              : "This Mac has no available display.",
+              ? "The bot's computer is locked."
+              : "The bot's computer has no available display.",
       });
       expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(false);
       expect(perform).not.toHaveBeenCalled();
       expect(install).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["locked", "check", true, "studio is locked."],
+    [
+      "outside",
+      "check",
+      true,
+      "Clawtrate has to be in the Applications folder before a bot can use studio. Move it there, open it, then ask again.",
+    ],
+    ["failed", "check", true, "studio couldn't carry out that action."],
+    ["capture-failed", "screenshot", false, "Clawtrate couldn't capture the screen on studio."],
+    ["confirmation", "screenshot", false, "Screen capture needs confirmation on studio."],
+    ["dialog", "screenshot", false, "A person needs to answer the dialog on studio."],
+  ] as const)(
+    "#4488: a bot that can't use its computer is told which one it is (%s)",
+    async (status, at, error, text) => {
+      const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) =>
+        action === at ? { status } : { status: "ready" },
+      );
+      const e = await engine({
+        computerHost: { perform, close: vi.fn() },
+        computerName: "studio",
+      });
+      if (at === "screenshot") e.commit("computer.permission", { botId: "ada", on: true });
+      const { token } = await e.working();
+      const { call } = await e.client(token);
+      expect(await call("computer", { action: "screenshot" })).toEqual({ error, text });
+    },
+  );
+
+  it.each([
+    ["studio", "This bot can't use studio.", "This task isn't on studio."],
+    [undefined, "This bot can't use that Mac.", "This task isn't on that computer."],
+  ])(
+    "#4488: for a bot that works on another computer, the switch and the view name this one (%s)",
+    async (computerName, bot, task) => {
+      const preview = vi.fn<NonNullable<ComputerHost["preview"]>>();
+      const e = await engine({
+        computerHost: { perform: vi.fn(), close: vi.fn(), preview },
+        ...(computerName !== undefined && { computerName }),
+      });
+      const { taskId } = await e.working("bo");
+      const there = {
+        known: true,
+        runs: true,
+        connected: true,
+        reported: true,
+        ready: ["codex"],
+      };
+      expect(
+        e.commit("bot.relocate", { botId: "bo", worksOn: "m1", subscription: "codex", there })
+          .receipt.status,
+      ).not.toBe("refused");
+      const peer = await owner(e.server.port);
+      const ask = async (kind: string, payload: Frame) => {
+        peer.send({ t: "call", id: kind, kind, payload });
+        return peer.next();
+      };
+      expect(await ask("computer.set", { botId: "bo", on: true })).toMatchObject({
+        ok: false,
+        reason: bot,
+      });
+      expect(await ask("computer.view", { taskId, full: false })).toMatchObject({
+        ok: false,
+        reason: task,
+      });
+      expect(preview).not.toHaveBeenCalled();
     },
   );
 
@@ -778,7 +856,7 @@ describe("tools for agents", () => {
   ] as const)(
     "#4270: the bot is told why no copy can be used (%s, found %s), with no path, and gets no access",
     async (status, when) => {
-      const text = COPY_REFUSALS[status];
+      const text = computerWords()[status];
       expect(text).not.toMatch(/[/~\\]|\.app/);
       const inspect = vi
         .fn<NonNullable<ComputerHost["installation"]>["inspect"]>(async () => status)
@@ -989,11 +1067,11 @@ if (process.argv[2] === "serve") {
   it.skipIf(process.platform === "win32").each([
     {
       failure: "Desktop screenshot failed: direct_capture_consent_required: private detail",
-      text: "Screen capture needs confirmation on this Mac.",
+      text: "Screen capture needs confirmation on the bot's computer.",
     },
     {
       failure: "Unknown error at /private/example/direct_capture_consent_required: private detail",
-      text: "Clawtrate couldn't capture this Mac's screen.",
+      text: "Clawtrate couldn't capture the screen on the bot's computer.",
     },
   ])(
     "#3348: computer use stops for this turn and the bot hears “$text”",
@@ -1036,7 +1114,10 @@ if (process.argv[2] === "serve") {
       const { call } = await e.client(token);
       expect((await call("computer", { action: "screenshot" })).text).toContain("Screenshot");
       const home = readFileSync(launched, "utf8");
-      const stopped = { error: false, text: "A person needs to answer the dialog on this Mac." };
+      const stopped = {
+        error: false,
+        text: "A person needs to answer the dialog on the bot's computer.",
+      };
       expect(await call("computer", { action: "key", keys: "enter" })).toEqual(stopped);
       await vi.waitFor(() => expect(existsSync(home)).toBe(false), { timeout: 5000 });
       const perform = vi.spyOn(host, "perform");
@@ -1206,7 +1287,7 @@ if (process.argv[2] === "serve") {
         } else if (outcome === "failed") {
           expect(result).toEqual({
             error: false,
-            text: "Clawtrate couldn't capture this Mac's screen.",
+            text: "Clawtrate couldn't capture the screen on the bot's computer.",
           });
           expect(close).toHaveBeenCalled();
           expect(await call("computer", { action: "screenshot" })).toEqual(result);
@@ -1272,7 +1353,7 @@ if (process.argv[2] === "serve") {
       writeFileSync(state, "locked");
       expect(await call("computer", { action: "key", keys: "enter" })).toEqual({
         error: true,
-        text: "This Mac is locked.",
+        text: "The bot's computer is locked.",
       });
       await vi.waitFor(() => expect(existsSync(home)).toBe(false), { timeout: 5000 });
       host.close();
@@ -1940,13 +2021,17 @@ if (process.argv[2] === "serve") {
   );
 
   it.each([
-    { check: "locked", error: true, reason: "This Mac is locked." },
+    { check: "locked", error: true, reason: "The bot's computer is locked." },
     {
       check: "accessibility",
       error: true,
-      reason: "Clawtrate needs Accessibility access on this Mac.",
+      reason: "Clawtrate needs Accessibility access on the bot's computer.",
     },
-    { check: "dialog", error: false, reason: "A person needs to answer the dialog on this Mac." },
+    {
+      check: "dialog",
+      error: false,
+      reason: "A person needs to answer the dialog on the bot's computer.",
+    },
   ] as const)(
     "#4192: typing cut off part-way keeps its own reason after the count ($check)",
     async ({ check, error, reason }) => {
@@ -1971,7 +2056,7 @@ if (process.argv[2] === "serve") {
       text:
         'Typed the first 16 of 60 characters, ending in "rden opens", then stopped. ' +
         REST +
-        "The next few characters may have been typed too. This Mac couldn't carry out that action.",
+        "The next few characters may have been typed too. The bot's computer couldn't carry out that action.",
     });
     expect(typed()).toEqual(["The garden opens"]);
   });
@@ -2006,7 +2091,7 @@ if (process.argv[2] === "serve") {
       };
       expect(await type(LINE)).toEqual({
         error: true,
-        text: LOOK + "This Mac couldn't carry out that action.",
+        text: LOOK + "The bot's computer couldn't carry out that action.",
       });
     },
   );
@@ -2017,7 +2102,7 @@ if (process.argv[2] === "serve") {
     {
       then: "accessibility",
       path: "direct",
-      reason: "Clawtrate needs Accessibility access on this Mac.",
+      reason: "Clawtrate needs Accessibility access on the bot's computer.",
     },
   ] as const)(
     "#4197: when a long character is cut off after its first part, the bot is told to look first ($then, $path)",

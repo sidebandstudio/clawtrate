@@ -312,12 +312,13 @@ describe("a task's name from the Codex program", () => {
     ["cannot be started", "cannot start"],
     ["ends with an error", { code: 1, stdout: "" }],
     ["prints no list", { code: 0, stdout: "not json" }],
-  ])("runs the call as it is when the list %s", async (_case, list) => {
-    const { start, calls, stops, named } = standIn({ code: 0, stdout: "Login failure\n" }, list);
-    await expect(ADAPTERS.codex.adapter(start).nameTask(input)).resolves.toBe("Login failure");
-    expect(named()[0]?.args).toEqual(["exec", ...NO_PLUGIN_ARGS, ...codexArgs().slice(1)]);
-    expect(stops).toEqual([0, 1]);
-    expect(calls).toHaveLength(2);
+  ])("#4320: Codex is asked for no name when the list of tool servers %s", async (_case, list) => {
+    const { start, named } = standIn({ code: 0, stdout: "Login failure\n" }, list);
+    const asked = ADAPTERS.codex.adapter(start).nameTask(input);
+    const error: unknown = await asked.catch((thrown: unknown) => thrown);
+    expect(error).toBeInstanceOf(Error);
+    expect(String(error)).not.toContain(SECRET);
+    expect(named()).toEqual([]);
   });
 });
 

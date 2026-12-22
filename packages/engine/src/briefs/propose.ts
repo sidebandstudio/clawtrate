@@ -14,7 +14,7 @@ const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frid
 export const PROPOSE_NOT_HERE = "A brief is proposed only in an open chat the person started.";
 export const PROPOSE_NO_DAYS = "Give the days as numbers from 0 (Sunday) to 6 (Saturday).";
 export const PROPOSE_BAD_TIME = "Give the time as HH:MM, such as 08:00.";
-export const PROPOSE_BAD_ZONE = "Give a time zone this computer knows, such as America/New_York.";
+export const PROPOSE_BAD_ZONE = "Give an IANA time zone, such as America/New_York.";
 
 /** The days, each once and in order, or undefined when they are not days. */
 function daysOf(value: unknown): number[] | undefined {

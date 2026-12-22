@@ -101,6 +101,8 @@ export interface ToolContext {
    * Absent, or not known, it has not.
    */
   ownerOnly?(turnId: string): boolean;
+  /** Whether the run still asks before changes after a card turned that off for the next one. */
+  stillAsks?(turnId: string | undefined): boolean;
 }
 
 /** What the tools use of the agents' programs: the same looks and sign-ins the app's calls run. */
@@ -117,6 +119,8 @@ export const SESSION_ENDED = "session-ended";
  * `message_task` together.
  */
 export const MAX_TASKS_PER_TURN = 5;
+
+export const OTHER_COMPUTER = "You can only message bots on the computer you work on.";
 
 /** The tools that start a task of a bot, as a started task's binding names them. */
 export type StartingTool = "message_bot" | "start_task";
@@ -206,7 +210,7 @@ export function askedBefore(
   turn: Turn,
   ask: { tool: StartingTool; botId: string; text: unknown; handoff?: unknown },
   found: ReadonlySet<string>,
-): Handoff | undefined {
+): Handoff | string | undefined {
   if (ask.tool === "start_task" && ask.handoff !== undefined) return undefined;
   const body = typeof ask.text === "string" ? ask.text.trim() : "";
   if (body === "") return undefined;
@@ -220,7 +224,10 @@ export function askedBefore(
     // Its own run stopped on a usage limit too. Nothing runs it again, so this turn asks again.
     if (ran.status === "failed" && ran.failureKind === "usage-limit") continue;
     const asked = state.message(ran.messageId);
-    if (asked?.text === body && asked.files.length === 0) return handoff;
+    if (asked?.text !== body || asked.files.length !== 0) continue;
+    // A retry must neither read a reply from another computer nor repeat the request.
+    if (turn.worksOn !== undefined && ran.worksOn !== turn.worksOn) return OTHER_COMPUTER;
+    return handoff;
   }
   return undefined;
 }
@@ -248,6 +255,7 @@ export function startCounted(context: ToolContext, payload: Payload, tool: Start
   const started = context.startedThisTurn(turnId);
   const { botId, taskId } = context;
   const found = foundStarted(context, turnId, payload, tool);
+  if (typeof found === "string") return refuse(found);
   if (found !== undefined) {
     (started.found ??= new Set()).add(found.taskId);
     const { taskId: at, turnId: first, replyBack: comesBack } = found;
@@ -274,7 +282,7 @@ function foundStarted(
   turnId: string,
   payload: Payload,
   tool: StartingTool,
-): Handoff | undefined {
+): Handoff | string | undefined {
   const ask = { tool, botId: String(payload.botId), text: payload.text, handoff: payload.handoff };
   const known = context.startedThisTurn(turnId).found ?? new Set<string>();
   return context.record.view((state) => {
@@ -296,7 +304,7 @@ export function startsLeft(context: ToolContext, turnId: string): string | undef
 /**
  * Why `startCounted` with `payload` would be refused now: no turn running, the turn's tasks all
  * started, or `task.start`'s own refusal. One that finds the task an earlier attempt started starts
- * none, so nothing refuses it. It only reads.
+ * none, but it still needs permission to read the answer. It only reads.
  */
 export function startRefusal(
   context: ToolContext,
@@ -307,16 +315,25 @@ export function startRefusal(
     .snapshot(context.taskId, 1)
     .turns.find((turn) => turn.status === "running")?.id;
   if (turnId === undefined) return NO_TURN;
-  if (foundStarted(context, turnId, payload, tool) !== undefined) return undefined;
+  const found = foundStarted(context, turnId, payload, tool);
+  if (found !== undefined) return typeof found === "string" ? found : undefined;
   const full = startsLeft(context, turnId);
   if (full !== undefined) return full;
   const { botId, taskId } = context;
   return context.refusal("task.start", { ...payload, startedBy: { botId, taskId, turnId, tool } });
 }
 
-/** A refusal the agent reads, as the tool's error. */
+/**
+ * A refusal the agent reads, as the tool's error. `title`, only when the call may have done its work
+ * without the engine being told: what it would have acted on, kept as a done call's title is.
+ */
 export class ToolRefusal extends Error {
   override readonly name = "ToolRefusal";
+  readonly title: string | undefined;
+  constructor(message?: string, options: ErrorOptions & { title?: string | undefined } = {}) {
+    super(message, options);
+    this.title = options.title;
+  }
 }
 
 export const refuse = (message: string): never => {
@@ -343,7 +360,8 @@ export function botFile(
 /**
  * A tool can return its text with a started task or a private PNG preview, and the title of the
  * record it acted on, as the record had it at this call: a task's name, a published page's or a
- * sent file's name, a check-in's or a made bot's. Never one of the call's arguments.
+ * sent file's name, a check-in's or a made bot's; for a saved Gmail draft, who it is to. Never an
+ * argument of a call that is known not to have done its work.
  */
 export type ToolResult =
   | string

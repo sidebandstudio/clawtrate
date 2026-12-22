@@ -75,7 +75,6 @@
       - button "Add a reaction to New bot's message"
       - button "Reply in a thread to New bot's message"
       - button "More for New bot's message"
-    - group: Worked 2 actions
     - status
   - region "New bot's name":
     - status: Back to New bot.

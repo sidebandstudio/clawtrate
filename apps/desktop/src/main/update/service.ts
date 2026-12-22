@@ -677,7 +677,7 @@ export class DesktopUpdateService {
   /**
    * Main only, on a Mac: once a minute, `installIfIdle`, until the service shuts down. `idle` reads
    * whether the Mac is idle enough (`idle-install.ts`); `working` answers the quit's question
-   * without a dialog, "keep" while a bot works.
+   * without a dialog, "keep" while any work on that file's one list holds it.
    */
   installWhenIdle(idle: () => Promise<boolean>, working: () => "keep" | undefined): void {
     if (this.closed || this.idleChecks) return;

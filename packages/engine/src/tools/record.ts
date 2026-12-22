@@ -14,6 +14,7 @@ import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
   lateReply,
+  LEFT_ITS_MACHINE,
   replyRun,
   sendToTask,
   whyCommandRefused,
@@ -37,7 +38,7 @@ import { nameInLine } from "../bots/make.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
-import { retriedTurns } from "./tool.ts";
+import { OTHER_COMPUTER, retriedTurns } from "./tool.ts";
 import { copyFiles, type NamedFile } from "./put.ts";
 import { carried } from "../turns/speaker.ts";
 import { ownWritten, turnDepth } from "./written.ts";
@@ -567,6 +568,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (fromBot !== undefined && isClosedTo(target.closedTo, fromBot)) {
       return { refused: `You can't message ${target.name}.` };
     }
+    // The turn keeps its computer even if the person moves the bot while it runs.
+    const machine = source === undefined ? state.bot(parent.botId)?.worksOn : source.worksOn;
+    if (machine != null && machine !== target.worksOn) {
+      return { refused: fromBot === undefined ? LEFT_ITS_MACHINE : OTHER_COMPUTER };
+    }
     // Refused as `message.send` refuses one, before anything is kept: a new task has no model.
     const unrunnable =
       whyNotRunnable(state, { botId, model: null }) ?? whyCommandRefused(state, botId, body);
@@ -676,6 +682,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (target.archivedAt !== null) return { refused: WRITE_REFUSED.archived };
     if (source.status !== "running" || source.stopRequested) {
       return { refused: WRITE_REFUSED.stopped };
+    }
+    if (source.worksOn !== undefined && source.worksOn !== state.bot(botId)?.worksOn) {
+      return { refused: LEFT_ITS_MACHINE };
     }
     // A new message there would take the place of the retry the person asked for.
     if (state.pendingRetries({ taskId: target.id }).length > 0) {

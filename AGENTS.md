@@ -54,7 +54,7 @@ The name Clawtrate and the slogan "Your agents, orchestrated." are fixed. Saying
 - The bots live on a machine the person chooses: this Mac, or another one reached over SSH or with a code. The iPhone joins a machine.
 - Each bot runs on the agent program installed on that machine, Claude Code or Codex, and on the person's own subscription to it, chosen when the bot is made.
 - Control over each bot: its model and reasoning effort, whether it asks before changes, its job, its instructions and its memory.
-- The conversation shows what a bot says. Its actions are one step away, as plain-words cards in one family with approvals and questions. Its thinking and the raw call behind an action show only when the person turns on "Show thinking" or "Show commands" in Settings → General.
+- The conversation shows what a bot says. Its actions, the raw call behind each and its thinking show only when the person turns on "Show commands" or "Show thinking" in Settings → Advanced. Approvals, questions and the files a bot hands over always show.
 - Routines, search across bots, tasks and messages, each plan's limits under Your plan, and the subscriptions under Subscriptions.
 - A person who used OpenClaw brings their bots over, with their chats, memory, skills and files.
 

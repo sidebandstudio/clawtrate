@@ -287,6 +287,15 @@ it("#4202: a line of a bot's own job keeps the engine's 300 characters whole, wh
   }
 });
 
+it("#4144: the line of Ask before changes turned off keeps an 80-character device name whole", () => {
+  for (const each of ["B", '"', "\\", "👍"]) {
+    const by = { by: "device", device: each.repeat(80) };
+    const engineLine = { kind: "asking-turned-off", botId: "ada", ...by };
+    const kept = enforce(TRANSCRIPT, { items: [{ engineLine }] });
+    expect(kept.items[0]?.engineLine).toEqual(engineLine);
+  }
+});
+
 it("#3873: a line about a bot's own effort or fast mode keeps its 100-character levels whole", () => {
   for (const each of ["e", '"', "\\"]) {
     const level = each.repeat(100);

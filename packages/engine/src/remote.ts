@@ -68,10 +68,18 @@ export interface MachineHub {
   look(machineId: string): Promise<void>;
   /**
    * A person's: lets the machine, on the link it has now, bring at most `bots` of its own engine's
-   * bots here, for `MOVE_ALLOW_MS` from now and from each part that lands since. False when it
-   * isn't linked.
+   * bots here, for `MOVE_ALLOW_MS` from now and from each part that lands since, and never past
+   * `MOVE_ALLOW_MAX_MS` from now. False when it isn't linked.
    */
   allowMoves(machineId: string, bots: number): boolean;
+  /**
+   * The machine brings its own engine's bots here now: a part has landed on the link it has now,
+   * in an allowing that hasn't run out. It ends with the link, which a move closes once it ends or
+   * stops, and with this engine.
+   */
+  bringing(machineId: string): boolean;
+  /** `listener` is called when `bringing` may have changed. */
+  subscribe(listener: () => void): () => void;
   /**
    * The runner's: the socket `session` was opened on closed while it was open, so how its turn
    * ended there can't be known, even when its machine has linked again since.
@@ -92,6 +100,8 @@ const SIGN_IN_STATES: readonly string[] = [
 export { REMOTE_TURNS_OFF } from "./bots/bot.ts";
 /** How long a person's allowing a machine to bring bots lasts, from it and from each part since. */
 export const MOVE_ALLOW_MS = 15 * 60_000;
+/** How long it lasts at most, however many parts land. */
+export const MOVE_ALLOW_MAX_MS = 60 * 60_000;
 /** The most bots one allowing lets a machine bring. */
 export const MOVE_BOTS_MAX = 100;
 
@@ -265,6 +275,7 @@ function fitsEvent(event: Members): boolean {
         maybe(failure.requestLimit, (flag) => flag === true) &&
         maybe(failure.tooLong, (flag) => flag === true) &&
         maybe(failure.acted, (flag) => flag === true) &&
+        maybe(failure.rulesNotHeld, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
     }
@@ -288,8 +299,8 @@ function fitsEvent(event: Members): boolean {
         ) && (event.commands as unknown[]).length <= MOST_COMMANDS
       );
     case "tools":
-      return (
-        Array.isArray(event.tools) && event.tools.length <= TOOLS_MAX && event.tools.every(isName)
+      return [event.tools, event.unheld ?? []].every(
+        (names) => Array.isArray(names) && names.length <= TOOLS_MAX && names.every(isName),
       );
     case "notice": {
       const { notice } = event;
@@ -453,6 +464,7 @@ interface Remote {
 }
 
 interface Link {
+  readonly machineId: string;
   readonly send: (body: Payload) => void;
   /** What its agents can do, as the machine said once linked. */
   agents: Record<string, AgentCapabilities>;
@@ -465,8 +477,21 @@ interface Link {
   readonly sessions: Map<string, Remote>;
   readonly calls: Map<string, Call>;
   closed: boolean;
-  /** Until when a person here lets the machine bring bots on this link, and how many more. */
-  moves?: { until: number; left: number };
+  /**
+   * Until when a person here lets the machine bring bots on this link, the latest that can be,
+   * how many bots, and the bots and parts taken since.
+   */
+  moves?: {
+    until: number;
+    ends: number;
+    bots: number;
+    sources: Set<string>;
+    parts: Set<string>;
+    /** A part has landed in it: the machine brings bots now. */
+    landed?: true;
+    /** Says `bringing` changed once it runs out. */
+    lapse?: ReturnType<typeof setTimeout>;
+  };
 }
 
 export interface MachineHubOptions {
@@ -474,13 +499,18 @@ export interface MachineHubOptions {
    * The id and name now of each bot `botId` can message: a session given the engine's tools is
    * sent them for its cards, and no others.
    */
-  names(botId: string): readonly { id: string; name: string }[];
-  /** Lands a part of a move the machine sends (`move.ts`): its answer, or a `MoveRefused`. */
+  names(botId: string, machineId: string): readonly { id: string; name: string }[];
+  /**
+   * Lands a part of a move the machine sends (`move.ts`): its answer, or a `MoveRefused`.
+   * `mayBring` counts each source once, even if the allowance changed between parts.
+   * `once` is false for a part already named in this allowance.
+   */
   land?(
     machineId: string,
     body: Members,
     agents: readonly string[],
-    mayMake: () => boolean,
+    mayBring: (source: string) => boolean,
+    once: (part: string) => boolean,
   ): Promise<Payload>;
   /** A link is ready, its machine having said what its agents can do: once a link. */
   back?(machineId: string): void;
@@ -494,6 +524,19 @@ const unanswered = (error: unknown): boolean =>
 export function createMachineHub(options: MachineHubOptions): MachineHub {
   /** Each machine's newest socket: the only one sessions open on. */
   const links = new Map<string, Link>();
+  const listeners = new Set<() => void>();
+  const changed = (): void => {
+    for (const listener of [...listeners]) listener();
+  };
+  const bringing = (link: Link | undefined): boolean =>
+    link?.moves?.landed === true && link.moves.until >= Date.now();
+  /** Ends an allowing, and says so when the machine was bringing bots in it. */
+  const endMoves = (link: Link): void => {
+    const was = bringing(link);
+    clearTimeout(link.moves?.lapse);
+    delete link.moves;
+    if (was) changed();
+  };
   /** When each machine was heard on outside a turn within the past minute, whatever its socket. */
   const heardOutside = new Map<string, number[]>();
   /** A part of a move the machine sends, landed only while a person here allows it. */
@@ -508,15 +551,29 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     if (land === undefined || allowed === undefined || allowed.until < Date.now()) {
       return answer({ reason: MOVE_NOT_ALLOWED });
     }
-    const mayMake = (): boolean => {
-      if (allowed.left === 0) return false;
-      allowed.left -= 1;
+    const mayBring = (source: string): boolean => {
+      if (allowed.sources.has(source)) return true;
+      if (allowed.sources.size === allowed.bots) return false;
+      allowed.sources.add(source);
+      return true;
+    };
+    const once = (part: string): boolean => {
+      if (allowed.parts.has(part)) return false;
+      allowed.parts.add(part);
       return true;
     };
     try {
-      const value = await land(machineId, body, Object.keys(link.agents), mayMake);
+      const value = await land(machineId, body, Object.keys(link.agents), mayBring, once);
       // Only a part that lands keeps it open: a machine can't hold it open with refused ones.
-      allowed.until = Date.now() + MOVE_ALLOW_MS;
+      const was = bringing(link);
+      allowed.until = Math.min(Date.now() + MOVE_ALLOW_MS, allowed.ends);
+      if (link.moves === allowed) {
+        allowed.landed = true;
+        clearTimeout(allowed.lapse);
+        allowed.lapse = setTimeout(changed, allowed.until - Date.now() + 1);
+        allowed.lapse.unref?.();
+        if (!was) changed();
+      }
       answer({ value });
     } catch (error) {
       // Only the move's own words reach the machine.
@@ -738,7 +795,9 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           // Held there by that machine's own program, as here: a bot never runs without its rules.
           ...(rules !== undefined && { rules }),
           // The cards' words come from these there; the token stays here.
-          ...(input.toolServer !== undefined && { names: options.names(asked.botId) }),
+          ...(input.toolServer !== undefined && {
+            names: options.names(asked.botId, link.machineId),
+          }),
         },
         CALL_WAIT_MS,
         // Opened there after this side stopped waiting: nothing here runs it.
@@ -840,6 +899,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   return {
     link(machineId, send) {
       const link: Link = {
+        machineId,
         send,
         agents: {},
         signIns: undefined,
@@ -938,7 +998,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         close() {
           link.closed = true;
           for (const settle of link.looks) settle();
-          delete link.moves;
+          endMoves(link);
           if (links.get(machineId) === link) links.delete(machineId);
           for (const waiting of link.calls.values()) waiting.reject(new MachineGoneError());
           link.calls.clear();
@@ -970,8 +1030,16 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     allowMoves(machineId, bots) {
       const link = links.get(machineId);
       if (link?.ready !== true) return false;
-      link.moves = { until: Date.now() + MOVE_ALLOW_MS, left: bots };
+      const now = Date.now();
+      const ends = now + MOVE_ALLOW_MAX_MS;
+      endMoves(link);
+      link.moves = { until: now + MOVE_ALLOW_MS, ends, bots, sources: new Set(), parts: new Set() };
       return true;
+    },
+    bringing: (machineId) => bringing(links.get(machineId)),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
     dropped: (session) => linkOf.get(session)?.closed === true,
     adapter(machineId, asked) {

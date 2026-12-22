@@ -29,7 +29,7 @@ import type {
 } from "../adapter.ts";
 import { isFileInside, isPathInside } from "../paths.ts";
 import { ruleRefusal, WRITE_TOOLS } from "../rule-check.ts";
-import { type Blocked, type BotRules, refusalText } from "../rules.ts";
+import { type Blocked, type BotRules, refusalText, SOMETIMES_ONLINE } from "../rules.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files.ts";
 import {
   cardDetails,
@@ -491,7 +491,7 @@ function approvalPrompt(
  * What the call does, for the app's plain words: the command it runs, with the description Claude
  * Code wrote for it, the file it writes, or the tool by its own name. `exact` where that tells the
  * call apart: not a command too much to look into (`unchecked`), nor a path cut short or outside
- * the bot's `folder`.
+ * the bot's `folder`, nor a call that goes online of a tool whose others don't.
  */
 function approvalAction(
   toolName: string,
@@ -514,7 +514,10 @@ function approvalAction(
     };
   }
   const field = WRITE_TOOLS.get(toolName);
-  if (field === undefined) return { kind: "tool", tool: toolName, ...exact };
+  if (field === undefined) {
+    const apart = !SOMETIMES_ONLINE.get(toolName)?.(input);
+    return { kind: "tool", tool: toolName, ...(apart ? exact : {}) };
+  }
   const path = shownPath(input[field]);
   if (path === undefined) return { kind: "file_change" };
   const whole = path === input[field] && folder !== undefined && isPathInside(folder, path);

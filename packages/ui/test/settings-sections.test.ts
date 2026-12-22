@@ -1,13 +1,14 @@
-// Settings' frame (bots.md section 7): six sections in their order, the pages one level down
+// Settings' frame (bots.md section 7): seven sections in their order, the pages one level down
 // with the section whose row opens them, what search finds, and how the pane moves between them.
 import { initialState, type ConnectionState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { findIn } from "../src/search/match.ts";
-import { gatewayRowName } from "../src/format.ts";
+import { computerTitle } from "../src/computer-title.ts";
+import { gatewayRowName, gatewayTitle, machineName } from "../src/format.ts";
 import { gatewayWords, SETTINGS_PAGES, SETTINGS_SECTIONS, viewMove } from "../src/Settings.tsx";
 
 describe("Settings' sections", () => {
-  it("are six, Accounts first, named as the iPhone app names Gateway and Usage", () => {
+  it("are seven, Accounts first, Advanced right after Updates (#3888), named as the iPhone app names Gateway and Usage", () => {
     expect(SETTINGS_SECTIONS.map(([id, name]) => [id, name])).toEqual([
       ["accounts", "Accounts"],
       ["usage", "Usage"],
@@ -15,13 +16,20 @@ describe("Settings' sections", () => {
       ["general", "General"],
       ["appearance", "Appearance"],
       ["updates", "Updates"],
+      ["advanced", "Advanced"],
     ]);
+  });
+
+  it("#3888: Advanced's search line names thinking, commands, credits and licenses, and General's no longer does", () => {
+    const line = (id: string) => SETTINGS_SECTIONS.find(([each]) => each === id)?.[2];
+    expect(line("advanced")).toBe("Thinking, commands, credits and licenses");
+    expect(line("general")).toBe("Long replies, notifications and quiet hours");
   });
 
   it("open their pages from a row of their own: the default model, credits and licenses", () => {
     expect(SETTINGS_PAGES).toEqual({
       models: ["accounts", "Default model"],
-      credits: ["updates", "Credits and licenses"],
+      credits: ["advanced", "Credits and licenses"],
     });
   });
 
@@ -32,7 +40,9 @@ describe("Settings' sections", () => {
       );
     expect(found("model")).toContain("accounts");
     expect(found("openclaw")).toContain("updates");
-    expect(found("thinking")).toEqual(["general"]);
+    expect(found("thinking")).toEqual(["advanced"]);
+    expect(found("commands")).toEqual(["advanced"]);
+    expect(found("credits")).toEqual(["advanced"]);
     expect(found("quiet")).toEqual(["general"]);
     expect(found("theme")).toEqual(["appearance"]);
     expect(found("dark")).toEqual(["appearance"]);
@@ -91,4 +101,27 @@ describe("the gateway's state in words", () => {
       "This computer",
     );
   });
+});
+
+it("#4509: the engine's screen is titled by its computer as every other screen calls it", () => {
+  const at = { gatewayUrl: "wss://studio.example.net", gatewayName: "studio.local" };
+  const engine = { ...at, engine: true as const };
+  expect(computerTitle({ ...engine, computer: "this Mac" })).toBe("studio");
+  expect(computerTitle({ ...engine, computer: "Desk" })).toBe("Desk");
+  // A gateway's name is the person's.
+  expect(computerTitle(at)).toBe("studio.local");
+  expect(computerTitle({ ...engine, gatewayName: null, computer: "studio" })).toBe(
+    "studio.example.net",
+  );
+});
+
+it("#4509: the words the iPhone app shares keep a computer's name in full", () => {
+  const connection = {
+    gatewayUrl: "wss://studio.example.net",
+    gatewayName: "studio.local",
+    engine: true as const,
+    computer: "studio.local",
+  };
+  expect(machineName(connection)).toBe("studio.local");
+  expect(gatewayTitle(connection)).toBe("studio.local");
 });

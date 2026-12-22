@@ -72,7 +72,7 @@ import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, isMenuShortcut } from "./application-menu.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
-import { idleInstallHold } from "./update/idle-install.ts";
+import { idleInstallHold, idleInstallQuit } from "./update/idle-install.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
 import {
@@ -876,6 +876,7 @@ async function startOnEngine(): Promise<boolean> {
         await import("../host/this-mac.ts")
       ).openThisMac({
         home: background,
+        personHome: app.getPath("home"),
         own: home,
         notes: join(app.getPath("userData"), "this-mac"),
         store: computers,
@@ -1189,7 +1190,7 @@ async function startInterface(): Promise<void> {
           asksPassword: asksForPassword(join(process.resourcesPath, "..", "..")),
           now: Date.now(),
         }) === null,
-      () => (thisMac && quitQuestion(thisMac.state) ? "keep" : undefined),
+      () => idleInstallQuit(thisMac?.state ?? null),
     );
   }
   // The platform, for This Mac in Machines.

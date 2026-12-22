@@ -34,8 +34,10 @@ import { shownAccounts, useAppAccessSection } from "./connections/AppAccess.tsx"
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
+import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
+import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
 import "./bots/bots.css";
 import {
@@ -52,6 +54,7 @@ import { CreditsPane } from "./CreditsPane.tsx";
 import {
   BackIcon,
   ChevronIcon,
+  EyeIcon,
   LinkIcon,
   MachineIcon,
   PaletteIcon,
@@ -134,12 +137,17 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
       return <UsageIcon />;
     case "gateway":
       return engine ? <MachineIcon /> : <ShieldIcon />;
+    case "allowed":
+      return <ShieldIcon />;
     case "general":
       return <SettingsIcon />;
     case "appearance":
       return <PaletteIcon />;
     case "updates":
       return <RefreshIcon />;
+    // Not the gear: that is the Settings button's own mark (#3888).
+    case "advanced":
+      return <EyeIcon />;
   }
 }
 
@@ -147,7 +155,7 @@ function SectionIcon({ id, engine }: { id: Section; engine: boolean }) {
 export type SettingsPage = "models" | "credits";
 export const SETTINGS_PAGES: Record<SettingsPage, [Section, string]> = {
   models: ["accounts", "Default model"],
-  credits: ["updates", "Credits and licenses"],
+  credits: ["advanced", "Credits and licenses"],
 };
 
 /** How the pane moves to what it shows next: a page slides in or back, a section cross-fades. */
@@ -296,8 +304,8 @@ function ShownSwitches({ announce }: { announce: (text: string) => void }) {
       <SwitchRow
         id="show-commands"
         label="Show commands"
-        line="Each action a bot takes, as its own card."
-        note="Shows each action as its own card with its command or call, in the conversation and the Computer tab."
+        line="Each action a bot takes, in the chat. Off, you see only what it says and asks."
+        note="When on, each action shows as a card with its command or call, in the chat and in the Computer tab."
         on={commands}
         onToggle={() => {
           setCommands(!commands);
@@ -807,10 +815,6 @@ export function Settings({
                 <DictateSwitch announce={announce} />
               </div>
               <QuietHoursRow announce={announce} />
-              <h4 className="b-group">For experts</h4>
-              <div className="facts settings-card">
-                <ShownSwitches announce={announce} />
-              </div>
             </div>
           ),
           foot: null,
@@ -821,6 +825,13 @@ export function Settings({
         return usageSection;
       case "access":
         return appAccess;
+      case "allowed":
+        return {
+          title: ALLOWED_LABEL,
+          back: toNav,
+          body: <AllowedSection bots={bots} announce={announce} onClose={onClose} />,
+          foot: null,
+        };
       case "updates":
         return {
           title: "Updates",
@@ -832,25 +843,33 @@ export function Settings({
                 filledUpdate(shownUpdateAction(updateReading.snapshot, updateReading.pending)) ===
                 "openclaw"
               }
-              app={
-                <Updates
-                  waitingMessages={waitingMessages}
-                  {...updateReading}
-                  last={
-                    <OpenRow
-                      name={SETTINGS_PAGES.credits[1]}
-                      page="credits"
-                      onOpen={() => openPage("credits")}
-                      testId="credits-open"
-                    />
-                  }
-                />
-              }
+              app={<Updates waitingMessages={waitingMessages} {...updateReading} />}
             />
           ),
         };
       case "gateway":
         return engine ? enginePane : { title: "Gateway", back: toNav, body: null, foot: null };
+      // Show thinking and Show commands, in a section of their own after Updates (#3888), with
+      // the credits.
+      case "advanced":
+        return {
+          title: "Advanced",
+          back: toNav,
+          foot: null,
+          body: (
+            <div className="settings-cards settings-advanced">
+              <div className="facts settings-card">
+                <ShownSwitches announce={announce} />
+                <OpenRow
+                  name={SETTINGS_PAGES.credits[1]}
+                  page="credits"
+                  onOpen={() => openPage("credits")}
+                  testId="credits-open"
+                />
+              </div>
+            </div>
+          ),
+        };
     }
   };
   const connecting =

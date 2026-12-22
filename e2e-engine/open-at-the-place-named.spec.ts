@@ -153,7 +153,7 @@ for (const shown of ["Show thinking", "Show commands"] as const)
     await arrange(page, `Cited Sloe ${shown.split(" ")[1]}`, { "stall.csv": STALL });
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "General", exact: true }).click();
+    await settings.getByRole("button", { name: "Advanced", exact: true }).click();
     const control = settings.getByRole("switch", { name: shown });
     await control.click();
     await expect(control).toHaveAttribute("aria-checked", "true");

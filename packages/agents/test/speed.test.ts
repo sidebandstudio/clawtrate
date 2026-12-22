@@ -43,7 +43,9 @@ function nameStandIn(stdout: string) {
   const calls: ProgramCall[] = [];
   const start = (call: ProgramCall) => {
     calls.push(call);
-    return { ended: Promise.resolve({ code: 0, stdout }), stop() {} };
+    // A name run also lists the bot's tool servers first; that call is `codex mcp list`.
+    const out = call.args.includes("mcp") ? "[]" : stdout;
+    return { ended: Promise.resolve({ code: 0, stdout: out }), stop() {} };
   };
   return { calls, start };
 }

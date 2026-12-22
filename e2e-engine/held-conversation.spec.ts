@@ -49,11 +49,11 @@ async function send(page: Page, text: string): Promise<void> {
   await field(page).press("Enter");
 }
 
-/** Turns on Show commands, this device's setting in General: Raw is shown with it. */
+/** Turns on Show commands, this device's setting in Advanced (#3888): Raw is shown with it. */
 async function showCommands(page: Page): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
   const commands = settings.getByRole("switch", { name: "Show commands" });
   if ((await commands.getAttribute("aria-checked")) !== "true") await commands.click();
   await expect(commands).toHaveAttribute("aria-checked", "true");

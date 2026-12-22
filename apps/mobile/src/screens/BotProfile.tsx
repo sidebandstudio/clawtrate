@@ -35,19 +35,23 @@ import {
   RNHostView,
   Section as FormSection,
   Spacer,
+  Toggle,
   VStack,
 } from "@expo/ui/swift-ui";
 import {
   accessibilityHidden,
   accessibilityLabel,
   background,
+  disabled,
   frame,
   ignoreSafeArea,
+  labelsHidden,
   listRowBackground,
   refreshable,
   scrollContentBackground,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
+import * as Haptics from "expo-haptics";
 import { AccessibilityInfo, ScrollView, View } from "react-native";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import {
@@ -234,7 +238,11 @@ function RowResult<T>({
   return children(result.value);
 }
 
-/** A switch of the bot's own on the engine, saved as it is turned, with its refusal under it. */
+/**
+ * A switch of the bot's own on the engine, saved as it is turned, with its refusal under it. It is
+ * the system's switch: a React Native switch hosted in a form row stopped taking presses once the
+ * form redrew the rows around it, until the page was scrolled (#4412).
+ */
 function BotSwitch({
   id,
   label,
@@ -253,6 +261,12 @@ function BotSwitch({
   const { client, redactExcerpt } = useRuntime();
   const [pending, setPending] = useState<boolean | null>(null);
   const [failure, setFailure] = useState<string>();
+  // SwiftUI text has no alert role: the refusal is read out when it appears.
+  const uncovered = useContext(Uncovered);
+  useEffect(() => {
+    if (failure && uncovered)
+      AccessibilityInfo.announceForAccessibilityWithOptions(failure, { queue: true });
+  }, [failure, uncovered]);
   const change = async (next: boolean) => {
     const now = client.store.get();
     if (!shown || !now.connection.canManage || pending !== null) return;
@@ -266,16 +280,33 @@ function BotSwitch({
       setPending(null);
     }
   };
+  const shownOn = pending ?? on;
+  // VoiceOver reads the switch by its name, so the name beside it is hidden.
   return (
-    <FastModeRow
-      id={id}
-      label={label}
-      line={line}
-      on={pending ?? on}
-      disabled={!shown || pending !== null}
-      failure={failure}
-      onSwitch={change}
-    />
+    <HStack spacing={12}>
+      <VStack alignment="leading" spacing={2}>
+        <HStack modifiers={[accessibilityHidden(true)]}>
+          <Words>{label}</Words>
+        </HStack>
+        <Words sub color="text-muted" testID={`${id}-line`}>
+          {failure ?? line}
+        </Words>
+      </VStack>
+      <Spacer />
+      <Toggle
+        testID={id}
+        isOn={shownOn}
+        onIsOnChange={(next) => {
+          if (next !== shownOn) void Haptics.selectionAsync().catch(() => {});
+          void change(next);
+        }}
+        modifiers={[
+          labelsHidden(),
+          accessibilityLabel(label),
+          ...(!shown || pending !== null ? [disabled(true)] : []),
+        ]}
+      />
+    </HStack>
   );
 }
 
@@ -912,19 +943,17 @@ export function BotProfile({
                             );
                           }}
                         </RowResult>
-                        <Native>
-                          <BotSwitch
-                            key={bot.id}
-                            id="bot-uses-profile"
-                            label={USES_PROFILE}
-                            line={usesProfileLine(name)}
-                            on={usesProfile}
-                            shown={identityStamp}
-                            save={(on, stamp) =>
-                              send({ type: "setBotUsesProfile", botId: bot.id, on, stamp })
-                            }
-                          />
-                        </Native>
+                        <BotSwitch
+                          key={bot.id}
+                          id="bot-uses-profile"
+                          label={USES_PROFILE}
+                          line={usesProfileLine(name)}
+                          on={usesProfile}
+                          shown={identityStamp}
+                          save={(on, stamp) =>
+                            send({ type: "setBotUsesProfile", botId: bot.id, on, stamp })
+                          }
+                        />
                       </>
                     ) : (
                       <>
@@ -984,24 +1013,22 @@ export function BotProfile({
                 )}
                 {engine && (
                   <FormSection {...titled(PERMISSIONS)}>
-                    <Native>
-                      <BotSwitch
-                        key={bot.id}
-                        id="bot-ask-first"
-                        label={ASK_FIRST_LABEL}
-                        line={askFirstLine(name)}
-                        on={bot.permissions === "ask"}
-                        shown={identityStamp}
-                        save={(on, stamp) =>
-                          send({
-                            type: "setBotPermissions",
-                            botId: bot.id,
-                            permissions: on ? "ask" : "full",
-                            stamp,
-                          })
-                        }
-                      />
-                    </Native>
+                    <BotSwitch
+                      key={bot.id}
+                      id="bot-ask-first"
+                      label={ASK_FIRST_LABEL}
+                      line={askFirstLine(name)}
+                      on={bot.permissions === "ask"}
+                      shown={identityStamp}
+                      save={(on, stamp) =>
+                        send({
+                          type: "setBotPermissions",
+                          botId: bot.id,
+                          permissions: on ? "ask" : "full",
+                          stamp,
+                        })
+                      }
+                    />
                     {!offline && rulesOffered(bot, agent) && (
                       <OpenRow
                         id="profile-rules"

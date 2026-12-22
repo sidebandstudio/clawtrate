@@ -20,7 +20,6 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: 2 actions · 1 failed
     - group "You":
       - paragraph: Keep an eye on it and tell me if the disk fills up.
     - toolbar "Actions for your message":
@@ -39,7 +38,6 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: 1 action
     - paragraph: Session resumed after a gateway restart.
     - text: Today 5:31 PM
     - group "You":
@@ -68,7 +66,6 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: 2 actions
     - group "You":
       - paragraph: Yes, clear the transcode cache.
     - toolbar "Actions for your message":
@@ -113,7 +110,6 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: 2 actions · 1 unknown
     - 'button "Replying to Otto: Nothing alarming that I can see from here. The system log is outside my workspace… Open the thread"': "Otto: Nothing alarming that I can see from here. The system log is outside my workspace…"
     - group "You":
       - paragraph: Could you read the system log another way?

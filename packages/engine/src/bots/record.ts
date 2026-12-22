@@ -14,10 +14,12 @@ import {
   isRulePattern,
   RULES_ENFORCED,
   ruleStatuses,
+  sameAllowed,
   TOOLS_MAX,
 } from "@clawtrate/agents";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
+import { closedByChange } from "./stop-asking.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import type {
@@ -108,6 +110,10 @@ export interface BotRow {
   rules: BotRules | null;
   /** What it does without asking, as a person answered "Always allow"; the rules still win. */
   allowed: AllowedAction[];
+  /** When each of `allowed` was allowed, in its order; null where the record can't say. */
+  allowedAt: (number | null)[];
+  /** The agent programs told "always" themselves, by an app from before; none for most. */
+  keptAlways: string[];
   /** The tools a session of its agent last said it has, under that agent; null before any said. */
   tools: BotTools | null;
   /** The subscription it runs on; its agent's default unless one is named. */
@@ -198,6 +204,12 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   rules: row.rules_json == null ? null : (JSON.parse(String(row.rules_json)) as BotRules),
   allowed:
     row.allowed_json == null ? [] : (JSON.parse(String(row.allowed_json)) as AllowedAction[]),
+  allowedAt:
+    row.allowed_at_json == null
+      ? []
+      : (JSON.parse(String(row.allowed_at_json)) as (number | null)[]),
+  keptAlways:
+    row.kept_always_json == null ? [] : (JSON.parse(String(row.kept_always_json)) as string[]),
   tools: row.tools_json == null ? null : (JSON.parse(String(row.tools_json)) as BotTools),
   subscription: row.subscription == null ? String(row.agent) : String(row.subscription),
   createdAt: Number(row.created_at),
@@ -219,13 +231,15 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 
 /** A bot's usual columns. Reads that need its agent's list ask for it separately. */
 const BOT_COLUMNS = `id, bot_sequence, name, label, picture_json, agent, model, model_subscription, effort, fast, permissions, can_use_mac,
-  uses_profile, closed_to_json, rules_json, allowed_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
+  uses_profile, closed_to_json, rules_json, allowed_json, allowed_at_json, kept_always_json, tools_json, subscription, created_at, status, failure, removed_entry, pending, name_by,
   previous_name, rename_id, commands_rev, picture_rev, instructions_rev, works_on, subscription_chosen, arrival_unconfirmed, arrived`;
 
 /** A tool report, as `tools_json` keeps it. */
 export interface BotTools {
   agent: string;
   tools: string[];
+  /** The tool servers its agent's program can't hold a rule for (`ToolsEvent.unheld`). */
+  unheld?: string[];
 }
 
 /**
@@ -237,20 +251,24 @@ export function toolsReported(
   state: { bot(id: string): BotRow | undefined },
   report: Payload,
 ): { botId: string; tools: BotTools } | undefined {
-  const { botId, agent, tools } = report;
+  const { botId, agent, tools, unheld } = report;
   const bot = typeof botId === "string" ? state.bot(botId) : undefined;
   if (bot === undefined || bot.agent !== agent || !Array.isArray(tools)) return undefined;
-  const kept = [
-    ...new Set(
-      tools.filter((name): name is string => typeof name === "string" && isRulePattern(name)),
-    ),
-  ]
-    .sort()
-    .slice(0, TOOLS_MAX);
-  const was = bot.tools;
-  if (was !== null && was.agent === bot.agent && JSON.stringify(was.tools) === JSON.stringify(kept))
-    return undefined;
-  return { botId: bot.id, tools: { agent: bot.agent, tools: kept } };
+  const named = (names: readonly unknown[]) =>
+    [
+      ...new Set(
+        names.filter((name): name is string => typeof name === "string" && isRulePattern(name)),
+      ),
+    ]
+      .sort()
+      .slice(0, TOOLS_MAX);
+  const kept: BotTools = {
+    agent: bot.agent,
+    tools: named(tools),
+    ...(Array.isArray(unheld) ? { unheld: named(unheld) } : {}),
+  };
+  if (JSON.stringify(bot.tools) === JSON.stringify(kept)) return undefined;
+  return { botId: bot.id, tools: kept };
 }
 
 /** Every bot, oldest first. */
@@ -265,6 +283,8 @@ export const toShellBot = (row: BotRow): ShellBot => {
   const { id, name, label, picture, agent, model, effort, fast, permissions, subscription } = row;
   const { createdAt, status, failure, nameBy, previousName, renameId, commandsRev, pictureRev } =
     row;
+  // Another agent's report is not this program's.
+  const reported = row.tools?.agent === agent ? row.tools : undefined;
   return {
     id,
     botSequence: row.botSequence,
@@ -281,10 +301,21 @@ export const toShellBot = (row: BotRow): ShellBot => {
     ...withClosedTo(row.closedTo),
     ...(row.rules === null
       ? {}
-      : { rules: row.rules, ruleStatus: ruleStatuses(row.rules, RULES_ENFORCED[agent] ?? []) }),
-    ...(row.allowed.length === 0 ? {} : { allowed: row.allowed }),
-    // Another agent's report is not this program's.
-    ...(row.tools?.agent === agent ? { tools: row.tools.tools } : {}),
+      : {
+          rules: row.rules,
+          ruleStatus: ruleStatuses(row.rules, RULES_ENFORCED[agent] ?? [], reported?.unheld),
+        }),
+    ...(row.allowed.length === 0
+      ? {}
+      : {
+          allowed: row.allowed,
+          allowedAt: row.allowed.map((_, at) => row.allowedAt[at] ?? null),
+        }),
+    ...(row.keptAlways.length === 0 ? {} : { keptAlways: row.keptAlways }),
+    // Codex can hold a rule for some servers only, which its report has to say.
+    ...(reported === undefined || (agent === "codex" && reported.unheld === undefined)
+      ? {}
+      : { tools: reported.tools }),
     subscription,
     createdAt,
     status,
@@ -1180,6 +1211,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
           payload: { botId: row.id, set, ...(chosen !== undefined && { chosen }) },
         });
       }
+      // A card asking to turn it off stands for the setting as it was.
+      if ("permissions" in change && change.permissions !== row.permissions)
+        events.push(...closedByChange(state, row.id));
       if (closing) events.push({ kind: "bot.closed", payload: { botId: row.id, closedTo } });
       events.push(...recordOnly);
       const to = {
@@ -1444,9 +1478,10 @@ const insertBot = (
 ): void => {
   db.prepare(
     `INSERT INTO bots (id, name, label, picture_json, agent, model, effort, fast, permissions,
-       created_at, status, subscription, bot_sequence, picture_rev)
+       created_at, status, subscription, bot_sequence, picture_rev, instructions_rev)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-       COALESCE((SELECT rev + 1 FROM purged_picture_revs WHERE bot_id = ?), 0) + ?)`,
+       COALESCE((SELECT rev + 1 FROM purged_picture_revs WHERE bot_id = ?), 0) + ?,
+       COALESCE((SELECT rev + 1 FROM purged_picture_revs WHERE bot_id = ?), 0))`,
   ).run(
     bot.id,
     bot.name,
@@ -1464,6 +1499,7 @@ const insertBot = (
     bot.id,
     // A bot found ready has its picture already; one being made has it when its work settles.
     status === "ready" && bot.picture !== null ? 1 : 0,
+    bot.id,
   );
 };
 
@@ -1686,9 +1722,19 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   },
   /** "Always allow" adding an action, or a person's `bot.update` naming `allowed`. */
   "bot.allowed"(db, event) {
-    const { botId, allowed } = event.payload as { botId: string; allowed: unknown[] };
-    db.prepare("UPDATE bots SET allowed_json = ? WHERE id = ?").run(
-      allowed.length === 0 ? null : JSON.stringify(allowed),
+    const { botId, allowed } = event.payload as { botId: string; allowed: AllowedAction[] };
+    const row = db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE id = ?`).get(botId);
+    if (row === undefined) return;
+    // One already on the list keeps its time; one just answered takes this event's.
+    const before = toBot(row);
+    const allowedAt = allowed.map((action) => {
+      const at = before.allowed.findIndex((each) => sameAllowed(each, action));
+      return at === -1 ? event.occurredAt : (before.allowedAt[at] ?? null);
+    });
+    const kept = (list: unknown[]) => (list.length === 0 ? null : JSON.stringify(list));
+    db.prepare("UPDATE bots SET allowed_json = ?, allowed_at_json = ? WHERE id = ?").run(
+      kept(allowed),
+      kept(allowedAt),
       botId,
     );
   },
@@ -1804,9 +1850,10 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare(`DELETE FROM handoffs WHERE source_task_id IN (${TASKS})`).run(id);
     db.prepare(`DELETE FROM retries WHERE task_id IN (${TASKS})`).run(id);
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
-    // Kept, so a bot made later under its id counts on from it.
+    // The higher of its two counts, kept so a bot made later under its id counts on from it.
     db.prepare(
-      `INSERT INTO purged_picture_revs (bot_id, rev) SELECT id, picture_rev FROM bots WHERE id = ?
+      `INSERT INTO purged_picture_revs (bot_id, rev) SELECT id, MAX(picture_rev, instructions_rev)
+         FROM bots WHERE id = ?
        ON CONFLICT (bot_id) DO UPDATE SET rev = excluded.rev`,
     ).run(id);
     db.prepare("DELETE FROM bots WHERE id = ?").run(id);

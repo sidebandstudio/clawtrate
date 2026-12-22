@@ -27,6 +27,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
   constants,
+  fchmodSync,
   fstatSync,
   fsyncSync,
   lstatSync,
@@ -138,6 +139,9 @@ export function writeAt(path: string): string | undefined {
 }
 
 const randomName = (name: string): string => `.${name}.${randomUUID()}.tmp`;
+/** Whether a name is one `randomName` gave: what a write or a make that was cut short left. */
+export const isUnfinishedName = (name: string): boolean =>
+  /^\..+\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/.test(name);
 
 /** Removes what this code made at its random name, only while that entry is still the one made. */
 function removeIfMade(path: string, made: Stats | undefined, remove: (path: string) => void) {
@@ -352,13 +356,14 @@ export function readFile(
  * Replaces the file `name` in the last of `folders` with `data`: a new file beside it, flushed,
  * renamed over it, then the folder flushed. `beforeRename` runs just before the rename, with the
  * write (`writeOf`) the file will be from, and can refuse by throwing. Something there that is not
- * a plain file is refused.
+ * a plain file is refused. `mode`: the new file's permission bits, the system's own without it.
  */
 export function writeFile(
   folders: readonly Folder[],
   name: string,
   data: string | Uint8Array,
   beforeRename?: (write: string) => void,
+  mode?: number,
 ): void {
   const parent = lastOf(folders).path;
   const target = join(parent, name);
@@ -378,6 +383,7 @@ export function writeFile(
       confirm(folders);
       if (!same(made, entryAt(temp))) throw new BotError("invalid", "a folder changed");
       writeFileSync(fd, data);
+      if (mode !== undefined) fchmodSync(fd, mode);
       fsyncSync(fd);
       write = writeOf(fstatSync(fd, { bigint: true }));
     } finally {

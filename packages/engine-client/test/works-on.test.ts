@@ -132,6 +132,28 @@ describe("where a bot works", () => {
     expect(left.bots[0]).not.toHaveProperty("worksOn");
   });
 
+  it("#4529: a machine that brings its bots here says so in the state, and stops saying it once the engine does", () => {
+    const machine = {
+      id: MACHINE,
+      name: "MacBook Air",
+      createdAt: AT,
+      lastSeenAt: AT,
+      connected: true,
+    };
+    const bringing = foldShell(
+      initialState,
+      shell({ machines: [{ ...machine, bringing: true }] }),
+      read,
+    );
+    expect(bringing.workMachines).toEqual([
+      { id: MACHINE, name: "MacBook Air", connected: true, lastSeenAt: AT, bringing: true },
+    ]);
+    const ended = foldShell(bringing, shell({ machines: [machine] }), read);
+    expect(ended.workMachines).toEqual([
+      { id: MACHINE, name: "MacBook Air", connected: true, lastSeenAt: AT },
+    ]);
+  });
+
   it("F-046: a run its machine took back to waiting no longer shows as running, and its message waits for that machine", () => {
     const begun = applyEvents(empty(), [
       event("message.sent", {

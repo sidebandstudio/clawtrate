@@ -130,7 +130,8 @@ export const messageBot = defineTool({
   name: "message_bot",
   description:
     "Sends a message to another bot: it starts a new task of that bot, marked as coming from you, " +
-    "which that bot works on by itself. Your message is all it is given of this task, so say " +
+    "which that bot works on by itself. On another computer you can only message bots working " +
+    "on that same computer. Your message is all it is given of this task, so say " +
     "what it needs. With wait, holds until that bot's first turn ends and returns its reply; " +
     "without, returns the new task's id at once, and the reply comes back " +
     "to this task as a message from that bot. When too many calls already wait, it returns the " +

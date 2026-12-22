@@ -13,5 +13,4 @@
     - term: Commit
     - definition:
       - code: 0123456789abcdef0123456789abcdef01234567
-  - button "Credits and licenses"
   - status: Not checked yet. This build can't install updates itself.

@@ -7,5 +7,4 @@
     - button "Check for Updates"
   - text: Update track The next check asks the Beta source.
   - group: Build details
-  - button "Credits and licenses"
   - status: Not checked yet. This build can't install updates itself.

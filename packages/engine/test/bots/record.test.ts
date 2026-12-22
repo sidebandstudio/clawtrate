@@ -1359,6 +1359,27 @@ describe("a bot's picture count", () => {
     expect(await rev(e)).toBe(5);
   });
 
+  it("#4144: a bot made again under a purged bot's id counts its instructions on from the last count, as its picture does", async () => {
+    const e = await engine();
+    await e.ready({ ...NOTES, picture: png(1) });
+    const counts = () => {
+      const { picture_rev, instructions_rev } = e.row("notes") as Record<string, number>;
+      return { picture_rev, instructions_rev };
+    };
+    expect(counts()).toEqual({ picture_rev: 1, instructions_rev: 0 });
+    // Four changes of its own job or instructions, as the record counts them.
+    const db = new DatabaseSync(e.path);
+    db.exec("UPDATE bots SET instructions_rev = 4 WHERE id = 'notes'");
+    db.close();
+    await e.command("bot.remove", { botId: "notes" });
+    await e.settle("notes");
+    await e.command("bot.purge", { botId: "notes" });
+    expect(await e.settle("notes")).toBeUndefined();
+    await e.ready(NOTES);
+    // On past both: a view that read either count before reads again.
+    expect(counts()).toEqual({ picture_rev: 5, instructions_rev: 5 });
+  });
+
   it("opens a record from before with 1 for a bot with a picture and 0 for one without", () => {
     const path = recordPath();
     testRecord(path).close();
