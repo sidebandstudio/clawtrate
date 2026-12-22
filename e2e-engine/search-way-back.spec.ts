@@ -250,6 +250,8 @@ test("#4069: the chat left for a result is closed once the way back goes, and a 
   page,
 }) => {
   await leaveWorking(page, "Moss count");
+  // One chat more than the list shows at first: the oldest of them is behind Show 1 more.
+  await tasks(page).getByRole("button", { name: "Show 1 more" }).click();
   await tasks(page).getByRole("button", { name: LONG_NAME, exact: true }).click();
   await expect(pill(page)).toHaveCount(0);
   await expect(longEnds(page)).toHaveCount(1);

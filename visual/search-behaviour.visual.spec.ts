@@ -1152,6 +1152,11 @@ test("#4069: a routine's run shown in the chat a result was opened from leaves t
   const view = page.getByTestId("routines-view");
   await page.getByRole("button", { name: "Routines", exact: true }).click();
   await view.getByTestId("routine-row").filter({ hasText: "Plan the week" }).click();
+  // The row opens the routine's editor; its runs are one press on.
+  await page
+    .getByTestId("routine-editor")
+    .getByRole("button", { name: "Runs and details" })
+    .click();
   await view.getByTestId("run-row").first().click();
   await expect(view.getByTestId("run-view")).toBeVisible();
   await view.getByRole("button", { name: "Back to Plan the week, all runs" }).click();
