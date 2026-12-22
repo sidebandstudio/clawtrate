@@ -2,7 +2,8 @@
 // as on the desktop (`packages/ui/src/work/InteractivePage.tsx`). It runs in the engine's own page
 // runtime, inside a document of fixed bytes (`scripts/page-host.mts`): a sandboxed frame with no
 // network, whose scripts run in a worker. The WebView adds what WKWebView can: it goes nowhere,
-// keeps nothing and carries no data out but the page's height and that it started.
+// keeps nothing and carries no data out but the page's height and that it started, each with the
+// version it is of.
 //
 // A page the bot revised is drawn where its first version is, in the same WebView, by the
 // desktop's rules (`packages/ui/src/work/page-edits.ts`): the latest version once it can be read,
@@ -82,13 +83,18 @@ const titleOf = (file: ChatFile) => file.name.replace(/\.html?$/i, "");
  */
 export default function InteractivePage(props: Props) {
   const { taskKey, file } = props;
+  const { redact } = useRuntime();
   useEditsTick();
   const items = useClawtrateState().transcripts[taskKey]?.items ?? NO_ITEMS;
-  const files = useMemo(() => pageFiles(items), [items]);
+  // Named as the chat's own rows are, with every credential this host holds scrubbed out.
+  const files = useMemo(
+    () => pageFiles(items).map((each) => ({ ...each, name: redact(each.name) })),
+    [items, redact],
+  );
   const first = firstVersion(files, file.artifactId);
   if (first !== file.artifactId)
     return versionStarted(file.artifactId) ? (
-      <RevisedHere first={first} title={titleOf(file)} />
+      <RevisedHere first={first} title={redact(titleOf(file))} />
     ) : null;
   const versions = versionsOf(files, first);
   const ids = offeredVersions(versions.map((each) => each.artifactId!));
@@ -201,16 +207,16 @@ function PageSheet({
   }, [live, wanted, asked, client, send, drawnOn, taskKey]);
 
   // A version drawn in place of another starts afresh in the same WebView, with what was set on
-  // the one before it (`scripts/page-host.mts`).
+  // the one before it (`scripts/page-host.mts`), also when its bytes are the same.
   useEffect(() => {
     if (!ready || shown === null) return;
     setFailure(null);
     setSlow(false);
     setStarted(false);
     web.current?.injectJavaScript(
-      `window.page?.open(${JSON.stringify({ source: shown, title })}); true;`,
+      `window.page?.open(${JSON.stringify({ source: shown, title, version })}); true;`,
     );
-  }, [ready, shown, title]);
+  }, [ready, shown, title, version]);
   // After the page opens, and again whenever the theme changes, as the desktop does.
   const colours = `${scheme === "dark"},${JSON.stringify({
     "--background": c.bg,
@@ -252,6 +258,7 @@ function PageSheet({
     if (nativeEvent.url === "about:srcdoc") return;
     let data: {
       ready?: unknown;
+      version?: unknown;
       started?: unknown;
       height?: unknown;
       error?: unknown;
@@ -265,13 +272,15 @@ function PageSheet({
     if (data.ready === true) {
       setStarted(false);
       setReady(true);
-    } else if (data.started === true) {
+    } else if (data.escape === true) setExpanded(false);
+    // What a version replaced said last, still on its way, is never the next one's.
+    else if (data.version !== version) return;
+    else if (data.started === true) {
       if (version !== null) startVersion(version);
     } else if (data.error === true) {
       if (unproven === null) setFailure(PAGE_WORDS.stopped);
       else failVersion(unproven);
-    } else if (data.escape === true) setExpanded(false);
-    else if (typeof data.height === "number" && Number.isFinite(data.height)) {
+    } else if (typeof data.height === "number" && Number.isFinite(data.height)) {
       setStarted(true);
       setSlow(false);
       setHeight(Math.min(16000, Math.max(80, Math.ceil(data.height))));

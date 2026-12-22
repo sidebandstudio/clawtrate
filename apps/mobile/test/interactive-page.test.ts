@@ -18,13 +18,16 @@ import InteractivePage, {
 import { PAGE_EDIT_WORDS } from "../../../packages/ui/src/work/page-edits.ts";
 
 const web = vi.hoisted(() => ({ mounts: 0, unmounts: 0, injected: [] as string[], reloads: 0 }));
-// The conversation the pages are in, the versions read, and those that can't be.
+// The conversation the pages are in, the versions read, their bytes when not their own id's, and
+// those that can't be read. A name with the token in it shows it scrubbed.
 const chat = vi.hoisted(() => {
   let state = { transcripts: {} as Record<string, { items: unknown[] }> };
   const listeners = new Set<() => void>();
   return {
     read: [] as string[],
+    contents: new Map<string, string>(),
     unreadable: new Set<string>(),
+    redact: (text: string) => text.replaceAll("tok-example-123", "•••"),
     get: () => state,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
@@ -61,13 +64,17 @@ vi.mock("../src/bot-files.ts", () => ({
     chat.read.push(id);
     return chat.unreadable.has(id)
       ? { status: "failed", message: "Couldn't read it.", retryable: true }
-      : { status: "content", bytes: new TextEncoder().encode(`<p>${id}</p>`) };
+      : {
+          status: "content",
+          bytes: new TextEncoder().encode(chat.contents.get(id) ?? `<p>${id}</p>`),
+        };
   },
 }));
 vi.mock("../src/runtime.ts", async () => {
   const { useSyncExternalStore } = await import("react");
   return {
     useRuntime: () => ({
+      redact: chat.redact,
       send: async () => {},
       client: { store: { get: () => ({ connection: {} }), subscribe: () => () => {} } },
     }),
@@ -99,6 +106,7 @@ afterEach(async () => {
   Object.assign(web, { mounts: 0, unmounts: 0, injected: [], reloads: 0 });
   chat.read = [];
   chat.unreadable.clear();
+  chat.contents.clear();
   chat.set([]);
 });
 
@@ -117,10 +125,15 @@ const version = (artifactId: string, updates?: string): ChatFile & { artifactId:
 });
 const items = (...files: ChatFile[]) =>
   files.map((file, n) => ({ id: `item-${n}`, role: "assistant", blocks: [], files: [file] }));
-/** What the WebView is handed to draw a version: its bytes as read, and its title. */
-const opened = (id: string, title = "Counter") =>
-  `window.page?.open(${JSON.stringify({ source: btoa(`<p>${id}</p>`), title })}); true;`;
+/** What the WebView is handed to draw a version: its bytes as read, its title and its id. */
+const opened = (id: string, title = "Counter", bytes = `<p>${id}</p>`) =>
+  `window.page?.open(${JSON.stringify({ source: btoa(bytes), title, version: id })}); true;`;
 const opens = () => web.injected.filter((code) => code.startsWith("window.page?.open("));
+/** The version the WebView was last handed, which the host names in all its frame says. */
+const lastOpened = (): string | undefined => {
+  const code = opens().at(-1);
+  return code && JSON.parse(code.slice("window.page?.open(".length, -"); true;".length)).version;
+};
 
 async function mount(
   file = PAGE,
@@ -153,7 +166,11 @@ async function mount(
   });
   const view = () => drawn.root.find((node) => String(node.type) === "WebView");
   const say = (data: object, url = "about:blank") =>
-    act(async () => view().props.onMessage({ nativeEvent: { url, data: JSON.stringify(data) } }));
+    act(async () =>
+      view().props.onMessage({
+        nativeEvent: { url, data: JSON.stringify({ version: lastOpened(), ...data }) },
+      }),
+    );
   const button = (id: string) => drawn.root.findByProps({ testID: id });
   const height = () => button("interactive-page-box").props.style.height;
   return { drawn: drawn!, view, say, button, height };
@@ -412,4 +429,64 @@ it("#4229: two pages that don't revise each other are each drawn, as before", as
   expect(web.mounts).toBe(2);
   for (const page of pages)
     expect(page.drawn.root.findAllByProps({ testID: "interactive-page-revised" })).toHaveLength(0);
+});
+
+it("#4229: what a replaced version says late is never taken as the revision's", async () => {
+  const [first, second] = [version("trip-1"), version("trip-2", "trip-1")];
+  chat.set(items(first));
+  const page = await mount(first);
+  await page.say({ ready: true });
+  await page.say({ height: 240 });
+  await page.say({ started: true });
+  await act(async () => chat.set(items(first, second)));
+  const row = await mount(second);
+
+  // The first version's frame spoke before it was replaced; its words arrive after.
+  await page.say({ started: true, version: "trip-1" });
+  await page.say({ error: true, version: "trip-1" });
+  await page.say({ height: 500, version: "trip-1" });
+  expect(row.drawn.toJSON()).toBeNull();
+  expect(opens()).toEqual([opened("trip-1"), opened("trip-2")]);
+  expect(page.button("interactive-page-loading").props.children).toBe(PAGE_WORDS.loading);
+  expect(page.height()).toBe(240);
+
+  await page.say({ started: true });
+  expect(row.button("interactive-page-revised")).toBeTruthy();
+});
+
+it("#4229: a revision with the same bytes and name as the version before it is still drawn in its place, and says so", async () => {
+  const [first, second] = [version("same-1"), version("same-2", "same-1")];
+  chat.contents.set("same-1", "<p>same</p>").set("same-2", "<p>same</p>");
+  chat.set(items(first));
+  const page = await mount(first);
+  await page.say({ ready: true });
+  await page.say({ started: true });
+  await act(async () => chat.set(items(first, second)));
+  const row = await mount(second);
+
+  expect(opens()).toEqual([
+    opened("same-1", "Counter", "<p>same</p>"),
+    opened("same-2", "Counter", "<p>same</p>"),
+  ]);
+  await page.say({ started: true });
+  expect(row.button("interactive-page-revised")).toBeTruthy();
+});
+
+it("#4229: a page's name shows with the credentials this host holds scrubbed out, on every version", async () => {
+  const secret = { ...version("key-2", "key-1"), name: "Keys tok-example-123.html" };
+  chat.set(items(version("key-1"), secret));
+  const page = await mount(version("key-1"));
+  await page.say({ ready: true });
+  await page.say({ started: true });
+
+  expect(opens()).toEqual([opened("key-2", "Keys •••")]);
+  expect(page.button("interactive-page").props.accessibilityLabel).toBe("Keys •••");
+  expect(page.button("interactive-page-save").props.spoken).toBe("Save Keys •••.html");
+  const row = await mount(secret);
+  expect(row.button("interactive-page-revised").findByType("Txt" as never).props.children).toBe(
+    "Revised “Keys •••” in place.",
+  );
+  expect(JSON.stringify(page.drawn.toJSON()) + JSON.stringify(row.drawn.toJSON())).not.toContain(
+    "tok-example",
+  );
 });
