@@ -292,6 +292,7 @@ export function computerTool(host: ComputerHost | null) {
   };
   const tool: Tool = defineTool({
     name: "computer",
+    ownCard: true,
     description:
       COMPUTER_RULES +
       " Clawtrate asks for access. Take a screenshot first. Use pixels from the latest screenshot " +

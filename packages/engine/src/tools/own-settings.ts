@@ -1,7 +1,8 @@
 // The tools a bot changes its own settings with (#4094): its job, its instructions and Ask before
 // changes, each with the write its settings make (`bots/own-settings.ts`), said in a line with Undo,
-// then read back. `set_asking` turns asking on, from the bot's next run, and never turns it off: only
-// the person does, with its switch in the bot's settings.
+// then read back. `set_asking` turns asking on: for the engine's own tools at once, and for the
+// program's own changes from the bot's next run. It never turns it off: only the person does, with
+// its switch in the bot's settings.
 import { z } from "zod";
 import { BotError } from "../bots/files.ts";
 import { readBotFile, writeBotFile } from "../bots/index.ts";
@@ -190,11 +191,11 @@ export const setAsking = defineTool({
   name: "set_asking",
   description:
     "Turns your own Ask before changes on, as the switch in your settings does: then you ask the " +
-    "person before you change anything or run a command that changes something. It holds from " +
-    "your next run; for the rest of this one, ask the person with ask_question before you change " +
-    "anything. Only the person can turn it off, with its switch in your settings: with on set to " +
-    "false this changes nothing. Returns whether it is on now, read back after the change, or why " +
-    "nothing was changed.",
+    "person before you change anything or run a command that changes something. Clawtrate's own " +
+    "changes ask from your next call. Your program's own changes and commands ask from your next " +
+    "run; until then, ask the person with ask_question before you make one. Only the person can " +
+    "turn it off, with its switch in your settings: with on set to false this changes nothing. " +
+    "Returns whether it is on now, read back after the change, or why nothing was changed.",
   input: {
     on: z
       .boolean()
@@ -216,7 +217,8 @@ export const setAsking = defineTool({
     if (askingNow(context) !== "ask") return "Ask before changes is still off.";
     return changed.events.length === 0
       ? "Ask before changes is already on."
-      : "Ask before changes is on, from your next run. For the rest of this one, ask the person " +
-          "with ask_question before you change anything.";
+      : "Ask before changes is on. Clawtrate's own changes ask from your next call. Your program's " +
+          "own changes and commands ask from your next run; until then, ask the person with " +
+          "ask_question before you make one.";
   },
 });

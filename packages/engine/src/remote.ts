@@ -28,7 +28,7 @@ import type {
 import { LOOK_DEADLINE_MS } from "./agents/setup.ts";
 import { MOVE_NOT_ALLOWED, MOVE_NOT_TAKEN, MoveRefused } from "./move.ts";
 import { messagesOf, onlyDiscovery } from "./tool-proxy.ts";
-import { CALL_TURN_HEADER, MAX_TOOL_REQUEST_BYTES } from "./tools/server.ts";
+import { CALL_TURN_HEADER, MAX_TOOL_REQUEST_BYTES, NAME_CHARS } from "./tools/server.ts";
 import type { Payload } from "./types.ts";
 import type { AgentState } from "./wire/frames.ts";
 
@@ -136,8 +136,8 @@ const TOOL_HEADERS = ["content-type", "accept", "mcp-protocol-version"] as const
 const TICKETS_WAITING = 64;
 /** At most this many events wait for a session's first listener. */
 const UNHEARD_EVENTS = 64;
-/** An id or a name a machine reports is at most this long, and a line or a description this. */
-export const NAME_CHARS = 256;
+/** A line or a description a machine reports is at most this long, and an id or a name `NAME_CHARS`. */
+export { NAME_CHARS };
 export const LINE_CHARS = 4096;
 /** An approval's prompt and command are shown whole up to this long, and refused past it. */
 export const APPROVAL_CHARS = 32 * 1024;

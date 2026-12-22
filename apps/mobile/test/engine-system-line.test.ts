@@ -26,7 +26,7 @@ it("F-699: a plain system line from the engine shows once, centred, readable by 
   } as const;
   const running = await engine([[schedule, { type: "say", pieces: ["Done."] }]]);
   const me = await peer(running.address);
-  const botId = await bot(me);
+  const botId = await bot(me, "Ada", undefined, "full");
   const session = createEngineSession(me.client);
   const { key } = await session.apply({
     type: "createTask",

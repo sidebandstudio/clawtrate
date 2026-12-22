@@ -1,9 +1,9 @@
 // Claude Code's permission callback: a question to the person (the AskUserQuestion tool) becomes a
 // question request, answered as that tool's result; in the asking mode any other tool call becomes
 // an approval request, but for a read of a file handed to the task, for a call of one of the
-// engine's own tools that reaches only the person or the bot (`OWN_TOOLS`), and for a write to one
-// of the bot's own settings files, which is refused without one. Every request can be declined.
-// Outside the asking mode tools just run.
+// engine's own tools that reaches only the person or the bot (`OWN_TOOLS`) or that the engine asks
+// about itself (`engineAsks`), and for a write to one of the bot's own settings files, which is
+// refused without one. Every request can be declined. Outside the asking mode tools just run.
 // The engine's tools are decided here, in the callback, not by an allowed-tools list: Claude Code
 // reaches the callback for any call no rule allows, and for one a rule says to ask about, so no
 // rule or mode of the person's puts a card in front of them; an allow rule only ever loses to a
@@ -34,7 +34,7 @@ import { fromFolder, OWN_SETTINGS_REFUSAL, OwnSettings } from "../settings-files
 import {
   cardDetails,
   engineCard,
-  engineRefusal,
+  ownServer,
   runsWithNoCard,
   type EngineServer,
 } from "../engine-tools.ts";
@@ -239,15 +239,13 @@ export class Asks {
     const unchecked = found === "unchecked";
     const engineTool = this.#engineTool(toolName, options);
     const count = engineTool === "start_task" ? this.#startedTask(turnId) : undefined;
-    if (engineTool !== undefined && runsWithNoCard(engineTool, count)) {
+    // The engine asks about the tools it named itself, as the call comes to it.
+    if (
+      engineTool !== undefined &&
+      (this.#engine?.asks?.tools.includes(engineTool) || runsWithNoCard(engineTool, count))
+    ) {
       return { behavior: "allow", updatedInput: input, toolUseID };
     }
-    // A call the engine would refuse anyway is refused before the person is asked.
-    const refused =
-      engineTool === undefined
-        ? undefined
-        : engineRefusal(this.#engine!, engineTool, input, { turnId, itemId: toolUseID });
-    if (refused !== undefined) return { behavior: "deny", message: refused.refused, toolUseID };
     const lasting = this.#lasting(turnId, options.suggestions ?? []);
     const always =
       !toolName.startsWith("mcp__") && lasting.length > 0 && !options.suppressAlwaysAllowRule;
@@ -307,7 +305,7 @@ export class Asks {
    * any other server, whatever it is called, is none.
    */
   #engineTool(toolName: string, options: ToolOptions): string | undefined {
-    const server = this.#engine?.name;
+    const server = ownServer(this.#engine)?.name;
     const prefix = `mcp__${server}__`;
     if (server === undefined || !toolName.startsWith(prefix)) return undefined;
     if (options.mcpServer !== undefined && options.mcpServer.name !== server) return undefined;

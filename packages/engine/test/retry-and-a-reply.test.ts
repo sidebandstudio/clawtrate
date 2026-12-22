@@ -176,7 +176,12 @@ async function engine() {
 
   peer.send({ t: "follow", stream: "shell" });
   for (const name of ["Ada", "Bo"]) {
-    const [botId] = await command("bot.create", { name, job: "", agent: "codex" });
+    const [botId] = await command("bot.create", {
+      name,
+      job: "",
+      agent: "codex",
+      permissions: "full",
+    });
     await until(
       peer,
       (frame) =>

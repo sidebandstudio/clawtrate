@@ -56,6 +56,8 @@ const say: ScriptStep = { type: "say", pieces: ["Done."] };
 async function engineWith(agent: "claude" | "codex", connects: boolean, turns: ScriptStep[][]) {
   const home = `${tempDir("tools-shadowed-")}/home`;
   const scripted = new ScriptedAgent({ turns });
+  /** Whether each session's calls are the engine's to ask about, as its program opens. */
+  const atOpen: (boolean | undefined)[] = [];
   const adapter = {
     kind: scripted.kind,
     capabilities: () => scripted.capabilities(),
@@ -81,6 +83,7 @@ async function engineWith(agent: "claude" | "codex", connects: boolean, turns: S
           }),
         }).then((response) => response.text());
       }
+      atOpen.push(input.engineAsks?.own());
       return scripted.openSession(input);
     },
   } as AgentAdapter;
@@ -101,7 +104,9 @@ async function engineWith(agent: "claude" | "codex", connects: boolean, turns: S
       (frame.bots as Frame[]).some((each) => each.id === botId && each.status === "ready"),
   );
   peer.send({ t: "unfollow", stream: "shell" });
-  return { peer, botId };
+  /** The same, as it is known now. */
+  const now = () => scripted.opened.map((input) => input.engineAsks?.own());
+  return { peer, botId, atOpen, now };
 }
 
 /** A new task of the bot, sent `messages` messages, each a turn, once they have all finished. */
@@ -149,6 +154,18 @@ describe.each(PROGRAMS)("another tool server under the engine's name, on %s", (a
     const shown = await run(peer, botId);
     expect(shadowed(shown)).toEqual([]);
     expect(engineTools(shown)).toEqual([{ id: "read", engineTool: "read_task" }]);
+  });
+
+  it(`#4168: a ${program} session's calls are asked about by its program, from the first one on, unless the server they go to is Clawtrate's own`, async () => {
+    const other = await engineWith(agent, false, [[ready, read, say]]);
+    await run(other.peer, other.botId);
+    expect(other.atOpen).toEqual([false]);
+    // Even once a request has come with the session's token.
+    expect(other.now()).toEqual([false]);
+    const own = await engineWith(agent, true, [[ready, read, say]]);
+    await run(own.peer, own.botId);
+    expect(own.atOpen).toEqual([true]);
+    expect(own.now()).toEqual([true]);
   });
 
   it(`#3190: says it once a ${program} session, though the program says so each turn, and again for another session`, async () => {

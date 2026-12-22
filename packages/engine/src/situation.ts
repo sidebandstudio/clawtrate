@@ -83,11 +83,10 @@ export const ASKS_FIRST_TEXT =
   "Before you change anything or run a command that changes something, the person is asked " +
   `first. ${OWN_SETTINGS_RULE}`;
 
-/** And, on Codex, of a declined call of the engine's tools: Codex's reply to one carries no reason. */
+/** And, on Codex, of a call of the engine's tools it says was declined: its reply has no reason. */
 export const CODEX_DECLINED_TEXT =
-  "A declined call to a clawtrate tool may have been refused by Clawtrate without asking anyone, " +
-  "so don't say the person declined it and don't repeat it: check first, with list_routines or " +
-  "the bot's name.";
+  "A call to a clawtrate tool that is declined without a word from Clawtrate may have been " +
+  "refused before anyone was asked, so don't say the person declined it.";
 
 /** What a bot is told of saving what it learns as it works. Every turn pays for these words. */
 export const LEARN_TEXT =

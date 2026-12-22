@@ -128,6 +128,7 @@ test("#3635: the owner allows one bot one ability, sees today's attempts and tur
         name,
         job: "Keeps the week in order.",
         agent: "codex",
+        permissions: "full",
       });
       made.push(ids[0]!);
     }
@@ -358,6 +359,7 @@ async function crowdedDesk(page: Page, count = 35) {
         name,
         job: "Keeps the week in order.",
         agent: "codex",
+        permissions: "full",
       });
       made.push(ids[0]!);
     }

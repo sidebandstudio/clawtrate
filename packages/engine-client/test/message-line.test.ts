@@ -41,7 +41,7 @@ describe("a bot's message to another, on a real engine", () => {
       { agent: { clock: { sleep: () => held } } },
     );
     const me = await peer(server.address);
-    const ada = await bot(me, "Ada");
+    const ada = await bot(me, "Ada", undefined, "full");
     const june = await bot(me, "June");
     // The lists that hold the task the call starts wait here, so the call names it first.
     me.hold.when = (frame) =>
@@ -96,7 +96,7 @@ describe("a bot's message to another, on a real engine", () => {
       [{ type: "say", pieces: ["Thanks."] }],
     ]);
     const me = await peer(server.address);
-    const ada = await bot(me, "Ada");
+    const ada = await bot(me, "Ada", undefined, "full");
     const key = await asked(me, ada, "Ask June");
     const refused = await until(me.client, () =>
       stepsOf(me, key).find((step) => step.status === "failed"),

@@ -101,6 +101,7 @@ export function sendGmail(use: GoogleUse) {
 
   return defineTool({
     name: "send_gmail",
+    ownCard: true,
     description:
       "Asks to send one plain-text email from a connected Google account, if the owner set " +
       "sending Gmail from it to ask first. The person who connected the account sees the exact " +

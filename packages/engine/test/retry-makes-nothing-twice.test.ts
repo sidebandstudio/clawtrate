@@ -97,7 +97,9 @@ async function engine() {
   const read = async (kind: string, payload: Frame) => (await asked("read", kind, payload)).value;
 
   peer.send({ t: "follow", stream: "shell" });
-  const [botId] = await command("bot.create", { name: "Ada", job: "", agent: "codex" });
+  // Nothing here waits for a card: what a call finds is the same whatever its bot asks.
+  const ada = { name: "Ada", job: "", agent: "codex", permissions: "full" };
+  const [botId] = await command("bot.create", ada);
   await until(
     peer,
     (frame) =>

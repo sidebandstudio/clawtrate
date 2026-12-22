@@ -91,30 +91,26 @@ export interface OpenSessionInput {
    * what only the engine knows, such as a bot's current name; undefined leaves the adapter's own.
    */
   readonly engineToolCard?: EngineToolCard;
+  /** With `toolServer`: the calls of its tools the engine asks the person about itself. */
+  readonly engineAsks?: EngineAsks;
 }
 
 /**
- * A card's words for a call of one of the engine's tools, given its name and input, or none; or
- * the engine's refusal of a call it would refuse anyway, which is then refused with no card. `call`
- * is its work item, as for a ticket, from an adapter that knows it by then: the engine can mark one
- * it refuses.
+ * The calls the engine asks the person about itself, as each comes to it, so the adapter lets them
+ * through. The adapter asks about any other as without this.
  */
-export type EngineToolCard = (
-  tool: string,
-  input: Record<string, unknown>,
-  call?: { readonly turnId: string; readonly itemId: string },
-) => string | EngineToolRefusal | undefined;
-
-/** The engine's refusal of a call of one of its tools before any card. */
-export interface EngineToolRefusal {
-  /** Why, in the tool's own words. */
-  readonly refused: string;
+export interface EngineAsks {
+  /** The engine's own tools it does this for, each by its whole name. */
+  readonly tools: readonly string[];
   /**
-   * It holds for the rest of the turn: the tool itself refuses the call if it runs. A program that
-   * can't be told why a call was declined may run it with no card, so the tool says why.
+   * Whether the server the session's program has under the engine's server's name is the engine's
+   * own, as known now. Read at each call: while it isn't, its tools are any other server's.
    */
-  readonly lasting?: true;
+  readonly own: () => boolean;
 }
+
+/** A card's words for a call of one of the engine's tools, given its name and input, or none. */
+export type EngineToolCard = (tool: string, input: Record<string, unknown>) => string | undefined;
 
 export interface NameTaskInput {
   /** What the task is named from. */

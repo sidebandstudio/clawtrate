@@ -1,6 +1,6 @@
-// A bot opens an agent's own sign-in page with the engine's sign_in_agent, through the app: its row
-// waits for the person, the line says it once they signed in, Stop closes the page, and an app on
-// another computer can't open one. The engine (accounts-engine.ts) runs scripted agents; the
+// A bot opens an agent's own sign-in page with the engine's sign_in_agent, through the app: the
+// person allows its card, its row waits for them, the line says it once they signed in, Stop closes
+// the page, and an app on another computer can't open one. The engine (accounts-engine.ts) runs scripted agents; the
 // sign-in is a stand-in that opens nothing, and nothing is signed in for real.
 
 import { expect, test, type Page } from "@playwright/test";
@@ -72,6 +72,14 @@ test("#4127: a bot opens Codex's sign-in from its chat, waits for the person, an
     await botRow(page, "Ostrel").click();
     const line = page.getByTestId("engine-line");
     const waiting = page.getByText("Waiting for you to sign in to Codex", { exact: true }).first();
+    // The bot asks before changes: nothing opens until the person allows its card.
+    const allow = async () => {
+      const opened = engine.here.length;
+      const card = page.locator('[data-testid="approval-card"][data-state="pending"]');
+      await expect(card).toContainText("Open Codex's sign-in page on this computer");
+      expect(engine.here).toHaveLength(opened);
+      await card.getByRole("button", { name: "Allow", exact: true }).click();
+    };
 
     // Asked from an app on another computer, paired by a code: refused, and nothing opens.
     await engine.openPaired(second);
@@ -86,6 +94,7 @@ test("#4127: a bot opens Codex's sign-in from its chat, waits for the person, an
 
     // Asked here: the page opens once and the bot waits. Stop ends the sign-in itself.
     await send(page, ASK);
+    await allow();
     await expect(waiting).toBeVisible();
     await expect.poll(() => engine.here.length).toBe(1);
     expect(engine.here[0]!.args).toEqual(["login"]);
@@ -96,6 +105,7 @@ test("#4127: a bot opens Codex's sign-in from its chat, waits for the person, an
 
     // Asked again, and the person signs in: the bot is told, and the chat has its line.
     await send(page, ASK);
+    await allow();
     await expect(waiting).toBeVisible();
     await expect.poll(() => engine.here.length).toBe(2);
     await expect(line).toHaveCount(0);

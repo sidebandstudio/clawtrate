@@ -126,6 +126,9 @@ const refusal = (shown: Frame, id: string) =>
 /** Every reply of the bot's, in order. */
 const replies = (shown: Frame) =>
   (shown.messages as Frame[]).filter((each) => each.role === "bot").map((each) => each.text);
+/** The card that waits for an answer. */
+const openCard = (shown: Frame) =>
+  (shown.requests as Frame[]).find((request) => request.status === "open");
 /** The task's own lines of a sign-in, in order. */
 const lines = (shown: Frame) =>
   (shown.messages as Frame[])
@@ -197,6 +200,8 @@ async function engineWith(
   options: {
     stand?: ReturnType<typeof standIn>;
     log?: (line: string) => void;
+    /** What the bots are made with besides, in place of Claude Code and working without asking. */
+    bot?: Frame;
   } = {},
 ) {
   const { stand = standIn(), log } = options;
@@ -250,7 +255,7 @@ async function engineWith(
   onTestFinished(() => engine.close());
   const peer = await owner(engine.port);
   const newBot = async (name: string) => {
-    const bot = { name, job: "Plans.", agent: "claude", permissions: "full" };
+    const bot = { name, job: "Plans.", agent: "claude", permissions: "full", ...options.bot };
     const id = madeBy(await send(peer, "command", "bot.create", bot));
     const ready = (each: Frame) => each.id === id && each.status === "ready";
     while (!((await shellOf(peer)).bots as Frame[]).some(ready))
@@ -845,7 +850,7 @@ describe("#4127: a sign-in that didn't finish is a failed card with its reason",
 });
 
 describe("#4127: a refusal before the card", () => {
-  it("#4127: one that lasts can't turn into a run: the tool refuses the call itself for the rest of the turn", async () => {
+  it("#4127: one that holds for the rest of the turn is the tool's own too, whatever joins the turn", async () => {
     const record = testRecord();
     onTestFinished(() => record.close());
     const taskId = taskIdOf(createTask(record));
@@ -881,7 +886,7 @@ describe("#4127: a refusal before the card", () => {
       }) as ToolContext;
     /** The call is refused before its card for the rest of the turn, and by the tool as it runs. */
     const lasts = async (agent: string, context: ToolContext, refused: string) => {
-      expect(signInAgent.refusal!({ agent }, context)).toEqual({ refused, lasting: true });
+      expect(signInAgent.refusal!({ agent }, context)).toBe(refused);
       await expect(async () => signInAgent.run({ agent }, context)).rejects.toThrow(
         new ToolRefusal(refused),
       );
@@ -908,11 +913,9 @@ describe("#4127: a refusal before the card", () => {
     expect(opened).toBe(1);
     await lasts("codex", contextOf(second), SIGN_IN_WORDS.endedThisTurn("Codex"));
     expect(opened).toBe(1);
-    // A turn that is over asks nothing either, but that isn't said to last.
+    // A turn that is over asks nothing either.
     commit("turn.end", { turnId: second, status: "finished" });
-    expect(signInAgent.refusal!({ agent: "codex" }, contextOf(second))).toEqual({
-      refused: NOT_THE_OWNER,
-    });
+    expect(signInAgent.refusal!({ agent: "codex" }, contextOf(second))).toBe(NOT_THE_OWNER);
   });
 
   it("#4127: a page the person closed doesn't open again in that turn after its session was replaced", async () => {
@@ -976,7 +979,6 @@ describe("#4127: a refusal before the card", () => {
     first.revoke();
     const second = session();
     const refused = SIGN_IN_WORDS.endedThisTurn("Codex");
-    expect(second.card!("sign_in_agent", { agent: "codex" })).toEqual({ refused, lasting: true });
     expect(await call(second)).toBe(refused);
     expect(opened).toBe(1);
     // The next turn may open it.
@@ -1017,22 +1019,68 @@ describe("#4127: a refusal before the card", () => {
 
 describe("#4127: what the sign-in shows stays on its page", () => {
   it("#4127: a bot that asks first has a card that names the agent, and none for a call that will be refused", async () => {
-    // The turn waits on a question, so what its session was given can be asked while it runs.
-    const e = await engineWith({ [ASK]: [tool("ask", "ask_question", { question: "Now?" })] });
+    const calls = [
+      signIn("kiro", "kiro"),
+      signIn("other", "someone"),
+      signIn("sign"),
+      signIn("again"),
+    ];
+    const e = await engineWith({ [ASK]: calls }, { bot: { permissions: "ask" } });
     const device = await e.pairDevice();
     await e.say(ASK);
-    await e.when((shown) => (shown.requests as Frame[]).length > 0);
-    const card = (agent: string) => e.opened.at(-1)!.engineToolCard?.("sign_in_agent", { agent });
-    expect(card("codex")).toBe("Open Codex's sign-in page on this computer");
+    let shown = await e.when((each) => openCard(each) !== undefined);
     // One the person signs in to in Terminal, and one that isn't there, ask for nothing.
-    expect(card("kiro")).toEqual({ refused: SIGN_IN_WORDS.inTerminal("Kiro"), lasting: true });
-    expect(card("someone")).toEqual({ refused: SIGN_IN_WORDS.noAgent, lasting: true });
-    // A device's words have joined: refused from now on, without a card.
+    expect(refusal(shown, "kiro")).toBe(SIGN_IN_WORDS.inTerminal("Kiro"));
+    expect(refusal(shown, "other")).toBe(SIGN_IN_WORDS.noAgent);
+    expect(shown.requests).toMatchObject([
+      { status: "open", prompt: "Open Codex's sign-in page on this computer" },
+    ]);
+    // A device's words join while the card is up: refused from now on, after the yes and with no
+    // other card.
     await e.say("Go ahead", { by: device });
-    expect(card("codex")).toEqual({ refused: NOT_THE_OWNER, lasting: true });
-    await e.stop();
-    await e.ended(1);
+    const { turnId, id: requestId } = openCard(shown)!;
+    const yes = { turnId, requestId, answer: { optionId: "allow_once" } };
+    expect(await send(e.peer, "command", "request.answer", yes)).toMatchObject({ ok: true });
+    shown = await e.ended(1);
+    expect(refusal(shown, "sign")).toBe(NOT_THE_OWNER);
+    expect(refusal(shown, "again")).toBe(NOT_THE_OWNER);
+    expect(shown.requests).toHaveLength(1);
+    expect(e.stand.launches).toEqual([]);
   });
+
+  it.each([
+    ["Claude Code", { agent: "claude" }],
+    ["Codex", { agent: "codex" }],
+    ["OpenCode", { agent: "opencode", model: "model-1" }],
+  ])(
+    "#4168: a bot on %s that asks first has one card for a sign-in, and only the owner allows it",
+    async (_agent, runsOn) => {
+      const stand = standIn();
+      stand.place("opencode");
+      stand.looks = { claude: SIGNED_IN, codex: SIGNED_IN, opencode: SIGNED_IN };
+      const bot = { permissions: "ask", ...runsOn };
+      const e = await engineWith({ [ASK]: [signIn("sign")] }, { stand, bot });
+      const device = await e.pairDevice();
+      await e.say(ASK);
+      const up = openCard(await e.when((shown) => openCard(shown) !== undefined))!;
+      expect(up).toMatchObject({
+        kind: "approval",
+        prompt: SIGN_IN_WORDS.card("Codex"),
+        ownerOnly: true,
+      });
+      const allow = { turnId: up.turnId, requestId: up.id, answer: { optionId: "allow_once" } };
+      expect(await send(device, "command", "request.answer", allow)).toMatchObject({
+        ok: false,
+        reason: "not allowed",
+      });
+      // It still waits for the owner, whose yes lets the call run.
+      expect(openCard(await e.when(() => true))).toMatchObject({ id: up.id });
+      expect(await send(e.peer, "command", "request.answer", allow)).toMatchObject({ ok: true });
+      const shown = await e.ended(1);
+      expect(replies(shown)).toEqual(["Codex was already signed in."]);
+      expect(shown.requests).toHaveLength(1);
+    },
+  );
 
   it("#4127: nothing a sign-in prints reaches the chat, the bot, the record or the log", async () => {
     const secrets = [

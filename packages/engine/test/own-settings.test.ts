@@ -359,8 +359,9 @@ describe("#4094: a bot changes its own settings from its chat", () => {
     expect(
       (shown.messages as Frame[]).filter((each) => each.role === "bot").map((each) => each.text),
     ).toEqual([
-      "Ask before changes is on, from your next run. For the rest of this one, ask the person " +
-        "with ask_question before you change anything.",
+      "Ask before changes is on. Clawtrate's own changes ask from your next call. Your program's " +
+        "own changes and commands ask from your next run; until then, ask the person with " +
+        "ask_question before you make one.",
       "Ask before changes is already on.",
     ]);
     expect(shown.requests).toEqual([]);

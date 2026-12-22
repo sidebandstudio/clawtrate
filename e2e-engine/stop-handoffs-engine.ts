@@ -313,9 +313,9 @@ export async function startStopEngine() {
       waiting: (name: HoldName) => holds.get(PAUSE_MS[name])?.waiting ?? 0,
       /** Lets every pause waiting on the hold go on; a later pause waits again. */
       letGo,
-      /** A ready bot named `name`, made as New bot makes one; its id. */
+      /** A ready bot named `name` that works without asking; its id. */
       async bot(name: string) {
-        const id = await seedBot(url, name);
+        const id = await seedBot(url, name, "full");
         await expect
           .poll(() => wire.shell()?.bots.find((bot) => bot.id === id)?.status)
           .toBe("ready");

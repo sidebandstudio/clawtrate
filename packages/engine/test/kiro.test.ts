@@ -292,6 +292,7 @@ describe("Kiro, offered", () => {
     expect(opened[0]).toMatchObject({ model: "auto", fast: false });
     // Kiro asks as its own settings say: no mode, and the bot is not told it asks first.
     expect(opened[0]!.permissionMode).toBeUndefined();
+    expect(opened[0]).not.toHaveProperty("engineAsks");
     expect(opened[0]!.instructions).toContain("Helps.");
     expect(opened[0]!.instructions).not.toContain(ASKS_FIRST_TEXT);
     // Kiro reads its folder's AGENTS.md itself: the engine doesn't hand it a second time.

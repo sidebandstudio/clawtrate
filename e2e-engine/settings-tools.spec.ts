@@ -48,6 +48,7 @@ test("#4093: a bot lists the subscriptions, moves itself to one with Undo, and r
       model: "default",
       effort: null,
       job: "Keeps the notes.",
+      permissions: "full",
       stamp: { gatewayId: connection.gatewayId, target: connection.target },
     }));
     await botRow(page, "Ostrel").click();
