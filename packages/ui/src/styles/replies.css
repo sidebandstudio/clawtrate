@@ -751,3 +751,20 @@
     animation: none;
   }
 }
+
+/* Under an answer that names a row or a page of the file its question quoted: one button that
+   opens the file there, or the line that says the file is no longer here (#3880). */
+.cited-place {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 640px;
+  margin: 4px 0 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.cited-place .button svg {
+  width: 14px;
+  height: 14px;
+}

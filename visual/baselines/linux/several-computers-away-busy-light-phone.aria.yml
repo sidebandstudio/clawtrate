@@ -1,0 +1,10 @@
+- status
+- region "box":
+  - button "Back to Computers"
+  - heading "box" [level=3]
+  - text: Over SSH Not connected
+  - button "Connect again"
+  - button "Remove Clawtrate from box…"
+  - alert: A computer is being added or removed. Try again when that's done.
+  - status
+- status

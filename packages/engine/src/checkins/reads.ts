@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { headSequence, prunedThrough } from "../log.ts";
 import { cutAtWord } from "../tasks/commands.ts";
 import { afterValues, paging, PREVIEW_MAX_CHARS } from "../tasks/state.ts";
 import type { Payload, Reader } from "../types.ts";
@@ -38,6 +39,12 @@ const listed = (checkIn: CheckIn): ShownCheckIn => {
 };
 
 const oneLine = (value: string): string => value.replace(/\s+/g, " ").trim();
+
+/** A check-in's row as a list gives it, its text cut to a preview. */
+const inList = (row: Record<string, unknown>): ListedCheckIn => {
+  const { text: whole, ...rest } = listed(toCheckIn(row));
+  return { ...rest, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
+};
 
 /** A turn's status as a run tells it: a queued turn is still under way. */
 const STATES: Record<string, RunTurn["state"]> = {
@@ -134,13 +141,45 @@ export const CHECKIN_READERS: Record<string, Reader> = {
          ORDER BY created_at, id LIMIT ?`,
       )
       .all(botId, botId, ...afterValues(pages.after), pages.limit + 1);
-    const checkIns = rows.slice(0, pages.limit).map((row): ListedCheckIn => {
-      const { text: whole, ...rest } = listed(toCheckIn(row));
-      return { ...rest, preview: cutAtWord(oneLine(whole), PREVIEW_MAX_CHARS) };
-    });
+    const checkIns = rows.slice(0, pages.limit).map(inList);
     const last = checkIns.at(-1);
     const more = rows.length > pages.limit && last !== undefined;
     return { value: { checkIns, next: more ? { at: last.createdAt, id: last.id } : null } };
+  },
+
+  /**
+   * `list_routines`', never in the scope table: the record's last sequence now, `head`, and with
+   * `after`, the place a list stopped at, and `since`, `head` as it was then, what a page after
+   * that place leaves out: the bot's check-ins made or put back since that sort at or before it, in
+   * the order they came, each with the sequence it came at. Refused once an event since then is no
+   * longer kept.
+   */
+  "checkins.joined"(db, payload) {
+    const botId = text(payload, "botId");
+    const { since = null } = payload;
+    const pages = paging({ after: payload.after ?? null });
+    if (botId === undefined || pages === undefined) return { refused: "Bad read." };
+    const head = headSequence(db);
+    const { after } = pages;
+    if (after === null || since === null) return { value: { head, joined: [] } };
+    if (!Number.isSafeInteger(since) || (since as number) > head) return { refused: "Bad read." };
+    if ((since as number) < prunedThrough(db)) return { refused: "That is no longer kept." };
+    const rows = db
+      .prepare(
+        `SELECT check_ins.*, came.sequence AS came_at FROM (
+           SELECT MAX(sequence) AS sequence, CASE kind
+               WHEN 'checkin.created' THEN json_extract(payload_json, '$.checkIn.id')
+               ELSE json_extract(payload_json, '$.checkInId') END AS id
+           FROM events
+           WHERE sequence > ? AND kind IN ('checkin.created', 'checkin.restored') GROUP BY id
+         ) AS came JOIN check_ins ON check_ins.id = came.id
+         WHERE bot_id = ? AND removed_at IS NULL
+           AND (created_at < ? OR (created_at = ? AND check_ins.id <= ?))
+         ORDER BY came.sequence`,
+      )
+      .all(since as number, botId, after.at, after.at, after.id);
+    const joined = rows.map((row) => ({ at: Number(row.came_at), checkIn: inList(row) }));
+    return { value: { head, joined } };
   },
 
   /** One check-in whole. */

@@ -15,12 +15,14 @@ import {
   missingFolderWords,
   NOT_OFFERED_LINE,
   NOT_ONE_LINE,
+  SETTING_UNDO_UNFINISHED,
   type BotCommand,
   type BotCommands,
   type BotReferences,
   type ContextPart,
   type ReferenceOrigin,
   type FolderFilePiece,
+  type RefusalKind,
   type TaskChangedFile,
   type TurnContext,
 } from "../wire/frames.ts";
@@ -60,12 +62,13 @@ import {
 import { worksElsewhere } from "./bot.ts";
 import { asMessage, BotError } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
-import { undoSetting } from "./own-settings.ts";
+import { undoSetting, UndoUnfinished } from "./own-settings.ts";
 import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
 import { isSkillName } from "./skills.ts";
 import {
   addReferenceFile,
+  copiedFiles,
   foldedName,
   readReferenceFile,
   REFERENCE_FILES_MAX,
@@ -158,6 +161,7 @@ export function botEffectHandlers(
   };
   const handlers: Record<string, EffectHandler> = {
     "bot.create": report("create", (payload) => {
+      const copyOf = typeof payload.copyOf === "string" ? payload.copyOf : undefined;
       const bot =
         madeBefore(botsRoot, payload) ??
         createBot(botsRoot, {
@@ -170,7 +174,9 @@ export function botEffectHandlers(
             instructionsFrom: payload.instructionsFrom,
           }),
           ...(typeof payload.soul === "string" && { soul: payload.soul }),
-          ...(typeof payload.copyOf === "string" && { copyOf: payload.copyOf }),
+          // A copy gets the files the person gave the source, as the record has them now, that the
+          // source still has.
+          ...(copyOf !== undefined && { copyOf, references: record.referencesGiven(copyOf) }),
           agent: payload.agent as Bot["agent"],
           // A copy's picture is its source's, read with its files.
           picture: payload.copyOf === undefined ? pictureInput(payload.picture) : null,
@@ -180,7 +186,14 @@ export function botEffectHandlers(
           permissions: payload.permissions as Bot["permissions"],
           at: payload.createdAt as number,
         });
-      return { bot };
+      if (copyOf === undefined) return { bot };
+      // Given from when the copy was made: what its own folder holds, so its list and its files
+      // always match, also for one made before the engine stopped.
+      const references = copiedFiles(join(botsRoot, bot.id)).map((file) => ({
+        ...file,
+        addedAt: bot.createdAt,
+      }));
+      return { bot, ...(references.length > 0 && { references }) };
     }),
     "bot.move": report("create", (payload) => ({
       bot: moveBot(botsRoot, text(payload, "from"), text(payload, "botId")),
@@ -416,7 +429,9 @@ export const isReady = (record: EngineRecord, botId: string): boolean =>
   record.view((state) => state.bot(botId)?.status === "ready");
 
 /** Answers one direct request, a read or a call, at once: its value, or why it was refused. */
-export type DirectRequest = (payload: Payload) => { value: unknown } | { refused: string };
+export type DirectRequest = (
+  payload: Payload,
+) => { value: unknown } | { refused: string; kind?: RefusalKind };
 
 /** The one reason given for a bot that cannot be read or written, whatever is on disk. */
 const NO_SUCH_BOT = "No such bot.";
@@ -457,7 +472,10 @@ function aboutReadyBot(
 }
 
 /** Why the file work refused, as a request's answer; any other failure is thrown again. */
-function refusalOf(error: unknown): { refused: string } {
+function refusalOf(error: unknown): { refused: string; kind?: RefusalKind } {
+  if (error instanceof UndoUnfinished) {
+    return { refused: SETTING_UNDO_UNFINISHED, kind: "undo-unfinished" };
+  }
   if (!(error instanceof BotError)) throw error;
   return { refused: error.code === "changed" ? "stale" : sentence(error.message) };
 }

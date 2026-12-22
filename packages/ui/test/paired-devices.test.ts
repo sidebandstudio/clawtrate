@@ -142,6 +142,7 @@ describe("where Paired devices is drawn", () => {
           other: connection.otherComputer ?? null,
           onDetails: null,
           onRemove: () => {},
+          onConnectAgain: () => {},
           onClose: () => {},
           phoneAsk: 0,
           onPhoneAsked: () => {},

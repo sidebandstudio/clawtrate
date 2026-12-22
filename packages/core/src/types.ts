@@ -693,6 +693,8 @@ export type ChatFile = {
   artifactId: string | null;
   /** The earlier file this one updates, when the engine names it. */
   updates?: string;
+  /** For a page's revision, the page's first version, when the engine names it. */
+  page?: string;
   name: string;
   mimeType: string | null;
   sizeBytes: number | null;
@@ -877,10 +879,10 @@ export type TranscriptItem = {
   /** A missed run keeps its system text in blocks for readers that don't format it. */
   missedRun?: MissedRun;
   /**
-   * On the engine, a bot's message, or a person's answer to its question, that came after some of
-   * its turn's calls: the last of them, by its call id. History draws the calls up to it before the
-   * message, where the engine's record places them. Absent when no call came first, or where the
-   * message came is not known.
+   * On the engine, a bot's message, a person's answer to its question, or a person's steer, that
+   * came after some of its turn's calls: the last of them, by its call id. History draws the calls
+   * up to it before the message, where the engine's record places them. Absent when no call came
+   * first, or where the message came is not known.
    */
   followsCall?: string;
   /**
@@ -1310,6 +1312,12 @@ export type AgentSignInStart =
   | { result: "failed"; reason: string };
 
 /**
+ * A routine's kind of schedule, as its line names a change of it: `once`, `every` so many minutes,
+ * `days`, one time of day on set days of the week, or `cron`, any other cron expression.
+ */
+export type RoutineScheduleKind = "once" | "every" | "days" | "cron";
+
+/**
  * A line the engine wrote in a task: `skill-left`, something in a place of the bot's skills left as
  * it was (`in-the-way` at a skill's name, or the `place` itself), with the path in the bot's
  * folder; `skills-left`, how many more a turn left than it named; `bot-made`, the task's bot made
@@ -1353,6 +1361,7 @@ export type EngineLine =
    * `paused` or `resumed` it, changed its `schedule` or its `message`, or `removed` it.
    * `undoRoutineChange` naming the line's message, `messageId`, puts it back while the change is
    * still the routine's last; a removed one only until `until`. `undone` once the record says so.
+   * `kinds`, on a change of its schedule that changed its kind: the kind it had and has now.
    */
   | {
       kind: "routine-changed";
@@ -1361,6 +1370,7 @@ export type EngineLine =
       name: string;
       change: "paused" | "resumed" | "schedule" | "message" | "removed";
       until?: number;
+      kinds?: { from: RoutineScheduleKind; to: RoutineScheduleKind };
       undone: boolean;
     }
   /**
@@ -1432,6 +1442,21 @@ export type EngineLine =
       setting: "job" | "instructions" | "asking";
       job?: string;
       jobCut?: boolean;
+      undone: boolean;
+    }
+  /**
+   * `run-setting-changed`: the task's bot changed how hard it thinks (`effort`), from the level
+   * the effort menu showed then (`from`) to `to`, or turned its own fast mode off (`fast`, with
+   * neither); `undoRunSetting` naming `changeId` puts back what was there. `undone` once the
+   * record says so.
+   */
+  | {
+      kind: "run-setting-changed";
+      botId: string;
+      changeId: string;
+      setting: "effort" | "fast";
+      from?: string;
+      to?: string;
       undone: boolean;
     };
 

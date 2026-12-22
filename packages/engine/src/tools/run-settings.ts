@@ -1,0 +1,119 @@
+// The tools a bot changes its own effort and fast mode with (#3873), each with the write its
+// settings make (`bots/run-settings.ts`), said in a line with Undo, then read back. Both change
+// only the bot itself, from its next run. `set_fast_mode` turns fast mode off and never on: on
+// uses the person's plan faster, and only the person turns it on, with its switch.
+import { z } from "zod";
+import { modelOf } from "../bots/run-settings.ts";
+import { effortOn } from "../agents/models.ts";
+import { isOffered, MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
+import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
+
+const NOT_READY = "Your settings can't be changed now. Nothing was changed.";
+const NOT_SAVED = "Your settings could not be saved. Nothing was changed.";
+/** When a change takes hold: a run keeps the effort and speed it started with. */
+const NEXT_RUN = "It holds from your next run; this one keeps what it started with.";
+
+/** The bot, its model as its list has it, and the calling task: refused unless it is ready. */
+function own(context: ToolContext) {
+  const found = context.record.view((state) => {
+    const bot = state.bot(context.botId);
+    const task = state.task(context.taskId);
+    return bot && task && { bot, task, model: modelOf(state, bot) };
+  });
+  if (found?.bot.status !== "ready" || !isOffered(found.bot.agent)) return refuse(NOT_READY);
+  return found;
+}
+
+/** Commits the bot's own change, or refuses in the engine's words. */
+function commit(context: ToolContext, payload: Record<string, unknown>): void {
+  const { botId, taskId } = context;
+  const result = context.commit("bot.run-setting.change", { botId, taskId, ...payload });
+  if (result.receipt.status === "refused") refuse(result.receipt.error ?? NOT_SAVED);
+}
+
+export const setEffort = defineTool({
+  name: "set_effort",
+  description:
+    "Changes your own effort, how hard you think, as the effort menu in your settings does: up " +
+    "or down, to one of the levels your model offers. Higher uses the person's plan faster. The " +
+    "task shows a line saying you changed it, and the person can undo it. It holds from your next " +
+    "run, and not in a task that has its own effort. Returns your effort as it is saved now, read " +
+    "back after the change, or why nothing was changed.",
+  input: {
+    effort: z
+      .string()
+      .max(MODEL_TEXT_MAX_CHARS)
+      .describe("One of the levels your model offers, such as low, medium or high."),
+  },
+  run({ effort }, context) {
+    const { bot, task, model } = own(context);
+    const offered = model?.efforts ?? [];
+    if (offered.length === 0) {
+      return refuse("Your model doesn't offer a choice of effort. Nothing was changed.");
+    }
+    if (!offered.includes(effort)) {
+      return refuse(
+        `Your model doesn't offer that effort. It offers: ${offered.join(", ")}. Nothing was changed.`,
+      );
+    }
+    if (bot.effort === effort) return `Your effort is already ${effort}. Nothing was changed.`;
+    if (effortOn(model, bot.effort) === effort) {
+      return (
+        "None of your model's levels is set for you, so it uses its own, which your settings show " +
+        `as ${effort}. Nothing was changed.`
+      );
+    }
+    commit(context, { setting: "effort", effort });
+    const now = context.record.view((state) => state.bot(context.botId)?.effort ?? null);
+    if (now !== effort) return `Your effort is ${now ?? "not set"} now, not ${effort}.`;
+    // A task's own effort is its turns', over the bot's (`choiceFor` in `turns/runner.ts`).
+    const here =
+      task.effort === null
+        ? NEXT_RUN
+        : `This task has its own effort, ${task.effort}, which it keeps: the change holds in your ` +
+          "other tasks and new ones, from their next run.";
+    return `Your effort is now ${now}. ${here}`;
+  },
+});
+
+export const setFastMode = defineTool({
+  name: "set_fast_mode",
+  description:
+    "Turns your own fast mode off, as the switch in your settings does, so you use less of the " +
+    "person's plan. Only the person can turn it on, with its switch in your settings: with on " +
+    "set to true this changes nothing. The task shows a line saying you turned it off, and the " +
+    "person can undo it. It holds from your next run, and not in a task that has its own choice " +
+    "of fast mode. Returns whether it is on now, read back after the change, or why nothing was " +
+    "changed.",
+  input: {
+    on: z.boolean().describe("false to turn your fast mode off. Only the person can turn it on."),
+  },
+  run({ on }, context) {
+    const { bot, task, model } = own(context);
+    if (on) {
+      // On another computer its program there says whether it runs fast (`choiceFor` in
+      // `turns/runner.ts`), whatever this engine's list says.
+      const runsFast = context.elsewhere === true || model?.fast === true;
+      if (bot.fast && runsFast) return "Fast mode is already on. Nothing was changed.";
+      return refuse(
+        "Only the person can turn fast mode on, with its switch in your settings. Nothing was " +
+          "changed.",
+      );
+    }
+    // Off is written whatever the bot's own model: a task with a model of its own takes fast mode
+    // from the bot.
+    if (!bot.fast) return "Fast mode is already off. Nothing was changed.";
+    commit(context, { setting: "fast" });
+    const now = context.record.view((state) => state.bot(context.botId)?.fast);
+    if (now !== false) return "Fast mode is still on.";
+    const here =
+      task.fast === null
+        ? NEXT_RUN
+        : `This task has its own choice, fast mode ${task.fast ? "on" : "off"}, which it keeps: ` +
+          "the change holds in your other tasks and new ones, from their next run.";
+    return `Fast mode is off. ${here}`;
+  },
+});
+
+/** The tools of a bot's own effort and fast mode, each an action of its settings. */
+export const RUN_SETTING_TOOLS: readonly Tool[] = [setEffort, setFastMode];

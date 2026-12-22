@@ -4,8 +4,9 @@
 // (script-engine.ts): a message "Routine tool <tool> <input>" has it call that tool, then say what
 // the call found. What the engine keeps is read as the Routines page reads it.
 import { expect, test, type Page } from "@playwright/test";
-import type { Routine } from "../packages/core/src/index.ts";
-import { schedule, seedBot, seedCommand, seedRoutine } from "./seed.ts";
+import type { Routine, RoutineWrite } from "../packages/core/src/index.ts";
+import { openTask } from "./handed.ts";
+import { schedule, seedBot, seedCommand, seedRoutine, seedTask } from "./seed.ts";
 import { SAID, startScriptEngine, type ScriptEngine } from "./script-engine.ts";
 
 let own: ScriptEngine;
@@ -154,3 +155,112 @@ test("#4118: a bot lists, pauses, resumes, reschedules, rewords and removes its 
   await expect(lines).toHaveCount(6);
   await expect(lines.getByRole("button", { name: "Undo" })).toHaveCount(0);
 });
+
+/** Asks the bot to call `tool` from the open task, and waits for what it says it found. */
+function asker(page: Page) {
+  const field = page.getByTestId("composer-input");
+  let said = 0;
+  return async (tool: string, input: Record<string, unknown>) => {
+    await field.fill(`Routine tool ${tool} ${JSON.stringify(input)}`);
+    await field.press("Enter");
+    said += 1;
+    await expect(replies(page)).toHaveCount(said);
+    return replies(page).nth(said - 1);
+  };
+}
+
+/** A brief routine of `botId` for its chat `taskId`, made as Turn on makes one. */
+async function briefIn(botId: string, taskId: string, name: string): Promise<Routine> {
+  const made = await seedCommand<RoutineWrite>(own.url, (stamp) => ({
+    type: "createBriefRoutine",
+    stamp,
+    input: {
+      botId,
+      taskId,
+      name,
+      text: "Write my brief.",
+      schedule: schedule({ kind: "cron", expr: "0 8 * * 1-5", tz: "Europe/Berlin" }),
+      target: "other",
+      reads: [{ kind: "tasks" }],
+      deliver: { chat: true, phone: false },
+    },
+  }));
+  if (made.status !== "saved") throw new Error(`no brief routine: ${JSON.stringify(made)}`);
+  return made.routine;
+}
+
+for (const [width, height, bot] of [
+  [1440, 900, "Petrel"],
+  [390, 844, "Fulmar"],
+] as const) {
+  test(`#4168: a refused Undo says what to delete first and keeps Undo, which puts the routine back once that is deleted, at ${width}`, async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const botId = await seedBot(own.url, bot);
+    const chat = await seedTask(own.url, botId, "Mornings");
+    const first = await briefIn(botId, chat, "Weekday brief");
+    await openTask(page, own.url, bot, "Mornings");
+    await page.setViewportSize({ width, height });
+    const ask = asker(page);
+    await ask("remove_routine", { routine_id: first.id });
+    const line = transcript(page).getByTestId("engine-line");
+    await expect(line.getByRole("status")).toHaveText(
+      `${bot} removed the routine “Weekday brief”.`,
+    );
+
+    // Another brief made for the same chat since: Undo is refused, says what to do, and stays.
+    const second = await briefIn(botId, chat, "Second brief");
+    await line.getByRole("button", { name: "Undo" }).click();
+    await expect(line.getByRole("status")).toHaveText(
+      `${bot} removed the routine “Weekday brief”. Undo didn't go through: The chat its briefs go ` +
+        "to has another brief routine now, “Second brief”. Delete that one, and Undo works again. " +
+        "A removed routine can be put back for an hour.",
+    );
+    await expect(line.getByRole("button")).toHaveText(["Undo"]);
+    expect(await read(first.id)).toBeNull();
+
+    // Deleted, as the person does on Routines: Undo puts the first one back.
+    const removed = await seedCommand<{ status: string }>(own.url, (stamp, state) => ({
+      type: "removeRoutine",
+      id: second.id,
+      stamp,
+      listedOn: state.connection.hello,
+    }));
+    expect(removed.status).toBe("removed");
+    await line.getByRole("button", { name: "Undo" }).click();
+    await expect(line.getByRole("status")).toHaveText("“Weekday brief” is back.");
+    await expect(line.getByRole("button")).toHaveCount(0);
+    expect(await read(first.id)).toMatchObject({ id: first.id, name: "Weekday brief" });
+  });
+
+  test(`#4168: a change of schedule that changes its kind says so in its line, at ${width}`, async ({
+    page,
+  }) => {
+    const name = `${bot} Two`;
+    const botId = await seedBot(own.url, name);
+    const routine = await seedRoutine(own.url, {
+      botId,
+      name: "Harbour tide",
+      text: "Check the tide tables.",
+      schedule: schedule({ kind: "every", everyMs: 30 * 60_000 }),
+    });
+    await page.goto(own.url);
+    await page
+      .getByTestId("bot-list")
+      .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
+      .click();
+    await page.setViewportSize({ width, height });
+    await asker(page)("change_routine_schedule", {
+      routine_id: routine.id,
+      days: ["monday", "thursday"],
+      time: "07:30",
+      time_zone: "Europe/Berlin",
+    });
+    await expect(transcript(page).getByTestId("engine-line").getByRole("status")).toHaveText(
+      `${name} changed when the routine “Harbour tide” runs: now on set days each week, instead ` +
+        "of at a set interval.",
+    );
+    expect((await read(routine.id))?.schedule).toMatchObject({ expr: "30 7 * * 1,4" });
+  });
+}

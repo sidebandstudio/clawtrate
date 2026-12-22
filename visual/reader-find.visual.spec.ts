@@ -5,7 +5,16 @@
 // kinds neither is offered for. The scene is apps/desktop/src/fixture/bot-files.ts, all made up.
 import { test, type Page } from "@playwright/test";
 import { READ_NOTES, READ_SCRIPT, LIMITS_NOTES } from "../apps/desktop/src/fixture/bot-files.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pressRowSettled,
+  settle,
+  settleRow,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -24,9 +33,14 @@ const count = (page: Page) => reader(page).getByTestId("reader-find").getByRole(
 const wrapLines = (page: Page) => reader(page).getByRole("button", { name: "Wrap lines" });
 
 /** Open `name` in the pane and wait for its body, coloured when it is code. */
-async function show(page: Page, name: string, body: string, coloured = false) {
-  await opener(page, name).scrollIntoViewIfNeeded();
-  await opener(page, name).click();
+async function show(
+  page: Page,
+  name: string,
+  body: string,
+  coloured = false,
+  block: "center" | "end" = "center",
+) {
+  await pressRowSettled(opener(page, name), block);
   await expect(reader(page)).toHaveAttribute("data-state", "content");
   await expect(reader(page)).toHaveAttribute("data-body", body);
   if (coloured) await expect(reader(page).locator(".code-view[data-highlighted]")).toBeVisible();
@@ -96,7 +110,9 @@ for (const size of [WIDE, PHONE]) {
       page,
     }) => {
       await open(page);
-      await show(page, "trip-notes.txt", "code");
+      // At the foot of the view, the end is more than a screen below: "Jump to latest" shows.
+      await show(page, "trip-notes.txt", "code", false, "end");
+      await expect(page.getByTestId("jump-latest")).toBeVisible();
       await expect(wrapLines(page)).toHaveAttribute("aria-pressed", "false");
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await still(page);
@@ -129,6 +145,28 @@ test.describe("reader find light 1440", () => {
 
 test.describe("reader find behaviour", () => {
   test.use({ ...contextFor(WIDE, "dark"), permissions: ["clipboard-read", "clipboard-write"] });
+
+  test("#4262: a file's row is left as far from the end whether or not the preview above it had loaded", async ({
+    page,
+  }) => {
+    const transcript = page.getByTestId("transcript");
+    const script = transcript.getByTestId("handed-code").last();
+    const below = async (loadedFirst: boolean) => {
+      await open(page);
+      if (loadedFirst) {
+        await settleRow(script);
+        await expect(script).toHaveAttribute("data-state", "shown");
+        await transcript.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+      }
+      await settleRow(opener(page, "trip-notes.txt"), "end");
+      await expect(page.getByTestId("jump-latest")).toBeVisible();
+      return transcript.evaluate(
+        (element) => element.scrollHeight - element.scrollTop - element.clientHeight,
+      );
+    };
+    const first = await below(true);
+    expect(Math.abs((await below(false)) - first)).toBeLessThan(1);
+  });
 
   test("F-629: typing marks every match, letter case ignored, and shows the count", async ({
     page,
@@ -424,7 +462,8 @@ test.describe("reader find behaviour", () => {
   test("F-629 F-630: neither Find nor Wrap lines is offered for a picture or a page, and ⌘F there finds in the conversation; a PDF has Find over its pages and no Wrap lines", async ({
     page,
   }) => {
-    await open(page);
+    // A picture handed over as a file is a gateway's: the engine draws one in the conversation.
+    await openFixture(page, `gateway=on&scene=artifact-read&${OTTO_DISK}&panel=closed`, "dark");
     const none = async () => {
       await expect(reader(page).getByRole("heading")).toBeVisible();
       await expect(findButton(page)).toHaveCount(0);
