@@ -41,7 +41,8 @@ type ComputerStatus =
   | { status: "picture"; png: string; width: number; height: number }
   | { status: "locked" | "display" | "accessibility" | "recording" | "failed" | "stale" }
   /** Clawtrate is on this Mac more than once, or only outside Applications: none is used. */
-  | { status: "copies" | "outside" };
+  | { status: "copies" }
+  | { status: "outside" };
 
 /** A preview never becomes an agent's screenshot. */
 export type ComputerPreview =

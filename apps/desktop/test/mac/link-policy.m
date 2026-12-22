@@ -30,6 +30,8 @@ static int copies(NSString *root) {
     NSString *(^folder)(NSString *) = ^(NSString *name) { return [root stringByAppendingPathComponent:name]; };
     NSURL *main = url(app(@"main")), *home = url(app(@"home")), *loose = url(app(@"downloads"));
     NSURL *gone = url(folder(@"removed/Clawtrate.app"));
+    NSURL *temporary = url(app(@"AppTranslocation/1/d")), *renamed = url(folder(@"named/Clawtrate 2.app"));
+    assert([files createDirectoryAtURL:renamed withIntermediateDirectories:YES attributes:nil error:nil]);
     NSURL *locked = url(app(@"locked")), *link = url(folder(@"link/Clawtrate.app"));
     assert([files createDirectoryAtPath:folder(@"empty") withIntermediateDirectories:NO attributes:nil error:nil]);
     assert([files createDirectoryAtPath:folder(@"link") withIntermediateDirectories:NO attributes:nil error:nil]);
@@ -37,6 +39,7 @@ static int copies(NSString *root) {
     assert(!chmod(folder(@"locked").fileSystemRepresentation, 0));
     NSArray *one = @[folder(@"main"), folder(@"empty")], *both = @[folder(@"main"), folder(@"home")];
     NSArray *none = @[folder(@"empty")], *linked = @[folder(@"main"), folder(@"link")];
+    NSArray *named = @[folder(@"named")], *beside = @[folder(@"main"), folder(@"named")];
     NSArray *noList = nil;
     struct { const char *name; NSArray *folders, *known, *running; const char *expected; } cases[] = {
         {"one copy, open", one, @[main], @[main], "allowed"},
@@ -48,9 +51,13 @@ static int copies(NSString *root) {
         {"one in each Applications folder", both, @[main, home], @[], "copies"},
         {"one in each Applications folder, neither registered", both, @[], @[], "copies"},
         {"a second copy beside a leftover registration", one, @[main, gone, loose], @[], "copies"},
+        {"a second copy in Applications under another name", beside, @[main, renamed], @[], "copies"},
         {"none in Applications, one elsewhere", none, @[loose], @[], "outside"},
         {"none in Applications, one open elsewhere", none, @[], @[loose], "outside"},
         {"none in Applications, two elsewhere", none, @[loose, home], @[loose], "outside"},
+        {"none in Applications, one elsewhere run from a temporary folder", none, @[loose], @[temporary], "outside"},
+        {"the one copy, run from a temporary folder", one, @[main], @[temporary], "failed"},
+        {"the only copy, in Applications under another name", named, @[renamed], @[], "failed"},
         {"none in Applications, one that can't be read elsewhere", none, @[locked], @[], "failed"},
         {"none in Applications, a link elsewhere", none, @[link], @[], "failed"},
         {"the one copy opened twice", one, @[main], @[main, main], "failed"},

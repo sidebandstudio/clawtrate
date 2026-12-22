@@ -85,8 +85,8 @@ static inline BOOL noOtherDesktop(NSString *selected, NSArray<NSURL *> *known,
 
 // Why the rules above refused, never whether. "copies": a second app is certainly there, beside one
 // in an Applications folder. "outside": none is in one, and one is certainly somewhere else. A link
-// to the same app, a second process of it, an app deleted while it runs, a path that can't be read
-// and a list macOS didn't give say neither.
+// to the same app, a second process of it, an app deleted while it runs, the only one in there under
+// another name, a path that can't be read and a list macOS didn't give say neither.
 static inline const char *whyRefused(NSArray<NSString *> *folders, NSArray<NSURL *> *known,
                                      NSArray<NSURL *> *running) {
     if (!known || !running) return "failed";
@@ -95,9 +95,10 @@ static inline const char *whyRefused(NSArray<NSString *> *folders, NSArray<NSURL
         [paths addObject:[folder stringByAppendingPathComponent:@"Clawtrate.app"]];
     for (NSURL *url in [known arrayByAddingObjectsFromArray:running]) {
         if (!url.isFileURL || !url.path.isAbsolutePath) return "failed";
-        [paths addObject:url.path];
+        // macOS may run a downloaded app from a temporary folder, which isn't a copy of its own.
+        if (![url.path containsString:@"/AppTranslocation/"]) [paths addObject:url.path];
     }
-    BOOL installed = NO, other = NO;
+    BOOL installed = NO, other = NO, renamed = NO;
     struct stat app, entry;
     for (NSUInteger i = 0; i < paths.count; i++) {
         if (lstat(paths[i].fileSystemRepresentation, &entry)) {
@@ -109,9 +110,11 @@ static inline const char *whyRefused(NSArray<NSString *> *folders, NSArray<NSURL
             installed = YES;
         } else if (!installed || entry.st_dev != app.st_dev || entry.st_ino != app.st_ino) {
             other = YES;
+            if ([folders containsObject:paths[i].stringByDeletingLastPathComponent]) renamed = YES;
         }
     }
-    return !other ? "failed" : installed ? "copies" : "outside";
+    if (!other || (!installed && renamed)) return "failed";
+    return installed ? "copies" : "outside";
 }
 
 static inline bool supportsLink(NSDictionary *info, NSString *identifier) {
