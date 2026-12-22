@@ -324,7 +324,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         [
           "Choose…",
           "Can't run programs on this computer — Blocks commands and scripts.",
-          "Can't browse the web — Blocks web searches and opening pages.",
+          "Can't browse the web — Blocks web searches, opening pages and its other tools that go online.",
         ],
       );
       await picture(page, `bot-rules-none-dark-${size.name}.png`);

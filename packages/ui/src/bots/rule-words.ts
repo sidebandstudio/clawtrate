@@ -58,17 +58,21 @@ export function ruleTitle(pattern: string): string {
 export function ruleDetail(pattern: string): string {
   const kind = kindOf(pattern);
   if (kind === "shell") return "Blocks commands and scripts.";
-  if (kind === "web") return "Blocks web searches and opening pages.";
+  if (kind === "web")
+    return "Blocks web searches, opening pages and its other tools that go online.";
   if (kind === "builtin") return `Blocks its ${pattern} tool.`;
   const { server, tool } = partsOf(pattern);
   return tool === null ? `Blocks all of ${server}'s tools.` : `Blocks ${server}'s ${tool} tool.`;
 }
 
-/** What a denied call would have done: "running programs", "using mail's send". */
-function usedWords(pattern: string): string {
+/**
+ * What a denied call would have done: "running programs", "using mail's send". For the web rule it
+ * is the engine's `what`: "using the web", or a tool the engine doesn't know, by its name.
+ */
+function usedWords(pattern: string, what: string): string {
   const kind = kindOf(pattern);
   if (kind === "shell") return "running programs";
-  if (kind === "web") return "browsing the web";
+  if (kind === "web") return what;
   if (kind === "builtin") return `using ${pattern}`;
   const { server, tool } = partsOf(pattern);
   return tool === null ? `using ${server}` : `using ${server}'s ${tool}`;
@@ -86,7 +90,7 @@ export const onlyFilesValue = (paths: readonly string[]): string =>
 export function blockedWords(what: string, rule: string): string {
   const pattern = rule.startsWith("no ") ? rule.slice(3) : null;
   if (pattern !== null && /^[A-Za-z][\w.-]*$/u.test(pattern))
-    return `Blocked: ${usedWords(pattern)}. Rule: ${ruleTitle(pattern)}.`;
+    return `Blocked: ${usedWords(pattern, what)}. Rule: ${ruleTitle(pattern)}.`;
   const named = rule.startsWith("only ") ? `${ONLY_FILES_LABEL}: ${rule.slice(5)}` : rule;
   return `Blocked: ${what}. Rule: ${named.charAt(0).toUpperCase()}${named.slice(1)}.`;
 }

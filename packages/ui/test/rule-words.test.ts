@@ -42,7 +42,7 @@ describe("#3548: a bot's rules in words", () => {
     expect(["shell", "web", "mcp__mail", "mcp__mail__read_inbox", "Write"].map(ruleDetail)).toEqual(
       [
         "Blocks commands and scripts.",
-        "Blocks web searches and opening pages.",
+        "Blocks web searches, opening pages and its other tools that go online.",
         "Blocks all of mail's tools.",
         "Blocks mail's read inbox tool.",
         "Blocks its Write tool.",
@@ -158,6 +158,18 @@ describe("#3548: a bot's rules in words", () => {
     });
     expect(withOnlyFiles(undefined, [])).toEqual({ deny: [], writeOnly: [] });
     expect(withOnlyFiles(STUDY, ["notes"])).toEqual({ deny: STUDY.deny, writeOnly: ["notes"] });
+  });
+
+  it("#4320: says a call the web rule blocked was using the web, whatever it went online for", () => {
+    expect(blockedWords("using the web", "no web")).toBe(
+      "Blocked: using the web. Rule: Can't browse the web.",
+    );
+  });
+
+  it("#4320: names a tool the web rule blocked that the engine doesn't know", () => {
+    expect(blockedWords("using NewTool", "no web")).toBe(
+      "Blocked: using NewTool. Rule: Can't browse the web.",
+    );
   });
 
   it("#3548: draws a blocked call as one row in plain words, on any screen", () => {

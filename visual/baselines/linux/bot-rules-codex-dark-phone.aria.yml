@@ -104,7 +104,7 @@
     - heading "Add a rule" [level=4]
     - combobox "Rule to add":
       - option "Choose…" [selected]
-      - option "Can't browse the web — Blocks web searches and opening pages."
+      - option "Can't browse the web — Blocks web searches, opening pages and its other tools that go online."
       - option "Can't use mail — Blocks all of mail's tools."
     - button "Add" [disabled]
     - heading "Only these files" [level=4]

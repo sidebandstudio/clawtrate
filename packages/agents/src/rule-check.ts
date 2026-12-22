@@ -4,7 +4,7 @@
 import { lstatSync } from "node:fs";
 import { isAbsolute, join, normalize, relative } from "node:path";
 import { systemPath } from "./paths.ts";
-import { type Blocked, type BotRules, deniedWords, denyingRule, denyRule } from "./rules.ts";
+import { type Blocked, type BotRules, denyingRule, denyRule, refusedWords } from "./rules.ts";
 import { fromFolder } from "./settings-files.ts";
 
 /**
@@ -33,8 +33,8 @@ export function ruleRefusal(
   input: Readonly<Record<string, unknown>>,
   cwd: string = folder,
 ): Blocked | undefined {
-  const pattern = denyingRule(rules.deny, tool);
-  if (pattern !== undefined) return { what: deniedWords(pattern), rule: denyRule(pattern) };
+  const pattern = denyingRule(rules.deny, tool, input);
+  if (pattern !== undefined) return { what: refusedWords(pattern, tool), rule: denyRule(pattern) };
   const key = WRITE_TOOLS.get(tool);
   if (rules.writeOnly === undefined || key === undefined) return undefined;
   const listed = rules.writeOnly.join(", ");
