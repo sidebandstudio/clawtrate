@@ -30,7 +30,6 @@ import {
   unenforced,
 } from "../src/rules.ts";
 import type { AgentEvent, WorkItemEvent } from "../src/index.ts";
-import { ruleChoices } from "../../ui/src/bots/rule-words.ts";
 import { closed, ended, playCodex, recordedText } from "./codex/replay.ts";
 import { loadRecording } from "./recordings.ts";
 
@@ -531,9 +530,7 @@ describe("#4320: a rule about a tool server on Codex", () => {
       tools: ["mcp__docs", "mcp__my-notes"],
       unheld: expect.arrayContaining(["mcp__my__docs", "mcp__a_b", "mcp__mail"]),
     });
-    const { tools = [], unheld } = report ?? {};
-    const offered = ruleChoices({ tools: [...tools] }).map((choice) => choice.pattern);
-    expect(offered).toEqual(["shell", "web", "mcp__docs", "mcp__my-notes"]);
+    const { unheld } = report ?? {};
     // A rule brought from another program says the same of each, as it spells it.
     const deny = ["mcp__Docs", "mcp__my", "mcp__a-b", "mcp__Mail"];
     expect(ruleStatuses({ deny }, RULES_ENFORCED.codex!, unheld).deny).toEqual({

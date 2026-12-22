@@ -150,6 +150,13 @@ describe("#3548: a bot's rules in words", () => {
     ).toEqual(["web", "mcp__course", "mcp__mail", "mcp__mail__read"]);
   });
 
+  it("#4320: offers each server the engine reports for a Codex bot, servers it can't hold left out", () => {
+    // The engine reports only the servers a rule can be held to (`tools`); the page lists those.
+    expect(
+      ruleChoices({ tools: ["mcp__docs", "mcp__my-notes"] }).map((each) => each.pattern),
+    ).toEqual(["shell", "web", "mcp__docs", "mcp__my-notes"]);
+  });
+
   it("#3548: adds a rule and sets the only files, keeping the rest", () => {
     expect(withRule(undefined, "shell")).toEqual({ deny: ["shell"] });
     expect(withRule(STUDY, "web")).toEqual({
