@@ -11,8 +11,10 @@ export type ComputerTrial = Readonly<{
   team: string;
 }>;
 
-export function computerDefines(proof?: ComputerTrial) {
-  return { __CLAWTRATE_MAC_COMPUTER_LINK__: JSON.stringify(!!proof) };
+/** A bundle signed for `team` can connect the engine to the installed app. Without one, neither end
+ * could check the other. */
+export function computerDefines(team: string | null | undefined) {
+  return { __CLAWTRATE_MAC_COMPUTER_LINK__: JSON.stringify(!!team) };
 }
 
 export function requireOrdinaryBuild(env: NodeJS.ProcessEnv): void {

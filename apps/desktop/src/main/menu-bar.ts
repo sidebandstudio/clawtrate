@@ -5,6 +5,10 @@
 
 import { noticeName, type ClawtrateState, type NoticeTarget } from "@clawtrate/core";
 import type { ComputerActivity } from "@clawtrate/engine";
+import type { EngineClient } from "@clawtrate/engine-client";
+import type { MachinesRuntime } from "../host/machines.ts";
+import type { ThisMac } from "../host/this-mac.ts";
+import type { AddedOnce } from "./login-item.ts";
 
 /** What a line of the menu does when chosen. */
 export type MenuBarAction = "open" | "quit" | NoticeTarget;
@@ -43,19 +47,192 @@ export function quitQuestion(engine: NonNullable<Engine>): string | null {
   return `${noticeName(bot?.name ?? "") ?? "A bot"} is still working. Quit and stop it?`;
 }
 
-/** The menu bar item while bots live on this Mac; null otherwise. */
-export function menuBarOf(platform: string, engine: Engine): MenuBar | null {
-  if (!engine || !staysOnLastClose(platform, engine)) return null;
-  const working = workingBotIds(engine).length;
-  const waiting = engine.bots.flatMap((bot) => {
-    const task = engine.tasksByBot[bot.id]?.find((task) => task.status === "waiting");
-    return task ? [{ bot, task }] : [];
-  });
+/**
+ * This Mac's bots that run in the background, as the app follows them (`this-mac.ts`); null without
+ * them, as while `JOINS_THIS_MAC` is off. `joined`: the app holds a session there.
+ */
+export type Background<Client = { readonly state: NonNullable<Engine> }> = {
+  client: Client;
+  joined: boolean;
+} | null;
+
+/** Where the app has them: in place of its own engine when it opened on them, else in its list. */
+export function backgroundBots(
+  here: Pick<ThisMac, "engine" | "status">,
+  runtime: Pick<MachinesRuntime, "local" | "homeClients"> & {
+    client: Pick<MachinesRuntime["client"], "state">;
+  },
+): Background<EngineClient> {
+  if (here.engine) return { client: runtime.local, joined: here.status().joined };
+  const home = runtime.client.state.botHomes?.find((each) => each.thisMac);
+  const client = home && runtime.homeClients().get(home.id);
+  return client ? { client, joined: true } : null;
+}
+
+const answers = (background: NonNullable<Background>) =>
+  background.client.state.connection.status === "connected";
+
+/** Whether there are background bots to tell of. An engine that doesn't answer may have some. */
+const hasBots = (background: Background): boolean =>
+  !!background?.joined && (!answers(background) || background.client.state.bots.length > 0);
+
+/** A quit's question as its dialog shows it: the default button first, the quit next, Cancel last. */
+export type QuitDialog = { message: string; detail?: string; buttons: string[] };
+
+/** `stops`: the own bots it says the quit stops. `keeps`: its sentence of who keeps working, or "". */
+type QuitAsk = { dialog: QuitDialog; stops: string[]; keeps: string };
+
+/**
+ * What a quit asks. A working bot of the app's own is asked about every time. The background bots
+ * are asked about once (`asked`), and add what becomes of them to the other question. A restart for
+ * an update (`update`) comes back by itself, so it asks nothing about them.
+ */
+export function quitAsk(
+  own: Engine,
+  background: Background,
+  asked: boolean,
+  update = false,
+): QuitAsk | null {
+  const working = own && quitQuestion(own);
+  const stops = own ? workingBotIds(own) : [];
+  const buttons = ["Keep working", "Quit and stop", "Cancel"];
+  if (update || !background || !hasBots(background))
+    return working ? { dialog: { message: working, buttons }, stops, keeps: "" } : null;
+  if (!working && asked) return null;
+  const keeps = !answers(background)
+    ? ""
+    : own?.bots.length
+      ? "On this Mac, only bots that run in the background keep working. "
+      : "Your bots keep working. ";
+  const detail = `${keeps}Notifications on this Mac stop until you open Clawtrate again.`;
+  const dialog = working
+    ? { message: working, detail, buttons }
+    : { message: "Quit Clawtrate?", detail, buttons: ["Keep in menu bar", "Quit", "Cancel"] };
+  return { dialog, stops, keeps };
+}
+
+/**
+ * What a client's engine said while a question held this process: an answer to a read comes after
+ * it. An engine that is gone says so instead, and one that says nothing is waited for `ms`.
+ */
+export async function caughtUp(
+  clients: Pick<EngineClient, "readNow" | "store">[],
+  ms = 1_000,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
+  const over = new AbortController();
+  // No read goes on a connection that is closing. It still says connected a moment longer.
+  const left = ({ store }: Pick<EngineClient, "store">) =>
+    new Promise<void>((resolve) => {
+      const check = () => {
+        if (store.get().connection.status !== "connected") resolve();
+      };
+      over.signal.addEventListener("abort", store.subscribe(check));
+      check();
+    });
+  const read = clients.map((client) => client.readNow("devices.list", {}) ?? left(client));
+  await Promise.race([Promise.allSettled(read), late]);
+  clearTimeout(timer);
+  over.abort();
+}
+
+/**
+ * Asks before a quit. With background bots, Quit is held until what was asked is known to be so
+ * still (`caughtUp`: the dialog holds the process, so nothing changes here while it is up). It asks
+ * again when the quit would stop a bot it didn't name, or when the ones it said keep working may
+ * not. A quit asked for meanwhile is the same one. It counts as asked once the answer is Quit, and
+ * is kept before the app quits: Keep and Cancel are no quit, so the next one asks.
+ */
+export function quitAsker(app: {
+  now(): { own: Engine; background: Background };
+  show(dialog: QuitDialog): number;
+  caughtUp(): Promise<void>;
+  asked: Pick<AddedOnce, "added" | "mark">;
+  /** The held quit goes ahead: it asks here once more, and is told `stop`. */
+  quit(): void;
+  /** Asked again, the person stayed. */
+  stayed(answer: "keep" | "cancel"): void;
+}) {
+  let asking = false;
+  let agreed = false;
+  const answerTo = (ask: QuitAsk) => {
+    const answer = app.show(ask.dialog);
+    return answer === 0 ? "keep" : answer === 1 ? "stop" : "cancel";
+  };
+  const hold = async (said: QuitAsk) => {
+    let answer: ReturnType<typeof answerTo> = "stop";
+    while (answer === "stop") {
+      await app.caughtUp();
+      const { own, background } = app.now();
+      // Whatever was asked before, so that what was said now can be held against it.
+      const next = quitAsk(own, background, false);
+      if (
+        next === null ||
+        (next.stops.every((id) => said.stops.includes(id)) &&
+          (said.keeps === "" || next.keeps === said.keeps))
+      )
+        break;
+      said = next;
+      answer = answerTo(said);
+    }
+    asking = false;
+    if (answer !== "stop") return app.stayed(answer);
+    if (said.dialog.detail !== undefined) app.asked.mark();
+    agreed = true;
+    app.quit();
+  };
+  return (update = false): "keep" | "stop" | "cancel" | undefined => {
+    if (agreed) return "stop";
+    if (asking) return "cancel";
+    const { own, background } = app.now();
+    const ask = quitAsk(own, background, background !== null && app.asked.added(), update);
+    if (ask === null) return undefined;
+    asking = background !== null;
+    const answer = answerTo(ask);
+    if (answer === "stop" && ask.dialog.detail !== undefined) {
+      void hold(ask);
+      return "cancel";
+    }
+    asking = false;
+    return answer;
+  };
+}
+
+/** The menu's last line. Once the background bots' question was asked, this line says it instead. */
+const quitLine = (own: Engine, background: Background, asked: boolean): string =>
+  !background || (own && quitQuestion(own))
+    ? "Quit and stop bots on this Mac"
+    : asked && hasBots(background)
+      ? "Quit and stop notifications on this Mac"
+      : "Quit Clawtrate";
+
+/**
+ * The menu bar item while bots live on this Mac, the app's own engine's and the background ones;
+ * null otherwise. `asked`: the first quit with background bots has asked.
+ */
+export function menuBarOf(
+  platform: string,
+  own: Engine,
+  background: Background = null,
+  asked = false,
+): MenuBar | null {
+  if (!staysOnLastClose(platform, own ?? background?.client.state ?? null)) return null;
+  const engines = [
+    ...(own ? [own] : []),
+    ...(background && answers(background) ? [background.client.state] : []),
+  ];
+  const working = engines.flatMap(workingBotIds).length;
+  const waiting = engines.flatMap(({ bots, tasksByBot, connection }) =>
+    bots.flatMap((bot) => {
+      const task = tasksByBot[bot.id]?.find((task) => task.status === "waiting");
+      return task ? [{ bot, task, gatewayId: connection.gatewayId }] : [];
+    }),
+  );
   const first = waiting[0];
-  const { gatewayId } = engine.connection;
   const lines: MenuBarLine[] = [];
-  if (first && gatewayId && first.task.sessionId) {
-    const { bot, task } = first;
+  if (first?.gatewayId && first.task.sessionId) {
+    const { bot, task, gatewayId } = first;
     lines.push({
       kind: "action",
       label:
@@ -81,7 +258,7 @@ export function menuBarOf(platform: string, engine: Engine): MenuBar | null {
     },
     { kind: "separator" },
     { kind: "action", label: "Open Clawtrate", action: "open" },
-    { kind: "action", label: "Quit and stop bots on this Mac", action: "quit" },
+    { kind: "action", label: quitLine(own, background, asked), action: "quit" },
   );
   return { count: working > 0 ? String(working) : "", lines };
 }

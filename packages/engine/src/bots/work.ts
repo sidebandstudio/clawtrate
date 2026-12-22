@@ -66,6 +66,9 @@ import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned
 import { undoSetting, UndoUnfinished } from "./own-settings.ts";
 import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
+import type { LibraryCopies } from "../library/copies.ts";
+import type { Caller } from "../devices/devices.ts";
+import type { From } from "../turns/speaker.ts";
 import { isSkillName } from "./skills.ts";
 import {
   addReferenceFile,
@@ -487,13 +490,13 @@ const changeRef = (payload: Payload): ChangeRef => {
 /** A request about one ready bot; any other bot is refused the same, whatever its folder holds. */
 function aboutReadyBot(
   record: EngineRecord,
-  answer: (botId: string, payload: Payload) => unknown,
+  answer: (botId: string, payload: Payload, from?: From) => unknown,
 ): DirectRequest {
-  return (payload) => {
+  return (payload: Payload, _signal?: AbortSignal, caller?: Caller) => {
     try {
       const botId = payloadText(payload, "botId");
       if (!isReady(record, botId)) return { refused: NO_SUCH_BOT };
-      return { value: answer(botId, payload) };
+      return { value: answer(botId, payload, caller?.from) };
     } catch (error) {
       return refusalOf(error);
     }
@@ -898,8 +901,10 @@ export function botCallers(options: {
   record: EngineRecord;
   botsRoot: string;
   profile?: string;
+  /** The shared skills in the bots' folders: one removed here is off for the bot. */
+  shared?: LibraryCopies;
 }): Record<string, DirectRequest> {
-  const { record, botsRoot } = options;
+  const { record, botsRoot, shared } = options;
   return {
     "bot.file.write": aboutReadyBot(record, (botId, payload) => {
       // Never in the folder of a bot a newer build made on an agent this one doesn't offer.
@@ -1035,13 +1040,14 @@ export function botCallers(options: {
       return {};
     }),
     // Archives one of the bot's own skills, never deleting it; `bot.skill.undo` puts it back.
-    "bot.skill.remove": aboutReadyBot(record, (botId, payload) => {
+    "bot.skill.remove": aboutReadyBot(record, (botId, payload, from) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
       const name = payloadText(payload, "name");
       const at = Date.now();
-      const archived = removeSkill(botsRoot, botId, name, at);
+      const archived =
+        shared?.remove(botId, name, at, from) ?? removeSkill(botsRoot, botId, name, at);
       record.commit({
         id: `skill-removed:${botId}:${archived}`,
         kind: "bot.skill.removed",
@@ -1052,12 +1058,15 @@ export function botCallers(options: {
     }),
     // Archives a skill the bot made or changed in a turn, or puts back one Remove archived (by the
     // `archived` it answered): nothing outside the bot's folder changes.
-    "bot.skill.undo": aboutReadyBot(record, (botId, payload) => {
+    "bot.skill.undo": aboutReadyBot(record, (botId, payload, from) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
       if (payload.archived !== undefined) {
-        const name = restoreSkill(botsRoot, botId, payloadText(payload, "archived"));
+        const archived = payloadText(payload, "archived");
+        const name =
+          shared?.restore(botId, archived, Date.now(), from) ??
+          restoreSkill(botsRoot, botId, archived);
         const id = `bot-file-written:${randomUUID()}`;
         record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
         return { name };
@@ -1073,6 +1082,10 @@ export function botCallers(options: {
       if (value.botId !== botId) throw new BotError("invalid", asMessage(SKILL_NOTHING_TO_UNDO));
       const at = Date.now();
       undoLearned(botsRoot, botId, value.change, at);
+      const { name, path, change } = value.change;
+      if (change === "made" && path === `skills/${name}/SKILL.md`) {
+        shared?.undone(botId, name, `${name}-${at}`, at, from);
+      }
       record.commit({
         id: `skill-undo:${changeId}`,
         kind: "skill.undo",

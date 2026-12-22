@@ -176,6 +176,13 @@ export interface StateView
    * bot's, a check-in's, an import's or the first message of a task a bot started.
    */
   sentByClient(id: string): boolean;
+  /**
+   * The first message (`turns/first-message.ts`) of the newest message the person sent into the
+   * turns `turnIds` that was given, else of the turn's own message.
+   */
+  firstMessage(turn: Pick<Turn, "taskId" | "messageId">, turnIds: readonly string[]): string;
+  /** How many tasks the first message `id` has led to, those deleted since included. */
+  tasksStarted(id: string): number;
   /** Who a message is from and what they were allowed, as recorded; nulls where nothing was. */
   speakerOf(id: string): Speaker;
   /**

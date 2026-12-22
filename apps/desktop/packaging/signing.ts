@@ -62,6 +62,10 @@ export function macSigningRequested(env: Env): boolean {
   return certificate(env, "mac") !== null || set(env, "CSC_NAME");
 }
 
+/** The team both ends of a Mac build's connection check. Null for an unsigned build, which has none. */
+export const linkTeam = (env: Env): string | null =>
+  (macSigningRequested(env) && env.CLAWTRATE_ENGINE_TEAM_ID?.trim()) || null;
+
 /** Windows signing is on when a certificate is given: WIN_CSC_LINK, or else CSC_LINK. */
 export function windowsSigningRequested(env: Env): boolean {
   return certificate(env, "win") !== null;

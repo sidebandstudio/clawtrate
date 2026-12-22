@@ -9,7 +9,7 @@ import { askedFrom } from "../src/tools/asked.ts";
 import { readTask } from "../src/tools/read-task.ts";
 import { ASKED_HERE, startBrief } from "../src/tools/start-brief.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
-import { recordAt, recordPath, testRecord } from "./helpers.ts";
+import { recordAt, recordPath, testRecord, WITHOUT_FIRST_MESSAGES } from "./helpers.ts";
 
 /** A record with three ready bots, Ada, Bo and Cy, opened again on demand as after a restart. */
 function handoffs() {
@@ -690,6 +690,7 @@ describe("what a message_bot call asked (#3844)", () => {
     e.restart((raw) => {
       raw.exec(`UPDATE tasks SET chain_json = NULL; UPDATE check_ins SET chain_json = NULL;
         DELETE FROM deleted_runs; UPDATE check_ins SET asked_for = 1;`);
+      raw.exec(WITHOUT_FIRST_MESSAGES);
       recordAt(raw, 74);
       meanwhile?.(raw);
     });

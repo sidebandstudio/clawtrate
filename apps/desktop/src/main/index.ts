@@ -110,7 +110,14 @@ import {
   loginItemKeeper,
   opensWindow,
 } from "./login-item.ts";
-import { menuBarOf, quitQuestion, staysOnLastClose } from "./menu-bar.ts";
+import {
+  backgroundBots,
+  caughtUp,
+  menuBarOf,
+  quitAsker,
+  quitQuestion,
+  staysOnLastClose,
+} from "./menu-bar.ts";
 import { createMenuBarItem } from "./menu-bar-item.ts";
 import { computerInvitation, computerLaunch, installedOffers } from "./computer-launch.ts";
 import { computerMode } from "./computer-mode.ts";
@@ -1090,7 +1097,7 @@ async function startInterface(): Promise<void> {
       use(await updater.promise, ...args);
   ipcMain.handle(
     "clawtrate:update:restart",
-    withUpdates((updates, id: unknown) => updates.restart(id, confirmQuit)),
+    withUpdates((updates, id: unknown) => updates.restart(id, () => confirmQuit(true))),
   );
   ipcMain.handle(
     "clawtrate:update:get",
@@ -1605,18 +1612,23 @@ async function startInterface(): Promise<void> {
     if (next === "window") window = createWindow();
   }
   // Local routines keep running even when the window is reading a remote chat.
-  if (thisMac) {
+  if (thisMac || backgroundEngine?.engine) {
+    // Once it is kept, the app quits: it can't change here.
+    const asked = backgroundEngine !== null && quitAsked().added();
     const refresh = () =>
-      menuItem.show(menuBarOf(process.platform, menuState()), {
+      menuItem.show(menuBarOf(process.platform, thisMac?.state ?? null, inBackground(), asked), {
         open: openWindow,
         quit: () => app.quit(),
         choose: notifications.choose,
       });
     refreshMenuBar = refresh;
-    batchSnapshots(thisMac.store.subscribe, refresh);
+    if (thisMac) batchSnapshots(thisMac.store.subscribe, refresh);
+    if (backgroundEngine) batchSnapshots(client.store.subscribe, refresh);
     app.on("window-all-closed", refresh);
     app.on("browser-window-created", refresh);
     refresh();
+  }
+  if (thisMac) {
     // Once bots live here, Clawtrate opens at login so they can keep using this Mac (#4123).
     const keepAtLogin = loginItemKeeper(
       realMac,
@@ -1640,8 +1652,14 @@ async function startInterface(): Promise<void> {
   });
 }
 
+/** This Mac's background bots, once the app has started with them. */
+function inBackground() {
+  return backgroundEngine && engine ? backgroundBots(backgroundEngine, engine) : null;
+}
+
+/** The bots the app stays for: its own engine's, or the background ones it opened on. */
 function menuState(): ClawtrateState | null {
-  return thisMac?.state ?? null;
+  return thisMac?.state ?? inBackground()?.client.state ?? null;
 }
 
 const menuItem = createMenuBarItem(
@@ -1705,20 +1723,47 @@ function openWindow(): void {
   else bringForward();
 }
 
-function confirmQuit(): "keep" | "stop" | "cancel" | undefined {
-  if (process.platform !== "darwin" || endingSession || !thisMac) return;
-  const message = quitQuestion(thisMac.state);
-  if (!message) return;
-  const answer = dialog.showMessageBoxSync({
-    message,
-    buttons: ["Keep working", "Quit and stop", "Cancel"],
-    defaultId: 0,
-    cancelId: 2,
-  });
-  if (answer === 1) return "stop";
-  if (answer !== 0) return "cancel";
-  window?.close();
-  return "keep";
+/** Whether the first quit with background bots has asked, kept for this Mac in the data folder. */
+const quitAsked = () => addedOnceFile(join(app.getPath("userData"), "quit-asked"));
+
+const askQuit = quitAsker({
+  now: () => ({ own: thisMac?.state ?? null, background: inBackground() }),
+  // This Mac began to shut down while the quit was held: it goes ahead, with nothing asked.
+  show: (question) =>
+    quitting || endingSession
+      ? 1
+      : dialog.showMessageBoxSync({ ...question, defaultId: 0, cancelId: 2 }),
+  caughtUp: () => {
+    const background = inBackground();
+    return caughtUp([
+      ...(engine ? [engine.local] : []),
+      ...(background ? [background.client] : []),
+    ]);
+  },
+  asked: { added: () => quitAsked().added(), mark: () => quitAsked().mark() },
+  quit: () => app.quit(),
+  stayed(choice) {
+    if (quitting) return;
+    if (choice === "keep") window?.close();
+    stayOpen(choice);
+  },
+});
+
+/** `update`: Restart to Update asks, which comes back by itself. */
+function confirmQuit(update = false): "keep" | "stop" | "cancel" | undefined {
+  if (process.platform !== "darwin" || endingSession) return;
+  const choice = askQuit(update);
+  if (choice === "keep") window?.close();
+  return choice;
+}
+
+/** A quit that was asked about, and isn't one. */
+function stayOpen(choice: "keep" | "cancel"): void {
+  // Stop can request a quit after the last window has already closed. No close
+  // event remains to show local work, and the temporary item has gone.
+  if (window) return;
+  if (choice === "keep") refreshMenuBar?.();
+  if (!menuItem.present) void app.dock?.show();
 }
 
 /** Set once the engine has closed and its process has ended: quitting then goes ahead. */
@@ -1730,12 +1775,7 @@ app.on("before-quit", (event) => {
     const choice = confirmQuit();
     if (choice === "keep" || choice === "cancel") {
       event.preventDefault();
-      // Stop can request a quit after the last window has already closed. No close
-      // event remains to show local work, and the temporary item has gone.
-      if (!window) {
-        if (choice === "keep") refreshMenuBar?.();
-        if (!menuItem.present) void app.dock?.show();
-      }
+      stayOpen(choice);
       return;
     }
     quitting = true;

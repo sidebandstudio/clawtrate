@@ -254,7 +254,8 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     }).catch(fail);
     await closed.catch(fail);
   } else if (command === "pair") {
-    await runPair({ argv, personHome, platform, stdout }).catch(fail);
+    const euid = process.geteuid?.() ?? -1;
+    await runPair({ argv, personHome, platform, stdout, euid }).catch(fail);
   } else if (command === "status") {
     // When no engine answers, whether its service is installed and down, read only.
     const serviceState = (home: string) =>

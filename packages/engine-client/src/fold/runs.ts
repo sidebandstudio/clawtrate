@@ -11,7 +11,13 @@ import {
   type RunState,
   type Step,
 } from "@clawtrate/core";
-import { recoveryOf, type AgentRequest, type Turn, type WorkItem } from "@clawtrate/engine/wire";
+import {
+  recoveryOf,
+  RULES_CHOICE,
+  type AgentRequest,
+  type Turn,
+  type WorkItem,
+} from "@clawtrate/engine/wire";
 import { cardId, drawnAs } from "./cards.ts";
 
 const ENDED: Record<string, RunState> = {
@@ -390,6 +396,9 @@ export function runOf(
             typeof turn.failureChoice === "string" &&
             turn.failureChoice !== ""
               ? { choice: turn.failureChoice }
+              : {}),
+            ...(turn.failureKind === "other" && turn.failureChoice === RULES_CHOICE
+              ? { rules: true as const }
               : {}),
             ...((turn.failureKind === "model-refused" ||
               turn.failureKind === "busy" ||

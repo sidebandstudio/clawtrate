@@ -12,7 +12,6 @@ import {
   buildLinkModule,
   checkLinkImports,
   checkLinkModule,
-  LINK_ENABLED,
   LINK_FILE,
   LINK_MODULE,
 } from "../packaging/computer-link.ts";
@@ -42,7 +41,6 @@ function linkPolicy() {
 }
 
 it("#3348: a Mac engine with or without Link stays idle, including beside an older staged package", () => {
-  expect(LINK_ENABLED).toBe(false);
   const lib = tempDir("link-off-");
   const node = join(lib, "node"),
     entry = join(lib, "engine.mjs");
