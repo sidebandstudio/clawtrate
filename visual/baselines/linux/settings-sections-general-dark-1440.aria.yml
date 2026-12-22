@@ -12,6 +12,7 @@
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "127.0.0.1:18789, connected. Open the gateway menu."
@@ -33,14 +34,5 @@
   - button "About Quiet hours"
   - text: No notifications on this device between two times.
   - switch "Quiet hours"
-  - heading "For experts" [level=4]
-  - text: Show thinking
-  - button "About Show thinking"
-  - text: A bot's reasoning, when its model shares it.
-  - switch "Show thinking"
-  - text: Show commands
-  - button "About Show commands"
-  - text: Each action a bot takes, as its own card.
-  - switch "Show commands"
   - status
 - status

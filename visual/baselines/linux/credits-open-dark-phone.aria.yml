@@ -1,6 +1,6 @@
 - status
 - region "Credits and licenses":
-  - button "Back to Updates"
+  - button "Back to Advanced"
   - heading "Credits and licenses" [level=3]
   - paragraph: Clawtrate is MIT licensed and built on open-source software, specifications, typefaces, and icon sets.
   - region "Core upstream projects":
@@ -245,4 +245,5 @@
     - group: ws 8.23.0 MIT
     - group: zod 4.6.7 MIT
     - group: zod-to-json-schema 3.25.2 ISC
+  - status
 - status

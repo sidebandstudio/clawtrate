@@ -8,7 +8,6 @@
 import { expect, test } from "@playwright/test";
 import { HEDGE, KESTREL, SAID, startScriptEngine, type ScriptEngine } from "./script-engine.ts";
 import {
-  composer,
   found,
   inView,
   land,
@@ -102,9 +101,7 @@ test("#3972: a second result in the same chat takes the ring and the marks from 
   expect(await inView(page, 0)).toBe(true);
 });
 
-test("#3972: a sent quote, a draft card, a task's brief and a folded note are marked", async ({
-  page,
-}) => {
+test("#3972: a sent quote, a draft card and a task's brief are marked", async ({ page }) => {
   const bot = await seedBot(own.url, "Tansy");
   await seedTask(own.url, bot, "Garden plans");
   await openBot(page, own.url, "Tansy");
@@ -115,11 +112,6 @@ test("#3972: a sent quote, a draft card, a task's brief and a folded note are ma
   await expect(transcript(page).getByText("Hello from the scripted bot.")).toHaveCount(1);
   await say(page, "Please draft one");
   await expect(transcript(page).getByText(SAID.draftAfter)).toHaveCount(1);
-  await composer(page).fill("Narrate only");
-  await composer(page).press("Enter");
-  await expect(page.getByTestId("status-line")).toContainText(SAID.narrationFirst);
-  own.release();
-  await expect(transcript(page).getByText(SAID.narrationLast, { exact: true })).toHaveCount(1);
   await say(page, "Give me the long answer");
   await expect(longEnds(page)).toHaveCount(1);
 
@@ -128,9 +120,6 @@ test("#3972: a sent quote, a draft card, a task's brief and a folded note are ma
   await expect.poll(() => marked(page)).toEqual(["text: a wagtail"]);
   await land(page, "two open projects");
   await expect.poll(() => marked(page)).toEqual(["text: two open projects"]);
-  await land(page, "files in my folder");
-  await expect(transcript(page).locator(".run-note[data-found]")).toBeVisible();
-  await expect.poll(() => marked(page)).toEqual(["text: files in my folder"]);
 
   await openBot(page, own.url, "Tansy", "Garden plans");
   await say(page, "Please start a task for the hedge");

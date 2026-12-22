@@ -686,6 +686,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         : COMPUTER_USE && options.control?.platform === "darwin"
           ? { computerHost: null }
           : {}),
+      ...(options.computer && { computerName: options.computer.host }),
     });
     const held = record;
     uploads = createUploads({
@@ -790,7 +791,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       });
     }
     const screen =
-      options.control?.platform === "linux" && !tools.computer && virtualScreen(env, record);
+      options.control?.platform === "linux" &&
+      !tools.computer &&
+      virtualScreen(env, record, options.computer?.host);
     server = await startEngineServer({
       record,
       ownerSecret,

@@ -12,11 +12,20 @@ import {
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { questionNote, resolvedView } from "../src/cards/model.ts";
 import { recoveryReasonLine, restartNoteOf } from "../src/live.ts";
 import { ResumedNote, RunEnding } from "../src/LiveTurn.tsx";
+
+// The failed call a run that called a Clawtrate tool stays in view with, as the conversation's feed
+// says; none unless a test names one.
+const kept = vi.hoisted(() => ({ call: undefined as string | undefined }));
+vi.mock("../src/actions/feed.tsx", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  useKeptCall: () => kept.call,
+}));
 
 type Instance = {
   props: Record<string, unknown> & { children?: unknown };
@@ -46,18 +55,32 @@ const stopped = (restarted: boolean): Run => ({
   ...(restarted ? { restarted: true as const } : {}),
 });
 
-const transcript = (run: Run) =>
-  ({
+/** The task's history: the person's message, and the reply a run's recovery stands at, if any. */
+const transcript = (run: Run, progress = false) => {
+  const target = run.recovery?.target;
+  const reply =
+    target?.kind === "reply"
+      ? [
+          {
+            id: target.id,
+            role: "assistant",
+            text: "Looking through the notes first.",
+            ...(progress ? { progress: true } : {}),
+          },
+        ]
+      : [];
+  return {
     ...emptyActivity,
     sessionKey: KEY,
     status: "ready",
     loadedAt: NOW,
-    items: [{ id: "m1", role: "user", text: "Tidy the notes" }],
+    items: [{ id: "m1", role: "user", text: "Tidy the notes" }, ...reply],
     runs: [run],
     outbox: [],
     error: null,
     hasMore: false,
-  }) as unknown as Transcript;
+  } as unknown as Transcript;
+};
 
 async function mount(run: Run) {
   const invoked: BridgeCommand[] = [];
@@ -186,7 +209,7 @@ describe("a run a restart found at work", () => {
     expect(words(note)).not.toContain("The reason is under Details.");
   });
 
-  it("whose outcome is unknown: it couldn't continue, to check the last action, with Review work and no Try again", async () => {
+  it("whose outcome is unknown: it couldn't continue, to check the last action, with no Try again, and no Review work while its step isn't drawn", async () => {
     const { renderer } = await mount(
       recovered({ outcome: "unknown", action: true, target: { kind: "step", id: "c1" } }),
     );
@@ -197,7 +220,8 @@ describe("a run a restart found at work", () => {
     expect(renderer.root.findAllByProps({ "data-testid": "restart-line" }).map(words)).toEqual([
       "Check whether the last action finished.",
     ]);
-    expect(renderer.root.findAllByType("button").map(words)).toEqual(["Review work"]);
+    // With Show commands off, the default, a run's steps aren't drawn: nowhere to review (#3888).
+    expect(renderer.root.findAllByType("button").map(words)).toEqual([]);
   });
 
   it("whose outcome is unknown with no action left open: no line about one; a reason reads as its own sentence", async () => {
@@ -248,6 +272,61 @@ describe("a run a restart found at work", () => {
     expect(await drawn({ ...stopped(false), state: "running" })).toBe("null");
     const { renderer } = await mount(recovered({ outcome: "resumed" }, "completed"));
     expect(renderer.root.findAllByProps({ "data-testid": "stop-note" })).toHaveLength(0);
+  });
+});
+
+describe("a run's ending drawn on a server", () => {
+  const bridge = {
+    info: { kind: "desktop", version: "test", engine: true },
+    getState: () => ({ ...initialState, bots: [OTTO] }),
+    subscribe: () => () => {},
+    send: async () => {},
+    invoke: async () => ({}),
+  } as unknown as ClawtrateBridge;
+  const draw = (run: Run, progress = false) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(RunEnding, {
+          run,
+          bot: OTTO as never,
+          transcript: transcript(run, progress),
+          taskKey: KEY,
+        }),
+      }),
+    );
+
+  it("#3888: draws with Show commands off, its default, read from nothing stored: Review work only for a reply", () => {
+    const atStep = draw(
+      recovered({ outcome: "unknown", action: true, target: { kind: "step", id: "c1" } }),
+    );
+    expect(atStep).toContain("continue after the engine restarted.");
+    expect(atStep).not.toContain("Review work");
+    expect(
+      draw(recovered({ outcome: "unknown", target: { kind: "reply", id: "u1/r1" } })),
+    ).toContain("Review work");
+  });
+
+  it("#3888: with Show commands off, a restart that stood at the failed call its run stays in view with offers Review work, as that step is drawn", () => {
+    const atKept = {
+      ...recovered({ outcome: "unknown", action: true, target: { kind: "step", id: "c1" } }),
+      steps: [{ id: "c1", kind: "tool", toolCallId: "c1", status: "failed" }],
+    } as unknown as Run;
+    try {
+      kept.call = "c1";
+      expect(draw(atKept)).toContain("Review work");
+      kept.call = "c2";
+      expect(draw(atKept)).not.toContain("Review work");
+    } finally {
+      kept.call = undefined;
+    }
+  });
+
+  it("#3888: a restart that stood at a progress note offers no Review work while thinking and commands are off, as the note isn't drawn", () => {
+    const atNote = recovered({ outcome: "unknown", target: { kind: "reply", id: "u1/r1" } });
+    const html = draw(atNote, true);
+    expect(html).toContain("continue after the engine restarted.");
+    expect(html).not.toContain("Review work");
   });
 });
 

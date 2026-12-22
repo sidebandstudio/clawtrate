@@ -26,6 +26,8 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import { onceWords, zoneCity } from "../src/checkins/schedule-words.ts";
+import { usableTimeZone } from "../src/situation.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED, TOO_LONG } from "../src/tools/asking.ts";
 import { MAX_BOT_CHECKINS } from "../src/tools/record.ts";
 import { MAX_TASKS_PER_TURN, type ToolPrograms } from "../src/tools/tool.ts";
@@ -611,13 +613,31 @@ describe("#4168: after the person's yes, the call is checked again", () => {
   it("#4168: a new bot whose card says it asks first isn't made once its maker no longer asks", async () => {
     const e = await engine("ask", [], { inMain: true });
     const { card: up, said } = await e.asked("make_bot", { name: "Dee", job: "Keeps the plan." });
-    expect(up.prompt).toBe("Make a bot named Dee: Keeps the plan, also asking first");
+    expect(up.prompt).toBe('Make a bot named "Dee" that asks before changes: Keeps the plan.');
     const settled = until(e.record, (event) => event.kind === "bot.settled");
     e.commit("bot.update", { botId: "ada", permissions: "full" });
     await settled;
     e.answer(up.id, "allow_once");
     expect(await said).toEqual(refused(CHANGED));
     expect(e.record.shell().bots.map((bot) => bot.name)).not.toContain("Dee");
+  });
+
+  it("#4345: a new routine's card names the city its time is in", async () => {
+    const e = await engine();
+    const here = usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const at = "2026-12-24T09:00:00Z";
+    for (const [time, when] of [
+      [{ cron: "0 8 * * 1-5", time_zone: "Europe/Berlin" }, "weekdays at 8:00 AM Berlin"],
+      [{ cron: "0 8 * * 1-5", time_zone: "America/New_York" }, "weekdays at 8:00 AM New York"],
+      // A single time has no zone of its own: it is told in the engine's.
+      [{ at }, `${onceWords(Date.parse(at), here)} ${zoneCity(here)}`],
+    ] as const) {
+      const tide = { name: "Harbour tide", text: "Read the tide tables.", ...time };
+      const { card: up, said } = await e.asked("schedule_check_in", tide);
+      expect(up.prompt).toBe(`Schedule a routine "Harbour tide", ${when}: Read the tide tables.`);
+      e.answer(up.id, "decline");
+      expect(await said).toEqual(refused(DECLINED));
+    }
   });
 
   it("#4168: a run that handed off its work does nothing more, with no card and after a yes", async () => {

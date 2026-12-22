@@ -110,7 +110,6 @@
             - cell "Dinner out"
             - cell "Birthday dinner"
             - cell "Plan next week"
-    - group: 2 actions
     - status
   - button "Attach files"
   - textbox "Message Pip"

@@ -622,7 +622,8 @@ const settled = (record: EngineRecord, botId: string) =>
  * The home's side: each part a machine sends, landed for the bot of that machine's own source
  * alone. A bot lands with no subscription chosen and its routines off, so it starts nothing here
  * until it arrives; once it has, nothing more of it is taken from the machine, wherever it works
- * since. `mayMake` takes one of the bots a person here allowed, for a bot not landing yet.
+ * since. `mayBring` takes one of the bots a person here allowed for each bot that lands, and `once`
+ * says whether a part comes for the first time in that allowing: each lands once.
  */
 export function moveLander(options: {
   record: EngineRecord;
@@ -632,7 +633,8 @@ export function moveLander(options: {
   machineId: string,
   body: Members,
   agents: readonly string[],
-  mayMake: () => boolean,
+  mayBring: (source: string) => boolean,
+  once: (part: string) => boolean,
 ) => Promise<Payload> {
   const { record, botsRoot, now = Date.now } = options;
   /** Where each landing chat's next part goes on from, by its task here, as the import carries it. */
@@ -646,7 +648,7 @@ export function moveLander(options: {
     return written;
   };
 
-  return async (machineId, body, agents, mayMake) => {
+  return async (machineId, body, agents, mayBring, once) => {
     const { from, born } = body;
     if (typeof from !== "string" || !BOT_FOLDER.test(from) || from.length > 64 || !isTime(born)) {
       throw new MoveRefused(MOVE_NOT_TAKEN);
@@ -655,6 +657,12 @@ export function moveLander(options: {
     const source = `machine:${machineId}:${from}:${born}`;
     const taskSource = (task: string) => `${source}:${task}`;
     const taskOf = (task: string) => record.view((state) => state.taskOfSource(taskSource(task)));
+    // Keep a fixed-size key even for a chat or a file name the home will refuse.
+    const onlyOnce = (...named: (string | ChatEntry[])[]) => {
+      if (!once(hashText(JSON.stringify([source, body.part, ...named])))) {
+        throw new MoveRefused(MOVE_NOT_TAKEN);
+      }
+    };
     const held = () => {
       const botId = record.view((state) => state.botOfSource(source));
       const row = botId === undefined ? undefined : record.view((state) => state.bot(botId));
@@ -664,9 +672,9 @@ export function moveLander(options: {
     /** Arrived and works on that machine: a try whose answer never reached it is told so again. */
     const back = (row: BotRow) => row.arrived && row.worksOn === machineId;
     /** The bot still landing: one that has arrived takes nothing more from the machine. */
-    const landing = () => {
-      const row = held();
+    const landing = (row = held()) => {
       if (!isLanding(row)) throw new MoveRefused(MOVE_NOT_TAKEN);
+      if (!mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
       return row.id;
     };
 
@@ -688,17 +696,19 @@ export function moveLander(options: {
         if (!fits || typeof agent !== "string" || !isOffered(agent) || !agents.includes(agent)) {
           break;
         }
-        if (record.view((state) => state.botOfSource(source)) === undefined) {
+        onlyOnce();
+        const found = record.view((state) => state.botOfSource(source));
+        if (found === undefined) {
           // Dropped there once all of it landed here, so a person here removed it since: never
           // made again, empty.
           if (body.dropped === true) return { removed: true };
-          if (!mayMake()) throw new MoveRefused(MOVE_TOO_MANY);
+          if (!mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
         }
         const [botId] = taken("move.bot", { source, name, label, picture, agent }).receipt.made;
         const row = await settled(record, botId!);
         if (row?.status !== "ready") break;
         if (back(row)) return { botId: row.id, arrived: true };
-        if (!isLanding(row)) break;
+        landing(row);
         const { model, effort, fast, permissions, usesProfile, rules, closedTo } = bot;
         taken("bot.update", {
           botId: row.id,
@@ -727,6 +737,7 @@ export function moveLander(options: {
         const botId = landing();
         const { name: sent, bytes } = body;
         if (typeof sent !== "string" || typeof bytes !== "string") break;
+        onlyOnce(sent);
         // A task's notes are named by its task, which has another id here; others keep their name.
         const note = /^memory\/tasks\/([^/]+)\.md$/.exec(sent)?.[1];
         const taskId = note === undefined ? undefined : taskOf(note);
@@ -749,6 +760,7 @@ export function moveLander(options: {
         // Left out by an engine from before it was kept: the file then reads as the owner's.
         const imported = body.imported === true;
         if (typeof name !== "string" || typeof text !== "string" || !isTime(addedAt)) break;
+        onlyOnce(name);
         const folder = join(botsRoot, botId);
         const given = record.referencesGiven(botId);
         const hashed = hashText(text);
@@ -771,6 +783,8 @@ export function moveLander(options: {
         const { task, entries, first } = body;
         if (!isKey(task) || !Array.isArray(entries) || entries.length > MAX_ENTRIES) break;
         if (!entries.every(isEntry)) break;
+        // Known by what it holds: a chat's parts have no names.
+        onlyOnce(task, entries);
         const taskId = taskOf(task);
         if (taskId === undefined || record.view((state) => state.task(taskId)?.botId) !== botId) {
           break;
@@ -798,6 +812,7 @@ export function moveLander(options: {
         const botId = landing();
         const { routine } = body;
         if (!isObject(routine) || !isKey(routine.from)) break;
+        onlyOnce(routine.from);
         const { name, text, schedule, target, task, purpose, reads, deliver } = routine;
         // The task its runs go to, while it is one of the bot's open ones here.
         const taskId = isKey(task) ? taskOf(task) : undefined;
@@ -821,10 +836,10 @@ export function moveLander(options: {
         const row = held();
         const { on } = body;
         if (!Array.isArray(on) || on.length > MAX_ROUTINES || !on.every(isKey)) break;
+        onlyOnce();
         // Again, after a try whose answer never reached the machine: nothing changes.
         if (back(row)) return {};
-        if (!isLanding(row)) break;
-        taken("move.arrived", { botId: row.id, machineId });
+        taken("move.arrived", { botId: landing(row), machineId });
         for (const id of on) {
           const made = record.view((state) => state.checkInOfSource(`${source}:routine:${id}`));
           // On as it was on the machine; one a person here changed since is theirs.

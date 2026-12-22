@@ -99,11 +99,11 @@ async function recorded<T>(key: string, read: (state: ClawtrateState) => T): Pro
   }
 }
 
-/** Turns on Show commands, this device's setting in General: each action is a card of its own. */
+/** Turns on Show commands, this device's setting in Advanced (#3888): each action is a card of its own. */
 async function showCommands(page: Page): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
   const commands = settings.getByRole("switch", { name: "Show commands" });
   await commands.click();
   await expect(commands).toHaveAttribute("aria-checked", "true");

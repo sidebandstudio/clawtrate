@@ -1015,7 +1015,9 @@ test.describe("Repeat this brief", () => {
       page,
     }) => {
       if (action) await page.emulateMedia({ reducedMotion: "no-preference" });
-      await open(page, "dark", SIZES[0]);
+      // With an action, the run's line arrives as it finishes: it shows only with Show commands
+      // on (#3888).
+      await open(page, "dark", SIZES[0], action ? "&commands=show" : "");
       await change(page, "no-routine");
       await change(page, "brief-last");
       const runState = newRun(

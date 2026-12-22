@@ -34,6 +34,7 @@ import { selectContents } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import {
+  messageDrawn,
   botOfSession,
   endingOf,
   folderExplains,
@@ -48,7 +49,8 @@ import {
   REASON_UNDER_DETAILS,
   type Resend,
 } from "./live.ts";
-import { useReasonInView } from "./actions/feed.tsx";
+import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
+import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { WithDrafts } from "./cards/DraftCard.tsx";
 import { WithLinkSites } from "./LinkSites.tsx";
@@ -414,6 +416,28 @@ function RunEndingCard({
   );
   // The failed call the turn ended on stands above the card with its reason (#3339).
   const reasonInView = useReasonInView(run.id);
+  // Review work goes only where there is something to go to (#3888): a step the conversation draws,
+  // which with Show commands off is only the failed call a run stays in view with, and a reply as
+  // the conversation draws it (`messageDrawn`).
+  const [commandsShown] = useShowCommands();
+  const [thinkingShown] = useShowThinking();
+  const keptCall = useKeptCall(run.id);
+  const target = run.recovery?.target;
+  const reviewable =
+    target?.kind === "step"
+      ? commandsShown ||
+        (keptCall !== undefined &&
+          run.steps.some(
+            (step) =>
+              (step.id === target.id || step.toolCallId === target.id) &&
+              step.toolCallId === keptCall,
+          ))
+      : target?.kind === "reply" &&
+        transcript.items.some(
+          (item) =>
+            item.id === target.id &&
+            messageDrawn(item, { commands: commandsShown, thinking: thinkingShown }),
+        );
   const [dismissed, setDismissed] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -523,7 +547,8 @@ function RunEndingCard({
               {line}
             </p>
           ))}
-          {restart?.review && (
+          {/* Review work only where it has somewhere to go. */}
+          {restart?.review && reviewable && (
             <p>
               <button
                 type="button"

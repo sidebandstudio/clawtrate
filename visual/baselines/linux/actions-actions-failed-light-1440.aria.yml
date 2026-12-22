@@ -82,7 +82,7 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Worked 6 actions 2 failed 1 unavailable
+    - group: Worked 6 actions 1 unavailable
     - status
   - button "Attach files"
   - textbox "Message Otto"

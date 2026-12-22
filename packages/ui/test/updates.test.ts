@@ -761,7 +761,7 @@ it("F-231: offers background downloads only where Download itself is offered", (
     ).not.toContain(label);
 });
 
-it("Settings › Updates as cards: one card, this build and its action first, Credits and licenses last", () => {
+it("Settings › Updates as cards: one card, this build and its action first; Credits and licenses are in Advanced (#3888)", () => {
   const html = renderToStaticMarkup(
     withBridge(
       createElement(Updates, {
@@ -782,7 +782,6 @@ it("Settings › Updates as cards: one card, this build and its action first, Cr
         download: async () => {},
         setBackgroundDownload: async () => {},
         setIdleInstall: async () => {},
-        last: createElement("div", { id: "last-row" }, "Credits and licenses"),
       }),
     ),
   ).replaceAll("&#x27;", "'");
@@ -800,14 +799,11 @@ it("Settings › Updates as cards: one card, this build and its action first, Cr
     "What's new in 1.1.0",
     ">Build details",
     "What's new in this build",
-    'id="last-row"',
   ].map(at);
   expect(order).toEqual([...order].sort((a, b) => a - b));
   // The card's label stands alone: no line under it.
   expect(html).not.toContain("Applies on this device.");
-  expect(html.slice(at('id="last-row"'))).toMatch(
-    /^id="last-row">Credits and licenses<\/div><\/div>/,
-  );
+  expect(html).not.toContain("Credits and licenses");
 });
 
 /** A download that can be installed now, for the offer "o". */

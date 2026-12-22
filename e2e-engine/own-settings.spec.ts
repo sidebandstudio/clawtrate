@@ -148,7 +148,7 @@ test("#4094: a bot with no job sets its job in its main conversation, and the li
   await other.close();
 });
 
-test("#4094: a bot turns Ask before changes on from its chat, and is refused when it tries to turn it off", async ({
+test("#4094 #3888: a bot turns Ask before changes on from its chat, and is refused when it tries to turn it off, which it says", async ({
   page,
 }) => {
   const botId = await seedBot(own.url, "Wren");
@@ -172,18 +172,32 @@ test("#4094: a bot turns Ask before changes on from its chat, and is refused whe
   // Read on another socket than the page's: polled, as it hears the change on its own.
   await expect.poll(() => permissions(botId)).toBe("ask");
 
-  // Off is the person's alone: the call is refused, said in its row, and nothing changes.
+  // Off is the person's alone: the call is refused, the bot says so, and nothing changes. With Show
+  // commands off the bot's words are all there is of it: the call's row isn't drawn (#3888).
+  const refusal =
+    /^Only the person can turn Ask before changes off, with its switch in your settings\. Nothing was changed\./;
   const composer = page.getByTestId("composer-input");
   await composer.fill("ask before changes off");
   await composer.press("Enter");
-  const refused = page.getByTestId("transcript").getByTestId("tool-call").last();
-  await expect(refused).toHaveAttribute("data-status", "failed");
-  await expect(refused.locator(":scope > summary")).toHaveAccessibleDescription(
-    /^Only the person can turn Ask before changes off, with its switch in your settings\. Nothing was changed\./,
-  );
+  const transcript = page.getByTestId("transcript");
+  await expect(
+    transcript.locator('.msg[data-role="assistant"]').filter({ hasText: refusal }),
+  ).toHaveCount(1);
+  await expect(transcript.getByTestId("tool-call")).toHaveCount(0);
   await expect(page.getByTestId("approval-card")).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Wren's settings" })).toHaveCount(1);
   expect(permissions(botId)).toBe("ask");
+  // With Show commands on, the refused call's row says it too.
+  const shown = new URL(own.url);
+  shown.searchParams.set("commands", "show");
+  await page.goto(shown.toString());
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Wren(,|$)/ })
+    .click();
+  const refused = transcript.getByTestId("tool-call").last();
+  await expect(refused).toHaveAttribute("data-status", "failed");
+  await expect(refused.locator(":scope > summary")).toHaveAccessibleDescription(refusal);
 
   // Undo is the person's, and turns it off.
   const on = settingsLine(page, "Wren", 0);

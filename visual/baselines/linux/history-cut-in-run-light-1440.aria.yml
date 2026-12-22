@@ -67,7 +67,6 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Worked 20 actions
     - group "You":
       - paragraph: Which of the six are shaded?
     - toolbar "Actions for your message":
@@ -80,7 +79,6 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
-    - group: Worked 3 actions
     - status
   - button "Attach files"
   - textbox "Message Otto"

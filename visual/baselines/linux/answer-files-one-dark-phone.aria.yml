@@ -18,7 +18,6 @@
     - paragraph:
       - text: Read
       - button "Open trip.txt": trip.txt
-    - group: Worked for 4s 1 action
     - status
   - button "Attach files"
   - textbox "Message Otto"

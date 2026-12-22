@@ -1,6 +1,6 @@
 // A person's routine runs with the engine's note to lead with what needs them (#3733), and the
-// chat shows that run's reply as the answer, its progress notes folded into the run's line
-// (#3704). The agent is this file's own engine's (script-engine.ts), which keeps each turn as the
+// chat shows that run's reply as the answer, its progress notes leaving with its actions
+// (#3704, #3888). The agent is this file's own engine's (script-engine.ts), which keeps each turn as the
 // agent was given it; a routine whose words ask it to narrate says two notes on the way to its last
 // line.
 import { expect, test, type Page } from "@playwright/test";
@@ -21,7 +21,7 @@ test.afterAll(async () => {
 const transcript = (page: Page) => page.getByTestId("transcript");
 const tasksOf = (page: Page, bot: string) => page.getByRole("list", { name: `${bot}'s tasks` });
 
-test("#3733: a person's routine runs with the note to lead with what needs them, and its reply shows the answer, its progress notes folded into the run's line", async ({
+test("#3733: a person's routine runs with the note to lead with what needs them, and its reply shows the answer alone, with no run line", async ({
   page,
 }) => {
   const botId = await seedBot(own.url, "Plover");
@@ -52,17 +52,13 @@ test("#3733: a person's routine runs with the note to lead with what needs them,
   own.release();
 
   // Its run's task, a task of its own, unread once the whole reply has come: the reply is the last
-  // line alone, the notes on the way folded under the run.
+  // line alone; the notes on the way leave with its actions, and no run line follows it (#3888).
   const ran = tasksOf(page, "Plover").locator('[data-testid="task"][data-unread="true"]');
   await expect(ran).toHaveCount(1);
   await ran.click();
   const bubbles = transcript(page).locator('.msg[data-role="assistant"] .bubble');
   await expect(bubbles).toHaveText([SAID.narrationLast]);
-  const line = transcript(page).getByTestId("run-line");
-  await expect
-    .poll(() =>
-      line.locator(".run-note").evaluateAll((notes) => notes.map((n) => n.textContent!.trim())),
-    )
-    .toEqual([SAID.narrationFirst, SAID.narrationMiddle]);
+  await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
+  await expect(transcript(page).getByText(SAID.narrationMiddle, { exact: true })).toHaveCount(0);
   await expect(transcript(page).getByText(ROUTINE_REPLY_NOTE.split("\n")[1]!)).toHaveCount(0);
 });

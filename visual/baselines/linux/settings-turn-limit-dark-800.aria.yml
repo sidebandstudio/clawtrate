@@ -13,6 +13,7 @@
     - button "General"
     - button "Appearance"
     - button "Updates"
+    - button "Advanced"
     - paragraph: Clawtrate 0.1.0
   - status
   - button "This Mac, running."
@@ -25,14 +26,5 @@
   - button "About stopping a long reply"
   - text: For every bot, whichever device started the reply.
   - spinbutton "Stop a reply that runs longer than minutes": "50"
-  - heading "For experts" [level=4]
-  - text: Show thinking
-  - button "About Show thinking"
-  - text: A bot's reasoning, when its model shares it.
-  - switch "Show thinking"
-  - text: Show commands
-  - button "About Show commands"
-  - text: Each action a bot takes, as its own card.
-  - switch "Show commands"
   - status
 - status

@@ -1664,7 +1664,7 @@ for (const size of [WIDE, SIZES.find((each) => each.name === "1100")!, PHONE]) {
       await expect(sheet.locator("dialog:modal")).toBeVisible();
     });
 
-    test(`F-066: at ${size.name}, a bot message's actions never cover its words, and with no room beside a reply sit below it, beside its actions line`, async ({
+    test(`F-066: at ${size.name}, a bot message's actions never cover its words, and with no room beside a reply's end sit below it or beside its first line`, async ({
       page,
     }) => {
       await open(page, "message-actions", "dark");
@@ -1692,10 +1692,13 @@ for (const size of [WIDE, SIZES.find((each) => each.name === "1100")!, PHONE]) {
         expect(await barCovers(message)).toEqual([]);
         const bar = (await message.getByTestId("message-actions").boundingBox())!;
         const reply = (await message.locator(".msg > .bubble").last().boundingBox())!;
-        const line = (await message.locator("xpath=following-sibling::*[1]").boundingBox())!;
-        expect(bar.y).toBeGreaterThan(reply.y + reply.height);
-        expect(bar.y + bar.height).toBeGreaterThan(line.y);
-        expect(bar.y).toBeLessThan(line.y + line.height);
+        // No run line follows a reply now (#3888). At phone width the next message sits right under
+        // "Done.", and a tall reply doesn't move it down (#3123): the bar sits beside the reply's
+        // short first line. Elsewhere it sits under the reply.
+        if (size === PHONE && words.startsWith("Done")) {
+          expect(bar.y).toBeGreaterThanOrEqual(reply.y - 1);
+          expect(bar.y + bar.height).toBeLessThan(reply.y + reply.height / 2);
+        } else expect(bar.y).toBeGreaterThan(reply.y + reply.height);
         expect(bar.x + bar.width).toBeLessThanOrEqual(reply.x + reply.width + 1);
         expect(bar.x).toBeGreaterThan(reply.x + reply.width / 2);
         // The mouse moving straight down from the reply to the bar keeps it shown.

@@ -42,17 +42,33 @@ export type IdleHold =
   | "engine-busy"
   | "asks-password";
 
+/** The run an install would end now: one at work, or one still going that waits for an answer. */
+function runHold(engine: IdleFacts["engine"]): "bot-working" | "run-waiting" | null {
+  if (!engine) return null;
+  // The quit's own count: a bot with a run going (`quitQuestion`).
+  if (workingBotIds(engine).length > 0) return "bot-working";
+  // A question whose run has ended outlives the restart, so only a live run's request holds it.
+  return Object.values(engine.tasksByBot)
+    .flat()
+    .some((task) => task.status === "waiting" && task.asking?.live === true)
+    ? "run-waiting"
+    : null;
+}
+
+/**
+ * The quit's question for an install by itself, answered without a dialog: the app stays open for
+ * a run that began after the last look, and the update goes in at the next quit.
+ */
+export const idleInstallQuit = (engine: IdleFacts["engine"]): "keep" | undefined =>
+  runHold(engine) ? "keep" : undefined;
+
 /** What holds the update now, or null when it may install. */
 export function idleInstallHold(facts: IdleFacts): IdleHold | null {
   const { engine, devices, now } = facts;
   if (!facts.away) return "awake";
   if (facts.idleMs < IDLE_INSTALL_AFTER_MS) return "recently-used";
-  // The quit's own count: a bot with a run going (`quitQuestion`).
-  if (engine && workingBotIds(engine).length > 0) return "bot-working";
-  const tasks = engine ? Object.values(engine.tasksByBot).flat() : [];
-  // A question whose run has ended outlives the restart, so only a live run's request holds it.
-  if (tasks.some((task) => task.status === "waiting" && task.asking?.live === true))
-    return "run-waiting";
+  const run = runHold(engine);
+  if (run) return run;
   if (facts.unsent) return "unsent";
   // An upload from a device sends a piece at least once a minute or ends, so a device quiet for
   // this long has none running.
