@@ -63,6 +63,8 @@ export class TurnUpdates {
   #thought: WorkItemEvent | null = null;
   #thoughts = 0;
   readonly #tools = new Map<string, WorkItemEvent>();
+  /** The calls the agent itself reported as reads. */
+  readonly #reads = new Set<string>();
 
   readonly #question: QuestionChunk | undefined;
 
@@ -137,8 +139,14 @@ export class TurnUpdates {
         // An update of a call never announced still shows, under what it says of itself.
         const known = this.#tools.get(callId);
         const kind = known?.kind ?? KINDS[text(update.kind) ?? ""] ?? "tool_call";
+        // A call is a read only when the agent reported it as one. A later report that leaves
+        // the kind out keeps what the call was.
+        const reported = text(update.kind);
         const read =
-          kind === "tool_call" && (text(update.kind) === "read" || known?.title === READ_TITLE);
+          kind === "tool_call" &&
+          (reported === undefined ? this.#reads.has(callId) : reported === "read");
+        if (read) this.#reads.add(callId);
+        else this.#reads.delete(callId);
         const title = read
           ? READ_TITLE
           : cleanText(text(update.title) ?? "", WORK_TITLE_MAX_CHARS) ||

@@ -47,6 +47,14 @@ it("#3867: more files than one read may name go in another", async () => {
   expect(answers.map((files) => files[0]!.name)).toEqual(["f0.txt", "f30.txt"]);
 });
 
+it("#4472: one line that names more files than one read may name asks in groups and hears of all", async () => {
+  const { asked, bridge: on } = bridge();
+  const names = Array.from({ length: 120 }, (_, n) => `f${n}.txt`);
+  const files = await checkFilesRead(on, "otto", names);
+  expect(asked.map((each) => each.names.length)).toEqual([50, 50, 20]);
+  expect(files.map((file) => file.name)).toEqual(names);
+});
+
 it("#3867: a press on a file settles once the Knowledge page is drawn, which moves the focus itself", () => {
   const request = { botId: "otto", part: "knowledge", file: "trip.txt", seq: 1 } as const;
   expect(settlement(request, "otto", () => null)).toBeNull();

@@ -73,12 +73,15 @@ export function checkFilesRead(
       names: mine,
       files: Promise.resolve().then(async () => {
         if (gathered.get(botId) === made) gathered.delete(botId);
-        const answer = await bridge.invoke({
-          type: "checkBotReferences",
-          botId,
-          names: [...mine],
-        });
-        return answer.files;
+        // One read names at most `MAX_FILES_READ_PER_RUN` files: more go in groups that size.
+        const all = [...mine];
+        const groups = [];
+        for (let at = 0; at < all.length; at += MAX_FILES_READ_PER_RUN)
+          groups.push(all.slice(at, at + MAX_FILES_READ_PER_RUN));
+        const answers = await Promise.all(
+          groups.map((names) => bridge.invoke({ type: "checkBotReferences", botId, names })),
+        );
+        return answers.flatMap((answer) => answer.files);
       }),
     };
     ask = made;
