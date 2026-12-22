@@ -1202,6 +1202,8 @@ The start text of a bot's session names the given files it still has when it ope
 
 A name the engine gives, writes or makes (`isNewPlainName` in `bots/files.ts`) is at most `PLAIN_NAME_MAX_BYTES` (200) bytes, so the temporary name a write makes beside it still fits the 255 bytes a file system allows: a reference file's name, a new skill's, and the names an import brings over, which leaves a longer one behind as it does any other name it can't take. A longer name already in a bot's folder is still listed and read.
 
+A Clawtrate file of a bot (`packages/core/src/bot-file.ts`) can hold the given files the bot still has, by name and text, each chosen by the person in Export. A file that holds any has `formatVersion` 2, and one without any keeps 1, so an app from before them opens it. The file may come from anyone, so its reader holds each entry to the rules `bot.reference.add` has, in its own copy of them (`test/given-files-parity.test.ts` holds the two alike): one entry that breaks one refuses the whole file before anything is made. The app shows each file's text, only ever as plain text, before Add Bot. It then sends one `bot.reference.add` a file once `bot.create` has made the bot, so they are the new bot's given files. The bot stays when one can't be added, and the app names those left out. The engine knows nothing of the format.
+
 Nothing a reference says changes what the bot may do. Its mode, its rules and its grants are set only by their own commands, and the engine enforces them whatever a file, a memory or a skill says.
 
 ### A new bot's files
