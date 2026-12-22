@@ -252,6 +252,7 @@ export class Asks {
             choices,
             {
               action: approvalAction(toolName, input, this.#folder, unchecked),
+              itemId: toolUseID,
             },
           )
         : request(
@@ -260,6 +261,7 @@ export class Asks {
             "approval",
             engineCard(this.#engine!, engineTool, input, count),
             choices,
+            { itemId: toolUseID },
           );
     const answer = await this.#wait(event, false, options.signal);
     const choice = answer && "optionId" in answer ? answer.optionId : DECLINE;
@@ -430,7 +432,7 @@ function request(
   kind: "question" | "approval",
   prompt: string,
   options: readonly RequestOption[],
-  extra: Pick<RequestEvent, "action"> = {},
+  extra: Pick<RequestEvent, "action" | "itemId"> = {},
 ): RequestEvent {
   return { type: "request", turnId, id, kind, prompt, options, status: "open", ...extra };
 }
