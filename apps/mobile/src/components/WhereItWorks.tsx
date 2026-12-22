@@ -56,18 +56,16 @@ const HOME = "";
 
 /**
  * Works on and Runs on, as a section of the profile's form: once a machine works for this engine,
- * and only to a connection that manages it.
+ * and only to a connection that manages it. Its move sheet goes outside the form's host: a modal in
+ * a row of the form opens only while that row is drawn, and the row under Runs on can be past the
+ * screen's edge.
  */
-export function WhereItWorks({
-  bot,
-  state,
-  section,
-}: {
-  bot: Bot;
-  state: ClawtrateState;
+export function useWhereItWorks(
+  bot: Bot,
+  state: ClawtrateState,
   /** The profile's own section look: its header and row background. */
-  section: Omit<ComponentProps<typeof Section>, "children">;
-}) {
+  section: Omit<ComponentProps<typeof Section>, "children">,
+) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   const machines = state.workMachines ?? [];
@@ -86,99 +84,108 @@ export function WhereItWorks({
     ? agentWord(agent)
     : subscription && subscriptionName(subscription, state.accounts.accounts);
   const line = here ? machineRunsOnLine(agent, here) : null;
+  const sheet = moving !== undefined && (
+    <MoveSheet
+      bot={bot}
+      to={moving}
+      state={state}
+      onMoved={(machine) => {
+        setMoved({ botId: bot.id, machine });
+        AccessibilityInfo.announceForAccessibilityWithOptions(
+          redact(W.movedNote(bot.name, machine)),
+          { queue: true },
+        );
+      }}
+      onClose={() => setMoving(undefined)}
+    />
+  );
   if (state.connection.engine !== true || !state.connection.canManage || machines.length === 0)
-    return null;
+    return { section: null, sheet };
   const choose = (id: string) => {
     setTries((n) => n + 1);
     if (id === (bot.worksOn ?? HOME)) return;
     void Haptics.selectionAsync().catch(() => {});
     setMoving(id === HOME ? null : id);
   };
-  return (
-    <Section {...section}>
-      {/* Only the value is the menu: the name stays a heading of its own for VoiceOver's
-          Headings rotor, which a button would swallow (#1947). */}
-      <HStack>
-        <Words header>{W.row}</Words>
-        <Spacer />
-        <Menu
-          key={tries}
-          testID="works-on"
-          label={
-            <HStack spacing={4}>
-              <UIText testID="works-on-value" modifiers={[foregroundStyle(c["text-muted"])]}>
-                {value}
-              </UIText>
-              <UIImage systemName="chevron.up.chevron.down" size={12} color={c["text-faint"]} />
-            </HStack>
-          }
-          modifiers={[accessibilityLabel(`${W.row}, ${value}`)]}
-        >
-          {[
-            { id: HOME, name: home, note: W.home },
-            ...machines.map((each) => ({ id: each.id, name: each.name, note: machineNote(each) })),
-          ].map((each) => (
-            // A toggle in a menu is a checkable item: its first text the title, its second the
-            // subtitle, which a picker's item drops.
-            <Toggle
-              key={each.id}
-              isOn={each.id === (bot.worksOn ?? HOME)}
-              onIsOnChange={() => choose(each.id)}
-            >
-              <UIText>{redact(each.name)}</UIText>
-              <UIText>{redact(each.note)}</UIText>
-            </Toggle>
-          ))}
-        </Menu>
-      </HStack>
-      <UIButton
-        testID="profile-runs-on"
-        onPress={() => setMoving(bot.worksOn ?? null)}
-        modifiers={[
-          accessibilityLabel(redact([RUNS_ON_WORDS.row, runsOn, line].filter(Boolean).join(", "))),
-        ]}
-      >
-        <HStack spacing={12}>
-          <VStack alignment="leading" spacing={2}>
-            <Words>{RUNS_ON_WORDS.row}</Words>
-            {line ? (
-              <Words color="text-muted" sub>
-                {redact(line)}
-              </Words>
-            ) : null}
-          </VStack>
+  return {
+    section: (
+      <Section {...section}>
+        {/* Only the value is the menu: the name stays a heading of its own for VoiceOver's
+            Headings rotor, which a button would swallow (#1947). */}
+        <HStack>
+          <Words header>{W.row}</Words>
           <Spacer />
-          {runsOn ? <Words color="text-muted">{redact(runsOn)}</Words> : null}
-          <UIImage
-            systemName="chevron.right"
-            size={13}
-            color={c["text-faint"]}
-            modifiers={[accessibilityHidden()]}
-          />
+          <Menu
+            key={tries}
+            testID="works-on"
+            label={
+              <HStack spacing={4}>
+                <UIText testID="works-on-value" modifiers={[foregroundStyle(c["text-muted"])]}>
+                  {value}
+                </UIText>
+                <UIImage systemName="chevron.up.chevron.down" size={12} color={c["text-faint"]} />
+              </HStack>
+            }
+            modifiers={[accessibilityLabel(`${W.row}, ${value}`)]}
+          >
+            {[
+              { id: HOME, name: home, note: W.home },
+              ...machines.map((each) => ({
+                id: each.id,
+                name: each.name,
+                note: machineNote(each),
+              })),
+            ].map((each) => (
+              // A toggle in a menu is a checkable item: its first text the title, its second the
+              // subtitle, which a picker's item drops.
+              <Toggle
+                key={each.id}
+                isOn={each.id === (bot.worksOn ?? HOME)}
+                onIsOnChange={() => choose(each.id)}
+              >
+                <UIText>{redact(each.name)}</UIText>
+                <UIText>{redact(each.note)}</UIText>
+              </Toggle>
+            ))}
+          </Menu>
         </HStack>
-      </UIButton>
-      {moved?.botId === bot.id && (
-        <Words color="text-muted" testID="moved-note">
-          {redact(W.movedNote(bot.name, moved.machine))}
-        </Words>
-      )}
-      {moving !== undefined && (
-        <MoveSheet
-          bot={bot}
-          to={moving}
-          state={state}
-          onMoved={(machine) => {
-            setMoved({ botId: bot.id, machine });
-            AccessibilityInfo.announceForAccessibilityWithOptions(
-              redact(W.movedNote(bot.name, machine)),
-              { queue: true },
-            );
-          }}
-          onClose={() => setMoving(undefined)}
-        />
-      )}
-    </Section>
-  );
+        <UIButton
+          testID="profile-runs-on"
+          onPress={() => setMoving(bot.worksOn ?? null)}
+          modifiers={[
+            accessibilityLabel(
+              redact([RUNS_ON_WORDS.row, runsOn, line].filter(Boolean).join(", ")),
+            ),
+          ]}
+        >
+          <HStack spacing={12}>
+            <VStack alignment="leading" spacing={2}>
+              <Words>{RUNS_ON_WORDS.row}</Words>
+              {line ? (
+                <Words color="text-muted" sub>
+                  {redact(line)}
+                </Words>
+              ) : null}
+            </VStack>
+            <Spacer />
+            {runsOn ? <Words color="text-muted">{redact(runsOn)}</Words> : null}
+            <UIImage
+              systemName="chevron.right"
+              size={13}
+              color={c["text-faint"]}
+              modifiers={[accessibilityHidden()]}
+            />
+          </HStack>
+        </UIButton>
+        {moved?.botId === bot.id && (
+          <Words color="text-muted" testID="moved-note">
+            {redact(W.movedNote(bot.name, moved.machine))}
+          </Words>
+        )}
+      </Section>
+    ),
+    sheet,
+  };
 }
 
 /**

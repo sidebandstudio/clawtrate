@@ -4505,8 +4505,9 @@ describe("the iOS app", () => {
         await picturedSteps("engine-works-on-moved", [
           tap({ id: "move-bot-confirm" }),
           waitGone({ id: "move-bot" }, 30_000),
-          waitFor({ id: "moved-note", text: lit(W.movedNote("Pip", ENGINE_MACHINE)) }, 30_000),
           waitFor(worksOn(ENGINE_MACHINE), 30_000),
+          // The note is under Runs on, past the folded Duo's edge.
+          scrollTo({ id: "moved-note", text: lit(W.movedNote("Pip", ENGINE_MACHINE)) }, "DOWN"),
           see({
             id: "profile-runs-on",
             text: lit(`${RUNS_ON_WORDS.row}, Claude Code, ${W.signedInOn(ENGINE_MACHINE)}`),

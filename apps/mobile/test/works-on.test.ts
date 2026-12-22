@@ -4,6 +4,7 @@
 // bots are made up, as the engine's client folds them; a move's answer is the test's.
 import {
   initialState,
+  type Bot,
   type BotBinding,
   type BridgeCommand,
   type ClawtrateState,
@@ -14,7 +15,7 @@ import {
   type Transcript,
   type WorkMachine,
 } from "@clawtrate/core";
-import { createElement } from "react";
+import { createElement, Fragment } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RUNS_ON_WORDS } from "../../../packages/ui/src/bots/runs-on-words.ts";
@@ -23,7 +24,11 @@ import {
   seenWords,
   WORKS_ON_WORDS as W,
 } from "../../../packages/ui/src/bots/works-on-words.ts";
-import { MoveSheet, NeedsSubscriptionLine, WhereItWorks } from "../src/components/WhereItWorks.tsx";
+import {
+  MoveSheet,
+  NeedsSubscriptionLine,
+  useWhereItWorks,
+} from "../src/components/WhereItWorks.tsx";
 import { homeWork } from "../src/lists.ts";
 import { endingRows } from "../src/presentation/endings.ts";
 import { OUTBOX_WORDS, withOutgoing } from "../src/presentation/outbox.ts";
@@ -165,6 +170,11 @@ const labelOf = (node: ReactTestInstance) =>
   (node.props.modifiers as { modifier: string; args: unknown[] }[]).find(
     (each) => each.modifier === "accessibilityLabel",
   )?.args[0];
+/** Where it works as the profile places it: its section in the form, its sheet beside it. */
+function WhereItWorks({ bot, state }: { bot: Bot; state: ClawtrateState }) {
+  const { section, sheet } = useWhereItWorks(bot, state, { header: null, modifiers: [] });
+  return createElement(Fragment, null, section, sheet);
+}
 const moves = () => send.mock.calls.filter(([command]) => command.type === "moveBot");
 
 describe("F-046: the move sheet's rule", () => {
@@ -222,24 +232,21 @@ describe("F-046: the move sheet's rule", () => {
 describe("F-046: on iPhone, a bot's profile", () => {
   it("F-046: on iPhone, only a connection that manages sees Where it works, once a machine works for the engine", async () => {
     const pip = stateWith().bots[0]!;
-    const section = { header: null, modifiers: [] };
     for (const state of [
       stateWith({ connection: { ...stateWith().connection, canManage: false } }),
       stateWith({ workMachines: [] }),
     ]) {
-      await draw(createElement(WhereItWorks, { bot: pip, state, section }));
+      await draw(createElement(WhereItWorks, { bot: pip, state }));
       expect(view!.toJSON()).toBeNull();
     }
-    await draw(createElement(WhereItWorks, { bot: pip, state: stateWith(), section }));
+    await draw(createElement(WhereItWorks, { bot: pip, state: stateWith() }));
     expect(found("works-on")).toHaveLength(1);
   });
 
   it("F-046: on iPhone, Works on is the system's menu of this engine's computer and each machine, never the iPhone; choosing one opens the move sheet, and only Move moves the bot", async () => {
     const state = stateWith();
     const pip = state.bots[0]!;
-    await draw(
-      createElement(WhereItWorks, { bot: pip, state, section: { header: null, modifiers: [] } }),
-    );
+    await draw(createElement(WhereItWorks, { bot: pip, state }));
     expect(labelOf(byId("works-on"))).toBe("Works on, Garden Mac");
     const items = () => view!.root.findAll((node) => node.type === ("Toggle" as never));
     expect(items().map((item) => item.props.isOn)).toEqual([true, false, false, false, false]);
@@ -287,13 +294,7 @@ describe("F-046: on iPhone, a bot's profile", () => {
       bots: [{ ...stateWith().bots[0]!, worksOn: "m-mini" }],
       accounts: { ...stateWith().accounts, bindings: [bound("claude", "claude:claude")] },
     });
-    await draw(
-      createElement(WhereItWorks, {
-        bot: state.bots[0]!,
-        state,
-        section: { header: null, modifiers: [] },
-      }),
-    );
+    await draw(createElement(WhereItWorks, { bot: state.bots[0]!, state }));
     expect(labelOf(byId("works-on"))).toBe("Works on, Mac mini");
     expect(labelOf(byId("profile-runs-on"))).toBe(
       `Runs on, Claude Code, ${W.signedInOn("Mac mini")}`,

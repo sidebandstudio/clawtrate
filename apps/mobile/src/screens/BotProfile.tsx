@@ -90,7 +90,7 @@ import {
   PERSONALITY,
 } from "../../../../packages/ui/src/bots/settings-sections.ts";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
-import { WhereItWorks } from "../components/WhereItWorks.tsx";
+import { useWhereItWorks } from "../components/WhereItWorks.tsx";
 import { WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { BotJob } from "../components/BotJob.tsx";
 import { ProfileTasks, type ProfileTaskActions } from "../components/ProfileTasks.tsx";
@@ -753,6 +753,7 @@ export function BotProfile({
     ),
     modifiers: [surface],
   });
+  const whereItWorks = useWhereItWorks(bot, state, titled(WORKS_ON_WORDS.group));
   const fastRefusedNow =
     fastRefused?.scope === scope &&
     fastRefused.model === bot.model &&
@@ -1011,7 +1012,7 @@ export function BotProfile({
                     )}
                   </FormSection>
                 )}
-                <WhereItWorks bot={bot} state={state} section={titled(WORKS_ON_WORDS.group)} />
+                {whereItWorks.section}
                 <FormSection {...titled(MODEL)}>
                   <ValueRow
                     name="Model"
@@ -1159,6 +1160,7 @@ export function BotProfile({
               </Form>
             </Host>
           </Uncovered.Provider>
+          {whereItWorks.sheet}
         </ScreenFrame>
       </BackLayer>
       {detail && detailTitle && (
