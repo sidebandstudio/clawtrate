@@ -25,6 +25,9 @@ const { create, act } = createRequire(import.meta.url)(
   act(work: () => Promise<void> | void): Promise<void>;
 };
 
+/** What the card around it passes: whether focus is in it, and what takes focus after a press. */
+const AROUND = { track: { onFocus: () => {}, onBlur: () => {} }, resultRef: { current: null } };
+
 const MAIL: ApprovalMail = {
   from: "desk@example.com",
   to: ["ferry@example.com"],
@@ -60,6 +63,7 @@ const pressing = (error: Error) => {
         card: { id: "mail-1", status } as ApprovalCard,
         mail: { ...MAIL, state },
         domId: "mail",
+        ...AROUND,
       }),
     );
 };
@@ -178,7 +182,12 @@ it("#4348: a card the engine's restart closed unanswered reads Not sent, with no
             invoke: async () => {},
           } as unknown as CardEnv,
         },
-        createElement(MailCardView, { card, mail: card.action!.mail!, domId: "mail" }),
+        createElement(MailCardView, {
+          card,
+          mail: card.action!.mail!,
+          domId: "mail",
+          ...AROUND,
+        }),
       ),
     );
   });

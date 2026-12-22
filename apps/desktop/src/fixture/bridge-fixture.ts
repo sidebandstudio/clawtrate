@@ -125,6 +125,7 @@ import {
   botFileAnswer,
   botFileSave,
   botFileSaveHanded,
+  botFilesSaveHanded,
   botFileScene,
   isBotFileScene,
   type SavedFile,
@@ -2233,7 +2234,10 @@ export function createFixtureBridge(
           })()
         : {}),
     ...(options.desktopHanded
-      ? { saveHanded: botFileSaveHanded(savedFiles, (run) => timers.deferred(run, 0)) }
+      ? {
+          saveHanded: botFileSaveHanded(savedFiles, (run) => timers.deferred(run, 0)),
+          saveHandedFiles: botFilesSaveHanded(savedFiles, (run) => timers.deferred(run, 0)),
+        }
       : {}),
     ...(options.desktopPictures
       ? {

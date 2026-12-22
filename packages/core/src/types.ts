@@ -505,6 +505,8 @@ export type TaskAsking = {
   action?: TaskAskingAction;
   /** Only the engine's owner may allow it (`ApprovalCard.ownerOnly`). */
   ownerOnly?: true;
+  /** Its run is still going, held by the answer; absent once that run has ended. */
+  live?: true;
 };
 
 export type Task = {

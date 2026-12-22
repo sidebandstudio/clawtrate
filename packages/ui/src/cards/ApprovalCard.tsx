@@ -275,7 +275,16 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     },
   };
 
-  if (card.action?.mail) return <MailCardView card={card} mail={card.action.mail} domId={domId} />;
+  if (card.action?.mail)
+    return (
+      <MailCardView
+        card={card}
+        mail={card.action.mail}
+        domId={domId}
+        track={track}
+        resultRef={resolvedLine}
+      />
+    );
 
   if (card.action?.computer) {
     const mac = availableMac(env.connection);

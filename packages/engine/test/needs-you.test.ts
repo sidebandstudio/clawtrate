@@ -154,6 +154,7 @@ describe("asking", () => {
       prompt: "Open the page?",
       createdAt: expect.any(Number),
       ownerOnly: true,
+      live: true,
     });
 
     const plain = newTask(record);
@@ -165,6 +166,7 @@ describe("asking", () => {
       "kind",
       "prompt",
       "createdAt",
+      "live",
     ]);
   });
 

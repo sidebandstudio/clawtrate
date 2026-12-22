@@ -63,7 +63,22 @@ async function show(page: Page, name: string) {
 async function pastTheEdges(page: Page) {
   return scroller(page).evaluate(async (box) => {
     const registry = (CSS as unknown as { highlights: Map<string, Set<Range>> }).highlights;
-    const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+    // The browser tells of a scroll in a later frame, now and then not in the next two: the words are
+    // read once it has told, and the frame that answers it is painted.
+    const scrollTo = async (left: number) => {
+      const told = new Promise((resolve) =>
+        box.addEventListener("scroll", resolve, { once: true }),
+      );
+      const before = box.scrollLeft;
+      box.scrollLeft = left;
+      if (box.scrollLeft !== before) await told;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      await new Promise((resolve) => {
+        const { port1, port2 } = new MessageChannel();
+        port1.onmessage = resolve;
+        port2.postMessage(null);
+      });
+    };
     const heading = box.querySelector<HTMLElement>('[data-head="9"]')!;
     const starts =
       heading.getBoundingClientRect().left - box.getBoundingClientRect().left + box.scrollLeft;
@@ -73,10 +88,7 @@ async function pastTheEdges(page: Page) {
     for (const edge of ["right", "left"] as const)
       for (let step = 0; step <= 16; step += 1) {
         const at = starts + (width * step) / 16;
-        box.scrollLeft = Math.round(edge === "right" ? at - box.clientWidth : at);
-        // The scroll is said, and answered, before the frame after it is drawn.
-        await frame();
-        await frame();
+        await scrollTo(Math.round(edge === "right" ? at - box.clientWidth : at));
         const left = box.getBoundingClientRect().left;
         const right = left + box.clientWidth;
         const cut: string[] = [];

@@ -7,6 +7,7 @@ import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { googleAccounts, type GoogleUse } from "../src/connections/accounts.ts";
+import { draftMessage, mailMessage } from "../src/connections/google-api.ts";
 import {
   connectedAccounts,
   ConnectionPerson,
@@ -306,16 +307,20 @@ async function setup(
   const release = () => {
     for (const resolve of held.splice(0)) resolve();
   };
-  /** The owner's Disconnect question on an account, on `on`, and its answer on the same socket. */
-  const question = async (connectionId = desk, on: { call: typeof engine.call } = engine) => {
+  /** The owner's removal question on an account, on `on`, and its answer on the same socket. */
+  const question = async (
+    connectionId = desk,
+    on: { call: typeof engine.call } = engine,
+    action: "disconnect" | "forget" = "disconnect",
+  ) => {
     const reviewed = record.shell().sequence;
     const { confirmation, waiting } = (await on.call("connection.disconnect.ask", {
       connectionId,
       reviewed,
-      action: "disconnect",
+      action,
     })) as { confirmation: string; waiting: number };
     const confirm = () =>
-      on.call("connection.disconnect", { connectionId, reviewed, confirmation, confirmed: true });
+      on.call(`connection.${action}`, { connectionId, reviewed, confirmation, confirmed: true });
     return { waiting, confirm };
   };
   /** Another computer or a phone, paired by a code the owner made: every scope a device gets. */
@@ -1136,6 +1141,189 @@ it("#4108: a family emoji, a coloured one and a Persian word reach the card and 
   expect(bodyRead(s.fake.sent[0]!)).toBe(words);
 });
 
+it("#4177: a long run of joiners in a subject and a body is cut to one emoji mark and one joiner, and Persian words and joined emoji stay whole", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  // A family, a heart on fire (a mark, then a joiner), an eye in a speech bubble (a second mark at its end), a
+  // flag with a skin-toned hand beside it, and a Persian word parted by U+200C.
+  const whole = [
+    "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}",
+    "\u2764\ufe0f\u200d\u{1f525}",
+    "\u{1f441}\ufe0f\u200d\u{1f5e8}\ufe0f",
+    "\u{1f3f3}\ufe0f\u200d\u{1f308} \u{1f44b}\u{1f3fd}",
+    "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+  ].join(" ");
+  const written = [
+    "Six\u200d\u200c\u200d\u200c\u200d\u200c",
+    // Parted by characters that are dropped, the joiners are one run all the same.
+    "o\u200c\u200b\u200c\u00ad\u200cclock",
+    // Marks and joiners mixed: the first of each, the mark first.
+    "\u2764\u200d\ufe0f\ufe0e\u200d\ufe0f\u{1f525}",
+    `${"\ufe0f".repeat(40)}${"\u200d".repeat(40)}.`,
+    whole,
+  ].join(" ");
+  const shown = [
+    "Six\u200d",
+    "o\u200cclock",
+    "\u2764\ufe0f\u200d\u{1f525}",
+    "\ufe0f\u200d.",
+    whole,
+  ].join(" ");
+  const opened = s.asked(taskId);
+  const reply = call({ to: ["ferry@example.com"], subject: written, body: written });
+  const request = await opened;
+  const { mail } = request.payload.action as { mail: MailSend };
+  expect(mail).toMatchObject({ subject: shown, body: shown });
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  // The email that goes is the one the card shows.
+  expect(subjectRead(s.fake.sent[0]!)).toBe(shown);
+  expect(bodyRead(s.fake.sent[0]!)).toBe(shown);
+  expect(createHash("sha256").update(Buffer.from(s.fake.sent[0]!, "base64url")).digest("hex")).toBe(
+    mail.digest,
+  );
+});
+
+/**
+ * The header fields of a message as RFC 5322 reads them: the head ends at the first empty line, a
+ * line break before white space is unfolded (section 2.2.3), and a field is its name, a colon and
+ * its value. Also each line of the head as it stands.
+ */
+function headRead(message: string) {
+  const head = message.slice(0, message.indexOf("\r\n\r\n"));
+  const fields = new Map<string, string>();
+  for (const field of head.replace(/\r\n(?=[ \t])/g, "").split("\r\n")) {
+    const colon = field.indexOf(":");
+    expect(fields.has(field.slice(0, colon))).toBe(false);
+    fields.set(field.slice(0, colon), field.slice(colon + 1).trim());
+  }
+  /** A list of plain addresses (section 3.4): each between commas, with the white space around. */
+  const addresses = (name: string) =>
+    fields
+      .get(name)
+      ?.split(",")
+      .map((each) => each.trim());
+  return { fields, addresses, lines: head.split("\r\n") };
+}
+
+/** A plain address of `length` characters, numbered `n`. */
+function longAddress(n: number, length: number) {
+  const local = `r${n}`.padEnd(Math.min(64, length - 14), "x");
+  const labels: string[] = [];
+  for (let rest = length - local.length - 13; rest > 0; rest -= 64)
+    labels.push("d".repeat(Math.min(63, rest)));
+  const address = `${local}@${[...labels, "example.com"].join(".")}`;
+  expect(address).toHaveLength(length);
+  return address;
+}
+
+it("#4177: long To, Cc and Bcc lists are folded between addresses, in an email and a draft, and read back whole", () => {
+  // Long enough together that To on one line goes past the 998 characters a mail service takes.
+  const to = Array.from({ length: 14 }, (_, n) => longAddress(n, n % 2 ? 120 : 30));
+  const cc = Array.from({ length: 3 }, (_, n) => longAddress(n + 14, 30));
+  const bcc = Array.from({ length: 3 }, (_, n) => longAddress(n + 17, 30));
+  const all = [...to, ...cc, ...bcc];
+  expect(`To: ${to.join(", ")}`.length).toBeGreaterThan(998);
+  const sent = mailMessage({ from: DESK, to, cc, bcc, subject: "Harbour supper", body: "Hi." })!;
+  const draft = draftMessage({ to, cc: [...cc, ...bcc], subject: "Harbour supper", body: "Hi." })!;
+  for (const [message, lists] of [
+    [raw(sent.raw), { To: to, Cc: cc, Bcc: bcc }],
+    [raw(draft), { To: to, Cc: [...cc, ...bcc] }],
+  ] as const) {
+    const head = headRead(message);
+    // Every address, in order, once, in the field it was given for.
+    for (const [name, list] of Object.entries(lists)) expect(head.addresses(name)).toEqual(list);
+    expect(head.fields.get("Subject")).toBe("Harbour supper");
+    let folded = 0;
+    for (const line of head.lines) {
+      // Each line of a list holds whole addresses only, within 78 characters, or one alone.
+      const list = /^(?:(?:To|Cc|Bcc):)?( .*)/.exec(line)?.[1];
+      if (list === undefined) continue;
+      if (line.startsWith(" ")) folded++;
+      const held = list.split(",").map((each) => each.trim());
+      for (const each of held.filter(Boolean)) expect(all).toContain(each);
+      if (line.length > 78) expect(held.filter(Boolean)).toHaveLength(1);
+    }
+    expect(folded).toBeGreaterThanOrEqual(Object.keys(lists).length);
+  }
+  // The card's digest is of the folded message, the one that goes.
+  expect(createHash("sha256").update(Buffer.from(sent.raw, "base64url")).digest("hex")).toBe(
+    sent.digest,
+  );
+});
+
+it("#4177: one very long address has a line to itself, within the 998 a mail service takes", () => {
+  const long = longAddress(1, 254);
+  expect(long).toHaveLength(254);
+  const to = ["ferry@example.com", long, "dock@example.com"];
+  for (const message of [
+    raw(mailMessage({ from: DESK, to, cc: [], bcc: [long], subject: "Hi", body: "Hi." })!.raw),
+    raw(draftMessage({ to, cc: [long], subject: "Hi", body: "Hi." })!),
+  ]) {
+    const head = headRead(message);
+    expect(head.addresses("To")).toEqual(to);
+    expect(head.addresses("Cc") ?? head.addresses("Bcc")).toEqual([long]);
+    expect(head.lines).toContain(`To: ferry@example.com,`);
+    expect(head.lines).toContain(` ${long},`);
+    expect(head.lines).toContain(` dock@example.com`);
+    for (const line of head.lines) expect(line.length).toBeLessThanOrEqual(998);
+  }
+});
+
+it("#4177: a subject at the edge of the first line keeps every line within 76 characters, with Subject: in the first", () => {
+  // RFC 2047 section 2: a line that holds an encoded word is at most 76 characters.
+  for (const subject of [
+    "Café ".repeat(8).trim(),
+    "é".repeat(22),
+    "Harbour supper at the café, six",
+  ]) {
+    for (const message of [
+      raw(
+        mailMessage({
+          from: DESK,
+          to: ["ferry@example.com"],
+          cc: [],
+          bcc: [],
+          subject,
+          body: "Hi.",
+        })!.raw,
+      ),
+      raw(draftMessage({ to: ["ferry@example.com"], subject, body: "Hi." })!),
+    ]) {
+      const lines = headRead(message).lines;
+      const first = lines.findIndex((line) => line.startsWith("Subject: "));
+      for (const line of lines.slice(first)) {
+        if (line !== lines[first] && !line.startsWith(" ")) break;
+        expect(line.length).toBeLessThanOrEqual(76);
+      }
+      expect(subjectRead(Buffer.from(message).toString("base64url"))).toBe(subject);
+    }
+  }
+});
+
+it("#4177: an email to a long list goes folded, to every address the card shows, as the card's digest names it", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const to = Array.from({ length: 12 }, (_, n) => longAddress(n, 60));
+  const bcc = Array.from({ length: 8 }, (_, n) => longAddress(n + 12, 60));
+  const opened = s.asked(taskId);
+  const reply = call({ to, bcc, subject: "Harbour supper", body: "Hello." });
+  const request = await opened;
+  const { mail } = request.payload.action as { mail: MailSend };
+  expect(mail).toMatchObject({ to, cc: [], bcc });
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  const head = headRead(raw(s.fake.sent[0]!));
+  expect(head.addresses("To")).toEqual(mail.to);
+  expect(head.addresses("Bcc")).toEqual(mail.bcc);
+  expect(head.lines.every((line) => line.length <= 78)).toBe(true);
+  expect(createHash("sha256").update(Buffer.from(s.fake.sent[0]!, "base64url")).digest("hex")).toBe(
+    mail.digest,
+  );
+});
+
 /** A stand-in that holds the account's sign-in, before it is read or once it is, until let go. */
 function heldSignIn(when: "before" | "after") {
   let reached = () => {};
@@ -1688,27 +1876,95 @@ it("#4018: while Google is still ending one account, an email approved on anothe
   expect(s.fake.refreshes).toBe(1);
 });
 
-it("#4018: a Disconnect confirmed while another account change runs says to wait, and the same confirmation works after it", async () => {
-  const s = await setup();
-  const harbour = await another(s);
-  const revoking = Promise.withResolvers<void>();
+/** Holds one of the stand-in Google's answers: `reached` once it was asked, until `release`. */
+function hold(
+  s: Awaited<ReturnType<typeof setup>>,
+  at: "beforeExchange" | "beforeRefresh" | "beforeRevoke",
+) {
+  const asked = Promise.withResolvers<void>();
   const answered = Promise.withResolvers<void>();
-  s.fake.beforeRevoke = async () => {
-    revoking.resolve();
+  s.fake[at] = async () => {
+    asked.resolve();
     await answered.promise;
   };
+  onTestFinished(() => answered.resolve());
+  return { reached: asked.promise, release: () => answered.resolve() };
+}
+
+it.each([
+  { change: "sign-in", at: "beforeExchange", state: "connected" },
+  { change: "refresh", at: "beforeRefresh", state: "connected" },
+  { change: "removal", at: "beforeRevoke", state: "disconnected" },
+] as const)(
+  "#4283: a Disconnect ends access and closes its waiting email at once while Google still answers another account's $change, then asks Google once",
+  async ({ change, at, state }) => {
+    const s = await setup();
+    s.fake.expires = 1;
+    const harbour = await another(s);
+    s.fake.expires = 3600;
+    expect(s.grant("ask").status).toBe("accepted");
+    const { taskId, call } = await s.working();
+    const opened = s.asked(taskId);
+    const reply = call(note);
+    const requestId = String((await opened).payload.requestId);
+
+    const held = hold(s, at);
+    const boss = await ownerCalls(s.server.port);
+    const changing =
+      change === "sign-in"
+        ? signInGoogle(
+            boss,
+            { kind: "connection.reconnect", connectionId: harbour, groups: ["mail"] },
+            { remote: false },
+            new AbortController().signal,
+            s.browser,
+          )
+        : change === "refresh"
+          ? boss.call("connection.refresh", { connectionId: harbour })
+          : (await s.question(harbour, boss)).confirm();
+    await held.reached;
+    const before = s.fake.revocations;
+
+    const confirmed = (await s.question()).confirm();
+    // Google still holds the other change: the bot is told, and nothing of the account is left.
+    expect(await reply).toEqual(disconnected);
+    expect(s.mailOf(taskId, requestId)?.state).toBe("refused");
+    const row = (id: string) => s.record.shell().connections!.find((each) => each.id === id);
+    expect(row(s.desk)).toMatchObject({
+      state: "needs-reconnect",
+      revokePending: true,
+      grants: [],
+    });
+    expect((await call(note)).error).toBe(true);
+    expect(s.fake.revocations).toBe(before);
+
+    held.release();
+    await changing;
+    expect(await confirmed).toEqual({ outcome: "disconnected" });
+    expect(s.fake.revocations).toBe(before + 1);
+    expect(row(s.desk)?.state).toBe("disconnected");
+    expect(await s.google.keychain.get(s.desk)).toBeUndefined();
+    expect(row(harbour)?.state).toBe(state);
+    expect(s.fake.sent).toHaveLength(0);
+  },
+);
+
+it("#4283: removing a sign-in from this computer alone still says to wait while another account change runs, and the same confirmation works after it", async () => {
+  const s = await setup();
+  const harbour = await another(s);
+  s.fake.revokeStatus = 503;
+  expect(await (await s.question(harbour)).confirm()).toEqual({ outcome: "google-unconfirmed" });
+  s.fake.revokeStatus = 200;
+  const held = hold(s, "beforeRevoke");
   const first = (await s.question(s.desk, await ownerCalls(s.server.port))).confirm();
-  await revoking.promise;
-  const next = await s.question(harbour);
-  try {
-    await expect(next.confirm()).rejects.toThrow(
-      "Clawtrate is still finishing another account change. Try again in a moment.",
-    );
-  } finally {
-    answered.resolve();
-  }
+  await held.reached;
+  const next = await s.question(harbour, s.engine, "forget");
+  await expect(next.confirm()).rejects.toThrow(
+    "Clawtrate is still finishing another account change. Try again in a moment.",
+  );
+  held.release();
   expect(await first).toEqual({ outcome: "disconnected" });
-  expect(await next.confirm()).toEqual({ outcome: "disconnected" });
+  expect(await next.confirm()).toEqual({ outcome: "removed-here" });
 });
 
 it("#4018: an account with no confirmed identity sends nothing, and the bot hears it can only be disconnected", async () => {

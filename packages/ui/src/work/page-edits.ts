@@ -491,6 +491,7 @@ const add = (set: Set<string>, version: string) => {
 export const versionStarted = (version: string) => started.has(version);
 export const versionFailed = (version: string) => failed.has(version);
 export const versionLate = (version: string) => late.has(version);
+export const versionGone = (version: string) => gone.has(version);
 export function startVersion(version: string) {
   if (started.has(version)) return;
   add(started, version);

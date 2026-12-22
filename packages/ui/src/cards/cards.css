@@ -1858,11 +1858,17 @@ button.draft-head {
   line-height: 24px;
 }
 
+/* A value too long for one line beside its label goes under it, left-aligned (rule 6). */
+.card .mail-letter .fields-row[data-under] > dd {
+  grid-column: 1 / -1;
+}
+
 .card .mail-subject {
   margin: 0 0 6px;
   font-size: var(--text-base);
   font-weight: var(--weight-strong);
   line-height: 1.4;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
   text-wrap: balance;
 }

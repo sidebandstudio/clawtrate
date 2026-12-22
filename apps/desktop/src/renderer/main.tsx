@@ -2,6 +2,7 @@ import {
   App,
   appearanceStore,
   BridgeProvider,
+  followUnsent,
   leaveUndoKeyToMenu,
   runUndoOnOffer,
 } from "@clawtrate/ui";
@@ -31,6 +32,8 @@ async function boot() {
     api.onMenuUndo(() => {
       if (!runUndoOnOffer()) api.undoInPage();
     });
+    // An update that installs by itself waits while anything here is unsent.
+    if (api.setUnsent) followUnsent(api.setUnsent);
     if (api.platform === "win32") {
       keepCaptionColor();
       followComputerKeys(api.computerKeys);
