@@ -531,11 +531,11 @@ export class SlackRoom extends InstallationRoom {
         return outcome(answer);
       }
       case "card": {
-        // In the private conversation nobody else reads, so there is nothing to ask.
-        if (link.audience === "private" || !cardId(what.card) || typeof what.text !== "string")
+        if (!cardId(what.card) || typeof what.text !== "string")
           return { outcome: "failed", why: "refused" };
         if (tooLong(what.text)) return { outcome: "failed", why: "too-long" };
-        const seen = thread !== null && this.#hasAnswer(channel, thread);
+        const seen =
+          link.audience === "private" || (thread !== null && this.#hasAnswer(channel, thread));
         const note = typeof what.note === "string" ? what.note.slice(0, 500) : "";
         return outcome(
           await this.once(() =>

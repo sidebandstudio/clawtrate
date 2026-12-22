@@ -234,7 +234,7 @@ export class DiscordRoom extends InstallationRoom {
         return outcome(await this.once(() => this.#answer(first ? "edit" : "follow", token, body)));
       }
       case "card": {
-        if (link.audience === "private" || !cardId(what.card) || typeof what.text !== "string")
+        if (!cardId(what.card) || typeof what.text !== "string")
           return { outcome: "failed", why: "refused" };
         const note = typeof what.note === "string" && what.note ? `\n-# ${what.note}` : "";
         if (
