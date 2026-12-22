@@ -135,7 +135,6 @@
     "rename_bot",
     "set_bot_picture",
     "send_file",
-    "send_gmail",
     "preview_page",
     "render_page",
     "ask_question",
