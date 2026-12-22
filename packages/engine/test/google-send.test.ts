@@ -7,7 +7,12 @@ import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { googleAccounts, type GoogleUse } from "../src/connections/accounts.ts";
-import { connectedAccounts, ConnectionPerson, mailNotYours } from "../src/connections/record.ts";
+import {
+  connectedAccounts,
+  ConnectionPerson,
+  grantSet,
+  mailNotYours,
+} from "../src/connections/record.ts";
 import { briefOf } from "../src/devices/brief.ts";
 import {
   botEffectHandlers,
@@ -53,18 +58,23 @@ const STUDIO = "studio";
 
 /**
  * An engine with a stand-in Google, one bot ("ada") and its account connected by the owner. `use`
- * may stand between the bot's tools and the account.
+ * may stand between the bot's tools and the account. The record decides a grant bare, unless
+ * `started`: then as the engine's start has it.
  */
 async function setup(
   options: {
     use?: (use: GoogleUse) => GoogleUse;
+    started?: boolean;
     away?: "connection.connect" | "connection.finish";
   } = {},
 ) {
   const remote = await googleServer();
   onTestFinished(remote.close);
   const path = recordPath();
-  const record = testRecord(path, { newId: randomUUID });
+  const record = testRecord(path, {
+    newId: randomUUID,
+    ...(options.started && { deciders: { "grant.set": grantSet(["mail"], () => false) } }),
+  });
   const root = tempDir("bots-");
   const home = tempDir("engine-home-");
   const clock = manualClock();
@@ -2079,7 +2089,7 @@ it("#4244: Ask for sending leaves drafts not allowed, and Allow for drafts leave
 });
 
 it("#4244: an account with no confirmed identity takes no Ask for sending, and still takes Off", async () => {
-  const s = await setup();
+  const s = await setup({ started: true });
   // As a build from before the identity check recorded it.
   const recorded = s.commit("connection.record", {
     provider: "google",

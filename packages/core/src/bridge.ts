@@ -1413,9 +1413,9 @@ export type BridgeCommand =
       reviewed: number;
       stamp: HelloStamp;
     }
-  /** An account's attempts since `since`, newest first, without the emails a bot asked to send. */
+  /** An account's attempts since `since`, newest first, without its attempts to send email. */
   | { type: "readGoogleActivity"; connectionId: string; since: number; stamp: HelloStamp }
-  /** The emails bots asked to send from an account since `since`, newest first. */
+  /** Each attempt to send email from an account since `since`, with its outcome, newest first. */
   | { type: "readGoogleSendActivity"; connectionId: string; since: number; stamp: HelloStamp }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
