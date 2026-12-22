@@ -941,7 +941,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         env: { ...env },
         situation,
         tools,
-        files: (taskFiles = createTaskFiles(folder, record, files)),
+        files: (taskFiles = createTaskFiles(folder, record, files, botsRoot)),
         replyFiles: createReplyFiles({
           record,
           botsRoot,

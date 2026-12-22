@@ -1,7 +1,7 @@
 // The files a bot handed over in a task (`send_file`), read as a gateway's are: a picture to draw,
-// a file to open or save, and the task's list of them for "Sent in chat". Each is a file of the
-// task's own messages, read with `task.file` only while the engine the screen drew it from is still
-// the connected one. Nothing a file holds is logged.
+// a file to open or save, and the task's list of them for "Sent in chat". So are the files of a
+// message between bots, from either bot's task. Each is read with `task.file` only while the engine
+// the screen drew it from is still the connected one. Nothing a file holds is logged.
 import {
   chatDocument,
   cleanFileName,
@@ -15,13 +15,13 @@ import {
   type ChatPictureRead,
   type HandedFileList,
 } from "@clawtrate/core";
-import { FILE_GONE, type HandedFile, type Message, type TaskFile } from "@clawtrate/engine/wire";
+import { FILE_GONE, type HandedFile, type Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { isHandedPicture } from "../fold/transcript.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
-import { exchangedFile } from "./exchange.ts";
+import { exchangedFile, type ShownFile } from "./exchange.ts";
 import { picturePiece, readWhole, taskFileFrom } from "./files.ts";
 
 const PICTURE_FAILED = "The picture didn't load.";
@@ -29,14 +29,34 @@ const FILE_FAILED = "The file didn't load.";
 
 const NO_MESSAGES: readonly Message[] = [];
 
-/** The task's messages this client holds: the same array until one of them changes. */
-const messagesOf = (viewer: Viewer, key: string) =>
-  viewer.client.record(key)?.messages ?? NO_MESSAGES;
+/**
+ * A file the task's conversation shows from a bot, in what this client holds of it: one its bot
+ * handed over, one that came with another bot's message, or one its bot sent another bot, which is
+ * a file of the task that message started. Else one of an exchange read here (`exchangedFile`).
+ * Never one the person gave.
+ */
+function shownFile(client: EngineClient, taskId: string, id: string): ShownFile | undefined {
+  const record = client.record(taskId);
+  for (const message of record?.messages ?? NO_MESSAGES) {
+    const files = message.role === "bot" ? [message.file] : message.fromBot ? message.files : [];
+    const file = files.find((each) => each?.id === id);
+    if (file) return { ...file, taskId };
+  }
+  for (const { startedTaskId, askedFiles } of record?.items ?? []) {
+    const file = askedFiles?.find((each) => each.id === id);
+    if (startedTaskId === undefined || file?.type === undefined || file.size === undefined)
+      continue;
+    return { id, name: file.name, type: file.type, size: file.size, taskId: startedTaskId };
+  }
+  return exchangedFile(client, taskId, id);
+}
 
-/** A file the bot handed over in one of the task's messages this client holds. */
-const handedFile = (viewer: Viewer, key: string, id: string): TaskFile | undefined =>
-  messagesOf(viewer, key).find((message) => message.role === "bot" && message.file?.id === id)
-    ?.file ?? undefined;
+/**
+ * The task a viewer reads the file in: one it has open, or the other bot's that an exchange read
+ * here gave the file of, which needn't be open.
+ */
+const shownIn = (viewer: Viewer, key: string, id: string) =>
+  exchangedFile(viewer.client, key, id)?.taskId === key ? key : viewer.mine(key);
 
 /** Each task's whole list as last read, so a Save from it finds a file older than those held. */
 const listed = new WeakMap<EngineClient, Map<string, readonly HandedFile[]>>();
@@ -66,8 +86,8 @@ async function allHanded(client: EngineClient, key: string): Promise<HandedFile[
 }
 
 /**
- * A file the bot handed over in the task, for the host to save: its name as the conversation shows
- * it, its size as the engine gave it, and its bytes from the first, a `task.file` read at a time.
+ * A file the task's conversation shows from a bot, for the host to save: its name as the conversation
+ * shows it, its size as the engine gave it, and its bytes from the first, a `task.file` read at a time.
  * The task must be one this client follows, or one an exchange read here gave the file of, and every
  * read is held to the engine `stamp` names: once another engine or none is connected, the next read
  * throws, as do a refused read, a piece that isn't where the last one ended and one that isn't
@@ -80,23 +100,23 @@ export function handedForSave(
   fileId: string,
 ): { name: string; size: number; pieces(): AsyncGenerator<Uint8Array> } {
   heldTo(client, stamp);
-  const messages = client.record(taskId)?.messages ?? NO_MESSAGES;
   // One of the messages held, else one "Sent in chat" listed from the task's older messages.
+  const shown = shownFile(client, taskId, fileId);
   const file =
-    messages.find((message) => message.role === "bot" && message.file?.id === fileId)?.file ??
+    shown ??
     listed
       .get(client)
       ?.get(taskId)
-      ?.find((each) => each.id === fileId) ??
-    exchangedFile(client, taskId, fileId);
-  if (file === undefined || file === null) throw new Error(FILE_FAILED);
+      ?.find((each) => each.id === fileId);
+  if (file === undefined) throw new Error(FILE_FAILED);
+  const from = shown?.taskId ?? taskId;
   return {
     name: cleanFileName(file.name),
     size: file.size,
     async *pieces() {
       for (let at = 0; ;) {
         heldTo(client, stamp);
-        const read = (await client.read("task.file", { taskId, fileId, offset: at })) as {
+        const read = (await client.read("task.file", { taskId: from, fileId, offset: at })) as {
           offset: number;
           bytes: string;
           done: boolean;
@@ -115,13 +135,13 @@ export function handedForSave(
 const lists = new WeakMap<readonly Message[], HandedFileList>();
 
 export const HANDED_COMMANDS = {
-  /** A picture the bot handed over, drawn only from bytes of a type drawn. */
+  /** A picture from a bot, drawn only from bytes of a type drawn. */
   async readChatPicture(command, viewer): Promise<ChatPictureRead> {
     // Only a picture drawn from this engine is read from it: one with no stamp is never read.
     if (command.stamp === undefined) return { status: "failed", message: PICTURE_FAILED };
     heldTo(viewer.client, command.stamp);
-    const key = viewer.mine(command.key);
-    const file = handedFile(viewer, key, command.artifactId);
+    const key = shownIn(viewer, command.key, command.artifactId);
+    const file = shownFile(viewer.client, key, command.artifactId);
     if (file === undefined || !isHandedPicture(file)) {
       return { status: "failed", message: PICTURE_FAILED };
     }
@@ -132,12 +152,12 @@ export const HANDED_COMMANDS = {
         offset: command.offset ?? 0,
         maxChars: viewer.policy.maxResultChars,
       };
-      const piece = await picturePiece(picture, taskFileFrom(viewer.client, key, file.id));
+      const piece = await picturePiece(picture, taskFileFrom(viewer.client, file.taskId, file.id));
       return typeof piece === "object" && piece !== null
         ? piece
         : { status: "failed", message: PICTURE_FAILED };
     }
-    const bytes = await readWhole(viewer.client, key, file.id, file.size);
+    const bytes = await readWhole(viewer.client, file.taskId, file.id, file.size);
     if (bytes === null) return { status: "failed", message: PICTURE_FAILED };
     const read = ownPictureRead({ mimeType: file.type, content: bytes }, (whole) =>
       viewer.transfers.start(viewer, whole, viewer.policy.maxResultChars),
@@ -146,22 +166,19 @@ export const HANDED_COMMANDS = {
       ? read
       : { status: "failed", message: PICTURE_FAILED };
   },
-  /** A file the bot handed over, its bytes as the engine serves them, up to what a viewer takes. */
+  /** A file from a bot, its bytes as the engine serves them, up to what a viewer takes. */
   async readChatFile(command, viewer): Promise<ChatFileRead> {
     heldTo(viewer.client, command.stamp);
-    // One an exchange gave is in the other bot's task, which this viewer needn't have open.
-    const exchanged = exchangedFile(viewer.client, command.key, command.artifactId);
-    const key = exchanged ? command.key : viewer.mine(command.key);
+    const key = shownIn(viewer, command.key, command.artifactId);
     // One of a message older than those held is found in the task's whole list.
+    const shown = shownFile(viewer.client, key, command.artifactId);
     const file =
-      exchanged ??
-      handedFile(viewer, key, command.artifactId) ??
-      (await allHanded(viewer.client, key)).find((each) => each.id === command.artifactId);
+      shown ?? (await allHanded(viewer.client, key)).find((each) => each.id === command.artifactId);
     if (file === undefined) return { status: "failed", message: FILE_FAILED };
     if (file.size > MAX_CHAT_FILE_BYTES) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
     let bytes: Uint8Array | null;
     try {
-      bytes = await readWhole(viewer.client, key, file.id, file.size);
+      bytes = await readWhole(viewer.client, shown?.taskId ?? key, file.id, file.size);
     } catch (error) {
       // Its bytes are no longer kept: it says so, and a second try would find nothing (#3864).
       if (error instanceof EngineRefusal && error.reason === FILE_GONE)

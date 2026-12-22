@@ -1263,6 +1263,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       open: (url) => open(url, held!),
       reconnect: false,
       fileLimits: ENGINE_SEND_LIMITS,
+      showsFiles: true,
       liveness: true,
     });
     let attempt = 0;

@@ -426,6 +426,26 @@ describe("joining this Mac's background engine", () => {
     expect((await devices())[0]).not.toHaveProperty("ownerDevice");
   });
 
+  it("#4325: the joined app tells the engine it lists the files a bot asks to send", async () => {
+    const at = mac();
+    await background(at.home);
+    const said: unknown[] = [];
+    const { client } = await start(at, {
+      open: (url) => {
+        const socket = dial(url);
+        const send = socket.send.bind(socket);
+        socket.send = (data) => {
+          const { kind, payload } = JSON.parse(String(data));
+          if (kind === "connection.understands") said.push(payload.files);
+          send(data);
+        };
+        return socket;
+      },
+    });
+    await connected(client!);
+    expect(said.at(-1)).toBe(true);
+  });
+
   it("#4124: ten starts leave one device", async () => {
     const at = mac();
     const { devices } = await background(at.home);

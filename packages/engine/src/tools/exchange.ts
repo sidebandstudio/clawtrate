@@ -70,7 +70,7 @@ function wordsOf(
   db: DatabaseSync,
   taskId: string,
   { reply, row }: Asked,
-): Pick<ExchangeMessage, "text" | "files" | "cut"> {
+): Pick<ExchangeMessage, "text" | "files" | "fileNames" | "cut"> {
   const at = String(row.task_id);
   if (row.gone === 1) {
     if (reply) {
@@ -85,13 +85,19 @@ function wordsOf(
     const call = db
       .prepare("SELECT input_json FROM items WHERE turn_id = ? AND started_task_id = ?")
       .get(String(row.source_turn_id), at);
-    const { asked = "" } = askedOfCall({
+    const { asked = "", askedFiles } = askedOfCall({
       status: "completed",
       engineTool: "message_bot",
       handoff: "asked",
       input: () => keptInput(call?.input_json),
+      sent: () => [],
     });
-    return { text: asked, files: [], ...(asked.length < MAX_ASKED_CHARS ? {} : { cut: true }) };
+    return {
+      text: asked,
+      files: [],
+      ...(askedFiles && { fileNames: askedFiles.map(({ name }) => name) }),
+      ...(asked.length < MAX_ASKED_CHARS ? {} : { cut: true }),
+    };
   }
   const messages = toMessages(
     db,

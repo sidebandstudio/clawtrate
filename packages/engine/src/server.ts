@@ -311,6 +311,12 @@ interface Connection {
    * with only Don't send (`older-view.ts`). Fixed as `retries` is.
    */
   mail: boolean;
+  /**
+   * It said it understands the files a bot asks to send another bot (`connection.understands` with
+   * `files`), before anything of a task was sent to it; otherwise such a request is sent with them
+   * in its words (`older-view.ts`). Fixed as `retries` is.
+   */
+  files: boolean;
   /** Something of a task has been sent to it: what it understands is fixed. */
   delivered: boolean;
   /**
@@ -918,6 +924,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.mail !== undefined && typeof payload.mail !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.files !== undefined && typeof payload.files !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     const named = payload.agents;
     if (
       named !== undefined &&
@@ -941,6 +950,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (!connection.delivered && payload.mail !== undefined) {
       connection.mail = payload.mail;
     }
+    if (!connection.delivered && payload.files !== undefined) {
+      connection.files = payload.files;
+    }
     if (named !== undefined) {
       // Only kinds this engine knows: a newer app's others are never sent anyway.
       const kinds = new Set((named as string[]).filter(isKnown));
@@ -959,6 +971,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(payload.recovery === undefined ? {} : { recovery: connection.recovery }),
         ...(payload.quotes === undefined ? {} : { quotes: connection.quotes }),
         ...(payload.mail === undefined ? {} : { mail: connection.mail }),
+        ...(payload.files === undefined ? {} : { files: connection.files }),
         ...(named === undefined ? {} : { agents: [...connection.kinds] }),
       },
     };
@@ -1484,6 +1497,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       recovery: false,
       quotes: false,
       mail: false,
+      files: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
     };
@@ -1796,7 +1810,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (last === undefined || event.sequence <= last) continue;
       connection.tasks.set(event.taskId, event.sequence);
       const taskId = event.taskId;
-      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}`;
+      const key = `${connection.retries}:${connection.recovery}:${connection.quotes}:${connection.mail}:${connection.files}`;
       // A call's start says whether it is each person's own.
       let text = event.kind === "call.started" ? undefined : texts.get(key);
       if (text === undefined) {

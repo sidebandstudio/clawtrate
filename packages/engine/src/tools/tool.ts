@@ -15,6 +15,8 @@ import type {
 } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import type { FileStore } from "./files.ts";
+import type { OutgoingFile } from "./outgoing.ts";
+import type { FilesRefused } from "../wire/frames.ts";
 import type { TurnSignIn } from "./sign-in.ts";
 
 /** What a tool may use. The bot and task are the token's; a tool never takes them from its input. */
@@ -42,6 +44,15 @@ export interface ToolContext {
   /** The folder of the person's profile, in the engine's home. */
   readonly profile: string;
   readonly files: Pick<FileStore, "hold" | "release">;
+  /** The folder the person's files in this task are given to the bot from (`turns/files.ts`). */
+  readonly taskFiles: string;
+  /**
+   * The bot's program asks before changes as its own settings say, not the engine: no card of the
+   * engine's own comes before a call.
+   */
+  readonly ownAsk?: true;
+  /** The files the call would send, as they were when the person said yes to it (`asking.ts`). */
+  readonly approved?: readonly OutgoingFile[];
   /** Removes the stored files no task holds. */
   sweepFiles(): void;
   /**
@@ -225,24 +236,31 @@ export function nextAskId(context: ToolContext, tool: string, same: unknown): st
 }
 
 /**
- * The task an earlier attempt of `turn` started already for the same request, when `turn` retries
- * a turn that stopped on a usage limit: from the failed turns it retries, oldest first, each in
- * the order it made them, the first task started with the same tool, for the same bot, from
- * exactly the same text with no files, that `found` does not hold yet. The text is the message the
- * task's first turn was started with, never a later one. A `start_task` that hands the work over is
- * never found: its turn ends handed off, not on a usage limit. Nor is a task whose first turn
- * stopped on a usage limit itself, or was cancelled, its message with it. Undefined for any other
- * turn, and when no earlier request is the same.
+ * The task an earlier attempt of `turn` started already for the same request, when `turn` retries a
+ * turn that stopped on a usage limit: from the failed turns it retries, oldest first, each in the
+ * order it made them, the first task started with the same tool, for the same bot, from exactly the
+ * same text with the same files, by their names and bytes, that `found` does not hold yet. The text
+ * is the message the task's first turn was started with, never a later one. A `start_task` that
+ * hands the work over is never found: its turn ends handed off, not on a usage limit. Nor is a task
+ * whose first turn stopped on a usage limit itself, or was cancelled, its message with it.
+ * Undefined for any other turn, and when no earlier request is the same.
  */
 export function askedBefore(
   state: StateView,
   turn: Turn,
-  ask: { tool: StartingTool; botId: string; text: unknown; handoff?: unknown },
+  ask: {
+    tool: StartingTool;
+    botId: string;
+    text: unknown;
+    handoff?: unknown;
+    files?: readonly OutgoingFile[] | undefined;
+  },
   found: ReadonlySet<string>,
 ): Handoff | string | undefined {
   if (ask.tool === "start_task" && ask.handoff !== undefined) return undefined;
   const body = typeof ask.text === "string" ? ask.text.trim() : "";
   if (body === "") return undefined;
+  const files = ask.files ?? [];
   for (const handoff of retriedTurns(state, turn).flatMap((id) => state.handoffsOf(id))) {
     if (found.has(handoff.taskId) || handoff.tool !== ask.tool || handoff.botId !== ask.botId) {
       continue;
@@ -253,7 +271,12 @@ export function askedBefore(
     // Its own run stopped on a usage limit too. Nothing runs it again, so this turn asks again.
     if (ran.status === "failed" && ran.failureKind === "usage-limit") continue;
     const asked = state.message(ran.messageId);
-    if (asked?.text !== body || asked.files.length !== 0) continue;
+    const same =
+      asked?.files.length === files.length &&
+      asked.files.every(
+        ({ id, name }, at) => name === files[at]!.name && state.fileHash(id) === files[at]!.hash,
+      );
+    if (!same || asked.text !== body) continue;
     // A retry must neither read a reply from another computer nor repeat the request.
     if (turn.worksOn !== undefined && ran.worksOn !== turn.worksOn) return OTHER_COMPUTER;
     return handoff;
@@ -316,7 +339,13 @@ function foundStarted(
   payload: Payload,
   tool: StartingTool,
 ): Handoff | string | undefined {
-  const ask = { tool, botId: String(payload.botId), text: payload.text, handoff: payload.handoff };
+  const ask = {
+    tool,
+    botId: String(payload.botId),
+    text: payload.text,
+    handoff: payload.handoff,
+    files: payload.files as readonly OutgoingFile[] | undefined,
+  };
   const known = context.startedThisTurn(turnId).found ?? new Set<string>();
   return context.record.view((state) => {
     const turn = state.turn(turnId);
@@ -334,16 +363,32 @@ export function startsLeft(context: ToolContext, turnId: string): string | undef
     : undefined;
 }
 
+/** Whether the call's own run is still going and isn't being stopped, and its bot may go on. */
+export function goesOn(context: ToolContext): boolean {
+  const { botId, taskId, turnId } = context;
+  return context.record.view((state) => {
+    const turn = turnId === undefined ? undefined : state.turn(turnId);
+    return (
+      turn?.status === "running" &&
+      !turn.stopRequested &&
+      state.task(taskId)?.archivedAt === null &&
+      state.bot(botId)?.status === "ready"
+    );
+  });
+}
+
 /**
  * Why `startCounted` with `payload` would be refused now: no turn running, the turn's tasks all
  * started, or `task.start`'s own refusal. One that finds the task an earlier attempt started starts
  * none, but it still needs permission to read the answer. It only reads, but for the line that a
- * bot's runs are used: a call refused here never runs, so nothing else would say it.
+ * bot's runs are used: a call refused here never runs, so nothing else would say it. `tells` false
+ * leaves that line out, for a call that asks once more before it is refused.
  */
 export function startRefusal(
   context: ToolContext,
   payload: Payload,
   tool: StartingTool,
+  tells = true,
 ): string | undefined {
   const turnId = context.record
     .snapshot(context.taskId, 1)
@@ -356,7 +401,7 @@ export function startRefusal(
   const { botId, taskId } = context;
   const startedBy = { botId, taskId, turnId, tool };
   const refused = context.refusal("task.start", { ...payload, startedBy });
-  if (refused !== undefined) tellRunsUsed(context, payload.botId, refused);
+  if (tells && refused !== undefined) tellRunsUsed(context, payload.botId, refused);
   return refused;
 }
 
@@ -374,9 +419,19 @@ function tellRunsUsed(context: ToolContext, botId: unknown, refused: string): vo
 export class ToolRefusal extends Error {
   override readonly name = "ToolRefusal";
   readonly title: string | undefined;
-  constructor(message?: string, options: ErrorOptions & { title?: string | undefined } = {}) {
+  /** For a message to another bot, when it was refused for its files: why. */
+  readonly files: FilesRefused | undefined;
+  constructor(
+    message?: string,
+    {
+      title,
+      files,
+      ...options
+    }: ErrorOptions & { title?: string | undefined; files?: FilesRefused } = {},
+  ) {
     super(message, options);
-    this.title = options.title;
+    this.title = title;
+    this.files = files;
   }
 }
 
@@ -386,8 +441,8 @@ export class ToolRefusal extends Error {
  */
 export class RuledOut extends ToolRefusal {}
 
-export const refuse = (message: string): never => {
-  throw new ToolRefusal(message);
+export const refuse = (message: string, files?: FilesRefused): never => {
+  throw new ToolRefusal(message, files && { files });
 };
 
 /** Why a call from a session on another machine can't take a file of its bot's folder (#2531). */
@@ -439,11 +494,20 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   run(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): Promise<ToolResult> | ToolResult;
   /**
    * For a tool that asks first: why a call would be refused now, so it is refused before anyone is
-   * asked; undefined when it may be asked. It only reads: it commits, counts and holds nothing.
+   * asked; undefined when it may be asked. It throws the refusal itself when that says more than its
+   * words (`ToolRefusal.files`). It only reads: it commits, counts and holds nothing.
    * `run` makes the same check, by the same function or by its command's own decider, as things
    * can change while a card is up.
    */
   refusal?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): string | undefined;
+  /**
+   * For a tool that asks first: the files the call would send, read as they are now, or a refusal
+   * with nobody asked. The card lists them, and `refusal` and `run` get them as `context.approved`.
+   */
+  outgoing?(
+    input: z.infer<z.ZodObject<Shape>>,
+    context: ToolContext,
+  ): Promise<readonly OutgoingFile[] | undefined>;
   /**
    * Whether a call would find what an earlier attempt of its turn did already, and so do nothing
    * (`madeAlready`): nobody is asked about it, and it isn't counted for a card. It only reads.

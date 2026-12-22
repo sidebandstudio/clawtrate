@@ -15,7 +15,7 @@
 import { withQuotes } from "./turns/quotes.ts";
 import { withoutUsed } from "./turns/usage.ts";
 import type { StoredEvent } from "./types.ts";
-import type { AgentRequest, Message, RequestAction, Turn } from "./wire/frames.ts";
+import type { AgentRequest, AskedFile, Message, RequestAction, Turn } from "./wire/frames.ts";
 
 /** A turn as such a connection is sent it: a retry's own names its own id as its message. */
 export function olderTurn(turn: Turn): Turn {
@@ -57,6 +57,52 @@ export interface View {
   quotes: boolean;
   /** An email a bot asks to send, with its exact content (`RequestAction.mail`). */
   mail: boolean;
+  /** The files a bot asks to send another bot (`AgentRequest.files`). */
+  files: boolean;
+}
+
+/** The longest text of an approval that a released app shows whole. */
+const OLDER_PROMPT_CHARS = 2_048;
+
+/** What an app that can't show all of the files is told, in place of the bot's request. */
+export const OLDER_FILES_PROMPT =
+  "A bot wants to send files to another bot. Update Clawtrate to see the files and decide.";
+
+/** A name with each character that may not show written as its code, such as "[U+3164]". */
+const withCodes = (name: string): string =>
+  name.replace(
+    /[\p{Default_Ignorable_Code_Point}\u2800]/gu,
+    (char) => `[U+${char.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`,
+  );
+
+/** A file's size in words: "640 KB", "8.2 MB". */
+const sizeWords = (bytes: number): string =>
+  bytes >= 1024 * 1024
+    ? `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+    : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+
+/**
+ * A request, or its `request.changed` payload, as an app that doesn't read a request's files is
+ * sent it: every file by name and size ahead of the bot's request, in the words it shows. When they
+ * would be more than such an app shows whole, it is offered only Don't allow: a yes is for files
+ * the person was shown.
+ */
+function withoutFiles<T extends { prompt?: unknown; options?: unknown; files?: unknown }>(
+  request: T,
+): T {
+  if (request.files === undefined) return request;
+  const { files, ...rest } = request;
+  const named = (files as AskedFile[]).map(
+    ({ name, size }) => `${JSON.stringify(withCodes(name))} (${sizeWords(size ?? 0)})`,
+  );
+  const prompt = `Files to send: ${named.join(", ")}. ${String(request.prompt)}`;
+  return prompt.length <= OLDER_PROMPT_CHARS
+    ? ({ ...rest, prompt } as T)
+    : ({
+        ...rest,
+        prompt: OLDER_FILES_PROMPT,
+        options: [{ id: "decline", label: "Don't allow" }],
+      } as unknown as T);
 }
 
 /** What an app that doesn't read emails is told of one, in place of the bot's request. */
@@ -113,6 +159,14 @@ function withoutQuotes<T extends { text?: unknown; quotes?: unknown }>(message: 
   return { ...rest, text: withQuotes(String(message.text), quotes as Message["quotes"]) } as T;
 }
 
+/** A request, or its `request.changed` payload, as a connection with `view` is sent it. */
+function viewRequest<
+  T extends { prompt?: unknown; options?: unknown; action?: unknown; files?: unknown },
+>(request: T, view: View): T {
+  const mailed = view.mail ? request : withoutMail(request);
+  return view.files ? mailed : withoutFiles(mailed);
+}
+
 /** An event as a connection with `view` is sent it. */
 export function viewEvent(given: StoredEvent, view: View): StoredEvent {
   // Who said it (`turns/speaker.ts`) and the first message it came from (`turns/first-message.ts`)
@@ -123,10 +177,9 @@ export function viewEvent(given: StoredEvent, view: View): StoredEvent {
   const kept = withoutUsed(event);
   const retried = view.retries ? kept : olderEvent(kept);
   const recovered = view.recovery ? retried : eventWithoutRecovery(retried);
-  const mailed =
-    view.mail || recovered.kind !== "request.changed"
-      ? recovered
-      : { ...recovered, payload: withoutMail(recovered.payload) };
+  const asked =
+    recovered.kind === "request.changed" ? viewRequest(recovered.payload, view) : recovered.payload;
+  const mailed = asked === recovered.payload ? recovered : { ...recovered, payload: asked };
   return view.quotes || mailed.kind !== "message.sent"
     ? mailed
     : { ...mailed, payload: withoutQuotes(mailed.payload) };
@@ -137,9 +190,9 @@ export function viewHeld<
   T extends { turns: Turn[]; messages: Message[]; requests?: AgentRequest[] },
 >(held: T, view: View): T {
   const asked =
-    view.mail || held.requests === undefined
+    held.requests === undefined
       ? held
-      : { ...held, requests: held.requests.map(withoutMail) };
+      : { ...held, requests: held.requests.map((request) => viewRequest(request, view)) };
   const retried = view.retries ? asked : olderTurns(asked);
   const quoted = view.quotes
     ? retried
