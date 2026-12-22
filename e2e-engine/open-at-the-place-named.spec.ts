@@ -323,8 +323,7 @@ async function longTask(
     // Each waits its turn, in the order sent.
     for (let n = 1; n <= 50; n += 1) await sendFrom(viewer, key, `Entry ${n}`);
     await exchange(viewer, key, "Entry 51", "Hello from the scripted bot.");
-    if (last.length)
-      await exchange(viewer, key, `Please hand over ${last.join(" ")}`, HANDED_OVER);
+    if (last.length) await exchange(viewer, key, `Please hand over ${last.join(" ")}`, HANDED_OVER);
     await exchange(viewer, key, QUESTION, "See row 3.");
   } finally {
     viewer.close();
@@ -378,10 +377,9 @@ test("#3880: with older messages not loaded, two files of that name sent before 
   await openLong(page, "Cited Juniper");
   await offer(page, "report.csv", "row 3").click();
   const line = transcript(page).getByTestId("cited-many");
-  await expect(line).toHaveText(
-    "More than one report.csv was sent here. Open the one you mean.",
-    { timeout: 30_000 },
-  );
+  await expect(line).toHaveText("More than one report.csv was sent here. Open the one you mean.", {
+    timeout: 30_000,
+  });
   await expect(line).toBeFocused();
   await expect(offer(page, "report.csv", "row 3")).toHaveCount(0);
   await expect(reader(page)).toHaveCount(0);

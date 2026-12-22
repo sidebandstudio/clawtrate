@@ -212,18 +212,16 @@ export function pressChoice(
   if (list === null) return null;
   const older = list.files
     .filter((each) => !held.has(each.artifactId) && quoteTitle(each.name) === cited.name)
-    .map(
-      (each): Handed => ({
-        file: {
-          artifactId: each.artifactId,
-          name: each.name,
-          mimeType: each.mimeType,
-          sizeBytes: each.sizeBytes,
-          ...(each.document && { document: each.document }),
-        },
-        sentAt: null,
-      }),
-    );
+    .map((each): Handed => ({
+      file: {
+        artifactId: each.artifactId,
+        name: each.name,
+        mimeType: each.mimeType,
+        sizeBytes: each.sizeBytes,
+        ...(each.document && { document: each.document }),
+      },
+      sentAt: null,
+    }));
   const all = cited.handed ? [...older, cited.handed] : older;
   if (all.length > 1) return { many: true };
   if (all.length === 1) return { open: all[0]! };
