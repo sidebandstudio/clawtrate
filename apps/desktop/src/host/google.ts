@@ -7,7 +7,7 @@ import {
   scopeUrl,
   type GoogleGroup,
   type GoogleScope,
-  type RefusalKind,
+  type ConnectionRefusal,
 } from "@clawtrate/engine/wire";
 import type { OwnerCalls } from "./phone-wifi.ts";
 
@@ -72,7 +72,7 @@ export type GoogleSignInResult =
         | "browser-unavailable"
         | "unknown"
         | "failed"
-        | Exclude<RefusalKind, "active-run" | "already-connected">;
+        | Exclude<ConnectionRefusal, "already-connected">;
     };
 
 /** Keep the browser and redirect on this Mac. No credential passes through the renderer. */

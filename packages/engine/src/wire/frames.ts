@@ -2461,7 +2461,7 @@ export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
  * works again once that is deleted, so the line keeps its Undo. A client reads this, never the
  * sentence; one that knows no kind reads the sentence as before.
  */
-type ConnectionRefusal =
+export type ConnectionRefusal =
   | "group-unavailable"
   | "account-mismatch"
   | "identity-unavailable"
