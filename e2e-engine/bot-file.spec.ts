@@ -107,7 +107,7 @@ test("#3870: a bot exported and imported on another engine keeps the files its o
 }) => {
   const TRIP = { name: "trip.txt", text: "Train at 9:15 AM.\r\nPlatform 4\n" };
   const NOTES = { name: "notes.md", text: "# Notes\n\nBring the keys.\n" };
-  const botId = await seedBot(URL, "Milfoil");
+  const botId = await seedBot(URL, "Loosestrife");
   for (const file of [TRIP, NOTES])
     await seedCommand(URL, (stamp) => ({ type: "addBotReference", botId, ...file, stamp }));
   // One the bot wrote beside them itself.
@@ -116,7 +116,7 @@ test("#3870: a bot exported and imported on another engine keeps the files its o
   await page.goto(URL);
   await page
     .getByTestId("bot-list")
-    .getByRole("button", { name: /^Milfoil(,|$)/ })
+    .getByRole("button", { name: /^Loosestrife(,|$)/ })
     .click();
   const pane = page.getByTestId("work-panel");
   if (!(await pane.isVisible())) await page.keyboard.press("ControlOrMeta+\\");
@@ -134,7 +134,7 @@ test("#3870: a bot exported and imported on another engine keeps the files its o
   const file = readFileSync(await download.path());
   expect(JSON.parse(file.toString("utf8"))).toMatchObject({
     formatVersion: 2,
-    bot: { name: "Milfoil", references: [NOTES, TRIP] },
+    bot: { name: "Loosestrife", references: [NOTES, TRIP] },
   });
 
   const record = engineRecord();
@@ -151,11 +151,11 @@ test("#3870: a bot exported and imported on another engine keeps the files its o
       buffer: file,
     });
     await expect(review.getByTestId("import-given")).toContainText("trip.txt");
-    expect(botNamed("Milfoil", record.run)).toBeNull();
+    expect(botNamed("Loosestrife", record.run)).toBeNull();
     await review.getByTestId("import-add").click();
     await expect(review).toHaveCount(0);
 
-    const madeId = botNamed("Milfoil", record.run)!;
+    const madeId = botNamed("Loosestrife", record.run)!;
     for (const { name, text } of [TRIP, NOTES])
       expect(botFile(madeId, join("references", name), record.run)).toBe(text);
     expect(existsSync(join(botsRoot(record.run), madeId, "references", "own.txt"))).toBe(false);
