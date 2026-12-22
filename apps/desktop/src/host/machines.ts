@@ -65,12 +65,14 @@ import { keep as keepLatest } from "./phone-wifi.ts";
 import {
   botHome,
   BUSY,
+  calledBy,
   codeBusy,
   JOIN_WAIT_MS,
   LIST_WAIT_MS,
   listAtLaunch,
   NOT_FOUND,
   REMOVED,
+  RENAMED,
   REVOKE_WAIT_MS,
   SAVE_FAILED,
   sealedListStore,
@@ -127,11 +129,14 @@ const phoneLink = ({ host, port }: PhoneAddress, code: string) =>
   engineLink(port === 443 ? host : `${host}:${port}`, code);
 
 /**
- * What is kept of each machine: its name, this device's session on its engine, and its id. Nothing
+ * What is kept of each machine: its names, this device's session on its engine, and its id. Nothing
  * else. A file an earlier build wrote has no id.
  */
 export type KeptMachine = {
+  /** The name `ssh` reaches it by. */
   name: string;
+  /** The person's own name for it, shown in place of that one. */
+  called?: string;
   device: PairedDevice;
   current: boolean;
   id?: string;
@@ -154,6 +159,7 @@ const isKept = (value: unknown): value is KeptMachine => {
   return (
     typeof kept?.name === "string" &&
     isName(kept.name) &&
+    (kept.called === undefined || typeof kept.called === "string") &&
     typeof kept.device?.id === "string" &&
     typeof kept.device.token === "string" &&
     typeof kept.current === "boolean" &&
@@ -163,8 +169,9 @@ const isKept = (value: unknown): value is KeptMachine => {
 };
 
 /** Only the kept fields, whatever else came along. */
-const keptFields = ({ name, device, current, id, removing }: KeptMachine): KeptMachine => ({
+const keptFields = ({ name, called, device, current, id, removing }: KeptMachine): KeptMachine => ({
   name,
+  ...(called === undefined ? {} : { called }),
   device: { id: device.id, token: device.token },
   current,
   ...(id === undefined ? {} : { id }),
@@ -507,7 +514,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /** The machine a call without an id is about: the one current, else the first kept. */
   const named = (homeId: string | undefined) =>
     homeId === undefined ? (current() ?? machines[0] ?? null) : byId(homeId);
-  const shownName = (machine: Machine) => machine.name;
+  /** What it is called here. `ssh`, a run and a repeated Add go by `machine.name`, never by this. */
+  const shownName = (machine: Machine) => machine.kept?.called ?? machine.name;
   const keptState = (machine: Machine): KeptMachineState => ({
     name: shownName(machine),
     current: machine.kept!.current,
@@ -535,7 +543,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     checkShown(machine)
       ? {
           state: machine.check!.link === null ? "ended" : "waiting",
-          name: machine.name,
+          name: shownName(machine),
           key: machine.check!.key,
           ...(machine.id === "" ? {} : { id: machine.id }),
         }
@@ -554,6 +562,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         : null;
     return held ? withCarried(own, held) : own;
   };
+
+  /** A machine's bots, under what it is called here, with its own name. */
+  const homeOf = (machine: Machine, used: boolean, state: ClawtrateState): BotHome => ({
+    ...botHome(machine.id, shownName(machine), "ssh", used, state),
+    ownName: machine.name,
+    ...(machine.kept?.called === undefined ? {} : { called: machine.kept.called }),
+  });
 
   /** What the windows see: the engine of the machine in use, else the other runtime's. */
   const shown = (): ClawtrateState => {
@@ -607,12 +622,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const machineHomes = machines.map((each) => {
       const live = liveOf(each);
       if (each !== used) {
-        const home = botHome(each.id, shownName(each), "ssh", false, live);
+        const home = homeOf(each, false, live);
         // Clawtrate may be gone there: it isn't offered as one that is only offline.
         return each.unfinished && !home.connected ? { ...home, ended: true as const } : home;
       }
       state = savedOver(live, each.revoked || each.mismatch !== null);
-      return botHome(each.id, shownName(each), "ssh", true, state);
+      return homeOf(each, true, state);
     });
     const botHomes = [
       ...homes.map((home) => (used && home.current ? { ...home, current: false } : home)),
@@ -779,6 +794,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         return (
           home.id !== last.id ||
           home.name !== last.name ||
+          home.ownName !== last.ownName ||
+          home.called !== last.called ||
           home.current !== last.current ||
           home.connected !== last.connected ||
           home.gatewayId !== last.gatewayId ||
@@ -1242,7 +1259,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       machine.id = id;
       // In use as it is now, since a switch may have come while that was written. An add changes
       // nothing of which computer is, until it switches after.
-      machine.kept = { name, device, current: machine.kept?.current === true, id };
+      machine.kept = {
+        name,
+        ...(machine.kept?.called === undefined ? {} : { called: machine.kept.called }),
+        device,
+        current: machine.kept?.current === true,
+        id,
+      };
       if (!machines.includes(machine)) machines.push(machine);
     }
     // The same machine again: what its last client read stays shown until this one reads it.
@@ -2041,6 +2064,21 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const used = inUse();
       if (homeId !== undefined || used === null) return computers.forget(homeId);
       return removal(used.id, (machine, free) => forgetMachine(machine, true, free));
+    },
+    async rename(homeId, name) {
+      refuseClosed();
+      const machine = byId(homeId);
+      if (machine === null) return computers.rename(homeId, name);
+      const change = (kept: KeptMachine) => calledBy(kept, name, machine.name);
+      try {
+        await keepEntry(machine, change);
+      } catch {
+        return SAVE_FAILED;
+      }
+      if (machine.kept === null) return NOT_FOUND;
+      machine.kept = change(machine.kept);
+      refresh();
+      return RENAMED;
     },
     async phoneCode(retry = false) {
       refuseClosed();

@@ -145,6 +145,7 @@ describe("where Paired devices is drawn", () => {
           onConnectAgain: () => {},
           onInstall: () => {},
           onTurnedAway: () => {},
+          onGone: () => {},
           onClose: () => {},
           phoneAsk: 0,
           onPhoneAsked: () => {},

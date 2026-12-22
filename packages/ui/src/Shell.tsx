@@ -157,7 +157,7 @@ import { onQuotes } from "./quotes.ts";
 import { availableScreen, engineMachine } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
-import { useWait } from "./OtherComputer.tsx";
+import { addedInUse, useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { openFoldsAround } from "./folds.ts";
 
@@ -613,9 +613,7 @@ export function Shell({
   const onlyBot = state.bots[0];
   const machine = state.connection.machine;
   const onMachine = onSavedMachine(state.connection);
-  const ran = machine?.run;
-  const addedMachine =
-    onMachine && ran?.status === "done" && ran.name === machine?.kept?.name ? ran : null;
+  const addedMachine = onMachine ? addedInUse(state.connection) : null;
   // Continue sign-in on an empty remote machine only when no other machine has bots to show.
   const firstBotSetup =
     (!state.botHomes ||

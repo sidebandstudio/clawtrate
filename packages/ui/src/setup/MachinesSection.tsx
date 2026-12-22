@@ -64,6 +64,7 @@ import {
 import { CommandLine } from "../ConnectScreen.tsx";
 import { requestAgentsPage } from "./agents-page.ts";
 import { PairedDevices } from "./PairedDevices.tsx";
+import { useComputerName } from "./ComputerName.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
@@ -76,7 +77,11 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 export type Machine = {
   kind: "here" | "ssh" | "code";
   homeId?: string;
+  /** What it is called here, with a short code when two share a name. */
   name: string;
+  /** Another computer's own name, and the person's for it while they gave one (`BotHome`). */
+  ownName?: string;
+  called?: string;
   /** For one added over SSH, the name `ssh` reaches it by. */
   target?: string;
   /** Where the bots live: the app works with this one's bots now. */
@@ -138,11 +143,15 @@ export function machinesOf(
     const machines = homes.map((home): Machine => {
       const kind = home.kind!;
       const existing = list.find((each) => mine(each, home));
+      // One listed past what the window is told of has its own name still: the one ssh knows.
+      const target = existing?.target ?? (kind === "ssh" ? home.ownName : undefined);
       return {
         homeId: home.id,
         kind,
         name: home.name,
-        ...(existing?.target ? { target: existing.target } : {}),
+        ...(home.ownName === undefined ? {} : { ownName: home.ownName }),
+        ...(home.called === undefined ? {} : { called: home.called }),
+        ...(target ? { target } : {}),
         current: home.current,
         how: kind === "code" ? "code" : (existing?.how ?? null),
         // One whose session ended reads as such by its own record, in use or not.
@@ -467,6 +476,7 @@ function AwayCard({
   again,
   onConnectAgain,
   onInstall,
+  nameRow,
 }: {
   machine: Machine;
   connection: ConnectionState;
@@ -476,6 +486,7 @@ function AwayCard({
   onConnectAgain: (() => void) | null;
   /** Install again, once Clawtrate isn't there any more. */
   onInstall: () => void;
+  nameRow: ReactNode;
 }) {
   const bridge = useBridge();
   const switchTo = useSwitch();
@@ -559,6 +570,7 @@ function AwayCard({
           {main}
         </div>
       )}
+      {nameRow}
     </div>
   );
 }
@@ -597,11 +609,11 @@ export const refusalOf = (state: Refused | "failed", name: string) => {
 /** A code the machine's engine made. */
 type MadeCode = Extract<OtherComputerPhoneCode, { kind: "made" }>;
 
-/** The code as the shared sheet shows it: it leads to the machine's Tailscale name. */
-export const machineCode = (code: MadeCode, name: string): ShownPhoneCode => ({
+/** The code as the shared sheet shows it: it leads to the machine's Tailscale name, else `target`. */
+export const machineCode = (code: MadeCode, target: string): ShownPhoneCode => ({
   link: code.link,
   qr: code.link,
-  leads: { kind: "tailscale", host: code.host ?? name },
+  leads: { kind: "tailscale", host: code.host ?? target },
   expiresAtMs: code.expiresAtMs,
 });
 
@@ -752,7 +764,7 @@ function MachinePhone({
           testId="machine-phone-sheet"
         >
           <PhoneCodeSheet
-            code={machineCode(code, name)}
+            code={machineCode(code, target)}
             machine={name}
             joined={joined}
             making={asking}
@@ -793,6 +805,7 @@ export function MachinePage({
   onConnectAgain,
   onInstall,
   onTurnedAway,
+  onGone,
   onClose,
   announce = null,
   phoneAsk,
@@ -812,6 +825,8 @@ export function MachinePage({
   onInstall: () => void;
   /** Its phone's Install again, pressed while another change runs. */
   onTurnedAway: () => void;
+  /** Renamed after it left the list. */
+  onGone: () => void;
   /** Closes Settings, for the agents page. */
   onClose: () => void;
   /** Settings' announcer, for Paired devices and for what a press on its card did. */
@@ -873,6 +888,7 @@ export function MachinePage({
     place: () => document.querySelector<HTMLElement>("#b-section-title"),
     announce,
   });
+  const nameRow = useComputerName({ computer: machine, announce, onGone });
   const state =
     machine.kind !== "here" && !machine.current ? (
       <AwayCard
@@ -882,6 +898,7 @@ export function MachinePage({
         again={again}
         onConnectAgain={onlyRemove ? null : onConnectAgain}
         onInstall={onInstall}
+        nameRow={nameRow}
       />
     ) : machine.kind === "here" ? (
       <div className="facts settings-card">
@@ -900,6 +917,7 @@ export function MachinePage({
         connection={connection}
         restarting={engineUpdate?.phase === "restarting"}
         check={own}
+        nameRow={nameRow}
       />
     ) : machine.state === "ended" ? (
       <EndedCard
@@ -910,6 +928,7 @@ export function MachinePage({
         tailscale={tailscale}
         onAgain={onConnectAgain}
         onInstall={onInstall}
+        nameRow={nameRow}
       />
     ) : machine.state === "connected" ? (
       <div className="facts settings-card">
@@ -917,6 +936,7 @@ export function MachinePage({
           {/* One listed past what the window is told of says nothing of how it connects. */}
           <State tone="ok">{machine.how ? W.connected(W.how[machine.how]) : W.connectedWord}</State>
         </div>
+        {nameRow}
         {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
         {live && <BringOverRow name={machine.name} onClose={onClose} />}
       </div>
@@ -933,6 +953,7 @@ export function MachinePage({
             Retry
           </button>
         </div>
+        {nameRow}
       </div>
     ) : null;
   return (
@@ -956,10 +977,11 @@ export function MachinePage({
             </>
           ) : phoneRow === "ssh" ? (
             <MachinePhone
-              key={phoneRowKey(connection, machine.name)}
+              // By the name ssh knows, so a rename leaves the row as it is.
+              key={phoneRowKey(connection, machine.target ?? machine.name)}
               name={machine.name}
               target={machine.target ?? machine.name}
-              owner={phoneSheetKey(connection, machine.name)}
+              owner={phoneSheetKey(connection, machine.target ?? machine.name)}
               onTurnedAway={onTurnedAway}
               {...asked}
             />
@@ -1162,7 +1184,11 @@ export function RemoveSheet({
     <Dialog
       kind="confirm"
       labelledBy="machine-remove-title"
-      describedBy="machine-remove-line"
+      describedBy={
+        machine.called === undefined
+          ? "machine-remove-line"
+          : "machine-remove-own machine-remove-line"
+      }
       onClose={onClose}
       testId="machine-remove"
       role="alertdialog"
@@ -1185,6 +1211,9 @@ export function RemoveSheet({
             </button>
           )}
         </div>
+        {machine.called !== undefined && machine.ownName !== undefined && (
+          <p id="machine-remove-own">{W.ownName(machine.ownName)}</p>
+        )}
         {failed ? (
           <p id="machine-remove-line" className="form-error" role="alert">
             {removeFailed(failed, name)}
@@ -1414,6 +1443,13 @@ export function useEngineMachines({
       <BackIcon />
     </button>
   );
+  /** Pressed on the page of a computer the list no longer has. */
+  const onGone = () => {
+    if (!shown) return;
+    setRemoving(null);
+    setRemoved({ line: W.gone(shown.name), lingerOffCommand: null });
+    setAt({ page: "list" });
+  };
   const sheets = (
     <>
       {shown && shown.kind !== "here" && removing === entryKey(shown) && (
@@ -1430,11 +1466,7 @@ export function useEngineMachines({
             setRemoved(line);
             setAt({ page: "list" });
           }}
-          onGone={() => {
-            setRemoving(null);
-            setRemoved({ line: W.gone(shown.name), lingerOffCommand: null });
-            setAt({ page: "list" });
-          }}
+          onGone={onGone}
           onClose={() => setRemoving(null)}
         />
       )}
@@ -1558,6 +1590,7 @@ export function useEngineMachines({
             setAdding(shown.target ?? shown.name);
           }}
           onTurnedAway={turnAway}
+          onGone={onGone}
           onClose={onClose}
           announce={announce}
           phoneAsk={page.phone?.ask ?? 0}
