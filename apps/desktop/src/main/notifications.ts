@@ -471,7 +471,7 @@ export function startNotifications(options: {
     keepRequests();
   };
   // Those kept outside the bound are at most `MAX_REQUESTS_KEPT`, whatever keeps them from settling
-  // here (a computer paired again under a new id, say): past it the oldest is closed, as main closes
+  // here (a computer removed and then paired again, say): past it the oldest is closed, as main closes
   // one for room at its smaller bound. Every one shown and not closed counts, made or not. One not
   // made yet is marked to close the moment it is, since a close before delivery misses it, and no
   // longer counts: whatever order the system makes them in, no more than the limit stay up.
