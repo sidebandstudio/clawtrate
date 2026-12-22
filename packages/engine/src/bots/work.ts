@@ -158,6 +158,10 @@ export function botEffectHandlers(
   };
   const handlers: Record<string, EffectHandler> = {
     "bot.create": report("create", (payload) => {
+      const copyOf = typeof payload.copyOf === "string" ? payload.copyOf : undefined;
+      // The files the person gave the source, as the record has them now: a copy gets those of them
+      // the source still has.
+      const given = copyOf === undefined ? [] : record.referencesGiven(copyOf);
       const bot =
         madeBefore(botsRoot, payload) ??
         createBot(botsRoot, {
@@ -170,7 +174,7 @@ export function botEffectHandlers(
             instructionsFrom: payload.instructionsFrom,
           }),
           ...(typeof payload.soul === "string" && { soul: payload.soul }),
-          ...(typeof payload.copyOf === "string" && { copyOf: payload.copyOf }),
+          ...(copyOf !== undefined && { copyOf, references: given }),
           agent: payload.agent as Bot["agent"],
           // A copy's picture is its source's, read with its files.
           picture: payload.copyOf === undefined ? pictureInput(payload.picture) : null,
@@ -180,7 +184,13 @@ export function botEffectHandlers(
           permissions: payload.permissions as Bot["permissions"],
           at: payload.createdAt as number,
         });
-      return { bot };
+      // A copy is given those of them now in its own folder as they were given, from when it was
+      // made: what it was given at once, or, made before the engine stopped, what it was given then.
+      const files = referenceFiles(join(botsRoot, bot.id), given);
+      const references = given.flatMap(({ name, hash, size }, i) =>
+        files[i]!.missing ? [] : [{ name, addedAt: bot.createdAt, hash, size }],
+      );
+      return { bot, ...(references.length > 0 && { references }) };
     }),
     "bot.move": report("create", (payload) => ({
       bot: moveBot(botsRoot, text(payload, "from"), text(payload, "botId")),

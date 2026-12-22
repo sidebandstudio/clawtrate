@@ -76,6 +76,7 @@ import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList } from "../agents/models.ts";
 import { madeLine, nameInLine } from "./make.ts";
+import type { GivenReference } from "./references.ts";
 import type { FolderGone } from "./trash.ts";
 import { goneHandoffs, stopTurn } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
@@ -693,6 +694,8 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
       /** A change found the bot's own `bot.json` in the folder it wrote. */
       own?: boolean;
     };
+  /** A copy's files the person gave its source, which it has, with when it was given them. */
+  const { references } = command.payload as { references?: GivenReference[] };
   const row = state.bot(botId);
   if (row === undefined) return NOTHING;
   // Work that never ran on the bot's folder: its row keeps what it had, its failure included.
@@ -701,7 +704,13 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   if (work === "create") {
     if (row.status !== "creating") return NOTHING;
     const payload = ok
-      ? { botId, status: "ready", bot, ...pictured(row, bot) }
+      ? {
+          botId,
+          status: "ready",
+          bot,
+          ...pictured(row, bot),
+          ...(Array.isArray(references) && references.length > 0 && { references }),
+        }
       : { botId, status: "failed", failure: failed };
     return {
       events: [{ kind: "bot.settled", payload }, ...madeLine(state, botId, ok, newId)],
@@ -1575,6 +1584,18 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
     if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
     if (is === "ready" && was === "removed") botChanged(db, id, "restored", event.occurredAt);
+    // A copy's files the person gave its source: given to it in the commit it is ready in.
+    if (is === "ready" && Array.isArray(payload.references)) {
+      const give = db.prepare(
+        `INSERT INTO bot_references (bot_id, name, added_at, hash, size, removed_at)
+         VALUES (?, ?, ?, ?, ?, NULL)
+         ON CONFLICT (bot_id, name) DO UPDATE SET added_at = excluded.added_at,
+           hash = excluded.hash, size = excluded.size, removed_at = NULL`,
+      );
+      for (const each of payload.references as GivenReference[]) {
+        give.run(id, each.name, each.addedAt, each.hash, each.size);
+      }
+    }
   },
   /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */
   "bot.purged"(db, event) {

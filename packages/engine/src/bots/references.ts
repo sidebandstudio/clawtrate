@@ -95,6 +95,19 @@ const matches = (bytes: Uint8Array | undefined, given: GivenReference): boolean 
  * counts, and a bot with no such folder has none of them.
  */
 export function referenceFiles(folder: string, given: readonly GivenReference[]): ReferenceFile[] {
+  return givenBytes(folder, given).map((bytes, i) => ({
+    name: given[i]!.name,
+    size: given[i]!.size,
+    addedAt: given[i]!.addedAt,
+    missing: bytes === undefined,
+  }));
+}
+
+/**
+ * For each file the person gave (`given`), the bytes of it the bot has, read once, as
+ * `referenceFiles` finds it; undefined for one it no longer has.
+ */
+function givenBytes(folder: string, given: readonly GivenReference[]): (Uint8Array | undefined)[] {
   let folders: Folder[] | undefined;
   try {
     folders = folderOf(folder, false);
@@ -102,17 +115,34 @@ export function referenceFiles(folder: string, given: readonly GivenReference[])
     // A link or a file in the folder's place, or one that can't be looked at: none is there.
     folders = undefined;
   }
-  const files = given.map((each) => ({
-    name: each.name,
-    size: each.size,
-    addedAt: each.addedAt,
-    missing: !isName(each.name) || !matches(bytesOf(folders, each.name), each),
-  }));
+  const read = given.map((each) => {
+    if (!isName(each.name)) return undefined;
+    const bytes = bytesOf(folders, each.name);
+    return matches(bytes, each) ? bytes : undefined;
+  });
   try {
     if (folders !== undefined) confirmFolders(folders);
   } catch {
     // The folder changed meanwhile: what was read from it is no file the bot has.
-    return files.map((file) => ({ ...file, missing: true }));
+    return given.map(() => undefined);
+  }
+  return read;
+}
+
+/**
+ * The files the person gave (`given`) that the bot in `folder` still has, each with the bytes
+ * that matched what they gave, read once, for a copy of the bot to start with. More than
+ * `REFERENCE_FILES_MAX` fails as too large.
+ */
+export function readGivenFiles(
+  folder: string,
+  given: readonly GivenReference[],
+): { given: GivenReference; bytes: Uint8Array }[] {
+  const files = givenBytes(folder, given).flatMap((bytes, i) =>
+    bytes === undefined ? [] : [{ given: given[i]!, bytes }],
+  );
+  if (files.length > REFERENCE_FILES_MAX) {
+    throw new BotError("too-large", "the bot has too many files to copy");
   }
   return files;
 }
