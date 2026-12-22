@@ -31,7 +31,7 @@ export const MOVE_WORDS = {
   moveAgain: "Move again",
   done: "Done",
   close: "Close",
-  startFailed: "Couldn't start the move. Press Move again.",
+  startFailed: "Couldn't start the move. Try again.",
   // On the engine the bots go to.
   allowTitle: "Let a computer bring its bots",
   allowRow: (here: string) => `A computer that runs bots for ${here} can move its own bots here.`,
