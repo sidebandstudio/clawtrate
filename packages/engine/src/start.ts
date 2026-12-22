@@ -70,7 +70,8 @@ import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE } from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
 import { createToolEndpoint, type ToolEndpoint } from "./tools/server.ts";
-import { moveLander, ownBots, type OwnBots } from "./move.ts";
+import { keepWork, type KeptWork } from "./keep-work.ts";
+import { MOVE_NOT_JOINED, moveLander, ownBots, type OwnBots } from "./move.ts";
 import { createMachineHub, ITS_MACHINE, MOVE_BOTS_MAX, REMOTE_TURNS_OFF } from "./remote.ts";
 import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { virtualScreen } from "./tools/virtual-screen.ts";
@@ -174,6 +175,13 @@ export interface StartEngineOptions {
    * runs only at a `lan.on` that needs a certificate, never at a start.
    */
   lan?: LanSetUp;
+  /**
+   * This computer's `work` home (`work.ts`), for an engine started for the person at this
+   * computer: once it has joined another engine there, this engine moves its own bots there when a
+   * person asks, on a link it holds only while the move runs (`bots.move`, `keep-work.ts`). Without
+   * it, the shell has no `work` and `bots.move` is refused.
+   */
+  workHome?: string;
   /**
    * Starts `clawtrate-engine update` outside the engine's service, for `engine.update.check` and
    * `engine.update`: given by the program a release package runs. Without it, both answer
@@ -459,6 +467,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let tunnel: Tunnel | undefined;
   let lan: Lan | undefined;
   let own: OwnBots | undefined;
+  let ownWork: KeptWork | undefined;
   // What the control socket says of this start (`ControlEngine`).
   const start = randomUUID();
   let running = false;
@@ -507,6 +516,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       taskFiles?.close();
       tunnel?.close();
       const lanClosed = lan?.close();
+      const workClosed = ownWork?.close();
       if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
       // The work in hand ends with its agent's session; work that would not end is given up on.
@@ -518,6 +528,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await accountsClosed;
       await serverClosed;
       await lanClosed;
+      await workClosed;
       await controlClosed;
       await sessionsClosed;
       await programsClosed;
@@ -531,9 +542,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   try {
     const { botsRoot } = prepareHome(folder);
-    // A subscription's home is never the engine's own folder or inside it.
+    // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
+    // only while its own last look hasn't found it signed in.
     const deciders = {
-      ...subscriptionDeciders({ engineHome: folder }),
+      ...subscriptionDeciders({
+        engineHome: folder,
+        signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
+      }),
       "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
       "bot.setting.change": settingChange((agent) => canAskFirst(agents, agent)),
       // A new grant only for a group this build offers, never on an account being disconnected.
@@ -728,6 +743,17 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       closeBot: async (botId) => runner?.closeBot(botId),
       now: clock.now,
     });
+    if (options.workHome !== undefined) {
+      ownWork = keepWork({
+        home: options.workHome,
+        agents,
+        env,
+        own,
+        name: (botId) => held.view((state) => state.bot(botId)?.name),
+        clock,
+        ...(log && { log }),
+      });
+    }
     /** The name a machine bots work on has now; none once it is gone. */
     const machineName = (machineId: string): string | undefined =>
       held
@@ -830,6 +856,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
             ? { value: null }
             : { refused: "That machine isn't connected." };
         },
+        "bots.move": async () => ({ refused: MOVE_NOT_JOINED }),
+        // A move drops bots from the record: only on the engine an update ends on.
+        ...(ownWork && heldUntilWorking(ownWork.callers)),
         ...(tunnel?.callers ?? TUNNEL_UNAVAILABLE_CALLERS),
         ...(lan?.callers ?? LAN_UNAVAILABLE_CALLERS),
         ...(IN_APP_UPDATE &&
@@ -846,6 +875,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       runsOnItsOwn: options.runsOnItsOwn === true,
       ...(tunnel === undefined ? {} : { tunnel }),
       ...(lan === undefined ? {} : { lan }),
+      ...(ownWork && { ownWork }),
       sessionsChanged: settlePort,
       ...(machines && { machines }),
       ...(pushUrl === undefined ? {} : { push: { url: pushUrl, ...(log && { log }) } }),

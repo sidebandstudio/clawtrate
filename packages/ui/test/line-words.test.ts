@@ -3,6 +3,7 @@
 import type { EngineLine } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
+  addedLineShows,
   canChangeBots,
   madeJobWords,
   madeLineShows,
@@ -131,5 +132,78 @@ describe("the rename line", () => {
     expect(renameLineShows({ ...renamed, undone: true }, { refused: "No." }, latest, true)).toEqual(
       { undoing: false, refused: null, undo: false },
     );
+  });
+});
+
+describe("a bot's added subscription's line", () => {
+  const added: Extract<EngineLine, { kind: "subscription-added" }> = {
+    kind: "subscription-added",
+    subscriptionId: "s1",
+    addId: "a1",
+    agent: "codex",
+    name: "Work",
+    undone: false,
+  };
+  const unused = { ownSignIn: "not-signed-in" } as const;
+
+  it("#4119: offers Undo until Settings' list says it is signed in, a bot is on it or it is gone", () => {
+    expect(addedLineShows(added, null, unused, true, 0, true, false).undo).toBe(true);
+    expect(addedLineShows(added, null, { ownSignIn: "unchecked" }, true, 0, true, false).undo).toBe(
+      true,
+    );
+    // Not read yet: the engine decides, and says why when it refuses.
+    expect(addedLineShows(added, null, undefined, false, 0, true, false).undo).toBe(true);
+    expect(addedLineShows(added, null, { ownSignIn: "ready" }, true, 0, true, false).undo).toBe(
+      false,
+    );
+    expect(addedLineShows(added, null, unused, true, 1, true, false).undo).toBe(false);
+    expect(addedLineShows(added, null, undefined, true, 0, true, false).undo).toBe(false);
+    // Only where this connection may change bots.
+    expect(addedLineShows(added, null, unused, true, 0, false, false).undo).toBe(false);
+  });
+
+  it("#4119: while Undo runs, after a refusal and once undone, offers no Undo", () => {
+    expect(addedLineShows(added, { refused: null }, unused, true, 0, true, false)).toEqual({
+      undoing: true,
+      refused: null,
+      undo: false,
+      signIn: false,
+    });
+    expect(addedLineShows(added, { refused: "No." }, unused, true, 0, true, false)).toEqual({
+      undoing: false,
+      refused: "No.",
+      undo: false,
+      signIn: false,
+    });
+    expect(
+      addedLineShows({ ...added, undone: true }, { refused: "No." }, unused, true, 0, true, false),
+    ).toEqual({ undoing: false, refused: null, undo: false, signIn: false });
+  });
+
+  it("#4119: offers Sign in until it is signed in, removed or undone, only where this connection may", () => {
+    const signIn = (
+      account: Parameters<typeof addedLineShows>[2],
+      { pressed = null, undone = false, change = true, start = true, bots = 0 } = {} as {
+        pressed?: Parameters<typeof addedLineShows>[1];
+        undone?: boolean;
+        change?: boolean;
+        start?: boolean;
+        bots?: number;
+      },
+    ) => addedLineShows({ ...added, undone }, pressed, account, true, bots, change, start).signIn;
+    expect(signIn(unused)).toBe(true);
+    expect(signIn({ ownSignIn: "unchecked" })).toBe(true);
+    // A bot on it still waits for its sign-in; a refused Undo leaves it there to sign in.
+    expect(signIn(unused, { bots: 1 })).toBe(true);
+    expect(signIn(unused, { pressed: { refused: "No." } })).toBe(true);
+    expect(signIn({ ownSignIn: "ready" })).toBe(false);
+    expect(signIn(undefined)).toBe(false);
+    expect(signIn(unused, { undone: true })).toBe(false);
+    expect(signIn(unused, { pressed: { refused: null } })).toBe(false);
+    // This connection may not, or the engine can't start that agent's sign-in here.
+    expect(signIn(unused, { change: false })).toBe(false);
+    expect(signIn(unused, { start: false })).toBe(false);
+    // Its folder needs confirming first, on the same page.
+    expect(signIn({ ...unused, homeChanged: true })).toBe(false);
   });
 });

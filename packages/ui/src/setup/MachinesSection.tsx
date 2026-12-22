@@ -71,6 +71,7 @@ import { useComputerName } from "./ComputerName.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { AddIcon, LaptopIcon, ServerIcon } from "./machine-icons.tsx";
+import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
 import { MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./machine-words.ts";
 import { tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
 import { AddPage, WorkPage, WorkRemoveSheet, WorkRow } from "./WorkMachines.tsx";
@@ -960,6 +961,8 @@ export function MachinePage({
         </div>
         {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
         {live && <BringOverRow name={here} onClose={onClose} />}
+        {live && <MoveBotsRow />}
+        {live && <AllowMovesRow here={here} />}
       </div>
     ) : machine.state === "trying" && other ? (
       // A computer by setup code never reads a check over SSH.
@@ -989,6 +992,7 @@ export function MachinePage({
         {nameRow}
         {live && <AgentsRow onClose={onClose} agents={engineAgents?.length ?? 0} />}
         {live && <BringOverRow name={machine.name} onClose={onClose} />}
+        {live && <AllowMovesRow here={machine.name} />}
       </div>
     ) : machine.state === "offline" && machine.homeId ? (
       <div className="facts settings-card">

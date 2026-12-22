@@ -336,6 +336,11 @@ export interface Handoff {
   /** Return the first turn's answer. A same-bot task delivers it without starting another turn. */
   replyBack: boolean;
   /**
+   * The call waited and its program gave it up: the reply goes back as `replyBack` says while the
+   * call's run goes on, and late once that run ends without finishing.
+   */
+  gaveUp: boolean;
+  /**
    * Its first turn's reply goes back to the source task with no turn of its own: the call waited,
    * and its wait ended before the reply came.
    */

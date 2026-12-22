@@ -205,6 +205,29 @@ describe("Refresh on the engine", () => {
     await until(me.client, () => ids.every((id) => row(id)?.ownSignIn === "ready"));
   });
 
+  it("#4119: one added with the engine's own folder is never signed in until a look finds it so, and signed out after that", async () => {
+    let signedIn = false;
+    const { me, clock, row, ids } = await withNamed(1, () => signedIn);
+    const { made } = await me.client.command("subscription.add", { agent: "codex", name: "Side" });
+    const side = accountIdOf({ agent: "codex", id: made[0]! });
+    await until(me.client, () => row(side)?.neverSignedIn === true);
+    const look = async (state: string) => {
+      clock.advance(LOOK_AGAIN_MS);
+      await me.apply({ type: "refreshAccounts", named: true });
+      await until(me.client, () => [side, ids[0]!].every((id) => row(id)?.ownSignIn === state));
+    };
+    await look("not-signed-in");
+    expect(row(side)?.neverSignedIn).toBe(true);
+    // A folder the person gave may have been signed in before: nothing is said of it.
+    expect(row(ids[0]!)).not.toHaveProperty("neverSignedIn");
+    signedIn = true;
+    await look("ready");
+    expect(row(side)).not.toHaveProperty("neverSignedIn");
+    signedIn = false;
+    await look("not-signed-in");
+    expect(row(side)).not.toHaveProperty("neverSignedIn");
+  });
+
   it("one look refused, as a moved folder's is, holds up none: the other's row takes its answer, the refused one's never does", async () => {
     let signedIn = true;
     const { me, clock, ids, homes, row } = await withNamed(2, () => signedIn);

@@ -148,6 +148,11 @@
   color: var(--text-faint);
 }
 
+/* A refusal in the line's place, in a field error's colour. */
+.b-hint[data-tone="danger"] {
+  color: var(--danger);
+}
+
 .b-hint code,
 .b-lead code,
 .b-note code {
@@ -729,6 +734,29 @@ button.b-choice:hover {
   white-space: normal;
   overflow-wrap: anywhere;
   line-height: 1.35;
+}
+
+/* A subscription's name wraps whole where a bot's subscription is chosen, as in Settings: its own
+   name comes last, and it is what tells two of one agent apart. */
+:is([data-testid="runs-on"], [data-testid="account-choices"][data-plans])
+  :is(.b-choice-title, .b-choice-title > .b-choice-name) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+/* Add a subscription (#4119), its row and its page: cards a step apart, Add a step under the note,
+   and the chosen agent's fill reaching the card's edges. */
+.settings-card + .settings-card:has(> div > [data-page="add-subscription"]),
+[data-testid="add-subscription"] > .settings-card + .settings-card,
+[data-testid="add-subscription"] > .b-actions {
+  margin-top: 12px;
+}
+
+.b-settings [data-testid="add-subscription"] .b-choice {
+  width: calc(100% + 36px);
+  margin: 0 -18px;
+  padding: 9px 18px;
 }
 
 .b-machine .b-menu {

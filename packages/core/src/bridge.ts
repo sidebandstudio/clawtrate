@@ -109,6 +109,7 @@ import {
   type PairedDevicesRead,
 } from "./paired-devices.ts";
 import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
+import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -348,11 +349,18 @@ export type BridgeCommand =
   | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
   | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
   /**
-   * The computers that run the engine in use's bots (`work-machines.ts`): read them, make a code
-   * for another to join, or remove one.
+   * The computers that run the engine in use's bots (`work-machines.ts`): make a code for another
+   * to join, or remove one.
    */
   | { type: "workCode" }
   | { type: "workMachineRemove"; machineId: string }
+  /**
+   * Moving this computer's bots to the engine it joined (`move-bots.ts`): on this computer's
+   * engine, move these; on the engine they go to, let a computer that joined it, one of
+   * `workMachines`, bring at most `bots` of its own.
+   */
+  | { type: "moveBots"; botIds: string[] }
+  | { type: "moveAllow"; machineId: string; bots: number }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend"; stamp?: GatewayStamp }
   | { type: "retry"; stamp?: GatewayStamp }
@@ -1014,6 +1022,11 @@ export type BridgeCommand =
   | { type: "setNewBotsStart"; profileId: string }
   /** On the engine, the owner's own app: the account's moved or changed folder is still theirs. */
   | { type: "confirmAccountHome"; profileId: string }
+  /**
+   * On the engine, from Settings › Subscriptions: a named subscription of `agent`, in a new, empty
+   * folder the engine makes for it. `stamp` is where the page was read.
+   */
+  | { type: "addSubscription"; agent: "claude" | "codex"; name: string; stamp: GatewayStamp }
   /** New bot: its name and picture, and the account it runs on (null: the gateway chooses). */
   | {
       type: "createBot";
@@ -1196,6 +1209,12 @@ export type BridgeCommand =
    * again, or any of it was chosen again.
    */
   | { type: "undoRunsOn"; botId: string; changeId: string; stamp: GatewayStamp }
+  /**
+   * On the engine: remove a named subscription a bot added with its Clawtrate tool, its
+   * `subscription-added` line's `addId`, with its folder while still empty. Refused once it is
+   * signed in, a bot is on it or one has run on it.
+   */
+  | { type: "undoSubscriptionAdd"; addId: string; stamp: GatewayStamp }
   /**
    * On the engine: undo a change the bot made to its own job, instructions or Ask before changes,
    * its `bot-setting-changed` line's `changeId`: what was there before is put back. Refused once
@@ -1662,6 +1681,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   pairedDeviceRemove: PairedDeviceChange;
   workCode: WorkCode;
   workMachineRemove: WorkMachineRemoval;
+  moveBots: MoveStart;
+  moveAllow: MoveAllow;
   suspend: void;
   retry: void;
   helpCheck: void;
@@ -1828,6 +1849,8 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   disconnectAccount: { folder?: FolderRemoval } | void;
   setNewBotsStart: void;
   confirmAccountHome: void;
+  /** The account the new subscription is. */
+  addSubscription: { profileId: string };
   createBot: CreatedBot;
   dismissBotCreation: void;
   sendSetupMessage: { messageId: string; sent?: false };
@@ -1864,6 +1887,7 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   undoMemoryChange: void;
   undoLearnedSkill: void;
   undoRunsOn: void;
+  undoSubscriptionAdd: void;
   undoBotSetting: void;
   undoRunSetting: void;
   undoRoutineChange: void;
@@ -3821,6 +3845,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         changeId: id(command.changeId, "change"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "undoSubscriptionAdd":
+      return {
+        type: "undoSubscriptionAdd",
+        addId: id(command.addId, "add"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "undoRoutineChange":
       return {
         type: "undoRoutineChange",
@@ -4006,6 +4036,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "setNewBotsStart", profileId: profileId(command.profileId) };
     case "confirmAccountHome":
       return { type: "confirmAccountHome", profileId: profileId(command.profileId) };
+    case "addSubscription":
+      if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
+      return {
+        type: "addSubscription",
+        agent: command.agent,
+        name: shortText(command.name, 128, "name"),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "createBot":
       return {
         type: "createBot",
@@ -4273,6 +4311,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: devicesStampOf(command.stamp),
         deviceId: deviceIdOf(command.deviceId),
       };
+    case "moveBots": {
+      const { botIds } = command;
+      if (
+        !Array.isArray(botIds) ||
+        botIds.length === 0 ||
+        botIds.length > MOVE_BOTS_MAX ||
+        new Set(botIds).size !== botIds.length
+      )
+        throw new Error("invalid bots");
+      return { type: "moveBots", botIds: botIds.map((each) => id(each, "bot id")) };
+    }
+    case "moveAllow": {
+      const bots = command.bots as number;
+      if (!Number.isSafeInteger(bots) || bots < 1 || bots > MOVE_BOTS_MAX)
+        throw new Error("invalid bots");
+      return { type: "moveAllow", machineId: id(command.machineId, "machine id"), bots };
+    }
     case "machineConnectAgain":
       return {
         type: command.type,
