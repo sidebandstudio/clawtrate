@@ -8,6 +8,7 @@ import {
   initialState,
   type BotHome,
   QUIET_RETRY_MS,
+  type BackgroundEngine,
   type BridgePolicy,
   type BridgeSession,
   type ClawtrateState,
@@ -492,6 +493,15 @@ export type OtherComputerOptions = {
    * device's session there (`there`).
    */
   left?: (kept: KeptComputer, by: "here" | "there") => void;
+  /**
+   * This Mac's background engine (`this-mac.ts`), while the app looks for it: what the windows are
+   * told of it, and its id, which names the computer listed with it This Mac.
+   */
+  background?: {
+    shown(): BackgroundEngine | undefined;
+    readonly engineId: string | null;
+    follow(told: () => void): void;
+  };
   now?: () => number;
   joinWaitMs?: number;
   revokeWaitMs?: number;
@@ -602,6 +612,11 @@ export type OtherComputerRuntime = EngineHostRuntime & {
     homeId?: string,
   ): Promise<OtherComputerAnswer>;
 };
+
+/** This Mac's background engine, listed beside the app's own. */
+export const THIS_MAC = "This Mac";
+/** The app's own engine, while the background engine is listed beside it. */
+export const THIS_MAC_OWN = "This Mac, while Clawtrate is open";
 
 export function botHome(
   id: string,
@@ -755,7 +770,7 @@ export function pairByCode(options: {
 export async function withOtherComputer(
   options: OtherComputerOptions,
 ): Promise<OtherComputerRuntime> {
-  const { local, store: kept$, open, deviceName } = options;
+  const { local, store: kept$, open, deviceName, background } = options;
   const now = options.now ?? Date.now;
   const joinWaitMs = options.joinWaitMs ?? JOIN_WAIT_MS;
   const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
@@ -792,7 +807,11 @@ export async function withOtherComputer(
     focused ??
     (last !== null && !ended(last) ? last : [...remotes.values()].find((each) => !ended(each))) ??
     null;
-  const ownName = (kept: KeptComputer) => kept.name || computerOf(kept.host);
+  /** It is this Mac's background engine, by its id. */
+  const isHere = (kept: KeptComputer) =>
+    background?.engineId != null && kept.engineId === background.engineId;
+  const ownName = (kept: KeptComputer) =>
+    isHere(kept) ? THIS_MAC : kept.name || computerOf(kept.host);
   const nameOf = ({ kept }: Remote) => kept.called ?? ownName(kept);
   const load = async () => {
     const saved = await kept$.load();
@@ -894,6 +913,13 @@ export async function withOtherComputer(
     for (const old of seen.keys()) if (seen.size > SEEN_CODES) seen.delete(old);
   };
   const shown = (): ClawtrateState => {
+    const state = listedShown();
+    const told = background?.shown();
+    return told === undefined
+      ? state
+      : { ...state, connection: { ...state.connection, backgroundEngine: told } };
+  };
+  const listedShown = (): ClawtrateState => {
     const here = localClient.state.connection.computer ?? "this computer";
     const botHomeId = focused?.id ?? localId;
     if (remotes.size === 0) return { ...localClient.state, botHomeId };
@@ -908,7 +934,10 @@ export async function withOtherComputer(
             },
           }
         : current().state;
-    const botHomes = [botHome(localId, here, "here", !focused, localClient.state)];
+    const beside = !local.joined && [...remotes.values()].some((remote) => isHere(remote.kept));
+    const botHomes = [
+      botHome(localId, beside ? THIS_MAC_OWN : here, "here", !focused, localClient.state),
+    ];
     for (const remote of remotes.values()) {
       const gone = ended(remote);
       // Its bots go with its session.
@@ -916,7 +945,8 @@ export async function withOtherComputer(
       botHomes.push({
         ...botHome(
           remote.id,
-          remote.kept.called ?? (remote.kept.name || "Other computer"),
+          remote.kept.called ??
+            (isHere(remote.kept) ? THIS_MAC : remote.kept.name || "Other computer"),
           "code",
           remote === focused,
           own,
@@ -945,6 +975,7 @@ export async function withOtherComputer(
   const store: Store<ClawtrateState> = createStore(shown());
   const refresh = () => store.set(shown());
   const unfollow = localClient.store.subscribe(refresh);
+  background?.follow(refresh);
   const sessions = new Set<{
     inner: BridgeSession;
     policy: BridgePolicy;
@@ -1317,6 +1348,7 @@ export async function withOtherComputer(
     closed = true;
     atLaunch.giveUp();
     unfollow();
+    background?.follow(() => {});
     for (const remote of remotes.values()) {
       remote.stop();
       if (remote !== leaving) remote.client.stop();

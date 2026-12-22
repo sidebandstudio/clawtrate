@@ -4,7 +4,7 @@
 // engine is This Mac here, and the app's own isn't started. It does nothing a pairing by a typed code
 // doesn't: the session is a device's, never the owner's, and nothing marks it as the person's own.
 
-import { AttachmentStore } from "@clawtrate/core";
+import { AttachmentStore, type BackgroundEngine } from "@clawtrate/core";
 import {
   createEngineClient,
   createStartRecovery,
@@ -25,6 +25,7 @@ import {
   type ControlAnswer,
   type ControlRequest,
 } from "@clawtrate/engine/control";
+import { compareVersions, VERSION_PATTERN } from "@clawtrate/engine/version";
 import { randomUUID } from "node:crypto";
 import {
   lstatSync,
@@ -76,6 +77,8 @@ export type HereEngine =
   | { state: "gone" }
   /** Its answer lacks what this app needs, or it refuses this app's version of the protocol. */
   | { state: "too-old"; version: string | null }
+  /** It refuses this app's version of the protocol, and runs a later version than this app. */
+  | { state: "too-new"; version: string }
   /** Its socket is there, and no answer came in time, or none that can be read. */
   | { state: "no-answer" };
 
@@ -249,6 +252,30 @@ type Look =
 const versionOf = ({ version }: ControlAnswer): string | null =>
   typeof version === "string" ? version : null;
 
+/**
+ * An engine that refuses this app's version of the protocol: too new when it runs a later version
+ * than the app, as releases number both alike; too old otherwise, and whenever that can't be told.
+ */
+const unspokenAs = (version: string | null, app: string): HereEngine =>
+  version !== null &&
+  VERSION_PATTERN.test(version) &&
+  VERSION_PATTERN.test(app) &&
+  compareVersions(version, app) > 0
+    ? { state: "too-new", version }
+    : { state: "too-old", version };
+
+/** What the windows are told of it: nothing of where it is, or of the app's session there. */
+function shownOf({ engine, offer }: HereStatus, on: boolean): BackgroundEngine | undefined {
+  if (engine.state === "none") return undefined;
+  const shown: BackgroundEngine = { state: engine.state, app: on ? "on" : "beside" };
+  if ("version" in engine && engine.version !== null) shown.version = engine.version;
+  if (engine.state === "held" && engine.why !== null) shown.why = engine.why;
+  if (engine.state === "open") shown.sharing = engine.sharing;
+  // Already listed by another address: nothing to offer.
+  if (offer !== null && offer !== "added-elsewhere") shown.offer = offer;
+  return shown;
+}
+
 /** What an answer other than the one asked for says. */
 function closedAs(answer: ControlAnswer): Look {
   if (answer.ok) return { state: "too-old", version: versionOf(answer) };
@@ -338,6 +365,12 @@ export type ThisMacOptions = {
 
 export type ThisMac = {
   status(): HereStatus;
+  /** What the windows are told of it (`ConnectionState.backgroundEngine`): none while there is none. */
+  shown(): BackgroundEngine | undefined;
+  /** Its id, once this start knows it: the computer listed with it is This Mac. */
+  readonly engineId: string | null;
+  /** `told` runs each time `shown` or `engineId` changes, in place of the one given before. */
+  follow(told: () => void): void;
   /**
    * The windows' engine, in place of the app's own, which then isn't started: the background
    * engine, whether or not it answers now. Null when the app starts its own as ever.
@@ -380,6 +413,17 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   let unsure = false;
 
   let closed = false;
+  /** The app opens on it, with no engine of its own. */
+  let on = false;
+  let told = () => {};
+  let said = "";
+  /** Tells the follower, when what it is told of changed. */
+  const tell = () => {
+    const now = JSON.stringify([shownOf(status, on), engineId]);
+    if (now === said) return;
+    said = now;
+    told();
+  };
 
   /**
    * The store the rest of the app gets. A session this module holds (`mine`) is left out of what it
@@ -450,6 +494,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     if (kept.engineId !== engineId) return;
     status.joined = false;
     status.offer = NOTE_OFFERS[removed];
+    tell();
   };
 
   /**
@@ -499,9 +544,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         // It never took the code: nothing was joined, and a later start may still.
         giveBack();
         if (mismatch) unspoken = found.version;
-        status.engine = mismatch
-          ? { state: "too-old", version: found.version }
-          : { state: "no-answer" };
+        status.engine = mismatch ? unspokenAs(found.version, version) : { state: "no-answer" };
       } else status.offer = "unfinished";
       return;
     }
@@ -551,7 +594,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   };
 
   /** One look, and what follows from it: the session there is, a join, or an offer. */
-  const step = async (): Promise<void> => {
+  const step = (): Promise<void> => looked().finally(tell);
+  const looked = async (): Promise<void> => {
     const found = await lookAt(home, platform, lookMs);
     const known = engineId ?? notes.latest()?.engineId ?? null;
     if (found.state === "none")
@@ -563,8 +607,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     } else
       status.engine =
         found.state === "open" && found.version === unspoken
-          ? { state: "too-old", version: found.version }
+          ? unspokenAs(found.version, version)
           : found;
+    tell();
     if (closed || status.offer !== null) return;
     const id = found.state === "open" ? found.engineId : known;
     if (id === null) {
@@ -639,12 +684,26 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   await Promise.race([first, late]);
 
   handed = true;
+  const made = (engine: DesktopEngine | null): ThisMac => {
+    on = engine !== null;
+    return {
+      status: () => ({ ...status }),
+      shown: () => shownOf(status, on),
+      get engineId() {
+        return engineId;
+      },
+      follow: (next) => void (told = next),
+      engine,
+      store: shared,
+      left,
+    };
+  };
   // The app's own engine starts when it holds something, when there is no other, when joining the
   // other is the person's to choose, and when the other may be in the list already. A session still
   // being made is then kept, and the app lists it from its next start.
   if (!empty || status.engine.state === "none" || status.offer !== null || unsure) {
     clearTimeout(expire);
-    return { status: () => ({ ...status }), engine: null, store: shared, left };
+    return made(null);
   }
   mine = true;
   const { runtime, begin, stop } = followed();
@@ -653,14 +712,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   // It let this app go while the app was closed: the app's own engine starts, as at the next start.
   if (status.offer !== null) {
     await stop();
-    return { status: () => ({ ...status }), engine: null, store: shared, left };
+    return made(null);
   }
-  return {
-    status: () => ({ ...status }),
-    engine: { started: Promise.resolve(runtime), stop },
-    store: shared,
-    left,
-  };
+  return made({ started: Promise.resolve(runtime), stop });
 
   /** The runtime on the background engine: its client goes there only when a look says where it is. */
   function followed() {
@@ -724,7 +778,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       } else if (now === "error") {
         if (error?.code === "PROTOCOL_MISMATCH" && status.engine.state === "open") {
           unspoken = status.engine.version;
-          status.engine = { state: "too-old", version: unspoken };
+          status.engine = unspokenAs(unspoken, version);
+          tell();
         }
         // An update there may end it.
         later();

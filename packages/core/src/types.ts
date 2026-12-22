@@ -23,7 +23,7 @@ import type { ComputerState } from "./computer.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
-import type { OtherComputer } from "./other-computer.ts";
+import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 
@@ -272,6 +272,8 @@ export type ConnectionState = {
   lan?: LanState;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
+  /** The desktop app on a Mac: the engine that runs in the background there, when there is one. */
+  backgroundEngine?: BackgroundEngine;
 };
 
 /** A wait for another machine's engine (`ConnectionState.wait`). */

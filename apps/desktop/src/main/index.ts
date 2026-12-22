@@ -835,7 +835,7 @@ async function startOnEngine(): Promise<boolean> {
       store: here?.store ?? computers,
       open,
       deviceName: deviceNameOf(hostname()),
-      ...(here && { left: here.left }),
+      ...(here && { left: here.left, background: here }),
     }),
     // The person's own `ssh`, settings and agent; the home and account as the system has them.
     transport: machineTransport({

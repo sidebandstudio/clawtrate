@@ -7,7 +7,7 @@
 
 import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
-import type { OtherComputer } from "./other-computer.ts";
+import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import {
   MAX_KEPT_MACHINES,
@@ -1450,6 +1450,14 @@ const connection = object<ConnectionState>()({
     engineId: ID,
     covers: list(MAX_BOTS * MAX_LISTED_TASKS, ID),
     place: object<ReadingPlace>()({ item: ID, offset: NUMBER }),
+  }),
+  backgroundEngine: object<BackgroundEngine>()({
+    state: ENUM,
+    version: NAME,
+    why: ENUM,
+    sharing: FLAG,
+    offer: ENUM,
+    app: ENUM,
   }),
 });
 const discovery = object<DiscoveryState>()({
