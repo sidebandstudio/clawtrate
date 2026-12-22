@@ -764,6 +764,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // The folder it began in goes with it.
     db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(value(event, "turnId"));
     db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
+    // An answer an archive set aside stays, its question answered, for the task's next turn.
+    if (event.payload.answerKept === true) return;
     // An answer the agent never had: its question is open again, as before it was answered.
     db.prepare(
       `UPDATE requests SET status = 'open', answer_json = NULL, answered_at = NULL
