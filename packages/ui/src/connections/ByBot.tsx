@@ -2,6 +2,7 @@
 // bot with what it can use. The whole row opens the bot's page.
 
 import type { Bot, GoogleAccount } from "@clawtrate/core";
+import type { ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { Segments } from "../appearance/Segments.tsx";
 import { AppsIcon, BotIcon } from "../icons.tsx";
@@ -30,17 +31,23 @@ export function ByBot({
   accounts,
   bots,
   onOpen,
+  children,
 }: {
   /** None while no engine has said which there are. */
   accounts: readonly GoogleAccount[] | undefined;
   bots: readonly Bot[];
   onOpen: (botId: string) => void;
+  /** Under the bots, with what the list says of access at its end. */
+  children?: ReactNode;
 }) {
   return (
     <SettingsPage>
       <div data-testid="connections-by-bot">
         {bots.length > 0 ? (
-          <SettingsGroup heading={BY_WORDS.bots} foot={ACCESS_WORDS.listNote}>
+          <SettingsGroup
+            heading={BY_WORDS.bots}
+            foot={children ? undefined : ACCESS_WORDS.listNote}
+          >
             <SettingsCard>
               {bots.map((bot) => (
                 <SettingsOpenRow
@@ -62,6 +69,7 @@ export function ByBot({
         ) : (
           <p className="cx-line">{ACCESS_WORDS.noBots}</p>
         )}
+        {children}
       </div>
     </SettingsPage>
   );

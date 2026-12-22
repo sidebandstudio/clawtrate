@@ -18,6 +18,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { BackIcon, HistoryIcon, PlusIcon } from "../icons.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
+import { chatBotId } from "../selection.ts";
 import {
   AccountPage,
   AccountsDialog,
@@ -38,6 +39,9 @@ import type { Said } from "./connect-parts.tsx";
 import { canDisconnect, canSignIn, CONNECT_WORDS, removalEnded } from "./connect-words.ts";
 import { GoogleMark } from "./parts.tsx";
 import { SendAskOffered } from "./SendRow.tsx";
+import { GetStarted, SetUpTaskDialog } from "./SetUpTask.tsx";
+import { turnOn } from "./task-access.ts";
+import { jobsFor, TASK_WORDS, type Job, type Missing } from "./task-words.ts";
 import { ABILITY_WORDS, ACCESS_WORDS, allowedFor, changeFailed, holds, sendOf } from "./words.ts";
 import "./connections.css";
 import "./connect.css";
@@ -56,6 +60,7 @@ type Over =
   | { draftsOff: { accountId: string; botId: string; reviewed: number } }
   | { removeAll: { accountIds: readonly string[]; botId: string; reviewed: number } }
   | "add-app"
+  | "task"
   | { signIn: SignInFor }
   | {
       /** The question as the engine asked it, about the account as it was drawn then. */
@@ -128,6 +133,8 @@ export function useConnectionsSection({
   const bot = bots.find((each) => each.id === botId) ?? bots[0];
   // The list by app or by bot, kept while Settings is open.
   const [by, setBy] = useState<By>("app");
+  // The bot whose page was opened last from the list by bot: By bot's own for setting up a task.
+  const [byBotOwn, setByBotOwn] = useState<string | null>(null);
   const pageBot = page.page === "bot" ? bots.find((each) => each.id === page.id) : undefined;
   const [over, setOver] = useState<Over>(null);
   const [filter, setFilter] = useState<string | null>(null);
@@ -240,6 +247,7 @@ export function useConnectionsSection({
           )?.id ?? null,
         );
       if (next.page === "activity") setFilter(null);
+      if (next.page === "bot") setByBotOwn(next.id);
     });
     (
       (from ? document.querySelector<HTMLElement>(from) : null) ??
@@ -410,6 +418,42 @@ export function useConnectionsSection({
           onChoose: (mode, seen) => chooseSend(of, who, mode, seen),
         }
       : null;
+
+  /** An account's page on a bot, from the card that sets up a task. */
+  const showOn = (of: GoogleAccount, who: Bot) => {
+    go({ page: "account", provider: "google", id: of.id });
+    setBotId(who.id);
+    // After the card gave the keyboard back to what opened it.
+    requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
+  };
+  // A card closed meanwhile leaves what went wrong on the account's page.
+  const allowForTask = async (
+    of: GoogleAccount,
+    who: Bot,
+    job: Job,
+    missing: readonly Missing[],
+    seen: number,
+    open: () => boolean,
+  ): Promise<string | null> => {
+    const left = leaves.current.get(of.id) ?? 0;
+    setBusy(true);
+    setCame(null);
+    setAnswers(({ [of.id]: _sent, ...rest }) => rest);
+    const failed = await turnOn(bridge, { job, accountId: of.id, bot: who, missing, seen, stamp });
+    setBusy(false);
+    if (failed !== null) {
+      if (!open() && (leaves.current.get(of.id) ?? 0) === left)
+        setAnswers((held) => ({ ...held, [of.id]: { botId: who.id, text: failed } }));
+      return failed;
+    }
+    const text = TASK_WORDS.updated(who.name);
+    if (open()) {
+      showOn(of, who);
+      setCame({ accountId: of.id, text, tone: "ok" });
+    }
+    announce(text);
+    return null;
+  };
 
   /** The account a sign-in ended at: its page, saying what came of it. */
   const signedIn = (id: string, text: string | null) => {
@@ -641,6 +685,9 @@ export function useConnectionsSection({
 
   // Only once the engine has said there are none, and where one can be connected.
   const none = connects && state.connections?.accounts.length === 0;
+  const starts = bots.length > 0 && jobsFor(accounts, offer).length > 0 && (
+    <GetStarted onOpen={() => setOver("task")} />
+  );
   return {
     title: ACCESS_WORDS.section,
     back,
@@ -682,15 +729,33 @@ export function useConnectionsSection({
                 accounts={state.connections?.accounts}
                 bots={bots}
                 onOpen={(id) => go({ page: "bot", id })}
-              />
+              >
+                {starts}
+              </ByBot>
             ) : (
               <ConnectionsList
                 accounts={accounts}
                 bots={bots}
                 onOpen={(id) => go({ page: "account", provider: "google", id })}
-              />
+              >
+                {starts}
+              </ConnectionsList>
             )}
           </div>
+        )}
+        {over === "task" && (
+          <SetUpTaskDialog
+            accounts={accounts}
+            bots={bots}
+            first={(by === "bot" ? byBotOwn : null) ?? chatBotId(state.botHomeId ?? "")}
+            offer={offer}
+            reviewed={reviewed}
+            stamp={stamp}
+            busy={busy}
+            onAllow={allowForTask}
+            onView={showOn}
+            onClose={() => setOver(null)}
+          />
         )}
         {over === "add-app" && connects && (
           <AddAppDialog

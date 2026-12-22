@@ -55,7 +55,7 @@ import {
 /** The choice of Off or Ask for sending; none while this app doesn't offer it. */
 export type SendChoice = Pick<ComponentProps<typeof SendRow>, "canAsk" | "reviewed" | "onChoose">;
 
-const ICONS: Record<GoogleAbility, ReactNode> = {
+export const ICONS: Record<GoogleAbility, ReactNode> = {
   read: <GmailMark />,
   draft: <EditIcon />,
   "calendar-read": <CalendarMark />,

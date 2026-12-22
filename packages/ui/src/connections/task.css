@@ -1,0 +1,74 @@
+/* Settings › Connections: the card that sets up a task, one step at a time. */
+
+.cx-task {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+
+.cx-task .cx-foot {
+  margin-top: 2px;
+}
+
+.cx-task .sp-icon[data-tile] .cx-logo {
+  width: 22px;
+  height: 22px;
+}
+
+/* A long name or address ends in "…" inside its menu. */
+.cx-task .sp-value:has(> .cx-mode) {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 74%;
+}
+
+.cx-task .cx-mode,
+.cx-task .cx-mode select {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cx-task .cx-mode select {
+  text-overflow: ellipsis;
+}
+
+.cx-task-for {
+  overflow-wrap: anywhere;
+}
+
+.cx-task-plus {
+  width: 15px;
+  height: 15px;
+  color: var(--accent-line);
+}
+
+.cx-task-note {
+  margin: 0 2px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.cx-task-note[data-tone="ok"] {
+  color: var(--text-muted);
+}
+
+.cx-task-note[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.cx-task-on {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0 2px;
+  font-size: var(--text-md);
+}
+
+.cx-task-on .icon {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  color: var(--accent-line);
+}

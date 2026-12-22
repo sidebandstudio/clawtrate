@@ -16,15 +16,21 @@ export function ConnectionsList({
   accounts,
   bots,
   onOpen,
+  children,
 }: {
   accounts: readonly GoogleAccount[];
   bots: readonly Bot[];
   onOpen: (id: string) => void;
+  /** Under the accounts, with what the list says of access at its end. */
+  children?: ReactNode;
 }) {
   return (
     <SettingsPage>
       <div data-testid="connections">
-        <SettingsGroup heading={ACCESS_WORDS.connectedApps} foot={ACCESS_WORDS.listNote}>
+        <SettingsGroup
+          heading={ACCESS_WORDS.connectedApps}
+          foot={children ? undefined : ACCESS_WORDS.listNote}
+        >
           {/* One row for each connection, each provider's rows its own. */}
           <SettingsCard>
             {accounts.map((account) => (
@@ -32,6 +38,7 @@ export function ConnectionsList({
             ))}
           </SettingsCard>
         </SettingsGroup>
+        {children}
       </div>
     </SettingsPage>
   );

@@ -32,6 +32,7 @@
 //   &removal=<kind>   what becomes of a removal: any of GoogleRemoval's kinds; by default
 //                     `disconnected`, or `removed-here` when only this computer's sign-in goes
 //   &mail=1, &mail=3  the emails that wait on the account when the question is asked
+// `&changes=<n>` takes that many changes of access; each after them is refused.
 // `&sendchoice=on` offers the choice of Off or Ask for sending email, as the engine does to its owner
 // on its own computer; `&sendchoice=elsewhere` as the engine does to anyone else.
 
@@ -111,6 +112,8 @@ const GIVEN: Record<GoogleGroup, readonly GoogleAbility[]> = {
 const LONG_NAME = "The allotment society's newsletter helper";
 
 let failing = false;
+/** How many changes of access are taken before each is refused (`&changes=`). */
+let changesLeft = Infinity;
 /** Every change on club is refused (`partly`). */
 let clubFails = false;
 /** What today's attempts read as: two on desk, none at all, or club's unreadable. */
@@ -156,6 +159,7 @@ export function connectionsScene(
   );
   failing = scene === "failing";
   clubFails = scene === "partly";
+  changesLeft = Number(params.get("changes") ?? Infinity);
   reads =
     scene === "quiet"
       ? "none"
@@ -390,7 +394,7 @@ export function connectionsCommand(
       : Promise.resolve(
           command.type === "readGoogleActivity" ? activity(account.id) : sends(account.id),
         );
-  if (failing || (clubFails && account.id === CLUB.id))
+  if (failing || (clubFails && account.id === CLUB.id) || changesLeft-- <= 0)
     return Promise.reject(new Error("The bot or account has changed."));
   const change = (next: GoogleAccount) =>
     set({

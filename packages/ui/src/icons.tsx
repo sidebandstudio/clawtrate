@@ -178,6 +178,14 @@ export const StarIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** Something to start: a four-pointed star with a small one beside it. */
+export const SparkleIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M6.9 3 8 6.3a1.6 1.6 0 0 0 1 1L12.3 8.4 9 9.5a1.6 1.6 0 0 0-1 1l-1.1 3.3-1.1-3.3a1.6 1.6 0 0 0-1-1L1.5 8.4l3.3-1.1a1.6 1.6 0 0 0 1-1L6.9 3Z" />
+    <path d="M12.75 1.75v3M11.25 3.25h3" />
+  </Icon>
+);
+
 /** Two files side by side, compared: arrows each way. */
 export const CompareIcon = (props: IconProps) => (
   <Icon {...props}>
