@@ -36,6 +36,7 @@ import { connected, engine, manualClock, peer, until } from "./engine.ts";
 
 const SCRIPT = new TextEncoder().encode("#!/bin/sh\nexit 0\n");
 const ARGS = { claude: CLAUDE_SIGN_IN, codex: CODEX_SIGN_IN } as const;
+const HOMES = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME" } as const;
 type Agent = keyof typeof ARGS;
 // Made up: no sign-in page, code or account is real.
 const ADDRESS = "https://claude.ai/oauth/authorize?code=true&state=made-up-address-7f3c";
@@ -65,13 +66,17 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) 
         async signInLaunch(input: {
           env: Readonly<Record<string, string>>;
           cwd: string;
+          home?: string;
           away?: boolean;
         }) {
           const command = await programOnPath(agent, input.env);
           if (command === undefined) return undefined;
+          // A named subscription's folder, as the agents' own launches give it.
+          const own = input.home === undefined ? {} : { [HOMES[agent]]: input.home };
+          const session = { ...input.env, ...own };
           if (input.away !== true)
-            return { command, args: ARGS[agent], cwd: input.cwd, env: { ...input.env } };
-          const env = { ...input.env, BROWSER: SIGN_IN_BROWSER };
+            return { command, args: ARGS[agent], cwd: input.cwd, env: session };
+          const env = { ...session, BROWSER: SIGN_IN_BROWSER };
           return { command, args: CLAUDE_SIGN_IN_AWAY, cwd: input.cwd, env };
         },
         // Codex signs in from another computer the device way.
