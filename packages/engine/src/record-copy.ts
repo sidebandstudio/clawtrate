@@ -446,15 +446,8 @@ export function copyWith(db: DatabaseSync, home: string, now: number): Copy {
     closeSync(openSync(temp, "wx", 0o600));
     made = true;
     noteWritten(home, [tempEntry(home, tempName, until)]);
-    // `VACUUM INTO` writes the copy with its connection's flush, stored on the drive before any
-    // name points to it. An engine's own connection gets back the one it had.
-    const had = db.prepare("PRAGMA fullfsync").get()?.fullfsync;
-    flushToDrive(db);
-    try {
-      db.prepare("VACUUM INTO ?").run(temp);
-    } finally {
-      if (had === 0) db.exec("PRAGMA fullfsync = OFF; PRAGMA checkpoint_fullfsync = OFF");
-    }
+    // With its connection's flush (`flushToDrive`): on the drive before any name points to it.
+    db.prepare("VACUUM INTO ?").run(temp);
     chmodSync(temp, 0o600);
     flush(temp);
     // Second names, each failing on a file there already, then the first one goes: never over a

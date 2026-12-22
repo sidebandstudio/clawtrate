@@ -332,22 +332,24 @@ describe("a copy", () => {
     ["on a Mac with a full flush (fullfsync)", "darwin", 1],
     ["elsewhere as before", "linux", 0],
   ] as const)(
-    "#4368: is on the drive before a name points to it: written %s, the engine's connection left as it was",
+    "#4368: is on the drive before a name points to it: written %s",
     (_, platform, full) => {
-      const folder = home();
+      const folder = join(tempDir("record-copy-flush-"), "home");
+      mkdirSync(folder, { recursive: true, mode: 0o700 });
       // As the engine runs, without the unit tests' CLAWTRATE_TEST_NO_FULLFSYNC.
       vi.stubGlobal(
         "process",
         Object.create(process, { platform: { value: platform }, env: { value: {} } }),
       );
       const { prepare } = DatabaseSync.prototype;
-      const flushOf = (db: DatabaseSync) => prepare.call(db, "PRAGMA fullfsync").get()?.fullfsync;
       const written: unknown[] = [];
       vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
         this: DatabaseSync,
         sql,
       ) {
-        if (sql.startsWith("VACUUM INTO")) written.push(flushOf(this));
+        if (sql.startsWith("VACUUM INTO")) {
+          written.push(prepare.call(this, "PRAGMA fullfsync").get()?.fullfsync);
+        }
         return prepare.call(this, sql);
       });
       onTestFinished(() => {
@@ -355,14 +357,13 @@ describe("a copy", () => {
         vi.unstubAllGlobals();
       });
       // As an engine copies its record before it migrates it: through its own connection.
-      const engine = new DatabaseSync(join(folder, "record.sqlite"));
+      const engine = openDatabase(join(folder, "record.sqlite"), { exclusive: true });
       try {
         copyWith(engine, folder, MADE);
-        expect(written).toEqual([full]);
-        expect(flushOf(engine)).toBe(0);
       } finally {
         engine.close();
       }
+      expect(written).toEqual([full]);
     },
   );
 });
