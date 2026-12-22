@@ -3,7 +3,14 @@
 // result can't open, the status lines and the live region's words. The desktop's palette and the
 // iPhone's search screen both read them from here.
 
-import type { Bot, ClawtrateState, MessageHit, MessageSearch, Transcript } from "@clawtrate/core";
+import type {
+  Bot,
+  ClawtrateState,
+  MessageHit,
+  MessageSearch,
+  Transcript,
+  TranscriptItem,
+} from "@clawtrate/core";
 import { machineName } from "../format.ts";
 import { messageOf } from "../message-words.ts";
 import { plural, type IndexedLink } from "./match.ts";
@@ -442,6 +449,19 @@ export type OpeningHit = {
 export type OpeningOutcome =
   | { status: "open" }
   | { status: "gone" | "failed" | "earlier" | "missing"; line: string };
+
+/** The item of the record that holds `messageId`: by its own id, its row's, or a bubble's. */
+export function itemOf(
+  transcript: Transcript | undefined,
+  messageId: string,
+): TranscriptItem | undefined {
+  return transcript?.items.find(
+    (item) =>
+      item.id === messageId ||
+      item.messageId === messageId ||
+      item.blocks.some((block) => block.kind === "text" && block.messageId === messageId),
+  );
+}
 
 /**
  * A message opens only once its task's loaded history holds it (search.md §9), and only while

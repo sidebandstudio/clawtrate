@@ -288,6 +288,7 @@ import type {
   TranscriptItem,
   ChatDocument,
   ChatFile,
+  MessageFile,
   ChatPicture,
   NameLine,
   NameRecordChange,
@@ -511,6 +512,13 @@ export const MAX_INTER_SESSION = 64;
 /** Outgoing messages per task (also `MAX_OUTBOX_PER_TASK`). */
 export const MAX_OUTBOX = 16;
 export const MAX_FILES_PER_MESSAGE = 20;
+/** Files a bot sends another bot with one message, as the engine takes them. */
+export const MAX_BOT_MESSAGE_FILES = 10;
+/**
+ * Of those, listed across a task's messages to other bots, and again across those it received,
+ * newest.
+ */
+export const MAX_BOT_MESSAGE_FILES_PER_TASK = 100;
 /** Pending questions per task; past it a question is counted in `questionsOmitted`. */
 export const MAX_PENDING_QUESTIONS_PER_TASK = 4;
 /** Settled questions per task (also `MAX_SETTLED_QUESTIONS`). */
@@ -575,6 +583,15 @@ const stepText = object<StepText>()({
   tail: text(MAX_TEXT_TAIL + 48),
   lines: NUMBER,
 });
+/** The sentence for a message its files stopped: two names of bots, or a file's, and its words. */
+const MAX_FILES_REFUSAL_CHARS = 512;
+const messageFile = object<MessageFile>()({
+  // The engine's own id for a file: a UUID and its two quotes.
+  artifactId: id(38),
+  name: text(MAX_FILE_NAME_CHARS),
+  mimeType: NAME,
+  sizeBytes: NUMBER,
+});
 export const STEP: Bound = flagged<Step>()({
   id: ID,
   kind: ENUM,
@@ -619,7 +636,9 @@ export const STEP: Bound = flagged<Step>()({
     unavailable: ENUM,
     asked: text(MAX_STEP_BODY_CHARS),
     askedCut: FLAG,
+    files: list(MAX_BOT_MESSAGE_FILES, messageFile, { pool: "messageFiles" }),
     outcome: ENUM,
+    refusal: text(MAX_FILES_REFUSAL_CHARS),
     replied: FLAG,
   }),
   startedTask: ID,
@@ -648,6 +667,7 @@ const runError = object<RunError>()({
   resetsAt: NUMBER,
   subscription: ID,
   choice: ID,
+  rules: FLAG,
   detail: text(MAX_ERROR_JSON_CHARS),
 });
 const runEnding = object<RunEnding>()({
@@ -854,6 +874,7 @@ const pluginDetail = object<PluginApprovalDetail>()({
   description: text(MAX_APPROVAL_FIELD_CHARS),
   detail: text(MAX_PLUGIN_DETAIL_CHARS),
   detailCut: FLAG,
+  files: list(MAX_BOT_MESSAGE_FILES, messageFile),
   severity: NAME,
   pluginId: NAME,
   toolName: ID,
@@ -1310,6 +1331,7 @@ const interSession = flagged<InterSessionMessage>()({
   senderAgentId: NAME,
   timestamp: NUMBER,
   runId: ID,
+  files: list(MAX_BOT_MESSAGE_FILES, messageFile, { pool: "messageFiles" }),
 });
 const linkedRun = object<LinkedRun>()({
   id: ID,
@@ -1325,7 +1347,11 @@ const caughtUp = object<CaughtUp>()({ reason: ENUM, at: NUMBER });
 const listedRow = { updatedAt: NUMBER, preview: text(MAX_TASK_LINE_CHARS) };
 export const TRANSCRIPT: Bound = flagged<Transcript>()({
   runs: list(MAX_RUN_LIST, RUN, {
-    pools: { steps: MAX_STEPS_PER_TASK, filesRead: MAX_TASK_FILES_READ },
+    pools: {
+      steps: MAX_STEPS_PER_TASK,
+      filesRead: MAX_TASK_FILES_READ,
+      messageFiles: MAX_BOT_MESSAGE_FILES_PER_TASK,
+    },
   }),
   outbox: list(MAX_OUTBOX, OUTGOING),
   questions: list(MAX_PENDING_QUESTIONS_PER_TASK + MAX_SETTLED_QUESTION_COUNT, QUESTION),
@@ -1357,7 +1383,9 @@ export const TRANSCRIPT: Bound = flagged<Transcript>()({
   listedAs: object<ListedRow>()(listedRow),
   live: object<NonNullable<Transcript["live"]>>()({ runId: ID, text: text(MAX_RUN_TEXT_CHARS) }),
   linkedRuns: map(MAX_LINKED_RUNS, MAX_ID_CHARS, linkedRun),
-  interSession: list(MAX_INTER_SESSION, interSession),
+  interSession: list(MAX_INTER_SESSION, interSession, {
+    pools: { messageFiles: MAX_BOT_MESSAGE_FILES_PER_TASK },
+  }),
   mcpTools: map(
     MAX_MCP_TOOLS,
     MAX_TOOL_NAME_CHARS,
@@ -2369,6 +2397,8 @@ export const HELP: Bound = object<HelpState>()({
       source: text(MAX_HELP_LINE_CHARS),
       words: text(MAX_HELP_WORDS_CHARS),
       fix: ENUM,
+      account: ID,
+      instead: text(MAX_HELP_LINE_CHARS),
       causes: text(MAX_HELP_LINE_CHARS),
     }),
   ),

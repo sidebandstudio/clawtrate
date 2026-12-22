@@ -238,10 +238,15 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
       hasMore: false,
     }) as unknown as Transcript;
   /** What the card says, and the card as drawn, for a turn that failed so. */
-  const card = (error: NonNullable<Run["error"]>, change: Partial<Run> = {}) => {
+  const card = (error: NonNullable<Run["error"]>, change: Partial<Run> = {}, canManage = false) => {
     const run: Run = { ...notRun(error.message), error, ...change };
     const transcript = transcriptOf(run);
-    const connection = { ...initialState.connection, status: "connected" as const, ...MAC };
+    const connection = {
+      ...initialState.connection,
+      status: "connected" as const,
+      canManage,
+      ...MAC,
+    };
     const html = renderToStaticMarkup(
       createElement(BridgeProvider, {
         bridge: {
@@ -264,8 +269,13 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
     const said = turnErrorOf(run, ending as never, transcript, "agent:otto:task", "Otto", MAC);
     return { ending: ending.kind, said, html: html.replaceAll("&#x27;", "'") };
   };
-  /** The failure as the engine records it: its line, and the line again as its detail. */
-  const ruled = (line: string) => ({ message: line, kind: "other", detail: line });
+  /** The failure as the engine records it: its line, the line again as its detail, and its mark. */
+  const ruled = (line: string) => ({
+    message: line,
+    kind: "other",
+    detail: line,
+    rules: true as const,
+  });
   const shown = (line: string) => `<p class="turn-error-reason">${line}</p>`;
 
   it("shows the engine's line on the card, whether it stopped before the run or during it", () => {
@@ -277,7 +287,7 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
       expect(drawn.ending).toBe(ending);
       expect(said).toMatchObject({
         reason: RULES_LINE,
-        details: RULES_LINE,
+        details: null,
         retryLeads: false,
       });
       expect(html).toContain('role="alert"');
@@ -300,6 +310,37 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
     const { html } = card(ruled(line), { anchorItemId: "m1" });
     expect(html).toContain(shown(line));
     expect(html).toContain(">Try again</button>");
+  });
+
+  it("#4320: offers no Details that say the card's line again, and keeps any that say more", () => {
+    for (const change of [{}, { reportedStartAt: NOW }]) {
+      expect(card(ruled(RULES_LINE), change).html).not.toContain(">Details");
+      const said = "Codex can't hold a rule about docs.";
+      const more = card({ ...ruled(RULES_LINE), detail: said }, change);
+      expect(more.said).toMatchObject({ reason: RULES_LINE, details: said });
+      expect(more.html).toContain(">Details");
+    }
+  });
+
+  it("#4320: offers Open Rules to a person who may change the bot's rules, and to no one else", () => {
+    for (const change of [{}, { reportedStartAt: NOW }]) {
+      expect(card(ruled(RULES_LINE), change, true).html).toContain(">Open Rules</button>");
+      expect(card(ruled(RULES_LINE), change, false).html).not.toContain("Open Rules");
+    }
+    // A failure the engine doesn't mark as a rule's, though its words are its detail.
+    const { rules: _rules, ...unmarked } = ruled(RULES_LINE);
+    expect(card(unmarked, {}, true).html).not.toContain("Open Rules");
+  });
+
+  it("#4320: keeps Try again first where the rules couldn't be checked, then Open Rules", () => {
+    const line =
+      "This bot's rules can't be checked on Codex: using docs. Try again, or change its rules or what it runs on.";
+    for (const change of [{}, { reportedStartAt: NOW }]) {
+      const { html } = card(ruled(line), { ...change, anchorItemId: "m1" }, true);
+      const again = html.indexOf(">Try again</button>");
+      expect(again).toBeGreaterThan(-1);
+      expect(html.indexOf(">Open Rules</button>")).toBeGreaterThan(again);
+    }
   });
 
   it("keeps the reason of any other failure, or of a kind it doesn't know, under Details", () => {

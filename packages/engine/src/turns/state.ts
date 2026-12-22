@@ -5,6 +5,7 @@ import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
 import { GAVE_UP, REPLY_GIVEN, TASK_ONLY } from "./task-result.ts";
 import type {
   AgentRequest,
+  AskedFile,
   FailureKind,
   Handoff,
   HandoffOutcome,
@@ -17,9 +18,10 @@ import type {
   Turn,
   TurnAttempt,
   TurnStatus,
+  TaskFile,
   WorkItem,
 } from "../types.ts";
-import { askedOfCall, keptInput } from "./call-asked.ts";
+import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
 import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import {
   recoveryOf,
@@ -28,6 +30,7 @@ import {
   type TargetEnd,
   type TaskChange,
   type TurnRecovery,
+  type FilesRefused,
 } from "../wire/frames.ts";
 
 type Row = Record<string, unknown>;
@@ -83,7 +86,9 @@ const TARGET_END = `CASE WHEN h.tool <> 'message_bot' OR t.id IS NULL THEN NULL
 export const ITEMS = `SELECT items.*, (SELECT json_object(
     'turnId', h.turn_id, 'botId', CASE WHEN h.tool = 'message_bot' THEN h.bot_id END,
     'state', CASE WHEN t.id IS NULL THEN 'gone' WHEN t.archived_at IS NOT NULL THEN 'archived' ELSE 'open' END,
-    'end', ${TARGET_END})
+    'end', ${TARGET_END},
+    'files', json((SELECT m.files_json FROM turns r JOIN messages m ON m.id = r.message_id
+      WHERE r.id = h.turn_id AND h.tool = 'message_bot')))
     FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
     WHERE h.task_id = items.started_task_id AND h.source_turn_id = items.turn_id)
   AS handoff,
@@ -164,8 +169,8 @@ function handoffsOfRow(row: Row): { handoffs?: HandoffOutcome[] } {
 const toHandoff = (row: Row): Handoff => ({
   taskId: String(row.task_id),
   sourceTaskId: String(row.source_task_id),
-  sourceTurnId: String(row.source_turn_id),
-  tool: row.tool === "start_task" ? "start_task" : "message_bot",
+  sourceTurnId: orNull(row.source_turn_id, String),
+  tool: row.tool === "start_task" || row.tool === "person" ? row.tool : "message_bot",
   botId: String(row.bot_id),
   turnId: orNull(row.turn_id, String),
   stop: orNull(row.stop, String) as HandoffStop | null,
@@ -187,7 +192,7 @@ function destination(row: Row): Partial<WorkItem> {
 
 /** A row's `asked` and `askedBot`, as `askedOf` gives them; nothing for none. */
 /** What a row's call asked: the one rule the live event uses, on the input the row keeps. */
-const askedOfRow = (row: Row): Pick<WorkItem, "asked" | "askedBot"> =>
+const askedOfRow = (row: Row): Asked =>
   askedOfCall({
     status: row.status,
     engineTool: row.engine_tool,
@@ -196,9 +201,16 @@ const askedOfRow = (row: Row): Pick<WorkItem, "asked" | "askedBot"> =>
         ? row.asked_handoff
         : undefined,
     input: () => keptInput(row.input_json),
+    sent: () =>
+      row.handoff == null
+        ? []
+        : ((JSON.parse(String(row.handoff)) as { files: TaskFile[] | null }).files ?? []),
   });
 
-/** items.engine_existed: 1 when the call found its item already there, this when it was refused. */
+/**
+ * items.engine_existed: 1 when the call found its item already there, this when it was refused. A
+ * refused call has no title: its engine_title is its `refusedFiles` as JSON, when it has one.
+ */
 const REFUSED = 2;
 
 /** A row of `ITEMS`. */
@@ -222,7 +234,9 @@ export const toItem = (row: Row): WorkItem => ({
   ...(row.engine_tool == null ? {} : { engineTool: String(row.engine_tool) }),
   ...(row.engine_tool == null || row.engine_title == null
     ? {}
-    : { engineTitle: String(row.engine_title) }),
+    : row.engine_existed === REFUSED
+      ? { refusedFiles: JSON.parse(String(row.engine_title)) as FilesRefused }
+      : { engineTitle: String(row.engine_title) }),
   ...(row.engine_tool != null && row.engine_existed === 1 ? { existed: true as const } : {}),
   ...(row.engine_tool != null && row.engine_existed === REFUSED ? { refused: true as const } : {}),
   ...(row.files_read_json == null
@@ -248,29 +262,29 @@ export const toRequest = (row: Row): AgentRequest => ({
 
 /**
  * What a request keeps beside its words, in `action_json`: its action, and the whole text its
- * words cut (`text`, `textCut`), which only an approval with no action has, `ownerOnly` and
- * `stopAsking`.
+ * words cut (`text`, `textCut`), which only an approval with no action has, `ownerOnly`,
+ * `stopAsking` and the files a yes would send.
  */
 function keptDetails(
   json: unknown,
-): Pick<AgentRequest, "action" | "text" | "textCut" | "ownerOnly" | "stopAsking"> {
+): Pick<AgentRequest, "action" | "text" | "textCut" | "ownerOnly" | "stopAsking" | "files"> {
   if (json == null) return {};
-  const { text, textCut, ownerOnly, stopAsking, ...action } = JSON.parse(String(json)) as Record<
-    string,
-    unknown
-  >;
+  const { text, textCut, ownerOnly, stopAsking, files, ...action } = JSON.parse(
+    String(json),
+  ) as Record<string, unknown>;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut: true as const } : {}),
     ...(ownerOnly === true ? { ownerOnly: true as const } : {}),
     ...(stopAsking === "asked" || stopAsking === "changed" ? { stopAsking } : {}),
+    ...(Array.isArray(files) ? { files: files as AskedFile[] } : {}),
   };
 }
 
 /** `action_json` as `keptDetails` reads it, from a request's event. */
 function detailsJson(payload: Record<string, unknown>): string | null {
-  const { action, text, textCut, ownerOnly, stopAsking } = payload;
+  const { action, text, textCut, ownerOnly, stopAsking, files } = payload;
   const kept = {
     ...(typeof action === "object" && action !== null ? action : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -278,6 +292,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     ...(ownerOnly === true ? { ownerOnly } : {}),
     // The engine's own mark: never from an action, which an agent's program words.
     stopAsking,
+    ...(Array.isArray(files) ? { files } : {}),
   };
   const json = JSON.stringify(kept);
   return json === "{}" ? null : json;
@@ -923,9 +938,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   "turn.cancelled"(db, event) {
     const messageId = value(event, "messageId");
-    // The folder it began in goes with it.
-    db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(value(event, "turnId"));
-    db.prepare("DELETE FROM turns WHERE id = ?").run(value(event, "turnId"));
+    // The folder it began in goes with it. The copy of a person's message handed to another bot,
+    // removed, has no turn here.
+    const { turnId } = event.payload;
+    if (typeof turnId === "string") {
+      db.prepare("DELETE FROM turn_homes WHERE turn_id = ?").run(turnId);
+      db.prepare("DELETE FROM turns WHERE id = ?").run(turnId);
+    }
     // An answer an archive set aside stays, its question answered, for the task's next turn.
     if (event.payload.answerKept === true) return;
     // An answer the agent never had: its question is open again, as before it was answered.
@@ -1101,9 +1120,15 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.payload.status === "running" ? null : event.occurredAt,
       event.payload.changes === undefined ? null : JSON.stringify(event.payload.changes),
       typeof event.payload.engineTool === "string" ? event.payload.engineTool : null,
-      typeof event.payload.engineTool === "string" && typeof event.payload.engineTitle === "string"
-        ? event.payload.engineTitle
-        : null,
+      typeof event.payload.engineTool !== "string"
+        ? null
+        : event.payload.engineRefused === true
+          ? event.payload.refusedFiles === undefined
+            ? null
+            : JSON.stringify(event.payload.refusedFiles)
+          : typeof event.payload.engineTitle === "string"
+            ? event.payload.engineTitle
+            : null,
       typeof event.payload.engineTool !== "string"
         ? null
         : event.payload.engineExisted === true

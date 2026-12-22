@@ -355,6 +355,7 @@ vi.mock("../src/host/runtime.ts", async () => {
             },
             store,
             handlingEvent: () => false,
+            readNow: () => null,
             stop() {},
             setSetup() {},
             // The engine's word that a code was redeemed, followed for Connect a phone.
@@ -525,14 +526,33 @@ describe("this Mac's background engine as the app starts", () => {
     expect(computers.mock.calls[0]![0].left).toBe(left);
   });
 
-  it("#4124: with one joined the app's own engine isn't started, and quitting asks nothing of its bots", async () => {
+  it("#4124: with one joined the app's own engine isn't started, the menu bar has Clawtrate, and the first quit asks once", async () => {
     recorded.tasks = { a: [{ key: "one", botId: "a", status: "running" } as Task] };
     const { engine, stop } = await switchedOn(true, true, true);
     expect(engine).not.toHaveBeenCalled();
-    expect(recorded.tray).toBeNull();
-    emit("before-quit", { preventDefault() {} });
+    const last = () => recorded.tray?.at(-1)?.label;
+    expect(last()).toBe("Quit Clawtrate");
+    // Cancel is no quit. The background engine isn't answering here, so nothing says its bots work.
+    recorded.ask.mockReturnValue(2);
+    const preventDefault = vi.fn();
+    emit("before-quit", { preventDefault });
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith({
+      message: "Quit Clawtrate?",
+      detail: "Notifications on this Mac stop until you open Clawtrate again.",
+      buttons: ["Keep in menu bar", "Quit", "Cancel"],
+      defaultId: 0,
+      cancelId: 2,
+    });
+    expect(stop).not.toHaveBeenCalled();
+    // Quit is held until the engines were heard, then begins again and asks no more.
+    recorded.ask.mockReturnValue(1);
+    const quits = recorded.quits;
+    emit("before-quit", { preventDefault });
+    await vi.waitFor(() => expect(recorded.quits).toBe(quits + 1));
+    emit("before-quit", { preventDefault });
     await vi.waitFor(() => expect(stop).toHaveBeenCalledOnce());
-    expect(recorded.ask).not.toHaveBeenCalled();
+    expect(recorded.ask).toHaveBeenCalledTimes(2);
   });
 });
 

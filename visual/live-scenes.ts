@@ -273,6 +273,24 @@ export const LIVE_VIEWS: Array<{
       expect(page.getByTestId("turn-error")).toContainText("This conversation got too long for"),
   },
   {
+    scene: "run-rules-not-held",
+    query: "&access=admin",
+    rows: "#4320",
+    ready: (page) =>
+      expect(
+        page.getByTestId("turn-error").getByRole("button", { name: "Open Rules" }),
+      ).toBeVisible(),
+  },
+  {
+    scene: "run-rules-not-checked",
+    query: "&access=admin",
+    rows: "#4320",
+    ready: (page) =>
+      expect(
+        page.getByTestId("turn-error").getByRole("button", { name: "Open Rules" }),
+      ).toBeVisible(),
+  },
+  {
     scene: "run-turn-limit",
     rows: "F-100",
     ready: (page) =>

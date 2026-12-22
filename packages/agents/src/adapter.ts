@@ -344,12 +344,14 @@ export interface ProgramLaunch {
   readonly windowsVerbatimArguments?: true;
 }
 
-/** A file the person sent with the turn, at an absolute path. */
+/** A file sent with the turn, by the person or by another bot, at an absolute path. */
 export interface TurnFile {
   readonly path: string;
   readonly mimeType?: string;
-  /** The person's name for it; the path's last part when not given. */
+  /** Its sender's name for it; the path's last part when not given. */
   readonly name?: string;
+  /** Another bot sent it: the path is the bot's own copy, in its folder. */
+  readonly fromBot?: true;
 }
 
 /** A task of the application's that the person linked in the message, which the agent may read. */

@@ -1193,7 +1193,7 @@
               <ol class="rail-tasks">
                 <li><a href="#open-and-resize-work">Open and resize Work</a></li>
                 <li><a href="#files-and-the-file-reader">Files and the file reader</a></li>
-                <li><a href="#watch-a-bot-s-computer">Watch a bot's computer</a></li>
+                <li><a href="#watch-a-bot-s-computer">Let a bot use a Mac</a></li>
                 <li><a href="#read-and-edit-bot-memory">Read and edit bot memory</a></li>
               </ol>
             </div>
@@ -5407,29 +5407,78 @@
             aria-labelledby="watch-a-bot-s-computer-title"
           >
             <h3 id="watch-a-bot-s-computer-title">
-              Watch a bot's computer<a
+              Let a bot use a Mac<a
                 class="mark"
                 href="#watch-a-bot-s-computer"
-                aria-label="Link to Watch a bot's computer"
+                aria-label="Link to Let a bot use a Mac"
                 >#</a
               >
             </h3>
             <p>
-              A bot on this Mac can see the main display, click and type while Clawtrate is open.
-              The first time it asks, choose <b>Allow for this task</b> to include later runs in the
-              same task, or <b>Always allow</b> for all of that bot’s tasks. To revoke access, turn
-              off <b>Can use this Mac</b> on the bot’s page.
+              A bot can see the screen, click and type on This Mac or a Mac you added under
+              <b>Settings → Computers</b>. Send a normal message, such as “Open TextEdit and write a
+              shopping list.”
             </p>
             <p>
-              If the chat asks for Accessibility or Screen Recording, choose
-              <b>Open System Settings</b> and turn on Clawtrate. The bot can’t use a locked Mac or a
-              Mac without a display.
+              While the bot works, it sees the whole main screen with every window on it, and those
+              pictures go to its agent, such as Claude Code or Codex. Close anything you don’t want
+              it to see. A second screen isn’t in the pictures.
             </p>
             <p>
-              In the task’s right panel, open <b>Computer</b> and select the thumbnail to watch the
-              desktop. Choose <b>Take control</b> to pause input from every bot on this Mac. Use the
-              Mac yourself, then choose <b>Watching</b> to let the bots continue.
+              The bot asks before it starts. <b>Allow for this task</b> covers this task, also
+              later. <b>Always allow</b> covers all of this bot’s tasks.
             </p>
+            <p>
+              The first time, choose <b>Open System Settings</b> and turn on Clawtrate under
+              <b>Accessibility</b> and under <b>Screen &amp; System Audio Recording</b> at the bot’s
+              Mac. Older versions of macOS call the second one <b>Screen Recording</b>. macOS may
+              then ask to <b>Allow</b> screen recording. If it offers <b>Quit &amp; Reopen</b>,
+              choose <b>Later</b>, because quitting stops the bot’s run. Clawtrate notices each
+              permission and goes on.
+            </p>
+            <p>The first picture takes a few seconds, longer if Clawtrate was closed.</p>
+            <p>
+              The bot uses the same keyboard and mouse as you. Leave them alone until it’s done,
+              except to stop it: what you type may do nothing, or land in the app the bot is using.
+            </p>
+            <p>
+              To stop a bot, choose <b>Stop computer use</b> from the Clawtrate menu bar icon on the
+              bot’s Mac. It can’t use the Mac again in that run. To take access away, turn off
+              <b>Can use this Mac</b> on the bot’s page.
+            </p>
+            <p>Before the first use on an added Mac:</p>
+            <ol>
+              <li>Open Clawtrate once after installing it.</li>
+              <li>
+                Log in on that Mac with the account its engine runs under, and keep the screen
+                unlocked.
+              </li>
+              <li>
+                Keep only one copy of Clawtrate, in Applications, with Clawtrate and its engine up
+                to date.
+              </li>
+            </ol>
+            <p>
+              For bots on This Mac only, open <b>Computer</b> in the right panel and select the
+              thumbnail to watch. Choose <b>Take control</b> to pause input from every bot on this
+              Mac, then <b>Watching</b> to let them continue.
+            </p>
+            <p>Requirements and limits:</p>
+            <ul>
+              <li>Any Mac must be on and have a screen connected.</li>
+              <li>
+                Bots on This Mac need you logged in, the screen unlocked and Clawtrate running. You
+                can close its window, but quitting stops them altogether.
+              </li>
+              <li>
+                On an added Mac, Clawtrate can stay closed. Once allowed, it starts without a window
+                and quits when the bot is done.
+              </li>
+              <li>
+                Bots can’t click or type in Clawtrate’s own window or answer permission or password
+                prompts.
+              </li>
+            </ul>
             <figure class="fig">
               <div class="fig-stage">
                 <img
@@ -5454,7 +5503,9 @@
                   </svg>
                 </button>
               </div>
-              <figcaption>Watching the Mac desktop. The back arrow returns to the task.</figcaption>
+              <figcaption>
+                Watching the desktop on This Mac. The back arrow returns to the task.
+              </figcaption>
             </figure>
           </section>
           <section

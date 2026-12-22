@@ -1,12 +1,13 @@
 // "Open full exchange" (#4326): every message between two bots that a task started, in the Work
 // pane beside the conversation, or over it where the pane is a drawer. Read only: a file opens, and
 // so does the other bot's task; nothing here sends or changes anything.
-import { gatewayStamp, type Bot, type ChatFile, type ExchangeMessage } from "@clawtrate/core";
+import { gatewayStamp, type Bot } from "@clawtrate/core";
 import {
   Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type RefObject,
@@ -20,14 +21,15 @@ import {
   type ExchangeRequest,
   type HeldExchange,
 } from "../cards/exchange.ts";
+import { MessageFiles } from "../cards/MessageFiles.tsx";
 import { botFor } from "../cards/model.ts";
-import { size } from "../file-limits.ts";
 import { stampTime } from "../format.ts";
-import { CloseIcon, FileIcon } from "../icons.tsx";
+import { CloseIcon } from "../icons.tsx";
 import { CUT_WORDS } from "../message-words.ts";
 import { shownStamp } from "../stamp.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
 import type { ArtifactRequest } from "./artifact-request.ts";
+import { WorkLinksContext, type WorkLinks } from "./links.tsx";
 import { useFocusAfterLoss } from "./open-focus.ts";
 import { ReadingContext } from "./reading.ts";
 import "./exchange.css";
@@ -138,31 +140,45 @@ export function ExchangePage({
   useFocusAfterLoss(retryRef, () => titleRef.current);
   useFocusAfterLoss(earlierRef, () => titleRef.current);
 
-  // A file takes the list's place; Back returns to the list where it was, on the file.
-  const left = useRef<{ top: number; from: HTMLElement } | null>(null);
-  const openFile = (message: ExchangeMessage, each: ChatFile, from: HTMLElement) => {
-    left.current = { top: listRef.current?.scrollTop ?? 0, from };
-    const shown = shownStamp(bridge.getState().connection);
-    setFile({
-      bot: message.botId === me.id ? me.name : other.name,
-      request: {
-        taskKey: message.taskKey,
-        file: each,
-        sentAt: message.at,
-        shown,
-        openedOn: shown,
-        rowId: "",
-        nonce: 0,
+  // A file takes the list's place, read from its message's task; Back returns to the list where it
+  // was, on the file.
+  const left = useRef<{ top: number; from: HTMLElement | null } | null>(null);
+  const messages = held?.messages;
+  const links = useMemo<WorkLinks>(
+    () => ({
+      pathsOf: () => ({ paths: [], change: false }),
+      openFile: nothing,
+      back: null,
+      goBack: nothing,
+      openArtifact: (asked) => {
+        const row = document.getElementById(asked.rowId);
+        const pressed = document.activeElement;
+        const from = pressed instanceof HTMLElement && row?.contains(pressed) ? pressed : row;
+        left.current = { top: listRef.current?.scrollTop ?? 0, from };
+        const { artifactId } = asked.file;
+        const message = messages?.find(
+          ({ taskKey, files }) =>
+            taskKey === asked.taskKey && files.some((each) => each.artifactId === artifactId),
+        );
+        setFile({
+          bot: message?.botId === me.id ? me.name : other.name,
+          request: {
+            ...asked,
+            openedOn: shownStamp(bridge.getState().connection),
+            nonce: 0,
+          },
+        });
       },
-    });
-  };
+    }),
+    [bridge, messages, me, other],
+  );
   useLayoutEffect(() => {
     if (file) return fileTitleRef.current?.focus({ preventScroll: true });
     if (!left.current) return;
     const { top, from } = left.current;
     left.current = null;
     if (listRef.current) listRef.current.scrollTop = top;
-    from.focus({ preventScroll: true });
+    (from ?? titleRef.current)?.focus({ preventScroll: true });
   }, [file]);
 
   const notice = (what: Failed) => (
@@ -262,53 +278,43 @@ export function ExchangePage({
                 {`Earlier messages aren't shown here. You can find them in ${other.name}'s tasks.`}
               </p>
             )}
-            <ol aria-label={`Messages between ${title} in this task`}>
-              {held.messages.map((message) => {
-                const from = message.botId === me.id ? me : other;
-                return (
-                  <Fragment key={message.id}>
-                    <li>
-                      <Avatar bot={botFor(bots, from.id, from.name)} />
-                      <div>
-                        <p className="exchange-from">
-                          <b>{from.name}</b>
-                          <time dateTime={new Date(message.at).toISOString()}>
-                            {stampTime(message.at)}
-                          </time>
-                        </p>
-                        {message.text !== "" && <p className="exchange-words">{message.text}</p>}
-                        {message.cut && <p className="exchange-cut">{CUT_WORDS.notice}</p>}
-                        {message.files.length > 0 && (
-                          <ul aria-label="Files">
-                            {message.files.map((each) => (
-                              <li key={each.artifactId}>
-                                <button
-                                  type="button"
-                                  className="exchange-file"
-                                  onClick={(event) => openFile(message, each, event.currentTarget)}
-                                >
-                                  <FileIcon aria-hidden="true" />
-                                  <span>{each.name}</span>{" "}
-                                  {each.sizeBytes !== null && <small>{size(each.sizeBytes)}</small>}
-                                </button>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </div>
-                    </li>
-                    {message.replyGone && (
+            <WorkLinksContext.Provider value={links}>
+              <ol aria-label={`Messages between ${title} in this task`}>
+                {held.messages.map((message) => {
+                  const from = message.botId === me.id ? me : other;
+                  return (
+                    <Fragment key={message.id}>
                       <li>
-                        <Avatar bot={botFor(bots, other.id, other.name)} />
-                        <p className="exchange-gone">
-                          {`${other.name} replied, but that task is no longer here, so the reply can't be shown.`}
-                        </p>
+                        <Avatar bot={botFor(bots, from.id, from.name)} />
+                        <div>
+                          <p className="exchange-from">
+                            <b>{from.name}</b>
+                            <time dateTime={new Date(message.at).toISOString()}>
+                              {stampTime(message.at)}
+                            </time>
+                          </p>
+                          {message.text !== "" && <p className="exchange-words">{message.text}</p>}
+                          {message.cut && <p className="exchange-cut">{CUT_WORDS.notice}</p>}
+                          <MessageFiles
+                            taskKey={message.taskKey}
+                            files={message.files}
+                            sentAt={message.at}
+                          />
+                        </div>
                       </li>
-                    )}
-                  </Fragment>
-                );
-              })}
-            </ol>
+                      {message.replyGone && (
+                        <li>
+                          <Avatar bot={botFor(bots, other.id, other.name)} />
+                          <p className="exchange-gone">
+                            {`${other.name} replied, but that task is no longer here, so the reply can't be shown.`}
+                          </p>
+                        </li>
+                      )}
+                    </Fragment>
+                  );
+                })}
+              </ol>
+            </WorkLinksContext.Provider>
             {failed === "newest" && notice(failed)}
           </>
         )}

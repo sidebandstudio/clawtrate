@@ -19,7 +19,7 @@
   overflow-anchor: none;
 }
 
-.exchange-scroll :is(ol, ul) {
+.exchange-scroll > ol {
   margin: 0;
   padding: 0;
   list-style: none;
@@ -78,57 +78,13 @@
   margin: 0;
 }
 
-.exchange-scroll ul {
-  display: grid;
-  justify-items: start;
-  gap: 6px;
-  margin-top: 8px;
+/* The pane is narrow: the room goes to a file's name, as in a narrow window. */
+.exchange-page .bot-file-save > svg {
+  display: none;
 }
 
-.exchange-scroll ul > li {
-  max-width: 100%;
-}
-
-.exchange-file {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  min-height: 32px;
-  padding: 4px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--text);
-  font: inherit;
-  font-size: var(--text-md);
-  text-align: left;
-  cursor: pointer;
-}
-
-[data-input="touch"] .exchange-page :is(.exchange-file, .button) {
+[data-input="touch"] .exchange-page .button {
   min-height: 44px;
-}
-
-.exchange-file:hover {
-  background: var(--bg-hover);
-}
-
-.exchange-file .icon {
-  flex: none;
-  width: 16px;
-  height: 16px;
-  color: var(--text-muted);
-}
-
-.exchange-file span {
-  overflow-wrap: anywhere;
-}
-
-.exchange-file small {
-  flex: none;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
 }
 
 .exchange-earlier {

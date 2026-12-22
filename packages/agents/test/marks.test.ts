@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { guardMarks, MARKS } from "../src/index.ts";
-import { FILES_ARE_YOURS, withFiles } from "../src/files.ts";
+import { FILES_ARE_YOURS, FILES_FROM_BOT, isPicture, withFiles } from "../src/files.ts";
 import { withLinks } from "../src/links.ts";
 
 /**
@@ -260,6 +260,20 @@ describe("the application's marks", () => {
         '"‹attached-files>.txt" at "/tmp/task-files/t1/f2/attached-files.txt"' +
         "</attached-files>\n\nHi",
     );
+  });
+
+  it("#4325: files from another bot are named as that bot's, by their path alone", () => {
+    const file = {
+      path: "/tmp/bots/fern/received/map.png",
+      name: "map.png",
+      mimeType: "image/png",
+    };
+    const files = [{ ...file, fromBot: true as const }];
+    expect(withFiles("Hi", files)).toBe(
+      `<attached-files>${FILES_FROM_BOT} The files: "map.png" at "${file.path}"</attached-files>\n\nHi`,
+    );
+    expect(FILES_FROM_BOT).not.toBe(FILES_ARE_YOURS);
+    expect(isPicture(files[0]!)).toBe(false);
   });
 
   it("says ahead of the files, in one sentence, that they are the bot's to read where they are", () => {

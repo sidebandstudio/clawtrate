@@ -77,7 +77,7 @@ export function taskResult(
 ): NewEvent[] {
   if (!handoff.replyBack || turn.stopRequested) return [];
   const source = state.task(handoff.sourceTaskId);
-  const started = state.turn(handoff.sourceTurnId);
+  const started = handoff.sourceTurnId === null ? undefined : state.turn(handoff.sourceTurnId);
   if (
     !source ||
     source.archivedAt !== null ||

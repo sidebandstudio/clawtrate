@@ -138,6 +138,12 @@ export type EngineClientOptions = {
    */
   shownComputer?(name: string): string;
   /**
+   * The app's approval card lists the files a bot asks to send another bot (`plugin.files`). An app
+   * says so for itself: without it the engine names them in the request's words instead, and offers
+   * no yes when they don't fit there.
+   */
+  showsFiles?: boolean;
+  /**
    * For the local owner's client (#2576): an engine that sends nothing on an open connection is
    * asked with a `ping` after `PING_AFTER_MS`, and again as long after while it stays silent; one
    * that sends no frame at all for `SILENT_MS`, or doesn't welcome a dial made after the first
@@ -320,6 +326,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     reconnect = true,
     fileLimits = null,
     shownComputer,
+    showsFiles = false,
     liveness = false,
   } = options;
   let credential =
@@ -589,12 +596,19 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         // engine sends work a restart left unknown as an ordinary stop to an app that doesn't.
         // And that it reads a message's quotes: an app that doesn't is sent them as text.
         // And that it shows an email a bot asks to send: an app that doesn't is never offered Send.
+        // And whether it lists the files a yes would send: an app that doesn't is sent them as text.
         // Its answer is not waited for; an engine from before it answers that it doesn't know it.
         send({
           t: "call",
           id: KINDS_CALL_ID,
           kind: "connection.understands",
-          payload: { agents: [...KNOWN_AGENTS], recovery: true, quotes: true, mail: true },
+          payload: {
+            agents: [...KNOWN_AGENTS],
+            recovery: true,
+            quotes: true,
+            mail: true,
+            files: showsFiles,
+          },
         });
         send({ t: "follow", stream: "shell" });
         toldUnseen.clear();

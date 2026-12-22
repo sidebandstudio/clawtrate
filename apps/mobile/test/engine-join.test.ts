@@ -235,7 +235,7 @@ beforeAll(async () => {
     ownerSecret,
     agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
     env: {},
-    computer: { host: "Garden Mac", os: "macOS 27.0", arch: "arm64" },
+    computer: { host: "Garden Mac.local", os: "macOS 27.0", arch: "arm64" },
   });
   at = `127.0.0.1:${engine.port}`;
 });
@@ -498,7 +498,8 @@ describe("joining an engine by its link", () => {
       await whenState(runtime.client.store, (state) => state.connection.status === "connected");
       expect(host.opened).toEqual([`ws://${at}/ws`]);
       // The engine names its computer; until it does, the phone goes by the host.
-      expect(runtime.client.state.connection.gatewayName).toBe("Garden Mac");
+      expect(runtime.client.state.connection.gatewayName).toBe("Garden Mac.local");
+      expect(runtime.client.state.connection.computer).toBe("Garden Mac");
       expect(await devices()).toEqual([
         expect.objectContaining({ id: joined[0]!.id, name: "iPhone 17" }),
       ]);
@@ -689,7 +690,7 @@ describe("joining an engine by its link", () => {
     }
   });
 
-  it("names the machine on a relaunch as its last hello did; an old session with nothing kept goes by its host; Forget lets go of the name", async () => {
+  it("#4571: keeps the full name, shows its short form on relaunch and forgets it with the session", async () => {
     const first = codes();
     expect(await redeem(first.setup, await newLink())).toBe("paired");
     host.session = first.joined[0]!;
@@ -698,16 +699,18 @@ describe("joining an engine by its link", () => {
       whenState(runtime.client.store, (state) => state.connection.status === "connected");
     const runtime = await launch();
     try {
-      expect(runtime.engineSession?.computer).toBe("127.0.0.1");
+      expect(runtime.engineSession).toMatchObject({ computer: "127.0.0.1", named: false });
       await connected(runtime);
-      await vi.waitFor(() => expect(keptMachine(READS_STORE, host.session!.id)).toBe("Garden Mac"));
+      await vi.waitFor(() =>
+        expect(keptMachine(READS_STORE, host.session!.id)).toBe("Garden Mac.local"),
+      );
       // The Keychain keeps the session as it was: no name goes into it.
       expect(Object.keys(host.session!).sort()).toEqual(["host", "id", "name", "token"]);
       runtime.client.stop();
 
       vi.resetModules();
       const relaunched = await launch();
-      expect(relaunched.engineSession?.computer).toBe("Garden Mac");
+      expect(relaunched.engineSession).toMatchObject({ computer: "Garden Mac", named: true });
       relaunched.client.stop();
 
       // Saved before names were kept: it loads, goes by its host, and connects.
@@ -716,7 +719,9 @@ describe("joining an engine by its link", () => {
       const old = await launch();
       expect(old.engineSession?.computer).toBe("127.0.0.1");
       await connected(old);
-      await vi.waitFor(() => expect(keptMachine(READS_STORE, host.session!.id)).toBe("Garden Mac"));
+      await vi.waitFor(() =>
+        expect(keptMachine(READS_STORE, host.session!.id)).toBe("Garden Mac.local"),
+      );
       const id = host.session!.id;
       // A bot unfolded on Home goes with the engine too; another computer's stay.
       const engineId = old.client.state.connection.gatewayId!;

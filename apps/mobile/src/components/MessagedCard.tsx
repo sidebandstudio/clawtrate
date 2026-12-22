@@ -161,8 +161,11 @@ function rawContent(
   );
 }
 
+export type FoundCard = { query: string; dismiss: () => void };
+
 export function MessagedCard({
   view,
+  found,
   viewKey,
   taskKey,
   cards,
@@ -172,6 +175,7 @@ export function MessagedCard({
   onOpen,
 }: {
   view: MessagedView;
+  found?: FoundCard | undefined;
   /** What its open state is kept under: the call's id, as its action card's (`viewKeys.call`). */
   viewKey: string;
   taskKey: string;
@@ -189,7 +193,11 @@ export function MessagedCard({
   const { redact, engine } = useRuntime();
   const on = useMachine();
   const { fontScale } = useWindowDimensions();
-  const [open, setOpen] = useView<boolean>(taskKey, viewKey, false);
+  const [keptOpen, setOpen] = useView<boolean>(taskKey, viewKey, false);
+  const [clipped, setClipped] = useState<FoundCard | null>(null);
+  const matches = (text: string) =>
+    found?.query && text.toLowerCase().includes(found.query.toLowerCase());
+  const open = keptOpen || !!(found && (clipped === found || !matches(view.first)));
   const [rawOpen, setRawOpen] = useView<boolean>(taskKey, `raw:${viewKey}`, false);
   // This card's Raw, while it stays open: what it asked for by itself is asked once.
   const [panel] = useState<Panel>(() => ({ asked: null }));
@@ -239,6 +247,7 @@ export function MessagedCard({
   };
   const toggle = () => {
     onDisclosureChange(!open);
+    found?.dismiss();
     setOpen(!open);
   };
 
@@ -330,7 +339,24 @@ export function MessagedCard({
         </View>
         {stack && state}
         {view.first !== "" && (
-          <Txt testID="messaged-first" size={S["text-md"]} color="text-muted" numberOfLines={2}>
+          <Txt
+            testID="messaged-first"
+            size={S["text-md"]}
+            color="text-muted"
+            // iOS includes the truncated tail in the last line's text. Measure one line beyond the preview.
+            numberOfLines={found && !open ? 3 : 2}
+            onTextLayout={
+              found && !open
+                ? ({ nativeEvent: { lines } }) => {
+                    const preview = lines
+                      .slice(0, 2)
+                      .map((line) => line.text)
+                      .join("");
+                    if (!matches(preview)) setClipped(found);
+                  }
+                : undefined
+            }
+          >
             {view.first}
           </Txt>
         )}

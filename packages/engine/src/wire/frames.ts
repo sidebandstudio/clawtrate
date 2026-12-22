@@ -102,6 +102,16 @@ export interface Message {
    * from with `message_task`.
    */
   fromTask?: string;
+  /**
+   * On a person's message handed from this task straight to another bot (`task.handTo`): that bot,
+   * the task it started there, and, as the record has it when served, what has become of that task
+   * (`gone`, `archived` or `open`, as a link's) and how its run ended when no answer came back:
+   * `failed` (once no retry after a plan's limit can still come), `stopped`, or `no-reply` for one
+   * that finished saying nothing, or only sending files. The answer comes back as a message of its
+   * own (`fromTask`). This task's bot ran for none of it. Absent on every other message, and from
+   * an engine before it.
+   */
+  handedTo?: HandedTo;
   /** A file a bot's agent handed over with it, read with `task.file`. */
   file: TaskFile | null;
   /** The files a person sent with it, read with `task.file` as a bot's is; empty for none. */
@@ -480,6 +490,8 @@ export interface ExchangeMessage extends ExchangePlace {
   text: string;
   /** The files that came with it, each read with `task.file` from `taskId`. */
   files: TaskFile[];
+  /** The names of a request's files, once its task was deleted and the files with it. */
+  fileNames?: string[];
   /** `text` is only its start: longer than a page, or all that is kept once its task was deleted. */
   cut?: true;
   /** A request that was replied to, whose reply went with the other bot's task. */
@@ -527,6 +539,14 @@ export interface TaskFile {
 export interface TaskDocument {
   id: string;
   name: string;
+}
+
+/** Where a person's message handed to another bot went (`Message.handedTo`). */
+export interface HandedTo {
+  botId: string;
+  taskId: string;
+  state: Exclude<LinkState, "unlinked">;
+  end?: "failed" | "stopped" | "no-reply";
 }
 
 /** A task a person linked in a message: its bot may read it with `read_task` from that task. */
@@ -1004,6 +1024,8 @@ export const FILE_GONE = "This file is gone.";
 export const FILE_UNREADABLE = "The bot can't read this file.";
 
 export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed";
+/** A turn's `failureChoice` when a rule of its bot's that its agent can't be held to stopped it. */
+export const RULES_CHOICE = "rules";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 /** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
 /**
@@ -1133,14 +1155,15 @@ export interface Turn {
    * For `model-refused` or `busy`, the program's own words beside `failureMessage`, which is the line a person
    * reads: one line, a path in them named only as one, cut to `FAILURE_TEXT_MAX_CHARS`. Not there
    * when it gave none. For `other` it is there only when `failureMessage` is such a line, which says
-   * what to do instead of sending the same again: a conversation too long to go on. An app that
-   * doesn't read it there shows that line under its Details.
+   * what to do instead of sending the same again: a conversation too long to go on, or rules of the
+   * bot's to change. An app that doesn't read it there shows that line under its Details.
    */
   failureDetail?: string;
   /**
    * For `auth-required`, the model choice the agent said needs signing in, as the turn named it
    * (an agent's own model id, which may name its provider). For `model-refused`, the model the turn
-   * asked for, when it named one. Not there for any other failure.
+   * asked for, when it named one. For `other`, `RULES_CHOICE` when a rule of the bot's its agent
+   * can't be held to stopped it: what to change is the bot's rules. Not there for any other failure.
    */
   failureChoice?: string;
   /** When a usage limit resets, in milliseconds since the epoch. */
@@ -1303,10 +1326,22 @@ export interface WorkItem {
   /** With `asked`, on such a call that started no task: the bot as the call named it. */
   askedBot?: string;
   /**
+   * With `asked`: the files the call sends with it, in order. Once it started a task, the files of
+   * that task's first message, each with its id in the task `startedTaskId`; before that, when it
+   * was refused, or once that task is gone, their names as the call gave them. None for no files.
+   */
+  askedFiles?: AskedFile[];
+  /**
    * On a call of the engine's `message_bot`: the engine refused it, so no bot was given the message.
    * A failed call without it may have reached the bot, or is from an engine before it said so.
    */
   refused?: true;
+  /**
+   * With `refused`, when it was for the files the message carries: why, and the file it was for, when
+   * it was for one. `detail` says it to the bot that called; the app says it to the person from this.
+   * One it doesn't know is shown by `detail`.
+   */
+  refusedFiles?: FilesRefused;
   /**
    * When the engine recorded the item's first event, running, by its own clock; none on an item
    * first reported already done, or from an engine before it kept one.
@@ -1470,6 +1505,49 @@ export interface AgentRequest {
    * before it draws a question with those two options.
    */
   stopAsking?: "asked" | "changed";
+  /**
+   * The files a yes would send, by name and size, as they were when it asked: one that changed
+   * since isn't sent. An app that doesn't say it understands `files` (`connection.understands`)
+   * finds them in `prompt`, or is offered no yes when they don't fit there.
+   */
+  files?: AskedFile[];
+}
+
+/** Why a message to another bot didn't go, when it was for the files it carries. */
+export interface FilesRefused {
+  /**
+   * `changed`: not the file it was when the person was asked. `given-changed`: the bot's copy isn't
+   * the file the person gave any more. `not-there`: no such file in the bot's folder. `not-its-own`:
+   * not a file of that folder, nor one the person gave it in this chat. `bad-name`, `named-twice`,
+   * `too-big`: that file. `too-many` and `too-big-together`: all of them. `to-elsewhere`,
+   * `from-elsewhere`: the other bot, or this one, works on another computer. `no-folder`: they
+   * can't be put in the other bot's folder. `own-asks`: this bot's program asks the person itself.
+   */
+  why:
+    | "changed"
+    | "given-changed"
+    | "not-there"
+    | "not-its-own"
+    | "bad-name"
+    | "named-twice"
+    | "too-big"
+    | "too-many"
+    | "too-big-together"
+    | "to-elsewhere"
+    | "from-elsewhere"
+    | "no-folder"
+    | "own-asks";
+  /** The file's name as it is, hidden characters included; cut to `MAX_FILE_NAME_BYTES` characters. */
+  name?: string;
+}
+
+/** A file a bot sends another bot with a message, as a card lists it. */
+export interface AskedFile {
+  name: string;
+  size?: number;
+  /** Once it was sent: the file in the other bot's task, which `task.file` reads. */
+  id?: string;
+  type?: string;
 }
 
 /**
@@ -1611,6 +1689,15 @@ export interface BotEdit {
 }
 /** A bot's `closedTo` names at most this many bots. */
 export const CLOSED_TO_MAX_BOTS = 64;
+/**
+ * Whether what works on the computer `machine` may start a task of a bot that works on `worksOn`:
+ * from home (no `machine`) on any, from another computer only there. The one rule for a bot's own
+ * message, a person's from its task (`task.handTo`), and the bots an app's "@" lists in that task.
+ */
+export const reachesComputer = (
+  machine: string | null | undefined,
+  worksOn: string | null | undefined,
+): boolean => machine == null || machine === worksOn;
 
 export const PICTURE_FILES = ["picture.png", "picture.jpg", "picture.webp"] as const;
 export type PictureFile = (typeof PICTURE_FILES)[number];
@@ -2454,6 +2541,11 @@ export interface HelpProgram {
  */
 export interface HelpAnswer {
   agents: HelpProgram[];
+  /**
+   * Whether the engine's computer is almost out of space (`LOW_SPACE_BYTES`, or less than a copy
+   * of the record needs); absent from an engine before it, or where it couldn't tell.
+   */
+  lowOnSpace?: boolean;
   bot?: {
     id: string;
     folderMissing: boolean;
@@ -2462,9 +2554,16 @@ export interface HelpAnswer {
     /**
      * The other computer the bot works on, to a connection with `manage` alone, as `bot.relocate`
      * finds it now; absent from an engine before it. Its program there is not this engine's to look
-     * at, so the bot's program is then `unknown`.
+     * at, so the bot's program is then `unknown`; `program` is the sign-in there of the bot's
+     * agent, as that computer last said it, absent while it hasn't said or isn't linked.
      */
-    computer?: { name: string; connected: boolean };
+    computer?: { name: string; connected: boolean; program?: Exclude<AgentState, "looking"> };
+    /**
+     * The bot works on another computer, to every connection, without which one (`computer`):
+     * neither this computer's program nor its subscription is the bot's then. Absent otherwise,
+     * and from an engine before it.
+     */
+    elsewhere?: true;
   };
   turn?: Pick<Turn, "id" | "status" | "failureKind" | "resetsAt">;
 }
@@ -2930,6 +3029,13 @@ export type ServerFrame =
        * it a changed list whole.
        */
       botEdits?: true;
+      /**
+       * It takes `task.handTo`: a person's message sent from a task straight to another bot, with
+       * words and links. An app offers that only after this; an engine without it refuses the
+       * command. What else such a message may carry is told inside, as `files: true` will be:
+       * an app sends nothing the engine has not said it takes.
+       */
+      handTo?: { files?: true };
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** A paired manager can approve and revoke this Mac's computer use. */
@@ -2964,7 +3070,12 @@ export type ServerFrame =
    * The only frame to a device that gave a code from the control socket while it waits for a yes
    * from a device already connected; then `welcome`, or `join.ended` and the socket closes.
    */
-  | { t: "join.waiting"; expiresAt: number }
+  /**
+   * With `command`, what the computer's administrator types there to let it in with no yes
+   * (`servedCommand`), from `~`; absent when the engine isn't packaged, or its home, or both its
+   * program and a launcher that leads to it, are outside the person's home.
+   */
+  | { t: "join.waiting"; expiresAt: number; command?: string }
   /** `declined`: a no, or sharing turned off; `expired`: no answer came in time. */
   | { t: "join.ended"; end: "declined" | "expired" }
   | {

@@ -108,6 +108,7 @@ function signInRefusal(
   agent: string,
   wanted: string | undefined,
   context: ToolContext,
+  keep = true,
 ): string | undefined {
   const { programs, turnId } = context;
   if (programs === undefined) return SUBSCRIPTION_REFUSALS.noPrograms;
@@ -123,12 +124,19 @@ function signInRefusal(
   const kept = signIns.get(subscription);
   if (kept === "ended") return SIGN_IN_WORDS.endedThisTurn(signIn);
   if (kept === "refused" || context.ownerOnly?.(turn.id) !== true) {
-    signIns.set(subscription, "refused");
+    if (keep) signIns.set(subscription, "refused");
     return SIGN_IN_WORDS.notTheOwner;
   }
   if (signedInBy(agent) === "person") return SIGN_IN_WORDS.inTerminal(name);
   return undefined;
 }
+
+/**
+ * Whether `sign_in_agent` may open the sign-in of `agent`'s subscription `wanted` in this call's
+ * turn now, as its own check says, keeping nothing for the turn: another tool's answer says so.
+ */
+export const signInOpens = (agent: string, wanted: string, context: ToolContext): boolean =>
+  signInRefusal(agent, wanted, context, false) === undefined;
 
 /** The failed result of a sign-in of `program`, called `signIn`, that ended `outcome`. */
 const FAILED: Readonly<
@@ -155,7 +163,8 @@ export const signInAgent = defineTool({
     "Opens an agent's sign-in page on the bot's computer, as Sign in in " +
     "Settings › Subscriptions does, and waits until the person has finished there. It signs in " +
     "the agent's own subscription, or with subscription a named one of that agent. Call it only " +
-    "when the person asks to sign in or agrees to. The person signs in on that page: never ask " +
+    "when the person asks to sign in or agrees to, or when add_subscription or set_bot_model says " +
+    "to open it. The person signs in on that page: never ask " +
     "for a password, a code or a key in the chat. Returns whether that subscription is signed " +
     "in, or why not. Once it ended without a sign-in, don't call it again in the same turn.",
   input: {

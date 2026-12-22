@@ -121,7 +121,10 @@ export function ProfileBotMessages({
             line={null}
             on={canMessage(other.id)}
             disabled={off}
-            onSwitch={(on) => switchBot(other.id, on)}
+            onSwitch={(on) => {
+              const current = client.store.get().bots.find((each) => each.id === bot.id);
+              if (current) switchBot(other.id, on, current);
+            }}
           />
         ))}
     </>
