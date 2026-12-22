@@ -398,6 +398,11 @@ export type Bot = {
   /** On the engine, goes up each time its agent reports a new list of skills and commands. */
   commandsRev?: number;
   /**
+   * On the engine, goes up each time the bot changes its own job or instructions from its chat, or
+   * that change is undone: what shows them reads them again.
+   */
+  instructionsRev?: number;
+  /**
    * On the engine, what it stops the bot from doing: tools denied by pattern and the only files it
    * may change, with whether its agent's program holds each one now ("enforced", "bypassable" while
    * the shell is allowed, or "not-enforced", when its turns don't run).
@@ -1374,6 +1379,20 @@ export type EngineLine =
       agent: string;
       subscription: string | null;
       models: number;
+    }
+  /**
+   * `bot-setting-changed`: the task's bot changed its own job (`job`, the new job as a line shows
+   * it, cut when `jobCut`) or its instructions, or turned Ask before changes on (`asking`);
+   * `undoBotSetting` naming `changeId` puts back what was there. `undone` once the record says so.
+   */
+  | {
+      kind: "bot-setting-changed";
+      botId: string;
+      changeId: string;
+      setting: "job" | "instructions" | "asking";
+      job?: string;
+      jobCut?: boolean;
+      undone: boolean;
     };
 
 /**

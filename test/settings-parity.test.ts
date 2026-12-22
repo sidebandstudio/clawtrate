@@ -6,9 +6,13 @@ import { dirname, join, relative, resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { ANSWERED } from "../packages/engine-client/src/session.ts";
+import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools/own-settings.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
-import { SETTINGS_TOOLS } from "../packages/engine/src/tools/subscriptions.ts";
+import { SETTINGS_TOOLS as SUBSCRIPTION_TOOLS } from "../packages/engine/src/tools/subscriptions.ts";
 import { tempDir } from "./temp-dir.ts";
+
+/** The bot tools that make a change Settings makes. */
+const SETTINGS_TOOLS = [...SUBSCRIPTION_TOOLS, setJob, setInstructions, setAsking];
 
 const ROOT = join(import.meta.dirname, "..");
 const UI = join(ROOT, "packages/ui/src");
@@ -37,9 +41,11 @@ const OTHER_SCREENS = ["Messages.tsx", "TaskModel.tsx", "RailActions.tsx", "Thre
 
 // How many actions still wait for a tool. A change that gives one its tool lowers this number in
 // the same commit; an action put on the list instead of given a tool fails here.
-const NOT_YET = 62;
+const NOT_YET = 59;
 
 interface Parity {
+  // A tool may do only the half a bot is allowed: `set_asking` turns Ask before changes on, and only
+  // the person turns it off.
   readonly tools: Readonly<Record<string, string>>;
   readonly notYet: readonly string[];
   readonly reads: readonly string[];

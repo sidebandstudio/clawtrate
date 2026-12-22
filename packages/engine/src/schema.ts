@@ -1289,6 +1289,28 @@ const MIGRATIONS: { version: number; sql: string }[] = [
   },
   {
     version: 77,
+    // Each of a bot's own settings changed from its chat (`bots/own-settings.ts`): what it was
+    // before, which Undo puts back, and what the change left (a file's hash, or `ask` or `full`).
+    // And for each bot, a count of the changes to its job and instructions and their Undo, which
+    // tells the apps to read them again.
+    sql: `
+      CREATE TABLE setting_changes (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        task_id TEXT NOT NULL,
+        message_id TEXT NOT NULL,
+        setting TEXT NOT NULL CHECK (setting IN ('job', 'instructions', 'asking')),
+        before_text TEXT,
+        after TEXT NOT NULL,
+        changed_at INTEGER NOT NULL,
+        undone INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX setting_changes_by_task ON setting_changes (task_id);
+      ALTER TABLE bots ADD COLUMN instructions_rev INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    version: 78,
     // A turn cut off by its machine's disconnect fails as `machine-away`, and a routine whose bot's
     // machine isn't connected is skipped as `skipped-away`: the three tables are made again with
     // those allowed, as in 71 and 45.
@@ -1325,7 +1347,7 @@ const MIGRATIONS: { version: number; sql: string }[] = [
       CREATE INDEX turns_by_task ON turns (task_id, status);
       INSERT INTO turn_attempts SELECT * FROM attempts_old;
       DROP TABLE attempts_old;
-      CREATE TABLE check_ins_v77 (
+      CREATE TABLE check_ins_v78 (
         id TEXT PRIMARY KEY,
         bot_id TEXT NOT NULL,
         name TEXT NOT NULL,
@@ -1352,10 +1374,10 @@ const MIGRATIONS: { version: number; sql: string }[] = [
         deliver_json TEXT,
         chain_json TEXT
       );
-      INSERT INTO check_ins_v77 SELECT * FROM check_ins;
-      CREATE TABLE check_in_runs_v77 (
+      INSERT INTO check_ins_v78 SELECT * FROM check_ins;
+      CREATE TABLE check_in_runs_v78 (
         id TEXT PRIMARY KEY,
-        check_in_id TEXT NOT NULL REFERENCES check_ins_v77 (id),
+        check_in_id TEXT NOT NULL REFERENCES check_ins_v78 (id),
         slot INTEGER NOT NULL,
         fired_at INTEGER NOT NULL,
         task_id TEXT,
@@ -1364,11 +1386,11 @@ const MIGRATIONS: { version: number; sql: string }[] = [
           'skipped-too-soon', 'skipped-no-subscription', 'skipped-away', 'failed')),
         reason TEXT
       );
-      INSERT INTO check_in_runs_v77 SELECT * FROM check_in_runs;
+      INSERT INTO check_in_runs_v78 SELECT * FROM check_in_runs;
       DROP TABLE check_in_runs;
       DROP TABLE check_ins;
-      ALTER TABLE check_ins_v77 RENAME TO check_ins;
-      ALTER TABLE check_in_runs_v77 RENAME TO check_in_runs;
+      ALTER TABLE check_ins_v78 RENAME TO check_ins;
+      ALTER TABLE check_in_runs_v78 RENAME TO check_in_runs;
       CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
       CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
     `,

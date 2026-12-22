@@ -126,6 +126,15 @@ async function snapshot(peer: Peer, taskId: string) {
   };
 }
 
+async function botNow(peer: Peer, name: string) {
+  peer.send({ t: "follow", stream: "shell" });
+  const shell = await until(peer, (frame) => frame.t === "shell");
+  peer.send({ t: "unfollow", stream: "shell" });
+  return (shell.bots as { id: string; name: string; model: string | null }[]).find(
+    (bot) => bot.name === name,
+  )!;
+}
+
 /** What the home's record holds on disk, its write-ahead log included. */
 const kept = (engineHome: string): string[] =>
   readdirSync(engineHome)
@@ -635,6 +644,60 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(names).not.toContain("read_calendar");
     expect(names).not.toContain("read_gmail");
     expect(names).not.toContain("save_gmail_draft");
+  });
+
+  it("#2531: a remote session has no tools for this engine's subscriptions, and no tool names them", async () => {
+    const { client } = await reading();
+    const tools = (await client.listTools()).tools;
+    const names = tools.map((tool) => tool.name);
+    expect(names).toContain("set_bot_model");
+    expect(names).not.toContain("list_subscriptions");
+    expect(names).not.toContain("refresh_models");
+    expect(JSON.stringify(tools)).not.toMatch(/list_subscriptions|refresh_models/);
+  });
+
+  it("#2531: a remote set_bot_model naming another bot is refused, and that bot keeps its model", async () => {
+    const { call, me } = await reading();
+    const ada = await botNow(me, "Ada");
+    expect(await command(me, "bot.update", { botId: ada.id, model: "gpt-x" })).toMatchObject({
+      ok: true,
+    });
+    for (const bot of ["Ada", ada.id, "Nobody"]) {
+      expect(await call("set_bot_model", { bot, subscription: "codex", model: "default" })).toEqual(
+        { error: true, text: "On another computer, a bot can change only its own model." },
+      );
+    }
+    await settle(async () => expect((await botNow(me, "Ada")).model).toBe("gpt-x"));
+  });
+
+  it("#2531: a remote set_bot_model still changes the bot's own model", async () => {
+    const { call, me, botId } = await reading();
+    expect(await command(me, "bot.update", { botId, model: "gpt-x" })).toMatchObject({ ok: true });
+    expect(await call("set_bot_model", { subscription: "codex", model: "default" })).toMatchObject({
+      error: false,
+      text: "Pip now runs on Codex, Codex's own choice of model.",
+    });
+    expect(
+      await call("set_bot_model", { bot: "Pip", subscription: "codex", model: "default" }),
+    ).toMatchObject({ error: false, text: "Pip already runs on that: nothing changed." });
+  });
+
+  it("#2531: at home a bot keeps list_subscriptions, refresh_models and set_bot_model for another bot", async () => {
+    const { call, me, client } = await reading(true);
+    const tools = (await client.listTools()).tools;
+    expect(tools.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["list_subscriptions", "set_bot_model", "refresh_models"]),
+    );
+    expect(tools.find((tool) => tool.name === "set_bot_model")?.description).toContain(
+      "list_subscriptions",
+    );
+    const ada = await botNow(me, "Ada");
+    expect(await command(me, "bot.update", { botId: ada.id, model: "gpt-x" })).toMatchObject({
+      ok: true,
+    });
+    expect(
+      (await call("set_bot_model", { bot: "Ada", subscription: "codex", model: "default" })).text,
+    ).toMatch(/^Ada now runs on Codex, Codex's own choice of model\./);
   });
 
   it("#2531: at home a bot keeps the profile, other bots' jobs, linked tasks and their work in briefs", async () => {

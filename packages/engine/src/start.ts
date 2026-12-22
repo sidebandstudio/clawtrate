@@ -9,6 +9,7 @@ import { canAskFirst, createAgentWork, type AgentSetUp, type AgentWork } from ".
 import { isClosedTo } from "./bots/bot.ts";
 import { linkBotSkills } from "./bots/index.ts";
 import { readSkills } from "./bots/learned.ts";
+import { settingChange } from "./bots/own-settings.ts";
 import { botCreate } from "./bots/record.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
@@ -520,6 +521,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const deciders = {
       ...subscriptionDeciders({ engineHome: folder }),
       "bot.create": botCreate((agent) => canAskFirst(agents, agent)),
+      "bot.setting.change": settingChange((agent) => canAskFirst(agents, agent)),
       ...(importFrom === undefined ? IMPORT_UNAVAILABLE.deciders : {}),
     };
     const version = options.version ?? ENGINE_VERSION;
@@ -600,6 +602,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       clearAttempt(folder);
       retireAtCommit(folder, version, options.programRoot);
     }
+    // Before any app is let in, and while no call of this process can send: an email the process
+    // that ended left sending had no answer from Gmail recorded, and ends as not confirmed.
+    if (record.view((state) => state.sendingMail().length > 0))
+      record.commit({
+        id: `mail-restarted:${randomUUID()}`,
+        kind: "mail.restarted",
+        payload: {},
+        at: clock.now(),
+      });
     const live = new Live();
     const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
     const profile = join(folder, PROFILE_FOLDER);

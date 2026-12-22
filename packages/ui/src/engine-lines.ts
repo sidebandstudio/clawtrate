@@ -65,6 +65,31 @@ function backToWords(side: RunsOnSide): string {
   return side.model === null ? where : `${side.model} on ${where}`;
 }
 
+type SettingChanged = Extract<EngineLine, { kind: "bot-setting-changed" }>;
+
+/**
+ * A bot's change to its own settings, the same on every screen: what changed, what Undo is doing,
+ * or what it did once the record says so. `bot` is the task's bot's name.
+ */
+export function settingLineWords(line: SettingChanged, bot: string, working = false): string {
+  if (line.setting === "asking") {
+    if (line.undone) return "Ask before changes is off again.";
+    if (working) return "Turning Ask before changes off…";
+    return `${bot} turned on Ask before changes.`;
+  }
+  const what = line.setting === "job" ? "job" : "instructions";
+  // Once undone, a line says what is so now: a line never reads like a button.
+  if (line.undone) return `${bot}'s earlier ${what} ${what === "job" ? "is" : "are"} back.`;
+  if (working) return `Putting back ${bot}'s earlier ${what}…`;
+  return `${bot} changed its ${what}.`;
+}
+
+/** The job a job line shows under its words, in quotes, with "…" when it was cut. */
+export const settingJobWords = (line: SettingChanged): string | null =>
+  line.setting === "job" && line.job !== undefined
+    ? `“${line.job}${line.jobCut ? "…" : ""}”`
+    : null;
+
 /**
  * A bot's move to another agent, subscription or model, the same on every screen: what the task's
  * bot `bot` did, what Undo is doing, or what it did once the record says so. Whether it moved
@@ -163,6 +188,8 @@ export function engineLineWords(
         : plain(runsOnLineWords(line, { id: botId, name: bot }, working));
     case "subscription-checked":
       return plain(subscriptionLineWords(line, bot));
+    case "bot-setting-changed":
+      return plain(settingLineWords(line, bot, working));
     default:
       return null;
   }

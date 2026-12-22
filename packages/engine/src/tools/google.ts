@@ -1,7 +1,7 @@
 // A bot's use of a connected Google account. Each call names the account, and the engine checks
 // this bot's grant for that capability on it at the moment of use, before each request to Google.
 // Every attempt on a known account, allowed or refused, goes in its access history, which keeps
-// no content. Nothing here can send mail.
+// no content. Nothing here sends mail: `send_gmail` (google-send.ts) asks the person first.
 import { z } from "zod";
 import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
 import type { GrantUse } from "../connections/record.ts";
@@ -14,6 +14,7 @@ import {
 } from "../connections/google-api.ts";
 import type { ConnectionCapability } from "../wire/frames.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
+import { sendGmail } from "./google-send.ts";
 import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
 
 type Ability = Extract<ConnectionCapability, "calendar-read" | "read" | "draft">;
@@ -337,6 +338,6 @@ export function googleTools(use: GoogleUse | undefined): Tool[] {
   if (!use) return [];
   return [
     ...(use.groups.includes("calendar") ? [readCalendar(use)] : []),
-    ...(use.groups.includes("mail") ? [readGmail(use), saveDraft(use)] : []),
+    ...(use.groups.includes("mail") ? [readGmail(use), saveDraft(use), sendGmail(use)] : []),
   ];
 }
