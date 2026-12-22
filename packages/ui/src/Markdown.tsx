@@ -27,6 +27,7 @@ import {
 } from "./rich-copy.ts";
 import { MERMAID_WORDS } from "./work/mermaid/words.ts";
 import { ThreadLinkChip } from "./ThreadLink.tsx";
+import { WebLink, WithoutLinkSites } from "./LinkSites.tsx";
 import {
   fileLinkPath,
   isFileLink,
@@ -188,11 +189,7 @@ const componentsFor = (reply: boolean): Components => ({
         <>{children}</>
       );
     }
-    return (
-      <a href={href} target="_blank" rel="noreferrer noopener">
-        {children}
-      </a>
-    );
+    return <WebLink href={href}>{children}</WebLink>;
   },
   // A table may be wider than the bubble's text: it takes the room beside the
   // message, and scrolls inside itself when even that is not enough.
@@ -245,8 +242,12 @@ const componentsFor = (reply: boolean): Components => ({
 const plainComponents = componentsFor(false);
 const replyComponents = componentsFor(true);
 
-/** Markdown's Preview in a reply's block: the source drawn as a reply's words are. */
-const previewOf = (source: string) => <Markdown text={source} />;
+/** Markdown's Preview in a reply's block: the source drawn as a reply's words are, its links no cards. */
+const previewOf = (source: string) => (
+  <WithoutLinkSites>
+    <Markdown text={source} />
+  </WithoutLinkSites>
+);
 
 /**
  * A selection copied from rendered Markdown, wholly inside one: its plain text as the browser
