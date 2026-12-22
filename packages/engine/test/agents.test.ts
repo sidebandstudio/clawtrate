@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -859,7 +860,9 @@ describe("the look at the agents' programs", () => {
       work.id,
     );
     const calls = claude.state.calls.length;
-    const refused = { refused: "Work's folder has moved or changed. Confirm it under Providers." };
+    const refused = {
+      refused: "Work's folder has moved or changed. Confirm it under Subscriptions.",
+    };
     expect(refused.refused).toBe(homeChangedLine("Work"));
     expect(await call("agents.look", { subscription: work.id })).toEqual(refused);
     expect(await call("agent.sign-in", { subscription: work.id })).toEqual(refused);
@@ -1297,17 +1300,18 @@ describe("a sign-in", () => {
     placeProgram(folder, "claude");
     placeProgram(folder, "codex");
     const started = { value: { result: "started", id: expect.any(String) } };
-    const refused = (line: string) => ({
-      value: { result: "failed", reason: "signing-in", line },
+    // With the id of the one under way, for the app to name it (#4119).
+    const refused = (line: string, subscription: string) => ({
+      value: { result: "failed", reason: "signing-in", line, subscription },
     });
     const work = addSubscription("claude");
     // Held from the press, before its look is in.
     const first = call("agent.sign-in", { subscription: work.id });
     const named = "Claude Code is already signing in for Work. Finish that first.";
     for (const kind of ["agent.sign-in", "agent.sign-in.away"])
-      expect(await call(kind, { agent: "claude" })).toEqual(refused(named));
+      expect(await call(kind, { agent: "claude" })).toEqual(refused(named, work.id));
     expect(await first).toEqual(started);
-    expect(await call("agent.sign-in", { agent: "claude" })).toEqual(refused(named));
+    expect(await call("agent.sign-in", { agent: "claude" })).toEqual(refused(named, work.id));
     // Another agent's is its own.
     expect(await call("agent.sign-in", { agent: "codex" })).toEqual(started);
     expect(stand.launches).toHaveLength(2);
@@ -1316,9 +1320,33 @@ describe("a sign-in", () => {
     expect(await call("agent.sign-in", { agent: "claude" })).toEqual(started);
     // The agent's own has no name of its own to say.
     expect(await call("agent.sign-in", { subscription: work.id })).toEqual(
-      refused("Claude Code is already signing in. Finish that first."),
+      refused("Claude Code is already signing in. Finish that first.", "claude"),
     );
     expect(stand.launches).toHaveLength(3);
+  });
+
+  it("#4119: a refused sign-in tells whoever waits for it the refusal: a moved folder, a subscription removed", async () => {
+    const { folder, stand, work, record, addSubscription } = setUpWork();
+    placeProgram(folder, "claude");
+    const signal = new AbortController().signal;
+    const moved = addSubscription("claude");
+    renameSync(moved.home, `${moved.home}-moved`);
+    mkdirSync(moved.home);
+    expect(await work.signInUntilEnded(moved.id, signal)).toEqual({
+      line: "Work's folder has moved or changed. Confirm it under Subscriptions.",
+    });
+    // Removed since the bot was told of it: the engine's own sentence, not "can't open a sign-in".
+    const { receipt } = record.commit({
+      id: "remove",
+      kind: "subscription.remove",
+      payload: { subscriptionId: moved.id },
+      at: 2,
+    });
+    expect(receipt.status).toBe("accepted");
+    expect(await work.signInUntilEnded(moved.id, signal)).toEqual({
+      line: "That subscription does not exist.",
+    });
+    expect(stand.launches).toEqual([]);
   });
 
   it("ends not finished when stopped, when its program ends, or at ten minutes", async () => {

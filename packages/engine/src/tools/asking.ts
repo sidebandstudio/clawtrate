@@ -51,7 +51,7 @@ export const asksFirst = (tool: Tool, count?: number): boolean =>
 
 /**
  * A card's words for the call, with each name as it is now: the bot a message goes to, the bot
- * whose effort changes, or the bot's own routine a change is for; or the agent whose sign-in opens.
+ * whose effort changes, or the bot's own routine a change is for; or the subscription whose sign-in opens.
  */
 function cardWords(
   state: StateView,
@@ -60,8 +60,11 @@ function cardWords(
   input: Record<string, unknown>,
   count?: number,
 ): string {
-  if (tool === "sign_in_agent" && isOffered(input.agent))
-    return SIGN_IN_WORDS.card(signInFor(input.agent).name);
+  if (tool === "sign_in_agent" && isOffered(input.agent)) {
+    // One the record doesn't have was refused before this.
+    const target = signInFor(state, input.agent, input.subscription);
+    if (target !== undefined) return SIGN_IN_WORDS.card(target.name);
+  }
   const routine =
     typeof input.routine_id === "string" ? state.checkIn(input.routine_id) : undefined;
   const bot =

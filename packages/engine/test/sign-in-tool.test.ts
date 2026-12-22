@@ -15,7 +15,15 @@ import {
 } from "@clawtrate/agents";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { chmodSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -766,6 +774,122 @@ describe("#4127: one sign-in at a time for an agent's subscriptions", () => {
     await e.launched(2);
     e.stand.signIn();
     expect(replies(await e.ended(2)).at(-1)).toBe("Codex is signed in.");
+  });
+});
+
+describe("#4119: a bot signs in a named subscription", () => {
+  /** An engine whose turns for `ASK` sign in the input each holds, and a named Codex one, Work. */
+  async function named(count = 1) {
+    const inputs: Frame[] = Array.from({ length: count }, () => ({ agent: "codex" }));
+    const e = await engineWith({
+      [ASK]: inputs.map((input, index) => tool(`sign-${index}`, "sign_in_agent", input)),
+    });
+    const added = await send(e.peer, "command", "subscription.add", {
+      agent: "codex",
+      name: "Work",
+    });
+    const work = madeBy(added);
+    return { e, work, inputs, home: join(e.home, "subscriptions", work) };
+  }
+
+  it("#4119: signs in a named subscription by its id, on its own folder, and the card, the reply and the line name it", async () => {
+    const { e, work, inputs } = await named();
+    inputs[0]!.subscription = work;
+    await e.say(ASK);
+    await e.launched(1);
+    expect(
+      e.stand.launches[0]!.env[CODEX_HOME_VARIABLE]?.endsWith(join("subscriptions", work)),
+    ).toBe(true);
+    let shown = await e.when(called("sign-0"));
+    expect(item(shown, "sign-0")).toMatchObject({ status: "running", engineTitle: "Codex (Work)" });
+    e.stand.signIn();
+    shown = await e.ended(1);
+    expect(item(shown, "sign-0")).toMatchObject({
+      status: "completed",
+      engineTitle: "Codex (Work)",
+    });
+    expect(replies(shown)).toEqual(["Codex (Work) is signed in."]);
+    expect(lines(shown)).toEqual([
+      {
+        kind: "subscription-checked",
+        check: "signed-in",
+        agent: "codex",
+        subscription: "Work",
+        models: 5,
+      },
+    ]);
+  });
+
+  it("#4119: an id that isn't listed, or is another agent's, is refused before anything opens", async () => {
+    const { e, inputs } = await named(2);
+    const claude = madeBy(
+      await send(e.peer, "command", "subscription.add", { agent: "claude", name: "Home" }),
+    );
+    inputs[0]!.subscription = "nobody";
+    inputs[1]!.subscription = claude;
+    await e.say(ASK);
+    const refused = "That subscription isn't listed. Call list_subscriptions for the ids.";
+    expect(replies(await e.ended(1))).toEqual([refused, refused]);
+    expect(e.stand.launches).toEqual([]);
+  });
+
+  it("#4119: a bot that asks first has a card that names the subscription in one line, and none for an id that isn't listed", async () => {
+    const e = await engineWith({ [ASK]: [tool("ask", "ask_question", { question: "Now?" })] });
+    const work = madeBy(
+      await send(e.peer, "command", "subscription.add", { agent: "codex", name: "Work" }),
+    );
+    await e.say(ASK);
+    await e.when((shown) => (shown.requests as Frame[]).length > 0);
+    const card = (subscription: string) =>
+      e.opened.at(-1)!.engineToolCard?.("sign_in_agent", { agent: "codex", subscription });
+    expect(card(work)).toBe("Open Codex (Work)'s sign-in page on this computer");
+    expect(card("nobody")).toEqual({ refused: SUBSCRIPTION_REFUSALS.noSubscription });
+    // A name a bot chose is one line on the card: what hides itself or turns text around is gone.
+    const odd = madeBy(
+      await send(e.peer, "command", "subscription.add", {
+        agent: "codex",
+        name: 'Work "A" [B] (C) <D> \u202egnp\u202c \u2066X\u2069',
+      }),
+    );
+    expect(card(odd)).toBe(
+      'Open Codex (Work "A" [B] (C) <D> gnp X)\'s sign-in page on this computer',
+    );
+    await e.stop();
+    await e.ended(1);
+  });
+
+  it("#4119: while the agent's own signs in, a named one waits its turn, and then signs in", async () => {
+    const { e, work, inputs } = await named();
+    inputs[0]!.subscription = work;
+    expect(await send(e.peer, "call", "agent.sign-in", { agent: "codex" })).toMatchObject({
+      value: { result: "started" },
+    });
+    await e.say(ASK);
+    const shown = await e.ended(1);
+    const open = "Codex is already signing in. Finish that first.";
+    expect(refusal(shown, "sign-0")).toBe(open);
+    expect(replies(shown)).toEqual([open]);
+    expect(e.stand.children[0]!.ends).toBe(0);
+
+    await send(e.peer, "call", "agent.sign-in.stop", { agent: "codex" });
+    await e.say(ASK);
+    await e.launched(2);
+    e.stand.signIn();
+    expect(replies(await e.ended(2)).at(-1)).toBe("Codex (Work) is signed in.");
+  });
+
+  it("#4119: a folder that moved or changed says so in the engine's own words, and opens nothing", async () => {
+    const { e, work, inputs, home } = await named();
+    inputs[0]!.subscription = work;
+    renameSync(home, `${home}-moved`);
+    mkdirSync(home);
+    await e.say(ASK);
+    const shown = await e.ended(1);
+    const moved = "Work's folder has moved or changed. Confirm it under Subscriptions.";
+    expect(refusal(shown, "sign-0")).toBe(moved);
+    expect(replies(shown)).toEqual([moved]);
+    expect(lines(shown)).toEqual([]);
+    expect(e.stand.launches).toEqual([]);
   });
 });
 

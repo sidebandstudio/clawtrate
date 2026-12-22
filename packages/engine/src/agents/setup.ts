@@ -378,6 +378,8 @@ export type SignInAnswer =
        * sentence that says which. An app from before shows a sign-in that didn't finish.
        */
       line?: string;
+      /** With that `line`: the id of the subscription the one under way is for, for the app to name. */
+      subscription?: string;
     };
 
 /**
@@ -478,7 +480,8 @@ export interface AgentWork {
   /**
    * The sign-in `agent.sign-in` starts for the subscription `id` (an agent's own has the agent's
    * id), waited for until it has really ended. One already under way for it, whoever started it, is
-   * waited for instead of a second; while one of the agent's others runs, `line` says which.
+   * waited for instead of a second; while one of the agent's others runs, `line` says which, and
+   * a refused one (its folder moved or changed, the subscription gone) gives the refusal as `line`.
    * Aborting `signal` ends the sign-in this call started, also while it is still starting; for one
    * it only waits for, it ends the wait alone.
    */
@@ -878,12 +881,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const seen = subscription.isDefault ? defaults.get(subscription.agent) : namedSeen(key);
     // A default look that did not finish keeps the last finished one's state; with none, unchecked.
     const state = seen?.state ?? "unchecked";
+    const lastSignIn = lastOf(key);
     return {
       state,
       ...(seen?.plan === undefined ? {} : { plan: seen.plan }),
       ...(seen?.signedOutBecause === undefined ? {} : { signedOutBecause: seen.signedOutBecause }),
       signingIn: activeOf(key)?.child !== undefined,
-      lastSignIn: lastOf(key),
+      lastSignIn,
+      // Its mark, with the end it is of: none without one, as for a folder no longer there.
+      ...(lastSignIn === null ? {} : { lastSignInId: lastSignIns.get(key)?.id ?? null }),
     };
   };
 
@@ -906,6 +912,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           namedSeen(id)?.identity,
           activeOf(id)?.child !== undefined,
           lastOf(id),
+          lastSignIns.get(id)?.id,
         ]),
     ]);
   let lastShown = shown();
@@ -1363,7 +1370,12 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       const { id, home } = other.target;
       const name =
         home === undefined ? undefined : record.view((state) => state.subscription(id)?.name);
-      return { result: "failed", reason: "signing-in", line: signingInLine(target.agent, name) };
+      return {
+        result: "failed",
+        reason: "signing-in",
+        line: signingInLine(target.agent, name),
+        subscription: id,
+      };
     }
     // Held from now, before any wait: a second call finds it. It shows once its program starts.
     const { promise: ended, resolve: tell } = Promise.withResolvers<
@@ -1610,8 +1622,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const mine = signIns.get(id);
     if (mine === undefined) {
       const answer = await answering;
-      const line =
-        "value" in answer && answer.value.result === "failed" ? answer.value.line : undefined;
+      // Refused (its folder moved or changed, the subscription gone): the refusal's own sentence.
+      if ("refused" in answer) return { line: answer.refused };
+      const line = answer.value.result === "failed" ? answer.value.line : undefined;
       return line === undefined ? "not-supported" : { line };
     }
     void cut.then(() => endSignIn(mine.target, mine, "not-finished", false, "stopped"));

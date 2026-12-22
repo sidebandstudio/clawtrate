@@ -350,9 +350,9 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   readonly input: Shape;
   /**
    * A title for the call's card from its start, kept when the call fails too: words of
-   * Clawtrate's own that the input picks, never the input's.
+   * Clawtrate's own, or the record's, that the input picks, never the input's.
    */
-  title?(input: z.infer<z.ZodObject<Shape>>): string | undefined;
+  title?(input: z.infer<z.ZodObject<Shape>>, record: EngineRecord): string | undefined;
   run(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): Promise<ToolResult> | ToolResult;
   /**
    * For a tool that asks first: why a call would be refused now, so it is refused before anyone is
