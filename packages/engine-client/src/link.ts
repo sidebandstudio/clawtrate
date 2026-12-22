@@ -100,6 +100,12 @@ function queryOf(query: string): Map<string, string[]> | null {
 
 export const isEngineLink = (value: string): boolean => PREFIX.test(value.trim());
 
+/** The start of a link only a newer Clawtrate reads: what follows it is never read here. */
+export const NEWER_LINK = "clawtrate://enroll?";
+/** Whether a link needs a newer Clawtrate (#4364), by its start alone. */
+export const isNewerLink = (value: string): boolean =>
+  value.trim().slice(0, NEWER_LINK.length).toLowerCase() === NEWER_LINK;
+
 /**
  * The host and code of an engine link, its pin when it has one, and the address it is dialled at:
  * `wss://<host>/ws`, or `ws://` only to loopback. Null for anything else, a link with its code

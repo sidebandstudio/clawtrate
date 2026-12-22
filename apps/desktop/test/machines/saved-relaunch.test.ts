@@ -552,10 +552,9 @@ describe("the app started again on a machine it was using", () => {
       expect(await Promise.race([runtime.connect(await studio.link()), late])).toEqual({
         kind: "connected",
       });
-      const [id] = [...runtime.pairings().keys()];
-      expect(id).not.toBe(before);
-      expect(runtime.client.state.botHomeId).toBe(id);
-      expect(runtime.homeClients().get(id!)?.state.connection.status).not.toBe("connected");
+      expect([...runtime.pairings().keys()]).toEqual([before]);
+      expect(runtime.client.state.botHomeId).toBe(before);
+      expect(runtime.homeClients().get(before)?.state.connection.status).not.toBe("connected");
       welcome.resolve();
       await until(runtime.client.store, (state) => state.bots.some((bot) => bot.name === "Alder"));
     });
@@ -582,11 +581,20 @@ describe("the app started again on a machine it was using", () => {
         state.botHomes?.some((home) => home.id === before && home.bots.length > 0),
       );
       expect(again.client.state.botHomeId).not.toBe(before);
-      expect(await again.connect(await studio.link())).toEqual({ kind: "connected" });
-      const [id] = [...again.pairings().keys()];
-      expect(id).not.toBe(before);
-      expect(again.client.state.botHomeId).toBe(id);
+      const session = again.pairings().get(before);
+      const adding = again.connect(await studio.link());
+      // Let in there on its new session, with its bots not read yet: it opens once they are.
+      await until(
+        again.client.store,
+        () =>
+          again.pairings().get(before) !== session &&
+          again.homeClients().get(before)?.state.connection.status === "connected",
+      );
+      expect(again.client.state.botHomeId).not.toBe(before);
       bots.resolve();
+      expect(await adding).toEqual({ kind: "connected" });
+      expect([...again.pairings().keys()]).toEqual([before]);
+      expect(again.client.state.botHomeId).toBe(before);
       await until(again.client.store, (state) => state.bots.some((bot) => bot.name === "Alder"));
     });
   });

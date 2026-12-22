@@ -19,7 +19,9 @@ import { useOnScreen } from "./PageFrame.tsx";
 import {
   forgetPageValues,
   keepPageValues,
+  leavePageValues,
   pageResult,
+  pageStopped,
   pageValues,
   type PageValues,
 } from "./page-values.ts";
@@ -157,18 +159,15 @@ export function PageSurface({
   // Each Try again: a runtime that didn't load is loaded again, and the frame starts afresh.
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
-  const [carried] = useState(() =>
-    result === undefined || start === undefined || pageValues(result).length > 0 ? [] : start,
-  );
+  // What it is to start with wins over what it was left with: it is what the person saw last.
+  const [carried] = useState(() => start ?? []);
   useLayoutEffect(() => {
-    if (result !== undefined && carried.length > 0 && pageValues(result).length === 0)
-      keepPageValues(result, carried);
+    if (result !== undefined && carried.length > 0) keepPageValues(result, carried);
   }, [result, carried]);
-  // The result's values live as long as this frame: removed, it takes them along, and the page
-  // met again starts over (page-values.ts).
+  // The result's values outlive this frame, for when the page is met again (page-values.ts).
   useEffect(
     () => () => {
-      if (result !== undefined) forgetPageValues(result);
+      if (result !== undefined) leavePageValues(result);
     },
     [result],
   );
@@ -217,12 +216,7 @@ export function PageSurface({
             : {
                 source,
                 runtime: runtime!.worker,
-                kept:
-                  result === undefined
-                    ? []
-                    : pageValues(result).length > 0
-                      ? pageValues(result)
-                      : carried,
+                kept: result === undefined ? [] : pageValues(result),
               }),
           dark: styles.colorScheme === "dark",
           theme: {
@@ -264,6 +258,7 @@ export function PageSurface({
       }
       if (data.started && !up) {
         up = true;
+        if (result !== undefined) pageStopped(result, false);
         startedNow();
       }
       if ("hover" in data) {
@@ -294,6 +289,7 @@ export function PageSurface({
       }
       if (data.error) {
         clearTimeout(timeout);
+        if (result !== undefined) pageStopped(result, true);
         // With another version drawn in its place, what is under the page stays where it is: a
         // press on Apply lands on it.
         onHeight((up ? undefined : failed()) ?? 96);
@@ -471,6 +467,19 @@ function PageSheet({
   const [visible, watch] = useOnScreen<HTMLDivElement>();
   const [expanded, setExpanded] = useState(false);
   const [read, retry] = useVersionText(taskKey, file, visible || expanded);
+  const resultOf = (each: ChatFile) => pageResult(taskKey, each.artifactId!);
+  const versionsBefore = (version: string | null) => {
+    const at = earlier.findIndex((each) => each.artifactId === version);
+    return at < 0 ? earlier : earlier.slice(0, at);
+  };
+  const drawFirst = (version: Drawable) => {
+    const id = version.file.artifactId;
+    if (id === null || pageValues(pageResult(taskKey, id)).length > 0) return version;
+    const start = versionsBefore(id)
+      .map((each) => pageValues(resultOf(each)))
+      .findLast((values) => values.length > 0);
+    return start ? { ...version, begun: start, start } : version;
+  };
   // Use the same initial viewport as preview_page for full-height layouts.
   // Pages with natural height shrink or grow to fit after the first paint.
   const [height, setHeight] = useState(720);
@@ -481,11 +490,12 @@ function PageSheet({
   // stays, so a revision replaces the page only once it can be drawn, and begins with the values
   // of the frame it replaces (`begun`), read here while that frame still holds them. One that
   // didn't start may have written over its own: whatever takes its place begins as it did.
-  // `start` is those values until this version starts or is restarted. `before` is the version it
-  // took the place of, kept with its text: if this one doesn't start, that one is drawn again
-  // without being read again.
+  // One drawn first, made while the page was away, begins with those of the nearest version before
+  // it that has any (`drawFirst`). `start` is those values until this version starts or is
+  // restarted. `before` is the version it took the place of, kept with its text: if this one
+  // doesn't start, that one is drawn again without being read again.
   const [drawn, setDrawn] = useState<Drawn | null>(() =>
-    read.status === "shown" ? { file, text: read.text } : null,
+    read.status === "shown" ? drawFirst({ file, text: read.text }) : null,
   );
   // While the version asked for can't be read, the last one before it that can is drawn, so the
   // page is the same whether the chat stayed open or was opened again. `unread` are those tried.
@@ -511,7 +521,8 @@ function PageSheet({
           : undefined));
   if (ready && (drawn?.file.artifactId !== ready.file.artifactId || drawn.text !== ready.text)) {
     const old = drawn?.file.artifactId;
-    if (!old || old === ready.file.artifactId) setDrawn({ ...drawn, ...ready });
+    if (!old) setDrawn(drawFirst(ready));
+    else if (old === ready.file.artifactId) setDrawn({ ...drawn, ...ready });
     else {
       const failed = didNotStart(drawn);
       const begun = failed ? drawn.begun : pageValues(pageResult(taskKey, old));
@@ -519,6 +530,11 @@ function PageSheet({
       setDrawn({ ...ready, ...(begun && { begun, start: begun }), ...(before && { before }) });
     }
   }
+  // Once a version has started, or is restarted, those before it let go of their values: drawn
+  // again later, one must not bring back what was cleared since.
+  const letGoBefore = (version: string | null) => {
+    for (const each of versionsBefore(version)) forgetPageValues(resultOf(each));
+  };
   const again = () => {
     retry();
     retryInstead();
@@ -692,6 +708,7 @@ function PageSheet({
                   title="Restart page"
                   onClick={() => {
                     if (result !== undefined) forgetPageValues(result);
+                    letGoBefore(version);
                     seedUsed();
                     restart((n) => n + 1);
                   }}
@@ -753,6 +770,7 @@ function PageSheet({
                         }}
                         onStarted={() => {
                           seedUsed();
+                          letGoBefore(version);
                           if (version !== null) startVersion(version);
                         }}
                         onFailed={() => {

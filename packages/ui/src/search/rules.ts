@@ -289,7 +289,8 @@ const RULE_CELL = /^\s*:?-+:?\s*$/;
 const isCell = (text: string) => text.length <= 80 && !/[.!?]\s+\S/.test(text.trim());
 
 /**
- * A snippet as plain text, the way the reply reads in the chat: a table's words without its pipes
+ * A snippet cut from a message as it was written (`MessageHit.plain` is not set, as from an older
+ * engine) as plain text, the way the reply reads in the chat: a table's words without its pipes
  * and rules. A table is found from its rule, two cells or more, or from one row's end beside the
  * next one's start (`| |`, as the engine's one-line excerpt joins rows), then over the cells on
  * either side. Any other pipe is the text's own, as in `cat - | sort` or `a || b`.

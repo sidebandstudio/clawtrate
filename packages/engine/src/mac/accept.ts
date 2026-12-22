@@ -1,5 +1,12 @@
 import type { Duplex } from "node:stream";
-import { FRAME_MS, macTime, type ComputerHost, type ComputerSession } from "../computer.ts";
+import {
+  FRAME_MS,
+  macTime,
+  type ComputerHost,
+  type ComputerPreview,
+  type ComputerResult,
+  type ComputerSession,
+} from "../computer.ts";
 import {
   lane,
   readChannel,
@@ -12,6 +19,10 @@ import {
 import { windowlessComputer } from "./session.ts";
 
 const failed = { status: "failed" } as const;
+
+/** Which copy is in the way is the engine's own answer. The app never sends it. */
+const sendable = (result: ComputerPreview | ComputerResult) =>
+  result.status === "copies" || result.status === "outside" ? failed : result;
 
 /** The installed app owns one private connection until Stop, EOF or a protocol error. */
 export function acceptComputer(
@@ -119,7 +130,7 @@ export function acceptComputer(
       .then((result) => {
         if (closed || busy.get(key) !== active) return;
         busy.delete(key);
-        send(socket, { id: message.id, result });
+        send(socket, { id: message.id, result: sendable(result) });
       })
       .catch(stop);
   }

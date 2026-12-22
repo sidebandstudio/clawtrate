@@ -704,7 +704,7 @@ function* creating(
     claim = undefined; // The rename clears the claim when it fails.
     renameOntoClaim(temp, into, calls);
     flushFolder(root);
-    return { bot, references: references.map(({ name, hash, size }) => ({ name, hash, size })) };
+    return { bot, references: references.map(({ bytes: _bytes, ...file }) => file) };
   } catch (error) {
     rmSync(temp, { recursive: true, force: true });
     if (claim !== undefined) releaseClaim(claim, calls);

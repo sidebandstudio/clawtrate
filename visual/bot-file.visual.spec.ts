@@ -38,6 +38,7 @@ const TRIP = {
   text: `Train at 9:15 AM.\n<img src="${OUTSIDE}/a.png"><a href="${OUTSIDE}/b">Tickets</a>\n![map](${OUTSIDE}/c.png)\n`,
 };
 const NOTES = { name: "packing-notes.md", text: "# Packing\n\n- Rain coat\n- Spare keys\n" };
+type Given = typeof TRIP & { imported?: true };
 const COMES_WITH = {
   ...FILE,
   formatVersion: 2,
@@ -48,7 +49,7 @@ const COMES_WITH = {
  * On the engine, the only one that keeps given files: the bot has `files` its owner gave it, and
  * one it is made with ends without those `left` out, `unsure` when it may have them.
  */
-const giveFiles = (page: Page, files: (typeof TRIP)[], left: string[] = [], unsure = false) =>
+const giveFiles = (page: Page, files: Given[], left: string[] = [], unsure = false) =>
   page.evaluate(
     ({ files, left, unsure }) => {
       const w = window as unknown as {
@@ -69,9 +70,10 @@ const giveFiles = (page: Page, files: (typeof TRIP)[], left: string[] = [], unsu
           return {
             ...answer,
             defaultModel: "GPT-5.5",
-            references: files.map(({ name, text }) => ({
+            references: files.map(({ name, text, imported }) => ({
               name,
               size: new TextEncoder().encode(text).length,
+              ...(imported && { imported }),
             })),
           };
         return command.type === "importBot" && answer.kind === "made" && left.length > 0
@@ -115,7 +117,7 @@ async function openExport(
   page: Page,
   query: string,
   theme: "dark" | "light" = "dark",
-  given: (typeof TRIP)[] | null = null,
+  given: Given[] | null = null,
 ) {
   await openFixture(page, `${PIP}&${query}`, theme);
   if (given !== null) await giveFiles(page, given);
@@ -421,6 +423,101 @@ for (const size of SHOWN)
         dialog.getByText(`How it works and Personality ${rest}`, { exact: true }),
       ).toBeVisible();
       await expect(dialog.getByTestId("import-file-SOUL.md")).toBeVisible();
+    });
+
+    test("#4289: Export says which of the bot's files came with an imported bot", async ({
+      page,
+    }) => {
+      const dialog = await openExport(page, "engine=on&access=admin&exportsave=ok", "dark", [
+        TRIP,
+        { ...NOTES, imported: true },
+      ]);
+      const given = dialog.getByTestId("export-given");
+      await expect(given.getByRole("listitem")).toHaveText([
+        /^trip\.txt · \d+ bytes$/,
+        "packing-notes.md · 36 bytes · Came with an imported bot",
+      ]);
+      await given.scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`export-bot-imported-${size.name}.png`);
+    });
+
+    test("#4289: a name and a model with hidden characters show them as codes all through the review, and long ones stay inside it", async ({
+      page,
+    }) => {
+      const dialog = await openImport(page, "engine=on&access=admin");
+      await giveFiles(page, []);
+      // Its label is as wide as one can be, with nowhere of its own to break.
+      const bot = {
+        ...COMES_WITH.bot,
+        name: "Al\u202ece",
+        label: "W\u200b".repeat(128),
+        model: "codex/g\u202ept",
+      };
+      await dialog.getByTestId("import-input").setInputFiles(asFile({ ...COMES_WITH, bot }));
+      await expect(dialog.getByRole("heading", { name: "Add Al[U+202E]ce?" })).toBeVisible();
+      await dialog.getByText(/^Settings · /).click();
+      await dialog.getByText(/^Not created · /).click();
+      const rows = dialog.getByTestId("import-rows");
+      await expect(rows).toContainText("Model: codex/g[U+202E]pt · Not available here");
+      await expect(rows).toContainText(/With its model left out, .*Al\[U\+202E\]ce/);
+      await expect(rows).toContainText("Nor any sign-in: Al[U+202E]ce runs on");
+      await expect(rows).toContainText("Al[U+202E]ce reads these when they help");
+      expect(await dialog.textContent()).not.toContain("\u202e");
+
+      const line = dialog.getByText(/^Label: W/);
+      await expect(line).toContainText("W[U+200B]W[U+200B]");
+      expect(await line.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
+      // A name of only such characters shows, and a long one is cut short.
+      await dialog.getByTestId("import-name").fill("\u200b".repeat(256));
+      await expect(rows).toContainText(
+        "[U+200B][U+200B][U+200B][U+200B]… reads these when they help",
+      );
+    });
+
+    test("#4289: the review writes a character that doesn't show, or changes the order of the text, as its code", async ({
+      page,
+    }) => {
+      const dialog = await openImport(page, "engine=on&access=admin");
+      await giveFiles(page, []);
+      const note =
+        "This has characters that don't show, or that change the order of the text. Each is written here as its code, such as [U+202E]. Wren gets the text as it is.";
+      const instructions = {
+        "AGENTS.md": "Water on \u202eTuesdays\u202c.\n",
+        "SOUL.md": "Keeps the \u202egarden\u202c notes.\n",
+      };
+      const order = { name: "order.txt", text: "Pay \u202e001\u202c euros.\u200b\n" };
+      await dialog.getByTestId("import-input").setInputFiles(
+        asFile({
+          ...COMES_WITH,
+          bot: { ...FILE.bot, label: "Gar\u202eden", instructions, references: [order, NOTES] },
+        }),
+      );
+      // Its personality, shown as what the bot is for.
+      const job = dialog.getByTestId("import-job");
+      await expect(job).toContainText(note);
+      await expect(job.locator("pre")).toHaveText("Keeps the [U+202E]garden[U+202C] notes.\n");
+      await expect(dialog.getByText(/^Label: Gar\[U\+202E\]den · /)).toBeVisible();
+      const agents = dialog.getByTestId("import-file-AGENTS.md");
+      await agents.getByRole("button", { name: "Show" }).click();
+      await expect(agents).toContainText(note);
+      await expect(agents.locator("pre")).toHaveText("Water on [U+202E]Tuesdays[U+202C].\n");
+      const given = dialog.getByTestId("import-given");
+      await given.getByRole("button", { name: "Show order.txt" }).click();
+      await expect(given).toContainText(note);
+      expect(await given.locator("pre").textContent()).toBe(
+        "Pay [U+202E]001[U+202C] euros.[U+200B]\n",
+      );
+      // A text with none is shown as it is, and nothing is said of it.
+      await given.getByRole("button", { name: "Hide order.txt" }).click();
+      await given.getByRole("button", { name: "Show packing-notes.md" }).click();
+      await expect(given.locator("pre")).toHaveText(NOTES.text);
+      await expect(given).not.toContainText("characters that don't show");
+      await given.getByRole("button", { name: "Hide packing-notes.md" }).click();
+      await given.getByRole("button", { name: "Show order.txt" }).click();
+      await given.scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`import-bot-codes-${size.name}.png`);
     });
 
     test("#3870: a bot made without some of its files says which, and Open goes to it", async ({

@@ -2011,6 +2011,56 @@ describe.each(ROWS)(
   },
 );
 
+// The engine puts up the card for a bot's call of one of its own tools itself: an ordinary approval,
+// so an app from before shows its words and answers it, from a paired copy of it too.
+describe.each(ROWS)(
+  "$tag, following a task where the engine asks about a bot's call",
+  { timeout: 120_000 },
+  ({ tag, commit }) => {
+    it("#4168: shows the card, its Allow and its Deny are the person's answer, and throws nothing", async () => {
+      const dir = release(tag, commit);
+      const e = engine();
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId, text: "Tell Otto about the tide" });
+      const { id: turnId } = e.turns(taskId).at(-1)!;
+      e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+      const ask = (requestId: string, message: string) =>
+        e.ok("turn.request", {
+          turnId,
+          requestId,
+          kind: "approval",
+          prompt: `Message Otto: ${message}`,
+          options: [
+            { id: "allow_once", label: "Allow" },
+            { id: "decline", label: "Decline" },
+          ],
+          status: "open",
+          text: `${message}\nBring the long ropes.`,
+        });
+      const answered = (requestId: string) =>
+        e.record().view((state) => state.request(turnId, requestId)?.answer);
+      const { port } = await serve(e.record());
+      const older = await app(dir, port, taskId);
+      await holding(older);
+      for (const [press, optionId] of [
+        ["allow", "allow_once"],
+        ["decline", "decline"],
+      ] as const) {
+        const requestId = `tool-${randomUUID()}`;
+        ask(requestId, `The tide tables changed: ${press}.`);
+        await vi.waitFor(async () => {
+          const { cards } = (await older.ask("cards none")) as { cards: { words: string }[] };
+          expect(cards.at(-1)?.words).toBe(`Message Otto: The tide tables changed: ${press}.`);
+        }, 5000);
+        const pressed = press === "allow" ? "allowed" : "declined";
+        expect(await older.ask(press)).toEqual({ [pressed]: expect.any(String), thrown: [] });
+        expect(answered(requestId)).toEqual({ optionId });
+      }
+      expect(older.errors()).not.toMatch(/TypeError|is not a function/);
+    });
+  },
+);
+
 // A brief asked for in chat has no routine. Every client must keep the whole reply, including
 // when three full briefs exceed the 48 rows a client that understands briefs keeps in history.
 describe.each(PINNED)(

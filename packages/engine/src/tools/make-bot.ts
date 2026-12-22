@@ -21,6 +21,9 @@ export const makeBot = defineTool({
       .string()
       .describe("What the new bot is for, as the person gave or agreed it; at most 64 KiB."),
   },
+  refusal({ name, job }, { botId, taskId, refusal }) {
+    return refusal("bot.make", { botId, taskId, name, job });
+  },
   async run({ name, job }, context) {
     const { botId, taskId } = context;
     const result = context.commit("bot.make", { botId, taskId, name, job });

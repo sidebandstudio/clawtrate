@@ -57,11 +57,104 @@ export const FAILED = "The model provider is overloaded.";
 /** The file the plan's scripts change, at its path in the bot's folder. */
 export const PLAN = "notes/plan.md";
 
+/**
+ * A message to another bot whose card shows only its first words: its whole text, with a
+ * direction override in it that would reorder what follows, and the card's words.
+ */
+export const CREW = {
+  message:
+    "The tide tables changed again, so the morning run moves to the evening. " +
+    "Bring the long ropes and the spare fenders, and check the second mooring before you leave.\n" +
+    "Pay the harbour fee of \u202E05\u202C euros at the office.",
+  prompt:
+    "Message Kestrel: The tide tables changed again, so the morning run moves to the evening. Bring the long ropes and the spare fenders, and…",
+} as const;
+
+/** A later task of a turn, with a title: its card's words are the title's alone. */
+export const MOORINGS = {
+  title: "Check the moorings",
+  message: "Walk the north pier first.\nThen write down every rope that needs changing.",
+} as const;
+
 /** A reply of about 10,000 characters: numbered lines, so a cut anywhere shows. */
 export const LONG_REPLY = Array.from(
   { length: 200 },
   (_, n) => `Line ${String(n + 1).padStart(3, "0")} of the long answer, kept whole to the end.`,
 ).join("\n");
+
+/**
+ * A reply that says "kestrel" in each kind of place a word can be: prose beside a footnote, bold, a
+ * link's words and another's address, a table, a code line far wider than the chat, a line cut under
+ * "Show all 20 lines", and the footnote. "20 lines" is in its own words once.
+ */
+export const KESTREL = {
+  ask: "Show the field notes",
+  end: "That is all 20 lines of the log.",
+  reply: [
+    "A kes**trel** hovered here.[^1] See [the kestrel page](https://example.com/birds) or",
+    "[the map](https://example.com/kestrel).",
+    "",
+    "| Bird | Seen |",
+    "| --- | --- |",
+    "| Kestrel | twice |",
+    "",
+    "~~~text",
+    ...Array.from({ length: 20 }, (_, n) =>
+      n === 2
+        ? `03 ${"wide ".repeat(80)}kestrel`
+        : n === 17
+          ? "18 kestrel again"
+          : `${String(n + 1).padStart(2, "0")} quiet`,
+    ),
+    "~~~",
+    "",
+    "That is all 20 lines of the log.",
+    "",
+    "[^1]: The same kestrel as before.",
+  ].join("\n"),
+} as const;
+
+/** A reply with "20 lines" only in what the chat draws, and "kestrel" only in a link's address. */
+export const QUIET = {
+  ask: "Show the quiet log",
+  end: "That is the whole log.",
+  reply: [
+    "~~~text",
+    ...Array.from({ length: 20 }, (_, n) => `${String(n + 1).padStart(2, "0")} quiet`),
+    "~~~",
+    "",
+    "That is the whole log. See [the map](https://example.com/kestrel).",
+  ].join("\n"),
+} as const;
+
+/**
+ * A reply with more text behind "Show all 120 lines" than a chat is tall, above the long answer,
+ * and "cormorant" only in what that hides.
+ */
+export const TIDES = {
+  ask: "Show the tides, then the long answer",
+  intro: "The tides, by the hour.",
+  reply: [
+    "The tides, by the hour.",
+    "",
+    "~~~text",
+    ...Array.from(
+      { length: 120 },
+      (_, n) => `Tide ${String(n + 1).padStart(3, "0")}${n === 99 ? " with a cormorant" : ""}`,
+    ),
+    "~~~",
+    "",
+    LONG_REPLY,
+  ].join("\n"),
+} as const;
+
+/** A page a bot makes, named by its title alone. */
+export const BIRD_PAGE = {
+  ask: "Show the bird page",
+  title: "Cormorant count",
+  html: "<main><h1>Birds seen</h1></main>",
+  end: "The page is ready.",
+} as const;
 
 /** A reply drafted for somewhere else, marked as the guide teaches (packages/core/src/drafts.ts). */
 export const DRAFT_REPLY =
@@ -113,6 +206,38 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
       { type: "tool", id: "routine", tool: routine[1]!, input: JSON.parse(routine[2]!) },
       { type: "say", pieces: [`${SAID.routineFound} `], found: true },
     ];
+  // "Message the harbour crew.": the engine's own tool that messages another bot, which asks first
+  // for a bot that asks; the bot then says what the call answered.
+  if (text === "Message the harbour crew.")
+    return [
+      {
+        type: "tool",
+        id: "crew",
+        tool: "message_bot",
+        input: { bot: "Kestrel", message: CREW.message },
+        tell: true,
+      },
+    ];
+  // "Start a second mooring task.": two tasks of the bot's own in one turn.
+  if (text === "Start a second mooring task.")
+    return [
+      {
+        type: "tool",
+        id: "mooring-1",
+        tool: "start_task",
+        input: { title: "Find the ropes", message: "Look in the shed.", handoff: "background" },
+      },
+      {
+        type: "tool",
+        id: "mooring-2",
+        tool: "start_task",
+        input: { ...MOORINGS, handoff: "background" },
+        tell: true,
+      },
+    ];
+  // "Say these words: <words>": the bot answers with those words alone, as it would write them.
+  const words = /Say these words: ([\s\S]+)$/.exec(text);
+  if (words) return [{ type: "say", pieces: [words[1]!] }];
   if (/\btidy the plan\b/i.test(text))
     return [
       ...(asks
@@ -173,6 +298,19 @@ function scriptOf(turn: TurnInput, asks: boolean): ScriptStep[] | undefined {
     const url = text.slice("Show the report again: ".length);
     return [{ type: "say", pieces: ["[Open report](" + url + ")"] }];
   }
+  if (text === QUIET.ask) return [{ type: "say", pieces: [QUIET.reply] }];
+  if (text === TIDES.ask) return [{ type: "say", pieces: [TIDES.reply] }];
+  if (text === BIRD_PAGE.ask)
+    return [
+      {
+        type: "tool",
+        id: "birds",
+        tool: "render_page",
+        input: { html: BIRD_PAGE.html, title: BIRD_PAGE.title },
+      },
+      { type: "say", pieces: [BIRD_PAGE.end] },
+    ];
+  if (text === KESTREL.ask) return [{ type: "say", pieces: [KESTREL.reply] }];
   if (/\bbold figure\b/i.test(text)) return [{ type: "say", pieces: [SAID.bold] }];
   if (/\blong answer\b/i.test(text)) {
     const pieces = LONG_REPLY.match(/[\s\S]{1,500}/g)!;

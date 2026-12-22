@@ -195,10 +195,18 @@ async function botMessagesOtto(page: Page): Promise<string[]> {
   });
 }
 
-const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark", ...path);
+const openSettings = (page: Page, ...path: string[]) => inSettings(page, "dark", path);
 
-async function inSettings(page: Page, theme: Theme, ...path: string[]) {
-  await openFixture(page, ADMIN, theme);
+/** Your plan, with What used your plans open; `usage` names the fixture's answer. */
+async function openUse(page: Page, usage = "") {
+  const settings = await inSettings(page, "dark", ["Your plan"], `&usage=${usage}`);
+  await settings.getByRole("button", { name: "What used your plans", exact: true }).click();
+  await expect(settings.getByTestId("runs-note")).toBeVisible();
+  return settings;
+}
+
+async function inSettings(page: Page, theme: Theme, path: string[], more = "") {
+  await openFixture(page, `${ADMIN}${more}`, theme);
   await onEngine(page);
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
@@ -220,7 +228,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       test("General: no gateway rows; the turn limit set here; no check-ins row", async ({
         page,
       }) => {
-        const settings = await inSettings(page, theme, "General");
+        const settings = await inSettings(page, theme, ["General"]);
         await expect(settings.getByTestId("turn-limit")).toBeVisible();
         await expect(settings.getByText(/check-ins/i)).toHaveCount(0);
         for (const gone of ["Other chats", "Bot voice", "Skills"])
@@ -407,6 +415,53 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".c-limit-which")).toHaveText("Your ChatGPT plan");
       await expect(card.locator(".c-limit-big")).toHaveText("64%");
       await picture(page, `settings-engine-usage-dark-${size.name}.png`);
+    });
+
+    test("#4318: What used your plans: each bot's, task's, routine's or source's share of a plan, and what reported nothing", async ({
+      page,
+    }) => {
+      const settings = await openUse(page);
+      const rows = settings.getByTestId("use-row");
+      await expect(settings.getByTestId("use-card")).toHaveCount(1);
+      await expect(settings.locator(".c-use-plan")).toHaveText("Your ChatGPT plan");
+      await expect(rows).toHaveText([
+        "Pip13 runs · 1 not reported62%",
+        "Otto10 runs · 1 reported only part38%",
+        "Marlow2 runsNot reported",
+      ]);
+      await picture(page, `settings-engine-use-bot-dark-${size.name}.png`);
+      const by = (name: string) => settings.getByRole("radio", { name, exact: true }).click();
+      await by("Task");
+      await expect(rows).toHaveCount(6);
+      await expect(rows.first()).toHaveText("Draft the spring newsletterPip · 9 runs43%");
+      // Apart from the count beside it, whichever way the name reads.
+      await expect(rows.first().locator("small bdi")).toHaveText("Pip");
+      await expect(rows.nth(4)).toHaveText("Rename the photo foldersOtto · 1 runUnder 1%");
+      await picture(page, `settings-engine-use-task-dark-${size.name}.png`);
+      await by("Source");
+      await expect(rows.first()).toHaveText("Your messages20 runs · 1 not reported74%");
+      await by("Routine");
+      await expect(rows).toHaveCount(2);
+    });
+
+    test("#4318: What used your plans, in its first week, says from when it counts", async ({
+      page,
+    }) => {
+      const settings = await openUse(page, "firstweek");
+      await expect(settings.getByTestId("runs-note")).toContainText(
+        /^Shares of what your bots used, not of your plan's limit\. Counted from [A-Z][a-z]{2} \d+, when Clawtrate started keeping this\./,
+      );
+      await picture(page, `settings-engine-use-first-week-dark-${size.name}.png`);
+    });
+
+    test("#4318: What used your plans, from an engine that doesn't keep it, counts the runs", async ({
+      page,
+    }) => {
+      const settings = await openUse(page, "countsonly");
+      await expect(settings.getByRole("radio")).toHaveText(["Bot", "Routine", "Source"]);
+      await expect(settings.getByTestId("run-row")).toHaveText(["Pip13", "Otto10", "Marlow2"]);
+      await expect(settings.getByTestId("plan-use")).toContainText("25 runs in the last 7 days");
+      await expect(settings.getByTestId("plan-use")).not.toContainText("%");
     });
 
     test("Updates: the app's own alone", async ({ page }) => {
@@ -640,7 +695,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("Subscriptions: each through its program, beside that program's logo", async ({
       page,
     }) => {
-      const settings = await inSettings(page, "light", "Subscriptions");
+      const settings = await inSettings(page, "light", ["Subscriptions"]);
       await expect(settings.locator('.b-choice .agent-tile[data-logo="codex"] svg')).toBeVisible();
       await expect(settings.locator('.b-logo[data-logo="none"]')).toHaveCount(0);
       await picture(page, `settings-engine-accounts-light-${size.name}.png`);

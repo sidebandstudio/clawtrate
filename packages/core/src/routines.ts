@@ -46,9 +46,10 @@ export type BriefDelivery = { chat: true; phone: boolean };
 /**
  * Why an engine skipped a run (`lastStatus: "skipped"`): `missed`, the engine wasn't running when it
  * was due; `busy`, its last run hadn't finished; `too-soon`, a bot's own routine ran too recently;
- * `no-subscription`, its bot has no subscription chosen on this machine.
+ * `no-subscription`, its bot has no subscription chosen on this machine; `away`, the machine its
+ * bot works on wasn't connected.
  */
-export const ROUTINE_SKIPS = ["missed", "busy", "too-soon", "no-subscription"] as const;
+export const ROUTINE_SKIPS = ["missed", "busy", "too-soon", "no-subscription", "away"] as const;
 export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
 /**
  * Why an engine's last run of a routine failed (`lastStatus: "error"`): `not-started`, the engine

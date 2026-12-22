@@ -100,8 +100,12 @@ export type BotMessageCard = {
   /** The sender's run. */
   runId: string;
   recipient: Recipient;
+  /** A call of the engine's own (`Step.messaged`), whose record says what became of it. */
+  engine?: true;
   /** `args.message`. */
   text: string | null;
+  /** Only the start of the message is in `text`. */
+  textCut?: true;
   /** `result.details.reply`. A late reply is never attached: no identifier ties it to one card. */
   reply: { text: string } | null;
   /** `result.details.runId`: the recipient's run. */
@@ -367,12 +371,24 @@ function recipientState(run: LinkedRun | undefined): BotMessageState | null {
   }
 }
 
+/** What the engine's record says became of a message, as the card's state (`Step.messaged`). */
+const ENGINE_STATES = {
+  waiting: "started",
+  refused: "not-sent",
+  failed: "failed",
+  stopped: "recipient-stopped",
+  "timed-out": "no-reply-yet",
+  "cut-off": "no-reply-yet",
+} as const satisfies Record<string, BotMessageState>;
+
 /**
- * The Messaged card of an engine's `message_bot` call that started a task (`Step.messaged`): sent,
+ * The Messaged card of an engine's `message_bot` call (`Step.messaged`), with what it asked: sent,
  * to that bot, opening that task at the run its message started, when the engine named it; replied
- * once the record has that bot's reply back in this task, which stays its own line, so the card
- * holds no reply. The engine keeps no status, so the card claims none (`resultStatus` null); the
- * call's result is its own words.
+ * once the record says that bot replied, which is its own line or in the call's result, so the card
+ * holds no reply; else what the record says became of it. The engine keeps no status, so the card
+ * claims none (`resultStatus` null). A call that failed gives its result as `error`: the engine's
+ * reason when it was refused. When the recipient's own run failed it gives none, since that result
+ * says nothing of the run.
  */
 function engineMessageCard(
   step: Step,
@@ -385,21 +401,28 @@ function engineMessageCard(
     toolCallId: step.toolCallId,
     runId: run.id,
     recipient: {
-      sessionKey: messaged.taskId,
-      agentId: messaged.botId,
-      label: null,
-      source: "result",
+      sessionKey: messaged.taskId ?? null,
+      agentId: messaged.botId ?? null,
+      label: messaged.botId === undefined ? str(asRecord(step.args)?.label) : null,
+      source: messaged.taskId === undefined ? "arguments" : "result",
     },
-    text: null,
+    engine: true,
+    text: messaged.asked ?? null,
+    ...(messaged.askedCut ? { textCut: true as const } : {}),
     reply: null,
     recipientRunId: messaged.turnId ?? null,
     ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
-    recipientRunState: null,
+    recipientRunState: messaged.outcome === "failed" ? "failed" : null,
     recipientRunHasAnswer: false,
     resultStatus: null,
-    error: null,
+    error:
+      step.status === "failed" && messaged.outcome !== "failed" ? str(step.result?.text) : null,
     deliveryUncertain: false,
-    state: messaged.replied ? "replied" : "sent",
+    state: messaged.replied
+      ? "replied"
+      : messaged.outcome === undefined
+        ? "sent"
+        : ENGINE_STATES[messaged.outcome],
     approvalId: null,
     requestedAt: step.startedAt,
     sentAt: null,

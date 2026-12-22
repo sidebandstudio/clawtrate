@@ -176,7 +176,7 @@ function copyFailed({ failure, file }: NonNullable<BotPurged["copy"]>, source: s
 const has = (answer: unknown) =>
   (answer as BotReferences).files
     .filter((file) => !file.missing)
-    .map(({ name, size }) => ({ name, size }));
+    .map(({ name, size, imported }) => ({ name, size, ...(imported && { imported }) }));
 
 /** The files the owner gave the bot that it still has; none on an engine that keeps none. */
 async function givenFiles(client: EngineClient, botId: string) {
@@ -207,7 +207,7 @@ async function give(
   for (const { name, text } of files) {
     try {
       if (!here()) throw new Error(name);
-      await client.call("bot.reference.add", { botId, name, text });
+      await client.call("bot.reference.add", { botId, name, text, imported: true });
     } catch (error) {
       missed.push(name);
       lost ||= error instanceof OutcomeUnknownError;

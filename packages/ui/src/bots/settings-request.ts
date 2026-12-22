@@ -8,7 +8,7 @@
 
 import { useSyncExternalStore } from "react";
 
-export type BotSettingsPart = "model" | "account" | "connect" | "job" | "rules";
+export type BotSettingsPart = "model" | "account" | "connect" | "job" | "rules" | "runs-on";
 export type BotSettingsRequest = { botId: string; part: BotSettingsPart; seq: number };
 
 let request: BotSettingsRequest | null = null;
@@ -65,6 +65,11 @@ export function settlement(
   if (request.part === "rules") {
     const heading = usable("[data-bs-focus]");
     return heading ? { focus: heading, press: false } : null;
+  }
+  // Choose… for a bot that needs a subscription: its Runs on sheet, open.
+  if (request.part === "runs-on") {
+    const row = usable("[data-bs='subscription']");
+    return row ? { focus: row, press: true } : null;
   }
   if (request.part === "connect") {
     const focus = usable("[data-bs-connect]");

@@ -61,9 +61,11 @@ const PAUSE_MS: Record<HoldName, number> = { run: 1, stubborn: 2, source: 3, pas
 
 const say = (words: string): ScriptStep => ({ type: "say", pieces: [words] });
 const pause = (hold: HoldName): ScriptStep => ({ type: "pause", ms: PAUSE_MS[hold] });
+let made = 0;
+/** A call with an id of its own, as a program gives each of a task's calls. */
 const tool = (id: string, name: string, input: Record<string, unknown>): ScriptStep => ({
   type: "tool",
-  id,
+  id: `${id}-${++made}`,
   tool: name,
   input,
 });
@@ -311,9 +313,9 @@ export async function startStopEngine() {
       waiting: (name: HoldName) => holds.get(PAUSE_MS[name])?.waiting ?? 0,
       /** Lets every pause waiting on the hold go on; a later pause waits again. */
       letGo,
-      /** A ready bot named `name`, made as New bot makes one; its id. */
+      /** A ready bot named `name` that works without asking; its id. */
       async bot(name: string) {
-        const id = await seedBot(url, name);
+        const id = await seedBot(url, name, "full");
         await expect
           .poll(() => wire.shell()?.bots.find((bot) => bot.id === id)?.status)
           .toBe("ready");

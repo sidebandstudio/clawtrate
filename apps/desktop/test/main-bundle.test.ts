@@ -111,6 +111,14 @@ describe("the desktop main bundle", () => {
     ]);
   });
 
+  it("#4124: looking for this Mac's background engine doesn't load the engine", () => {
+    const look = importsOf(resolve(DESKTOP, "src/host/this-mac.ts"), true).modules;
+    const engineSource = resolve(DESKTOP, "../../packages/engine/src");
+    expect(look).toContain(resolve(engineSource, "control-client.ts"));
+    expect(look).not.toContain(resolve(engineSource, "index.ts"));
+    expect(look).not.toContain(resolve(engineSource, "start.ts"));
+  });
+
   it("builds the app and its engine as its only entries", () => {
     expect(build?.rolldownOptions?.input).toEqual({
       index: "src/main/index.ts",

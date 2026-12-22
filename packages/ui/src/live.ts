@@ -49,7 +49,7 @@ import {
 } from "@clawtrate/core";
 import type { HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
-import { machineName } from "./format.ts";
+import { machineName, sentence } from "./format.ts";
 
 /** The state avatar's states (section 4). */
 export type AvatarState =
@@ -170,6 +170,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     "refresh_models",
     ["read the models again", "Reading the models again", "Read the models again"],
   ],
+  ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];
 
@@ -234,6 +235,15 @@ export function clawtrateToolRow(
   const code = engineToolOf(call);
   if (!words || !code || !TOOL_WORDS.has(code) || OWN_ROW.has(code)) return null;
   const [action, running, done] = words;
+  // Named by the engine from the call's start, and in every state: the page waits for the person.
+  const agent = code === "sign_in_agent" ? titleText(call.engineTitle) : null;
+  if (agent !== null)
+    return {
+      action: `sign in to ${agent}`,
+      running: `Waiting for you to sign in to ${agent}`,
+      done: `Signed in to ${agent}`,
+      title: agent,
+    };
   const titled = TITLED[code];
   const title = titled ? titleText(call.engineTitle) : null;
   if (!titled || title === null) return { action, running, done, title: null };
@@ -300,6 +310,7 @@ const TOOL_NOUNS: Record<string, string> = {
   start_brief: "Your brief",
   publish_brief: "Your brief",
   propose_brief: "Your brief",
+  sign_in_agent: "An agent's sign-in",
 };
 
 /** The bold line of an opened Clawtrate tool row: its title, else what the tool acts on. */
@@ -603,9 +614,9 @@ export function statusLineName(
 ): string {
   const words = view.state === "waiting" ? "waiting for you" : view.state;
   // A progress note is a sentence of its own, often with its stop.
-  const stop = /[.!?]$/.test(view.phrase) ? "" : ".";
-  if (shows) return `${bot.name}, ${words}: ${view.phrase}${stop} Show the action.`;
-  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "." : `: ${view.phrase}${stop}`}`;
+  const phrase = sentence(view.phrase);
+  if (shows) return `${bot.name}, ${words}: ${phrase} Show the action.`;
+  return `${bot.name}, ${words}${view.phrase.toLowerCase() === words ? "." : `: ${phrase}`}`;
 }
 
 /** The lifecycle words the announcer speaks for a run (section 2). */
@@ -625,6 +636,8 @@ export function lifecycleWords(
   if (!last || !last.outcomeKnown) return null;
   if (last.state === "stopped") return "Stopped";
   if (last.state === "completed") return `${bot.name} finished`;
+  // Its machine dropped before its end was known: the engine's own line, never a failure.
+  if (last.state === "failed" && last.error?.kind === "machine-away") return last.error.message;
   if (last.state === "failed") return `${bot.name} couldn't finish`;
   return null;
 }
@@ -1336,6 +1349,13 @@ export type TurnErrorEnding = Exclude<
 /** A failed turn's line when its reason is only in Details; left out where it is in view (#3339). */
 export const REASON_UNDER_DETAILS = "The reason is under Details.";
 
+/**
+ * On the engine, a failure of no kind of its own whose message is the engine's line, saying what to
+ * do instead: a conversation too long to go on. The program's own words are beside it.
+ */
+const saysWhatToDo = (run: Run): boolean =>
+  run.error?.kind === "other" && run.error.detail !== undefined;
+
 /** The summary a failed turn shows on both clients. The gateway's or program's words are in Details. */
 function failedTurnReason(run: Run, reason: string, connection?: EngineConnection): string {
   const engine = connection?.engine === true;
@@ -1355,6 +1375,7 @@ function failedTurnReason(run: Run, reason: string, connection?: EngineConnectio
       case "auth-required":
         return "This model needs a sign-in with its provider.";
     }
+    if (saysWhatToDo(run)) return run.error!.message;
   }
   const known = run.error?.reason ?? reasonFromWords(reason);
   if (known) return ATTEMPT_FAILURE_WORDS[known];
@@ -1411,6 +1432,7 @@ export function turnErrorOf(
     repeatedNotRun(run, transcript.runs, transcript.items);
   const cause = ending.kind === "not-run" ? ending.cause : null;
   const busy = engine && ending.kind === "failed" && run.error?.kind === "busy";
+  const instead = engine && ending.kind === "failed" && saysWhatToDo(run);
   // The app's own limit and the gateway's are worded apart: each says who ended the turn.
   const title = notRun
     ? notRun.title
@@ -1457,6 +1479,7 @@ export function turnErrorOf(
   const retryLeads =
     !repeated &&
     reason !== "Choose another model for this bot." &&
+    !instead &&
     !(engine && CHANGE_FIRST.has(run.error?.kind ?? ""));
   return {
     earlier,
@@ -1468,7 +1491,7 @@ export function turnErrorOf(
     resend,
     sending,
     reason,
-    details: busy ? (run.error?.detail ?? null) : details,
+    details: busy || instead ? (run.error?.detail ?? null) : details,
     resentAway,
     retryLeads,
   };

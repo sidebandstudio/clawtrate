@@ -14,6 +14,7 @@ import {
 } from "@clawtrate/core";
 import { useState } from "react";
 import { useBridge } from "../bridge.tsx";
+import { draftScopeOf } from "../legacy-drafts.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useCardEnv } from "./context.tsx";
 import { LETTERS } from "./model.ts";
@@ -21,6 +22,13 @@ import { ArrowUpIcon, CloseIcon, focusField, Glyph } from "./parts.tsx";
 import { QUESTION_WORDS } from "./question-draft.ts";
 
 type Given = { option: number } | { text: string };
+type Answers = { given: Record<number, Given>; own: Record<number, string> };
+
+/**
+ * A late question's unsent answers, by connection, task and question, kept while its card is away,
+ * as a question's own are (`QuestionCard.tsx`). In memory only; they go once one is sent from here.
+ */
+const keptAnswers = new Map<string, Answers>();
 
 export function LateQuestionCard({
   card,
@@ -36,8 +44,14 @@ export function LateQuestionCard({
   const bridge = useBridge();
   const name = env.bot?.name ?? "The bot";
   const [shown] = useState(() => shownStamp(env.connection));
-  const [given, setGiven] = useState<Record<number, Given>>({});
-  const [own, setOwn] = useState<Record<number, string>>({});
+  const answersKey = `${draftScopeOf(env.connection) ?? ""}|${env.taskKey}|${card.id}`;
+  const [{ given, own }, setAnswers] = useState<Answers>(
+    () => keptAnswers.get(answersKey) ?? { given: {}, own: {} },
+  );
+  const keep = (next: Answers) => {
+    keptAnswers.set(answersKey, next);
+    setAnswers(next);
+  };
   const [sending, setSending] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const writable = env.connected && env.connection.canOperate && sessionId !== null;
@@ -69,6 +83,7 @@ export function LateQuestionCard({
           choice,
           stamp: await screenStamp(bridge, shown),
         });
+        keptAnswers.delete(answersKey);
       } catch (error) {
         setFailure(error instanceof Error ? error.message : String(error));
       } finally {
@@ -80,7 +95,7 @@ export function LateQuestionCard({
   // One question goes at once; several go together, with Send, once each has an answer.
   const give = (number: number, answer: Given) => {
     if (!several) return send({ answers: [answer] });
-    setGiven((current) => ({ ...current, [number]: answer }));
+    keep({ own, given: { ...given, [number]: answer } });
   };
   const complete = card.questions.every((_, number) => given[number] !== undefined);
   const line = lateQuestionLine(card, name);
@@ -153,14 +168,10 @@ export function LateQuestionCard({
                   readOnly={sending}
                   onChange={(event) => {
                     const text = event.target.value;
-                    setOwn((current) => ({ ...current, [number]: text }));
-                    if (several)
-                      setGiven((current) => {
-                        const next = { ...current };
-                        if (text.trim()) next[number] = { text };
-                        else delete next[number];
-                        return next;
-                      });
+                    const next = { ...given };
+                    if (several && text.trim()) next[number] = { text };
+                    else if (several) delete next[number];
+                    keep({ own: { ...own, [number]: text }, given: next });
                   }}
                   onKeyDown={(event) => {
                     if (event.key === "Enter" && !several && (own[number] ?? "").trim() !== "") {

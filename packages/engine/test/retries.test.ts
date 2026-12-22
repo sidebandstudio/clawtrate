@@ -11,6 +11,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type { Effect, EngineRecord } from "../src/index.ts";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { createTurnRunner, Live, subscriptionDeciders } from "../src/index.ts";
+import { ATTEMPT_INTRO, HISTORY_CLOSE, HISTORY_OPEN } from "../src/turns/handoff.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import { BEFORE_RETRIES, recordPath, testRecord } from "./helpers.ts";
 import { manualClock, owner, serve } from "./socket.ts";
@@ -960,4 +961,161 @@ describe("the folder a turn began in, kept only while the turn is (B76)", () => 
       expect(bos()).toBe(2);
     });
   }
+});
+
+describe("a retry whose conversation is too long for its agent", () => {
+  it("#4332: goes on once in a new conversation, handed what was said, and its first attempt keeps its card", async () => {
+    const e = retries();
+    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    // A turn that finished in the conversation the task goes on with.
+    e.ok("message.send", { taskId, text: "Remember the launch is on Friday" });
+    const first = e.record().snapshot(taskId).turns[0]!.id;
+    e.ok("turn.begin", { turnId: first, subscriptionId: "codex" });
+    e.ok("turn.hand", { turnId: first, told: [] });
+    e.ok("turn.session", {
+      taskId,
+      agentSessionId: "conversation-full",
+      subscriptionId: "codex",
+      home: null,
+    });
+    e.ok("turn.message", { turnId: first, messageId: randomUUID(), text: "Noted.", whole: true });
+    e.ok("turn.end", { turnId: first, status: "finished" });
+    e.ok("message.send", { taskId, text: "Read the note" });
+    const limited = e.record().snapshot(taskId).turns.at(-1)!.id;
+    e.stopOnLimit(taskId, limited);
+    e.ok("turn.retry.schedule", { turnId: limited });
+    const retryTurnId = String((await e.fire(limited))?.events[1]?.payload.turnId);
+
+    const capabilities = { canResumeAfterRestart: true };
+    const full = new ScriptedAgent({
+      turns: [[{ type: "end", outcome: "failed", failure: { kind: "other", tooLong: true } }]],
+      capabilities,
+    });
+    const fresh = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["Read."] }]],
+      sessionId: "conversation-new",
+      capabilities,
+    });
+    const clock = manualClock();
+    clock.advance(RESET + 50);
+    const folder = tempDir("retry-bot-");
+    const runner = createTurnRunner({
+      record: e.record(),
+      clock,
+      live: new Live(),
+      agents: new Map([
+        [
+          "codex",
+          {
+            kind: full.kind,
+            capabilities: () => full.capabilities(),
+            openSession: (input) => (full.opened.length === 0 ? full : fresh).openSession(input),
+          },
+        ],
+      ]),
+      resolveBot: async () => ({
+        agent: "codex",
+        folder,
+        subscription: "codex",
+        instructions: "Be brief.",
+      }),
+    });
+    try {
+      await runner.handlers["turn.start"]!({
+        payload: { turnId: retryTurnId },
+        taskId,
+      } as unknown as Effect);
+      expect(full.opened.map((each) => each.resumeSessionId)).toEqual(["conversation-full"]);
+      expect(fresh.opened).toHaveLength(1);
+      expect(fresh.opened[0]).not.toHaveProperty("resumeSessionId");
+      expect(fresh.prompts[0]).toContain("Remember the launch is on Friday");
+      expect(fresh.prompts[0]?.endsWith("Read the note")).toBe(true);
+      expect(e.turnOf(taskId, retryTurnId)).toMatchObject({ status: "finished" });
+      expect(e.turnOf(taskId, limited)).toMatchObject({
+        status: "failed",
+        failureKind: "usage-limit",
+      });
+    } finally {
+      await runner.close();
+    }
+  });
+});
+
+describe("a retry in a new conversation", () => {
+  it("#4390: is given what its first attempt said and was sent, marked as an earlier attempt, and each once", async () => {
+    const e = retries();
+    const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+    const say = (turnId: string, text: string) =>
+      e.ok("turn.message", { turnId, messageId: randomUUID(), text, whole: true });
+    e.ok("message.send", { taskId, text: "The launch is on Friday" });
+    const before = e.record().snapshot(taskId).turns[0]!.id;
+    e.ok("turn.begin", { turnId: before, subscriptionId: "codex" });
+    e.ok("turn.hand", { turnId: before, told: [] });
+    say(before, "Noted.");
+    e.ok("turn.end", { turnId: before, status: "finished" });
+
+    // The first attempt: half done, sent something on the way, given a reply that came back late.
+    e.ok("message.send", { taskId, text: "Read the note" });
+    const first = e.record().snapshot(taskId).turns.at(-1)!;
+    e.ok("turn.begin", { turnId: first.id, subscriptionId: "codex", canSteer: true });
+    e.ok("turn.hand", { turnId: first.id, told: [] });
+    say(first.id, "Page one is read.");
+    const sent = e.ok("message.send", { taskId, text: "Skip page two" });
+    e.ok("message.hand", { messageId: String(sent.events[0]!.payload.messageId) });
+    // The agent took it: no worker runs here to say so.
+    e.raw("UPDATE effects SET status = 'succeeded' WHERE kind = 'turn.steer'");
+    e.raw(
+      `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, from_bot, from_task, handed_at)
+       SELECT 'late-reply', task_id, 'person', 'Build 41.', 'sent', created_at, ordinal + 100, 'bo', 'task-of-bo', handed_at
+       FROM messages WHERE id = ?`,
+      first.messageId,
+    );
+    e.ok("turn.end", {
+      turnId: first.id,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "The usage limit was reached.",
+      resetsAt: RESET,
+    });
+    e.ok("turn.retry.schedule", { turnId: first.id });
+    const retryTurnId = String((await e.fire(first.id))?.events[1]?.payload.turnId);
+
+    const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Read."] }]] });
+    const clock = manualClock();
+    clock.advance(RESET + 50);
+    const folder = tempDir("retry-bot-");
+    const runner = createTurnRunner({
+      record: e.record(),
+      clock,
+      live: new Live(),
+      agents: new Map([["codex", agent]]),
+      resolveBot: async () => ({
+        agent: "codex",
+        folder,
+        subscription: "codex",
+        instructions: "Be brief.",
+      }),
+    });
+    try {
+      await runner.handlers["turn.start"]!({
+        payload: { turnId: retryTurnId },
+        taskId,
+      } as unknown as Effect);
+    } finally {
+      await runner.close();
+    }
+    expect(e.turnOf(taskId, retryTurnId)).toMatchObject({ status: "finished" });
+    const prompt = agent.prompts[0]!;
+    const history = prompt.slice(prompt.indexOf(HISTORY_OPEN), prompt.indexOf(HISTORY_CLOSE));
+    expect(history).toContain(ATTEMPT_INTRO);
+    expect(history).toMatch(/\[You, in an earlier attempt, [\d :-]+\]\nPage one is read\./u);
+    expect(history).toMatch(/\[The person, in an earlier attempt, [\d :-]+\]\nSkip page two/u);
+    // What came before is not of the attempt.
+    expect(history).toMatch(/\[The person, [\d :-]+\]\nThe launch is on Friday/u);
+    expect(history).toMatch(/\[You, [\d :-]+\]\nNoted\./u);
+    for (const words of ["Page one is read.", "Skip page two", "Build 41.", "Read the note"]) {
+      expect(prompt.split(words), words).toHaveLength(2);
+    }
+    expect(prompt.endsWith("Read the note")).toBe(true);
+  });
 });

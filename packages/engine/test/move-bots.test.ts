@@ -786,4 +786,107 @@ describe("moving this computer's bots to the engine it joined", () => {
     const read = await ask(at.home.me, "read", "bot.reference", { botId, name: "guide.md" });
     expect(read.value).toMatchObject({ text: "Read me first." });
   });
+
+  /** Gives Wren a file of the owner's and one that came with an imported bot. */
+  async function giveBoth(at: At) {
+    for (const file of [
+      { name: "trip.txt", text: "Train at 9:15." },
+      { name: "prices.csv", text: "A,B", imported: true },
+    ]) {
+      expect(
+        await ask(at.mac.me, "call", "bot.reference.add", { botId: at.wren, ...file }),
+      ).toEqual({ value: {} });
+    }
+  }
+  /** The moved bot's files as its page at home reads them, each with whether it was imported. */
+  const listedAtHome = async (at: At, botId: string) =>
+    (
+      (await ask(at.home.me, "read", "bot.references", { botId })).value as {
+        files: { name: string; imported?: true }[];
+      }
+    ).files
+      .map(({ name, imported }) => [name, imported])
+      .sort();
+  /** What the moved bot is told as a session of it opens, once it has answered. */
+  async function toldAfterMove(at: At, botId: string) {
+    const { id: taskId } = await mainOf(at, botId);
+    expect(await command(at.home.me, "message.send", { taskId, text: "Go." })).toMatchObject({
+      ok: true,
+    });
+    await settle(async () =>
+      expect(await messagesOf(at.home.me, taskId)).toContainEqual({
+        role: "bot",
+        text: "On this Mac.",
+      }),
+    );
+    return JSON.stringify(at.atWork).replaceAll("\\n", "\n");
+  }
+  const CAME = "Files that came with an imported bot, in references/.";
+
+  it("#4419: a file that came with an imported bot still says so once its bot is moved, on its page and to the bot", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await giveBoth(at);
+    const { botId } = await movedHome(at);
+    expect(await listedAtHome(at, botId)).toEqual([
+      ["prices.csv", true],
+      ["trip.txt", undefined],
+    ]);
+    const told = await toldAfterMove(at, botId);
+    expect(told.slice(told.indexOf(CAME))).toContain("- references/prices.csv");
+    expect(told.slice(told.indexOf(CAME))).not.toContain("- references/trip.txt");
+    expect(told.slice(0, told.indexOf(CAME))).toContain("- references/trip.txt");
+  });
+
+  it("#4419: a file sent by an engine that doesn't say where it came from lands as the owner's", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await giveBoth(at);
+    const own = at.mac.running.own!;
+    const { botId } = await movedHome(at, {
+      ...own,
+      read: (from) => {
+        const leaving = own.read(from);
+        if (typeof leaving === "string") return leaving;
+        const references = () =>
+          leaving.references().map(({ name, text, addedAt }) => ({ name, text, addedAt }));
+        return { ...leaving, references };
+      },
+    });
+    expect(await listedAtHome(at, botId)).toEqual([
+      ["prices.csv", undefined],
+      ["trip.txt", undefined],
+    ]);
+    const told = await toldAfterMove(at, botId);
+    expect(told).toContain("- references/prices.csv");
+    expect(told).not.toContain(CAME);
+  });
+
+  it("#4419: an imported file the owner gives again while its bot moves is the owner's once it has moved", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    await giveBoth(at);
+    const own = at.mac.running.own!;
+    const link = at.startLink({
+      read: (botId) => own.read(botId),
+      async drop(botId, ...rest) {
+        const file = { botId, name: "prices.csv" };
+        for (const [kind, payload] of [
+          ["bot.reference.remove", file],
+          ["bot.reference.add", { ...file, text: "A,B" }],
+        ] as const) {
+          expect(await ask(at.mac.me, "call", kind, payload)).toEqual({ value: {} });
+        }
+        return own.drop(botId, ...rest);
+      },
+    });
+    await at.allowed();
+    await expect(link.running.move([at.wren])).rejects.toThrow(MOVE_CHANGED);
+
+    link.stop();
+    await link.running.done;
+    await at.unlinked();
+    const { botId } = await movedHome(at);
+    expect((await listedAtHome(at, botId)).find(([name]) => name === "prices.csv")).toEqual([
+      "prices.csv",
+      undefined,
+    ]);
+  });
 });

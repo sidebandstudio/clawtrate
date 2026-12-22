@@ -622,6 +622,20 @@ it("#3881 review: Remove takes every grant one bot holds on the account, whateve
   expect(remove({ extra: 1 }).receipt.status).toBe("refused");
 });
 
+it("#4026: a Remove that finds nothing still refuses an Allow made before it", () => {
+  const { record, commit, grant, grants } = setup();
+  const reviewed = record.shell().sequence;
+  const removed = commit("grant.remove", {
+    connectionId: idOf(record),
+    botId: read.botId,
+    reviewed,
+  }).receipt;
+  expect(removed).toMatchObject({ status: "accepted", made: [] });
+  expect(grant({ reviewed }).receipt.status).toBe("refused");
+  expect(grants()).toEqual([]);
+  expect(grant().receipt.status).toBe("accepted");
+});
+
 it("#3881 review: the owner's Remove is no use of a bot another bot made, so its making can still be undone", () => {
   const { record, db, commit, grant } = setup();
   db.exec(`INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)

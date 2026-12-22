@@ -5,14 +5,14 @@
 // nothing of the network and evaluates nothing, and its pieces are drawn as React elements, never
 // as HTML.
 
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useConversationAnnounce } from "../Messages.tsx";
 import { CommandText } from "../CommandText.tsx";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { CopyIcon, ChevronIcon, DownloadIcon, ExpandIcon } from "../icons.tsx";
-import { codeExcerpt, linesOf, MAX_HIGHLIGHT_CHARS } from "./code-lines.ts";
+import { codeExcerpt, cutBlocks, linesOf, MAX_HIGHLIGHT_CHARS } from "./code-lines.ts";
 import type { Line } from "./highlight.ts";
 import { useBridgeIfAny } from "../bridge.tsx";
 import type { ReplyPage } from "../reply-markup.ts";
@@ -264,6 +264,14 @@ export function ReplyCodeBlock({
   const [say, said] = useSay();
   const { copied, copy: copyNow } = useCopied();
   const pre = useRef<HTMLPreElement>(null);
+
+  // What a search reads of the message (`newerMention`) is all of it.
+  useLayoutEffect(() => {
+    const cut = foldedCount === null ? null : pre.current;
+    if (!cut) return;
+    cutBlocks.set(cut, text);
+    return () => void cutBlocks.delete(cut);
+  }, [foldedCount, text]);
 
   // Words wrap; code keeps each line whole and scrolls sideways, by touch, trackpad or keys.
   const wraps = block.name === null || block.markdown;

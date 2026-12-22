@@ -37,10 +37,12 @@ import { copyText } from "./clipboard.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
-import { readDraft, ShelfRow, writeDraft } from "./Composer.tsx";
+import { ShelfRow } from "./Composer.tsx";
+import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import { NewerNote } from "./search/found.tsx";
 import {
   CUT_WORDS,
   CutMarkdown,
@@ -58,6 +60,7 @@ import {
   reactionRefused,
   reactionSaid,
   questionQuoteWords,
+  replyLineName,
   replyQuoteWords,
   userCut,
   type CutRef,
@@ -150,7 +153,7 @@ export const MessageUnit = memo(function MessageUnit({
   // focus is on that message.
   const [inside, setInside] = useState(false);
   if (!message) return <>{children}</>;
-  return (
+  const unit = (
     <div
       className="msg-unit"
       data-message={message.messageId}
@@ -167,6 +170,12 @@ export const MessageUnit = memo(function MessageUnit({
       <RepliesLink message={message} inside={inside} />
       <MessageActions message={message} unitRef={ref} inside={inside} />
     </div>
+  );
+  return (
+    <>
+      {unit}
+      <NewerNote message={message.messageId} user={message.role === "user"} />
+    </>
   );
 });
 
@@ -1006,7 +1015,7 @@ export function ReplyQuote({ item }: { item: TranscriptItem }) {
       data-side={item.role === "user" ? "user" : "bot"}
       data-testid="reply-quote"
       disabled={!open}
-      aria-label={`Replying to ${words}. ${open ? "Open the thread" : "Not in the loaded history"}`}
+      aria-label={replyLineName(words, open)}
       onClick={(event) => env.openThread(id, event.currentTarget)}
     >
       <ReplyIcon />

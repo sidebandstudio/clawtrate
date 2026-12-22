@@ -7,7 +7,7 @@
 
 import { MAX_QUOTES, MAX_QUOTE_CHARS, type ReplyQuote } from "./quotes.ts";
 import type { OpenClawUpdate } from "./gateway-update.ts";
-import type { OtherComputer } from "./other-computer.ts";
+import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import {
   MAX_KEPT_MACHINES,
@@ -254,6 +254,7 @@ import type {
   DiscoveryState,
   EngineAgent,
   EngineImport,
+  WorkMachine,
   ConnectionsState,
   GoogleAccount,
   EngineUpdateState,
@@ -299,6 +300,8 @@ import type {
 export const MAX_ID_CHARS = 1_024;
 /** Short gateway strings: phases, reasons, kinds, model and agent names. */
 export const MAX_NAME_CHARS = 256;
+/** The machines bots work on a client keeps, of one engine. */
+export const MAX_WORK_MACHINES = 64;
 /** A bot's `closedTo`: the engine names at most 64 bots, each id a folder name of at most 48. */
 export const MAX_CLOSED_TO_CHARS = 64 * 51 + 16;
 /** A step's title. */
@@ -354,6 +357,11 @@ export const MAX_OPTION_CHARS = 512;
 export const MAX_ANSWER_CHARS = 512;
 /** An approval's command, or the text a plugin or system-agent approval asks about. Past it only deny is offered until the whole text is read. */
 export const MAX_COMMAND_CHARS = 8_192;
+/**
+ * A plugin approval's detail: on the engine, the whole text an engine tool's card shows the first
+ * words of, which the engine keeps up to this many characters (`CARD_TEXT_MAX_CHARS`).
+ */
+export const MAX_PLUGIN_DETAIL_CHARS = 20_000;
 /** An approval's other descriptive fields (directory, path, warning, description). */
 export const MAX_APPROVAL_FIELD_CHARS = 2_048;
 /** Records kept as received: an approval's or question's record, scope, analysis or run plan. */
@@ -596,6 +604,9 @@ export const STEP: Bound = flagged<Step>()({
     taskId: ID,
     turnId: ID,
     unavailable: ENUM,
+    asked: text(MAX_STEP_BODY_CHARS),
+    askedCut: FLAG,
+    outcome: ENUM,
     replied: FLAG,
   }),
   startedTask: ID,
@@ -756,6 +767,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   idempotencyKey: ID,
   quotes: list(MAX_QUOTES, replyQuote),
   callId: ID,
+  waitsFor: ID,
   sessionId: ID,
   steer: ENUM,
   earlierDelivery: ENUM,
@@ -819,7 +831,8 @@ const execDetail = object<ExecApprovalDetail>()({
 const pluginDetail = object<PluginApprovalDetail>()({
   title: text(MAX_APPROVAL_FIELD_CHARS),
   description: text(MAX_APPROVAL_FIELD_CHARS),
-  detail: text(MAX_COMMAND_CHARS),
+  detail: text(MAX_PLUGIN_DETAIL_CHARS),
+  detailCut: FLAG,
   severity: NAME,
   pluginId: NAME,
   toolName: ID,
@@ -860,6 +873,7 @@ export const APPROVAL: Bound = flagged<ApprovalCard>()({
   plugin: pluginDetail,
   // Kept whole or not at all: a cut list of files would count fewer than the change has.
   action: json(MAX_RECORD_CHARS),
+  ownerOnly: FLAG,
   systemAgent: systemAgentDetail,
   scope: json(MAX_RECORD_CHARS),
   decisionDigest: NAME,
@@ -1356,6 +1370,7 @@ const connection = object<ConnectionState>()({
   briefs: FLAG,
   briefRoutines: FLAG,
   proposalReceipts: FLAG,
+  googleMail: FLAG,
   pageRevisions: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
@@ -1399,6 +1414,8 @@ const connection = object<ConnectionState>()({
         revoked: FLAG,
         removal: json(MAX_MACHINE_RESULTS_CHARS),
         trying: FLAG,
+        failed: json(MAX_MACHINE_RESULTS_CHARS),
+        unfinished: FLAG,
         check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
       }),
     ),
@@ -1408,6 +1425,7 @@ const connection = object<ConnectionState>()({
       status: ENUM,
       results: json(MAX_MACHINE_RESULTS_CHARS),
       opened: FLAG,
+      again: FLAG,
     }),
     check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
     setup: object<{ by?: string; removal?: true }>()({ by: ID, removal: FLAG }),
@@ -1433,6 +1451,14 @@ const connection = object<ConnectionState>()({
     engineId: ID,
     covers: list(MAX_BOTS * MAX_LISTED_TASKS, ID),
     place: object<ReadingPlace>()({ item: ID, offset: NUMBER }),
+  }),
+  backgroundEngine: object<BackgroundEngine>()({
+    state: ENUM,
+    version: NAME,
+    why: ENUM,
+    sharing: FLAG,
+    offer: ENUM,
+    app: ENUM,
   }),
 });
 const discovery = object<DiscoveryState>()({
@@ -1465,6 +1491,8 @@ const bot = flagged<Bot>()({
   allowed: json(MAX_BOT_ALLOWED_CHARS),
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   archivedTasks: NUMBER,
+  worksOn: ID,
+  needsSubscription: FLAG,
 });
 const nameLine = object<NameLine>()({
   botId: ID,
@@ -1620,6 +1648,8 @@ const task = flagged<Task>()({
   startedByBot: ID,
   stillSettingUp: ID,
   filesRev: NUMBER,
+  cutOff: FLAG,
+  waitsFor: ID,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -2346,6 +2376,20 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       lookedAt: NUMBER,
     }),
   ),
+  // As many as an engine keeps sessions for, each with a row for each agent kind it knows.
+  workMachines: list(
+    MAX_WORK_MACHINES,
+    object<WorkMachine>()({
+      id: ID,
+      name: NAME,
+      connected: FLAG,
+      lastSeenAt: NUMBER,
+      agents: list(
+        8,
+        object<NonNullable<WorkMachine["agents"]>[number]>()({ agent: ENUM, state: ENUM }),
+      ),
+    }),
+  ),
   connections: object<ConnectionsState>()({
     reviewed: NUMBER,
     accounts: list(
@@ -2364,6 +2408,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
             botId: ID,
             allowed: list(3, ENUM),
             renew: list(3, ENUM),
+            send: ENUM,
             stored: FLAG,
           }),
         ),

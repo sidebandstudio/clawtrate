@@ -47,6 +47,17 @@ export type SpeechSource = {
   onWindowHidden?(listener: () => void): () => void;
   /** Open the system's privacy settings for what was refused. Absent where there are none. */
   openSettings?(what: SpeechAccess): void;
+  /**
+   * Where present, Dictate is the person's choice in Settings, off until they turn it on: the
+   * composer offers it only while it is on. Its functions may be called unbound.
+   */
+  choice?: {
+    on(): boolean;
+    /** Only a person's own press of the switch changes it; the host refuses any other. */
+    set(on: boolean): void;
+    /** Heard after each answer to a press, also when the switch couldn't change. */
+    subscribe(listener: () => void): () => void;
+  };
 };
 
 /** One step of a scripted source: its event, `after` milliseconds after the step before. */

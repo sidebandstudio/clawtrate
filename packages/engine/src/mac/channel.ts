@@ -83,7 +83,7 @@ const result = z.union([
       "dialog",
       "own-window",
     ]),
-    typed: z.strictObject({ count: id, unsure: z.literal(true).optional() }).optional(),
+    typed: z.strictObject({ count: z.int().min(0), unsure: z.literal(true).optional() }).optional(),
   }),
   z.strictObject({
     status: z.literal("frame"),

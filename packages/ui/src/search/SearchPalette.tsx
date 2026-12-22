@@ -1165,7 +1165,7 @@ export function SearchPalette({
         const task = taskByKey.get(hit.sessionKey);
         const title = hitTitle(task, reply, hit.sessionKey);
         const who = messageSender(hitSender(hit), botName(hit.botId));
-        const snippet = snippetText(hit.snippet);
+        const snippet = hit.plain ? hit.snippet : snippetText(hit.snippet);
         const rowKey = `message:${hit.sessionKey}:${hit.messageId}`;
         return {
           key: rowKey,

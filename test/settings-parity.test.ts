@@ -9,12 +9,14 @@ import { ANSWERED } from "../packages/engine-client/src/session.ts";
 import { setAsking, setInstructions, setJob } from "../packages/engine/src/tools/own-settings.ts";
 import { RUN_SETTING_TOOLS } from "../packages/engine/src/tools/run-settings.ts";
 import { TOOLS } from "../packages/engine/src/tools/server.ts";
+import { signInAgent } from "../packages/engine/src/tools/sign-in.ts";
 import { SETTINGS_TOOLS as SUBSCRIPTION_TOOLS } from "../packages/engine/src/tools/subscriptions.ts";
 import { tempDir } from "./temp-dir.ts";
 
 /** The bot tools that make a change Settings makes. */
 const SETTINGS_TOOLS = [
   ...SUBSCRIPTION_TOOLS,
+  signInAgent,
   setJob,
   setInstructions,
   setAsking,

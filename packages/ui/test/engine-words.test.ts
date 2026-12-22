@@ -185,6 +185,37 @@ describe("F-102: a failed turn's card on the engine words what its record says",
     );
   });
 
+  it.each([
+    "This conversation got too long for Codex. Your next message carries on from what was said so far.",
+    "This conversation is too long for Codex to go on. Start a new task; this one stays as it is.",
+  ])(
+    "#4332: shows the engine's sentence, the program's words under Details, with Try again not leading: %s",
+    (line) => {
+      const said = "Codex ran out of room in the model's context window.";
+      const card = (error: Partial<NonNullable<Run["error"]>>) => {
+        const run: Run = {
+          ...notRun(line),
+          reportedStartAt: NOW,
+          error: { message: line, kind: "other", ...error },
+        };
+        const ending = endingOf(run, transcript, MAC)!;
+        return turnErrorOf(run, ending as never, transcript, "agent:otto:task", "Otto", MAC);
+      };
+      expect(card({ detail: said })).toMatchObject({
+        reason: line,
+        details: said,
+        retryLeads: false,
+      });
+      // As an app from before this reads it, with no words beside the line: today's card, which says
+      // the same under Details.
+      expect(card({})).toMatchObject({
+        reason: "The reason is under Details.",
+        details: line,
+        retryLeads: true,
+      });
+    },
+  );
+
   it("keeps a gateway's words", () => {
     expect(reason("process-ended", "claude exited with code 1", null)).toBe(
       "The model's provider refused the request.",
@@ -551,7 +582,7 @@ describe("no engine screen says gateway", () => {
     expect(title(failed)).toBe("Couldn&#x27;t start Clawtrate");
     expect(lede(failed)).toBe("Press Try again.");
     expect(title(otherVersion)).toBe("studio runs another version");
-    expect(lede(otherVersion)).toBe("Update Clawtrate there, then press Try again.");
+    expect(lede(otherVersion)).toBe("Update Clawtrate on both computers, then press Try again.");
     expect(title(version)).toBe("Clawtrate&#x27;s engine is from another version");
     expect(lede(version)).toBe("Quit Clawtrate and open it again.");
     expect(version).not.toContain("<button");

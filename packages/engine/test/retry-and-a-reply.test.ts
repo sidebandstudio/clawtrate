@@ -176,7 +176,12 @@ async function engine() {
 
   peer.send({ t: "follow", stream: "shell" });
   for (const name of ["Ada", "Bo"]) {
-    const [botId] = await command("bot.create", { name, job: "", agent: "codex" });
+    const [botId] = await command("bot.create", {
+      name,
+      job: "",
+      agent: "codex",
+      permissions: "full",
+    });
     await until(
       peer,
       (frame) =>
@@ -433,7 +438,7 @@ describe("a request a run cut off by the limit made shows in the chat once (#423
     async (_, restarts) => {
       const e = await engine();
       const first = await cutOff(e);
-      const card = [{ turnId: first.turnId, status: "completed", asked: ASK }];
+      const card = [{ turnId: first.turnId, status: "interrupted", asked: ASK }];
       expect(await e.shown()).toEqual(card);
       if (restarts) await e.restart();
       expect(await e.shown()).toEqual(card);
@@ -462,7 +467,7 @@ describe("a request a run cut off by the limit made shows in the chat once (#423
     await e.waiting(third);
     await e.answer();
     await e.ended(third);
-    expect(await e.shown()).toEqual([{ turnId: first.turnId, status: "completed", asked: ASK }]);
+    expect(await e.shown()).toEqual([{ turnId: first.turnId, status: "interrupted", asked: ASK }]);
   });
 
   it("#4233: the same request made twice on purpose shows twice, the one cut off included", async () => {
@@ -471,7 +476,7 @@ describe("a request a run cut off by the limit made shows in the chat once (#423
     await e.atWork(2);
     await e.cut(first);
     const card = { turnId: first.turnId, status: "completed", asked: ASK };
-    expect(await e.shown()).toEqual([card, card]);
+    expect(await e.shown()).toEqual([card, { ...card, status: "interrupted" }]);
   });
 });
 

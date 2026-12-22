@@ -81,6 +81,14 @@ describe("links from the operating system", () => {
     expect(inbox.take()).toEqual({ id: 3, status: "invalid" });
   });
 
+  it("#4364: hands over the start alone of a link for a newer Clawtrate, for the setup code's sheet to say so", () => {
+    const inbox = new LinkInbox(() => {});
+    inbox.receive("clawtrate://enroll?host=studio.example.net&secret=x");
+    expect(inbox.take()).toEqual({ id: 1, status: "pair", link: "clawtrate://enroll?" });
+    inbox.receive("clawtrate://enrolled?a=b");
+    expect(inbox.take()).toEqual({ id: 2, status: "invalid" });
+  });
+
   it("F-248: holds the latest link, validated, until the window takes it once", () => {
     let told = 0;
     const inbox = new LinkInbox(() => (told += 1));

@@ -124,6 +124,7 @@ export function Editor({
   onClose,
   onSaved,
   onDetails,
+  onUnsaved,
 }: {
   state: ClawtrateState;
   target: EditorTarget;
@@ -134,6 +135,8 @@ export function Editor({
    * the person, the task it runs in, and Pause, Run now and Delete are.
    */
   onDetails?: () => void;
+  /** Told whether the editor holds changes that aren't saved, and that it doesn't as it closes. */
+  onUnsaved?: (unsaved: boolean) => void;
 }) {
   const bridge = useBridge();
   const { connection, bots, routines: store } = state;
@@ -815,6 +818,12 @@ export function Editor({
   // Where the editor goes once the person discards: closed, or the routine's page.
   const [asking, setAsking] = useState<(() => void) | null>(null);
   const dirty = JSON.stringify(draft) !== JSON.stringify(opening);
+  const unsaved = dirty && !deleted;
+  useEffect(() => {
+    if (!unsaved) return;
+    onUnsaved?.(true);
+    return () => onUnsaved?.(false);
+  }, [unsaved, onUnsaved]);
   // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
   const leave = (then: () => void) => {
     if (saving) return;

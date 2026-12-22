@@ -320,7 +320,13 @@ describe("the turn limit", () => {
   });
 
   it("#4259: stops a turn at the limit when it begins to wait on a person past it, before the next check", async () => {
-    const done: ScriptStep = { type: "work", id: "w-1", kind: "command", title: "make", status: "completed" };
+    const done: ScriptStep = {
+      type: "work",
+      id: "w-1",
+      kind: "command",
+      title: "make",
+      status: "completed",
+    };
     const e = engine([[...WORKS, done, ...ASKS]]);
     e.command("settings.set", { turnLimitMinutes: 3 });
     e.command("message.send", { taskId: e.taskId, text: "Hello" });

@@ -1,0 +1,11 @@
+- status
+- region "mac-mini":
+  - button "Back to Computers"
+  - heading "mac-mini" [level=3]
+  - text: Over SSH Connected
+  - button "Switch to mac-mini": Switch
+  - text: Name mac-mini
+  - button "Rename mac-mini": Rename
+  - button "Remove Clawtrate from mac-mini…"
+  - status
+- status

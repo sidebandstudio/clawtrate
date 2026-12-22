@@ -31,7 +31,9 @@ const sent = (page: Page, type: string) =>
     (type) =>
       (
         window as unknown as {
-          clawtrateFixture: { sent: Array<{ type: string; botId?: string; offset?: number }> };
+          clawtrateFixture: {
+            sent: Array<{ type: string; key?: string; botId?: string; offset?: number }>;
+          };
         }
       ).clawtrateFixture.sent.filter((each) => each.type === type),
     type,
@@ -1133,4 +1135,38 @@ test("F-033: after Search each bot for more, a bot still indexing keeps its line
   ]);
   await expect(group(page, "messages")).not.toContainText("Marlow");
   await expect(announcer(page)).toContainText(`Pip · ${indexing}`);
+});
+
+test("#4069: a routine's run shown in the chat a result was opened from leaves that chat open for the way back", async ({
+  page,
+}) => {
+  const left = "agent:pip:week";
+  await search(
+    page,
+    "clear the transcode",
+    `scene=main&bot=pip&task=${left}&search=on&routines=on`,
+  );
+  await options(page, "messages").filter({ hasText: "· You to Otto" }).click();
+  await expect(page.getByTestId("way-back")).toHaveCount(1);
+  const closed = async () => (await sent(page, "closeSession")).filter((each) => each.key === left);
+  const view = page.getByTestId("routines-view");
+  await page.getByRole("button", { name: "Routines", exact: true }).click();
+  await view.getByTestId("routine-row").filter({ hasText: "Plan the week" }).click();
+  // The row opens the routine's editor; its runs are one press on.
+  await page
+    .getByTestId("routine-editor")
+    .getByRole("button", { name: "Runs and details" })
+    .click();
+  await view.getByTestId("run-row").first().click();
+  await expect(view.getByTestId("run-view")).toBeVisible();
+  await view.getByRole("button", { name: "Back to Plan the week, all runs" }).click();
+  await expect(view.getByTestId("run-row").first()).toBeVisible();
+  expect(await closed()).toEqual([]);
+  // Another chat ends the way back, and that closes it.
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Juniper(,|$)/ })
+    .click();
+  await expect(page.getByTestId("way-back")).toHaveCount(0);
+  await expect.poll(async () => (await closed()).length).toBe(1);
 });

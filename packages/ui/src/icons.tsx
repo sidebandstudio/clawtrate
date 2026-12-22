@@ -67,6 +67,12 @@ export const BackIcon = (props: IconProps) => (
   </Icon>
 );
 
+export const ArrowLeftIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M12.75 8H3.5M7.25 4.25 3.5 8l3.75 3.75" />
+  </Icon>
+);
+
 export const ArrowDownIcon = (props: IconProps) => (
   <Icon {...props}>
     <path d="M8 3.25v9.25M4.25 8.75 8 12.5l3.75-3.75" />

@@ -117,7 +117,12 @@ describe("the words of the engine's lines", () => {
       subscription: null,
       models: 1,
     } as const;
-    expect(said(checked)).toBe("Ada added Claude Code: signed in, 1 model listed.");
+    // The person signed in, not the bot: the line names only the subscription.
+    expect(said(checked)).toBe("Claude Code is signed in. 1 model available.");
+    expect(said({ ...checked, agent: "codex", models: 5 })).toBe(
+      "Codex is signed in. 5 models available.",
+    );
+    expect(said({ ...checked, models: 0 })).toBe("Claude Code is signed in.");
     expect(
       said({ ...checked, check: "models", agent: "codex", subscription: "Work", models: 0 }),
     ).toBe("Ada read the models for Codex (Work) again: 0 models listed.");

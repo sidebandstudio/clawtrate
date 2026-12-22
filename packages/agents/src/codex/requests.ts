@@ -2,8 +2,8 @@
 // be declined. An approval's option ids are Codex's own decisions, passed through unchanged.
 
 import { isAbsolute } from "node:path";
-import type { RequestAction, RequestAnswer, RequestOption } from "../adapter.ts";
-import { engineCard, type EngineServer } from "../engine-tools.ts";
+import type { RequestAction, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
+import { cardDetails, engineCard, type EngineServer } from "../engine-tools.ts";
 import { fromFolder, OWN_SETTINGS_REFUSAL, type OwnSettings } from "../settings-files.ts";
 import { isPathInside } from "../paths.ts";
 import { shownPath } from "../text.ts";
@@ -26,6 +26,8 @@ export interface AskPart {
   /** A typed answer is taken, not only an option. */
   readonly freeText: boolean;
   readonly action?: RequestAction;
+  /** What a card for one of the engine's tools carries beside its words (`cardDetails`). */
+  readonly details?: Pick<RequestEvent, "text" | "textCut" | "ownerOnly">;
 }
 
 export interface CodexAsk {
@@ -348,9 +350,15 @@ export function describeAsk(
           : engineCard(engine!, call.tool, call.input, count);
       // The engine's own tools already say what they do; another server's says which tool.
       const tool = call === undefined ? toolCall(p)?.tool : undefined;
+      const part = approval(
+        prompt,
+        options,
+        tool === undefined ? undefined : { kind: "tool", tool },
+      );
+      const details = call === undefined ? undefined : cardDetails(call.tool, call.input);
       return {
         codexTurnId: p.turnId,
-        parts: [approval(prompt, options, tool === undefined ? undefined : { kind: "tool", tool })],
+        parts: [details === undefined ? part : { ...part, details }],
         reply: ([answer]) => {
           const action = chosen(answer, DECLINE);
           const content = action === "accept" && p.mode !== "url" ? {} : null;

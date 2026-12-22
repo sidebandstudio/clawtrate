@@ -13,6 +13,7 @@ import {
   MAX_NOTIFY_BOT_ID_CHARS,
   MAX_NOTIFY_GATEWAY_ID_CHARS,
   MAX_NOTIFY_TASK_ID_CHARS,
+  MAX_REQUESTS_TOLD,
   MAX_TASK_NOTIFY_CHOICES,
   QUIET_HOURS_DEFAULT,
   type NoticeState,
@@ -25,6 +26,8 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import {
   electronNotifier,
   followEngine,
+  LATE_LOOK_MS,
+  LATE_LOOKS,
   MAX_CHOICE_WAIT_MS,
   MAX_REQUESTS_KEPT,
   NO_SYSTEM_NOTIFICATIONS,
@@ -2380,6 +2383,98 @@ describe("notifications across launches on macOS", () => {
     expect(center.looks()).toBe(1);
   });
 
+  /** Runs the timers `app` sets, `most` at most: how many ran, each `LATE_LOOK_MS` after. */
+  const runLooks = (app: Awaited<ReturnType<typeof host>>, most = 2 * LATE_LOOKS) => {
+    let ran = 0;
+    for (; ran < Math.min(most, app.armed().length); ran++) {
+      expect(app.armed()[ran]!.ms).toBe(LATE_LOOK_MS);
+      app.armed()[ran]!.run();
+    }
+    return ran;
+  };
+
+  it("#3954: a question's notification macOS delivers after it was closed is taken out at the next look", async () => {
+    const cases = [true, false].flatMap((taken) => [0, LATE_LOOKS - 1].map((n) => ({ taken, n })));
+    for (const { taken, n: before } of cases) {
+      const center = notificationCenter();
+      const app = await launch(center);
+      center.hold();
+      ask(app);
+      if (taken) center.take();
+      // Nothing was closed: nothing is looked for.
+      expect(app.armed()).toEqual([]);
+      app.notifications.update(state([ended(A)]), true);
+      // Answered before the system took it, it is closed as the system does.
+      center.take();
+      expect(runLooks(app, before)).toBe(before);
+      center.deliver();
+      expect(center.bodies()).toEqual([QUESTION]);
+      app.armed()[before]!.run();
+      expect(center.bodies()).toEqual([]);
+    }
+  });
+
+  it("#3954: one macOS never delivers is looked for LATE_LOOKS times, and then no more", async () => {
+    const center = notificationCenter();
+    const app = await launch(center);
+    center.hold();
+    ask(app);
+    center.take();
+    app.notifications.update(state([ended(A)]), true);
+    expect(runLooks(app)).toBe(LATE_LOOKS);
+    expect(center.removals()).toBe(LATE_LOOKS);
+    // One closed later is looked for as long.
+    app.notifications.update(state([task(B)]), false);
+    app.notifications.update(state([askingFor(B, "q2")]), true);
+    center.take();
+    app.notifications.update(state([ended(B)]), true);
+    expect(app.armed()).toHaveLength(LATE_LOOKS + 1);
+  });
+
+  it("#3954: many closed together have one look between them, and one shown again for the same request stays", async () => {
+    const center = notificationCenter();
+    const app = await launch(center);
+    center.hold();
+    ask(app);
+    center.take();
+    app.notifications.update(state([ended(A)]), true);
+    // As many other requests as the app remembers telling of, so the first is told of again.
+    const keys = Array.from({ length: MAX_REQUESTS_TOLD }, (_, at) => `agent:pip:q${at}`);
+    app.notifications.update(state([ended(A), ...keys.map((key) => task(key))]), true);
+    app.notifications.update(state([ended(A), ...keys.map((key) => askingFor(key, key))]), true);
+    center.take();
+    app.notifications.update(state([task(A), ...keys.map((key) => ended(key))]), true);
+    app.notifications.update(state([askingFor(A, "q1"), ...keys.map((key) => ended(key))]), true);
+    center.take();
+    center.deliver();
+    expect(center.ids()).toHaveLength(keys.length + 2);
+    const again = center.ids().at(-1);
+    expect(app.armed()).toHaveLength(1);
+    runLooks(app);
+    expect(center.ids()).toEqual([again]);
+    expect(center.bodies()).toEqual([QUESTION]);
+  });
+
+  it("#3954: one delivered late while the app quits is taken out before its process ends, and a waiting question's stays", async () => {
+    for (const timed of [true, false]) {
+      const center = notificationCenter();
+      const app = await launch(center);
+      center.hold();
+      app.notifications.update(state([task(A), task(B)]), false);
+      app.notifications.update(state([askingFor(A, "q1"), askingFor(B, "q2")]), true);
+      center.take();
+      app.notifications.update(state([ended(A), askingFor(B, "q2")]), true);
+      const left = app.notifications.stop();
+      expect(left).toHaveLength(1);
+      center.deliver();
+      expect(center.ids()).toHaveLength(2);
+      // The quit is slow enough for a look, or ends before one.
+      if (timed) app.armed()[0]!.run();
+      else center.end(app.notifications.stop());
+      expect(center.ids()).toEqual(left);
+    }
+  });
+
   it("#3938 on Windows and other systems a quit closes every notification, none has an id, and no launch looks for earlier ones", async () => {
     for (const platform of ["win32", "linux"]) {
       const center = notificationCenter();
@@ -2391,6 +2486,8 @@ describe("notifications across launches on macOS", () => {
       expect(app.notifications.stop()).toEqual([]);
       expect(center.bodies()).toEqual([]);
       expect(center.looks()).toBe(0);
+      // Nor is one looked for once closed (#3954).
+      expect(app.armed()).toEqual([]);
     }
   });
 });

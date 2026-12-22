@@ -47,6 +47,8 @@ export type SystemNotifier = {
   ): { close(): void } | null;
   /** On macOS, this app's notifications still in Notification Center. */
   delivered?(): Promise<DeliveredNotification[]>;
+  /** On macOS, takes those of these ids that are there out of Notification Center. */
+  remove?(ids: string[]): void;
 };
 
 /** One of this app's notifications in Notification Center, whichever launch showed it. */
@@ -187,6 +189,7 @@ export function electronNotifier(
         close: () => Notification.remove(each.id),
       }));
     },
+    remove: (ids) => Notification.remove(ids),
   };
 }
 
@@ -353,6 +356,10 @@ export const MAX_REQUESTS_KEPT = 64;
  */
 export const MAX_CHOICE_WAIT_MS = 15_000;
 
+/** How often, and how far apart in milliseconds, a closed notification is looked for again. */
+export const LATE_LOOKS = 4;
+export const LATE_LOOK_MS = 1_000;
+
 export function startNotifications(options: {
   system: SystemNotifier;
   file: NotificationFile;
@@ -437,6 +444,29 @@ export function startNotifications(options: {
     const at = shown.indexOf(kept);
     if (at !== -1) shown.splice(at, 1);
   };
+  // On macOS `shown` says the system took a notification, not that it delivered it, and a close in
+  // between misses it: it still comes up. So one with an id is taken out again, by that id alone, at
+  // each of the next `LATE_LOOKS` looks, one timer for all of them, and once more as the app's
+  // process ends. No other notification has its id, one for the same request included.
+  // Bound: the ids closed in the last `LATE_LOOKS` looks, each with the looks it has left.
+  const late = new Map<string, number>();
+  const removeLate = () => {
+    if (late.size > 0) options.system.remove?.([...late.keys()]);
+  };
+  const lookAgain = () => {
+    removeLate();
+    for (const [id, left] of late) {
+      if (left > 1) late.set(id, left - 1);
+      else late.delete(id);
+    }
+    if (late.size > 0) options.setTimer(lookAgain, LATE_LOOK_MS);
+  };
+  const close = ({ handle, id }: Kept) => {
+    handle?.close();
+    if (id === undefined) return;
+    if (late.size === 0) options.setTimer(lookAgain, LATE_LOOK_MS);
+    late.set(id, LATE_LOOKS);
+  };
   // The notifications marked to close once made (`closing`), held until Electron ends each: made
   // and closed here, failed, or closed. Electron lets a notification go once nothing holds it and
   // stops hearing it, and one that comes up then is never closed: dropping one is never how it
@@ -471,7 +501,7 @@ export function startNotifications(options: {
     keepRequests();
   };
   // Those kept outside the bound are at most `MAX_REQUESTS_KEPT`, whatever keeps them from settling
-  // here (a computer paired again under a new id, say): past it the oldest is closed, as main closes
+  // here (a computer removed and then paired again, say): past it the oldest is closed, as main closes
   // one for room at its smaller bound. Every one shown and not closed counts, made or not. One not
   // made yet is marked to close the moment it is, since a close before delivery misses it, and no
   // longer counts: whatever order the system makes them in, no more than the limit stay up.
@@ -479,7 +509,7 @@ export function startNotifications(options: {
     const outside = shown.filter((each) => !bounded(each.notice));
     for (const kept of outside.slice(0, Math.max(0, outside.length - MAX_REQUESTS_KEPT))) {
       forget(kept);
-      if (kept.made) kept.handle!.close();
+      if (kept.made) close(kept);
       else endWhenMade(kept);
     }
   };
@@ -586,7 +616,7 @@ export function startNotifications(options: {
           // waits, or it was past the limit): closed now that a close reaches it.
           if (kept.closing || (stopped && !kept.left)) {
             done(kept);
-            kept.handle?.close();
+            close(kept);
           }
           if (stopped) return;
           setSystem("on");
@@ -621,7 +651,7 @@ export function startNotifications(options: {
       if (settled(waiting[at]!)) waiting.splice(at, 1);
     for (const kept of shown.filter((each) => settled(each.notice))) {
       forget(kept);
-      if (kept.made) kept.handle!.close();
+      if (kept.made) close(kept);
       else endWhenMade(kept);
     }
   };
@@ -889,7 +919,10 @@ export function startNotifications(options: {
      */
     stop(): string[] {
       const left = () => shown.flatMap((each) => (each.left && each.id ? [each.id] : []));
-      if (stopped) return left();
+      if (stopped) {
+        removeLate();
+        return left();
+      }
       stopped = true;
       dropChoice();
       early = null;
@@ -902,7 +935,7 @@ export function startNotifications(options: {
         kept.left = outlivesQuit(kept.notice);
         if (kept.left) continue;
         forget(kept);
-        kept.handle!.close();
+        close(kept);
       }
       return left();
     },

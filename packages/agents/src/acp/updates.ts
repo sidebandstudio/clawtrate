@@ -10,6 +10,7 @@ import type {
   WorkItemStatus,
 } from "../adapter.ts";
 import { cleanText } from "../text.ts";
+import { usageCount } from "../usage.ts";
 import { isRecord, text } from "./protocol.ts";
 
 /** The longest title a work item shows. */
@@ -116,6 +117,14 @@ export class TurnUpdates {
           detail,
         };
         return [...events, this.#thought];
+      }
+      case "usage_update": {
+        // Its cost is the conversation's so far. What it says of tokens is how full the
+        // conversation is, which counts nothing used.
+        const cost = isRecord(update.cost) ? update.cost : {};
+        const count = usageCount({ cost: { amount: cost.amount, unit: cost.currency } });
+        if (count === undefined) return [];
+        return [{ type: "usage", turnId: this.#turnId, of: "conversation", count }];
       }
       case "tool_call":
       case "tool_call_update": {

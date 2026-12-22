@@ -10,6 +10,7 @@ import {
   type ClawtrateState,
   type HostInfo,
   type NoticeTarget,
+  type Task,
   type Transcript,
 } from "@clawtrate/core";
 import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
@@ -90,6 +91,7 @@ import { isWorkTab, WorkPanel, type WorkTab } from "./WorkPanel.tsx";
 import { useWindowShown } from "./usage/parts.tsx";
 import { setUsageOpener } from "./usage/navigation.ts";
 import { setBotSettingsOpener } from "./bots/settings-request.ts";
+import { awayMachine, seenWords, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import { NewBot } from "./bots/NewBot.tsx";
 import { BotComputer } from "./setup/BotComputer.tsx";
 import { FirstRun } from "./setup/FirstRun.tsx";
@@ -112,17 +114,24 @@ import {
   signedInBack,
   type AgentsPage,
 } from "./setup/agents-page.ts";
+import { useHeldCreates } from "./bots/held-creates.ts";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
 import {
   askBecame,
   askTaken,
-  createsLeftFor,
+  createFailed,
   draftHere,
+  draftTaken,
   heldAskFor,
+  keptAttempt,
+  madeAway,
   madeBotNow,
   madeBotOf,
+  notMadeStill,
+  openFrom,
   type HeldAsk,
   type HeldDraft,
+  type NotMade,
 } from "./bots/first-request.ts";
 import {
   askAnswered,
@@ -148,7 +157,27 @@ import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
-import { foundElement, itemOf, onScreen, ringTarget, unfound } from "./search/found.tsx";
+import {
+  foundElement,
+  foundWords,
+  itemOf,
+  markWords,
+  newerMention,
+  NEWER_WORDS,
+  onScreen,
+  ringTarget,
+  unfound,
+  type Newer,
+} from "./search/found.tsx";
+import {
+  placeIn,
+  returnTo,
+  WAY_BACK_WORDS,
+  type ReturnPlace,
+  type WayBack,
+} from "./return-place.ts";
+import { onComposerSent } from "./Composer.tsx";
+import { onReadingSent } from "./work/reading-ask.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { PanelBoundary } from "./PanelBoundary.tsx";
@@ -157,7 +186,7 @@ import { onQuotes } from "./quotes.ts";
 import { availableScreen, engineMachine } from "./format.ts";
 import { haptic } from "./haptics.ts";
 import { nextConfirmations, type Confirmations } from "./reconnect-hold.ts";
-import { useWait } from "./OtherComputer.tsx";
+import { addedInUse, onSavedMachine, useWait } from "./OtherComputer.tsx";
 import { WaitFigure } from "./WaitScene.tsx";
 import { openFoldsAround } from "./folds.ts";
 
@@ -191,12 +220,8 @@ function canFocus(element: HTMLElement | null): element is HTMLElement {
 /** How long "Access granted" stays on the strip. */
 export const GRANTED_FOR_MS = 4000;
 
-function onSavedMachine({ machine, computer }: ClawtrateState["connection"]): boolean {
-  return machine?.kept?.current === true && machine.kept.name === computer;
-}
-
 export function Shell({
-  state,
+  state: read,
   info,
   onUnreadCount,
   railTop,
@@ -204,7 +229,7 @@ export function Shell({
   inert = false,
   routinesLinkRef,
   botLinkRef,
-  cover,
+  cover: card,
   settings = null,
   onCloseSettings,
 }: {
@@ -229,10 +254,21 @@ export function Shell({
   botLinkRef?: RefObject<((botId: string) => void) | null>;
   /**
    * What stands where a chat would be while there are no bots to show (another computer that
-   * can't be reached, or let this one go); in one pane, under the rail's top.
+   * can't be reached, or let this one go); in one pane, under the rail's top. The app's frame
+   * stays, with none of that computer's bots listed.
    */
   cover?: ReactNode;
 }) {
+  const [routines, setRoutines] = useState<RoutinesNav | null>(null);
+  // A routine being written stays on screen with its Routines, over the card, until its editor
+  // closes: what was typed in it is nowhere else.
+  const [routineUnsaved, setRoutineUnsaved] = useState(false);
+  const cover = routines && routineUnsaved ? undefined : card;
+  const covered = !!cover;
+  const state = useMemo(
+    () => (covered ? { ...read, bots: [], tasksByBot: {} } : read),
+    [covered, read],
+  );
   const bridge = useBridge();
   const send = useCommand();
   const { botHomeId, botHomes } = state;
@@ -266,7 +302,6 @@ export function Shell({
     return () => document.removeEventListener("focusin", onFocus);
   }, []);
 
-  const [routines, setRoutines] = useState<RoutinesNav | null>(null);
   // The engine or gateway last verified, by its id: kept while Routines is closed and while the
   // connection is away, so Routines opened from a kept list still belongs to it. On a confirmed
   // change of that id Routines is the new one's home, mounted anew: no page, filter, run, editor,
@@ -319,7 +354,8 @@ export function Shell({
   const [workWide, setWorkWide] = useState(false);
   // In the one-pane layout the rail and the conversation take turns.
   const [view, setView] = useState<"list" | "detail">("detail");
-  if (botHomes && !bot && view === "detail" && !routines) setView("list");
+  // The card has the pane without moving the person: the chat they were in is back after it.
+  if (botHomes && !bot && view === "detail" && !routines && !cover) setView("list");
   const shellRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -495,16 +531,32 @@ export function Shell({
     if (canFocus(opener)) opener.focus();
   }, []);
   /** A message opened from search: scrolled into view and ringed once its conversation shows. */
-  const [reveal, setReveal] = useState<{ key: string; messageId: string; said: string } | null>(
-    null,
-  );
+  const [reveal, setReveal] = useState<{
+    key: string;
+    messageId: string;
+    said: string;
+    /** The words searched for, marked in the message. */
+    term: string;
+  } | null>(null);
   /** The words typed when a result was opened: Search opens with them again, until closed. */
   const [searchTerm, setSearchTerm] = useState("");
   /** The message last opened from search, ringed in its chat while that chat is shown. */
   const [landed, setLanded] = useState<{
     key: string;
     messageId: string;
+    term: string;
     /** Its chat has been shown since: leaving it then ends the mark. */
+    shown: boolean;
+  } | null>(null);
+  /** The chat a result was opened from and the reader's place in it, while the way back shows. */
+  const [left, setLeft] = useState<{
+    botId: string;
+    task: Task;
+    /** The task's list held it: gone from there, the chat is gone. */
+    listed: boolean;
+    place: ReturnPlace;
+    /** The chat the result is in, and whether it has been shown: leaving it then ends the way back. */
+    at: string;
     shown: boolean;
   } | null>(null);
   // On another machine, confirmed: what "Show in chat" or a search said, and a message still to be
@@ -513,6 +565,7 @@ export function Shell({
     setChatNote("");
     setReveal(null);
     setLanded(null);
+    setLeft(null);
   });
   // Another machine can still make a bot while this one is offline or read-only.
   const multipleHomes = !!state.botHomes;
@@ -533,16 +586,16 @@ export function Shell({
   // request not sent yet is kept for its engine and bot (#3734): another bot never clears it.
   const [setupAsks, setSetupAsks] = useState<readonly HeldAsk[]>([]);
   // Words typed in New bot's request that no press sent: put in that conversation's message field
-  // once, never sent (#3734). Kept for the bot as its engine made it, as the asks are.
-  const [heldDraft, setHeldDraft] = useState<HeldDraft | null>(null);
+  // once, never sent (#3734). Each bot's own, kept for it as its engine made it, as the asks are.
+  const [heldDrafts, setHeldDrafts] = useState<readonly HeldDraft[]>([]);
   /** First-run setup's last step, for the first bot just made: where it works (BotComputer). */
   const [botComputer, setBotComputer] = useState<string | null>(null);
   const setupTaken = useRef<SetupAsk | null>(null);
   const setupBridge = useBridge();
-  // Another home can have the same bot and task ids before the first message goes out.
+  // Another home can have the same bot and task ids before the first message goes out: an ask to
+  // set up ends here. A first request stays for its own engine and bot, as unsent words do (#3934).
   const stillOnSetupHome = useMachineChange(state.botHomeId ?? null, () => {
-    setSetupAsks([]);
-    setHeldDraft(null);
+    setSetupAsks((held) => held.filter((each) => each.ask.request === true));
     setFirstConversation(null);
     setFirstPromptedTarget(null);
   });
@@ -559,7 +612,62 @@ export function Shell({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [selection.selectBot],
   );
-  const askSetup = (key: string, { ask, bot }: HeldAsk) => {
+  const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [openedHome, setOpenedHome] = useState(botHomeId);
+  if (openedHome !== botHomeId) {
+    setOpenedHome(botHomeId);
+    setRefusals(new Map());
+  }
+  const opens = useRef({ count: 0, latest: new Map<string, number>() });
+  const setRefusal = useCallback((key: string, error: string | null) => {
+    setRefusals((now) => {
+      if ((now.get(key) ?? null) === error) return now;
+      const next = new Map(now);
+      if (error === null) next.delete(key);
+      else next.set(key, error);
+      return next;
+    });
+  }, []);
+  const open = useCallback(
+    (key: string, preview = false): Promise<void> => {
+      const asked = (opens.current.count += 1);
+      opens.current.latest.set(key, asked);
+      const settle = (error: string | null) => {
+        if (bridge.getState().botHomeId !== botHomeId || opens.current.latest.get(key) !== asked)
+          return;
+        // Settled: any answer still to come is to an earlier open, and is ignored without it.
+        opens.current.latest.delete(key);
+        setRefusal(key, error);
+      };
+      return send({
+        type: "openSession",
+        key,
+        ...(preview ? { preview: true as const } : {}),
+      }).then(
+        () => settle(null),
+        (error: unknown) => settle(error instanceof Error ? error.message : String(error)),
+      );
+    },
+    [send, setRefusal, bridge, botHomeId],
+  );
+  const shown = useRef<string | null>(null);
+  // Known before the effect below closes the chat a result was opened from.
+  const leftKey = left && left.task.key !== left.at ? left.task.key : null;
+  const heldOpen = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    heldOpen.current = leftKey;
+  }, [leftKey]);
+  /** Done showing a task: closed, or kept while there is room when the way back goes to it. */
+  const doneWith = useCallback(
+    (key: string) =>
+      void send(
+        heldOpen.current === key
+          ? { type: "openSession", key, preview: true, spare: true }
+          : { type: "closeSession", key },
+      ).catch(() => {}),
+    [send],
+  );
+  const askSetup = (key: string, { ask, bot, away }: HeldAsk) => {
     if (!stillOnSetupHome() || setupBridge.getState().botHomeId !== state.botHomeId) return;
     // Only to the bot it was made for, on its engine, as that engine made it.
     if (madeBotNow(bot, setupBridge.getState()) !== "here") return;
@@ -571,6 +679,10 @@ export function Shell({
     if (!going) return setSetupAsks((held) => askBecame(held, ask, null));
     const sending: SetupAsk = { ...going, state: "sending" };
     setSetupAsks((held) => askBecame(held, ask, sending));
+    // A message goes only to a task this window holds open. One whose chat isn't shown is held as
+    // a preview until it went, so the chat this window remembers stays.
+    const holds = away === true && shown.current !== key;
+    if (holds) void open(key, true);
     void sendSetup(
       going,
       key,
@@ -581,15 +693,38 @@ export function Shell({
       // An ask from a job's offer: the offer says when it wasn't sent, in any conversation.
       const kept = askAnswered(going, next);
       setSetupAsks((held) => askBecame(held, sending, kept));
+      if (holds && shown.current !== key && stillOnSetupHome()) doneWith(key);
     });
   };
-  // A Create sent to another engine, New bot's or first setup's, ends once the window is on this
-  // one (#3734): nothing is tried, offered or sent for it later. New bot's words stay in its draft,
-  // and nothing of first setup's goes into it.
-  const engineNow = state.connection.gatewayId;
+  // A bot made once New bot was closed (#3932): what it is to be sent is held for it as any is,
+  // and nothing opens.
+  useEffect(
+    () =>
+      madeAway.set(({ bot: made, ask, draft }) => {
+        if (ask) setSetupAsks((held) => [...held, { ask, bot: made, away: true }]);
+        if (draft) setHeldDrafts((held) => draftTaken(held, draft, made));
+        return true;
+      }),
+    [],
+  );
+  // Its request goes once the window is connected and the bot's main conversation is listed;
+  // refused, it is offered there.
+  const mainOf = ({ bot: made }: HeldAsk) =>
+    state.tasksByBot[made.botId]?.find((task) => task.isMain === true)?.key;
+  const awayAsk = setupAsks.find(
+    (each) =>
+      state.connection.status === "connected" &&
+      each.away === true &&
+      each.ask.state === "send" &&
+      madeBotNow(each.bot, state) === "here" &&
+      mainOf(each) !== undefined,
+  );
   useEffect(() => {
-    if (engineNow !== null) createsLeftFor(engineNow);
-  }, [engineNow]);
+    const key = awayAsk && mainOf(awayAsk);
+    if (awayAsk && key) askSetup(key, awayAsk);
+    // Once per ask: the ask itself moves the state on.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awayAsk]);
   // The ask the open bot's main conversation shows or sends: the one held for it as it was made,
   // on this engine. One for a bot removed, or made again under its id, is never offered.
   const heldAsk = bot ? heldAskFor(setupAsks, state, bot.id) : null;
@@ -612,17 +747,15 @@ export function Shell({
   } = state.connection;
   const onlyBot = state.bots[0];
   const machine = state.connection.machine;
-  const onMachine = onSavedMachine(state.connection);
-  const ran = machine?.run;
-  const addedMachine =
-    onMachine && ran?.status === "done" && ran.name === machine?.kept?.name ? ran : null;
+  const onMachine = onSavedMachine(state);
+  const addedMachine = onMachine ? addedInUse(state.connection) : null;
   // Continue sign-in on an empty remote machine only when no other machine has bots to show.
   const firstBotSetup =
     (!state.botHomes ||
       ((addedMachine !== null || state.connection.otherComputer?.current === true) &&
         !newBot &&
         state.botHomes.every(
-          (home) => home.current || (home.connected && home.bots.length === 0),
+          (home) => home.current || home.ended || (home.connected && home.bots.length === 0),
         ))) &&
     interactive &&
     state.connection.status === "connected" &&
@@ -755,8 +888,47 @@ export function Shell({
     (state.accounts.creation?.status === "partial" || state.accounts.creation?.uncertain === true);
   const openNewBot = useCallback(() => {
     if (firstRunOn) setFirstPromptedTarget(firstTarget);
-    setNewBot(!multipleHomes && (firstRunOn || finishingFirstBot) ? "first" : "regular");
-  }, [firstRunOn, finishingFirstBot, firstTarget, multipleHomes]);
+    // First setup's Create that couldn't be confirmed waits there, whatever bots there are since.
+    const waits = keptAttempt(firstGateway, true)?.told === true;
+    setNewBot(waits || (!multipleHomes && (firstRunOn || finishingFirstBot)) ? "first" : "regular");
+  }, [firstRunOn, finishingFirstBot, firstTarget, firstGateway, multipleHomes]);
+  // A Create that failed with New bot closed is said where a refused action is, once no dialog
+  // covers it (#3931), and only on its engine: New bot opens with what was typed.
+  const [notMade, setNotMade] = useState<readonly NotMade[]>([]);
+  useEffect(
+    () =>
+      createFailed.set((failed) => {
+        setNotMade((said) => [...said.filter(notMadeStill), failed]);
+        return true;
+      }),
+    [],
+  );
+  // A Create no dialog holds, New bot's or first setup's, finishes by itself on its own engine:
+  // after both effects above, so one due as the window opens finds who takes what it leaves.
+  useHeldCreates(setupBridge, state);
+  const saying =
+    dialogShown || inert || themeNotice.notice
+      ? undefined
+      : notMade.find((each) => each.on === state.connection.gatewayId && notMadeStill(each));
+  useEffect(() => {
+    if (saying === undefined) return;
+    themeNotice.tell({
+      text: saying.why,
+      tone: "danger",
+      action: {
+        label: "New bot",
+        onSelect: () => {
+          openFrom(saying);
+          setNewBot(saying.first ? "first" : "regular");
+        },
+      },
+      on: saying.on,
+      still: () => notMadeStill(saying),
+    });
+    setNotMade((said) => said.filter((each) => each !== saying));
+    // Once each: told, it is out of the list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saying]);
   const mac = isMac();
   useEffect(() => {
     // A dialog waiting behind Settings isn't shown: search opens over Settings as ever.
@@ -909,55 +1081,15 @@ export function Shell({
     });
     return () => cancelAnimationFrame(frame);
   }, [newBot, botComputer, taskKey, bot?.id, interactive, firstTarget, view, composerAsks]);
-  const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [openedHome, setOpenedHome] = useState(botHomeId);
-  if (openedHome !== botHomeId) {
-    setOpenedHome(botHomeId);
-    setRefusals(new Map());
-  }
-  const opens = useRef({ count: 0, latest: new Map<string, number>() });
-  const setRefusal = useCallback((key: string, error: string | null) => {
-    setRefusals((now) => {
-      if ((now.get(key) ?? null) === error) return now;
-      const next = new Map(now);
-      if (error === null) next.delete(key);
-      else next.set(key, error);
-      return next;
-    });
-  }, []);
-  const open = useCallback(
-    (key: string, preview = false): Promise<void> => {
-      const asked = (opens.current.count += 1);
-      opens.current.latest.set(key, asked);
-      const settle = (error: string | null) => {
-        if (bridge.getState().botHomeId !== botHomeId || opens.current.latest.get(key) !== asked)
-          return;
-        // Settled: any answer still to come is to an earlier open, and is ignored without it.
-        opens.current.latest.delete(key);
-        setRefusal(key, error);
-      };
-      return send({
-        type: "openSession",
-        key,
-        ...(preview ? { preview: true as const } : {}),
-      }).then(
-        () => settle(null),
-        (error: unknown) => settle(error instanceof Error ? error.message : String(error)),
-      );
-    },
-    [send, setRefusal, bridge, botHomeId],
-  );
-  const shown = useRef<string | null>(null);
   useEffect(() => {
     if (!taskKey) return;
     shown.current = taskKey;
     void open(taskKey);
     return () => {
       shown.current = null;
-      if (bridge.getState().botHomeId === botHomeId)
-        void send({ type: "closeSession", key: taskKey });
+      if (bridge.getState().botHomeId === botHomeId) doneWith(taskKey);
     };
-  }, [taskKey, send, open, bridge, botHomeId]);
+  }, [taskKey, doneWith, open, bridge, botHomeId]);
   // File cards can read only an open task. Preview keeps the run's task open
   // without replacing the chat this window remembers.
   const runKey = routines?.run && "sessionKey" in routines.run ? routines.run.sessionKey : null;
@@ -966,10 +1098,23 @@ export function Shell({
     if (!previewKey) return;
     void open(previewKey, true);
     return () => {
-      if (bridge.getState().botHomeId === botHomeId)
-        void send({ type: "closeSession", key: previewKey });
+      if (bridge.getState().botHomeId === botHomeId) doneWith(previewKey);
     };
-  }, [previewKey, open, send, bridge, botHomeId]);
+  }, [previewKey, open, doneWith, bridge, botHomeId]);
+  // The chat a result was opened from stays open while the way back shows, so the messages read
+  // there are still held on going back; it closes once the way back ends anywhere else, or when
+  // another task needs its room.
+  // On another machine it is not open, and nothing is sent there. Shown now, as this chat or as a
+  // routine's run, it is that one's to close.
+  const openLeft = useRef<{ key: string; still: () => boolean } | null>(null);
+  useEffect(() => {
+    const was = openLeft.current;
+    if (was?.key === leftKey) return;
+    const still = () => stillOnMachine() && bridge.getState().botHomeId === botHomeId;
+    openLeft.current = leftKey === null ? null : { key: leftKey, still };
+    if (was === null || was.key === taskKey || was.key === previewKey || !was.still()) return;
+    void send({ type: "closeSession", key: was.key });
+  }, [leftKey, taskKey, previewKey, send, bridge, botHomeId, stillOnMachine]);
   // What the engine found to bring over, read when the first run opens, and again on each engine
   // the app connects to (a machine set up from here is another); the run itself is held here, so it
   // carries on after its sheet is closed.
@@ -990,8 +1135,8 @@ export function Shell({
   const lookIn = async (path: string, picked = false) => {
     const chosen = await chooseHome(path);
     if (chosen === null) {
-      const live = bridge.getState().connection;
-      if (picked && !onSavedMachine(live) && live.scopes.includes("owner"))
+      const live = bridge.getState();
+      if (picked && !onSavedMachine(live) && live.connection.scopes.includes("owner"))
         setFolderNote("interrupted");
       return null;
     }
@@ -1107,6 +1252,36 @@ export function Shell({
       readTask(taskKey, true);
     } else if (taskUnread && marker === null) readTask(taskKey, false);
   }, [taskKey, taskUnread, marker, connectedNow, savedView, readTask, conversationVisible]);
+  // The engine leaves a task some window holds open as it is read. The chat left for a result is
+  // held open unseen, so what arrives there marks it unread; going back reads it.
+  const leftChat = leftKey === null ? undefined : state.transcripts[leftKey];
+  const leftNews =
+    leftChat?.status === "ready"
+      ? [
+          leftChat.items.findLast((item) => item.role === "assistant" && item.messageId)?.id,
+          ...[...leftChat.approvals, ...leftChat.questions].map((each) => each.id),
+        ]
+      : null;
+  const newsSeen = useRef<{ key: string; ids: ReadonlySet<string | undefined> } | null>(null);
+  const newsNow = leftNews && JSON.stringify(leftNews);
+  useEffect(() => {
+    if (leftKey === null) newsSeen.current = null;
+    if (leftKey === null || newsNow === null) return;
+    const ids = JSON.parse(newsNow) as (string | undefined)[];
+    const seen = newsSeen.current;
+    newsSeen.current = { key: leftKey, ids: new Set(ids) };
+    if (seen?.key !== leftKey || ids.every((id) => seen.ids.has(id))) return;
+    // In a routine's run it is on the screen.
+    const { connection } = bridge.getState();
+    if (leftKey === previewKey || !connection.canOperate) return;
+    void send({
+      type: "markTask",
+      key: leftKey,
+      unread: true,
+      opened: false,
+      stamp: gatewayStamp(connection),
+    }).catch(() => {});
+  }, [leftKey, previewKey, newsNow, send, bridge]);
   const visibleRef = useRef(conversationVisible);
   useEffect(() => {
     visibleRef.current = conversationVisible;
@@ -1291,10 +1466,16 @@ export function Shell({
   const leaveSettings = () => {
     requestAnimationFrame(() => {
       if (document.activeElement && document.activeElement !== document.body) return;
-      (
-        document.querySelector<HTMLElement>(".composer-input") ??
-        document.querySelector<HTMLElement>(".conversation h1")
-      )?.focus();
+      // The first of these on screen: in one pane the chat can be there but hidden.
+      [
+        ".composer-input",
+        ".conversation h1",
+        // The card in the chat's place: its title, so a key still being typed presses nothing.
+        ".other-screen .settings-card-title[tabindex]",
+      ]
+        .map((each) => document.querySelector<HTMLElement>(each))
+        .find(canFocus)
+        ?.focus();
     });
     closeSettingsNow.current?.();
   };
@@ -1327,9 +1508,11 @@ export function Shell({
   const briefShell = useMemo<BriefShell>(
     () => ({
       openRoutine: (routine) => openRoutineNow.current(routine),
-      shownTask: () => shown.current,
+      closeTask: (key) => {
+        if (shown.current !== key) doneWith(key);
+      },
     }),
-    [],
+    [doneWith],
   );
   useEffect(() => {
     if (!routinesLinkRef) return;
@@ -1411,6 +1594,7 @@ export function Shell({
   );
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
+  const chatShown = !routinesOpen && !settingsShown && (!onePane || view === "detail");
   const openFromSearch = useCallback(
     (target: SearchTarget, term = "", pressed = true) => {
       setSearchTerm(term);
@@ -1454,13 +1638,41 @@ export function Shell({
         setPanel(true);
         return;
       }
+      if (target.kind === "message") {
+        // Where the reader is, read before the chat changes. From a result whose way back still
+        // shows, it stays the one from before it; from a screen that is no chat, there is none.
+        const scroller = mainRef.current?.querySelector<HTMLElement>(".transcript");
+        const from =
+          chatShown && !agentsPageOpen && bot && task && scroller
+            ? {
+                botId: bot.id,
+                task,
+                listed: (state.tasksByBot[bot.id] ?? []).some((each) => each.key === task.key),
+                place: placeIn(scroller),
+              }
+            : null;
+        setLeft(
+          (now) =>
+            from && { ...(now?.at === from.task.key ? now : from), at: target.key, shown: false },
+        );
+      }
       // Settings closes with no focus of its own a frame later: focus is given below, in the press.
       if (settingsShown) closeSettingsNow.current?.();
       if (target.kind === "bot") selection.selectBot(target.botId);
       else selection.selectTask(target.botId, target.key);
       if (target.kind === "message") {
-        setLanded({ key: target.key, messageId: target.messageId, shown: false });
-        setReveal({ key: target.key, messageId: target.messageId, said: target.said });
+        setLanded({
+          key: target.key,
+          messageId: target.messageId,
+          term: term.trim(),
+          shown: false,
+        });
+        setReveal({
+          key: target.key,
+          messageId: target.messageId,
+          said: target.said,
+          term: term.trim(),
+        });
         // As a drawer Work closes, so the message can be seen.
         if (drawerOpen) {
           keepFocus.current = true;
@@ -1500,7 +1712,11 @@ export function Shell({
       drawerOpen,
       setPanel,
       state.routines,
-      bot?.id,
+      state.tasksByBot,
+      bot,
+      task,
+      chatShown,
+      agentsPageOpen,
       setWorkTab,
     ],
   );
@@ -1510,8 +1726,8 @@ export function Shell({
   useEffect(() => {
     shownTranscript.current = transcript;
   });
-  /** The element a search hit landed on, ringed while its chat is shown. */
-  const foundElementRef = useRef<HTMLElement | null>(null);
+  /** Ends the ring and the marks on what a search hit landed on, there while its chat is shown. */
+  const endFound = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!revealReady || !reveal) return;
     const still = stillOnMachine;
@@ -1524,14 +1740,18 @@ export function Shell({
       const unit = main && foundElement(main, shownTranscript.current, reveal.messageId);
       const scroller = main?.querySelector(".transcript");
       if (unit && scroller) {
+        // One item at a time: what an earlier result landed on in this chat keeps no ring.
+        endFound.current?.();
+        endFound.current = null;
         openFoldsAround(unit);
         // Kept clear of the header as it is brought into view (search.css), ringed only where the
         // ring sits on it whole.
         const ring = ringTarget(unit);
         unit.dataset.found = ring ? "ring" : "";
         if (ring) ring.dataset.foundRing = "";
-        // With room above and below it: centred when it fits in the chat, else at its top.
-        landOn(unit);
+        // With room above and below it: centred when it fits in the chat, else at its top, or at
+        // the first of the words searched for when they are further down.
+        landOn(unit, foundWords(unit, reveal.term)[0]);
       }
       if (!unit || !scroller || !onScreen(unit, scroller)) {
         if (unit) unfound(unit);
@@ -1546,7 +1766,11 @@ export function Shell({
       setReveal(null);
       // On screen, and ringed while its chat is shown. A call's line has a ring on its words. The
       // landing only scrolls and rings: it never moves focus, which the person may have moved.
-      foundElementRef.current = unit;
+      const unmark = markWords(unit, reveal.term);
+      endFound.current = () => {
+        unmark();
+        unfound(unit);
+      };
       const bubbles = [...unit.querySelectorAll<HTMLElement>(".call-line-words")];
       for (const bubble of bubbles) {
         bubble.classList.remove("search-hit");
@@ -1576,7 +1800,6 @@ export function Shell({
 
   // The mark stays while its chat is the one shown: another chat, Routines, Settings or the list
   // opened after it ends it, and coming back shows none.
-  const chatShown = !routinesOpen && !settingsShown && (!onePane || view === "detail");
   useEffect(() => {
     if (!landed || taskKey === null) return;
     if (landed.key === taskKey && chatShown) {
@@ -1589,10 +1812,101 @@ export function Shell({
     ringed === null || transcript?.status !== "ready" || itemOf(transcript, ringed) !== undefined;
   useEffect(() => {
     if (ringed !== null && itemHeld) return;
-    const element = foundElementRef.current;
-    if (element) unfound(element);
-    foundElementRef.current = null;
+    endFound.current?.();
+    endFound.current = null;
   }, [ringed, itemHeld]);
+
+  // A newer message that says what was searched for, told under the one found (`NewerNote`). Read
+  // once that one is ringed, and again as a message is kept or a reply starts or ends, never on
+  // each word of a reply still arriving.
+  const [mention, setMention] = useState<ReturnType<typeof newerMention>>(null);
+  const foundTerm = ringed !== null && landed ? landed.term : null;
+  const revealing = reveal !== null;
+  const messagesKept = useMemo(
+    () =>
+      foundTerm === null
+        ? null
+        : `${(transcript?.items ?? []).reduce((sum, item) => sum + item.blocks.length + 1, 0)} ${transcript?.live?.runId ?? ""}`,
+    [foundTerm, transcript?.items, transcript?.live?.runId],
+  );
+  useEffect(() => {
+    if (ringed === null || foundTerm === null || revealing) return setMention(null);
+    const frame = requestAnimationFrame(() => {
+      const main = mainRef.current;
+      const scroller = main?.querySelector(".transcript");
+      const found = main && foundElement(main, shownTranscript.current, ringed);
+      setMention(
+        scroller && found
+          ? newerMention(scroller, shownTranscript.current, found, foundTerm)
+          : null,
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ringed, foundTerm, revealing, messagesKept]);
+  const newer = useMemo<Newer | null>(
+    () =>
+      mention &&
+      landed && {
+        at: mention.at,
+        term: landed.term,
+        show: () => {
+          setLanded({ ...landed, messageId: mention.to });
+          setReveal({
+            key: landed.key,
+            messageId: mention.to,
+            said: NEWER_WORDS.shown,
+            term: landed.term,
+          });
+          // The line goes with the press: the chat takes focus in it.
+          const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
+          if (canFocus(shown)) shown.focus({ preventScroll: true });
+        },
+      },
+    [mention, landed],
+  );
+
+  // The way back from a result ends once another chat is opened, or a message is sent in this one.
+  useEffect(() => {
+    if (!left || taskKey === null) return;
+    if (left.at === taskKey) {
+      if (!left.shown) setLeft({ ...left, shown: true });
+    } else if (left.shown) setLeft(null);
+  }, [left, taskKey]);
+  useEffect(() => {
+    const sent = (key: string) => setLeft((now) => (now?.at === key ? null : now));
+    const stops = [onComposerSent(sent), onReadingSent(sent)];
+    return () => stops.forEach((stop) => stop());
+  }, []);
+  const leftBot = left ? selection.listed.find((each) => each.id === left.botId) : undefined;
+  const leftTasks = leftBot && state.tasksByBot[leftBot.id];
+  /** The chat's name now: its bot's for the main one. Undefined once the chat is gone. */
+  const leftName =
+    left && leftBot
+      ? botMainConversation(leftBot.id, leftTasks).key === left.task.key
+        ? leftBot.name
+        : (leftTasks?.find((each) => each.key === left.task.key)?.title ??
+          (left.listed ? undefined : left.task.title))
+      : undefined;
+  const wayBack: WayBack | null =
+    left && leftName !== undefined && left.at === taskKey
+      ? {
+          label: left.at === left.task.key ? WAY_BACK_WORDS.here : WAY_BACK_WORDS.chat(leftName),
+          go: () => {
+            // Where it is drawn, the chat goes back to the place at once; else it opens there.
+            returnTo(left.task.key, left.place);
+            flushSync(() => {
+              setLeft(null);
+              setReveal(null);
+              setLanded(null);
+              if (left.at !== left.task.key)
+                selection.selectTask(left.botId, left.task.key, left.listed ? null : left.task);
+            });
+            // Within the press, never later: the chat takes focus, and its unsent words stay.
+            const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
+            if (canFocus(shown)) shown.focus({ preventScroll: true });
+          },
+        }
+      : null;
 
   // The way between a step and its file (work-pane.md, section 10).
   const runs = transcript?.runs;
@@ -1825,6 +2139,8 @@ export function Shell({
   // OpenClaw updating on this gateway, as the update engine knows it: the strip, the footer and
   // the conversation's announcement say so (#590).
   const updating = state.connection.engine ? null : updatingHere(state);
+  // On the engine, the open bot's machine isn't connected: its chats say so, with nothing to press.
+  const machineAway = awayMachine(state.workMachines, bot?.worksOn);
   const strip =
     granted && connectionStrip?.tone !== "danger"
       ? {
@@ -1834,7 +2150,15 @@ export function Shell({
           action: null,
           countdown: false,
         }
-      : connectionStrip;
+      : (connectionStrip ??
+        (machineAway && {
+          tone: "off" as const,
+          text: WORKS_ON_WORDS.notConnected(machineAway.name),
+          more: WORKS_ON_WORDS.seen(seenWords(machineAway.lastSeenAt)),
+          action: null,
+          countdown: false,
+        }) ??
+        null);
   const catchingUp =
     phase === "dropped" && state.connection.status === "connected" && strip?.tone === "warn";
   // Reading again keeps every hold: closing and opening would not read while another view holds
@@ -1962,15 +2286,14 @@ export function Shell({
     onePane && (settingsShown ? settingsShows === "section" : !cover && view === "detail");
   const aboveComposer = railHidden && !settingsShown && !routines;
   const noticeSlot = railHidden && !aboveComposer;
+  const told = themeNotice.notice;
   const studioNotice = (
     <>
-      {themeNotice.notice && (
-        <RailNoticeLine
-          notice={themeNotice.notice}
-          dismiss={themeNotice.dismiss}
-          onHold={themeNotice.hold}
-        />
-      )}
+      {told &&
+        (told.on === undefined || told.on === state.connection.gatewayId) &&
+        told.still?.() !== false && (
+          <RailNoticeLine notice={told} dismiss={themeNotice.dismiss} onHold={themeNotice.hold} />
+        )}
       <StudioNotice open={() => onOpenSettings("appearance")} />
       <ThemePanelNotice />
     </>
@@ -2124,6 +2447,7 @@ export function Shell({
                 narrow={onePane || layout === "narrow"}
                 phone={onePane}
                 openBot={bot?.id ?? null}
+                onUnsaved={setRoutineUnsaved}
               />
             </PanelBoundary>
           ) : (
@@ -2143,6 +2467,8 @@ export function Shell({
                         confirmations={confirmations}
                         machine={lastVerified}
                         revealing={reveal !== null && reveal.key === taskKey}
+                        newer={newer}
+                        wayBack={wayBack}
                         task={task}
                         bot={bot}
                         taskCount={selection.tasks.length}
@@ -2204,7 +2530,7 @@ export function Shell({
                               }
                             : null
                         }
-                        unsentDraft={task?.isMain ? draftHere(heldDraft, bot?.id, state) : null}
+                        unsentDraft={task?.isMain ? draftHere(heldDrafts, bot?.id, state) : null}
                       />
                     </WorkLinksContext.Provider>
                   </ThreadLinksContext.Provider>
@@ -2332,7 +2658,7 @@ export function Shell({
               const on = setup?.stamp?.gatewayId ?? state.connection.gatewayId;
               const madeBot = { on, botId: id, made: made ?? madeBotOf(id, on, state).made };
               setSetupAsks((held) => askTaken(held, setup ?? null, madeBot));
-              setHeldDraft(unsent ? { draft: unsent, bot: madeBot } : null);
+              if (unsent) setHeldDrafts((held) => draftTaken(held, unsent, madeBot));
               focusCreatedComposer.current = { botId: id, target: firstTarget };
               setNewBot(null);
               if (key) selection.selectTask(id, key);

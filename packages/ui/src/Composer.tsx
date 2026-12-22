@@ -45,10 +45,12 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { useBridge } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector } from "./bridge.tsx";
+import { awayMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
 import { shownStamp } from "./stamp.ts";
+import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { keepFiles, keptFilesOf } from "./kept-files.ts";
 import { holdFiles } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -70,7 +72,7 @@ import {
   placeWords,
   type DictationView,
 } from "./dictation.ts";
-import { DictationBar, DictationNote } from "./Dictation.tsx";
+import { DictationBar, DictationNote, useSpeechOn } from "./Dictation.tsx";
 import {
   composerFor,
   couldNotStart,
@@ -166,27 +168,6 @@ type Attached = {
   /** For a picture over 5 MB, the reduced copy its tile opens larger instead of the file. */
   opened?: string | null;
 };
-
-// Drafts are the person's unsent words: kept per gateway and task for this
-// viewer, in memory and, where the browser allows it, across reloads.
-const drafts = new Map<string, string>();
-export function readDraft(key: string): string {
-  if (drafts.has(key)) return drafts.get(key)!;
-  try {
-    return localStorage.getItem(`clawtrate.draft.${key}`) ?? "";
-  } catch {
-    return "";
-  }
-}
-export function writeDraft(key: string, text: string): void {
-  drafts.set(key, text);
-  try {
-    if (text) localStorage.setItem(`clawtrate.draft.${key}`, text);
-    else localStorage.removeItem(`clawtrate.draft.${key}`);
-  } catch {
-    // Storage may be unavailable; the draft still lives for this page.
-  }
-}
 
 // Beside a draft's words, the keys of the tasks added to it, in order, and nothing else about them:
 // kept the same way and as long as the words.
@@ -589,6 +570,7 @@ export function Composer({
   canAnswer: boolean;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
+  const workMachines = useClawtrateSelector((state) => state.workMachines);
   const bridge = useBridge();
   const holdingId = useId();
   const missingId = useId();
@@ -870,7 +852,8 @@ export function Composer({
   const sendRef = useRef<HTMLButtonElement>(null);
   // Dictate, where the host turns speech into text on this device: the bar stands in for the row
   // until Done puts the words where the caret was, or Discard or Esc drops them. Nothing is sent.
-  const speech = bridge.speech;
+  // Where Dictate is the person's choice, it is offered only while their switch is on.
+  const speech = useSpeechOn(bridge.speech) ? bridge.speech : undefined;
   const [dictating, setDictating] = useState<DictationView>(OFF);
   const doneRef = useRef<HTMLButtonElement>(null);
   const dictatedAt = useRef({ start: 0, end: 0 });
@@ -1058,7 +1041,13 @@ export function Composer({
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent = holdsContent({ text, files, tokens, quotes, linked });
   const ready =
-    !bot.missingFolder && !refused && !uploading && !attaching && holding === null && !engineAway;
+    !bot.missingFolder &&
+    !bot.needsSubscription &&
+    !refused &&
+    !uploading &&
+    !attaching &&
+    holding === null &&
+    !engineAway;
   const canSend = hasContent && ready;
   const refusalReason =
     holding ??
@@ -1095,7 +1084,13 @@ export function Composer({
     pageRequest,
     () =>
       async ({ text: words, replyTo, sendId }) => {
-        if (!connected || bot.missingFolder || holding !== null || submitting.current) {
+        if (
+          !connected ||
+          bot.missingFolder ||
+          bot.needsSubscription ||
+          holding !== null ||
+          submitting.current
+        ) {
           onNotice({
             title: "Couldn't send these edits.",
             reason:
@@ -1128,7 +1123,7 @@ export function Composer({
           submitting.current = false;
         }
       },
-    [connected, bot.missingFolder, holding, onNotice, bridge, taskKey],
+    [connected, bot.missingFolder, bot.needsSubscription, holding, onNotice, bridge, taskKey],
   );
 
   /**
@@ -2122,6 +2117,7 @@ export function Composer({
       <ShelfRow
         key={message.id}
         message={message}
+        waitsFor={awayMachine(workMachines, message.waitsFor)?.name}
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
@@ -2853,6 +2849,7 @@ function isLive(run: Run): boolean {
  */
 export function ShelfRow({
   message,
+  waitsFor,
   taskKey,
   stopping,
   asking,
@@ -2864,6 +2861,8 @@ export function ShelfRow({
   offline = false,
 }: {
   message: OutgoingMessage;
+  /** On the engine, the machine it waits for, while that one isn't connected. */
+  waitsFor?: string | undefined;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
@@ -2971,7 +2970,9 @@ export function ShelfRow({
       : "Sending"
     : held
       ? "Held until you answer"
-      : "Sends when it's done";
+      : waitsFor !== undefined
+        ? WORKS_ON_WORDS.waitingFor(waitsFor)
+        : "Sends when it's done";
   const edit = (
     <button
       type="button"

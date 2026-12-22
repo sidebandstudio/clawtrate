@@ -80,8 +80,8 @@ const write = (folder: string, path: string, text: string | Uint8Array) => {
 function botsOf(record: EngineRecord, root: string) {
   const calls = botCallers({ record, botsRoot: root });
   const reads = botReaders({ record, botsRoot: root });
-  const give = (botId: string, name: string, text: string) =>
-    expect(calls["bot.reference.add"]!({ botId, name, text })).toEqual({ value: {} });
+  const give = (botId: string, name: string, text: string, imported?: true) =>
+    expect(calls["bot.reference.add"]!({ botId, name, text, imported })).toEqual({ value: {} });
   const remove = (botId: string, name: string) =>
     expect(calls["bot.reference.remove"]!({ botId, name })).toEqual({ value: {} });
   const listed = (botId: string) =>
@@ -412,6 +412,43 @@ describe("a copy of a bot and the files the person gave it", () => {
     expect(text).not.toContain("own.txt");
     // Named, never pasted in.
     expect(text).not.toContain("9:15");
+  });
+
+  it("#4289: a copy's file that came with an import still says so, also when the engine stopped before the copy was recorded and the source's was taken back", async () => {
+    const root = tempDir("bots-");
+    const path = recordPath();
+    const first = testRecord(path);
+    const worker = first.startWorker({ handlers: botEffectHandlers(first, root) });
+    commit(first, "bot.create", NOTES);
+    await worker.drain();
+    const bots = botsOf(first, root);
+    bots.give("notes", "trip.txt", TRIP);
+    bots.give("notes", "hotel.md", HOTEL, true);
+    const both = [
+      expect.objectContaining({ name: "hotel.md", imported: true }),
+      expect.not.objectContaining({ imported: true }),
+    ];
+    commit(first, "bot.duplicate", { botId: "notes", name: "Whole" }, "c-whole");
+    await worker.drain();
+    expect(bots.listed("whole")).toEqual(both);
+    await worker.stop();
+
+    commit(first, "bot.duplicate", { botId: "notes", name: "Cut" }, "c-cut");
+    const db = new DatabaseSync(path);
+    const queued = db
+      .prepare("SELECT payload_json FROM effects WHERE kind = 'bot.create' AND status = 'pending'")
+      .all()
+      .map((row) => JSON.parse(String(row.payload_json)) as Record<string, unknown>);
+    db.close();
+    // The folder is renamed into place, and the engine stops before that is recorded.
+    const create = botEffectHandlers(first, root)["bot.create"] as EffectHandler;
+    await create({ id: "e-cut", kind: "bot.create", payload: queued[0] } as never);
+    bots.remove("notes", "hotel.md");
+    first.close();
+
+    const second = testRecord(path, { newId: randomUUID });
+    await second.startWorker({ handlers: botEffectHandlers(second, root) }).drain();
+    expect(botsOf(second, root).listed("cut")).toEqual(both);
   });
 
   it.each([

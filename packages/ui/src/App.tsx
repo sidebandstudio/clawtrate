@@ -223,13 +223,11 @@ export function App({
         ? "shell"
         : screenFor(state);
   // The other computer's bots aren't there to show: they are loading, or it let this one go. Of
-  // another version: the connection screen says so instead.
-  const otherScreen =
-    !state.botHomes?.length &&
-    onOther !== null &&
-    onOther !== "bots" &&
-    onOther !== "mismatch" &&
-    !mismatch;
+  // another version: the connection screen says so instead. With the other computers' bots listed,
+  // only one that let this one go has its card in the chat's place: no try brings its bots back.
+  const otherScreen = state.botHomes?.length
+    ? onOther === "ended"
+    : onOther !== null && onOther !== "bots" && onOther !== "mismatch" && !mismatch;
   // When one screen replaces another and takes focus with it, focus the first
   // control of the new one. Not on launch: nothing had focus to lose. The other
   // computer's cover is the shell's: focus stays through its wait.
@@ -337,9 +335,7 @@ export function App({
               {drawn === "shell" ? (
                 <ShellContexts openClaw={openOpenClawUpdates} openSettings={openSettings}>
                   <Shell
-                    // While the other computer's bots aren't there to show, the app's frame stays
-                    // with none listed, and the card where a chat would be.
-                    state={otherScreen ? { ...state, bots: [], tasksByBot: {} } : state}
+                    state={state}
                     {...(otherScreen
                       ? {
                           cover: (

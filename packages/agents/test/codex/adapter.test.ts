@@ -181,10 +181,11 @@ describe("the Codex adapter", () => {
   });
 
   it("#2531: says so when Codex refuses a stop asked before the turn started", async () => {
-    const refused = readRecording("turn_interrupt/codex_transcript.ndjson").replace(
+    const [before] = readRecording("turn_interrupt/codex_transcript.ndjson").split(
       '{"id":7,"result":{}}',
-      '{"id":7,"error":{"code":-32600,"message":"no turn to interrupt"}}',
     );
+    // Codex goes on with the turn: nothing after its refusal says the turn ended.
+    const refused = `${before}{"id":7,"error":{"code":-32600,"message":"no turn to interrupt"}}}\n`;
     const withoutPolicy = (frame: unknown) => {
       const copy = normalize(frame) as { method?: string; params?: Record<string, unknown> };
       if (copy.method === "turn/start") {

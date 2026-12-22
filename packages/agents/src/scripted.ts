@@ -22,6 +22,7 @@ import type {
   TurnFailure,
   ToolServer,
   TurnInput,
+  UsageEvent,
   WorkItemEvent,
   WorkItemKind,
   WorkItemStatus,
@@ -66,11 +67,17 @@ export type ScriptStep =
       readonly options?: readonly RequestOption[];
       readonly action?: RequestAction;
       readonly itemId?: string;
+      /** The whole text the prompt shows the first words of (`RequestEvent.text`). */
+      readonly text?: string;
+      readonly textCut?: true;
+      readonly ownerOnly?: true;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
   /** Reports limits, as a program does when it learns them. */
   | { readonly type: "limits"; readonly limits: AgentLimits }
+  /** Says what was used so far, as a program does once a call to its model came back. */
+  | ({ readonly type: "usage" } & Pick<UsageEvent, "of" | "count" | "atLeast" | "covers">)
   /** Reports what it offers by name, as a program does when it learns it or it changes. */
   | { readonly type: "commands"; readonly commands: readonly AgentCommand[] }
   /** Says the tools the session has, by the program's names (`ToolsEvent`). */
@@ -347,7 +354,7 @@ class ScriptedSession implements AgentSession {
         } as const;
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
-        const { id, kind, prompt, options = [], action, itemId } = step;
+        const { id, kind, prompt, options = [], action, itemId, text, textCut, ownerOnly } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -358,6 +365,9 @@ class ScriptedSession implements AgentSession {
           status: "open",
           ...(action === undefined ? {} : { action }),
           ...(itemId === undefined ? {} : { itemId }),
+          ...(text === undefined ? {} : { text }),
+          ...(textCut === undefined ? {} : { textCut }),
+          ...(ownerOnly === undefined ? {} : { ownerOnly }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<void>((resolve) => (turn.wake = resolve));
@@ -366,6 +376,8 @@ class ScriptedSession implements AgentSession {
         turn.wake = null;
       } else if (step.type === "limits") {
         this.#emit({ type: "limits", limits: step.limits });
+      } else if (step.type === "usage") {
+        this.#emitFor(turn, { ...step, turnId: turn.id });
       } else if (step.type === "commands") {
         this.#emit({ type: "commands", commands: step.commands });
       } else if (step.type === "tools") {

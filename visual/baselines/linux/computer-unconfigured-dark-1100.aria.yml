@@ -76,6 +76,8 @@
         - text: ", then choose"
         - code: Add a library
         - text: if it asks twice.
+    - link "example.org":
+      - /url: https://example.org/library/help
     - 'region "Juniper asks: Sign in to your library account, then hand the browser back."':
       - heading "Sign in to your library account, then hand the browser back." [level=2]
       - button "Dismiss Juniper's question"

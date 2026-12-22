@@ -1,0 +1,389 @@
+// What a bot's request to use this Mac shows once the person allows it, while the engine checks the
+// app on the Mac. The transcript is the engine client's fold of an engine request and what became
+// of it; the conversation draws it as it would on the desktop. Every name and text is invented.
+import { createRequire } from "node:module";
+import { createElement } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  initialState,
+  type Bot,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type ConnectionStatus,
+  type HostInfo,
+  type Task,
+} from "@clawtrate/core";
+import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
+import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
+
+type Node = { type: string; props: Record<string, unknown> };
+type Instance = Node & { findAll(test: (node: Node) => boolean): Instance[] };
+type Renderer = { root: Instance; update(element: unknown): void; unmount(): void };
+const { create, act } = createRequire(import.meta.url)(
+  "../../../apps/mobile/node_modules/react-test-renderer",
+) as {
+  create(element: unknown, options: { createNodeMock(element: Node): unknown }): Renderer;
+  act(work: () => Promise<void> | void): Promise<void>;
+};
+
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: unknown) => children,
+}));
+vi.mock("../src/preferences.ts", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  useShowCommands: () => [false, () => {}],
+  useShowThinking: () => [false, () => {}],
+}));
+vi.mock("../src/task-model.ts", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  useModelChanges: () => [],
+  useRunEffortsVersion: () => 0,
+}));
+vi.mock("../src/actions/view-state.ts", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  useView: (_task: string, _key: string, fallback: unknown) => [fallback, () => {}],
+}));
+const element = () => ({
+  style: {},
+  dataset: {},
+  setAttribute() {},
+  removeAttribute() {},
+  append() {},
+  appendChild() {},
+  removeChild() {},
+  remove() {},
+  addEventListener() {},
+  removeEventListener() {},
+});
+vi.stubGlobal("window", {
+  addEventListener() {},
+  removeEventListener() {},
+  matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  setTimeout,
+  clearTimeout,
+  requestAnimationFrame: () => 0,
+  cancelAnimationFrame() {},
+});
+const page = {
+  documentElement: element(),
+  body: element(),
+  head: element(),
+  activeElement: null as unknown,
+  createElement: element,
+  getElementById: () => null,
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  addEventListener() {},
+  removeEventListener() {},
+};
+vi.stubGlobal("document", page);
+const { BridgeProvider } = await import("../src/bridge.tsx");
+const { Conversation } = await import("../src/Conversation.tsx");
+
+const info: HostInfo = { kind: "desktop", version: "0.1.0" };
+const otto = { id: "otto", name: "Otto", role: "", status: "working" } as unknown as Bot;
+const task = {
+  key: "t-otto",
+  id: "t-otto",
+  botId: "otto",
+  title: "Notes",
+  kind: "direct",
+  status: "waiting",
+} as unknown as Task;
+
+const READY = "Getting this Mac ready…";
+const request = { turnId: "a", requestId: "computer-1" };
+const action = {
+  kind: "access",
+  computer: "consent",
+  installClawtrate: true,
+  macAccess: "checking",
+};
+
+/** Where the request and its turn stand, after the person's answer. */
+type After =
+  | "asked"
+  | "checking"
+  | "granted"
+  | "closed"
+  | "stopping"
+  | "stopped"
+  | "finished"
+  | "failed"
+  | "restarted"
+  | "not loaded";
+
+/** Otto's turn asking to use this Mac, and what the engine recorded after. */
+function transcript(after: After, reinstall = false) {
+  const event = (sequence: number, kind: string, payload: Record<string, unknown>) => ({
+    taskId: task.key,
+    sequence,
+    occurredAt: 1000 + sequence,
+    kind,
+    payload,
+  });
+  const empty = fromSnapshot({
+    t: "task.snapshot",
+    task,
+    sequence: 0,
+    messages: [],
+    turns: [],
+    requests: [],
+    items: [],
+    earlier: false,
+  } as never);
+  const asked = reinstall ? { ...action, reinstallFor: "Otto" } : action;
+  const events = [
+    event(1, "message.sent", {
+      messageId: "m",
+      role: "person",
+      text: "Write a note in TextEdit",
+      ordinal: 1,
+      startsTurn: "a",
+    }),
+    event(2, "turn.began", { turnId: "a", subscriptionId: "codex" }),
+    event(3, "request.changed", {
+      ...request,
+      kind: "approval",
+      prompt: "Otto wants to use this Mac",
+      action: asked,
+      options: reinstall
+        ? [
+            { id: "allow_once", label: "Allow" },
+            { id: "decline", label: "Stop" },
+          ]
+        : [
+            { id: "allow_once", label: "Allow for this task" },
+            { id: "always_allow", label: "Always allow" },
+          ],
+      status: "open",
+    }),
+  ];
+  if (after !== "asked")
+    events.push(event(4, "request.answered", { ...request, answer: { optionId: "allow_once" } }));
+  if (after === "granted")
+    events.push(
+      event(5, "request.changed", {
+        ...request,
+        status: "answered",
+        action: { ...asked, macAccess: "granted" },
+      }),
+    );
+  if (after === "closed") events.push(event(5, "request.closed", request));
+  if (after === "stopping" || after === "stopped")
+    events.push(event(5, "turn.stopping", { turnId: "a" }));
+  if (after === "stopped") events.push(event(6, "turn.ended", { turnId: "a", status: "stopped" }));
+  if (after === "finished" || after === "failed")
+    events.push(event(5, "turn.ended", { turnId: "a", status: after }));
+  if (after === "restarted")
+    events.push(
+      event(5, "turn.ended", {
+        turnId: "a",
+        status: "stopped",
+        failureKind: "engine-restarted",
+      }),
+    );
+  const record = applyEvents(empty, events as never);
+  return transcriptOf(
+    task.key,
+    after === "not loaded" ? { ...record, turns: [] } : record,
+    1000 + events.length,
+  );
+}
+
+let state: ClawtrateState;
+const sent: unknown[] = [];
+const bridge = {
+  info,
+  getState: () => state,
+  subscribe: () => () => {},
+  send: async () => {},
+  invoke: async (command: unknown) => void sent.push(command),
+} as unknown as ClawtrateBridge;
+
+function view(
+  after: After,
+  {
+    reinstall = false,
+    status = "connected",
+  }: { reinstall?: boolean; status?: ConnectionStatus } = {},
+) {
+  const tr = transcript(after, reinstall);
+  state = {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      status,
+      engine: true,
+      canWrite: true,
+      canApprove: true,
+      canAnswer: true,
+      scopes: ["read", "manage", "operate", "owner"],
+    },
+    discovery: { status: "ready", error: null, detail: null, partial: false, tasksRead: null },
+    bots: [otto],
+    tasksByBot: { otto: [task] },
+    transcripts: { [task.key]: tr },
+  } as ClawtrateState;
+  return createElement(BridgeProvider, {
+    bridge,
+    children: createElement(Conversation, {
+      task,
+      bot: otto,
+      taskCount: 1,
+      discovery: state.discovery,
+      transcript: tr,
+      openError: null,
+      panelOpen: false,
+      onTogglePanel: () => {},
+      onOpenPanel: () => {},
+      onBack: () => {},
+      onReload: () => {},
+      strip: null,
+      refreshNote: false,
+      interactive: true,
+      connection: state.connection,
+      online: status === "connected",
+      current: true,
+      granted: false,
+      machine: "engine-a",
+    }),
+  });
+}
+
+/** A drawn line, as focusing it gives it to the page: the line it was, then the page's focus. */
+type Focused = { element: Node; focus(): void };
+const focusable = (node: Node): Focused | null =>
+  node.type === "p" && node.props.className === "request-ended"
+    ? {
+        element: node,
+        focus() {
+          page.activeElement = this;
+        },
+      }
+    : null;
+
+let tree: Renderer | undefined;
+const show = (element: unknown) =>
+  act(() => {
+    if (tree === undefined) tree = create(element, { createNodeMock: focusable });
+    else tree.update(element);
+  });
+/** The words an element's children say. */
+const words = (node: unknown): string =>
+  typeof node === "string"
+    ? node
+    : Array.isArray(node)
+      ? node.map(words).join(" ")
+      : words((node as { props?: { children?: unknown } } | null)?.props?.children ?? "");
+/** The card's status lines, as drawn. */
+const lines = () =>
+  tree!.root.findAll(
+    (node) => node.type === "p" && node.props.className === "request-ended",
+  ) as Array<Instance & { _fiber: object & { alternate: object | null } }>;
+/** The card's status lines, each by its words. */
+const shown = () => lines().map((line) => words(line));
+/**
+ * Whether two drawings of a line are the one element, its words changed in place: React keeps an
+ * element across commits as a fiber and its alternate, and gives one drawn again a new fiber.
+ */
+const same = (a: ReturnType<typeof lines>[number], b: ReturnType<typeof lines>[number]) =>
+  a._fiber === b._fiber || a._fiber === b._fiber.alternate;
+/** Every element on the page whose own words are `text`. */
+const saying = (text: string) =>
+  tree!.root.findAll(
+    (node) =>
+      typeof node.type === "string" &&
+      (node.props.children === text ||
+        (Array.isArray(node.props.children) && node.props.children.includes(text))),
+  );
+
+afterEach(async () => {
+  if (tree) await act(() => tree!.unmount());
+  tree = undefined;
+  page.activeElement = null;
+  sent.length = 0;
+});
+
+describe("a bot allowed to use this Mac, while the engine checks it", () => {
+  for (const end of ["granted", "closed"] as const) {
+    it(`#4292: the line says the Mac is getting ready from the answer until the engine ${end === "granted" ? "records the access" : "closes the card"}, as one status line said once`, async () => {
+      await show(view("asked"));
+      expect(shown()).toEqual([]);
+
+      await show(view("checking"));
+      expect(shown()).toEqual([READY]);
+      const [line] = lines();
+      expect(line!.props.role).toBe("status");
+      expect(saying(READY)).toHaveLength(1);
+
+      await show(view(end));
+      expect(shown()).toEqual([
+        end === "granted" ? "Mac access allowed for this task" : "Mac access closed",
+      ]);
+      // The same element changed its words: one live region, each line announced once.
+      expect(same(lines()[0]!, line!)).toBe(true);
+      expect(saying(READY)).toHaveLength(0);
+    });
+  }
+
+  it("#4292: focus that was in the card goes to the getting-ready line and stays on it", async () => {
+    await show(view("asked"));
+    const [card] = tree!.root.findAll(
+      (node) => node.type === "section" && node.props["data-testid"] === "approval-card",
+    );
+    const [allow] = card!.findAll(
+      (node) => node.type === "button" && words(node) === "Allow for this task",
+    );
+    page.activeElement = allow;
+    await act(() => (card!.props.onFocus as () => void)());
+    await act(() => (allow!.props.onClick as () => void)());
+    expect(sent).toMatchObject([
+      { type: "resolveApproval", decision: "allow-once", installClawtrate: true },
+    ]);
+
+    await show(view("checking"));
+    const focused = page.activeElement as Focused | null;
+    expect(focused?.element.type).toBe("p");
+    expect(words(focused?.element)).toBe(READY);
+    const [line] = lines();
+
+    // Nothing takes focus from it, and the element that holds it stays as its words change.
+    await show(view("granted"));
+    expect(page.activeElement).toBe(focused);
+    expect(shown()).toEqual(["Mac access allowed for this task"]);
+    expect(same(lines()[0]!, line!)).toBe(true);
+  });
+
+  it("#4292: the getting-ready line never outlives the turn that asked, or the engine", async () => {
+    for (const after of [
+      "stopping",
+      "stopped",
+      "finished",
+      "failed",
+      "restarted",
+      "not loaded",
+    ] as const) {
+      await show(view(after));
+      expect(shown(), after).toEqual([]);
+    }
+    for (const status of ["reconnecting", "connecting"] as const) {
+      await show(view("checking", { status }));
+      expect(shown(), status).toEqual([]);
+    }
+    await show(view("checking"));
+    expect(shown()).toEqual([READY]);
+  });
+
+  it("#4292: a card that installs Clawtrate again says the Mac is getting ready, then that it is installed", async () => {
+    await show(view("checking", { reinstall: true }));
+    expect(shown()).toEqual([READY]);
+    const [line] = lines();
+    await show(view("granted", { reinstall: true }));
+    expect(shown()).toEqual([
+      "Clawtrate is installed on this Mac. Otto can still use it in every task.",
+    ]);
+    expect(same(lines()[0]!, line!)).toBe(true);
+  });
+});

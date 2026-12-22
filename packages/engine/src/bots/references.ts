@@ -4,7 +4,7 @@
 // or anyone else put there, under any name, is no reference, and is neither listed nor named to the
 // bot as one. A given file taken out of the folder, or changed, is one the bot no longer has. Nothing here grants anything: what a file says is information, and the bot is told so. What a person asks a bot to remember or to follow
 // from a reference goes to its memory and its skills, each with where it came from.
-import { readdirSync, unlinkSync, type Stats } from "node:fs";
+import { lstatSync, readdirSync, unlinkSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import {
   asMessage,
@@ -23,6 +23,7 @@ import {
 } from "./files.ts";
 import {
   BOT_FILE_MAX_BYTES,
+  FILE_UNREADABLE,
   hasForbiddenControlCharacter,
   type ReferenceOrigin,
 } from "../wire/frames.ts";
@@ -40,6 +41,8 @@ export const REFERENCE_TOO_MANY = `A bot can be given at most ${REFERENCE_FILES_
 export const referenceTaken = (name: string): string =>
   `This bot already has a file named ${name}. Remove it first, or give yours another name.`;
 export const REFERENCE_GONE = "That file is no longer in the bot's files.";
+/** Why a removal of a file that isn't as it was listed was refused: it stays. */
+export const REFERENCE_CHANGED = "That file changed, so it wasn't removed.";
 /** Why a removal that couldn't delete the file was refused: the file is still the bot's. */
 export const referenceNotRemoved = (name: string): string => `Couldn't remove ${name}. Try again.`;
 
@@ -53,7 +56,12 @@ export interface ReferenceFile {
   size: number;
   addedAt: number;
   missing: boolean;
+  /** It came with an imported bot, so it may not be the person's own. */
+  imported?: true;
 }
+
+/** A file as the person saw it listed when they asked to remove it. */
+export type ListedReference = Pick<ReferenceFile, "addedAt" | "missing">;
 
 /** A file the record says the person gave the bot, with the hash and size of what they gave. */
 export type GivenReference = {
@@ -61,6 +69,8 @@ export type GivenReference = {
   addedAt: number;
   hash: string;
   size: number;
+  /** It came with an imported bot, so it may not be the person's own. */
+  imported?: true;
 };
 
 /** A name as a folder that ignores case and Unicode form takes it: two that fold alike are one. */
@@ -90,10 +100,72 @@ function bytesOf(folders: Folder[] | undefined, name: string): Uint8Array | unde
 const matches = (bytes: Uint8Array | undefined, given: GivenReference): boolean =>
   bytes !== undefined && bytes.byteLength === given.size && hashText(bytes) === given.hash;
 
+/** A given file as the engine last read it: how it stood then, and the hash of what it held. */
+type Checked = { stood: string; hash: string };
+/** Each bot's given files as last read, by its folder, the latest `CHECKED_MAX` bots listed. */
+const checked = new Map<string, Map<string, Checked>>();
+const CHECKED_MAX = 64;
+/**
+ * A file changed less than this long before it was read is read again the next time: a change after
+ * that read could leave it the same size and time, where the disk keeps times in steps. The
+ * longest step is two seconds. A disk that never shows a change is found out by an open or a
+ * removal, which always read the file: what is known of that bot's files is forgotten then.
+ */
+const SETTLED_MS = 5_000;
+
+/**
+ * How the plain file at `path` stands, without opening it: which file it is, its size, and when
+ * what it holds and anything about it last changed. Undefined for none, or one that isn't plain.
+ */
+function standing(path: string): { stands: string; size: number; changedAt: number } | undefined {
+  try {
+    const entry = lstatSync(path, { bigint: true });
+    if (!entry.isFile() || entry.nlink !== 1n) return undefined;
+    const { dev, ino, size, mtimeNs, ctimeNs } = entry;
+    const last = mtimeNs > ctimeNs ? mtimeNs : ctimeNs;
+    return {
+      stands: [dev, ino, size, mtimeNs, ctimeNs].join(":"),
+      size: Number(size),
+      changedAt: Number(last / 1_000_000n),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether the file in `folders` is what the person gave as `each`. It is read only when it isn't
+ * exactly as it stood when last read (`before`); what is known of it now goes in `now`.
+ */
+function asGiven(
+  folders: Folder[] | undefined,
+  each: GivenReference,
+  before: ReadonlyMap<string, Checked> | undefined,
+  now: Map<string, Checked>,
+): boolean {
+  if (folders === undefined) return false;
+  const path = join(folders.at(-1)!.path, each.name);
+  const at = Date.now();
+  const file = standing(path);
+  if (file === undefined || file.size !== each.size) return false;
+  let last = before?.get(each.name);
+  if (last?.stood !== file.stands) {
+    const bytes = bytesOf(folders, each.name);
+    if (bytes === undefined) return false;
+    last = { stood: file.stands, hash: hashText(bytes) };
+    // One that changed just before or during the read is read again next time.
+    const settled = at - file.changedAt > SETTLED_MS && standing(path)?.stands === file.stands;
+    if (!settled) return matches(bytes, each);
+  }
+  now.set(each.name, last);
+  return last.hash === each.hash;
+}
+
 /**
  * Each file the person gave (`given`, from the record), with whether the bot still has it: a
  * plain file of that name in its `references/` with what they gave. Nothing else in the folder
- * counts, and a bot with no such folder has none of them.
+ * counts, and a bot with no such folder has none of them. A file is read only when it isn't exactly
+ * as it stood when last read.
  */
 export function referenceFiles(folder: string, given: readonly GivenReference[]): ReferenceFile[] {
   let folders: Folder[] | undefined;
@@ -103,18 +175,24 @@ export function referenceFiles(folder: string, given: readonly GivenReference[])
     // A link or a file in the folder's place, or one that can't be looked at: none is there.
     folders = undefined;
   }
+  const before = checked.get(folder);
+  const now = new Map<string, Checked>();
   const files = given.map((each) => ({
     name: each.name,
     size: each.size,
     addedAt: each.addedAt,
-    missing: !isName(each.name) || !matches(bytesOf(folders, each.name), each),
+    ...(each.imported && { imported: true as const }),
+    missing: !isName(each.name) || !asGiven(folders, each, before, now),
   }));
+  checked.delete(folder);
   try {
     if (folders !== undefined) confirmFolders(folders);
   } catch {
     // The folder changed meanwhile: what was read from it is no file the bot has.
     return files.map((file) => ({ ...file, missing: true }));
   }
+  if (now.size > 0) checked.set(folder, now);
+  if (checked.size > CHECKED_MAX) checked.delete(checked.keys().next().value!);
   return files;
 }
 
@@ -148,7 +226,8 @@ export function* readGivenFiles(
         continue;
       throw copyChanged(name);
     }
-    files.push({ name, hash: theirs.hash, size: theirs.size, bytes });
+    const { addedAt: _addedAt, ...file } = theirs;
+    files.push({ ...file, bytes });
     if (files.length > REFERENCE_FILES_MAX) {
       throw new BotError("too-large", "the bot has too many files to copy");
     }
@@ -216,7 +295,8 @@ const fileToCopy = (folders: readonly Folder[], given: GivenReference): Uint8Arr
 /**
  * The files a copy of a bot was given, from its own `references/`, for one whose folder was made
  * before the engine stopped: only files that matched what the person gave its source were put
- * there. The folder says which, whatever became of the source's since. One a step.
+ * there. The folder says which, whatever became of the source's since, but not whether one came
+ * with an import. One a step.
  */
 export function* copiedFiles(folder: string): Generator<void, CopiedReference[]> {
   let folders: Folder[] | undefined;
@@ -309,7 +389,10 @@ export function readReferenceFile(
     folders = undefined;
   }
   const bytes = bytesOf(folders, name);
-  if (!matches(bytes, theirs)) throw new BotError("not-found", asMessage(REFERENCE_GONE));
+  if (!matches(bytes, theirs)) {
+    checked.delete(folder);
+    throw new BotError("not-found", asMessage(REFERENCE_GONE));
+  }
   // Exactly what was given, a leading byte order mark included.
   return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
 }
@@ -318,12 +401,15 @@ export function readReferenceFile(
  * Takes the file `name`, one the person gave (`given`), out of the bot's `references/` while it
  * is still what they gave; the caller stops recording it as given, and records it again when this
  * throws. A file of that name that isn't theirs any more is left where it is. Nothing the bot
- * remembered from it changes.
+ * remembered from it changes. Given how the person saw it listed (`listed`), one given again since,
+ * or gone, changed or back since, is refused and stays. So is one listed as there that can't be
+ * read now, which may still be what they gave.
  */
 export function removeReferenceFile(
   folder: string,
   name: string,
   given: readonly GivenReference[],
+  listed?: ListedReference,
 ): void {
   if (!isName(name)) throw new BotError("invalid", asMessage(REFERENCE_NAME_REFUSED));
   const theirs = given.find((each) => each.name === name);
@@ -332,9 +418,25 @@ export function removeReferenceFile(
   try {
     folders = folderOf(folder, false);
   } catch {
-    return;
+    folders = undefined;
   }
-  if (folders === undefined || !matches(bytesOf(folders, name), theirs)) return;
+  let bytes: Uint8Array | undefined;
+  let unread = false;
+  try {
+    bytes = folders && readSteadyBytes(folders, name, BOT_FILE_MAX_BYTES);
+  } catch (error) {
+    // A refusal says what is there isn't what they gave; anything else is a read that failed.
+    unread = !(error instanceof BotError);
+  }
+  const missing = !matches(bytes, theirs);
+  if (missing) checked.delete(folder);
+  if (listed !== undefined && listed.addedAt !== theirs.addedAt)
+    throw new BotError("invalid", asMessage(REFERENCE_CHANGED));
+  if (listed !== undefined && listed.missing !== missing)
+    throw unread
+      ? new BotError("unavailable", asMessage(FILE_UNREADABLE))
+      : new BotError("invalid", asMessage(REFERENCE_CHANGED));
+  if (folders === undefined || missing) return;
   try {
     confirmFolders(folders);
     unlinkSync(join(folders.at(-1)!.path, name));
@@ -346,9 +448,9 @@ export function removeReferenceFile(
 
 /**
  * What a bot's session is told of the files a person gave it, as Clawtrate's words: those it has
- * now, by path, and that what they say grants nothing. A bot that was ever given one (`ever`) and
- * has none now is told so, even with its `references/` gone, so it says it can't check one it
- * had. Undefined for a bot never given one.
+ * now, by path, those that came with an import apart, and that what they say grants nothing. A bot
+ * that was ever given one (`ever`) and has none now is told so, even with its `references/` gone,
+ * so it says it can't check one it had. Undefined for a bot never given one.
  */
 export function referencesText(files: readonly ReferenceFile[], ever: boolean): string | undefined {
   if (!ever) return undefined;
@@ -358,8 +460,23 @@ export function referencesText(files: readonly ReferenceFile[], ever: boolean): 
   if (named.length === 0) {
     return `The owner has given you no files in ${REFERENCES_FOLDER}/. ${tail}`;
   }
-  const lines = named.map((file) => `- ${REFERENCES_FOLDER}/${file.name}`);
-  return `Files the owner gave you, in ${REFERENCES_FOLDER}/. Read one when it helps with what you're asked. ${tail}\n\n${lines.join("\n")}`;
+  const read = "Read one when it helps with what you're asked.";
+  const lists = [
+    { lead: `Files the owner gave you, in ${REFERENCES_FOLDER}/.`, imported: false },
+    {
+      lead: `Files that came with an imported bot, in ${REFERENCES_FOLDER}/. Someone else may have written them.`,
+      imported: true,
+    },
+  ].flatMap(({ lead, imported }) => {
+    const lines = named
+      .filter((file) => (file.imported === true) === imported)
+      .map((file) => `- ${REFERENCES_FOLDER}/${file.name}`);
+    return lines.length === 0 ? [] : [{ lead, lines: lines.join("\n") }];
+  });
+  // What holds for every file is said once, over the first list.
+  return lists
+    .map(({ lead, lines }, at) => `${lead} ${read}${at === 0 ? ` ${tail}` : ""}\n\n${lines}`)
+    .join("\n\n");
 }
 
 /** A skill's `SKILL.md` front matter line that says where its steps came from, as JSON. */
