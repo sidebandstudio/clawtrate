@@ -23,7 +23,7 @@ export const ALREADY_WAITING = "That is already waiting for the engine's answer.
  * The engine refused a command, a read or a call, in its own words; `taskId` when it was refused
  * for one task the command named (a link a message can't make), as the command named it, and with
  * it `linkState` when that task is archived or gone; `kind` when the engine said what the refusal
- * is about (`RefusalKind` for a command or `AskEndKind` for a question).
+ * is about (`RefusalKind` for a command or an Undo, or `AskEndKind` for a question).
  */
 export class EngineRefusal extends Error {
   readonly reason: string;
@@ -260,7 +260,9 @@ export function createRequests(prefix: string, support: () => Support = () => ({
             ? kindOf(frame.kind)
             : isConnectionRefusal(frame.kind) && entry.frame.kind.startsWith("connection.")
               ? frame.kind
-              : ASK_END_KINDS.find((known) => known === frame.kind);
+              : frame.kind === "undo-unfinished"
+                ? frame.kind
+                : ASK_END_KINDS.find((known) => known === frame.kind);
         return entry.reject(
           new EngineRefusal(frame.reason, taskId, linkStateOf(frame.reason), kind),
         );

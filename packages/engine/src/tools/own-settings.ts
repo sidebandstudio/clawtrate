@@ -21,6 +21,10 @@ const NOT_READ = "Your settings could not be read. Nothing was changed.";
 const NOT_SAVED = "Your settings could not be saved. Nothing was changed.";
 const CHANGED_WHILE =
   "That setting changed while it was being saved. Nothing was changed. Try again.";
+const NOT_RECORDED = "That change could not be recorded in the chat.";
+const NOT_RECORDED_OR_READ =
+  "That change could not be recorded in the chat, and your settings could not be read to check " +
+  "what they hold now.";
 const NOT_READY = "Your settings can't be changed now. Nothing was changed.";
 const JOB_NOT_READ_BACK = "Your job was saved, but it could not be read back.";
 const INSTRUCTIONS_NOT_READ_BACK = "Your instructions were saved, but they could not be read back.";
@@ -51,13 +55,15 @@ function readBack(context: ToolContext, name: string) {
 /**
  * Writes the setting's file held to what was read, as Settings does, and keeps the change. When the
  * change can't be kept, the earlier text goes back while the file still holds what this wrote: no
- * file before comes back empty, as Undo leaves it. A file changed since is left as it is.
+ * file before comes back empty, as Undo leaves it. A file changed since is left as it is. When the
+ * earlier text can't go back either, `holds` says what the file holds now.
  */
 function writeSetting(
   context: ToolContext,
   setting: Exclude<OwnSetting, "asking">,
   read: { text: string; hash: string | null },
   text: string,
+  holds: (now: { text: string; hash: string | null }) => string,
   job?: string,
 ): void {
   let hash: string;
@@ -86,11 +92,17 @@ function writeSetting(
     writeBotFile(context.botsRoot, context.botId, SETTING_FILES[setting], read.text, hash);
   } catch (error) {
     if (error instanceof BotError && error.code === "changed") refuse(CHANGED_WHILE);
-    // Still what this wrote, with no line to undo it: the read-back says what it holds.
-    return;
+    const now = readBack(context, SETTING_FILES[setting]);
+    refuse(now === undefined ? NOT_RECORDED_OR_READ : `${NOT_RECORDED} ${holds(now)}`);
   }
   refuse(NOT_SAVED);
 }
+
+/** What the job is, read back. */
+const jobSaid = (now: { text: string; hash: string | null }): string => {
+  const job = jobOf(now);
+  return job === null ? "Your job is not set now." : `Your job is now: ${job}`;
+};
 
 export const setJob = defineTool({
   name: "set_job",
@@ -120,13 +132,21 @@ export const setJob = defineTool({
       );
     }
     if (current === job) return `Your job is already: ${job}`;
-    writeSetting(context, "job", read, `${job}\n`, job);
+    writeSetting(context, "job", read, `${job}\n`, jobSaid, job);
     const back = readBack(context, SETTING_FILES.job);
-    if (back === undefined) return JOB_NOT_READ_BACK;
-    const now = jobOf(back);
-    return now === null ? "Your job is not set now." : `Your job is now: ${now}`;
+    return back === undefined ? JOB_NOT_READ_BACK : jobSaid(back);
   },
 });
+
+/** What the instructions hold, read back after `text` was given. */
+const instructionsSaid = (now: { text: string }, text: string): string => {
+  if (now.text !== text) {
+    return "Your instructions now read differently from what you gave. Read your AGENTS.md.";
+  }
+  if (text === "") return "Your instructions are empty now.";
+  const lines = text.replace(/\n$/, "").split("\n").length;
+  return `Your instructions are saved: ${lines} ${lines === 1 ? "line" : "lines"}, as you gave them.`;
+};
 
 export const setInstructions = defineTool({
   name: "set_instructions",
@@ -143,8 +163,10 @@ export const setInstructions = defineTool({
           "empty to clear them.",
       ),
   },
-  run({ text }, context) {
+  run({ text: given }, context) {
     ready(context);
+    // A byte order mark some editors put first is no part of the text, and a read leaves it out.
+    const text = given.replace(/^\ufeff+/, "");
     if (Buffer.byteLength(text) > MAX_INSTRUCTIONS_BYTES) {
       return refuse("Those instructions are too long to save. Shorten them. Nothing was changed.");
     }
@@ -155,18 +177,9 @@ export const setInstructions = defineTool({
         ? "Your instructions are already empty."
         : "Your instructions are already that text.";
     }
-    writeSetting(context, "instructions", read, text);
+    writeSetting(context, "instructions", read, text, (now) => instructionsSaid(now, text));
     const now = readBack(context, SETTING_FILES.instructions);
-    if (now === undefined) return INSTRUCTIONS_NOT_READ_BACK;
-    if (text === "") {
-      return now.text === ""
-        ? "Your instructions are empty now."
-        : "Your instructions now read differently from what you gave. Read your AGENTS.md.";
-    }
-    const lines = now.text === "" ? 0 : now.text.replace(/\n$/, "").split("\n").length;
-    return now.text === text
-      ? `Your instructions are saved: ${lines} ${lines === 1 ? "line" : "lines"}, as you gave them.`
-      : "Your instructions now read differently from what you gave. Read your AGENTS.md.";
+    return now === undefined ? INSTRUCTIONS_NOT_READ_BACK : instructionsSaid(now, text);
   },
 });
 

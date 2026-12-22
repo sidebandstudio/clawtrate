@@ -15,12 +15,14 @@ import {
   missingFolderWords,
   NOT_OFFERED_LINE,
   NOT_ONE_LINE,
+  SETTING_UNDO_UNFINISHED,
   type BotCommand,
   type BotCommands,
   type BotReferences,
   type ContextPart,
   type ReferenceOrigin,
   type FolderFilePiece,
+  type RefusalKind,
   type TaskChangedFile,
   type TurnContext,
 } from "../wire/frames.ts";
@@ -60,7 +62,7 @@ import {
 import { worksElsewhere } from "./bot.ts";
 import { asMessage, BotError } from "./files.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
-import { undoSetting } from "./own-settings.ts";
+import { undoSetting, UndoUnfinished } from "./own-settings.ts";
 import { addSkill, removeSkill, restoreSkill } from "./skill-edits.ts";
 import { splitSkill } from "./skill-file.ts";
 import { isSkillName } from "./skills.ts";
@@ -427,7 +429,9 @@ export const isReady = (record: EngineRecord, botId: string): boolean =>
   record.view((state) => state.bot(botId)?.status === "ready");
 
 /** Answers one direct request, a read or a call, at once: its value, or why it was refused. */
-export type DirectRequest = (payload: Payload) => { value: unknown } | { refused: string };
+export type DirectRequest = (
+  payload: Payload,
+) => { value: unknown } | { refused: string; kind?: RefusalKind };
 
 /** The one reason given for a bot that cannot be read or written, whatever is on disk. */
 const NO_SUCH_BOT = "No such bot.";
@@ -468,7 +472,10 @@ function aboutReadyBot(
 }
 
 /** Why the file work refused, as a request's answer; any other failure is thrown again. */
-function refusalOf(error: unknown): { refused: string } {
+function refusalOf(error: unknown): { refused: string; kind?: RefusalKind } {
+  if (error instanceof UndoUnfinished) {
+    return { refused: SETTING_UNDO_UNFINISHED, kind: "undo-unfinished" };
+  }
   if (!(error instanceof BotError)) throw error;
   return { refused: error.code === "changed" ? "stale" : sentence(error.message) };
 }
