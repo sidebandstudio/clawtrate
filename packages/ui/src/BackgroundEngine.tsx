@@ -174,6 +174,19 @@ function useLookOnOpen(engine: BackgroundEngine | undefined) {
 
 const WITHOUT: BackgroundButton = { send: "without", label: W.without };
 
+/** How long the bots may load before Open without them is offered beside it. */
+export const LOADING_LONG_MS = 15_000;
+
+/** Whether `LOADING_LONG_MS` has passed since the cover showed: once, whatever it said since. */
+function useLongSinceShown() {
+  const [long, setLong] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setLong(true), LOADING_LONG_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return long;
+}
+
 function Buttons({
   row,
   pressed,
@@ -285,11 +298,14 @@ export function BackgroundEngineCover({ read }: { read: boolean }) {
   const state = useClawtrateState();
   const engine = state.connection.backgroundEngine;
   useLookOnOpen(engine);
-  const row = backgroundRow(engine, {
+  const long = useLongSinceShown();
+  const told = backgroundRow(engine, {
     read,
     listed: listedOf(state),
     app: bridge.info?.version ?? "",
   });
+  // Loading this long: a way out too, while it goes on loading.
+  const row = long && told?.moving && engine?.app === "on" ? { ...told, without: true } : told;
   const { shown, words, press, pressed } = usePresses(engine, row);
   const title = useRef<HTMLHeadingElement>(null);
   const drawn = shown ?? row;

@@ -480,6 +480,11 @@ div.other-added p {
     display: inline;
   }
 
+  /* Under this Mac's background side's long line, the state starts a line of its own. */
+  .mh-sub.mh-sub-own {
+    display: block;
+  }
+
   .mh-stop {
     display: none;
   }
@@ -498,6 +503,11 @@ div.other-added p {
     white-space: normal;
     /* Lines filled to the end, so a long name's last characters, which tell it apart, still fit. */
     word-break: break-all;
+  }
+
+  /* This computer's name is words, as "This Mac, while Clawtrate is open": broken between them. */
+  .mh-row[data-machine="here"] .settings-card-title {
+    word-break: normal;
   }
 }
 

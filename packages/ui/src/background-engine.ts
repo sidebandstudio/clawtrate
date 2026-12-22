@@ -43,6 +43,8 @@ export const BACKGROUND_WORDS = {
   turnOnSharing: "Turn on sharing and connect",
   noKeychain: "This Mac's keychain isn't available, so the connection can't be saved.",
   connect: "Connect",
+  /** Under a plain Connect, with no reason to tell. */
+  connectLine: "Connect to see its bots here.",
   connectAgain: "Connect again",
   failed: "Couldn't connect. Press Try again.",
   /** Open without them, failed. */
@@ -150,7 +152,7 @@ function offerRow(engine: BackgroundEngine): BackgroundRow {
   if (offer === "no-secure-storage") return row(W.noKeychain, LOOK_AGAIN);
   // No offer: connected by a look, which joins it as a start would. The host takes Connect only
   // for an offer.
-  if (offer === undefined) return row(null, { send: "look", label: W.connect });
+  if (offer === undefined) return row(W.connectLine, { send: "look", label: W.connect });
   if (offer === "sharing-off" || engine.sharing === false)
     return row(W.sharingOff, { send: "connect", sharing: true, label: W.turnOnSharing });
   return row(CONNECTS[offer] ?? null, { send: "connect", sharing: false, label: W.connectAgain });
@@ -203,4 +205,13 @@ export function backgroundFoot(connection: ConnectionState): string | null {
 
 /** Whether a row is the one an open engine with no offer shows: a join is done, or one is offered. */
 export const isBareOffer = (row: BackgroundRow | null) =>
-  row?.kind === "offer" && row.line === null;
+  row?.kind === "offer" && row.line === W.connectLine;
+
+/** The app is on this Mac's background engine, and no other computer's bots are shown. */
+export const onBackground = ({ backgroundEngine: engine, otherComputer }: ConnectionState) =>
+  engine?.app === "on" && !otherComputer?.current;
+/** Its bots are shown and it stopped: only a look helps, at once, as often as one is asked for. */
+export const backgroundStopped = (connection: ConnectionState) =>
+  onBackground(connection) &&
+  connection.status !== "connected" &&
+  connection.backgroundEngine?.state === "stopped";

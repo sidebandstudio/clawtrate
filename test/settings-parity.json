@@ -104,6 +104,7 @@
   "person": [
     "addBotReference",
     "backgroundEngineConnect",
+    "backgroundEngineRemove",
     "backgroundEngineWithout",
     "moveAllow",
     "moveBot",
