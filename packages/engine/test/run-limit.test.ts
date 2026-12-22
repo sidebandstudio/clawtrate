@@ -1,0 +1,684 @@
+// How many runs a bot may have in a day (`turns/run-limit.ts`): what counts, what stops at the
+// limit, and what never does. Each command is committed as the runner, the scheduler and the tools
+// commit it, against the engine's record alone, so every order below is exact.
+import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { CheckIn, CheckInRun, EngineRecord } from "../src/index.ts";
+import { messageBot } from "../src/tools/message-bot.ts";
+import { startTask } from "../src/tools/start-task.ts";
+import type { ToolContext } from "../src/tools/tool.ts";
+import { dayOf } from "../src/turns/run-limit.ts";
+import { MIGRATIONS } from "../src/schema.ts";
+import { commandScope, readScope } from "../src/wire/scopes.ts";
+import { recordAt, recordPath, testRecord } from "./helpers.ts";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+/** Ten in the morning of a day in this computer's own time zone, and that day. */
+const DAY = dayOf(Date.UTC(2026, 11, 7, 12));
+const T0 = DAY.from + 10 * HOUR;
+
+afterEach(() => vi.useRealTimers());
+
+type Started = { taskId: string; turnId: string };
+
+/** A record with two ready bots, Otto and Fern, and a clock the test sets. */
+function engine() {
+  const path = recordPath();
+  let record: EngineRecord = testRecord(path, { newId: randomUUID });
+  const raw = <T>(use: (db: DatabaseSync) => T): T => {
+    const db = new DatabaseSync(path);
+    try {
+      return use(db);
+    } finally {
+      db.close();
+    }
+  };
+  let at = T0;
+  const send = (kind: string, payload: Record<string, unknown>) =>
+    record.commit({ id: randomUUID(), kind, payload, at: ++at });
+  const commit = (kind: string, payload: Record<string, unknown>) => {
+    const result = send(kind, payload);
+    expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
+    return result;
+  };
+  raw((db) => {
+    db.exec("DELETE FROM bots");
+    for (const [id, name] of [
+      ["otto", "Otto"],
+      ["fern", "Fern"],
+    ])
+      db.prepare(
+        `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
+         VALUES (?, ?, 'null', 'codex', 'full', 0, 'ready')`,
+      ).run(id!, name!);
+  });
+  commit("task.main.check", {});
+  const main = (botId = "otto") => record.view((state) => state.mainTask(botId)!.id);
+  const begun = (events: readonly { kind: string; payload: Record<string, unknown> }[]) =>
+    String(events.find((event) => event.kind === "message.sent")?.payload.startsTurn);
+  const begin = (turnId: string) => {
+    commit("turn.begin", { turnId });
+    commit("turn.hand", { turnId });
+  };
+  const end = (turnId: string, more: Record<string, unknown> = {}) =>
+    commit("turn.end", { turnId, status: "finished", ...more });
+  /** A person's message in the bot's main chat, its run going. */
+  const asked = (botId = "otto", taskId = main(botId)): Started => {
+    const turnId = begun(commit("message.send", { taskId, text: "Go" }).events);
+    begin(turnId);
+    return { taskId, turnId };
+  };
+  /** `n` runs of the bot's, each a person's message, done. */
+  const ran = (n: number, botId = "otto") => {
+    for (let i = 0; i < n; i += 1) end(asked(botId).turnId);
+  };
+  const limit = (runsADay: number | null, botId = "otto") =>
+    commit("bot.update", { botId, runsADay });
+  const used = (botId = "otto") => record.view((state) => state.runsBetween(botId, dayOf(at)));
+  const routine = (schedule: Record<string, unknown>, more: Record<string, unknown> = {}) =>
+    (
+      commit("checkin.create", {
+        botId: "otto",
+        name: "Look",
+        text: "Look around.",
+        schedule,
+        ...more,
+      }).events[0]?.payload.checkIn as CheckIn
+    ).id;
+  const checkIn = (id: string) => record.view((state) => state.checkIn(id))!;
+  /** The routine fired as the scheduler does when its time comes; the run it left. */
+  const fire = (id: string): CheckInRun => {
+    const slot = checkIn(id).nextRunAt!;
+    at = Math.max(at, slot);
+    const { events } = commit("checkin.fire", { checkInId: id, slot });
+    return events.find((event) => event.kind === "checkin.ran")?.payload.run as CheckInRun;
+  };
+  /** The routine fired, and its run done. */
+  const fireWhole = (id: string) => {
+    const run = fire(id);
+    expect(run.status).toBe("sent");
+    begin(run.turnId!);
+    end(run.turnId!);
+  };
+  /** What a tool's call of the bot whose run is `from` has. */
+  const tools = (botId: string, from: Started) => {
+    const started = { count: 0 };
+    return {
+      botId,
+      taskId: from.taskId,
+      turnId: from.turnId,
+      record,
+      commit: send,
+      refusal: (kind: string, payload: Record<string, unknown>) =>
+        record.refusal({ id: randomUUID(), kind, payload, at: at + 1 }),
+      startedThisTurn: () => started,
+    } as unknown as ToolContext;
+  };
+  /** The lines in the bot's chats that say its runs are used. */
+  const told = (botId = "otto") =>
+    record
+      .shell()
+      .tasks.filter((task) => task.botId === botId)
+      .flatMap((task) => record.snapshot(task.id).messages)
+      .filter((message) => message.runsUsed !== undefined)
+      .map(({ taskId, role, text, line, runsUsed }) => ({ taskId, role, text, line, runsUsed }));
+  return {
+    path,
+    raw,
+    record: () => record,
+    now: () => at,
+    set: (to: number) => void (at = to),
+    commit,
+    send,
+    main,
+    begun,
+    begin,
+    end,
+    asked,
+    ran,
+    limit,
+    used,
+    routine,
+    checkIn,
+    fire,
+    fireWhole,
+    tools,
+    told,
+    reopen(change?: (db: DatabaseSync) => void) {
+      record.close();
+      if (change) raw(change);
+      record = testRecord(path, { newId: randomUUID });
+    },
+  };
+}
+
+type Engine = ReturnType<typeof engine>;
+
+const HOURLY = { kind: "every", ms: HOUR, anchor: T0 };
+const LINE = (runs: string) =>
+  `Otto has used its ${runs} for today. Routines and other bots can start it again tomorrow.`;
+
+/** The message `from`'s bot sends `botId`, as its tool does: what it answers, or why it can't. */
+const messages = async (e: Engine, from: Started, by: string, bot: string) => {
+  try {
+    const said = await messageBot.run({ bot, message: "Help" }, e.tools(by, from));
+    return typeof said === "string" ? said : said.text;
+  } catch (error) {
+    return (error as Error).message;
+  }
+};
+
+describe("a bot's daily run limit", () => {
+  it("#4319: a day runs from one midnight to the next in its time zone, through short and long days", () => {
+    const newYork = (at: string) => dayOf(Date.parse(at), "America/New_York");
+    // An ordinary day, and its first and last moments.
+    const day = { from: Date.parse("2026-06-10T04:00Z"), to: Date.parse("2026-06-11T04:00Z") };
+    expect(newYork("2026-06-10T15:00Z")).toEqual(day);
+    expect(newYork("2026-06-10T04:00Z")).toEqual(day);
+    expect(newYork("2026-06-11T03:59:59.999Z")).toEqual(day);
+    expect(newYork("2026-06-11T04:00Z").from).toBe(day.to);
+    // 23 hours as the clock goes forward, 25 as it goes back.
+    const spring = { from: Date.parse("2026-03-08T05:00Z"), to: Date.parse("2026-03-09T04:00Z") };
+    expect(newYork("2026-03-08T05:00Z")).toEqual(spring);
+    expect(newYork("2026-03-09T03:59Z")).toEqual(spring);
+    const autumn = { from: Date.parse("2026-11-01T04:00Z"), to: Date.parse("2026-11-02T05:00Z") };
+    expect(newYork("2026-11-01T04:00Z")).toEqual(autumn);
+    expect(newYork("2026-11-02T04:59Z")).toEqual(autumn);
+    // Beirut's clock goes forward at midnight itself: that day starts at one.
+    expect(dayOf(Date.parse("2026-03-29T09:00Z"), "Asia/Beirut")).toEqual({
+      from: Date.parse("2026-03-28T22:00Z"),
+      to: Date.parse("2026-03-29T21:00Z"),
+    });
+  });
+
+  it("#4319: a person sets it with bot.update, 1 to 1,000 or off, off to begin with", () => {
+    const e = engine();
+    const shown = () =>
+      e
+        .record()
+        .shell()
+        .bots.find((bot) => bot.id === "otto")?.runsADay;
+    expect(shown()).toBeNull();
+    e.limit(20);
+    expect(shown()).toBe(20);
+    e.limit(1000);
+    e.limit(null);
+    expect(shown()).toBeNull();
+    for (const runsADay of [0, 1001, 2.5, "20", true]) {
+      expect(e.send("bot.update", { botId: "otto", runsADay }).receipt.error).toBe(
+        "Runs a day is a whole number from 1 to 1000.",
+      );
+    }
+    expect(shown()).toBeNull();
+    expect(commandScope("bot.update")).toBe("manage");
+    expect(readScope("bot.runs")).toBe("read");
+    // The line is the engine's to say.
+    expect(commandScope("bot.runs-used.tell")).toBeUndefined();
+  });
+
+  it("#4319: with no limit, however many runs it had, nothing is stopped", async () => {
+    const e = engine();
+    e.ran(5);
+    const id = e.routine(HOURLY);
+    expect(e.fire(id).status).toBe("sent");
+    expect(await messages(e, e.asked("fern"), "fern", "Otto")).toMatch(/^Started task /);
+    expect(e.told()).toEqual([]);
+  });
+
+  it("#4319: a run counts once its message was given to the agent program, and a waiting one holds a place", () => {
+    const e = engine();
+    const send = () => e.commit("message.send", { taskId: e.main(), text: "Go" });
+    const first = e.begun(send().events);
+    expect(e.used()).toBe(1);
+    e.commit("turn.begin", { turnId: first, canSteer: true });
+    e.commit("turn.hand", { turnId: first });
+    expect(e.used()).toBe(1);
+    // A message that joins it is no run of its own.
+    expect(send().events[0]?.payload.status).toBe("steered");
+    expect(e.used()).toBe(1);
+    e.end(first);
+    // One that waits holds its place before it starts.
+    send();
+    expect(e.used()).toBe(2);
+  });
+
+  it("#4319: one that failed before its message was given counts for nothing; one stopped after does", () => {
+    const e = engine();
+    const task = String(e.commit("task.create", { botId: "otto" }).events[0]?.taskId);
+    const early = e.begun(e.commit("message.send", { taskId: task, text: "Go" }).events);
+    e.commit("turn.begin", { turnId: early });
+    e.end(early, { status: "failed", failureKind: "not-signed-in", failureMessage: "No." });
+    expect(e.used()).toBe(0);
+    e.end(e.asked().turnId, { status: "stopped" });
+    e.end(e.asked().turnId, { status: "failed", failureKind: "other", failureMessage: "No." });
+    expect(e.used()).toBe(2);
+    expect(e.used("fern")).toBe(0);
+  });
+
+  it("#4319: a run the plan's limit stopped counts for nothing, and its retry counts when it starts", () => {
+    const e = engine();
+    const subscriptionId = "codex";
+    const taskId = e.main();
+    const turnId = e.begun(e.commit("message.send", { taskId, text: "Go" }).events);
+    e.commit("turn.begin", { turnId, subscriptionId });
+    e.commit("turn.hand", { turnId });
+    const resetsAt = e.now() + HOUR;
+    const stopped = {
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "No.",
+      resetsAt,
+    };
+    e.end(turnId, stopped);
+    expect(e.used()).toBe(0);
+    e.commit("turn.retry.schedule", { turnId });
+    expect(e.used()).toBe(0);
+    e.set(resetsAt);
+    e.commit("turn.retry", { turnId });
+    expect(e.used()).toBe(1);
+    const retry = e.record().view((state) => state.lastTurn(taskId))!;
+    e.commit("turn.begin", { turnId: retry.id, subscriptionId });
+    e.commit("turn.hand", { turnId: retry.id });
+    e.end(retry.id);
+    expect(e.used()).toBe(1);
+  });
+
+  it("#4319: a run a restart puts back is still the one run", () => {
+    const e = engine();
+    const turnId = e.begun(e.commit("message.send", { taskId: e.main(), text: "Go" }).events);
+    e.commit("turn.begin", { turnId });
+    e.reopen();
+    e.commit("turns.recover", {});
+    expect(e.used()).toBe(1);
+  });
+
+  it("#4319: a run counts on the day it starts: yesterday's is no part of today, one waiting is", () => {
+    const e = engine();
+    e.ran(1);
+    e.set(DAY.to - MINUTE);
+    const over = e.asked();
+    const task = String(e.commit("task.create", { botId: "otto" }).events[0]?.taskId);
+    const waiting = e.begun(e.commit("message.send", { taskId: task, text: "Go" }).events);
+    expect(e.used()).toBe(3);
+    e.set(DAY.to);
+    expect(e.used()).toBe(1);
+    e.begin(waiting);
+    e.end(waiting);
+    // The one that went over midnight stays yesterday's.
+    e.end(over.turnId);
+    expect(e.used()).toBe(1);
+  });
+
+  it("#4319: at its limit a routine's run is skipped, its schedule moves on, and the main chat says so once a day", () => {
+    const e = engine();
+    e.limit(2);
+    const id = e.routine(HOURLY);
+    e.fireWhole(id);
+    e.ran(1);
+    // Used, but nothing was stopped yet.
+    expect(e.told()).toEqual([]);
+    const unread = () => e.record().view((state) => state.mainTask("otto")!.unread);
+    e.commit("task.mark", { taskId: e.main(), unread: true });
+    e.commit("task.mark", { taskId: e.main(), unread: false });
+    expect(unread()).toBe(false);
+    const tasks = e.record().shell().tasks.length;
+    const due = e.checkIn(id).nextRunAt!;
+    expect(e.fire(id)).toMatchObject({
+      status: "skipped-run-limit",
+      reason: "Its bot had used its 2 runs for the day.",
+      taskId: null,
+      turnId: null,
+    });
+    expect(e.checkIn(id)).toMatchObject({
+      enabled: true,
+      nextRunAt: due + HOUR,
+      lastStatus: "skipped-run-limit",
+    });
+    expect(e.record().shell().tasks).toHaveLength(tasks);
+    const line = {
+      taskId: e.main(),
+      role: "system",
+      text: LINE("2 runs"),
+      line: null,
+      runsUsed: 2,
+    };
+    expect(e.told()).toEqual([line]);
+    expect(unread()).toBe(true);
+    // Nothing more that day, from any routine, even in a new main chat.
+    e.fire(id);
+    e.fire(e.routine(HOURLY));
+    e.commit("task.main.new", { botId: "otto" });
+    e.fire(id);
+    expect(e.told()).toEqual([line]);
+    // The next day it runs again, and the line comes again when its runs are used again.
+    e.set(DAY.to + MINUTE);
+    e.fireWhole(id);
+    e.ran(1);
+    expect(e.fire(id).status).toBe("skipped-run-limit");
+    expect(e.told()).toHaveLength(2);
+  });
+
+  it("#4319: another bot's message past the limit is refused before anything is sent, and both sides are told", async () => {
+    const e = engine();
+    e.limit(1);
+    e.ran(1);
+    const from = e.asked("fern");
+    const tasks = e.record().shell().tasks.length;
+    const refused = "Otto has used its 1 run for today. Nothing was sent.";
+    // Before a card asks anyone, where the call then never runs.
+    const asking = { bot: "Otto", message: "Help" };
+    expect(messageBot.refusal!(asking, e.tools("fern", from))).toBe(refused);
+    expect(e.told()).toMatchObject([{ taskId: e.main(), text: LINE("1 run"), runsUsed: 1 }]);
+    expect(await messages(e, from, "fern", "Otto")).toBe(refused);
+    expect(e.record().shell().tasks).toHaveLength(tasks);
+    expect(e.told()).toHaveLength(1);
+    expect(e.told("fern")).toEqual([]);
+  });
+
+  it("#4319: a message refused for another reason says nothing of the limit", async () => {
+    const e = engine();
+    e.limit(1);
+    e.ran(1);
+    e.commit("bot.update", { botId: "otto", closedTo: "all" });
+    const from = e.asked("fern");
+    expect(await messages(e, from, "fern", "Otto")).toBe("You can't message Otto.");
+    expect(e.told()).toEqual([]);
+  });
+
+  it("#4319: a task the bot starts for itself is refused past the limit, but a person's request it hands on runs", () => {
+    const e = engine();
+    e.limit(1);
+    const from = e.asked();
+    const start = (handoff: "background" | "here") => () =>
+      startTask.run({ message: "Sort them", handoff }, e.tools("otto", from));
+    expect(start("background")).toThrow("You have used your 1 run for today. Nothing was started.");
+    expect(e.told()).toHaveLength(1);
+    expect(start("here")).not.toThrow();
+    expect(e.used()).toBe(2);
+  });
+
+  it("#4319: a person's message, Run now and an answer that comes back always run, and count", () => {
+    const e = engine();
+    const id = e.routine(HOURLY);
+    // Otto asks Fern, and its limit is set and used while Fern works.
+    const from = e.asked();
+    const startedBy = { botId: "otto", ...from, tool: "message_bot" };
+    const asked = e.commit("task.start", {
+      botId: "fern",
+      text: "Help",
+      replyBack: true,
+      startedBy,
+    });
+    e.end(from.turnId);
+    e.limit(1);
+    expect(e.used()).toBe(1);
+    const theirs = e.begun(asked.events);
+    e.begin(theirs);
+    e.commit("turn.message", { turnId: theirs, messageId: "reply", text: "Here.", whole: true });
+    e.end(theirs);
+    expect(e.used()).toBe(2);
+    e.commit("checkin.run", { checkInId: id });
+    expect(e.used()).toBe(3);
+    const task = String(e.commit("task.create", { botId: "otto" }).events[0]?.taskId);
+    e.commit("message.send", { taskId: task, text: "Go" });
+    expect(e.used()).toBe(4);
+    expect(e.told()).toEqual([]);
+  });
+
+  it("#4319: of two that want the last place, the first has it before it starts", async () => {
+    const e = engine();
+    e.limit(1);
+    const from = e.asked("fern");
+    expect(await messages(e, from, "fern", "Otto")).toMatch(/^Started task /);
+    expect(await messages(e, from, "fern", "Otto")).toBe(
+      "Otto has used its 1 run for today. Nothing was sent.",
+    );
+    expect(e.fire(e.routine(HOURLY)).status).toBe("skipped-run-limit");
+  });
+
+  it("#4319: a raised limit holds at once and says again when it is used too; a lowered one cuts nothing", () => {
+    const e = engine();
+    e.limit(1);
+    const id = e.routine(HOURLY);
+    const going = e.asked();
+    expect(e.fire(id).status).toBe("skipped-run-limit");
+    e.limit(2);
+    expect(e.fire(id).status).toBe("sent");
+    expect(e.fire(id).status).not.toBe("sent");
+    e.limit(1);
+    const turns = e
+      .record()
+      .shell()
+      .tasks.flatMap((task) => e.record().view((state) => state.activeTurns(task.id)));
+    expect(turns.map((turn) => turn.status).sort()).toEqual(["queued", "running"]);
+    e.end(going.turnId);
+    e.limit(3);
+    const other = e.routine(HOURLY);
+    expect(e.fire(other).status).toBe("sent");
+    expect(e.fire(e.routine(HOURLY)).status).toBe("skipped-run-limit");
+    expect(e.told().map((line) => line.runsUsed)).toEqual([1, 3]);
+    e.limit(null);
+    expect(e.fire(e.routine(HOURLY)).status).toBe("sent");
+  });
+
+  it("#4319: a limit lowered after the chat said its runs are used doesn't say it again", () => {
+    const e = engine();
+    e.limit(2);
+    for (let run = 0; run < 2; run += 1) e.end(e.asked().turnId);
+    expect(e.fire(e.routine(HOURLY)).status).toBe("skipped-run-limit");
+    e.limit(1);
+    expect(e.fire(e.routine(HOURLY)).status).toBe("skipped-run-limit");
+    expect(e.told().map((line) => line.runsUsed)).toEqual([2]);
+  });
+
+  it("#4319: deleting a task gives none of its runs back that day", () => {
+    const e = engine();
+    e.limit(2);
+    const task = String(e.commit("task.create", { botId: "otto" }).events[0]?.taskId);
+    e.end(e.asked("otto", task).turnId);
+    const failed = e.begun(e.commit("message.send", { taskId: task, text: "Go" }).events);
+    e.commit("turn.begin", { turnId: failed });
+    e.end(failed, { status: "failed", failureKind: "usage-limit", failureMessage: "No." });
+    e.end(e.asked("otto", task).turnId);
+    // The message of the one the plan stopped was never given.
+    expect(e.used()).toBe(2);
+    e.commit("task.delete", { taskId: task });
+    expect(e.used()).toBe(2);
+    expect(e.fire(e.routine(HOURLY)).status).toBe("skipped-run-limit");
+    const kept = () =>
+      e.raw((db) => Number(db.prepare("SELECT COUNT(*) AS n FROM deleted_runs").get()?.n));
+    expect(kept()).toBe(2);
+    // Two days on, the next task deleted clears them.
+    e.set(DAY.to + 48 * HOUR);
+    const later = String(e.commit("task.create", { botId: "otto" }).events[0]?.taskId);
+    e.commit("task.delete", { taskId: later });
+    expect(kept()).toBe(0);
+  });
+
+  it("#4319: bot.runs says the limit, today's runs and when they start again", () => {
+    const e = engine();
+    const read = (botId: unknown) => e.record().readers()["bot.runs"]!({ botId });
+    vi.useFakeTimers({ toFake: ["Date"], now: T0 + HOUR });
+    e.ran(2);
+    expect(read("otto")).toEqual({ value: { runsADay: null, used: 2, resetsAt: DAY.to } });
+    e.limit(1);
+    expect(read("otto")).toEqual({ value: { runsADay: 1, used: 2, resetsAt: DAY.to } });
+    vi.setSystemTime(DAY.to);
+    expect(read("otto")).toMatchObject({ value: { used: 0, resetsAt: dayOf(DAY.to).to } });
+    expect(read("none")).toEqual({ refused: "That bot does not exist." });
+    expect(read(undefined)).toEqual({ refused: "Bad read." });
+  });
+
+  it("#4319: a copy of a bot has its limit, and so does a bot it makes", () => {
+    const e = engine();
+    e.limit(7);
+    const of = (id: unknown) =>
+      e
+        .record()
+        .shell()
+        .bots.find((bot) => bot.id === id)?.runsADay;
+    const copy = e.commit("bot.duplicate", { botId: "otto", name: "Otto two" });
+    expect(of(copy.receipt.made[0])).toBe(7);
+    const { taskId } = e.asked();
+    const made = e.commit("bot.make", { botId: "otto", taskId, name: "Scout", job: "Looks." });
+    const reserved = made.events.find((event) => event.kind === "bot.reserved");
+    expect(of((reserved?.payload.bot as { id: string }).id)).toBe(7);
+  });
+});
+
+describe("a one-time routine past its bot's daily run limit", () => {
+  const once = (e: Engine) => ({ kind: "once", at: e.now() + HOUR });
+  /** Books a one-time routine from the bot's run `from`, as its tool does. */
+  const booked = (e: Engine, from: Started, botId = "otto"): string => {
+    const payload = {
+      botId,
+      taskId: from.taskId,
+      text: "Look.",
+      schedule: once(e),
+      target: "new-task",
+    };
+    return (e.commit("checkin.schedule", payload).events[0]?.payload.checkIn as CheckIn).id;
+  };
+
+  it("#4319: runs and counts when a person made it, or asked the bot for it", () => {
+    const e = engine();
+    e.limit(1);
+    const own = e.routine(once(e));
+    const from = e.asked();
+    const forThem = booked(e, from);
+    expect(e.fire(own).status).toBe("sent");
+    expect(e.fire(forThem).status).toBe("sent");
+    expect(e.used()).toBe(3);
+    expect(e.told()).toEqual([]);
+  });
+
+  it("#4319: runs when the bot booked it in the task a person's request was handed on to", () => {
+    const e = engine();
+    e.limit(1);
+    const from = e.asked();
+    const startedBy = { botId: "otto", ...from, tool: "start_task" };
+    const handed = e.commit("task.start", {
+      botId: "otto",
+      text: "All",
+      handoff: "task",
+      startedBy,
+    });
+    const there = { taskId: String(handed.events[0]?.taskId), turnId: e.begun(handed.events) };
+    e.begin(there.turnId);
+    expect(e.fire(booked(e, there)).status).toBe("sent");
+  });
+
+  it("#4319: is skipped when the bot booked it in a routine's run or for another bot, stays in the list and runs by hand", () => {
+    const e = engine();
+    const hourly = e.routine(HOURLY, { target: "one-task" });
+    const run = e.fire(hourly);
+    e.begin(run.turnId!);
+    const inRun = booked(e, { taskId: run.taskId!, turnId: run.turnId! });
+    const from = e.asked("fern");
+    const startedBy = { botId: "fern", ...from, tool: "message_bot" };
+    const theirs = e.commit("task.start", { botId: "otto", text: "Help", startedBy });
+    const there = { taskId: String(theirs.events[0]?.taskId), turnId: e.begun(theirs.events) };
+    e.begin(there.turnId);
+    const forFern = booked(e, there);
+    e.limit(1);
+    for (const id of [inRun, forFern]) {
+      expect(e.fire(id).status).toBe("skipped-run-limit");
+      const listed = e.record().readers()["checkins.list"]!({ botId: "otto" }) as {
+        value: { checkIns: CheckIn[] };
+      };
+      expect(listed.value.checkIns.find((each) => each.id === id)).toMatchObject({
+        enabled: false,
+        nextRunAt: null,
+        lastStatus: "skipped-run-limit",
+      });
+      const { events } = e.commit("checkin.run", { checkInId: id });
+      expect(events.find((event) => event.kind === "checkin.ran")?.payload.run).toMatchObject({
+        status: "sent",
+      });
+    }
+    expect(e.told()).toHaveLength(1);
+  });
+
+  it("#4319: a bot can't keep one going by moving it on in its own run, and a person who sets its time makes it theirs", () => {
+    const e = engine();
+    const id = e.routine(once(e), { target: "one-task" });
+    const run = e.fire(id);
+    e.begin(run.turnId!);
+    const move = (more: Record<string, unknown>) =>
+      e.commit("checkin.bot.change", {
+        botId: "otto",
+        taskId: run.taskId,
+        checkInId: id,
+        change: "schedule",
+        schedule: once(e),
+        ...more,
+      });
+    move({});
+    const asked = () => e.record().view((state) => state.checkInAskedFor(id));
+    expect(asked()).toBe(false);
+    // New words alone leave it whose it was.
+    move({ change: "message", text: "Look again." });
+    expect(asked()).toBe(false);
+    e.commit("checkin.update", {
+      checkInId: id,
+      schedule: { kind: "once", at: e.now() + 2 * HOUR },
+    });
+    expect(asked()).toBe(true);
+    e.end(run.turnId!);
+    // In a run the person's message began, the bot sets the time they asked for.
+    move({});
+    expect(asked()).toBe(false);
+    e.asked("otto", run.taskId!);
+    e.commit("checkin.bot.change", {
+      botId: "otto",
+      taskId: run.taskId,
+      checkInId: id,
+      change: "schedule",
+      schedule: { kind: "once", at: e.now() + 3 * HOUR },
+    });
+    expect(asked()).toBe(true);
+  });
+});
+
+describe("a record from before the daily run limit", () => {
+  it("#4319: keeps its routines and their runs, has no limit, and takes a one-time routine as asked for", () => {
+    const e = engine();
+    const id = e.routine(HOURLY, { target: "one-task" });
+    e.fire(id);
+    e.ran(1);
+    // The columns that came last, so each is still in its own place after.
+    e.raw((db) =>
+      db.exec(
+        `UPDATE check_ins SET chain_json = '["a"]', undo_json = '{}', person_id = 'someone',
+           allowed = 'operate'`,
+      ),
+    );
+    const rows = (db: DatabaseSync) =>
+      ["check_ins", "check_in_runs", "turns"].map((table) =>
+        db.prepare(`SELECT * FROM ${table}`).all(),
+      );
+    const before = e.raw(rows);
+    const used = e.used();
+    const made = MIGRATIONS.find(({ sql }) => sql.includes("runs_a_day"))!.version;
+    e.reopen((db) => {
+      recordAt(db, made - 1);
+      const columns = db.prepare("SELECT name FROM pragma_table_info('check_ins')").all();
+      expect(columns.map(({ name }) => name)).not.toContain("asked_for");
+    });
+    expect(e.raw(rows)).toEqual(before);
+    expect(e.raw((db) => db.prepare("PRAGMA foreign_key_check").all())).toEqual([]);
+    expect(e.record().view((state) => state.checkInSpeaker(id))).toEqual({
+      person: "someone",
+      allowed: "operate",
+    });
+    expect(e.record().view((state) => state.checkInAskedFor(id))).toBe(true);
+    const { bots } = e.record().shell();
+    expect(bots.find((bot) => bot.id === "otto")?.runsADay).toBeNull();
+    expect(e.used()).toBe(used);
+    e.limit(1);
+    expect(e.fire(id).status).toBe("skipped-busy");
+    expect(e.fire(e.routine(HOURLY)).status).toBe("skipped-run-limit");
+  });
+});

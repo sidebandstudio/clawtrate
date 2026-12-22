@@ -420,6 +420,7 @@ describe("bots in the record", () => {
       "pictureRev",
       "previousName",
       "renameId",
+      "runsADay",
       "status",
       "subscription",
       "usesProfile",

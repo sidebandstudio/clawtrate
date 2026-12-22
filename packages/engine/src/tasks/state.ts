@@ -19,6 +19,7 @@ import {
   type ShellAsking,
   type ShellOpenRequest,
 } from "../wire/frames.ts";
+import { keepDeletedRuns } from "../turns/run-limit.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { cutAtWord, graphemes } from "./commands.ts";
 import { drawnWords } from "./words.ts";
@@ -332,6 +333,7 @@ export const TASK_PROJECTORS: Record<string, Projector> = {
    */
   "task.deleted"(db, event) {
     const taskId = String(event.taskId);
+    keepDeletedRuns(db, taskId, event.occurredAt);
     for (const table of ["turn_homes", "turn_usage"]) {
       db.prepare(
         `DELETE FROM ${table} WHERE turn_id IN (SELECT id FROM turns WHERE task_id = ?)`,

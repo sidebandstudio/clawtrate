@@ -7,6 +7,7 @@ import {
   whyCommandRefused,
   whyNotRunnable,
 } from "../turns/commands.ts";
+import { routinePastLimit, runsUsedLine } from "../turns/run-limit.ts";
 import { isOffered, NOT_OFFERED_LINE } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { carriedRoutine, SENDER } from "../turns/speaker.ts";
@@ -155,7 +156,8 @@ function missedFields(checkIn: CheckIn, dueAt: number) {
 /**
  * One run of a check-in: its record, and what it sends. With `next`, the schedule moves to it
  * (null: no run is left, so it turns off); without, it stays where it was. `away`: the name of the
- * machine its bot works on, which wasn't connected when it came due.
+ * machine its bot works on, which wasn't connected when it came due. `pastLimit`: why its bot's
+ * limit skips it at `at`, when nothing else does.
  */
 function run(
   state: StateView,
@@ -166,6 +168,7 @@ function run(
   next?: number | null,
   tooSoon = false,
   away?: string,
+  pastLimit?: { reason: string; at: number },
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
@@ -255,6 +258,11 @@ function run(
     // Nothing is made for it: no task, message or turn.
     status = "failed";
     reason = unrunnable;
+  } else if (pastLimit !== undefined) {
+    // Skipped, never kept for the next day: only the bot's chat says so, once a day.
+    status = "skipped-run-limit";
+    reason = pastLimit.reason;
+    events.push(...runsUsedLine(state, state.bot(checkIn.botId)!, pastLimit.at, newId));
   } else {
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
@@ -588,6 +596,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
       if (typeof next === "string") return { refused: next };
       fields.nextRunAt = next;
     }
+    // A bot's own change of it says whose it is instead (`checkin.bot.change`).
+    if (fieldsGiven.schedule !== undefined) fields.askedFor = true;
     // Saved from a proposal's card: its receipt, of the routine as this write leaves it.
     const after = {
       ...checkIn,
@@ -746,7 +756,11 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const last = checkIn.madeBy === "bot" ? state.lastSentRun(checkIn.id) : undefined;
     const tooSoon = last !== undefined && isTooSoonAfter(command.at, last.firedAt);
     const next = afterFiring(checkIn, command.at);
-    return run(state, checkIn, slot, due, newId, next, tooSoon, text(command.payload, "away"));
+    const away = text(command.payload, "away");
+    // What a person runs by hand (`checkin.run`) is never held to the limit.
+    const reason = routinePastLimit(state, checkIn, command.at);
+    const pastLimit = reason === undefined ? undefined : { reason, at: command.at };
+    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit);
   },
 
   /**
