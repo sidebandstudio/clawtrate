@@ -57,6 +57,8 @@ import {
 } from "./model.ts";
 import { CUT_WORDS } from "../message-words.ts";
 import { typeWords } from "../work/artifact.ts";
+import { WorkLinksContext } from "../work/links.tsx";
+import { CardExchangeReader, type CardExchange } from "./exchange.ts";
 import { cardDomId } from "./placement.ts";
 import {
   AgentMark,
@@ -109,7 +111,7 @@ function SentItem({
           {at !== null && <time>{clock(at)}</time>}
         </div>
         {text !== null ? (
-          <div className="exchange-text">{text}</div>
+          text !== "" && <div className="exchange-text">{text}</div>
         ) : (
           <p className="exchange-note">The gateway's record of this call has no message text.</p>
         )}
@@ -143,12 +145,24 @@ export const fileChipName = (file: {
   mimeType?: string | null;
 }) => file.name ?? file.uri ?? (file.mimeType ? typeWords("", file.mimeType) : "A file");
 
+function FileChips({ names }: { names: string[] }) {
+  if (names.length === 0) return null;
+  return (
+    <div className="chips" aria-label="Files">
+      {names.map((name, index) => (
+        <span className="chip" key={index}>
+          <FileIcon />
+          {name}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 export function BotMessageCardView({
   card,
   task = null,
   read,
-  related,
-  partial,
 }: {
   card: BotMessageCard;
   /**
@@ -157,19 +171,10 @@ export function BotMessageCardView({
    */
   task?: Task | null;
   read: StepRawState;
-  /** Every message between the two bots that this task holds, oldest first, for "Show full exchange". */
-  related: Array<{ id: string; who: Bot; verb: string; text: string; at: number | null }>;
-  /**
-   * What the task holds is only part of its history, so `related` may not be
-   * every message: the list says so and is not called every message. The
-   * engine cannot load the rest, so nothing offers to.
-   */
-  partial: boolean;
 }) {
   const thought = useContext(CardThoughtContext);
   const env = useCardEnv();
   const raw = useRawDisclosure(read.load);
-  const [full, setFull] = useState(false);
   const run = env.runOf(card.runId);
   const step = run?.steps.find((each) => each.id === card.stepId);
   const key = botMessageKey(card);
@@ -181,11 +186,23 @@ export function BotMessageCardView({
   // Lands only when the state moves on from in flight, not when the connection drops.
   const landed = useLanded(LIVE_STATES.has(key));
   const first = firstLineOf(card.text);
+  // On the engine, the message, its reply and whether these two said more here come from its record.
+  const engine = env.connection.engine === true;
+  const openExchange = useContext(WorkLinksContext)?.openExchange;
+  const [opened, setOpened] = useState(false);
+  const started = engine && card.recipient.source === "result" ? card.recipient.sessionKey : null;
+  const [exchange, setExchange] = useState<CardExchange | null>(null);
+  const { asked, reply, more = false } = exchange ?? {};
+  // Said of a folded card too, so it opens on this and not on a line the answer then replaces.
+  const reading = !lost && recipient.id !== null && started !== null && !exchange;
+  const text = asked?.text ?? card.text;
   // The engine gave neither the message nor a reply: the conversation is in the recipient's task.
   const onlyTask =
-    env.connection.engine === true &&
-    card.text === null &&
+    engine &&
+    text === null &&
     card.reply === null &&
+    !reply &&
+    !reading &&
     (key === "sent" || key === "replied");
   const domId = cardDomId({ kind: "bot-message", id: card.id });
   const names = { sender: sender.name, recipient: recipient.name, task: task?.title ?? null };
@@ -208,6 +225,25 @@ export function BotMessageCardView({
           </div>
         </div>
       </li>
+    );
+  } else if (reply) {
+    cameBack = (
+      <SentItem
+        sender={recipientBot}
+        verb="replied"
+        at={reply.at}
+        text={reply.text}
+        cut={reply.cut === true}
+        chips={<FileChips names={reply.files.map(({ name }) => name)} />}
+      />
+    );
+  } else if (reading && key === "replied" && !card.reply) {
+    cameBack = (
+      <NoteItem lead={<Avatar bot={recipientBot} />} who={recipient.name}>
+        <p className="exchange-note" role="status">
+          Loading messages…
+        </p>
+      </NoteItem>
     );
   } else if (key === "replied" && card.reply) {
     cameBack = (
@@ -241,6 +277,12 @@ export function BotMessageCardView({
   // A follow-up to a task the bot started names that task, not the bot.
   const target = task ? task.title : recipient.name;
   const [, , tone] = MESSAGED_STATES[key];
+  const openTheirs = (from: Element) => {
+    rememberReturn(env.taskKey, env.bot?.id ?? null, domId, from);
+    arriveAt(card.recipient.sessionKey!, card.recipientRunId);
+    if (task) env.openTask!(task.botId, task.key);
+    else env.openTask!(opens!.botId, opens!.key);
+  };
 
   // One short line in the conversation, centred, that names the recipient; opened, the exchange.
   // While the message is in flight the recipient's Clawling works and a sweep crosses the line;
@@ -256,6 +298,7 @@ export function BotMessageCardView({
       data-landed={landed.on ? "" : undefined}
       id={domId}
       data-testid="messaged-card"
+      onToggle={(event) => setOpened(event.currentTarget.open)}
     >
       <LineSummary
         bot={recipientBot}
@@ -268,52 +311,34 @@ export function BotMessageCardView({
         name={spokenLine(`${line.verb} ${target}`, first, line.name)}
         onLanded={landed.end}
       />
+      {opened && recipient.id !== null && started !== null && (
+        <CardExchangeReader
+          taskKey={env.taskKey}
+          botId={recipient.id}
+          startedKey={started}
+          onRead={setExchange}
+        />
+      )}
       <div className="card peer-line-body">
         {thought && <div className="action-thought">{thought}</div>}
-        {full && partial && (
-          <p className="exchange-note" data-testid="exchange-partial">
-            Only part of this task's history is loaded here, so earlier messages between{" "}
-            {sender.name} and {recipient.name} may be missing.
-          </p>
-        )}
         {onlyTask ? (
           <p className="exchange-note">{conversationLine(recipient.name, card.unavailable)}</p>
-        ) : full ? (
-          <ol
-            className="exchange"
-            aria-label={
-              partial
-                ? `Messages between ${sender.name} and ${recipient.name} in the part of this task loaded here`
-                : `Every message between ${sender.name} and ${recipient.name} in this task`
-            }
-          >
-            {related.map((each) => (
-              <li className="exchange-item" key={each.id}>
-                <Avatar bot={each.who} />
-                <div>
-                  <div className="exchange-meta">
-                    <b>{each.who.name}</b>
-                    <span>{each.verb}</span>
-                    {each.at !== null && <time>{clock(each.at)}</time>}
-                  </div>
-                  <div className="exchange-text">{each.text}</div>
-                </div>
-              </li>
-            ))}
-          </ol>
         ) : (
           <ol className="exchange">
-            {(card.text !== null || !card.engine) && (
+            {(text !== null || !card.engine) && (
               <SentItem
                 sender={sender}
                 verb={sentVerb(key)}
-                at={card.requestedAt}
-                text={card.text}
-                cut={card.textCut === true}
+                at={asked?.at ?? card.requestedAt}
+                text={text}
+                cut={asked ? asked.cut === true : card.textCut === true}
               />
             )}
             {cameBack}
           </ol>
+        )}
+        {reply && card.unavailable && (
+          <p className="exchange-note">{conversationLine(recipient.name, card.unavailable)}</p>
         )}
         <CardFoot
           disclosure={raw}
@@ -348,36 +373,28 @@ export function BotMessageCardView({
               aria-label={
                 task ? `Open ${task.title}` : `Open this message in ${recipient.name}'s task`
               }
-              onClick={(event) => {
-                rememberReturn(env.taskKey, env.bot?.id ?? null, domId, event.currentTarget);
-                arriveAt(card.recipient.sessionKey!, card.recipientRunId);
-                if (task) env.openTask!(task.botId, task.key);
-                else env.openTask!(opens!.botId, opens!.key);
-              }}
+              onClick={(event) => openTheirs(event.currentTarget)}
             >
               {task ? `Open ${task.title}` : `Open in ${recipient.name}`}
             </button>
           )}
-          {related.some((each) => each.id !== card.id && each.id !== `${card.id}:reply`) && (
+          {more && openExchange && recipient.id !== null && (
             <button
               type="button"
               className="button"
               data-size="sm"
-              aria-expanded={full}
-              aria-label={
-                full
-                  ? "Show only this message"
-                  : partial
-                    ? `Show every message between ${sender.name} and ${recipient.name} in this task that is loaded here`
-                    : `Show every message between ${sender.name} and ${recipient.name} in this task`
+              onClick={(event) =>
+                openExchange({
+                  taskKey: env.taskKey,
+                  me: { id: sender.id, name: sender.name },
+                  other: { id: recipient.id!, name: recipient.name },
+                  openTask: canOpen || (task && env.openTask) ? openTheirs : null,
+                  opener: event.currentTarget,
+                  cardId: domId,
+                })
               }
-              onClick={() => setFull((open) => !open)}
             >
-              {full
-                ? "Show only this message"
-                : partial
-                  ? "Show the loaded exchange"
-                  : "Show full exchange"}
+              Open full exchange
             </button>
           )}
         </CardFoot>
@@ -587,16 +604,7 @@ export function T3CodeCardView({ card, read }: { card: McpCallCard; read: StepRa
           />
           {cameBack}
         </ol>
-        {card.files.length > 0 && (
-          <div className="chips" aria-label="Files">
-            {card.files.map((file, index) => (
-              <span className="chip" key={index}>
-                <FileIcon />
-                {fileChipName(file)}
-              </span>
-            ))}
-          </div>
-        )}
+        <FileChips names={card.files.map(fileChipName)} />
         <CardFoot
           disclosure={raw}
           raw={callRaw(
@@ -794,7 +802,8 @@ export function IncomingLine({ message }: { message: InterSessionMessage }) {
           {from && senderId && env.openTask && (
             <button
               type="button"
-              className="link-button"
+              className="button"
+              data-size="sm"
               aria-label={`Open this message in ${senderName}'s task`}
               onClick={() => env.openTask!(senderId, from)}
             >

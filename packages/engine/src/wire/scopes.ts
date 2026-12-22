@@ -93,6 +93,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "task.history": "read",
   // What the task's bot handed over with send_file, newest first: names, types and sizes.
   "task.handed": "read",
+  // Every message between the task's bot and one other that the task's own requests started.
+  "task.exchange": "read",
   // One step of a turn, with its detail as kept: what a snapshot carries of a newer one.
   "task.item": "read",
   // They read another product's folder on this computer.

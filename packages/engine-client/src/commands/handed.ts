@@ -21,6 +21,7 @@ import { isHandedPicture } from "../fold/transcript.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
+import { exchangedFile } from "./exchange.ts";
 import { picturePiece, readWhole, taskFileFrom } from "./files.ts";
 
 const PICTURE_FAILED = "The picture didn't load.";
@@ -67,7 +68,7 @@ async function allHanded(client: EngineClient, key: string): Promise<HandedFile[
 /**
  * A file the bot handed over in the task, for the host to save: its size as the engine gave it, and
  * its bytes from the first, a `task.file` read at a time. The task must be one this client follows,
- * and every read is held to the engine `stamp` names: once another engine or none is connected,
+ * or one an exchange read here gave the file of, and every read is held to the engine `stamp` names: once another engine or none is connected,
  * the next read throws, as do a refused read, a piece that isn't where the last one ended and one
  * that isn't base64. Counting the bytes against the size is the caller's.
  */
@@ -85,7 +86,8 @@ export function handedForSave(
     listed
       .get(client)
       ?.get(taskId)
-      ?.find((each) => each.id === fileId);
+      ?.find((each) => each.id === fileId) ??
+    exchangedFile(client, taskId, fileId);
   if (file === undefined || file === null) throw new Error(FILE_FAILED);
   return {
     size: file.size,
@@ -145,9 +147,12 @@ export const HANDED_COMMANDS = {
   /** A file the bot handed over, its bytes as the engine serves them, up to what a viewer takes. */
   async readChatFile(command, viewer): Promise<ChatFileRead> {
     heldTo(viewer.client, command.stamp);
-    const key = viewer.mine(command.key);
+    // One an exchange gave is in the other bot's task, which this viewer needn't have open.
+    const exchanged = exchangedFile(viewer.client, command.key, command.artifactId);
+    const key = exchanged ? command.key : viewer.mine(command.key);
     // One of a message older than those held is found in the task's whole list.
     const file =
+      exchanged ??
       handedFile(viewer, key, command.artifactId) ??
       (await allHanded(viewer.client, key)).find((each) => each.id === command.artifactId);
     if (file === undefined) return { status: "failed", message: FILE_FAILED };

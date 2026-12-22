@@ -155,6 +155,8 @@ import { shownStamp } from "./stamp.ts";
 import { ThreadLinksContext, type ThreadLinks } from "./ThreadLink.tsx";
 import { listedThreads } from "./thread-links.ts";
 import { artifactBelongs, type ArtifactRequest } from "./work/artifact-request.ts";
+import type { ExchangeRequest } from "./cards/exchange.ts";
+import { ExchangePage } from "./work/ExchangePage.tsx";
 import { revealStep, WorkLinksContext, type FileRequest, type WorkLinks } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
 import {
@@ -435,7 +437,18 @@ export function Shell({
   // Settings over the shell (`inert`) keeps the keyboard, not the drawer behind.
   const drawerKeys = drawerOpen && !inert;
 
+  // The whole exchange between two bots, in the pane's place until it is closed (#4326): what it
+  // was asked for, the connection it was opened on, whether the pane was open before it, and where
+  // the card's button stood in the conversation.
+  const [exchange, setExchange] = useState<{
+    request: ExchangeRequest;
+    on: { gatewayId: string | null; target: number };
+    paneWasOpen: boolean;
+    top: number;
+  } | null>(null);
+
   const setPanel = useCallback((open: boolean) => {
+    setExchange(null);
     if (open) {
       const active = document.activeElement as HTMLElement | null;
       openerRef.current = canFocus(active) ? active : null;
@@ -448,6 +461,8 @@ export function Shell({
   const togglePanel = useCallback(() => setPanel(!panelOpen), [panelOpen, setPanel]);
 
   // The chosen tab belongs to the pane: kept across tasks and bots, and across opening it.
+  /** Closes what the pane shows: an exchange alone where the pane was open under it. */
+  const closePane = useRef(() => {});
   const [workTab, setWorkTabState] = useState<WorkTab>(() => {
     const stored = readPreference("workTab");
     // The Instructions tab is now Settings' first section (#3599).
@@ -455,6 +470,7 @@ export function Shell({
     return isWorkTab(stored) ? stored : "files";
   });
   const setWorkTab = useCallback((next: WorkTab) => {
+    setExchange(null);
     setWorkTabState(next);
     writePreference("workTab", next);
   }, []);
@@ -993,7 +1009,7 @@ export function Shell({
         event.preventDefault();
         backLinkRef.current();
       } else if (event.key === "Escape" && drawerKeys && !deletingOpen) {
-        setPanel(false);
+        closePane.current();
       } else if (event.key === "Tab" && drawerKeys && !deletingOpen && panelRef.current) {
         // (The delete dialog, opened from the drawer, keeps Tab and Escape to itself.)
         // The drawer keeps focus inside itself, between the controls Tab can reach: a disabled one
@@ -2085,6 +2101,58 @@ export function Shell({
     }),
     [tasksRead, state.connection, listed, state.tasksByBot, state.bots, selectTask, openDetail],
   );
+  const openExchange = useCallback(
+    (request: ExchangeRequest) => {
+      const { gatewayId, target } = bridge.getState().connection;
+      const paneWasOpen = panelOpen;
+      const { top } = request.opener.getBoundingClientRect();
+      if (!paneWasOpen) setPanel(true);
+      setExchange({ request, on: { gatewayId, target }, paneWasOpen, top });
+    },
+    [bridge, panelOpen, setPanel],
+  );
+  // It belongs to the task and the machine it was opened on: with another of either, it goes and
+  // the pane is as it was before it.
+  const exchangeHere =
+    exchange !== null &&
+    exchange.request.taskKey === taskKey &&
+    exchange.on.target === state.connection.target &&
+    (state.connection.gatewayId ?? exchange.on.gatewayId) === exchange.on.gatewayId;
+  const endExchange = useCallback(() => {
+    if (exchange?.paneWasOpen === false) setPanel(false);
+    else setExchange(null);
+  }, [exchange, setPanel]);
+  useLayoutEffect(() => {
+    if (exchange === null || exchangeHere) return;
+    // The task gone to takes the keyboard, not the button that went with the other.
+    keepFocus.current = !exchange.paneWasOpen;
+    endExchange();
+  }, [exchange, exchangeHere, endExchange]);
+  // Closed, the conversation and the keyboard are back where the button was pressed, once the
+  // conversation has its width again.
+  const closeExchange = () => {
+    if (exchange === null) return;
+    const { request, top } = exchange;
+    endExchange();
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        const { opener, cardId } = request;
+        // Its card folded, or its button gone, since: the card's own line takes the keyboard.
+        if (!opener.checkVisibility()) {
+          const line = document.getElementById(cardId)?.querySelector<HTMLElement>("summary");
+          return line?.focus();
+        }
+        const scroller = opener.closest<HTMLElement>(".transcript");
+        if (!scroller) return;
+        scroller.scrollTop += opener.getBoundingClientRect().top - top;
+        scroller.dispatchEvent(new Event("scroll"));
+        opener.focus({ preventScroll: true });
+      }),
+    );
+  };
+  useLayoutEffect(() => {
+    closePane.current = exchangeHere ? closeExchange : () => setPanel(false);
+  });
   const workLinks = useMemo<WorkLinks>(
     () => ({
       pathsOf: (callId) => {
@@ -2119,8 +2187,9 @@ export function Shell({
         setWorkTab("files");
         setPanel(true);
       },
+      openExchange,
     }),
-    [runs, backShown, goBackToFile, setPanel, setWorkTab, bridge],
+    [runs, backShown, goBackToFile, setPanel, setWorkTab, bridge, openExchange],
   );
   const phase = useSyncPhase(state, taskKey);
   // Connected is not caught up: until the open task has loaded again after a
@@ -2543,7 +2612,7 @@ export function Shell({
             className="drawer-scrim"
             aria-label="Close work panel"
             tabIndex={-1}
-            onClick={() => setPanel(false)}
+            onClick={() => closePane.current()}
           />
           {panelOpen && !routines && (
             <PanelBoundary
@@ -2556,6 +2625,17 @@ export function Shell({
             >
               <ReadingContext.Provider value={setReaderOpen}>
                 <WorkPanel
+                  exchange={
+                    exchangeHere && (
+                      <ExchangePage
+                        key={`${exchange.request.taskKey}\n${exchange.request.other.id}`}
+                        request={exchange.request}
+                        bots={state.bots}
+                        closeRef={closeRef}
+                        onClose={closeExchange}
+                      />
+                    )
+                  }
                   bot={bot}
                   task={task}
                   transcript={transcript}

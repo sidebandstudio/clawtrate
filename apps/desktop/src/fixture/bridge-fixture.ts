@@ -1502,6 +1502,8 @@ export function createFixtureBridge(
       const read = botPageAnswer(command) ?? botFileAnswer(command);
       return new Promise((resolve) => deferred(() => resolve(read), 0));
     }
+    // The samples are no engine's record: a check that shows an exchange answers it itself.
+    if (command.type === "readExchange") return { status: "unsupported" };
     if (command.type === "listHandedFiles") {
       // As the gateway lists the task's files (`artifacts.list`): each file the bot's messages
       // carry that it handed over, newest message first, in the gateway's own shapes.

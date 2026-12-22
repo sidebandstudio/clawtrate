@@ -35,6 +35,7 @@ export * from "./pictures.ts";
 export * from "./chat-files.ts";
 export * from "./chat-document.ts";
 export * from "./handed-files.ts";
+export * from "./exchange.ts";
 export * from "./bot-names.ts";
 export * from "./diagnostics.ts";
 export * from "./diagnostics-bot.ts";
