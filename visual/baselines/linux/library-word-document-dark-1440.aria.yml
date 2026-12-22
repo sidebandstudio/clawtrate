@@ -72,6 +72,10 @@
     - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
     - button "Save reviews-draft.pdf": Save
     - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
     - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
     - button "Save reviews.txt": Save
     - status
@@ -80,13 +84,7 @@
     - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
     - button "Save voice-note.wav": Save
     - status
-    - button "gps-track.bin, BIN file. Open in the Work pane.": gps-track.bin BIN file
-    - status: The gateway didn't hand this file over, so it can't be saved.
-    - toolbar "Actions for Otto's message":
-      - button "Add a reaction to Otto's message"
-      - button "Reply in a thread to Otto's message"
-      - button "More for Otto's message"
-    - group: 1 action
+    - group: Worked for 3s 1 action
     - group "You":
       - paragraph: And the route as a spreadsheet?
     - toolbar "Actions for your message":
@@ -127,13 +125,13 @@
     - button "Preview trail-report.pdf from chat": PDF
     - button "Preview trail-report.docx from chat": Word
     - button "Open Trail report in the panel"
-    - button "crew-rota.docx, Word document, 5.9 KB. Open in the Work pane.": crew-rota.docx Word document · 5.9 KB
-    - button "Save crew-rota.docx": Save
-    - status
     - toolbar "Actions for Otto's message":
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
+    - button "crew-rota.docx, Word document, 5.9 KB. Open in the Work pane.": crew-rota.docx Word document · 5.9 KB
+    - button "Save crew-rota.docx": Save
+    - status
     - group "You":
       - paragraph: Send the creek survey to edit, and its notes.
     - toolbar "Actions for your message":
@@ -184,16 +182,16 @@
         - button "Open creek-survey.md": Markdown
         - button "Pin Creek survey"
       - listitem:
+        - button "crew-rota.docx, sent 5:22 PM, Word document · 5.9 KB": crew-rota.docx 5:22 PM Word document · 5.9 KB
+        - button "Pin crew-rota.docx"
+      - listitem:
         - button "Preview trail-report.pdf"
         - button "Trail report"
         - text: 5:22 PM
         - button "Open trail-report.pdf": PDF
         - button "Open trail-report.docx": Word
         - button "Pin Trail report"
-      - listitem:
-        - button "crew-rota.docx, sent 5:22 PM, Word document · 5.9 KB": crew-rota.docx 5:22 PM Word document · 5.9 KB
-        - button "Pin crew-rota.docx"
-    - button "7 earlier files"
+    - button "6 earlier files"
     - heading "Changed in this task" [level=3]
     - list "Changed in this task":
       - listitem:
