@@ -23,7 +23,7 @@
 }
 
 .cx-uses {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 6px;
 }

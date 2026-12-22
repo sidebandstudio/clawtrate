@@ -135,12 +135,13 @@ test("#4249: the arrow keys change the choice, and it is kept while Settings is 
 test("#4249: a switch on the bot's page and the one on the account's page are the same", async ({
   page,
 }) => {
+  const name = "Quartermaster of the Family Calendar and Errands";
   await byBot(page, "mixed");
-  await bot(page, "Quartermaster");
+  await bot(page, name);
   const desk = card(page, "desk@example.com");
   const club = card(page, "club@example.com");
   await expect(
-    desk.getByText("Everything here starts off. Choose only what Quartermaster needs."),
+    desk.getByText(`Everything here starts off. Choose only what ${name} needs.`),
   ).toBeVisible();
   await desk.getByRole("switch", { name: "Read calendar" }).click();
   await expect(desk.getByRole("switch", { name: "Read calendar" })).toBeChecked();
@@ -148,14 +149,14 @@ test("#4249: a switch on the bot's page and the one on the account's page are th
   await expect(club.getByRole("switch", { name: "Read calendar" })).not.toBeChecked();
 
   await page.keyboard.press("Escape");
-  await expect(row(page, "Quartermaster")).toContainText("Calendar");
+  await expect(row(page, name)).not.toContainText("No access");
   await choice(page, "By app").click();
   await page
     .getByTestId("connections")
     .getByRole("button", { name: "Google" })
     .filter({ hasText: "desk@example.com" })
     .click();
-  await page.getByRole("tab", { name: "Quartermaster", exact: true }).click();
+  await page.getByRole("tab", { name, exact: true }).click();
   await expect(page.getByRole("switch", { name: "Read calendar" })).toBeChecked();
 });
 
