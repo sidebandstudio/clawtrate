@@ -182,7 +182,7 @@ export function useInstructionsEditor({
         : null,
     [opened],
   );
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   const canEdit = online && admin && stamp !== null;
   // Below admin the reason is given; with no read of the live connection's bot list, none is.
   const needsAdmin = online && !admin && stamp !== null;

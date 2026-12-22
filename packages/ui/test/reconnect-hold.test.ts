@@ -26,7 +26,7 @@ function connection(change: Partial<ConnectionState> = {}, gateway = false): Con
     connectedAt: 200,
     target: 1,
     hello: 2,
-    canWrite: true,
+    canOperate: true,
     ...change,
   };
 }

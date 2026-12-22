@@ -360,7 +360,7 @@ function opened(
       {
         ...ENGINE,
         ...(options.readOnly
-          ? { scopes: ["operator.read"], canWrite: false, canAnswer: false, canApprove: false }
+          ? { scopes: ["operator.read"], canOperate: false, canAnswer: false, canApprove: false }
           : {}),
       },
     ),

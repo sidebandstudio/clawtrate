@@ -9,7 +9,7 @@ import {
   type TaskModelReceipt,
   type TaskModelTarget,
 } from "@clawtrate/core";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { sendWait } from "./composer.ts";
 import {
   EFFORT_LABEL,
@@ -57,7 +57,7 @@ export function taskModelSummary(
 export function canChooseTaskModel(state: ClawtrateState, stamp: GatewayStamp): boolean {
   return (
     state.connection.status === "connected" &&
-    canWrite(state.connection) &&
+    canOperate(state.connection) &&
     sendWait(stamp, state) === null
   );
 }

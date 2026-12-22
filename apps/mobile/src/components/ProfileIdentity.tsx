@@ -148,7 +148,7 @@ function Editor({
     const state = client.store.get();
     if (!currentShown) throw new Error(CONNECTION_CHANGED);
     const stamp = editStamp(state, currentShown);
-    if (!state.connection.canAdmin) throw new Error("Editing this profile needs admin access.");
+    if (!state.connection.canManage) throw new Error("Editing this profile needs admin access.");
     const listed = state.bots.find((each) => each.id === bot.id);
     if (!listed) throw new Error(`This bot is no longer on ${machine() ?? "the gateway"}.`);
     return { stamp, picture: listed.avatarUrl };

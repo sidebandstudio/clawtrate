@@ -1063,7 +1063,7 @@ test("#3535: losing the connection while Calling cancels even before a record ex
   await open(page);
   await callButton(page).click();
   await expect(page.getByTestId("call-calling")).toBeVisible();
-  await connect(page, { status: "reconnecting", canWrite: false, calls: false });
+  await connect(page, { status: "reconnecting", canOperate: false, calls: false });
   await run(page, 300);
   expect(await listener(page)).toMatchObject({ microphoneOn: false, cancels: 1 });
   expect(await sent(page)).toEqual([]);

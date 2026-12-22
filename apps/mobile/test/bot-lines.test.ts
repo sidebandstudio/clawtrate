@@ -89,7 +89,7 @@ const MOVED: Extract<EngineLine, { kind: "runs-on-changed" }> = {
 };
 
 /** The engine's state: Otto, whose last rename is `r1`, and Pip, unless `bots` says otherwise. */
-function stateWith(canAdmin = true, bots = ["otto", "pip"]): ClawtrateState {
+function stateWith(canManage = true, bots = ["otto", "pip"]): ClawtrateState {
   return {
     ...initialState,
     connection: {
@@ -97,8 +97,8 @@ function stateWith(canAdmin = true, bots = ["otto", "pip"]): ClawtrateState {
       ...STAMP,
       connectedAt: 5,
       status: "connected",
-      canWrite: true,
-      canAdmin,
+      canOperate: true,
+      canManage,
       engine: true,
     },
     bots: bots.map((id) => ({
@@ -316,7 +316,7 @@ describe("a bot's move to another model on iPhone", () => {
   });
 
   it("#4125: offers Undo only where the connection has manage, and none once undone", async () => {
-    // `canAdmin` is the connection's `manage` scope, as the engine's client folds it.
+    // `canManage` is the connection's `manage` scope, as the engine's client folds it.
     expect((await draw(MOVED, stateWith(true))).buttons()).toEqual(["Undo: back to Codex"]);
     expect((await draw(MOVED, stateWith(false))).buttons()).toEqual([]);
     const undone = await draw({ ...MOVED, undone: true });

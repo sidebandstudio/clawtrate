@@ -192,13 +192,13 @@ function world(now: number, params: MachineParams) {
  */
 export function machineCommands(now: number, params: MachineParams) {
   const w = world(now, params);
-  const admin = (state: ClawtrateState) => state.connection.canAdmin;
+  const admin = (state: ClawtrateState) => state.connection.canManage;
   /** The fixture's configuration revision: a save moves it on. */
   let revision = 1;
   let unreadable = false;
   const pairing = (state: ClawtrateState) =>
     state.connection.scopes.includes("operator.pairing") ||
-    (params.devices !== "noscope" && state.connection.canAdmin);
+    (params.devices !== "noscope" && state.connection.canManage);
   const place = (botId: string): CommandPlace => {
     const own = w.exec[botId] ?? { host: null, node: null };
     return {

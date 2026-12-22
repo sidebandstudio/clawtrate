@@ -223,7 +223,7 @@ test.describe("bot name behaviour", () => {
     await page.evaluate(() =>
       (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
         ...state,
-        connection: { ...state.connection, canAdmin: false },
+        connection: { ...state.connection, canManage: false },
       })),
     );
     await expect(line(page).getByRole("status")).toHaveText("Renamed to Johnny");

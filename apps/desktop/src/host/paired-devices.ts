@@ -74,7 +74,7 @@ const sameConnection = (a: Connection, b: Connection) =>
   a.gatewayId === b.gatewayId && a.target === b.target && a.hello === b.hello;
 
 /** Whether this app's session there may manage its devices, as its welcome said. */
-const manages = (client: EngineClient) => client.state.connection.canAdmin;
+const manages = (client: EngineClient) => client.state.connection.canManage;
 
 /** A device as the list gives it, every field checked; null for anything else. */
 function listedOf(value: unknown): ListedDevice | null {

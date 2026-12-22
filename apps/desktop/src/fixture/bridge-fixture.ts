@@ -1035,7 +1035,7 @@ export function createFixtureBridge(
             scopes: write
               ? ["operator.read", "operator.write", "operator.approvals", "operator.questions"]
               : ["operator.read"],
-            canWrite: write,
+            canOperate: write,
             canAnswer: write,
             canApprove: write,
           },
@@ -1222,7 +1222,7 @@ export function createFixtureBridge(
       sent.push(command);
       if (!sameStamp(command.stamp, gatewayStamp(state.connection)))
         throw new Error("This change was made for another gateway, so nothing was sent.");
-      if (!state.connection.canAdmin) throw new Error("Changing a bot's job needs admin access.");
+      if (!state.connection.canManage) throw new Error("Changing a bot's job needs admin access.");
       const job = cleanJob(command.job);
       if (!job) throw new Error(NEEDS_A_JOB);
       jobs = { ...jobs, [command.botId]: job };
@@ -1330,7 +1330,7 @@ export function createFixtureBridge(
     // A skill note's undo (F-560): the gateway's answer, for a connection with admin access.
     if (command.type === "undoSkillChange") {
       sent.push(command);
-      if (!state.connection.canAdmin) throw new Error("missing scope: operator.admin");
+      if (!state.connection.canManage) throw new Error("missing scope: operator.admin");
       return { undone: true };
     }
     if (
@@ -1339,7 +1339,7 @@ export function createFixtureBridge(
       command.type === "writeMemory"
     ) {
       sent.push(command);
-      if (command.type === "writeMemory" && !state.connection.canAdmin)
+      if (command.type === "writeMemory" && !state.connection.canManage)
         throw new Error("Changing memory requires admin access.");
       return memory(command);
     }
@@ -1354,14 +1354,14 @@ export function createFixtureBridge(
       command.type === "addMemoryItem"
     ) {
       sent.push(command);
-      if (command.type !== "listMemoryItems" && !state.connection.canAdmin)
+      if (command.type !== "listMemoryItems" && !state.connection.canManage)
         throw new Error("Changing memory requires admin access.");
       return memoryItems(command);
     }
     if (SKILL_COMMANDS.includes(command.type)) {
       sent.push(command);
       const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";
-      if (writes && !state.connection.canAdmin)
+      if (writes && !state.connection.canManage)
         throw new Error("Changing skills requires admin access.");
       return skills(command as Parameters<typeof skills>[0]);
     }

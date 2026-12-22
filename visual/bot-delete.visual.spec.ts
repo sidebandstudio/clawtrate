@@ -145,7 +145,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       page,
     }) => {
       await openFixture(page, `${PIP}&access=admin`, "dark");
-      await setConnection(page, { engine: true, computer: "this Mac", requestedScopes: [] });
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
       await page.getByRole("button", { name: "Delete bot…" }).click();
       const dialog = page.getByTestId("delete-bot");
       const alert = page.getByRole("alertdialog", { name: "Delete Pip?" });
@@ -538,7 +538,7 @@ test.describe("behaviour", () => {
     await hold(page);
     await dialog.getByRole("button", { name: "Delete Pip" }).click();
     await expect(dialog.getByRole("button", { name: "Deleting Pip…" })).toBeVisible();
-    await setConnection(page, { canAdmin: false });
+    await setConnection(page, { canManage: false });
     // The change is drawn before anything is checked.
     await page.evaluate(
       () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),

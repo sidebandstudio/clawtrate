@@ -83,7 +83,7 @@ async function profile(avatarUrl: string | null = null, throughScreen = false) {
   };
   let state: ClawtrateState = {
     ...initialState,
-    connection: { ...initialState.connection, ...shown, status: "connected", canAdmin: true },
+    connection: { ...initialState.connection, ...shown, status: "connected", canManage: true },
     discovery: { ...initialState.discovery, botsRead: shown },
     bots: [bot],
   };
@@ -220,7 +220,7 @@ it.each(["same picture", "changed picture", "admin lost", "different gateway"] a
         ...before.connection,
         status: "reconnecting",
         gatewayId: null,
-        canAdmin: false,
+        canManage: false,
       },
       discovery: { ...before.discovery, botsRead: null },
     });
@@ -239,7 +239,7 @@ it.each(["same picture", "changed picture", "admin lost", "different gateway"] a
         ? { ...ui.bot, avatarUrl: "https://example.org/new.png" }
         : ui.bot;
     ui.change({
-      connection: { ...before.connection, ...next, canAdmin: outcome !== "admin lost" },
+      connection: { ...before.connection, ...next, canManage: outcome !== "admin lost" },
       discovery: { ...before.discovery, botsRead: shown },
       bots: [listed],
     });
@@ -586,7 +586,7 @@ it.each(["gateway", "access", "removed bot", "replaced picture", "closed profile
     if (change === "gateway")
       ui.change({ connection: { ...ui.state().connection, target: target + 1 } });
     if (change === "access")
-      ui.change({ connection: { ...ui.state().connection, canAdmin: false } });
+      ui.change({ connection: { ...ui.state().connection, canManage: false } });
     if (change === "removed bot") ui.change({ bots: [] });
     if (change === "replaced picture")
       ui.change({ bots: [{ ...ui.bot, avatarUrl: "https://example.org/new.png" }] });
@@ -607,7 +607,7 @@ it("F-038: a stale bot list sends no rename, and a profile below admin shows nei
   expect(ui.send).not.toHaveBeenCalled();
   ui.change({
     discovery: current.discovery,
-    connection: { ...current.connection, canAdmin: false, scopes: ["operator.read"] },
+    connection: { ...current.connection, canManage: false, scopes: ["operator.read"] },
   });
   await ui.show(ui.bot);
   expect(view.root.findAllByProps({ testID: "profile-edit" })).toHaveLength(0);

@@ -1151,7 +1151,7 @@ export function liveScene(
         kind: null,
       };
       const earlier = name !== "not-run-computer-use";
-      const canAdmin =
+      const canManage =
         name !== "not-run-computer-use-access" &&
         name !== "not-run-computer-use-unreceipted-access";
       const first = withRun(base, now, {
@@ -1192,7 +1192,7 @@ export function liveScene(
       return {
         initial: {
           ...state,
-          connection: { ...state.connection, canAdmin },
+          connection: { ...state.connection, canManage },
           ...(name.startsWith("not-run-computer-use-off")
             ? {
                 computerUseUndo: {

@@ -131,7 +131,7 @@ export function useProvidersSection({
     setBusy(false);
     setRemoval(null);
   }, [connection]);
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   // Only the owner's own app says a folder is still theirs.
   const owner = connection.scopes.includes("owner");
   // Another section shown: back to the list, with nothing being edited or asked.

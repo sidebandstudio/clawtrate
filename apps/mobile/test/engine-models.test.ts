@@ -97,7 +97,7 @@ async function picker(task: Task, engine = true, models = MODELS) {
       ...initialState.connection,
       ...read,
       status: "connected" as const,
-      canWrite: true,
+      canOperate: true,
       ...(engine && { engine: true as const }),
     },
     discovery: { ...initialState.discovery, botsRead: read, tasksRead: read },

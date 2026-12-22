@@ -59,7 +59,7 @@ export function ProfileEffort({
       !mounted.current ||
       pressing.current ||
       busy ||
-      !state.connection.canAdmin ||
+      !state.connection.canManage ||
       state.bots.find((row) => row.id === bot.id)?.model !== bot.model
     )
       return;

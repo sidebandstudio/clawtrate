@@ -134,7 +134,7 @@ export function TaskModel({
   task: Task;
   transcript: Transcript | undefined;
   connection: ConnectionState;
-  /** The connection may send to this task (`canWrite`, not a read-only viewer). */
+  /** The connection may send to this task (`canOperate`, not a read-only viewer). */
   interactive: boolean;
   /** The Details tab is the one in view: the models are read only then. */
   visible: boolean;

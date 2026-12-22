@@ -147,7 +147,7 @@ export function BotSettings({
     };
   }, [visible, connection.status, connection.connectedAt]);
   const rootRef = useRef<HTMLDivElement>(null);
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   const computer = connection.computer ?? "this computer";
   const binding = accounts.bindings.find((each) => each.botId === bot.id) ?? null;
   // The bot's model, and Change account's provider: each read when opened and held by this
