@@ -260,6 +260,11 @@ export interface StateView
   sendingMail(): AgentRequest[];
   /** Every email card a live call has open on the account, still waiting for the person. */
   waitingMail(connectionId: string): AgentRequest[];
+  /**
+   * Every email card still open for the person, oldest first. At start, before any call can open
+   * one, these are the cards a process that ended left waiting, which nothing can send any more.
+   */
+  unansweredMail(): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */
@@ -330,6 +335,11 @@ export interface Handoff {
   stop: HandoffStop | null;
   /** Return the first turn's answer. A same-bot task delivers it without starting another turn. */
   replyBack: boolean;
+  /**
+   * The call waited and its program gave it up: the reply goes back as `replyBack` says while the
+   * call's run goes on, and late once that run ends without finishing.
+   */
+  gaveUp: boolean;
   /**
    * Its first turn's reply goes back to the source task with no turn of its own: the call waited,
    * and its wait ended before the reply came.

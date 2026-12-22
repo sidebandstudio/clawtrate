@@ -19,7 +19,7 @@ import { chainOf } from "./tasks/chain.ts";
 import { markRead, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
-import { queueTurn, refreshTask, TURN_PROJECTORS, turnView } from "./turns/state.ts";
+import { queueTurn, refreshTask, toRequest, TURN_PROJECTORS, turnView } from "./turns/state.ts";
 import { RETRY_PROJECTORS, retryView } from "./turns/retry.ts";
 import type {
   LinkState,
@@ -319,6 +319,14 @@ export function stateView(
           ? [request]
           : [];
       }),
+    unansweredMail: () =>
+      db
+        .prepare(
+          `SELECT * FROM requests WHERE status = 'open'
+             AND json_extract(action_json, '$.mail.state') = 'waiting' ORDER BY rowid`,
+        )
+        .all()
+        .map(toRequest),
     ...retryView(db),
     ...botView(db, botsRoot),
     ...makeView(db),

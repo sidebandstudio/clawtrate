@@ -650,6 +650,20 @@ export type TaskLine =
       models: number;
     }
   /**
+   * `subscription-added`: the task's bot added the named subscription `subscriptionId` of `agent`,
+   * named `name` then (one line), with its `add_subscription` tool, in the one `subscription.add`
+   * Settings sends, in a folder the engine made. `subscription.add.undo` naming `addId` removes it
+   * while it is neither signed in nor used; `undone` once it has.
+   */
+  | {
+      kind: "subscription-added";
+      subscriptionId: string;
+      addId: string;
+      agent: BotAgent;
+      name: string;
+      undone: boolean;
+    }
+  /**
    * `bot-setting-changed`: one of the task's bot's own settings changed from its chat: its job
    * (`job`, its `SOUL.md`, with the new job as a line shows it, cut to `LINE_JOB_CHARS` characters,
    * `jobCut` when cut), its instructions (`instructions`, its `AGENTS.md`), or Ask before changes
@@ -1908,6 +1922,11 @@ export interface ShellSubscription extends Partial<SubscriptionSignIn> {
    */
   homeChanged: boolean;
   /**
+   * On a named one whose folder the engine made, until a look finds it signed in or a session on it
+   * reports limits. Absent once either has, and wherever the engine doesn't know.
+   */
+  neverSignedIn?: true;
+  /**
    * On the one subscription of each agent that a new bot made naming none starts on: the one set
    * with `subscription.default.set`, or the agent's default while none is. Absent on the others.
    */
@@ -2198,6 +2217,8 @@ export interface ShellAsking {
   prompt: string;
   createdAt: number;
   action?: RequestAction;
+  /** As on the request (`AgentRequest.ownerOnly`). An app from before it ignores it. */
+  ownerOnly?: true;
 }
 
 /**
@@ -2399,6 +2420,35 @@ export interface Shell {
    * Clawtrate is open; false whenever that is not certain. Absent from an engine before it.
    */
   runsOnItsOwn?: boolean;
+  /** This computer's moves to the engine it joined, for the app; absent from an engine without them. */
+  work?: ShellWork;
+}
+
+/**
+ * Whether this computer has joined an engine as a machine, as its work home says, and the last move
+ * of this engine's bots there since the engine started (`keep-work.ts`).
+ */
+export interface ShellWork {
+  /** It has joined an engine, and isn't leaving it. */
+  joined: boolean;
+  move?: ShellMove;
+}
+
+/**
+ * A move of this engine's bots to the engine this computer joined. They go one at a time in the
+ * order given, and a move stops at the first that can't: `moved` counts those that went.
+ */
+export interface ShellMove {
+  /** Made for each `bots.move`, which answers it. */
+  id: string;
+  /** Each bot asked for, with its name as the move began. */
+  bots: { id: string; name: string }[];
+  moved: number;
+  state: "moving" | "moved" | "stopped";
+  /** The engine this computer joined has yet to allow the bot moving now: the move waits for it. */
+  waitsForAllow?: true;
+  /** Why it stopped, in the engine's words. */
+  reason?: string;
 }
 
 /**

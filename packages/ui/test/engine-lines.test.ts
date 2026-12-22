@@ -158,6 +158,25 @@ describe("the words of the engine's lines", () => {
     expect(words(moved, "Nova")).toBeUndefined();
   });
 
+  it("#4119: says a bot added a named subscription, while Undo removes it, and once it is removed", () => {
+    const added = {
+      kind: "subscription-added",
+      subscriptionId: "s1",
+      addId: "a1",
+      agent: "codex",
+      name: "Work",
+      undone: false,
+    } as const;
+    expect(said(added)).toBe("Ada added your ChatGPT plan\u00a0·\u00a0Work.");
+    expect(said(added, true)).toBe("Removing your ChatGPT plan\u00a0·\u00a0Work…");
+    expect(said({ ...added, undone: true })).toBe(
+      "Your ChatGPT plan\u00a0·\u00a0Work was removed.",
+    );
+    expect(said({ ...added, agent: "claude" })).toBe(
+      "Ada added your Claude plan\u00a0·\u00a0Work.",
+    );
+  });
+
   it("#4094: says a bot changed its own job or instructions or turned on Ask before changes, while Undo runs, and once undone", () => {
     const change = { kind: "bot-setting-changed", botId: "ada", changeId: "c1", undone: false };
     const job = { ...change, setting: "job", job: "Plans hikes.", jobCut: false };
@@ -240,7 +259,7 @@ describe("the words of the engine's lines", () => {
     expect(imports).toEqual([
       'import type { EngineLine, RunsOnSide } from "@clawtrate/core";',
       'import { blockedWords } from "./bots/rule-words.ts";',
-      'import { ENGINE_AGENT_NAMES, levelWord } from "./bots/words.ts";',
+      'import { ENGINE_AGENT_NAMES, levelWord, namedSubscription, planInSentence } from "./bots/words.ts";',
     ]);
     expect(source).not.toMatch(/\b(document|window|declare)\b/);
     for (const file of ["../src/bots/rule-words.ts", "../src/bots/words.ts"]) {

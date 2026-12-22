@@ -779,6 +779,61 @@ describe("#4127: one sign-in at a time for an agent's subscriptions", () => {
   });
 });
 
+describe("#4119: a bot that asks first adds a named subscription", () => {
+  const ADD = "Add my side account";
+
+  it("#4119: its card names it, a name taken while the card is up is refused after the yes, and a free one is added by a paired device's yes too", async () => {
+    const add = (id: string, name: string) =>
+      tool(id, "add_subscription", { agent: "codex", name });
+    const plays = { [ADD]: [add("taken", "Work"), add("side", "Side"), add("free", "Shop")] };
+    const e = await engineWith(plays, { bot: { permissions: "ask" } });
+    const device = await e.pairDevice();
+    const settingsAdds = (name: string) =>
+      send(e.peer, "command", "subscription.add", { agent: "codex", name });
+    const names = async () =>
+      ((await shellOf(e.peer)).subscriptions as Frame[])
+        .filter((each) => each.agent === "codex" && each.isDefault !== true)
+        .map((each) => each.name)
+        .sort();
+    const folders = () => readdirSync(join(e.home, "subscriptions"));
+    const allow = async (by: Peer, card: Frame) =>
+      send(by, "command", "request.answer", {
+        ...{ turnId: card.turnId, requestId: card.id },
+        answer: { optionId: "allow_once" },
+      });
+    const taken = "Another subscription of that agent has that name.";
+    expect(await settingsAdds("Work")).toMatchObject({ ok: true });
+
+    await e.say(ADD);
+    let shown = await e.when((each) => openCard(each) !== undefined);
+    // A name already taken asks for nothing.
+    expect(refusal(shown, "taken")).toBe(taken);
+    expect(shown.requests).toHaveLength(1);
+    const first = openCard(shown)!;
+    expect(first).toMatchObject({
+      kind: "approval",
+      prompt: 'Add a subscription of Codex named "Side"',
+    });
+    expect(first.ownerOnly).toBeUndefined();
+    expect(folders()).toHaveLength(1);
+
+    // The person adds one of that name in Settings, in another case, then allows the bot's.
+    expect(await settingsAdds("side")).toMatchObject({ ok: true });
+    expect(await allow(e.peer, first)).toMatchObject({ ok: true });
+    shown = await e.when((each) => openCard(each) !== undefined && openCard(each)!.id !== first.id);
+    expect(refusal(shown, "side")).toBe(taken);
+    expect(await names()).toEqual(["Work", "side"]);
+    expect(folders()).toHaveLength(2);
+
+    // Not the owner's alone, as a sign-in is: a device that may answer the bot's cards allows it.
+    expect(await allow(device, openCard(shown)!)).toMatchObject({ ok: true });
+    shown = await e.ended(1);
+    expect(item(shown, "free")).toMatchObject({ status: "completed" });
+    expect(await names()).toEqual(["Shop", "Work", "side"]);
+    expect(folders()).toHaveLength(3);
+  });
+});
+
 describe("#4119: a bot signs in a named subscription", () => {
   /** An engine whose turns for `ASK` sign in the input each holds, and a named Codex one, Work. */
   async function named(count = 1) {

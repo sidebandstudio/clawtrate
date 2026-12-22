@@ -170,6 +170,7 @@ const TOOL_WORDS = new Map<string, ToolWords>([
     "refresh_models",
     ["read the models again", "Reading the models again", "Read the models again"],
   ],
+  ["add_subscription", ["add a subscription", "Adding a subscription", "Added a subscription"]],
   ["sign_in_agent", ["sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"]],
 ]);
 const OTHER_TOOL: ToolWords = ["use a tool", "Using a tool", "Used a tool"];

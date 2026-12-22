@@ -453,13 +453,14 @@ function follow(run: EditRun, shown: string, conversation: Conversation, reopene
     after.filter(({ runId }) => turns.some((turn) => turn.id === runId)),
     shown,
   ).filter((version) => !run.before.has(version));
-  const answers = made.filter((version) => !failed.has(version));
+  // One past its time to start may still start.
+  const answers = made.filter((version) => !failed.has(version) || late.has(version));
   const holds = (version: string | undefined) =>
     version !== undefined && answers.some((answer) => follows(version, answer));
   const latest = versions.at(-1) ?? shown;
   // The page's last version, and the one drawn when that one's contents are gone, as
-  // `InteractivePage` draws them: the last that hasn't failed, and the last there is to read.
-  const offered = versions.filter((version) => !failed.has(version));
+  // `InteractivePage` draws them: the last offered, and the last of those there is to read.
+  const offered = offeredVersions(versions);
   const last = offered.at(-1);
   const next = offered.filter((version) => !gone.has(version)).at(-1);
   if (versionStarted(shown) && holds(shown) && holds(last))
@@ -474,11 +475,13 @@ function follow(run: EditRun, shown: string, conversation: Conversation, reopene
 }
 
 /**
- * Versions that started, versions that stopped before they started, and versions whose contents
- * were gone when last read, here, in this window.
+ * Versions that started, versions that stopped before they started or haven't in their time, of
+ * those the ones that may still start, and versions whose contents were gone when last read, here,
+ * in this window.
  */
 const started = new Set<string>();
 const failed = new Set<string>();
+const late = new Set<string>();
 const gone = new Set<string>();
 const MAX_VERSIONS = 256;
 const add = (set: Set<string>, version: string) => {
@@ -487,19 +490,34 @@ const add = (set: Set<string>, version: string) => {
 };
 export const versionStarted = (version: string) => started.has(version);
 export const versionFailed = (version: string) => failed.has(version);
+export const versionLate = (version: string) => late.has(version);
 export function startVersion(version: string) {
   if (started.has(version)) return;
   add(started, version);
+  if (late.delete(version)) failed.delete(version);
   tell();
 }
 /**
- * A revision that stopped before it started: never drawn again in this window. One that started
- * here before stays, and its frame offers to try again.
+ * A revision that stopped before it started: never drawn again in this window. One only past its
+ * time to start (`mayStart`) goes on starting out of sight, and is drawn if it starts after all.
+ * One that started here before stays, and its frame offers to try again.
  */
-export function failVersion(version: string) {
+export function failVersion(version: string, mayStart = false) {
   if (started.has(version)) return;
+  if (mayStart) add(late, version);
+  else late.delete(version);
   add(failed, version);
   tell();
+}
+/**
+ * The versions of a page that can be drawn, oldest first, as `InteractivePage` offers them: those
+ * that haven't failed. Once the latest has, none after the last that started: the version that
+ * worked comes back, not one that was still starting.
+ */
+export function offeredVersions(versions: readonly string[]): string[] {
+  const offered = versions.filter((version) => !failed.has(version));
+  const worked = offered.findLastIndex((version) => started.has(version));
+  return failed.has(versions.at(-1) ?? "") && worked >= 0 ? offered.slice(0, worked + 1) : offered;
 }
 /**
  * What a read of a version found: its contents gone, so a request it answers waits no more, or

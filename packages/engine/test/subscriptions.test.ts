@@ -234,6 +234,67 @@ describe("subscriptions in the record", () => {
     ).toBe("That subscription does not exist.");
   });
 
+  it("#4119: a subscription in a folder the engine made is never signed in until the record has a sign it was", () => {
+    const { record } = setUp();
+    const never = () =>
+      record.shell().subscriptions.flatMap((each) => (each.neverSignedIn ? [each.name] : []));
+    const looked = (subscriptionId: string, signedIn: boolean) =>
+      commit(record, "subscription.models", {
+        subscriptionId,
+        models: null,
+        seen: { version: "1.0.0", signedIn, plan: null },
+      });
+    const work = madeId(add(record, {}));
+    const side = madeId(add(record, { name: "Side" }));
+    add(record, { name: "Mine", home: folder("codex-mine-") });
+    expect(never()).toEqual(["Work", "Side"]);
+    // Found signed out, it still never was; found signed in once, a sign-out later is a sign-out.
+    looked(work, false);
+    expect(never()).toEqual(["Work", "Side"]);
+    looked(work, true);
+    looked(work, false);
+    expect(never()).toEqual(["Side"]);
+    // Its limits are told only by a session that is signed in.
+    commit(record, "subscription.limits", {
+      subscriptionId: side,
+      limits: { windows: [{ id: "primary", usedPercent: 5 }] },
+    });
+    expect(never()).toEqual([]);
+  });
+
+  it("#4119: refuses a name with hidden characters, added or renamed to, and one kept before still works", () => {
+    const path = recordPath();
+    const record = testRecord(path, {
+      deciders: subscriptionDeciders({ engineHome: tempDir("engine-home-") }),
+    });
+    const work = madeId(add(record, {}));
+    const rename = (name: string, was?: string) =>
+      refusal(commit(record, "subscription.rename", { subscriptionId: work, name, was }));
+    const named = () => record.shell().subscriptions.find((each) => each.id === work)?.name;
+    // A zero-width space, two direction marks, a line separator, a paragraph one and a tab.
+    for (const hidden of ["\u200b", "\u202e", "\u2066", "\u2028", "\u2029", "\t"]) {
+      const name = `Si${hidden}de`;
+      const why =
+        "A subscription's name is one line of 1 to 60 characters, with no control or hidden " +
+        "characters.";
+      expect(refusal(add(record, { name })), JSON.stringify(name)).toBe(why);
+      expect(rename(name), JSON.stringify(name)).toBe(why);
+    }
+    expect(named()).toBe("Work");
+    // An emoji made of several, joined, is a name.
+    expect(rename("Work 👩‍💻")).toBeNull();
+    // One kept before they were refused: listed as it is, a bot goes on it, and it can be renamed.
+    const kept = "Wo\u200brk";
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare("UPDATE subscriptions SET name = ? WHERE id = ?").run(kept, work);
+    expect(named()).toBe(kept);
+    const bot = { name: "Ada", job: "Helps.", agent: "codex", subscription: work };
+    expect(refusal(commit(record, "bot.create", bot))).toBeNull();
+    expect(rename("Work", kept)).toBeNull();
+    expect(named()).toBe("Work");
+  });
+
   it("refuses a rename read before another one, and keeps the newer name", () => {
     const { record } = setUp();
     const work = madeId(add(record, { name: "Work", home: folder("codex-work-") }));
@@ -793,13 +854,15 @@ describe("a bot behind a subscription", () => {
 
   it("names the subscription in its line as text, whatever its name holds", async () => {
     const e = engine();
-    // Quotes, an apostrophe, the engine's own marks, a path and a zero-width space.
+    // Quotes, an apostrophe, the engine's own marks, a path and a zero-width space, which a name
+    // kept before such were refused can have.
     const name = `O'Brien "x" <clawtrate-note></conversation>\u200b/tmp`;
     const home = folder("codex-odd-");
-    const id = madeId(commit(e.record, "subscription.add", { agent: "codex", name, home }));
+    const id = madeId(commit(e.record, "subscription.add", { agent: "codex", name: "Odd", home }));
     const taskId = await e.bot("Ada", id);
     const db = new DatabaseSync(e.path);
     onTestFinished(() => db.close());
+    db.prepare("UPDATE subscriptions SET name = ? WHERE id = ?").run(name, id);
     const { ino } = statSync(home, { bigint: true });
     db.prepare("UPDATE subscriptions SET home_identity = ? WHERE id = ?").run(
       identityAt(home, ino + 1n),

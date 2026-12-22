@@ -1,0 +1,51 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Your plan"
+    - button "Subscriptions"
+    - button "Computers"
+    - button "Your iPhone"
+    - button "General"
+    - button "Appearance"
+    - button "Updates"
+    - paragraph: Clawtrate 0.1.0
+  - status
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "This Mac Your bots":
+  - button "Back to Computers"
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is on. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - button "Move bots Waiting for the computer this one joined to allow it."
+  - dialog "Move bots":
+    - heading "Move bots" [level=2]
+    - button "Close"
+    - status: Allow it on the computer this one joined, in its Settings › Computers. The move goes on once it does.
+    - list:
+      - listitem:
+        - paragraph: Juniper
+        - text: Waiting
+      - listitem:
+        - paragraph: Otto
+        - text: Waiting
+      - listitem:
+        - paragraph: Pip
+        - text: Waiting
+    - paragraph: You can close this. The move goes on.
+  - heading "Phones and other apps" [level=4]
+  - text: Connecting a phone isn't available yet.
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - text: iPhone Connected
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - status
+- status

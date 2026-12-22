@@ -1,0 +1,19 @@
+- status
+- region "Add a subscription":
+  - button "Back to Subscriptions"
+  - heading "Add a subscription" [level=3]
+  - group "Add a subscription":
+    - radiogroup "Agent":
+      - listitem:
+        - radio "Claude plan Claude Code" [checked]
+      - listitem:
+        - radio "ChatGPT plan Codex"
+    - term: Name
+    - definition:
+      - textbox "Name" [invalid]:
+        - /placeholder: Work
+        - text: work
+    - alert: You already have a Claude plan called Work.
+    - button "Add"
+  - status: You already have a Claude plan called Work.
+- status
