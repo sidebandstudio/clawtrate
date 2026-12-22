@@ -233,6 +233,24 @@ afterAll(async () => {
 });
 
 describe("an engine's link", () => {
+  const wifiHost = `${dotted(192, 168, 1, 8)}:4410`;
+  const pin = randomBytes(32).toString("base64url");
+  const wifi = pairLink(wifiHost, CODE, pin);
+
+  it("#4216: the phone keeps the Mac's Wi-Fi key from the engine's setup link", () => {
+    expect(review(codes().setup, wifi).engine).toMatchObject({ host: wifiHost, code: CODE, pin });
+  });
+
+  it("#4216: the phone refuses a second Wi-Fi key in a setup link", () => {
+    expect(parseEngineLink(`${wifi}&pin=${pin}`)).toBeNull();
+  });
+
+  it("#4216: the phone refuses a malformed Wi-Fi key instead of dropping it", () => {
+    for (const bad of ["", "invalid", `${pin.slice(0, -1)}Z`]) {
+      expect(parseEngineLink(pairLink(wifiHost, CODE, bad))).toBeNull();
+    }
+  });
+
   it("is read in the form pairLink writes, and in no other", () => {
     expect(parseEngineLink(pairLink("127.0.0.1:4410", CODE))).toEqual({
       host: "127.0.0.1:4410",
