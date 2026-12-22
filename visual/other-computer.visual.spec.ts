@@ -116,6 +116,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await open(page);
       const settings = await computer(page);
       await settings.getByRole("button", { name: /^Add a computer/ }).click();
+      await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
       const add = page.getByTestId("add-machine");
       await add.getByRole("textbox").fill("homelab");
       const way = add.getByRole("button", { name: /^Have a setup code/ });
