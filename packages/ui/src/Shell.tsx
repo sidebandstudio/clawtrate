@@ -562,6 +562,45 @@ export function Shell({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [selection.selectBot],
   );
+  const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const [openedHome, setOpenedHome] = useState(botHomeId);
+  if (openedHome !== botHomeId) {
+    setOpenedHome(botHomeId);
+    setRefusals(new Map());
+  }
+  const opens = useRef({ count: 0, latest: new Map<string, number>() });
+  const setRefusal = useCallback((key: string, error: string | null) => {
+    setRefusals((now) => {
+      if ((now.get(key) ?? null) === error) return now;
+      const next = new Map(now);
+      if (error === null) next.delete(key);
+      else next.set(key, error);
+      return next;
+    });
+  }, []);
+  const open = useCallback(
+    (key: string, preview = false): Promise<void> => {
+      const asked = (opens.current.count += 1);
+      opens.current.latest.set(key, asked);
+      const settle = (error: string | null) => {
+        if (bridge.getState().botHomeId !== botHomeId || opens.current.latest.get(key) !== asked)
+          return;
+        // Settled: any answer still to come is to an earlier open, and is ignored without it.
+        opens.current.latest.delete(key);
+        setRefusal(key, error);
+      };
+      return send({
+        type: "openSession",
+        key,
+        ...(preview ? { preview: true as const } : {}),
+      }).then(
+        () => settle(null),
+        (error: unknown) => settle(error instanceof Error ? error.message : String(error)),
+      );
+    },
+    [send, setRefusal, bridge, botHomeId],
+  );
+  const shown = useRef<string | null>(null);
   const askSetup = (key: string, { ask, bot, away }: HeldAsk) => {
     if (!stillOnSetupHome() || setupBridge.getState().botHomeId !== state.botHomeId) return;
     // Only to the bot it was made for, on its engine, as that engine made it.
@@ -963,45 +1002,6 @@ export function Shell({
     });
     return () => cancelAnimationFrame(frame);
   }, [newBot, botComputer, taskKey, bot?.id, interactive, firstTarget, view, composerAsks]);
-  const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(() => new Map());
-  const [openedHome, setOpenedHome] = useState(botHomeId);
-  if (openedHome !== botHomeId) {
-    setOpenedHome(botHomeId);
-    setRefusals(new Map());
-  }
-  const opens = useRef({ count: 0, latest: new Map<string, number>() });
-  const setRefusal = useCallback((key: string, error: string | null) => {
-    setRefusals((now) => {
-      if ((now.get(key) ?? null) === error) return now;
-      const next = new Map(now);
-      if (error === null) next.delete(key);
-      else next.set(key, error);
-      return next;
-    });
-  }, []);
-  const open = useCallback(
-    (key: string, preview = false): Promise<void> => {
-      const asked = (opens.current.count += 1);
-      opens.current.latest.set(key, asked);
-      const settle = (error: string | null) => {
-        if (bridge.getState().botHomeId !== botHomeId || opens.current.latest.get(key) !== asked)
-          return;
-        // Settled: any answer still to come is to an earlier open, and is ignored without it.
-        opens.current.latest.delete(key);
-        setRefusal(key, error);
-      };
-      return send({
-        type: "openSession",
-        key,
-        ...(preview ? { preview: true as const } : {}),
-      }).then(
-        () => settle(null),
-        (error: unknown) => settle(error instanceof Error ? error.message : String(error)),
-      );
-    },
-    [send, setRefusal, bridge, botHomeId],
-  );
-  const shown = useRef<string | null>(null);
   useEffect(() => {
     if (!taskKey) return;
     shown.current = taskKey;
