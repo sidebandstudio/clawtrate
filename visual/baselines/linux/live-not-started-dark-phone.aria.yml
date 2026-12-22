@@ -75,9 +75,9 @@
     - group "You":
       - paragraph: Can you check the backup log from last night too?
     - alert:
-      - paragraph: This message didn't run
+      - paragraph: The gateway didn't start a run for this message
       - button "Dismiss this error"
-      - paragraph: No reason was given.
+      - paragraph: It didn't say why.
       - button "Try again"
     - status
   - button "Attach files"

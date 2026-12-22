@@ -31,13 +31,12 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page.getByTestId("job-line")).toHaveCount(1);
       await settle(page);
       await expect(page).toHaveScreenshot(`short-window-dark-${size.name}.png`);
-      const toggle = page.getByRole("button", { name: "2 more notices" });
+      const toggle = page.getByRole("button", { name: "1 more notice" });
       const job = page.getByTestId("job-line");
       const waiting = page.getByTestId("needs-you");
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
-      await expect(toggle).toHaveText("+2");
+      await expect(toggle).toHaveText("+1");
       await expect(job).toBeHidden();
-      await expect(page.getByTestId("shelf-row")).toBeHidden();
       await expect(waiting).toBeVisible();
       await expect(waiting.locator(".shelf-text")).toHaveCSS("white-space", "nowrap");
       const conversation = await page.locator(".conversation").boundingBox();
@@ -51,7 +50,6 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await toggle.press("Enter");
       await expect(toggle).toHaveAttribute("aria-expanded", "true");
       await expect(job).toBeVisible();
-      await expect(page.getByTestId("shelf-row")).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`short-window-open-dark-${size.name}.png`);
       await job.getByRole("button", { name: "Close" }).press("Escape");

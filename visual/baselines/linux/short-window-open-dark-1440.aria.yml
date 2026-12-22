@@ -128,6 +128,18 @@
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: Can you check the backup log from last night too?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "You":
+      - paragraph: Also keep anything from this month.
+    - paragraph: keep-list.txt 2 KB
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - text: Telling it now…
     - 'region "Otto asks: Which old backups should I keep?"':
       - heading "Which old backups should I keep?" [level=2]
       - button "Dismiss Otto's question"
@@ -144,12 +156,9 @@
     - paragraph: Otto has no job yet.
     - button "Set what it's for"
     - button "Close"
-  - text: Held until you answer Also keep anything from this month.
-  - button "Edit"
-  - button "Cancel"
-  - text: Otto asked a question. Queued messages still run if you stop.
+  - text: Otto asked you a question
   - button "Review"
-  - button "2 more notices" [expanded]: "+2"
+  - button "1 more notice" [expanded]: "+1"
   - button "Attach files"
   - textbox "Type your answer, or pick one above"
   - button "Stop Otto"
