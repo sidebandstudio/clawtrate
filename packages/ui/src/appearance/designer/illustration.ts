@@ -63,7 +63,7 @@ export function imageFailure(end: Extract<AgentAskEnd, { refused: string }>) {
       return SETUP;
     case "signed-out":
     case "no-subscription":
-      return "Sign in to Codex with a ChatGPT plan under Subscriptions or set Use GPT Image Gen to No. Your draft is here.";
+      return "Sign in to Codex with a ChatGPT plan under Providers or set Use GPT Image Gen to No. Your draft is here.";
     case "image-limit":
     case "usage-limit":
       return LIMIT;

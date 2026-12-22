@@ -127,7 +127,7 @@ test("F-753: not on the computer, OpenCode's row in What your bots run on shows 
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
     // Not installed, Your plan says nothing of OpenCode.
-    await settings.getByRole("button", { name: "Your plan", exact: true }).click();
+    await settings.getByRole("button", { name: "Usage", exact: true }).click();
     await expect(page.getByTestId("limits")).toBeVisible();
     await expect(page.getByTestId("limit-never")).toHaveCount(0);
     await expect(page.getByTestId("limits")).not.toContainText("OpenCode");
@@ -192,10 +192,10 @@ test("F-754: a bot made on OpenCode starts on its own model, answers, and shows 
 
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
-    await settings.getByRole("button", { name: "Subscriptions", exact: true }).click();
+    await settings.getByRole("button", { name: "Providers", exact: true }).click();
     await expect(page.getByTestId("providers")).toContainText("OpenCode");
     await picture(page, "providers");
-    await settings.getByRole("button", { name: "Your plan", exact: true }).click();
+    await settings.getByRole("button", { name: "Usage", exact: true }).click();
     const never = page.getByTestId("limit-never");
     // One line, and no "No limits reported" above it.
     await expect(never).toHaveText("OpenCode doesn't report its limits.");

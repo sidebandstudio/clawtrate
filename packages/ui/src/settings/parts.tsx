@@ -12,6 +12,9 @@ import {
   type Ref,
 } from "react";
 import { createPortal } from "react-dom";
+import { LogoShapes } from "../AgentLogo.tsx";
+import { engineAgentLogo } from "../agent-logos.ts";
+import codexColor from "../assets/codex-color.svg";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import "../bots/bots.css";
 import "./parts.css";
@@ -151,6 +154,8 @@ type RowLook = {
   /** The row's mark: a line icon, or a picture on a tile (`tile`): a logo, a computer. */
   icon?: ReactNode;
   tile?: boolean | undefined;
+  /** In place of `icon`: an agent program (a bot's agent, an account's provider), on its tile. */
+  agent?: string | undefined;
   title: ReactNode;
   /** At most one grey line under the title. */
   line?: ReactNode;
@@ -159,7 +164,26 @@ type RowLook = {
   testId?: string | undefined;
 };
 
-function RowIcon({ icon, tile }: Pick<RowLook, "icon" | "tile">) {
+/**
+ * An agent program's own logo on a tile, Codex's in its colours; nothing for a program without one.
+ * It stands beside the program's name, so it adds nothing a screen reader says.
+ */
+export function AgentTile({ agent }: { agent: string }) {
+  const logo = engineAgentLogo(agent);
+  if (!logo) return null;
+  return (
+    <span className="sp-icon" data-tile="" data-logo={logo} aria-hidden="true">
+      {logo === "codex" ? (
+        <img src={codexColor} alt="" draggable={false} />
+      ) : (
+        <LogoShapes logo={logo} />
+      )}
+    </span>
+  );
+}
+
+function RowIcon({ icon, tile, agent }: Pick<RowLook, "icon" | "tile" | "agent">) {
+  if (agent !== undefined) return <AgentTile agent={agent} />;
   if (!icon) return null;
   return (
     <span className="sp-icon" data-tile={tile ? "" : undefined} aria-hidden="true">
@@ -196,6 +220,7 @@ function RowWords({
 export function SettingsRow({
   icon,
   tile,
+  agent,
   title,
   line,
   info,
@@ -205,7 +230,7 @@ export function SettingsRow({
   const id = useId();
   return (
     <div className="sp-row" data-testid={testId}>
-      <RowIcon icon={icon} tile={tile} />
+      <RowIcon icon={icon} tile={tile} agent={agent} />
       <RowWords id={id} title={title} line={line} info={info} />
       {children !== undefined && children !== null && <span className="sp-value">{children}</span>}
     </div>
@@ -219,6 +244,7 @@ export function SettingsRow({
 export function SettingsOpenRow({
   icon,
   tile,
+  agent,
   title,
   line,
   value,
@@ -243,7 +269,7 @@ export function SettingsOpenRow({
       aria-describedby={line ? `${id}-line` : undefined}
       onClick={onOpen}
     >
-      <RowIcon icon={icon} tile={tile} />
+      <RowIcon icon={icon} tile={tile} agent={agent} />
       <RowWords id={id} title={title} line={line} />
       {value && (
         <span className="sp-value" id={`${id}-value`}>
@@ -259,6 +285,7 @@ export function SettingsOpenRow({
 export function SettingsSwitchRow({
   icon,
   tile,
+  agent,
   title,
   line,
   info,
@@ -280,7 +307,7 @@ export function SettingsSwitchRow({
   const described = [line ? `${id}-line` : null, describedBy ?? null].filter(Boolean).join(" ");
   return (
     <div className="sp-row">
-      <RowIcon icon={icon} tile={tile} />
+      <RowIcon icon={icon} tile={tile} agent={agent} />
       <RowWords id={id} title={title} line={line} info={info} />
       <button
         type="button"

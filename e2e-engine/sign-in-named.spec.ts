@@ -64,7 +64,7 @@ test("#4119: Settings signs in a named subscription from its page, on its own fo
     await page.keyboard.press("ControlOrMeta+,");
     const settings = settingsPage(page);
     await settings
-      .getByRole("button", { name: /^Subscriptions/ })
+      .getByRole("button", { name: /^Providers/ })
       .first()
       .click();
     // Never signed in, with its Sign in on the list: it opens its page.
@@ -85,7 +85,7 @@ test("#4119: Settings signs in a named subscription from its page, on its own fo
     engine.here[0]!.finish("codex");
     await expect(card).toHaveCount(0);
     // Back on the list, its row has the dot.
-    await settings.getByRole("button", { name: "Back to Subscriptions" }).click();
+    await settings.getByRole("button", { name: "Back to Providers" }).click();
     await expect(row).toContainText("Signed in");
     await expect(row.locator('[data-bs="sign-in"]')).toHaveCount(0);
     expect(engine.here).toHaveLength(1);

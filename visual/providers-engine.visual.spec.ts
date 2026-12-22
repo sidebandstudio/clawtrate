@@ -404,10 +404,10 @@ async function openProviders(page: Page, signedOut = false, none = false, change
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
   await settings
-    .getByRole("button", { name: /^Subscriptions/ })
+    .getByRole("button", { name: /^Providers/ })
     .first()
     .click();
-  await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+  await expect(settings.locator("#b-section-title")).toHaveText("Providers");
   return settings;
 }
 
@@ -709,7 +709,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await add.locator('[data-bs="add-subscription"]').click();
       await expect(add.getByRole("alert")).toHaveText("Its folder couldn't be made.");
       // Back leads to the list, on the row that opened the page.
-      await settings.getByRole("button", { name: "Back to Subscriptions" }).click();
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
       await expect(settings.locator('[data-page="add-subscription"]')).toBeFocused();
     });
 
@@ -912,7 +912,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         }));
       });
       await expect(firstRun).toHaveCount(0);
-      await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       await expect(settings.locator('[data-account="codex:codex"]')).toHaveText(
         "Your ChatGPT plan · PlusCodex · 1 botSigned in",
       );
@@ -928,13 +928,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await signIn.click();
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(firstRun).toHaveCount(0);
-      await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
 
       await signIn.click();
       await expect(firstRun).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(firstRun).toHaveCount(0);
-      await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       await expect(signIn).toBeVisible();
     });
 
@@ -961,7 +961,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.waitForTimeout(300);
       await expect(firstRun).toBeVisible();
       await page.keyboard.press("Escape");
-      await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
     });
 
     test("with no subscriptions, first run from Subscriptions comes back to Subscriptions", async ({
@@ -992,7 +992,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(firstRun).toBeVisible();
       await firstRun.getByRole("button", { name: "Done" }).click();
       await expect(firstRun).toHaveCount(0);
-      await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
     });
 
     test("first run opened from a chat's card still closes to the chat", async ({ page }) => {
@@ -1136,7 +1136,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(move).toHaveText("Move to your Claude plan · Work");
       await expect(card.getByRole("button")).toHaveText([
         "Move to your Claude plan · Work",
-        "View in Subscriptions",
+        "View in Providers",
       ]);
       await picture(page, `used-up-move-dark-${size.name}.png`);
 
@@ -1318,7 +1318,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Your Claude plan · Max is used up for now.",
       );
       await expect(card.getByTestId("move-to")).toHaveText("Move to your Claude plan · Work");
-      await expect(card.getByRole("button", { name: "View in Subscriptions" })).toHaveAttribute(
+      await expect(card.getByRole("button", { name: "View in Providers" })).toHaveAttribute(
         "data-account",
         "claude:claude",
       );
@@ -1410,7 +1410,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".fr-name")).toHaveText(
         "Your Claude plan · Max is used up until 7:20 PM.",
       );
-      await expect(card.getByRole("button")).toHaveText(["View in Subscriptions"]);
+      await expect(card.getByRole("button")).toHaveText(["View in Providers"]);
       await picture(page, `used-up-dark-${size.name}.png`);
     });
 
@@ -1436,7 +1436,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".fr-name")).toHaveText(
         "Your Claude plan · Max is used up until 7:20 PM.",
       );
-      await expect(card.getByRole("button")).toHaveText(["View in Subscriptions"]);
+      await expect(card.getByRole("button")).toHaveText(["View in Providers"]);
       await picture(page, `used-up-other-signed-out-dark-${size.name}.png`);
     });
 
@@ -1546,12 +1546,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(menu.getByRole("menuitemradio").first()).toBeVisible();
     });
 
-    test("F-477 F-480: used up: View in Subscriptions opens the page of the subscription the turn's record names, says it's used up, and writes nothing", async ({
+    test("F-477 F-480: used up: View in Providers opens the page of the subscription the turn's record names, says it's used up, and writes nothing", async ({
       page,
     }) => {
       await usedUp(page, ["claude:claude"]);
       const card = page.getByTestId("used-up");
-      const view = card.getByRole("button", { name: "View in Subscriptions" });
+      const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:claude");
       const settings = settingsPage(page);
       const kinds = async () => (await commands(page)).map((each) => each.type).sort();
@@ -1560,7 +1560,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.press("ControlOrMeta+,");
       await expect(settings.first()).toBeVisible();
       await settings
-        .getByRole("button", { name: /^Subscriptions/ })
+        .getByRole("button", { name: /^Providers/ })
         .first()
         .click();
       await expect.poll(kinds).not.toEqual([]);
@@ -1585,7 +1585,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(view).toBeFocused();
     });
 
-    test("used up, on a connection that may only read: View in Subscriptions opens an added subscription's page, its writes there but off", async ({
+    test("used up, on a connection that may only read: View in Providers opens an added subscription's page, its writes there but off", async ({
       page,
     }) => {
       // Otto on the added Work, whose usage limit stopped the turn; this connection may only read.
@@ -1594,7 +1594,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.locator(".fr-name")).toHaveText(
         "Your Claude plan · Work is used up until 7:20 PM.",
       );
-      const view = card.getByRole("button", { name: "View in Subscriptions" });
+      const view = card.getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:work");
       const settings = settingsPage(page);
       const kinds = async () => (await commands(page)).map((each) => each.type).sort();
@@ -1603,7 +1603,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.press("ControlOrMeta+,");
       await expect(settings.first()).toBeVisible();
       await settings
-        .getByRole("button", { name: /^Subscriptions/ })
+        .getByRole("button", { name: /^Providers/ })
         .first()
         .click();
       await expect.poll(kinds).not.toEqual([]);
@@ -1622,7 +1622,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect.poll(kinds).toEqual(settingsOwn);
     });
 
-    // Where the keyboard goes when View in Subscriptions opens Settings (#2712): once, on the page's own
+    // Where the keyboard goes when View in Providers opens Settings (#2712): once, on the page's own
     // heading, as Subscriptions' own pages take it; every element that takes focus is recorded.
     const focusMoves = (page: Page) =>
       page.evaluate(() => {
@@ -1640,7 +1640,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ["admin", "claude:claude", "admin"],
       ["read only", "claude:work", "read"],
     ] as const)
-      test(`used up, ${grant}: View in Subscriptions puts the keyboard once on that subscription's own heading, keeps it through a refresh, and Back returns to its row (#2712)`, async ({
+      test(`used up, ${grant}: View in Providers puts the keyboard once on that subscription's own heading, keeps it through a refresh, and Back returns to its row (#2712)`, async ({
         page,
       }) => {
         await usedUp(page, [account], {
@@ -1649,15 +1649,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         });
         const settings = settingsPage(page);
         const heading = settings.locator("#b-section-title");
-        const view = page
-          .getByTestId("used-up")
-          .getByRole("button", { name: "View in Subscriptions" });
+        const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
         await focusMoves(page);
         await view.click();
         await expect(settings.getByTestId("subscription")).toHaveAttribute("data-account", account);
         await expect(heading).toBeFocused();
         const title = (await heading.textContent())!.trim();
-        expect(title).not.toBe("Subscriptions");
+        expect(title).not.toBe("Providers");
         await frames(page);
         await frames(page);
         expect(
@@ -1686,13 +1684,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(settings.locator(`[data-account="${account}"]`).first()).toBeFocused();
       });
 
-    test("used up: View in Subscriptions for a subscription gone meanwhile puts the keyboard on the Subscriptions heading (#2712)", async ({
+    test("used up: View in Providers for a subscription gone meanwhile puts the keyboard on the Subscriptions heading (#2712)", async ({
       page,
     }) => {
       await usedUp(page, ["claude:work"], { movedTo: "claude:work" });
-      const view = page
-        .getByTestId("used-up")
-        .getByRole("button", { name: "View in Subscriptions" });
+      const view = page.getByTestId("used-up").getByRole("button", { name: "View in Providers" });
       await expect(view).toHaveAttribute("data-account", "claude:work");
       // Pressed, and Work removed elsewhere in the same moment, before Settings is drawn: the card no
       // longer offers the press once Work is gone, so only this order reaches a page that is gone.
@@ -1714,7 +1710,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const settings = settingsPage(page);
       await expect(settings.first()).toBeVisible();
       await expect(settings.getByTestId("subscription")).toHaveCount(0);
-      await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       await expect(settings.locator("#b-section-title")).toBeFocused();
     });
 
@@ -1747,10 +1743,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     const toWork = async (page: Page) => {
       const settings = settingsPage(page);
       const heading = settings.locator("#b-section-title");
-      await page
-        .getByTestId("used-up")
-        .getByRole("button", { name: "View in Subscriptions" })
-        .click();
+      await page.getByTestId("used-up").getByRole("button", { name: "View in Providers" }).click();
       await expect(settings.getByTestId("subscription")).toHaveAttribute(
         "data-account",
         "claude:work",
@@ -1773,11 +1766,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const before = (await movesNow(page)).length;
         await setWork(page, false);
         await expect(settings.getByTestId("subscription")).toHaveCount(0);
-        await expect(heading).toHaveText("Subscriptions");
+        await expect(heading).toHaveText("Providers");
         await frames(page);
         await frames(page);
-        expect(await keyboardAt(page)).toBe("H3#b-section-title|Subscriptions");
-        expect((await movesNow(page)).slice(before)).toEqual(["H3#b-section-title|Subscriptions"]);
+        expect(await keyboardAt(page)).toBe("H3#b-section-title|Providers");
+        expect((await movesNow(page)).slice(before)).toEqual(["H3#b-section-title|Providers"]);
       });
 
       // Wide only: at phone width a section stands alone, without Back to chats on screen.
@@ -1794,7 +1787,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           const at = await keyboardAt(page);
           const before = (await movesNow(page)).length;
           await setWork(page, false);
-          await expect(heading).toHaveText("Subscriptions");
+          await expect(heading).toHaveText("Providers");
           await frames(page);
           await frames(page);
           await expect(close).toBeFocused();
@@ -1828,7 +1821,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         });
         const settings = settingsPage(page);
         const heading = settings.locator("#b-section-title");
-        await expect(heading).toHaveText("Subscriptions");
+        await expect(heading).toHaveText("Providers");
         await expect(heading).toBeFocused();
         await frames(page);
         const before = (await movesNow(page)).length;
@@ -1838,7 +1831,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           "claude:work",
         );
         const title = (await heading.textContent())!.trim();
-        expect(title).not.toBe("Subscriptions");
+        expect(title).not.toBe("Providers");
         await frames(page);
         await frames(page);
         expect(await keyboardAt(page)).toBe(`H3#b-section-title|${title}`);
@@ -1876,10 +1869,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.keyboard.press("ControlOrMeta+,");
       const settings = settingsPage(page);
       await settings
-        .getByRole("button", { name: /^Subscriptions/ })
+        .getByRole("button", { name: /^Providers/ })
         .first()
         .click();
-      await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       return settings;
     };
 
@@ -1900,7 +1893,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await frames(page);
         await frames(page);
         await expect(settings.locator("#b-section-title")).toBeFocused();
-        expect(await movesNow(page)).toEqual(["H3#b-section-title|Subscriptions"]);
+        expect(await movesNow(page)).toEqual(["H3#b-section-title|Providers"]);
         await escapeSettings(page);
         await expect(opener(page)).toBeFocused();
       });
@@ -1992,7 +1985,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await recorded()).not.toContain("Close");
       expect((await recorded()).at(-1)).toBe(`H3 ${title}`);
       // Enter on its row.
-      await settings.getByRole("button", { name: "Back to Subscriptions" }).click();
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
       await expect(side).toBeFocused();
       await record();
       await page.keyboard.press("Enter");
@@ -2011,11 +2004,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await record();
       await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
       await answerRemoval(page, 0, { outcome: "deleted", home: HOME });
-      await expect(heading).toHaveText("Subscriptions");
+      await expect(heading).toHaveText("Providers");
       await expect(heading).toBeFocused();
       const moves = await recorded();
       expect(moves).not.toContain("Close");
-      expect(moves.at(-1)).toBe("H3 Subscriptions");
+      expect(moves.at(-1)).toBe("H3 Providers");
     });
 
     // A reset 12,345 ms after the page's clock stops, between the shared clock's 30-second ticks: the
@@ -2027,12 +2020,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ["the mark's alone", null, 0],
       ["both at once", 0, 0],
     ] as const) {
-      test(`used up, ${due}: the card and View in Subscriptions end exactly at it, and nothing is written`, async ({
+      test(`used up, ${due}: the card and View in Providers end exactly at it, and nothing is written`, async ({
         page,
       }) => {
         await usedUpAt(page, turnAt, markAt);
         const active = page.getByTestId("used-up");
-        const view = page.getByRole("button", { name: "View in Subscriptions" });
+        const view = page.getByRole("button", { name: "View in Providers" });
         const reason = page
           .getByTestId("turn-error")
           .getByText("This turn hit a usage limit.", { exact: true });
@@ -2057,14 +2050,14 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     }
 
-    test("used up for now, with no reset known: the card and View in Subscriptions stay", async ({
+    test("used up for now, with no reset known: the card and View in Providers stay", async ({
       page,
     }) => {
       await usedUpAt(page, null, null);
       const active = page.getByTestId("used-up");
       await page.clock.runFor(12_345 + 60_000);
       await expect(active).toContainText("is used up for now.");
-      await expect(page.getByRole("button", { name: "View in Subscriptions" })).toHaveCount(1);
+      await expect(page.getByRole("button", { name: "View in Providers" })).toHaveCount(1);
       expect(await commands(page)).toEqual([]);
     });
 
@@ -2190,7 +2183,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expectGreyRefusal(page8, "That subscription does not exist.");
 
       // The one they start on: on, and it stays on.
-      await settings.getByRole("button", { name: "Back to Subscriptions" }).click();
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
       await settings.locator('[data-account="claude:claude"]').click();
       const own = settings.getByRole("switch", { name: "New bots start here" });
       await expect(own).toHaveAttribute("aria-checked", "true");
@@ -2238,7 +2231,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await keepCommands(page);
       await remove.click();
       await ask.getByRole("button", { name: "Remove" }).click();
-      await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       expect(await commands(page)).toEqual([
         expect.objectContaining({
           type: "disconnectAccount",
@@ -2302,7 +2295,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByTestId("turn-error")).toBeVisible();
       await providers(page, false, false, true);
       const line =
-        "Work's folder has moved or changed, so this didn't run. Confirm it under Subscriptions.";
+        "Work's folder has moved or changed, so this didn't run. Confirm it in Settings.";
       // Otto runs on Claude Code's own now; the turn names Work, which it was to run on.
       const fail = (kind: string) =>
         page.evaluate(
@@ -2369,7 +2362,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await holdCommands(page);
       await page8.getByTestId("home-changed").getByRole("button", { name: "Confirm" }).click();
       // Moved on to another page before the engine answers.
-      await settings.getByRole("button", { name: "Back to Subscriptions" }).click();
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
       await settings.locator('[data-account="codex:side"]').click();
       await expect(settings.locator("#b-section-title")).toHaveText(
         "Your ChatGPT plan · Side project",
@@ -2380,7 +2373,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Your ChatGPT plan · Side project",
       );
 
-      await settings.getByRole("button", { name: "Back to Subscriptions" }).click();
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
       await settings.locator('[data-account="claude:work"]').click();
       await expectGreyRefusal(page8, "That path leads to another folder now.");
       // Confirmed elsewhere: the record clears, and the refusal with it.
@@ -2400,7 +2393,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await holdRemovals(page);
         await removeSide(page, settings);
         await answerRemoval(page, 0, { outcome, home: HOME });
-        await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+        await expect(settings.locator("#b-section-title")).toHaveText("Providers");
         const shown = outcome === "kept" || outcome === "given";
         await expect(settings.getByTestId("removed-folder")).toHaveText(
           said + (shown ? ` ${HOME}` : ""),
@@ -2431,11 +2424,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await removeSide(page, settings);
       await setConnection(page, ANOTHER_MACHINE);
       await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
-      await settings.getByRole("button", { name: "Back to Subscriptions" }).click();
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
       await settings.locator('[data-account="claude:work"]').click();
       const title = settings.locator("#b-section-title");
       await expect(title).toBeFocused();
-      await expect(title).not.toHaveText("Subscriptions");
+      await expect(title).not.toHaveText("Providers");
       const before = await title.textContent();
       await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
       await frames(page);
@@ -2468,7 +2461,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await removeSide(page, settings);
       await setConnection(page, ANOTHER_MACHINE);
       await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
-      await settings.getByRole("button", { name: "Back to Subscriptions" }).click();
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
       await removeSide(page, settings, 1);
       await answerRemoval(page, 1, { outcome: "deleted", home: HOME });
       const note = settings.getByTestId("removed-folder");
@@ -2486,7 +2479,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await removeSide(page, settings);
       // The shell drops the subscription before its answer comes, as the client waits for it.
       await shellDrops(page, 0);
-      await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       await settings.locator('[data-account="claude:work"]').click();
       await settings.locator('[data-bs="rename"]').click();
       const field = settings.getByRole("textbox", { name: "Name" });
@@ -2494,7 +2487,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(field).toBeFocused();
       await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
       await frames(page);
-      await expect(settings.locator("#b-section-title")).not.toHaveText("Subscriptions");
+      await expect(settings.locator("#b-section-title")).not.toHaveText("Providers");
       await expect(field).toHaveValue("Studio");
       await expect(field).toBeFocused();
       await expect(settings.getByTestId("removed-folder")).toHaveCount(0);
@@ -2518,7 +2511,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             .first()
             .click();
           kept = settings.locator("#b-section-title");
-          await expect(kept).not.toHaveText("Subscriptions");
+          await expect(kept).not.toHaveText("Providers");
           const general = await kept.textContent();
           await kept.focus();
           await answerRemoval(page, 0, { outcome: "kept", home: HOME }, false);
@@ -2549,7 +2542,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settings.locator('[data-account="claude:claude"]').click();
       await expect(settings.locator('[data-bs="rename"]')).toHaveCount(0);
       await expect(settings.locator('[data-bs="remove-subscription"]')).toHaveCount(0);
-      await settings.getByRole("button", { name: "Back to Subscriptions" }).click();
+      await settings.getByRole("button", { name: "Back to Providers" }).click();
       await settings.locator('[data-account="codex:side"]').click();
       await expect(settings.getByTestId("subscription").locator("dd.b-wrap-value")).toHaveText(
         "None yet",
@@ -2574,7 +2567,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `providers-remove-confirm-none-dark-${size.name}.png`);
       expect(await commands(page)).toEqual([]);
       await ask.getByRole("button", { name: "Remove" }).click();
-      await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+      await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       const sent = await commands(page);
       expect(sent).toEqual([
         expect.objectContaining({ type: "disconnectAccount", profileId: "codex:side" }),
@@ -2598,10 +2591,10 @@ test.describe("Subscriptions beside the other sections, on the engine, at 1440",
       .first()
       .click();
     await settings
-      .getByRole("button", { name: /^Subscriptions/ })
+      .getByRole("button", { name: /^Providers/ })
       .first()
       .click();
-    await expect(settings.locator("#b-section-title")).toHaveText("Subscriptions");
+    await expect(settings.locator("#b-section-title")).toHaveText("Providers");
     await expect(settings.getByTestId("providers")).toBeVisible();
     await expect(settings.getByRole("textbox", { name: "Name" })).toHaveCount(0);
   });

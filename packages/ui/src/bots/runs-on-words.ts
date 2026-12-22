@@ -1,5 +1,5 @@
 // On the engine, what a bot runs on and the subscriptions it can run on: a bot's Runs on row, the
-// sheet that moves it, and Settings › Subscriptions. A subscription is named by the plan a person
+// sheet that moves it, and Settings › Providers. A subscription is named by the plan a person
 // pays for ("Your Claude plan"), and by its own name beside that ("Your Claude plan · Work"); the
 // program it runs through goes in the grey line.
 
@@ -25,6 +25,7 @@ export const RUNS_ON_WORDS = {
   sheetTitle: (bot: string) => `${bot} runs on`,
   moves: (bot: string) =>
     `${bot} moves from its next task. A task that's running finishes where it started.`,
+  /** The iPhone's name for its page of subscriptions; this app's Settings calls it Providers. */
   section: "Subscriptions",
   name: "Name",
   plan: "Plan",
@@ -59,8 +60,8 @@ export const RUNS_ON_WORDS = {
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
   /** "Your Claude plan · Max is used up for now.": the agent gave no time it resets. */
   usedUpForNow: (subscription: string) => `${subscription} is used up for now.`,
-  /** On the used-up card: that subscription's own page under Subscriptions. */
-  viewInProviders: "View in Subscriptions",
+  /** On the used-up card: that subscription's own page under Providers. */
+  viewInProviders: "View in Providers",
   /** A subscription its own look found signed in, as its row's dot says. */
   signedIn: "Signed in",
   /** A usage-limited turn the used-up card doesn't take: the reason, which no account is named by. */
