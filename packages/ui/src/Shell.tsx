@@ -112,11 +112,12 @@ import {
   signedInBack,
   type AgentsPage,
 } from "./setup/agents-page.ts";
+import { useHeldCreates } from "./bots/held-creates.ts";
 import { sendSetup, setSetupAskHandler, type SetupAsk } from "./bots/setup-ask.ts";
 import {
   askBecame,
   askTaken,
-  createsLeftFor,
+  createFailed,
   draftHere,
   draftTaken,
   heldAskFor,
@@ -612,13 +613,8 @@ export function Shell({
     // Once per ask: the ask itself moves the state on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [awayAsk]);
-  // A Create sent to another engine, New bot's or first setup's, ends once the window is on this
-  // one (#3734): nothing is tried, offered or sent for it later. New bot's words stay in its draft,
-  // and nothing of first setup's goes into it.
-  const engineNow = state.connection.gatewayId;
-  useEffect(() => {
-    if (engineNow !== null) createsLeftFor(engineNow);
-  }, [engineNow]);
+  // A Create no dialog holds, New bot's or first setup's, finishes by itself on its own engine.
+  useHeldCreates(setupBridge, state);
   // The ask the open bot's main conversation shows or sends: the one held for it as it was made,
   // on this engine. One for a bot removed, or made again under its id, is never offered.
   const heldAsk = bot ? heldAskFor(setupAsks, state, bot.id) : null;
@@ -786,6 +782,29 @@ export function Shell({
     if (firstRunOn) setFirstPromptedTarget(firstTarget);
     setNewBot(!multipleHomes && (firstRunOn || finishingFirstBot) ? "first" : "regular");
   }, [firstRunOn, finishingFirstBot, firstTarget, multipleHomes]);
+  // A Create that failed with New bot closed is said where a refused action is, once no dialog
+  // covers it (#3931): New bot opens with what was typed.
+  const [notMade, setNotMade] = useState<readonly string[]>([]);
+  useEffect(
+    () =>
+      createFailed.set((why) => {
+        setNotMade((said) => [...said, why]);
+        return true;
+      }),
+    [],
+  );
+  const saying = dialogShown || inert || themeNotice.notice ? undefined : notMade[0];
+  useEffect(() => {
+    if (saying === undefined) return;
+    themeNotice.tell({
+      text: saying,
+      tone: "danger",
+      action: { label: "New bot", onSelect: openNewBot },
+    });
+    setNotMade((said) => said.slice(1));
+    // Once each: told, it is out of the list.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [saying]);
   const mac = isMac();
   useEffect(() => {
     // A dialog waiting behind Settings isn't shown: search opens over Settings as ever.

@@ -25,8 +25,14 @@ import {
   attemptFor,
   attemptHeld,
   attemptOn,
-  attemptStands,
-  createsLeftFor,
+  answeredAway,
+  comesDue,
+  connectionKey,
+  createFailed,
+  createsAway,
+  goAgain,
+  holdCreate,
+  openedDraft,
   choiceGoneWords,
   choicesUsable,
   CREATE,
@@ -194,8 +200,11 @@ beforeAll(() => {
 afterEach(() => {
   remember("new-bot", null);
   remember("first-bot", null);
-  remember("new-bot-create", null);
-  remember("first-bot-create", null);
+  for (const on of [ON, "another"])
+    for (const first of [false, true]) {
+      const kept = keptAttempt(on, first);
+      if (kept) attemptDone(kept, first);
+    }
 });
 
 describe("New bot's first request", () => {
@@ -485,49 +494,68 @@ describe("New bot's first request", () => {
     attemptDone(there);
   });
 
-  it("#3734: once the window is on another engine, a Create sent to the one before ends, New bot's and first setup's", () => {
-    const lost = attemptAfter(
-      attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE),
-      new Error("The engine didn't confirm it."),
-    )!;
-    const first = attemptFor(null, "Plan my week.", [], ON, CHOSE, true);
-    // The same engine again, as a reconnect makes it: both stand.
-    createsLeftFor(ON);
-    expect(attemptStands(lost)).toBe(true);
-    expect(attemptStands(first, true)).toBe(true);
-    // Another engine: both end.
-    createsLeftFor("another");
-    expect(attemptStands(lost)).toBe(false);
-    expect(attemptStands(first, true)).toBe(false);
-    expect(keptAttempt(ON)).toBeNull();
-    expect(keptAttempt(ON, true)).toBeNull();
-    // Back on the first engine, nothing of either is there to try.
-    createsLeftFor(ON);
-    expect(draw("Plan my week.")).not.toContain('data-testid="create-unconfirmed"');
-    // A Create pressed on the other engine stands there, and a new one is under its own id.
-    const there = attemptFor(lost, "", [], "another", CHOSE);
+  it("#3931: a Create stays through a switch to another engine, New bot's and first setup's, and goes again once back", () => {
+    const now = connectionKey(connection);
+    const pressed = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE, false, now);
+    const lost = attemptAfter(pressed, new Error("The engine didn't confirm it."))!;
+    const first = attemptHeld(attemptFor(null, "Plan my month.", [], ON, CHOSE, true, now), true);
+    // On the connection it went on, with nothing listed since, a lost Create waits.
+    const otto = [{ id: "otto" }];
+    expect(comesDue(lost, otto, connection)).toBe(false);
+    expect(comesDue(lost, otto, { ...connection, connectedAt: 10 })).toBe(true);
+    // The other engine has none of them, and a Create pressed there is its own.
+    createsAway("another");
+    expect(keptAttempt("another")).toBeNull();
+    const there = attemptFor(null, "", [], "another", { ...CHOSE, name: "Bo" });
     expect(there.id).not.toBe(lost.id);
-    expect(attemptStands(there)).toBe(true);
-    attemptDone(there);
+    expect(keptAttempt(ON)).toMatchObject({ id: lost.id, request: "Plan my week." });
+    expect(keptAttempt(ON, true)).toMatchObject({ id: first.id, request: "Plan my month." });
+    // Back on the very same connection: it goes again, as it was sent, under its id.
+    createsAway(ON);
+    const back = keptAttempt(ON)!;
+    expect(comesDue(back, otto, connection)).toBe(true);
+    const again = goAgain(back, ["otto"], now, false);
+    expect(again).toMatchObject({ id: lost.id, choices: CHOSE, request: "Plan my week." });
+    expect(comesDue(again, otto, connection)).toBe(false);
   });
 
-  it("#3734: a Create ends only by its own id: a late answer for an older one leaves a newer one on the same engine standing", () => {
-    for (const first of [false, true]) {
-      // Pressed on this engine, ended by a switch away and back; then a new Create pressed here.
-      const older = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE, first);
-      createsLeftFor("another");
-      createsLeftFor(ON);
-      const newer = attemptFor(null, "Plan my month.", ["otto"], ON, CHOSE, first);
-      expect(newer.id).not.toBe(older.id);
-      // The older one's answer comes late: it ends nothing but itself.
-      expect(attemptStands(older, first)).toBe(false);
-      attemptDone(older, first);
-      expect(attemptStands(newer, first)).toBe(true);
-      expect(keptAttempt(ON, first)).toEqual(newer);
-      // Its own answer ends it.
-      attemptDone(newer, first);
-      expect(keptAttempt(ON, first)).toBeNull();
-    }
+  it("#3931: a Create that failed with New bot closed is said once, and New bot opens with what was typed", () => {
+    const typed = { draft: { name: "Ada", request: "Plan my week." }, step: "account" };
+    remember("new-bot", typed);
+    const sent = attemptFor(null, "Plan my week.", [], ON, CHOSE);
+    const close = holdCreate(sent, false);
+    close();
+    // While it waits, New bot on another engine starts empty.
+    expect(openedDraft()).toBeNull();
+    const refusal = new Error("A bot is already called Ada.");
+    const said: string[] = [];
+    // With no shell to say it, it is held to go again.
+    answeredAway(sent, false, { error: refusal }, connection);
+    expect(keptAttempt(ON)).toMatchObject({ id: sent.id, again: true });
+    const leave = createFailed.set((why) => said.push(why) > 0);
+    // Refused while the window is on another engine too.
+    answeredAway(sent, false, { error: refusal }, { gatewayId: "another", target: 2 });
+    answeredAway(sent, false, { error: refusal }, connection);
+    leave();
+    expect(said).toEqual(["Couldn't create Ada. A bot is already called Ada."]);
+    expect(keptAttempt(ON)).toBeNull();
+    expect(openedDraft()).toBe(typed);
+  });
+
+  it("#3931: a bot made while the window is on another engine is finished once back, never from there", () => {
+    const sent = attemptFor(null, "Plan my week.", [], ON, CHOSE);
+    const given: string[] = [];
+    const leave = madeAway.set(({ bot }) => given.push(bot.botId) > 0);
+    const made = { botId: "ada", missing: [], createdAt: 5 };
+    answeredAway(sent, false, { made }, { gatewayId: "another", target: 2 });
+    expect(given).toEqual([]);
+    expect(keptAttempt(ON)).toMatchObject({ id: sent.id, again: true });
+    answeredAway(sent, false, { made }, connection);
+    // Answered again, late: nothing more goes.
+    answeredAway(sent, false, { made }, connection);
+    leave();
+    expect(given).toEqual(["ada"]);
+    expect(keptAttempt(ON)).toBeNull();
   });
 
   it("#3734: a held Create's choices can be sent only while its plan and model still can", () => {
@@ -595,7 +623,7 @@ describe("New bot's first request", () => {
   it("#3734: a Create answered on its engine on a connection the dialog can't finish it on is held there, under its id", () => {
     const going = attemptFor(null, "Plan my week.", ["otto"], ON, CHOSE);
     const held = attemptHeld(going);
-    expect(held).toEqual({ ...going, unconfirmed: true });
+    expect(held).toEqual({ ...going, unconfirmed: true, again: true });
     expect(keptAttempt(ON)).toEqual(held);
     expect(keptAttempt("another")).toBeNull();
     // The next try there goes under the same id, with what its press chose and sent.
