@@ -57,6 +57,7 @@ import {
   isBackgroundEngineCommand,
   type BackgroundEngineCommand,
 } from "../src/main/background-engine-commands.ts";
+import { backgroundBots, caughtUp } from "../src/main/menu-bar.ts";
 
 const SECRET = "owner-secret-6c1f-4a2b-9d0e-7b3a-11ce";
 const SRC = fileURLToPath(new URL("../src", import.meta.url));
@@ -1828,6 +1829,57 @@ describe("what the windows are told of this Mac's background engine", () => {
       sharing: true,
       app: "on",
     });
+  });
+});
+
+describe("the bots that keep the app in the menu bar, and that a quit is asked about", () => {
+  it("#4124: the app open on the background engine has its bots, joined until its device is removed there", async () => {
+    const at = mac();
+    const { owner, devices } = await background(at.home);
+    await createBot(owner, "Otto");
+    const { here, open } = await start(at);
+    const computers = await withOtherComputer({
+      local: await here.engine!.started,
+      store: here.store,
+      open,
+      deviceName: "Studio Mac",
+      left: here.left,
+      background: here,
+    });
+    onTestFinished(() => computers.client.stop());
+    const bots = () => backgroundBots(here, computers)!;
+    await until(bots().client.store, (state) => state.bots.length === 1);
+    expect(bots().joined).toBe(true);
+    await owner.call("device.revoke", { deviceId: (await devices())[0]!.id });
+    await vi.waitFor(() => expect(bots().joined).toBe(false));
+  });
+
+  it("#4124: beside the app's own engine they are This Mac's in the list, and gone once it is removed", async () => {
+    const at = mac();
+    await ownWithABot(at);
+    const { owner } = await background(at.home);
+    await createBot(owner, "Otto");
+    const started = await start(at);
+    const { runtime } = await withOwn(at, started, { background: started.here });
+    await until(runtime.client.store, ({ botHomes }) => botHomes?.[1]?.bots.length === 1);
+    const found = backgroundBots(started.here, runtime)!;
+    expect(found.client.state.bots.map(({ name }) => name)).toEqual(["Otto"]);
+    expect(found.joined).toBe(true);
+    await runtime.forget(runtime.client.state.botHomes![1]!.id);
+    expect(backgroundBots(started.here, runtime)).toBeNull();
+  });
+
+  it("#4124: once caught up, the app knows of a bot made and of an engine stopped just before", async () => {
+    const at = mac();
+    const { owner, close } = await background(at.home);
+    const { client } = await start(at);
+    await connected(client!);
+    await createBot(owner, "Otto");
+    await caughtUp([client!]);
+    expect(client!.state.bots.map(({ name }) => name)).toEqual(["Otto"]);
+    await close();
+    await caughtUp([client!]);
+    expect(client!.state.connection.status).not.toBe("connected");
   });
 });
 
