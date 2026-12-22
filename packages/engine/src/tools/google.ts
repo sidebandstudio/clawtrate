@@ -96,11 +96,11 @@ function refusal(why: Blocked["why"], ability: Ability, address: string): string
     // Only once a draft's request was sent: it may have landed, so a second try could save another.
     case "changed-after-draft":
       return `The owner changed your permission to ${what} on ${address} while this ran. A draft may already be saved there, so the owner should check Gmail before you try again.`;
-    // These two never name the account: the words came from someone else.
+    // These two never name the account: the words may be someone else's.
     case "someone-else":
-      return `Someone other than the person who connected this account spoke in this task, so you may not ${what} on it here.`;
+      return `Not everything said in this task is known to be from the person who connected this account, so you may not ${what} on it here.`;
     case "someone-else-after-draft":
-      return `Someone other than the person who connected this account spoke in this task while this ran. A draft may already be saved, so tell the person who connected it to check Gmail before anyone tries again.`;
+      return `Not everything said in this task is known to be from the person who connected this account, so this was stopped while it ran. A draft may already be saved, so tell the person who connected it to check Gmail before anyone tries again.`;
   }
 }
 

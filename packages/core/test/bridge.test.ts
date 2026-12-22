@@ -197,6 +197,25 @@ describe("parseBridgeCommand", () => {
   });
 });
 
+describe("parseBridgeCommand for a bot's lists", () => {
+  const stamp = { gatewayId: "gw", target: 1 };
+  const rules = { deny: ["web"], writeOnly: ["habits.md"] };
+  it("#4608: keeps the list the person saw, leaves it out for a caller that doesn't say, and refuses a wrong one", () => {
+    const changes = [
+      { type: "setBotRules", botId: "otto", rules, stamp },
+      { type: "setBotClosedTo", botId: "otto", closedTo: ["pip"], stamp },
+    ];
+    for (const change of changes) {
+      expect(parseBridgeCommand(change)).toStrictEqual(change);
+      const shown = change.type === "setBotRules" ? [rules, null] : [["pip"], "all", null];
+      for (const seen of shown)
+        expect(parseBridgeCommand({ ...change, seen })).toStrictEqual({ ...change, seen });
+      for (const seen of [1, "web", { deny: "web" }, [1]])
+        expect(() => parseBridgeCommand({ ...change, seen })).toThrow("invalid");
+    }
+  });
+});
+
 describe("parseBridgeCommand for a bot's daily run limit", () => {
   const stamp = { gatewayId: "gw", target: 1 };
   it("#4319: takes a whole number from 1 to 1,000 or none, and nothing else with it", () => {

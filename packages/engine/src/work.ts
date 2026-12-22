@@ -171,7 +171,7 @@ export const ASKED_TOO_MUCH =
   "The bot asked something too long to send to the engine it works for, so its turn was stopped.";
 /** Why a turn there ended when its program asked to change this computer's own work settings. */
 export const CHANGES_WORK =
-  "The machine stopped this run because it couldn't verify that the requested access was safe for its work settings.";
+  "The machine stopped this run because it couldn't verify that the requested access was safe for its work settings. What a bot may do there is set on that computer with clawtrate-engine work limit.";
 /** ...and of a turn, a steer or an answer its program wouldn't take. */
 export const PROGRAM_REFUSED = "The bot's program on the machine it works on didn't take that.";
 /** At most this many sessions run here for the home, on one link and in all. */
@@ -315,19 +315,25 @@ const realFolder = (folder: string): string | undefined => {
   }
 };
 
-/** A grant with no targets, or only part of one, can't rule out a change to this computer. */
+/**
+ * A grant with no targets, or only part of one, can't rule out a change to this computer. More
+ * access names every place it lets the program write: none for network or reading alone.
+ */
 function changesWork(settings: OwnSettings, action: RequestAction | undefined): boolean {
   if (action === undefined || action.kind === "tool") return false;
-  if (action.kind === "access") return true;
   settings.refresh();
   if (action.kind === "command") {
     return (
       !action.command?.trim() || settings.command(action.command, [settings.folder]) !== "none"
     );
   }
-  return (
-    !action.paths?.length ||
-    action.paths.some((path) => !path.trim() || path.includes("…") || settings.path(path))
+  const { kind, paths } = action;
+  if (paths === undefined || (kind !== "access" && paths.length === 0)) return true;
+  return paths.some(
+    (path) =>
+      !path.trim() ||
+      path.includes("…") ||
+      (kind === "access" ? settings.covers(path) : settings.path(path)),
   );
 }
 
@@ -1703,11 +1709,11 @@ export async function runWorkCommand(options: WorkCommandOptions): Promise<void>
     const [mode] = positionals as [string];
     if (mode !== "none" && !isMode(mode)) throw new Refusal(USAGE, "usage");
     setWork(home, { limit: mode === "none" ? null : mode });
-    return say(
-      mode === "none"
-        ? "A bot here may do as its own setting says."
-        : `The most a bot may do here: ${mode}.`,
-    );
+    if (mode === "none") return say("A bot here may do as its own setting says.");
+    say(`The most a bot may do here: ${mode}.`);
+    if (mode === "ask" || mode === "auto-edit")
+      say("A command you allow can still change anything on this computer.");
+    return;
   }
   if (verb === "join") {
     const given = values as Partial<Record<keyof typeof joining, string>>;

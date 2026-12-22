@@ -7,11 +7,25 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** Before migration 97, no record kept a team's people, nor whose a device, a reply, a chat, an answer or a file was. */
+export const BEFORE_PEOPLE = `DROP TABLE people; ALTER TABLE devices DROP COLUMN person_id;
+  ALTER TABLE handoffs DROP COLUMN person_id; ALTER TABLE handoffs DROP COLUMN allowed;
+  DROP INDEX tasks_by_person; ALTER TABLE tasks DROP COLUMN person_id;
+  ALTER TABLE requests DROP COLUMN answered_by; ALTER TABLE files DROP COLUMN person_id;`;
+/** A person of the team, a stand-in written into the row: with one, the engine has a team. */
+export function addPerson(db: DatabaseSync, id = "sam", role = "member", addedAt = 0): void {
+  db.prepare("INSERT INTO people (id, name, role, added_at) VALUES (?, ?, ?, ?)").run(
+    id,
+    id,
+    role,
+    addedAt,
+  );
+}
 /**
  * Before migration 96, every hand-off had the turn whose call made it, and no message was handed
  * straight to another bot. The hand-offs of such messages have no place in the older table.
  */
-export const BEFORE_HAND_TO = `
+export const BEFORE_HAND_TO = `${BEFORE_PEOPLE}
   CREATE TABLE handoffs_before (
     task_id TEXT PRIMARY KEY,
     source_task_id TEXT NOT NULL,
@@ -108,7 +122,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_HAND_TO;
+export const BEFORE_LAST_MIGRATION = BEFORE_PEOPLE;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

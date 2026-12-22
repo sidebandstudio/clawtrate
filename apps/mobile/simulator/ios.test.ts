@@ -36,7 +36,7 @@ import {
   type AvatarChoice,
   type Task,
 } from "@clawtrate/core";
-import { afterAll, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, afterEach, describe, expect, it, onTestFinished } from "vitest";
 import {
   CONNECT_WORDS,
   ENGINE_CODE_WORDS,
@@ -98,6 +98,7 @@ import {
   frame,
   holdUntilShown,
   homeRow,
+  keepFailedScreen,
   launch,
   layout,
   lookWords,
@@ -599,6 +600,11 @@ afterAll(async () => {
   textSize("large");
   browser.closeAllConnections();
   await new Promise<void>((resolve) => browser.close(() => resolve()));
+});
+
+// Before the check's own `onTestFinished`, which removes its bots.
+afterEach(async ({ task }) => {
+  if (task.result?.state === "fail") await keepFailedScreen(task.name);
 });
 
 describe("the iOS app", () => {

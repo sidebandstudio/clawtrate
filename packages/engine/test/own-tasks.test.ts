@@ -213,6 +213,8 @@ async function engineWithMac() {
     computerHost: {
       perform: async (action) => {
         if (action.action === "check") return { status: "ready" };
+        if (action.action === "screenshot")
+          return { status: "picture", width: 100, height: 100, png: "screen" };
         if (action.action === "key") pressed.push(action.key);
         return { status: "confirmed" };
       },
@@ -227,7 +229,7 @@ async function engineWithMac() {
     return (answer as { value: { working: boolean } }).value.working;
   };
   /**
-   * Presses a key on the Mac in the turn running in `taskId`: whether that put up a card first,
+   * Looks at the Mac and presses a key in the turn running in `taskId`: whether that put up a card first,
    * which is then answered "Allow for this task". Nothing is pressed before the yes.
    */
   const asksToPress = async (taskId: string): Promise<boolean> => {
@@ -240,7 +242,7 @@ async function engineWithMac() {
         event.taskId === taskId &&
         event.payload.status === "open",
     );
-    const said = call("computer", { action: "key", keys: "cmd+space" });
+    const said = call("computer", { action: "screenshot" });
     const card = await Promise.race([up, said.then(() => undefined)]);
     if (card !== undefined) {
       const { turnId, requestId } = card.payload;
@@ -250,6 +252,7 @@ async function engineWithMac() {
       e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
     }
     expect((await said).error).toBe(false);
+    expect((await call("computer", { action: "key", keys: "cmd+space" })).error).toBe(false);
     expect(pressed).toHaveLength(before + 1);
     expect(await atWork(taskId)).toBe(true);
     return card !== undefined;

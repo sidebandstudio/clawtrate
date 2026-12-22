@@ -10,6 +10,7 @@ import type {
 import { lane, readChannel, response, send, show, type Lane, type Response } from "./channel.ts";
 
 const failed = { status: "failed" } as const;
+const unopened = { status: "unopened" } as const;
 type Result = ComputerPreview | ComputerResult;
 type Command =
   | { op: "mini" | "full" | "bind" | "setup" }
@@ -29,17 +30,18 @@ type Pending = {
 function session(first: ComputerActivity, open: (signal: AbortSignal) => Duplex, lost: () => void) {
   let actor = first;
   let ready = false;
+  let heard = false;
   let last = 0;
   const lifetime = new AbortController();
   const socket = open(lifetime.signal);
   const pending = new Map<Lane, Pending>();
   const timeout = setTimeout(lost, 15000).unref();
 
-  function end() {
+  function end(result: ComputerResult = failed) {
     clearTimeout(timeout);
     lifetime.abort();
     socket.destroy();
-    for (const work of pending.values()) work.finish(failed);
+    for (const work of pending.values()) work.finish(result);
   }
 
   function receive(message: Response) {
@@ -95,9 +97,11 @@ function session(first: ComputerActivity, open: (signal: AbortSignal) => Duplex,
     return promise;
   }
 
+  socket.once("data", () => (heard = true));
   readChannel(socket, response, receive, lost);
   return {
     stop: first.stop,
+    heard: () => heard,
     end,
     close,
     ask,
@@ -122,12 +126,12 @@ export function linkedComputer(
   let control: ComputerSession | undefined;
   const retired = new WeakSet<() => void>();
 
-  function end() {
+  function end(result?: ComputerResult) {
     const active = current;
     if (!active) return;
     current = control = undefined;
     retired.add(active.stop);
-    active.end();
+    active.end(result);
   }
 
   return {
@@ -138,7 +142,7 @@ export function linkedComputer(
       if (current) return current.update(actor);
       const lost = () => {
         if (current?.stop !== actor.stop) return;
-        end();
+        end(current.heard() ? failed : unopened);
         actor.stop();
       };
       try {

@@ -789,6 +789,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       // command keeps who sent that one.
       const allowed = allowedBy(scopes);
       const owner = isOwners(scopes, deviceId);
+      const person = deviceId === undefined ? null : devices.person(deviceId);
       const { committed, receipt } = record.commit({
         isTheirs: (device) => isTheirCall(device, scopes, deviceId),
         id,
@@ -796,7 +797,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         payload: given,
         at: clock.now(),
         ...(deviceId && { deviceId }),
-        ...(allowed && { from: { allowed, owner, ...(deviceId && { device: deviceId }) } }),
+        ...(allowed && {
+          from: {
+            allowed,
+            owner,
+            ...(deviceId && { device: deviceId }),
+            ...(person !== null && { person }),
+          },
+        }),
       });
       if (committed && receipt.status === "accepted") approved?.();
       // A start, under any id, or a settle answers only from its own kind's receipt, or a start
@@ -1452,6 +1460,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           deviceId,
           host: connection.host,
           ...(localOwner && { localOwner: true }),
+          ...(isOwners(scopes, deviceId) && { owner: true }),
           ...(deviceName && { deviceName }),
           ...(allowed && { from: { allowed, owner: isOwners(scopes, deviceId) } }),
           removed: () => deviceId !== undefined && devices.name(deviceId) === undefined,
