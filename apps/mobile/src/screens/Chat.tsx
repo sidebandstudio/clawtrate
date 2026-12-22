@@ -154,6 +154,7 @@ import {
   QuestionCard,
   type FieldRow,
 } from "../components/QuestionCard.tsx";
+import { NeedsSubscriptionLine } from "../components/WhereItWorks.tsx";
 import { StatusStrip, useTaskRetry } from "../components/Strip.tsx";
 import { chatBarActions, type Sidebar } from "../presentation/vertical-bar.ts";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
@@ -1341,6 +1342,7 @@ export function Chat({
           state.bots,
           machine,
           runningTurn(runtime.work?.record(task.key))?.steers !== false,
+          state.workMachines,
         ).map((row) =>
           scrubbed(row, generation, [], () => redactRow(row, redact, cards?.ctx, redactExcerpt)),
         ),
@@ -2627,6 +2629,7 @@ export function Chat({
             {MESSAGE_ACTION_WORDS.reading}
           </Txt>
         )}
+        {hasComposer && <NeedsSubscriptionLine bot={bot} state={state} />}
         {hasComposer && (
           <Composer
             bot={bot}

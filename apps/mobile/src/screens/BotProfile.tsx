@@ -90,6 +90,8 @@ import {
   PERSONALITY,
 } from "../../../../packages/ui/src/bots/settings-sections.ts";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
+import { WhereItWorks } from "../components/WhereItWorks.tsx";
+import { WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { BotJob } from "../components/BotJob.tsx";
 import { ProfileTasks, type ProfileTaskActions } from "../components/ProfileTasks.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
@@ -1009,6 +1011,7 @@ export function BotProfile({
                     )}
                   </FormSection>
                 )}
+                <WhereItWorks bot={bot} state={state} section={titled(WORKS_ON_WORDS.group)} />
                 <FormSection {...titled(MODEL)}>
                   <ValueRow
                     name="Model"

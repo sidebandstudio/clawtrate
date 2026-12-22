@@ -22,6 +22,7 @@ import {
   type SentAttachment,
   type TaskCreation,
   type Transcript,
+  type WorkMachine,
 } from "@clawtrate/core";
 import {
   couldNotStart,
@@ -33,6 +34,7 @@ import {
   steersOutside,
 } from "../../../../packages/ui/src/live.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
+import { awayMachine, WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import type { ChatRow } from "../transcript.ts";
 import { endPlaces, endingRows } from "./endings.ts";
 
@@ -126,8 +128,10 @@ export function outgoingRow(
   sendNow = false,
   /** On the engine, its machine's name. */
   on?: string,
+  /** On the engine, the machine a queued one waits for, while that one isn't connected. */
+  waitsFor?: string,
 ): OutgoingRow {
-  const row = drawnRow(message, connected, answersHere, sendNow, on);
+  const row = drawnRow(message, connected, answersHere, sendNow, on, waitsFor);
   const W = OUTBOX_WORDS;
   return {
     ...row,
@@ -151,6 +155,7 @@ function drawnRow(
   answersHere: boolean,
   sendNow: boolean,
   on: string | undefined,
+  waitsFor: string | undefined,
 ): OutgoingRow {
   const row: OutgoingRow = {
     kind: "outgoing",
@@ -211,7 +216,7 @@ function drawnRow(
     case "queued":
       return {
         ...row,
-        caption: W.queued,
+        caption: waitsFor === undefined ? W.queued : WORKS_ON_WORDS.waitingFor(waitsFor),
         actions: [
           // The engine takes a queued message back; a file it keeps can't join this phone's draft,
           // and a reply's words would come back without the message it answers.
@@ -346,6 +351,8 @@ export function withOutgoing(
   on?: string,
   /** The engine takes a queued message's Tell it now: no turn runs, or the running one takes it. */
   sendsNow = true,
+  /** On the engine, the machines bots work on: a message waits for one that isn't connected. */
+  machines?: readonly WorkMachine[],
 ): ShownRow[] {
   const active = activeRun(transcript);
   const { foot, resent } = endPlaces(transcript);
@@ -426,7 +433,15 @@ export function withOutgoing(
     ...withFootEndings(shown, transcript, foot, joined, steersWithoutReply, bot, writes, bots, on),
     ...rows.slice(end),
     ...shelfMessages(transcript).map((message) =>
-      outgoingRow(message, connected, writes, answersHere, sendNow, on),
+      outgoingRow(
+        message,
+        connected,
+        writes,
+        answersHere,
+        sendNow,
+        on,
+        awayMachine(machines, message.waitsFor)?.name,
+      ),
     ),
   ];
 }

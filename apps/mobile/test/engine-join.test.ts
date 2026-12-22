@@ -1001,6 +1001,22 @@ describe("joining an engine by its link", () => {
     );
   });
 
+  it("F-046: the iPhone is never a machine bots work on: a work code doesn't pair it, and a device code pairs it as a device, not a machine", async () => {
+    const work = await asOwner(async (owner) => {
+      const { code } = (await owner.call("machine.code.create", { host: at })) as { code: string };
+      return pairLink(at, code);
+    });
+    const refused = codes();
+    expect(await redeem(refused.setup, work)).toBe("code-refused");
+    expect(refused.joined).toEqual([]);
+    const paired = codes();
+    expect(await redeem(paired.setup, await newLink())).toBe("paired");
+    const listed = (kind: "devices.list" | "machines.list") =>
+      asOwner((owner) => owner.read(kind, {})) as Promise<{ id: string }[]>;
+    expect((await listed("devices.list")).map(({ id }) => id)).toContain(paired.joined[0]!.id);
+    expect(await listed("machines.list")).toEqual([]);
+  });
+
   it("says a code went and the connection dropped, or the engine wasn't reached, without dialling again", async () => {
     const link = pairLink(at, CODE);
     let dials = 0;

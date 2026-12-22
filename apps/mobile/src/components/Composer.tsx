@@ -96,7 +96,8 @@ import {
   yieldingFieldHeight,
   type SendWait,
 } from "../presentation/composer.ts";
-import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import { engineMachine, machineName } from "../../../../packages/ui/src/format.ts";
+import { WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
 import { scrubbedRow, shownRows } from "../presentation/composer-menus.ts";
 import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
@@ -650,7 +651,9 @@ export function Composer({
           ? `Waiting for ${engineMachine(connection) ?? "the gateway"} to confirm the skill change.`
           : engineAway
             ? waitWords(wait ?? "waiting", connection)
-            : (commandRefusal ?? attach.view.sendReason));
+            : bot?.needsSubscription
+              ? WORKS_ON_WORDS.needsSubscription(bot.name, machineName(connection))
+              : (commandRefusal ?? attach.view.sendReason));
   const sendAnswer = async (card: QuestionCard) => {
     const state = client.store.get();
     if (!state.connection.canAnswer || sendWait(opened, state) !== null) return;

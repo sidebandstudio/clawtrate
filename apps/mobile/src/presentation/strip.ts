@@ -8,6 +8,11 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { gatewayTitle, machineName } from "../../../../packages/ui/src/format.ts";
+import {
+  awayMachine,
+  seenWords,
+  WORKS_ON_WORDS,
+} from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { detailText } from "../../../../packages/ui/src/strip-detail.ts";
 import { SIZE_TOKENS as S } from "../theme/tokens.ts";
 import { CONVERSATION_WORDS } from "./conversation-words.ts";
@@ -197,6 +202,19 @@ export function stripFor(
       countdown: false,
     };
   }
+  // On the engine, the open task's bot works on a machine that isn't connected: nothing to press.
+  const botId = Object.keys(state.tasksByBot).find((id) =>
+    state.tasksByBot[id]!.some((task) => task.key === taskKey),
+  );
+  const away = awayMachine(state.workMachines, state.bots.find((bot) => bot.id === botId)?.worksOn);
+  if (away)
+    return {
+      tone: "off",
+      text: WORKS_ON_WORDS.notConnected(away.name),
+      more: WORKS_ON_WORDS.seen(seenWords(away.lastSeenAt)),
+      action: null,
+      countdown: false,
+    };
   return null;
 }
 
