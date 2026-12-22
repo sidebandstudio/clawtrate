@@ -145,7 +145,7 @@ export interface BotRow {
   arrivalUnconfirmed: boolean;
   /** Made to arrive here by a machine's move: that machine sends nothing more of it. */
   arrived: boolean;
-  /** The join it was dropped for (`moveOut`'s `joinKey`): only that one can finish its move. */
+  /** Null for an older drop with no join kept, empty when no join can confirm that drop. */
   arrivalJoin: string | null;
 }
 

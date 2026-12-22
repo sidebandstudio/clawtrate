@@ -474,6 +474,8 @@ const isJoined = (kept: Record<string, unknown>): boolean => {
 const sameJoin = (a: Joined | undefined, b: Joined): boolean =>
   a?.id === b.id && a.engineId === b.engineId;
 
+export const joinKey = (joined: Joined) => `${joined.engineId}/${joined.id}`;
+
 const readSwitch = (home: string): Pick<WorkState, "on" | "limit"> => {
   const kept = readKept<WorkState>(
     join(home, WORK_FILE),
@@ -1408,8 +1410,13 @@ export function startWork(options: WorkOptions): Work {
       if (!linked.moves) throw new Said(MOVE_TOO_OLD);
       // Where this computer runs the home's bots, as `open` names each one's folder.
       const parent = walk(botsRoot, [joined.engineId], true)!.at(-1)!.path;
-      const joinKey = `${joined.engineId}/${joined.id}`;
-      return moveOut(options.own, (body) => linked.served.move(body), parent, joinKey, botIds);
+      return moveOut(
+        options.own,
+        (body) => linked.served.move(body),
+        parent,
+        joinKey(joined),
+        botIds,
+      );
     },
     async open(asked, own = {}, link) {
       const state = readWork(home);

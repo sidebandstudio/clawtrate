@@ -27,6 +27,7 @@ import {
   MOVE_NOT_ALLOWED,
   MOVE_NOT_JOINED,
   MOVE_OTHER_JOIN,
+  MOVE_UNKNOWN_JOIN,
   MOVE_NOT_TAKEN,
   MOVE_TOO_MANY,
   MOVE_TOO_OLD,
@@ -1105,6 +1106,33 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(at.mac.running.own!.unconfirmed()).toEqual([{ id: at.wren, name: "Wren" }]);
   });
 
+  it("F-713 #4495: a drop from before joins were recorded finishes at the home that holds the bot", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { id } = await cutAfterDrop(at);
+    await at.restartMac((db) => db.exec("UPDATE bots SET arrival_join = NULL"));
+    const link = at.startLink();
+    await at.allowed();
+    expect(await link.running.move([at.wren])).toEqual([{ from: at.wren, botId: id }]);
+    expect(await routinesOf(at.home.me, id)).toEqual([{ name: "Morning", enabled: true }]);
+    expect(at.mac.running.own!.unconfirmed()).toEqual([]);
+  });
+
+  it("F-713 #4495: a missing bot from before joins were recorded is never taken as confirmed removed", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { id } = await cutAfterDrop(at);
+    await at.restartMac((db) => db.exec("UPDATE bots SET arrival_join = NULL"));
+    expect(await command(at.home.me, "bot.remove", { botId: id })).toMatchObject({ ok: true });
+    await settle(async () => expect((await wrenAtHome(at))[0]?.status).toBe("removed"));
+    const link = at.startLink();
+    await at.allowed();
+    await expect(link.running.move([at.wren])).rejects.toThrow(MOVE_UNKNOWN_JOIN);
+    expect(at.mac.running.own!.unconfirmed()).toEqual([{ id: at.wren, name: "Wren" }]);
+    link.stop();
+    await link.running.done;
+    await at.restartMac(undefined, true);
+    expect((await shellNow(at.mac.me)).work).toEqual({ joined: true });
+  });
+
   it("F-713 #4495: a bot whose arrival this computer never heard of, and that a person at home moved on since, finishes its move as it is there after a restart", async () => {
     const at = await thisComputerAndHome({ joined: true });
     let stop = (): void => {};
@@ -1694,6 +1722,44 @@ describe("moving this computer's bots from the app, on a link held only while th
     // Kept once: keeping it again changes nothing.
     at.mac.running.own!.finished(at.wren);
     expect(at.mac.running.own!.unconfirmed()).toEqual([]);
+  });
+
+  it("F-713 #4495: a retry tied to a former join leaves the other bots free to finish", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const { id: wren } = await cutAfterDrop(at);
+    await at.restartMac(
+      (db) => db.exec("UPDATE bots SET arrival_join = 'former/join' WHERE arrival_unconfirmed = 1"),
+      true,
+    );
+    expect(await workOf(at.mac.me)).toEqual({ joined: true });
+    const id = await moving(at.mac.me, [at.wren, at.otto]);
+    await at.allowed();
+    await settle(async () =>
+      expect((await workOf(at.mac.me))?.move).toEqual({
+        id,
+        bots: [
+          { id: at.wren, name: "Wren", otherJoin: MOVE_OTHER_JOIN },
+          { id: at.otto, name: "Otto" },
+        ],
+        moved: 2,
+        state: "moved",
+      }),
+    );
+    expect((await shellNow(at.home.me)).bots).toContainEqual(
+      expect.objectContaining({ name: "Otto", worksOn: at.machineId }),
+    );
+    expect(await routinesOf(at.home.me, wren)).toEqual([{ name: "Morning", enabled: false }]);
+    expect(
+      await command(at.home.me, "bot.update", { botId: wren, subscription: "codex" }),
+    ).toMatchObject({ ok: true });
+    const listed = (await ask(at.home.me, "read", "checkins.list", { botId: wren })).value as {
+      checkIns: { id: string }[];
+    };
+    expect(
+      await command(at.home.me, "checkin.enable", { checkInId: listed.checkIns[0]!.id }),
+    ).toMatchObject({ ok: true });
+    expect(await routinesOf(at.home.me, wren)).toEqual([{ name: "Morning", enabled: true }]);
+    expect(at.mac.running.own!.unconfirmed()).toEqual([{ id: at.wren, name: "Wren" }]);
   });
 
   it("F-713 #4464: in a move of three whose middle bot a person at home removed after it left here, Move again moves the third", async () => {

@@ -11,11 +11,11 @@ export type EngineWork = {
 
 /**
  * The bots go one at a time in order, and a move stops at the first that can't: `moved` ended,
- * having gone or been removed on that engine after they left here (`removedThere`).
+ * having gone, been removed there or been left for the original computer to finish.
  */
 export type EngineMove = {
   id: string;
-  bots: { id: string; name: string; removedThere?: true }[];
+  bots: { id: string; name: string; removedThere?: true; otherJoin?: string }[];
   moved: number;
   state: "moving" | "moved" | "stopped";
   /** That engine has yet to allow the bot moving now, and the move waits for it. */
