@@ -140,8 +140,9 @@ function pieces(text: string): string[] {
   return all;
 }
 
-/** What to say when typing stops after `sent`. Nothing if it had not started. */
+/** What to say when typing stops after `sent`. Nothing if no piece had been sent. */
 function typedOf(text: string, sent: string, sending: boolean): Typed | undefined {
+  if (!sent && !sending) return;
   let count = 0;
   let length = 0;
   for (const character of characters(text)) {
@@ -149,7 +150,6 @@ function typedOf(text: string, sent: string, sending: boolean): Typed | undefine
     length += character.length;
     count++;
   }
-  if (count === 0) return;
   return { count, ...((sending || length < sent.length) && { unsure: true as const }) };
 }
 

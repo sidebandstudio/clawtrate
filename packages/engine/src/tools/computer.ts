@@ -50,9 +50,14 @@ export const COMPUTER_RULES =
   "If computer says where Clawtrate has to be, or that there is more than one copy of it, tell the " +
   "person that in its own words. Never delete, move or open a copy yourself.";
 
-/** Said first when typing stopped part-way, so the bot types only what is missing. */
+/** Said first when typing stopped part-way, so the bot types nothing twice. */
 function typedSoFar(action: ComputerAction, { typed }: ComputerResult) {
   if (action.action !== "type" || !typed) return "";
+  if (typed.count === 0)
+    return (
+      "Part of the text may have been typed already. " +
+      "Look at it with a screenshot before you type again. "
+    );
   const all = characters(action.text);
   const ending = all.slice(Math.max(0, typed.count - 10), typed.count).join("");
   return (

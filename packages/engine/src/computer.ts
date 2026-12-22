@@ -27,6 +27,7 @@ export const characters = (text: string) =>
 
 /** How much of a text went in before typing stopped part-way. */
 export type Typed = {
+  /** Whole characters known to be in: 0 when something was sent and none is known to be. */
   count: number;
   /** It stopped while more was being typed, so a few characters after these may be in too. */
   unsure?: true | undefined;
