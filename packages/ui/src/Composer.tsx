@@ -968,9 +968,12 @@ export function Composer({
 
   const live = transcript?.runs.find((run) => run.state !== "queued" && isLive(run));
   const runId = live?.id ?? null;
-  // On the engine the engine decides, by its running turn: a message sent now steers it, or waits
-  // for a turn of its own. Only that one is offered, as on the iPhone.
-  const decided = live?.steerable === undefined ? null : live.steerable ? "steer" : "queue";
+  // On the engine a running turn that takes no message makes one wait for a turn of its own. Beside
+  // one that takes it, both are offered once the engine takes `queue`; an engine from before steers
+  // it whatever is asked, so there only that is offered, as on the iPhone.
+  const queueSends = useClawtrateSelector((state) => state.connection.queueSends === true);
+  const decided =
+    live?.steerable === undefined ? null : !live.steerable ? "queue" : queueSends ? null : "steer";
   // The engine keeps no message for later: while it is away, Send waits as a held chat's does,
   // its reason on Send alone (`holding` is the chat's own, with its line).
   const engineAway = engine && !connected && holding === null;
@@ -988,6 +991,7 @@ export function Composer({
       reading === null,
     chosen: decided ?? (chosen && chosen.run === runId ? chosen.mode : null),
     queueFor,
+    queueSends,
   });
 
   // Checked as drawn, against the gateway's current policy: a reconnect that changed it

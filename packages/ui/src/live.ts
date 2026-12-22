@@ -745,6 +745,8 @@ export function composerFor(
     canAnswer?: boolean;
     /** The box holds words alone: with a file, a quote or a chip, Send holds it as a message. */
     wordsOnly?: boolean;
+    /** The engine can make a message wait beside a turn that would take it (`queueSends`). */
+    queueSends?: boolean;
   },
 ): ComposerView {
   const run = currentRun(transcript);
@@ -804,7 +806,8 @@ export function composerFor(
   }
   const waiting = run.state === "waiting" || held || run.pendingCards.length > 0;
   // A turn that queues messages by default still takes answers. Only the menu pick overrides it.
-  const queueQuestion = pending && !run.steerable ? (open?.id ?? pending.id) : null;
+  const queueQuestion =
+    pending && (!run.steerable || options.queueSends) ? (open?.id ?? pending.id) : null;
   const queueInstead = queueQuestion !== null && queueQuestion === options.queueFor;
   const mode: SendMode = held ? (queueInstead ? "queue" : "hold") : (options.chosen ?? "steer");
   const prompt = queueInstead ? `Queue a message for ${options.bot}` : asking;
