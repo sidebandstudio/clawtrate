@@ -77,7 +77,7 @@
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: Can you check the backup log from last night too?
-    - group: Wants to run a command Waiting for approval
+    - group: Wants to run a command Waiting for you
     - region "Otto wants to run a command. Needs approval.":
       - heading "Otto wants to run a command" [level=2]
       - text: Needs approval
@@ -89,7 +89,7 @@
       - button "Allow" [disabled]
       - button "Deny" [disabled]
       - paragraph: Expires in 25 minutes; the command is not run if it does.
-    - 'group "Otto, blocked: Reconnecting. Last seen waiting for an answer."': Reconnecting. Last seen waiting for an answer · 1 action
+    - 'group "Otto, blocked: Reconnecting. Last seen waiting for you."': Reconnecting. Last seen waiting for you · 1 action
     - status
   - status: Can't reach this bot's computer right now.
   - text: Otto wants to run a command
