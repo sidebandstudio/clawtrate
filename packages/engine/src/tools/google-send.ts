@@ -5,7 +5,11 @@
 // from. It carries no files. A newer email from the same task voids an earlier one still waiting.
 // Right before the email goes, the engine checks that nobody stopped it since. "Sent" is recorded
 // only with Gmail's receipt, and an answer that never came is never sent again. Every attempt,
-// refused ones included, goes in the account's access history, which keeps no content.
+// refused ones included, goes in the account's access history, which keeps no content. No run asks
+// again about an email Gmail never confirmed in it. A run tried again after a usage limit counts
+// what the runs before it asked too, and a call for an email that went, or that the person turned
+// down, before the limit is given that answer, with no card and no row in the history, unless the
+// person has spoken in a later run since: that asks afresh.
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { GoogleUse } from "../connections/accounts.ts";
@@ -13,9 +17,18 @@ import { GoogleRefused, mailMessage, MAX_ADDRESSES } from "../connections/google
 import type { GrantUse } from "../connections/record.ts";
 import type { AccessReport } from "../connections/log.ts";
 import { DECLINE, MAIL_SEND } from "../turns/commands.ts";
-import type { MailSend, MailState } from "../wire/frames.ts";
+import type { StateView } from "../types.ts";
+import type { AgentRequest, MailSend, MailState } from "../wire/frames.ts";
 import { wordsMayUse } from "../turns/speaker.ts";
-import { defineTool, refuse, runningTurn, ToolRefusal, type ToolContext } from "./tool.ts";
+import {
+  defineTool,
+  madeBefore,
+  refuse,
+  retriedTurns,
+  runningTurn,
+  ToolRefusal,
+  type ToolContext,
+} from "./tool.ts";
 
 /** What the bot is told in place of the account's address, when the words may not use it. */
 const THE_ACCOUNT = "the account";
@@ -94,30 +107,63 @@ const seen = (text: string): string =>
       (run) => (/[\ufe0e\ufe0f]/.exec(run)?.[0] ?? "") + (/\p{Join_Control}/u.exec(run)?.[0] ?? ""),
     );
 
+/** An email's account, recipients and words, as its card shows them. */
+type Written = Pick<MailSend, "from" | "to" | "cc" | "bcc" | "subject" | "body">;
+
+const written = (from: string, { to, cc = [], bcc = [], subject, body }: Input): Written => ({
+  from,
+  to: [...to],
+  cc: [...cc],
+  bcc: [...bcc],
+  // One line, as the email carries it, so the card shows the subject that goes.
+  subject: seen(subject).replace(/\n+/g, " "),
+  body: seen(body),
+});
+
+/**
+ * What makes two emails the same one: the account, To, Cc, Bcc, the subject and the text, to the
+ * character and in order. Never the digest, which another version of the engine may make otherwise
+ * from the same words. Files must join this and the digest together, once an email can carry any.
+ */
+const wordsOf = ({ from, to, cc, bcc, subject, body }: Written): string =>
+  JSON.stringify([from, to, cc, bcc, subject, body]);
+
+/** What became of a card's email. One skipped is declined, also when its call ended before that. */
+const outcomeOf = ({ status, action }: AgentRequest): MailState | undefined =>
+  status === "skipped" && action?.mail?.state === "waiting" ? "declined" : action?.mail?.state;
+
+/** The longest a call waits for what became of the same email, already on its way. */
+export const OUTCOME_WAIT_MS = 30_000;
+
+/** Until `known`, looked at after each event of the call's task, the wait's end or the call's. */
+function outcome({ record, taskId, signal }: ToolContext, known: () => boolean): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      stop();
+      clearTimeout(timer);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const stop = record.subscribe((event) => {
+      if (event.taskId === taskId && known()) done();
+    });
+    const timer = setTimeout(done, OUTCOME_WAIT_MS);
+    signal.addEventListener("abort", done);
+    if (signal.aborted || known()) done();
+  });
+}
+
 /**
  * The email exactly as it would go; refused when an address is not simple. The card and the message
  * are made from the same words.
  */
-function compose(from: string, input: Input) {
-  const { to, cc = [], bcc = [] } = input;
-  const body = seen(input.body);
-  // One line, as the email carries it, so the card shows the subject that goes.
-  const subject = seen(input.subject).replace(/\n+/g, " ");
-  const built = mailMessage({ from, to, cc, bcc, subject, body });
+function compose(email: Written) {
+  const built = mailMessage(email);
   if (built === undefined)
     return refuse(
       `Each address must be a plain address, such as name@example.com, with at most ${MAX_ADDRESSES} in To, Cc and Bcc together.`,
     );
-  const mail: MailSend = {
-    from,
-    to: [...to],
-    cc: [...cc],
-    bcc: [...bcc],
-    subject,
-    body,
-    digest: built.digest,
-    state: "waiting",
-  };
+  const mail: MailSend = { ...email, digest: built.digest, state: "waiting" };
   return { mail, raw: built.raw };
 }
 
@@ -158,6 +204,63 @@ export function sendGmail(use: GoogleUse) {
       if (!found) return refuse(askable(context));
       const connectionId = found.id;
       const from = record.view((state) => state.connection(connectionId))!.address;
+      const email = written(from, input);
+      // What the bot is told names the account only while the turn's words may use it: someone
+      // else's words may join while the card waits.
+      const named = () => (wordsMay(context, connectionId) ? from : THE_ACCOUNT);
+      const confirmed = () => `Sent the email from ${named()}. Gmail confirmed it.`;
+      const unconfirmed = () =>
+        `Gmail did not confirm whether the email from ${named()} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`;
+      const declined = "The person chose not to send this email. Nothing was sent.";
+      // The same email may have gone already: this run, or one it retries, had no answer from Gmail
+      // for it. It is never asked about again in this run. One that went, or was turned down,
+      // before a usage limit keeps its answer in the retry, whatever the bot may do on the account
+      // by now, until the person speaks in a later run: they may ask for it again, or after all.
+      // Any other goes on to a new card, as a yes belongs to one card and the call that waited on
+      // it.
+      let mayHaveGone = false;
+      if (wordsMay(context, connectionId)) {
+        const asked =
+          (...outcomes: MailState[]) =>
+          (state: StateView, turn: string) =>
+            state
+              .mailAsked(turn)
+              .filter(
+                (card) =>
+                  outcomes.includes(outcomeOf(card)!) &&
+                  wordsOf(card.action!.mail!) === wordsOf(email),
+              );
+        /** The turns the running one retries, oldest first, then the running one. */
+        const attempts = (state: StateView): string[] => {
+          const turn = state.runningTurn(taskId);
+          return turn ? [...retriedTurns(state, turn), turn.id] : [];
+        };
+        /** The running turn, when it or one it retries asked for this email with that outcome. */
+        const askedIn = (...outcomes: MailState[]) =>
+          record.view((state) => {
+            const turns = attempts(state);
+            return turns.some((id) => asked(...outcomes)(state, id).length > 0)
+              ? turns.at(-1)
+              : undefined;
+          });
+        /** As `asked`, but none from before a later attempt the person spoke in. */
+        const stands = (outcome: MailState) => (state: StateView, turn: string) => {
+          const turns = attempts(state);
+          const later = turns.slice(turns.indexOf(turn) + 1);
+          return later.some((id) => state.personSpokeIn(id)) ? [] : asked(outcome)(state, turn);
+        };
+        const during = askedIn("sending");
+        if (during !== undefined) {
+          await outcome(context, () => askedIn("sending") === undefined);
+          // The run ended meanwhile: its call asks nothing in whatever runs there now.
+          mayHaveGone = record.view((state) => state.runningTurn(taskId))?.id !== during;
+        }
+        mayHaveGone ||= askedIn("sending", "unconfirmed") !== undefined;
+        if (!mayHaveGone) {
+          if (madeBefore(context, stands("sent"))) return { text: confirmed(), existed: true };
+          if (madeBefore(context, stands("declined"))) return { text: declined, existed: true };
+        }
+      }
       const finish = record.beginConnectionAccess({ connectionId, botId, capability: "send" });
       /**
        * Writes now, and once more at once if that fails. One that fails twice is tried again later
@@ -205,12 +308,6 @@ export function sendGmail(use: GoogleUse) {
       let ending: { state: "not-sent" | "unconfirmed" } | { state: "sent"; receipt: string } = {
         state: "not-sent",
       };
-      // What the bot is told names the account only while the turn's words may use it: someone
-      // else's words may join while the card waits.
-      const named = () => (wordsMay(context, connectionId) ? from : THE_ACCOUNT);
-      const confirmed = () => `Sent the email from ${named()}. Gmail confirmed it.`;
-      const unconfirmed = () =>
-        `Gmail did not confirm whether the email from ${named()} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`;
       const moved =
         "The account's address changed after the person saw the email, so it was not sent. Ask again if it should still go.";
       const halted = "This was stopped before the email went, so it was not sent.";
@@ -236,8 +333,9 @@ export function sendGmail(use: GoogleUse) {
         context.commit("mail.state", { turnId, requestId, state, ...(receipt && { receipt }) });
 
       try {
+        if (mayHaveGone) return refuse(unconfirmed());
         // Nothing reaches Google for an email that can't go, whatever the grant.
-        const { mail, raw } = compose(from, input);
+        const { mail, raw } = compose(email);
         // Every word in the turn when the bot asks; words that join while the card waits are not
         // judged again, as the person who connected the account decides on the card. Never names
         // the account, as the words came from someone else.
@@ -323,7 +421,7 @@ export function sendGmail(use: GoogleUse) {
           if (record.view((s) => s.request(turnId, requestId!)?.action?.mail?.state) === "waiting")
             mark("declined");
           log("denied");
-          return "The person chose not to send this email. Nothing was sent.";
+          return declined;
         }
         // The approval made it `sending` in the record, in the same commit.
         const now = grantNow(since);
