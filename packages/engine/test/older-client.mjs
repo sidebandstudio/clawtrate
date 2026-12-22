@@ -38,6 +38,8 @@
 //                line; answered with what the app reads of a refusal
 //   decline      Deny on the task's waiting approval card, pressed on a paired copy of this
 //                release, as a phone or another computer; answered with the card's id
+//   search <words>  the app's search of every bot's messages for the words: each hit's message, the
+//                bot it is under and who the app takes to have sent it (its role)
 import { createInterface } from "node:readline";
 import { WebSocket } from "ws";
 import { NOT_TO_RETRY } from "./packages/engine-client/src/commands/retry.ts";
@@ -193,6 +195,16 @@ for await (const line of createInterface({ input: process.stdin })) {
     } else if (what === "askstop") {
       await session.apply({ type: "stopAskingAgent" });
       out({ done: true });
+    } else if (what === "search") {
+      const found = await session.apply({
+        type: "searchMessages",
+        query: line.slice("search ".length),
+        botId: null,
+      });
+      out({
+        hits: found.hits.map(({ messageId, botId, role }) => ({ messageId, botId, role })),
+        thrown,
+      });
     } else if (what === "look") out({ look: look() });
     else if (what === "connections") out({ offered, grants });
     else if (what === "limits") out({ windows, providers: client.state.usage?.limits.providers });

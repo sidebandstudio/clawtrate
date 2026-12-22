@@ -26,6 +26,11 @@ export type MessageHit = {
   role: "user" | "assistant";
   /** On the engine, a routine's message: the person's role, sent by the routine and not by them. */
   routine?: true;
+  /**
+   * On the engine, the bot that sent a message in the person's place (`Message.fromBot`): another
+   * bot's message, or a reply that came back from one.
+   */
+  fromBot?: string;
   timestamp: number | null;
   /**
    * As the gateway sent it, with no marks: the reply gives no matching ranges. A person's
