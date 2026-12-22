@@ -9,6 +9,7 @@ import { createContext, useContext, useId, useState } from "react";
 import { useBridge } from "./bridge.tsx";
 import { CALL_WORDS, callLength, callSubject, callTime, heardSplit, saidWords } from "./calls.ts";
 import { ChevronIcon, HangUpIcon, ThumbDownIcon, ThumbUpIcon, WaveIcon } from "./icons.tsx";
+import { NewerNote } from "./search/found.tsx";
 
 /**
  * The calls opened in one task's transcript, by id: a row drawn anew (an earlier page moving it
@@ -273,6 +274,7 @@ export function CallLines({ said, bot }: { said: readonly TranscriptItem[]; bot:
                 </span>
               )}
             </span>
+            <NewerNote message={item.messageId} />
           </li>
         );
       })}

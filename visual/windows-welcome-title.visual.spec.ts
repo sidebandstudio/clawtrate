@@ -12,19 +12,18 @@ async function showMachines(page: Page) {
     const { clawtrateFixture: fixture } = window as unknown as {
       clawtrateFixture: {
         invoke(command: { type: string }): Promise<unknown>;
-        send(command: { type: string }): Promise<unknown>;
         setState(change: (state: ClawtrateState) => ClawtrateState): void;
       };
     };
     const invoke = fixture.invoke.bind(fixture);
-    const send = fixture.send.bind(fixture);
     fixture.invoke = (command) =>
       command.type === "machinesFound"
         ? Promise.resolve([
             { name: "studio", names: ["studio"], from: ["ssh"], windows: false, online: null },
           ])
-        : invoke(command);
-    fixture.send = (command) => (command.type === "machineAdd" ? Promise.resolve() : send(command));
+        : command.type === "machineAdd"
+          ? Promise.resolve({ state: "started" })
+          : invoke(command);
     fixture.setState((state) => ({
       ...state,
       connection: {

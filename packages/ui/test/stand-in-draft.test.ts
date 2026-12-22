@@ -2,7 +2,8 @@
 // conversation under its own id (#3784): the stand-in's draft follows it there, its words, files and
 // passages, and is never written over a draft kept there already.
 import { describe, expect, it } from "vitest";
-import { followDraft, readDraft, writeDraft } from "../src/Composer.tsx";
+import { followDraft } from "../src/Composer.tsx";
+import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { keepFiles, keptFilesOf } from "../src/kept-files.ts";
 import { addQuote, bindQuotes, quotesAt } from "../src/quotes.ts";
 

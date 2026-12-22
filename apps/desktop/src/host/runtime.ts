@@ -56,6 +56,11 @@ export type EngineRuntimeOptions = {
 
 /** A runtime on the engine: its client, and a session of the engine for each viewer. */
 export type EngineHostRuntime = {
+  /**
+   * On this Mac's background engine (`this-mac.ts`): the engine it is for, once known, and the
+   * device this app is there. Absent on the app's own engine, whose owner the client is.
+   */
+  joined?: { readonly engineId: string | null; device(): string | null };
   google?: ReturnType<typeof googleHost>;
   client: HostClient & Pick<EngineClient, "handlingEvent">;
   info: HostInfo;

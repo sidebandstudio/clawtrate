@@ -93,7 +93,7 @@ export class EngineRecord {
       digest: string;
       connectionId: string;
       approvedBy?: "owner" | (() => boolean);
-      /** Ends the call's wait once a disconnect closed its card. */
+      /** Ends the call's wait once a disconnect, or the owner turning sending off, closed its card. */
       stop?: () => void;
     }
   >();
@@ -289,7 +289,7 @@ export class EngineRecord {
   referencesGiven(botId: string): GivenReference[] {
     return this.#db
       .prepare(
-        `SELECT name, added_at, hash, size FROM bot_references
+        `SELECT name, added_at, hash, size, imported FROM bot_references
          WHERE bot_id = ? AND removed_at IS NULL ORDER BY added_at, name`,
       )
       .all(botId)
@@ -298,7 +298,19 @@ export class EngineRecord {
         addedAt: Number(row.added_at),
         hash: String(row.hash),
         size: Number(row.size),
+        ...(row.imported === 1 && { imported: true as const }),
       }));
+  }
+
+  /** Whether the file `name` with `hash` came to the bot with an import, taken back since or not. */
+  cameWithImport(botId: string, name: string, hash: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          "SELECT 1 FROM bot_references WHERE bot_id = ? AND name = ? AND hash = ? AND imported = 1",
+        )
+        .get(botId, name, hash) !== undefined
+    );
   }
 
   /** Whether the person ever gave the bot a file, taken back since or not. */
@@ -311,8 +323,10 @@ export class EngineRecord {
 
   /**
    * The person gave the bot the file `name`, now in its `references/` with `hash` and `size`. It
-   * takes the place of any row of that name, taken back or not, and `dropped` leave the record:
+   * takes the place of any row of that name, taken back or not, always with a later time, so the
+   * two are told apart when given in the same millisecond, and `dropped` leave the record:
    * rows of a name the folder takes as the same, and a missing one whose place it takes.
+   * `imported`: it came with an imported bot; given again by the person, it is theirs.
    */
   giveReference(
     botId: string,
@@ -321,18 +335,20 @@ export class EngineRecord {
     hash: string,
     size: number,
     dropped: readonly string[] = [],
+    imported = false,
   ): void {
     transaction(this.#db, () => {
       const drop = this.#db.prepare("DELETE FROM bot_references WHERE bot_id = ? AND name = ?");
       for (const each of dropped) drop.run(botId, each);
       this.#db
         .prepare(
-          `INSERT INTO bot_references (bot_id, name, added_at, hash, size, removed_at)
-           VALUES (?, ?, ?, ?, ?, NULL)
-           ON CONFLICT (bot_id, name) DO UPDATE SET added_at = excluded.added_at,
-             hash = excluded.hash, size = excluded.size, removed_at = NULL`,
+          `INSERT INTO bot_references (bot_id, name, added_at, hash, size, imported, removed_at)
+           VALUES (?, ?, ?, ?, ?, ?, NULL)
+           ON CONFLICT (bot_id, name) DO UPDATE SET added_at = max(excluded.added_at, added_at + 1),
+             hash = excluded.hash, size = excluded.size, imported = excluded.imported,
+             removed_at = NULL`,
         )
-        .run(botId, name, at, hash, size);
+        .run(botId, name, at, hash, size, imported ? 1 : 0);
     });
   }
 
@@ -394,7 +410,25 @@ export class EngineRecord {
 
   /** Reads the state as a decider sees it, in one read. */
   view<T>(read: (state: StateView) => T): T {
-    return transaction(this.#db, () => read(stateView(this.#db, this.#botsRoot)), "DEFERRED");
+    return transaction(
+      this.#db,
+      () => read(stateView(this.#db, this.#botsRoot, this.pendingMail)),
+      "DEFERRED",
+    );
+  }
+
+  /**
+   * Why `command` would be refused if it were committed now, by its own decider; undefined when it
+   * would not be. A decider is pure, so this only reads: nothing is written, and the ids it makes
+   * are thrown away. The commit still decides, as the state can change before it.
+   */
+  refusal(command: Command): string | undefined {
+    const decide = this.#deciders[command.kind];
+    if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
+    return this.view((state) => {
+      const decision = decide(state, command, randomUUID);
+      return "refused" in decision ? decision.refused : undefined;
+    });
   }
 
   follow(cursor: FollowCursor): FollowResult {
@@ -513,7 +547,7 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const decision = decide(stateView(db, this.#botsRoot), command, () => {
+    const decision = decide(stateView(db, this.#botsRoot, this.pendingMail), command, () => {
       const id = this.#newId();
       made.push(id);
       return id;

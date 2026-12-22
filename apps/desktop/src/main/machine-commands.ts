@@ -50,15 +50,15 @@ export async function answerMachineCommand<C extends MachineCommand>(
   openExternal: (link: string) => Promise<void>,
 ): Promise<BridgeResultFor<C>> {
   type Answer = BridgeResultFor<C>;
-  // Refused, as a value of the command's own kind.
+  // Refused, as a value of the command's own kind: a removal may have been done all the same.
   const refused = () =>
     (command.type === "machinesFound"
       ? []
       : command.type === "machineRemove" || command.type === "machineForget"
-        ? { state: "remove-failed", at: "no-answer" }
+        ? { state: "unconfirmed" }
         : command.type === "machinePhoneRemove"
           ? { kind: "failed" }
-          : command.type === "machineConnectAgain"
+          : command.type === "machineConnectAgain" || command.type === "machineAdd"
             ? { state: "stopped" }
             : undefined) as Answer;
   if (machines === null || machines.closed || !caller()) return refused();
@@ -72,7 +72,11 @@ export async function answerMachineCommand<C extends MachineCommand>(
       case "machineAdd":
         return machines.add(command.name, command.by) as Answer;
       case "machineConnectAgain":
-        return machines.connectAgain(command.homeId, command.by) as Answer;
+        return (
+          command.cancel
+            ? machines.cancelConnectAgain(command.homeId)
+            : machines.connectAgain(command.homeId, command.by)
+        ) as Answer;
       case "machineRemove":
         return (await machines.remove(command.homeId)) as Answer;
       case "machineForget":

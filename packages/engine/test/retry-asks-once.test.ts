@@ -11,7 +11,12 @@ import type { EngineRecord } from "../src/index.ts";
 import type { StoredEvent } from "../src/types.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
 import { startTask } from "../src/tools/start-task.ts";
-import type { Tool, ToolContext, ToolResult } from "../src/tools/tool.ts";
+import {
+  MAX_TASKS_PER_TURN,
+  type Tool,
+  type ToolContext,
+  type ToolResult,
+} from "../src/tools/tool.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 
 const RESET = 50_000;
@@ -57,16 +62,18 @@ function retried() {
 
   // As the endpoint keeps one count for each turn of a session.
   const turns = new Map<string, ReturnType<ToolContext["startedThisTurn"]>>();
+  /** The tasks the calls named while they still ran, in order (`tellStarted`). */
+  const told: string[] = [];
   const botsRoot = tempDir("retry-asks-once-");
-  /** Ada's call of `tool` in `turnId` of `taskId`, ended with `signal`. */
-  const call = async (
+  /** Whether a call can wait: false once too many wait already. */
+  let room = true;
+  /** What Ada's call in `turnId` of `taskId` is given, ended with `signal`. */
+  const contextOf = (
     taskId: string,
     turnId: string,
-    tool: Tool,
-    input: Record<string, unknown>,
     signal = new AbortController().signal,
-  ) => {
-    const context: ToolContext = {
+  ): ToolContext => {
+    return {
       botId: "ada",
       taskId,
       turnId,
@@ -77,6 +84,7 @@ function retried() {
       sweepFiles: () => undefined,
       signal,
       commit,
+      refusal: (kind, payload) => record.refusal({ id: randomUUID(), kind, payload, at: now }),
       nextEvent: (match) =>
         new Promise<StoredEvent | undefined>((resolve) => {
           const done = (event: StoredEvent | undefined) => {
@@ -92,15 +100,27 @@ function retried() {
           signal.addEventListener("abort", aborted);
         }),
       awaitAnswer: async () => undefined,
-      holdWait: () => () => undefined,
+      holdWait: () => (room ? () => undefined : undefined),
       startedThisTurn: (id) => {
         const kept = turns.get(id) ?? { count: 0 };
         turns.set(id, kept);
         return kept;
       },
+      signInsOf: () => new Map(),
+      tellStarted: (started) => told.push(started),
     };
-    return said(await tool.run(input as never, context));
   };
+  /** Ada's call of `tool` in `turnId` of `taskId`, ended with `signal`. */
+  const call = async (
+    taskId: string,
+    turnId: string,
+    tool: Tool,
+    input: Record<string, unknown>,
+    signal?: AbortSignal,
+  ) => said(await tool.run(input as never, contextOf(taskId, turnId, signal)));
+  /** Why the same call would be refused now, before anyone is asked. */
+  const refusal = (taskId: string, turnId: string, tool: Tool, input: Record<string, unknown>) =>
+    tool.refusal!(input as never, contextOf(taskId, turnId));
 
   /** Ada's task, with the person's message running in its first turn. */
   const ada = () => {
@@ -148,6 +168,9 @@ function retried() {
       ...(status === "failed" && { failureKind: "other", failureMessage: "It broke." }),
     });
   };
+  const fill = () => {
+    room = false;
+  };
   const restart = () => {
     record.close();
     record = testRecord(path, { newId: randomUUID });
@@ -156,12 +179,15 @@ function retried() {
     record: () => record,
     ok,
     call,
+    refusal,
+    told,
     ada,
     limit,
     retry,
     started,
     firstTurn,
     end,
+    fill,
     restart,
   };
 }
@@ -184,6 +210,20 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
     const shown = e.record().snapshot(bo!.id);
     expect(shown.turns).toHaveLength(1);
     expect(shown.messages.filter((message) => message.role === "person")).toHaveLength(1);
+  });
+
+  it("#3844: a call names the task it started at once, while it waits; a retry that finds that task names none", async () => {
+    const e = retried();
+    const a = e.ada();
+    const input = { bot: "Bo", message: ASK, wait: true };
+    const first = e.call(a.taskId, a.turnId, messageBot, input);
+    const [bo] = e.started("bo");
+    expect(e.told).toEqual([bo!.id]);
+    e.end(bo!.id, "finished", "Build 41.");
+    await first;
+    e.limit(a.turnId);
+    await e.call(a.taskId, e.retry(a.turnId), messageBot, input);
+    expect(e.told).toEqual([bo!.id]);
   });
 
   it("#3863: the reply comes after the limit: the retry waits on Bo's one run and gets its reply", async () => {
@@ -420,6 +460,29 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
     expect(e.record().snapshot(own!.id).turns).toHaveLength(1);
   });
 
+  it("#4168: a request a retry finds isn't refused before its card, though the retry has started its five tasks", async () => {
+    const e = retried();
+    const a = e.ada();
+    const asked = { bot: "Bo", message: ASK };
+    await e.call(a.taskId, a.turnId, messageBot, asked);
+    e.limit(a.turnId);
+
+    const retryTurn = e.retry(a.turnId);
+    for (let n = 0; n < MAX_TASKS_PER_TURN; n++) {
+      await e.call(a.taskId, retryTurn, messageBot, { bot: "Cy", message: `Part ${n}` });
+    }
+    const full = `This turn has already started ${MAX_TASKS_PER_TURN} tasks, the most one turn may.`;
+    expect(e.refusal(a.taskId, retryTurn, messageBot, { bot: "Bo", message: "Another" })).toBe(
+      full,
+    );
+    // Asking leaves the request to be found: the call after it still gets the first one's task.
+    expect(e.refusal(a.taskId, retryTurn, messageBot, asked)).toBeUndefined();
+    expect(await e.call(a.taskId, retryTurn, messageBot, asked)).toEqual({
+      text: `Started task ${e.started("bo")[0]!.id} of Bo.`,
+    });
+    expect(e.started("bo")).toHaveLength(1);
+  });
+
   it("#3863: Try again on a failed run sends the message again, and its run asks afresh", async () => {
     const e = retried();
     const a = e.ada();
@@ -541,5 +604,95 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
     expect(messages.filter((message) => message.fromBot === "bo")).toMatchObject([
       { text: "Build 41.", fromTask: bo!.id },
     ]);
+  });
+});
+
+describe("a message reads Replied only once the bot that asked was given the reply (#3844)", () => {
+  const WAITS = { bot: "Bo", message: ASK, wait: true };
+  /** What the item of the call that started `taskId` says of the reply. */
+  const says = (e: ReturnType<typeof retried>, taskId: string) =>
+    e.record().view((state) => state.targetEnd(taskId));
+  /** Ada's turn that answers a reply that came back, running, and what Ada's task is told in it. */
+  const answering = async () => {
+    const e = retried();
+    const a = e.ada();
+    await e.call(a.taskId, a.turnId, messageBot, { bot: "Cy", message: "Is it you?" });
+    e.ok("turn.end", { turnId: a.turnId, status: "finished" });
+    e.end(e.started("cy")[0]!.id, "finished", "No.");
+    const turnId = e.record().snapshot(a.taskId).turns.at(-1)!.id;
+    expect(turnId).not.toBe(a.turnId);
+    e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+    const told: unknown[] = [];
+    e.record().subscribe((event) => {
+      if (event.kind === "handoff.target" && event.taskId === a.taskId) told.push(event.payload);
+    });
+    return { e, taskId: a.taskId, turnId, told };
+  };
+
+  it("#3844: a call that waited and was given the reply reads Replied, told once and as read again", async () => {
+    const { e, taskId, turnId, told } = await answering();
+    const reply = e.call(taskId, turnId, messageBot, WAITS);
+    const bo = e.started("bo")[0]!.id;
+    e.end(bo, "finished", "Build 41.");
+    expect((await reply).text).toBe("Build 41.");
+    expect(told).toEqual([{ taskId: bo, targetState: "open", targetEnd: "replied" }]);
+    expect(says(e, bo)).toBe("replied");
+    e.restart();
+    expect(says(e, bo)).toBe("replied");
+  });
+
+  it("#3844: a reply with no words is no reply", async () => {
+    const { e, taskId, turnId, told } = await answering();
+    const reply = e.call(taskId, turnId, messageBot, WAITS);
+    const bo = e.started("bo")[0]!.id;
+    e.end(bo, "finished");
+    await reply;
+    expect(told).toEqual([]);
+    expect(says(e, bo)).toBeUndefined();
+  });
+
+  it("#3844: a call that didn't wait, in a turn that answers a reply, never reads Replied: the reply doesn't come back", async () => {
+    const { e, taskId, turnId, told } = await answering();
+    await e.call(taskId, turnId, messageBot, { bot: "Bo", message: ASK });
+    const bo = e.started("bo")[0]!.id;
+    e.end(bo, "finished", "Build 41.");
+    expect(told).toEqual([]);
+    expect(says(e, bo)).toBeUndefined();
+    const { messages } = e.record().snapshot(taskId);
+    expect(messages.some((message) => message.fromTask === bo)).toBe(false);
+  });
+
+  it("#3844: a call that asked to wait when too many waited already, in such a turn, never reads Replied", async () => {
+    const { e, taskId, turnId, told } = await answering();
+    e.fill();
+    expect((await e.call(taskId, turnId, messageBot, WAITS)).text).toMatch(/It did not wait/);
+    const bo = e.started("bo")[0]!.id;
+    e.end(bo, "finished", "Build 41.");
+    expect(told).toEqual([]);
+    expect(says(e, bo)).toBeUndefined();
+  });
+
+  it("#3844: a reply that came after a restart ended the wait never reads Replied", () => {
+    const e = retried();
+    const a = e.ada();
+    // The wait goes with the engine: nothing is left to give the reply to.
+    void e.call(a.taskId, a.turnId, messageBot, WAITS);
+    const bo = e.started("bo")[0]!.id;
+    e.restart();
+    e.end(bo, "finished", "Build 41.");
+    expect(says(e, bo)).toBeUndefined();
+  });
+
+  it("#3844: a retry that is given the reply to the earlier request makes that request read Replied", async () => {
+    const e = retried();
+    const a = e.ada();
+    void e.call(a.taskId, a.turnId, messageBot, WAITS);
+    const bo = e.started("bo")[0]!.id;
+    e.restart();
+    e.limit(a.turnId);
+    e.end(bo, "finished", "Build 41.");
+    expect(says(e, bo)).toBeUndefined();
+    expect((await e.call(a.taskId, e.retry(a.turnId), messageBot, WAITS)).text).toBe("Build 41.");
+    expect(says(e, bo)).toBe("replied");
   });
 });

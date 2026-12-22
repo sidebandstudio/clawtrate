@@ -461,7 +461,7 @@ export class AcpAdapter implements AgentAdapter {
     if (agent.bind === undefined) return {};
     this.#override(input, host);
     if (input.model === undefined) return {};
-    const binding = agent.bind(input.model, input.permissionMode);
+    const binding = agent.bind(input.model, input.permissionMode, input.engineAsks?.tools);
     if (binding === undefined) {
       // The id as text shows it, and without a secret the caller gave.
       const secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);

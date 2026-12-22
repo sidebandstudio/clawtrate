@@ -150,6 +150,7 @@ describe("the engine's own tool rows", () => {
       "Reading the models again",
       "Read the models again",
     ],
+    ["sign_in_agent", "sign in to an agent", "Waiting for you to sign in", "Signed in to an agent"],
     ["future_tool", "use a tool", "Using a tool", "Used a tool"],
   ] as const;
   it.each(tools)(
@@ -266,6 +267,26 @@ describe("the engine's own tool rows", () => {
     ]);
     expect(label("preview_page", titled)).toEqual(["Previewed a page"]);
     expect(label("start_task", titled)).toEqual(["Started a task"]);
+  });
+
+  it("#4127: a sign-in's row names the agent in every state, and says the reason when it didn't finish", () => {
+    const row = (change: Partial<ActionCall>) =>
+      drawn({ ...own("t", "sign_in_agent"), engineTitle: "Codex", ...change }, engine);
+    const label = (change: Partial<ActionCall>) =>
+      classed(row(change), "action-object")[0]!.children;
+    expect(label({ status: "running", text: null })).toEqual([
+      "Waiting for you to sign in to Codex",
+    ]);
+    expect(label({})).toEqual(["Signed in to Codex"]);
+    expect(label({ status: "stopped" })).toEqual(["Stopped waiting for you to sign in to Codex"]);
+    const failed = { isError: true, text: "The Codex sign-in ran out of time." };
+    expect(label(failed)).toEqual(["Couldn't sign in to Codex"]);
+    const summary = row(failed).findAll((node) => node.type === "summary")[0]!;
+    expect(summary.props["aria-description"]).toBe("The Codex sign-in ran out of time.");
+    // The name is the engine's, never the call's own word for it.
+    const unnamed = { ...own("t", "sign_in_agent"), args: { agent: "someone@example.com" } };
+    const said = classed(drawn(unnamed, engine), "action-object")[0]!.children;
+    expect(said).toEqual(["Signed in to an agent"]);
   });
 
   it("a failed call's words alone never mean a refusal", () => {

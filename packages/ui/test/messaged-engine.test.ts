@@ -14,6 +14,7 @@ import {
   MESSAGED_STATES,
   RECEIVED_STATES,
   receivedLine,
+  spokenLine,
   type MessagedKey,
   type ReceivedState,
 } from "../src/cards/model.ts";
@@ -201,6 +202,175 @@ describe("a message to another bot whose reply came back", () => {
   });
 });
 
+describe("what became of a message to another bot (#3844)", () => {
+  const ASKED = "Is the harbour gate shut?\nPlease look before six.";
+  const STARTED = { startedTaskId: "m2", messagedBotId: "marlow", targetState: "open" };
+  const NAMES = { sender: "Ada", recipient: "Marlow" };
+  /** Ada's one call, `fields` its events in order, then her turn ended `status` when given. */
+  function told(fields: Record<string, unknown>[], status?: string) {
+    const empty = fromSnapshot({
+      t: "task.snapshot",
+      taskId: "t1",
+      sequence: 0,
+      task,
+      messages: [],
+      turns: [],
+      items: [],
+      requests: [],
+      earlier: false,
+    });
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Ask Marlow",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      ...fields.map((each) =>
+        event("item.changed", {
+          turnId: "u1",
+          itemId: "i1",
+          kind: "tool_call",
+          title: "clawtrate: message_bot",
+          engineTool: "message_bot",
+          asked: ASKED,
+          ...each,
+        }),
+      ),
+      ...(status === undefined ? [] : [event("turn.ended", { turnId: "u1", status })]),
+    ]);
+    return transcriptOf("t1", record, 5, undefined, bots, tasks);
+  }
+  const read = (fields: Record<string, unknown>[], status?: string) => {
+    const [card, ...others] = selectMessageCards(told(fields, status), {}).botMessages;
+    expect(others).toEqual([]);
+    const key = botMessageKey(card!);
+    const { verb, word } = botLine(key, false, false);
+    return {
+      text: card!.text,
+      line: [verb, word],
+      note: botMessageNote(key, card!, NAMES, [], undefined),
+    };
+  };
+
+  it("#3844: while the call waits it says Messaging and shows what was asked", () => {
+    expect(read([{ status: "running", ...STARTED }])).toEqual({
+      text: ASKED,
+      line: ["Messaging", null],
+      note: "No answer from Marlow yet.",
+    });
+  });
+
+  it("#3844: a retry that finds the earlier request draws no second line for it", () => {
+    const found = { itemId: "i2", askedBot: "Marlow" };
+    for (const status of ["running", "completed"]) {
+      const transcript = told([
+        { status: "completed", ...STARTED },
+        { status, ...found },
+      ]);
+      const { botMessages } = selectMessageCards(transcript, {});
+      expect(botMessages.map((card) => card.stepId)).toHaveLength(1);
+    }
+  });
+
+  it("#3844: when the recipient's run failed the card never shows the asking call's own error", () => {
+    const failed = { status: "failed", ...STARTED, detail: "Timed out." };
+    const [card] = selectMessageCards(told([{ ...failed, targetEnd: "failed" }]), {}).botMessages;
+    expect(botMessageKey(card!)).toBe("recipient-failed");
+    expect(card!.error).toBeNull();
+    // Its own words stay where they say why: a call that gave up on the reply.
+    expect(selectMessageCards(told([failed]), {}).botMessages[0]!.error).toBe("Timed out.");
+  });
+
+  it("#3844: a message the engine refused says it couldn't be sent and why; one the bot was given stays Messaged and says what happened", () => {
+    const refused = { askedBot: "Marlow", engineRefused: true, detail: "Marlow was removed." };
+    expect(read([{ status: "failed", ...refused }])).toEqual({
+      text: ASKED,
+      line: ["Couldn't message", null],
+      note: "Marlow was removed.",
+    });
+    const running = { status: "running", ...STARTED };
+    const given: [Record<string, unknown>[], string | undefined, string, string][] = [
+      [
+        [{ status: "completed", ...STARTED }],
+        undefined,
+        "Sent",
+        "The conversation is in Marlow's task.",
+      ],
+      [
+        [{ status: "completed", ...STARTED, targetEnd: "replied" }],
+        undefined,
+        "Replied",
+        "The conversation is in Marlow's task.",
+      ],
+      [
+        [{ status: "failed", ...STARTED, detail: "Timed out." }],
+        undefined,
+        "No reply yet",
+        "The message was sent, and no reply came in time.",
+      ],
+      [[running], "stopped", "No reply yet", "No answer from Marlow yet."],
+    ];
+    for (const [fields, status, word, note] of given)
+      expect(read(fields, status), word).toEqual({ text: ASKED, line: ["Messaged", word], note });
+    for (const [targetEnd, word] of [
+      ["failed", "Recipient failed"],
+      ["stopped", "Recipient stopped"],
+    ])
+      expect(read([{ status: "completed", ...STARTED, targetEnd }]).line).toEqual([
+        "Messaged",
+        word,
+      ]);
+  });
+
+  it("#3844: a bot that isn't allowed to message another says so to the person, and where to allow it; every other reason stays as it is", () => {
+    const note = (detail: string) =>
+      read([{ status: "failed", askedBot: "Marlow", engineRefused: true, detail }]).note;
+    const allow =
+      "Ada can't message Marlow. To allow it, open Marlow's settings, Messages from other bots.";
+    expect(note("You can't message Marlow.")).toBe(allow);
+    // Marlow had another name then.
+    expect(note("You can't message Dr. Otto.")).toBe(allow);
+    for (const other of ["Marlow was removed.", "You can't message Marlow. Try later"])
+      expect(note(other)).toBe(other);
+  });
+
+  it("#3844: a failed call from a record that can't say whether it was sent keeps its ordinary failed line", () => {
+    const old = { status: "failed", detail: "Marlow is not ready: it is removed." };
+    const transcript = told([{ ...old, askedBot: "Marlow" }]);
+    expect(selectMessageCards(transcript, {}).botMessages).toEqual([]);
+    const [step] = transcript.runs[0]!.steps;
+    expect(step).toMatchObject({ status: "failed", toolName: "clawtrate: message_bot" });
+    expect(step).not.toHaveProperty("messaged");
+    // Word for word the line of an engine that said nothing of what was asked.
+    const run = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
+    const [before] = told([{ ...old, asked: undefined }]).runs[0]!.steps;
+    expect(lineOf(callFromStep(step!, run))).toEqual(lineOf(callFromStep(before!, run)));
+    expect(lineOf(callFromStep(step!, run)).outcome).toBe("failed");
+  });
+});
+
+describe("the spoken name of that line (#3844)", () => {
+  it("#3844: the request ends as a sentence before the state, once", () => {
+    expect(spokenLine("Couldn't message June", "the harbour gate", "Not sent")).toBe(
+      "Couldn't message June: the harbour gate. Not sent.",
+    );
+    for (const whole of ["Is it shut?", "Shut it.", "Shut it!", 'He said "shut it."', "门关了吗？"])
+      expect(spokenLine("Messaged June", whole, "Replied")).toBe(
+        `Messaged June: ${whole} Replied.`,
+      );
+    expect(spokenLine("Messaged June", "", "Sent")).toBe("Messaged June. Sent.");
+  });
+
+  it("#3844: a long request is read out only at its start, up to a whole word", () => {
+    const name = spokenLine("Messaged June", "gate ".repeat(400).trim(), "Replied");
+    expect(name).toMatch(/^Messaged June: (gate )+gate… Replied\.$/);
+    expect(name.length).toBeLessThan(200);
+  });
+});
+
 describe("the short line a message to another bot folds to", () => {
   const KEYS = Object.keys(MESSAGED_STATES) as MessagedKey[];
 
@@ -218,11 +388,21 @@ describe("the short line a message to another bot folds to", () => {
       name: "Call started",
     });
     expect(botLine("call-started", false, true).verb).toBe("Sending to");
-    for (const key of KEYS.filter((each) => each !== "call-started")) {
+    for (const key of KEYS.filter((each) => each !== "call-started" && each !== "refused")) {
       const line = botLine(key, false, false);
       expect([line.verb, line.word], key).toEqual(["Messaged", MESSAGED_STATES[key][1]]);
       expect(botLine(key, false, true).verb, key).toBe("Sent to");
     }
+  });
+
+  it("#3844: a message no bot was given says so in its verb, with no word beside it", () => {
+    expect(botLine("refused", false, false)).toEqual({
+      verb: "Couldn't message",
+      live: false,
+      word: null,
+      name: "Not sent",
+    });
+    expect(MESSAGED_STATES.refused[2]).toBe("danger");
   });
 
   it("F-122: needing the person, or going wrong, reads on the folded line", () => {

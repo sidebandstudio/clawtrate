@@ -11,6 +11,7 @@ import { ChevronIcon, CopyIcon } from "./icons.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { CommandText } from "./CommandText.tsx";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
+import { MACHINE_WORDS } from "./setup/machine-words.ts";
 
 const PRODUCT_NAME = "Clawtrate";
 const SLOGAN = "Your agents, orchestrated.";
@@ -238,8 +239,8 @@ export function EngineConnect({
   if (mismatch && other)
     body = (
       <section className="panel" aria-labelledby="engine-title" data-testid="engine-version">
-        <h2 id="engine-title">{other.name} runs another version</h2>
-        <p className="panel-lede">Update Clawtrate there, then press Try again.</p>
+        <h2 id="engine-title">{MACHINE_WORDS.otherVersion(other.name)}</h2>
+        <p className="panel-lede">{MACHINE_WORDS.otherVersionLine}</p>
         {tryAgain}
       </section>
     );

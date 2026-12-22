@@ -64,6 +64,19 @@ export function engineAgents(
  */
 export const engineReachesHome = (launch: SetupLaunch["kind"]): boolean => launch === "production";
 
+/**
+ * The app looks for this Mac's background engine as it starts and joins it (#4124). Off in every
+ * build until the app has screens for what it can find.
+ */
+export const JOINS_THIS_MAC: boolean = false;
+
+/** Whether this launch does so, when that is `on`: a person's own on a Mac, and never another. */
+export const joinsThisMac = (
+  on: boolean,
+  launch: SetupLaunch["kind"],
+  platform: NodeJS.Platform,
+): boolean => on && launch === "production" && platform === "darwin";
+
 /** The agents `choice` gives: each builder runs only when the choice needs what it makes. */
 export function agentsFor<Adapter>(
   choice: EngineAgents,

@@ -110,7 +110,7 @@ async function undoAnswers(page: Page, refusal: string | null) {
 }
 
 const SAID = [
-  "Otto added Claude Code: signed in, 3 models listed.",
+  "Claude Code is signed in. 3 models available.",
   "Otto moved itself to Opus 4.6 on Claude Code.",
   "Otto read the models for Codex (Work) again: 1 model listed.",
 ];

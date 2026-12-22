@@ -96,7 +96,7 @@
     - toolbar "Actions for Otto's message":
       - button "More for Otto's message"
     - group: 2 actions · 1 unknown
-    - 'button "Replying to Otto: Nothing alarming that I can see from here. The system log is outside my workspace…. Open the thread"': "Otto: Nothing alarming that I can see from here. The system log is outside my workspace…"
+    - 'button "Replying to Otto: Nothing alarming that I can see from here. The system log is outside my workspace… Open the thread"': "Otto: Nothing alarming that I can see from here. The system log is outside my workspace…"
     - group "You":
       - paragraph: Could you read the system log another way?
     - toolbar "Actions for your message":

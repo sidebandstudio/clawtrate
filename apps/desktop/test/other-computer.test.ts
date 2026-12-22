@@ -424,12 +424,17 @@ describe("bots on another computer", () => {
     );
     expect(host.client.state.botHomeId).toBe(b);
     await back.owner.call("device.revoke", { deviceId: (await back.devices())[0]!.id });
-    await until(host.client.store, (state) => state.botHomes?.length === 2);
+    // #4082: it stays listed, with no bots, until it is removed or takes a new code.
+    const ended = await until(host.client.store, (state) =>
+      state.botHomes?.find((home) => home.id === a && home.ended),
+    );
+    expect(ended).toMatchObject({ connected: false, bots: [], tasksByBot: {} });
     expect(host.pairings().has(a)).toBe(false);
     expect(await select(a)).toBe(false);
     expect(host.client.state.botHomeId).toBe(b);
     expect(await select(here)).toBe(true);
     await host.forget(b);
+    await host.forget(a);
     expect(host.client.state.botHomes).toBeUndefined();
     expect(await second.devices()).toHaveLength(0);
   });
@@ -793,7 +798,7 @@ describe("bots on another computer", () => {
     expect(refused.dialled).toHaveLength(2);
   });
 
-  it("says this Mac is no longer let in when the other engine revokes it, and the way back drops it", async () => {
+  it("#4082: says this Mac is no longer let in when the other engine revokes it, and the way back keeps it listed as not connected", async () => {
     const local = await thisMac();
     const other = await otherComputer();
     const store = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
@@ -810,7 +815,15 @@ describe("bots on another computer", () => {
     await runtime.use("this");
     expect(botNames(runtime.client.state)).toEqual(["Mia"]);
     expect(runtime.client.state.connection.otherComputer).toBeUndefined();
-    expect(await store.load()).toBeNull();
+    expect(runtime.client.state.botHomes).toMatchObject([
+      { kind: "here", current: true },
+      { kind: "code", name: "studio", current: false, connected: false, ended: true, bots: [] },
+    ]);
+    expect(await store.load()).toMatchObject({
+      name: "studio",
+      device: { id: device!.id, token: "" },
+      current: false,
+    });
   });
 
   it("forgets: revokes this Mac on the other engine, then drops the session here", async () => {
@@ -866,6 +879,10 @@ describe("bots on another computer", () => {
       expect(runtime.read(text), text).toEqual({ kind: "invalid" });
       expect(await runtime.connect(text), text).toEqual({ kind: "invalid" });
     }
+    // One for a newer Clawtrate is told apart (#4364), whatever follows its start.
+    expect(runtime.read(` clawtrate://enroll?host=studio.example.net&code=${code}`)).toEqual({
+      kind: "newer",
+    });
     // Any other host is dialled encrypted.
     expect(runtime.read(engineLink("studio.example.net", code))).toEqual({
       kind: "read",
@@ -1018,6 +1035,8 @@ describe("bots on another computer", () => {
       "",
     ])
       expect(pastedSetupLink(other), other).toBeNull();
+    // Of one for a newer Clawtrate (#4364), the start alone, never what follows it.
+    expect(pastedSetupLink(" CLAWTRATE://enroll?secret=x\n")).toBe("clawtrate://enroll?");
     expect(deviceNameOf("Studio-Mac.local")).toBe("Studio-Mac");
     expect(deviceNameOf("\n")).toBe("Clawtrate Desktop");
   });
@@ -1140,7 +1159,7 @@ it("#3875 review: across 100 pairings again, questions answered meanwhile keep n
   expect(statuses).toHaveLength(count);
 }, 240_000);
 
-it("#3875 review: withdrawal works within one pairing; one shown before pairing the same engine again stays, as on main, and the next withdraws", async () => {
+it("#3971: a question's notification shown before its computer is added again closes once answered there, and one clicked opens its question", async () => {
   const local = await thisMac();
   const asks: ScriptStep[] = [
     {
@@ -1203,7 +1222,7 @@ it("#3875 review: withdrawal works within one pairing; one shown before pairing 
     unfollow();
     notifications.stop();
   });
-  const pair = async (before?: string) => {
+  const pair = async () => {
     expect(await runtime.connect(await remote.link())).toEqual({ kind: "connected" });
     return until(
       runtime.client.store,
@@ -1211,8 +1230,6 @@ it("#3875 review: withdrawal works within one pairing; one shown before pairing 
         state.connection.gatewayId === remote.engine.engineId &&
         state.discovery.tasksRead != null &&
         state.bots.some((bot) => bot.id === botId) &&
-        state.botHomeId !== null &&
-        state.botHomeId !== before &&
         state.botHomeId,
     );
   };
@@ -1239,20 +1256,128 @@ it("#3875 review: withdrawal works within one pairing; one shown before pairing 
     await question()
   )();
   expect(banners.map(({ closes }) => closes)).toEqual([1]);
-  // Shown, then the same engine paired again under a new id, then answered there.
+  // Shown, then its computer added again while it waits, then answered there.
   const answer = await question();
-  const again = await pair(first);
-  expect(runtime.homeClients().has(first)).toBe(false);
-  await answer();
+  expect(await pair()).toBe(first);
   expect(banners.map(({ closes }) => closes)).toEqual([1, 0]);
-  // Still a notification as main leaves one: chosen, it opens nothing gone, and throws nothing.
-  expect(() => banners[1]!.chosen()).not.toThrow();
-  expect(chosen).toBe(0);
-  expect(notifications.take()).toBeNull();
-  // A question under the new pairing still goes once answered.
-  await (
-    await question()
-  )();
-  expect(runtime.client.state.botHomeId).toBe(again);
-  expect(banners.map(({ closes }) => closes)).toEqual([1, 0, 1]);
+  await answer();
+  expect(banners.map(({ closes }) => closes)).toEqual([1, 1]);
+  // Clicked after its computer is added again, while it still waits: its question opens.
+  const later = await question();
+  await pair();
+  banners[2]!.chosen();
+  expect(chosen).toBe(1);
+  expect(notifications.take()).toMatchObject({ botId, card: "question" });
+  await later();
+  // One question, one notification: none was shown again on the new session.
+  expect(banners).toHaveLength(3);
+});
+
+/** The computers by setup code, as the window lists them. */
+const codeHomes = (runtime: OtherComputerRuntime) =>
+  (runtime.client.state.botHomes ?? []).filter((home) => home.kind === "code");
+
+/** The notification switches over `runtime`, with a system that shows nothing. */
+async function switchesOver(runtime: OtherComputerRuntime) {
+  const notifications = startNotifications({
+    system: { show: () => null },
+    file: { read: async () => null, write: async () => {} },
+    platform: "darwin",
+    homes: runtime,
+    focused: () => false,
+    current: () => runtime.client.state,
+    now: Date.now,
+    setTimer: setTimeout,
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+    changed() {},
+    chosen() {},
+  });
+  onTestFinished(() => {
+    notifications.stop();
+  });
+  await notifications.ready;
+  return notifications;
+}
+
+it("#3971: a computer added again while its session is good keeps its id, its place, the person's name for it and a bot's notifications off", async () => {
+  const studio = await otherComputer();
+  const office = await otherComputer();
+  await seedOther(studio.owner);
+  const store = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
+  const { runtime } = await app(await thisMac(), store);
+  expect(await runtime.connect(await studio.link())).toEqual({ kind: "connected" });
+  const botId = await until(runtime.client.store, (state) => state.bots[0]?.id);
+  const id = runtime.client.state.botHomeId!;
+  expect(await runtime.rename(id, "Den")).toEqual({ state: "renamed" });
+  const notifications = await switchesOver(runtime);
+  expect((await notifications.setBot(botId, false, id)).off).toEqual([botId]);
+  expect(await runtime.connect(await office.link())).toEqual({ kind: "connected" });
+  const officeId = runtime.client.state.botHomeId!;
+  const session = runtime.pairings().get(id);
+
+  expect(await runtime.connect(await studio.link())).toEqual({ kind: "connected" });
+  expect(runtime.pairings().get(id)).not.toBe(session);
+  expect(codeHomes(runtime).map((home) => [home.id, home.current])).toEqual([
+    [id, true],
+    [officeId, false],
+  ]);
+  expect(codeHomes(runtime)[0]).toMatchObject({ name: "Den", called: "Den" });
+  expect((await notifications.get()).off).toEqual([botId]);
+  // The next launch reads it by that id too, and its earlier session is let go there.
+  await runtime.written();
+  expect(await store.load()).toMatchObject({ id, called: "Den", current: true });
+  await expect.poll(async () => (await studio.devices()).length).toBe(1);
+});
+
+it("#3971: another engine at the same address gets an id of its own, and none of the first one's choices", async () => {
+  const studio = await otherComputer();
+  await seedOther(studio.owner);
+  const { runtime } = await app(
+    await thisMac(),
+    sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+  );
+  expect(await runtime.connect(await studio.link())).toEqual({ kind: "connected" });
+  const botId = await until(runtime.client.store, (state) => state.bots[0]?.id);
+  const id = runtime.client.state.botHomeId!;
+  expect(await runtime.rename(id, "Den")).toEqual({ state: "renamed" });
+  const notifications = await switchesOver(runtime);
+  await notifications.setBot(botId, false, id);
+  studio.owner.stop();
+  await studio.engine.close();
+
+  const next = await otherComputer(undefined, studio.engine.port);
+  expect(next.host).toBe(studio.host);
+  expect(await runtime.connect(await next.link())).toEqual({ kind: "connected" });
+  const nextId = runtime.client.state.botHomeId!;
+  expect(nextId).not.toBe(id);
+  expect(codeHomes(runtime).map((home) => home.id)).toEqual([id, nextId]);
+  expect(codeHomes(runtime)[1]).not.toHaveProperty("called");
+  expect((await notifications.get()).off).toEqual([]);
+});
+
+it("#3971: the chat a window has open stays open when the computer in use is added again", async () => {
+  const other = await otherComputer();
+  await seedOther(other.owner);
+  const { runtime } = await app(
+    await thisMac(),
+    sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+  );
+  const window = runtime.session({});
+  onTestFinished(() => window.dispose());
+  expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+  const key = await until(
+    runtime.client.store,
+    (state) =>
+      Object.values(state.tasksByBot)
+        .flat()
+        .find((task) => task.title === "Water the roses")?.key,
+  );
+  await window.apply({ type: "openSession", key });
+  const read = (state: ClawtrateState) => state.transcripts[key]?.status === "ready";
+  await until(runtime.client.store, read);
+
+  // The window isn't told of a new id, so it asks for nothing: the chat is read on the new session.
+  expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+  await expect.poll(() => [...window.openTasks()]).toEqual([key]);
+  await until(runtime.client.store, read);
 });

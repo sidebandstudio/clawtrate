@@ -18,6 +18,7 @@ import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/ag
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
+  carriedOnLine,
   openRecord,
   SESSION_OPEN_WAIT_MS,
   startEngine,
@@ -30,6 +31,7 @@ import { askControl } from "../src/control.ts";
 import { SWITCH_FILE } from "../src/record-copy.ts";
 import { retireSwitch, writeSwitch } from "../src/record-switch.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
+import { HISTORY_OPEN } from "../src/turns/handoff.ts";
 import { MAX_RECOVERIES } from "../src/turns/recovery.ts";
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
 import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
@@ -42,10 +44,20 @@ const say = (text: string): ScriptStep[] => [{ type: "say", pieces: [text] }];
 
 /**
  * The scripted agent as the bots' `codex`, counting the sessions it opened and turns it started;
- * `open`, when given, is waited on before a session opens.
+ * `open`, when given, is waited on before a session opens, and `sessionId` names its conversation.
  */
-function scripted(turns: (readonly ScriptStep[])[], open?: () => Promise<void>) {
-  const agent = new ScriptedAgent({ turns });
+function scripted(
+  turns: (readonly ScriptStep[])[],
+  open?: () => Promise<void>,
+  sessionId?: string,
+) {
+  // A pause ends once everything already under way has run.
+  const clock = { sleep: () => new Promise<void>((wake) => setImmediate(wake)) };
+  const agent = new ScriptedAgent({
+    turns,
+    clock,
+    ...(sessionId === undefined ? {} : { sessionId }),
+  });
   const counts = { opened: 0, started: 0 };
   const adapter: AgentAdapter = {
     kind: agent.kind,
@@ -140,7 +152,7 @@ function queued(home: string, taskId: string, texts: string[], at = Date.now()):
 }
 
 /** An engine of its own process, killed by its handle at `cut` (`resume-child.ts`). */
-async function cutAt(home: string, cut: "taken" | "opening" | "giving"): Promise<void> {
+async function cutAt(home: string, cut: "taken" | "opening" | "giving" | "afresh"): Promise<void> {
   const child = spawn(process.execPath, [CHILD, home, cut], {
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -166,6 +178,7 @@ interface Kept {
   attempts: { turn_id: string; generation: number; phase: string; recovered_at: number | null }[];
   people: { text: string }[];
   bots: { text: string }[];
+  lines: { text: string }[];
 }
 
 /** What the home's record keeps, read while no engine holds it. */
@@ -184,6 +197,7 @@ function kept(home: string): Kept {
       ),
       people: all("SELECT text FROM messages WHERE role = 'person' ORDER BY ordinal"),
       bots: all("SELECT text FROM messages WHERE role = 'bot' ORDER BY ordinal"),
+      lines: all("SELECT text FROM messages WHERE role = 'system' ORDER BY ordinal"),
     };
   } finally {
     db.close();
@@ -377,6 +391,99 @@ describe("a restart after the engine was killed", () => {
     ]);
     expect(after.people.map((each) => each.text)).toEqual(["First", "Second"]);
   }, 30_000);
+
+  it("#4390: a message sent into the run, which had not said it took it, is given in its own run alone", async () => {
+    const { home, taskId } = await seeded();
+    queued(home, taskId, ["First", "Second"]);
+    await cutAt(home, "giving");
+    // As the kill leaves a message on its way into the run: given as far as the record can tell,
+    // its delivery taken and never answered.
+    queued(home, taskId, ["Third"]);
+    const db = new DatabaseSync(join(home, "record.sqlite"));
+    db.prepare("UPDATE messages SET handed_at = ? WHERE text = 'Third' AND status = 'steered'").run(
+      Date.now(),
+    );
+    const taken = db
+      .prepare("UPDATE effects SET status = 'running', attempt_count = 1 WHERE kind = 'turn.steer'")
+      .run();
+    db.close();
+    expect(taken.changes).toBe(1);
+
+    const again = scripted([say("Second back"), say("Third back")]);
+    const engine = await start(home, again.agents);
+    await allEnded(engine, taskId, 3);
+    await engine.close();
+    expect(kept(home).turns.map((turn) => turn.status)).toEqual([
+      "stopped",
+      "finished",
+      "finished",
+    ]);
+    // The new conversation is told of the first, and of the third only by its own run.
+    const [second, third] = again.agent.prompts;
+    expect(second).toContain(HISTORY_OPEN);
+    expect(second).toContain("First");
+    expect(second).not.toContain("Third");
+    expect(third?.endsWith("Third")).toBe(true);
+    expect(again.agent.prompts).toHaveLength(2);
+  }, 30_000);
+
+  it.each<[string, readonly ScriptStep[], string, string | null]>([
+    ["runs it once in a new one, handed what was said", say("Second back"), "finished", null],
+    [
+      "shows its card when that one is too long as well, and opens no other",
+      // It takes the turn first, and only then says so.
+      [
+        { type: "pause", ms: 1 },
+        { type: "end", outcome: "failed", failure: { kind: "other", tooLong: true } },
+      ],
+      "failed",
+      "other",
+    ],
+  ])(
+    "#4332: with its conversation too long and a new one opening: %s",
+    async (_, script, status, kind) => {
+      const { home, taskId } = await seeded();
+      queued(home, taskId, ["First", "Second"]);
+      await cutAt(home, "afresh");
+      // As the kill left it: the second turn out of the full conversation, its input not given again.
+      const left = kept(home);
+      expect(left.turns.map((turn) => turn.status)).toEqual(["finished", "running"]);
+      const second = left.turns[1]!.id;
+      const of = (record: Kept) =>
+        record.attempts
+          .filter((each) => each.turn_id === second)
+          .map((each) => [each.generation, each.phase]);
+      expect(of(left)).toEqual([
+        [1, "ended"],
+        [2, "claimed"],
+      ]);
+
+      const again = scripted([script], undefined, "conversation-new");
+      const engine = await start(home, again.agents);
+      await allEnded(engine, taskId, 2);
+      await engine.close();
+      const after = kept(home);
+      expect(again.counts).toEqual({ opened: 1, started: 1 });
+      expect(again.agent.opened[0]).not.toHaveProperty("resumeSessionId");
+      expect(again.agent.prompts[0]).toContain("From the child");
+      expect(again.agent.prompts[0]?.endsWith("Second")).toBe(true);
+      expect(after.turns.map((turn) => [turn.status, turn.failure_kind])).toEqual([
+        ["finished", null],
+        [status, kind],
+      ]);
+      // Said only above an answer: never above the card.
+      expect(after.lines.map((each) => each.text)).toEqual(
+        status === "finished" ? [carriedOnLine("codex")] : [],
+      );
+      expect(of(after)).toEqual([
+        [1, "ended"],
+        [2, "claimed"],
+        [3, "ended"],
+      ]);
+      expect(after.people.map((each) => each.text)).toEqual(["First", "Second"]);
+    },
+    30_000,
+  );
 
   it("with its message marked handed by a steer that never reached the agent, its own turn never given: still runs it once", async () => {
     const { home, taskId } = await seeded();

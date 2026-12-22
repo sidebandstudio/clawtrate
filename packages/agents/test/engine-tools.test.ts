@@ -3,12 +3,20 @@ import { join } from "node:path";
 import type { CanUseTool, HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import type { AgentEvent, EngineToolCard, Recording, RequestEvent } from "../src/index.ts";
+import type {
+  AgentEvent,
+  EngineAsks,
+  EngineToolCard,
+  Recording,
+  RequestEvent,
+} from "../src/index.ts";
 import { Asks } from "../src/claude/asks.ts";
 import { codexLaunch } from "../src/codex/launch.ts";
 import {
   CARD_NAME_MAX_CHARS,
+  CARD_TEXT_MAX_CHARS,
   CARD_WORDS_MAX_CHARS,
+  cardText,
   engineToolPrompt,
   ordinal,
   OWN_TOOLS,
@@ -59,7 +67,15 @@ const ASKING: readonly (readonly [string, Record<string, unknown>, string])[] = 
     { routine_id: "routine-1", message: "Check the tide tables." },
     "Change the message of a routine: Check the tide tables.",
   ],
+  // The agent as the call wrote it is never shown: the engine's own card names it.
+  ["sign_in_agent", { agent: "codex" }, "Open an agent's sign-in page on this computer"],
 ];
+
+/** The tools an engine that asks itself names to the session. */
+const ENGINE_ASKS: EngineAsks = {
+  tools: [...OWN_TOOLS, ...ASKING.map(([tool]) => tool)],
+  own: () => true,
+};
 
 /** A tool's bare title, as a program makes it from the name. */
 const title = (tool: string) =>
@@ -165,6 +181,9 @@ describe("a card for one of the engine's tools", () => {
     expect(engineToolPrompt("make_bot", {})).toBe("Make a bot, also asking first");
     expect(engineToolPrompt("schedule_check_in", {})).toBe("Schedule a routine");
     expect(engineToolPrompt("set_bot_model", {})).toBe("Change what it runs on: a model");
+    expect(engineToolPrompt("sign_in_agent", {})).toBe(
+      "Open an agent's sign-in page on this computer",
+    );
     expect(engineToolPrompt("tidy_folder", {})).toBe("Tidy folder, with nothing given");
     for (const tool of [...ASKING.map(([name]) => name), ...OWN_TOOLS, "tidy_folder"]) {
       for (const input of [{}, { x: 1 }, { text: "" }]) {
@@ -177,7 +196,7 @@ describe("a card for one of the engine's tools", () => {
     const long = `${"word ".repeat(100)}end`;
     const message = engineToolPrompt("message_bot", { bot: "B".repeat(500), message: long });
     expect(message).toBe(
-      `Message "${"B".repeat(CARD_NAME_MAX_CHARS)}": ${"word ".repeat(CARD_WORDS_MAX_CHARS / 5 - 1)}word…`,
+      `Message "${"B".repeat(CARD_NAME_MAX_CHARS - 1)}…": ${"word ".repeat(CARD_WORDS_MAX_CHARS / 5 - 1)}word…`,
     );
     const broken = engineToolPrompt("make_bot", { name: "Sc\nout‮", job: "one\r\ntwo\u0007" });
     expect(broken).toBe("Make a bot named Sc out: one two, also asking first");
@@ -188,8 +207,16 @@ describe("a card for one of the engine's tools", () => {
       new_task_each_time: true,
     });
     expect(longest).toBe(
-      `Schedule a routine "${"n".repeat(CARD_NAME_MAX_CHARS)}": ${"t".repeat(CARD_WORDS_MAX_CHARS)}…, ` +
-        `at ${"a".repeat(CARD_NAME_MAX_CHARS)}, a new task each time`,
+      `Schedule a routine "${"n".repeat(CARD_NAME_MAX_CHARS - 1)}…": ${"t".repeat(CARD_WORDS_MAX_CHARS)}…, ` +
+        `at ${"a".repeat(CARD_NAME_MAX_CHARS - 1)}…, a new task each time`,
+    );
+    // A name as long as the bound is said whole.
+    const whole = "B".repeat(CARD_NAME_MAX_CHARS);
+    expect(engineToolPrompt("message_bot", { bot: whole })).toBe(`Message "${whole}"`);
+    // And so is every time a cron expression lists.
+    const listed = Array.from({ length: 60 }, (_, minute) => minute).join(",");
+    expect(engineToolPrompt("schedule_check_in", { text: "Look", cron: `${listed} 8 * * *` })).toBe(
+      `Schedule a routine: Look, on ${listed} 8 * * *`,
     );
     const unbroken = engineToolPrompt("schedule_check_in", { text: "x".repeat(500), cron: "* *" });
     expect(unbroken).toBe(`Schedule a routine: ${"x".repeat(CARD_WORDS_MAX_CHARS)}…, on * *`);
@@ -228,9 +255,14 @@ const KEPT_INPUTS: Record<string, Record<string, unknown>> = {
 };
 
 /** Asking, with the engine's server given at launch; the events it raises. */
-function asking(server: string | null = SERVER, ask = true, card?: EngineToolCard) {
+function asking(
+  server: string | null = SERVER,
+  ask = true,
+  card?: EngineToolCard,
+  asks?: EngineAsks,
+) {
   const events: AgentEvent[] = [];
-  const engine = server === null ? undefined : { name: server, card };
+  const engine = server === null ? undefined : { name: server, card, asks };
   return {
     events,
     asks: new Asks((event) => events.push(event), ask, undefined, undefined, engine),
@@ -334,6 +366,20 @@ describe("in ask, Claude Code's permission callback", () => {
     expect(full.events).toEqual([]);
   });
 
+  it("#4127: only a sign-in's card says that the owner alone may allow it", async () => {
+    const agent = { agent: "codex" };
+    expect(await decided(asking(), named("sign_in_agent"), agent)).toMatchObject({
+      kind: "approval",
+      ownerOnly: true,
+    });
+    const other = await decided(asking(), named("make_bot"), { name: "Scout" });
+    expect(other).not.toHaveProperty("ownerOnly");
+    // Nor another server's tool of the same name.
+    const notes = await decided(asking(), named("sign_in_agent", "notes"), agent);
+    expect(notes).toMatchObject({ kind: "approval" });
+    expect(notes).not.toHaveProperty("ownerOnly");
+  });
+
   it("asks with words for a tool of the engine's server on neither list", async () => {
     const raised = await decided(asking(), named("tidy_folder"), { folder: "out" }, { title: "T" });
     expect(raised).toMatchObject({ prompt: "Tidy folder: out" });
@@ -354,6 +400,64 @@ describe("in ask, Claude Code's permission callback", () => {
     });
     const ours = { ...options, mcpServer: { name: SERVER, source: "dynamic" } };
     expect(await decided(asking(), named("ask_question"), input, ours)).toBe("allowed");
+  });
+
+  it("#4168: a card carries the whole message its words cut, exactly as the call gives it", async () => {
+    const message = `${"Water the beds before the heat. ".repeat(8)}\nThen the pots.`;
+    const raised = await decided(asking(), named("message_bot"), { bot: "Ada", message }, {});
+    expect(raised).toMatchObject({ kind: "approval", text: message });
+    expect(raised).not.toHaveProperty("textCut");
+  });
+
+  it("#4168: when the engine asks about its own tools itself, runs each with no request, and asks about every other as before", async () => {
+    const stand = asking(SERVER, true, undefined, ENGINE_ASKS);
+    for (const [tool, input] of ASKING) {
+      expect(await decided(stand, named(tool), input), tool).toBe("allowed");
+    }
+    for (let n = 1; n <= MAX_TASKS_A_TURN; n += 1) {
+      expect(await decided(stand, named("start_task"), { message: "Tidy" })).toBe("allowed");
+    }
+    expect(stand.events).toEqual([]);
+    // Another server's tool, of the same name or of a server named alike, and the program's own.
+    const [, input] = ASKING[0]!;
+    const alike = `${SERVER}__notes`;
+    for (const tool of ["message_bot", "send"]) {
+      expect(await decided(stand, named(tool, alike), input), tool).toMatchObject({
+        kind: "approval",
+      });
+    }
+    // One of the engine's that it didn't name.
+    expect(await decided(stand, named("tidy_folder"), { folder: "out" })).toMatchObject({
+      kind: "approval",
+    });
+    expect(await decided(stand, named("message_bot", "notes"), input)).toMatchObject({
+      kind: "approval",
+    });
+    expect(await decided(stand, "Bash", { command: "rm notes.txt" })).toMatchObject({
+      kind: "approval",
+    });
+  });
+
+  it("#4168: a tool that isn't Clawtrate's own still asks", async () => {
+    let own = true;
+    const stand = asking(SERVER, true, undefined, { ...ENGINE_ASKS, own: () => own });
+    const [tool, input] = ASKING[0]!;
+    // By its name: no tool of Clawtrate's is called so.
+    expect(await decided(stand, named("tidy_folder"), { folder: "out" })).toMatchObject({
+      kind: "approval",
+    });
+    expect(await decided(stand, named(tool), input)).toBe("allowed");
+    // By its server: of the same name on another, and, from the first call after it is known, on
+    // one that has the engine's server's name, whatever the tool is called.
+    expect(await decided(stand, named(tool, "notes"), input)).toMatchObject({ kind: "approval" });
+    own = false;
+    const same = [...ASKING, ...Object.entries(KEPT_INPUTS), ["computer", {}] as const];
+    for (const [name, given] of same) {
+      const asked = await decided(stand, named(name), given);
+      expect(asked, name).toMatchObject({ kind: "approval" });
+      // Its card is another server's, not one in Clawtrate's words.
+      expect(asked, name).not.toMatchObject({ prompt: engineToolPrompt(name, given) });
+    }
   });
 
   it("with full access runs every tool as before", async () => {
@@ -530,6 +634,7 @@ describe("in ask, the Codex adapter", () => {
     toolServer = true,
     card?: EngineToolCard,
     full = false,
+    engineAsks?: EngineAsks,
   ): Promise<RequestEvent[][]> {
     const folder = join(tempDir("codex-engine-tools-"), "bot");
     mkdirSync(folder);
@@ -539,6 +644,7 @@ describe("in ask, the Codex adapter", () => {
       permissionMode: full ? "full-access" : "ask",
       ...(toolServer ? { toolServer: TOOL_SERVER } : {}),
       ...(card === undefined ? {} : { engineToolCard: card }),
+      ...(engineAsks && { engineAsks }),
     });
     const shown: RequestEvent[][] = [];
     for (const [index] of turns.entries()) {
@@ -569,6 +675,67 @@ describe("in ask, the Codex adapter", () => {
     toolServer = true,
     card?: EngineToolCard,
   ) => (await playedTurns([[[request, result]]], toolServer, card))[0]!;
+
+  it("#4168: a card carries the whole message its words cut", async () => {
+    const message = `${"Water the beds before the heat. ".repeat(8)}\nThen the pots.`;
+    const to = { bot: "Ada", message };
+    expect(await played(elicitation("message_bot", to), DECLINED)).toMatchObject([
+      { kind: "approval", text: message },
+    ]);
+  });
+
+  it("#4168: when the engine asks about its own tools itself, approves each with no request, and asks about another server's as before", async () => {
+    const accepted = { action: "accept", content: {}, _meta: null };
+    const [tool, input] = ASKING[0]!;
+    const [shown] = await playedTurns(
+      [
+        [
+          ...ASKING.map(([name, given]): Asked => [elicitation(name, given), accepted]),
+          [elicitation("start_task", { message: "Tidy" }), accepted],
+          [elicitation("start_task", { message: "Tidy" }), accepted],
+          [elicitation(tool, input, "notes"), DECLINED],
+          [elicitation(tool, input, "clawtrate_notes"), DECLINED],
+          // One of the engine's that it didn't name.
+          [elicitation("tidy_folder", { folder: "out" }), DECLINED],
+        ],
+      ],
+      true,
+      undefined,
+      false,
+      ENGINE_ASKS,
+    );
+    expect(shown).toMatchObject([
+      { kind: "approval", prompt: `Allow the notes MCP server to run tool "${tool}"?` },
+      { kind: "approval", prompt: `Allow the clawtrate_notes MCP server to run tool "${tool}"?` },
+      { kind: "approval", prompt: "Tidy folder: out" },
+    ]);
+  });
+
+  it("#4168: a tool that isn't Clawtrate's own still asks", async () => {
+    const accepted = { action: "accept", content: {}, _meta: null };
+    const [tool, input] = ASKING[0]!;
+    const asks = async (own: boolean, requests: readonly Asked[]) =>
+      (
+        await playedTurns([requests], true, undefined, false, { ...ENGINE_ASKS, own: () => own })
+      )[0]!.map((request) => request.prompt);
+    // By its name: no tool of Clawtrate's is called so.
+    expect(
+      await asks(true, [
+        [elicitation("tidy_folder", { folder: "out" }), DECLINED],
+        [elicitation(tool, input), accepted],
+        // By its server: of the same name on another.
+        [elicitation(tool, input, "notes"), DECLINED],
+      ]),
+    ).toEqual(["Tidy folder: out", `Allow the notes MCP server to run tool "${tool}"?`]);
+    // And on one that has the engine's server's name, whatever the tool is called.
+    const same = [tool, "ask_question", "start_task", "computer"];
+    expect(
+      await asks(
+        false,
+        same.map((name): Asked => [elicitation(name, input), DECLINED]),
+      ),
+    ).toEqual(same.map((name) => `Allow the clawtrate MCP server to run tool "${name}"?`));
+  });
 
   it("#2531: Codex declines an automatic tool approval after switch-off", async () => {
     const folder = tempDir("codex-engine-tools-");
@@ -642,6 +809,21 @@ describe("in ask, the Codex adapter", () => {
     ]);
   });
 
+  it("#4127: only a sign-in's card says that the owner alone may allow it", async () => {
+    const signIn = (server?: string) => elicitation("sign_in_agent", { agent: "codex" }, server);
+    const turn: Asked[] = [
+      [signIn(), DECLINED],
+      [signIn("notes"), DECLINED],
+    ];
+    const [shown] = await playedTurns([turn], true);
+    expect(shown).toHaveLength(2);
+    expect(shown![0]).toMatchObject({
+      prompt: "Open an agent's sign-in page on this computer",
+      ownerOnly: true,
+    });
+    expect(shown![1]).not.toHaveProperty("ownerOnly");
+  });
+
   it("runs a turn's first task of its own with no request, and asks for each one after", async () => {
     const accepted = { action: "accept", content: {}, _meta: null };
     const start = (n: number) => elicitation("start_task", { message: `Task ${n} of this turn.` });
@@ -696,5 +878,69 @@ describe("in ask, the Codex adapter", () => {
     expect(codexLaunch({ ...plain, permissionMode: "ask" }, undefined, mac).args).not.toContain(
       flag,
     );
+  });
+});
+
+describe("#4168: the whole text of a card", () => {
+  it("#4168: is the field its words cut, exactly as given, and none when the words show all of it", () => {
+    const long = `${"Check the tide tables. ".repeat(10)}Then the harbour.`;
+    expect(cardText("message_bot", { bot: "Ada", message: long })).toEqual({ text: long });
+    expect(cardText("make_bot", { name: "Bo", job: long })).toEqual({ text: long });
+    expect(cardText("schedule_check_in", { text: long })).toEqual({ text: long });
+    expect(cardText("change_routine_message", { routine_id: 1, message: long })).toEqual({
+      text: long,
+    });
+    // A line break the words fold into a space is kept. A message goes without the spaces at its
+    // ends, so its card shows none.
+    expect(cardText("message_bot", { bot: "Ada", message: " Hi\nthere " })).toEqual({
+      text: "Hi\nthere",
+    });
+    // A character the words leave out is kept, however short the text.
+    expect(cardText("message_bot", { bot: "Ada", message: "Pay \u202E05 now" })).toEqual({
+      text: "Pay \u202E05 now",
+    });
+    expect(cardText("message_bot", { bot: "Ada", message: "Hi there" })).toBeUndefined();
+    // Short enough for the words, with a character that may not show.
+    for (const message of ["Hi\uFE01 there", "Hi\u2800there", "Hi\u200D\u200Dthere"]) {
+      expect(cardText("message_bot", { bot: "Ada", message })).toEqual({ text: message });
+    }
+    expect(cardText("message_bot", { bot: "Ada", message: "" })).toBeUndefined();
+    expect(cardText("set_bot_model", { bot: "Ada", model: long })).toBeUndefined();
+    expect(cardText("set_effort", { effort: long })).toBeUndefined();
+    expect(cardText("start_task", { message: long })).toEqual({ text: long });
+  });
+
+  it("#4168: is a task's title and then its whole message, each as given, as the words show the title alone", () => {
+    const task = { title: "Tidy\tthe notes ", message: "Sort them.\nThen file \u202Ethem." };
+    expect(cardText("start_task", task)).toEqual({
+      text: "Tidy\tthe notes \n\nSort them.\nThen file \u202Ethem.",
+    });
+    // A message short enough for the words is still not in them beside a title.
+    expect(cardText("start_task", { title: "Notes", message: "Tidy" })).toEqual({
+      text: "Notes\n\nTidy",
+    });
+    // A blank title names nothing: the task is named from its message, which the words show.
+    expect(cardText("start_task", { title: " ", message: "Tidy" })).toBeUndefined();
+    // Both are held to the one bound, and the end of the message is what is cut.
+    const message = "x".repeat(CARD_TEXT_MAX_CHARS);
+    expect(cardText("start_task", { title: "Notes", message })).toEqual({
+      text: `Notes\n\n${message}`.slice(0, CARD_TEXT_MAX_CHARS),
+      textCut: true,
+    });
+  });
+
+  it("#4168: is cut at its bound, never inside a character, and says so", () => {
+    const over = "x".repeat(CARD_TEXT_MAX_CHARS + 1);
+    expect(cardText("message_bot", { bot: "Ada", message: over })).toEqual({
+      text: "x".repeat(CARD_TEXT_MAX_CHARS),
+      textCut: true,
+    });
+    const split = `${"x".repeat(CARD_TEXT_MAX_CHARS - 1)}🌊 and on`;
+    expect(cardText("message_bot", { bot: "Ada", message: split })).toEqual({
+      text: "x".repeat(CARD_TEXT_MAX_CHARS - 1),
+      textCut: true,
+    });
+    const exact = "x".repeat(CARD_TEXT_MAX_CHARS);
+    expect(cardText("message_bot", { bot: "Ada", message: exact })).toEqual({ text: exact });
   });
 });

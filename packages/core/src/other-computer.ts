@@ -14,10 +14,42 @@ export type OtherComputer = {
   here: string;
 };
 
+/**
+ * The desktop app on a Mac: what is known of the engine that runs in the background there
+ * (`this-mac.ts` in the desktop app). Only the host makes it; no engine or other device is sent it.
+ */
+export type BackgroundEngine = {
+  /**
+   * Open to apps; starting; `held` closed after an update that failed; `stopped`, joined before and
+   * nothing runs there now; `gone`, its folder is gone or holds another engine; `too-old`, or
+   * `too-new`, for this app to show its bots; `no-answer`.
+   */
+  state: "open" | "starting" | "held" | "stopped" | "gone" | "too-old" | "too-new" | "no-answer";
+  /** The version it said it runs, when it said one. */
+  version?: string;
+  /** Held: `failing`, its update failed; `no-copy`, it couldn't copy its record first. */
+  why?: "failing" | "no-copy";
+  /** Open: whether it lets devices in. */
+  sharing?: boolean;
+  /** Why the app doesn't join it by itself, and leaves that to the person. */
+  offer?:
+    | "device-removed"
+    | "computer-removed"
+    | "session-unreadable"
+    | "no-secure-storage"
+    | "unfinished"
+    | "sharing-off";
+  /** The app is open on its bots (`on`), or on an engine of its own beside it (`beside`). */
+  app: "on" | "beside";
+};
+
 /** A pasted setup link, read before anything connects. */
 export type OtherComputerRead =
   /** Where it leads; `here` when that is this computer's own address. */
-  { kind: "read"; host: string; here: boolean } | { kind: "invalid" };
+  | { kind: "read"; host: string; here: boolean }
+  /** A link only a newer Clawtrate reads. */
+  | { kind: "newer" }
+  | { kind: "invalid" };
 
 /** What Connect ended in. Nothing of the engine's words comes back. */
 export type OtherComputerAnswer =
@@ -32,7 +64,22 @@ export type OtherComputerAnswer =
   /** It didn't connect for another reason: the link's computer, and the reason when there is one. */
   | { kind: "failed"; name: string; reason?: string }
   /** Kept, but it couldn't be switched to as Switch does: by the name it is listed by. */
-  | { kind: "added"; name: string };
+  | { kind: "added"; name: string }
+  /**
+   * For a code pasted on a listed computer's page: the code worked and its new session is kept, but
+   * its connection isn't up yet. It goes on trying by itself.
+   */
+  | { kind: "connecting"; name: string }
+  /**
+   * For a code pasted on a listed computer's page: it was for another one, connected now by the
+   * name it is listed by, or still `connecting`, and the page's is as it was (`was`: that other one
+   * before: not listed, connected already, or listed and not connected); another change to the
+   * computers runs, and nothing was done; or the page's computer isn't listed any more, and nothing
+   * was done.
+   */
+  | { kind: "another"; name: string; was: "new" | "connected" | "away"; connecting?: true }
+  | { kind: "busy" }
+  | { kind: "gone" };
 
 /**
  * "Connect a phone" there: a link to that computer, made by its engine. On a machine reached over

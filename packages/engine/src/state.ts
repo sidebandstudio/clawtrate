@@ -225,8 +225,16 @@ const SQL_UNTOLD_UNLINKS = `SELECT messages.id, link.value AS link FROM messages
              AND json_extract(link.value, '$.toldAt') IS NULL
            ORDER BY messages.ordinal, link.key`;
 
-/** Reads the state rows; it has no way to write them. */
-export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
+/**
+ * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
+ * email's card, by its request's id, which name the account the card itself doesn't.
+ */
+export function stateView(
+  db: DatabaseSync,
+  botsRoot?: string,
+  pendingMail: ReadonlyMap<string, { turnId: string; connectionId: string }> = new Map(),
+): StateView {
+  const turns = turnView(db);
   return {
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
@@ -302,7 +310,15 @@ export function stateView(db: DatabaseSync, botsRoot?: string): StateView {
           return { messageId: String(row.id), taskId: linked, name };
         });
     },
-    ...turnView(db),
+    ...turns,
+    waitingMail: (connectionId) =>
+      [...pendingMail].flatMap(([id, mail]) => {
+        if (mail.connectionId !== connectionId) return [];
+        const request = turns.request(mail.turnId, id);
+        return request?.status === "open" && request.action?.mail?.state === "waiting"
+          ? [request]
+          : [];
+      }),
     ...retryView(db),
     ...botView(db, botsRoot),
     ...makeView(db),

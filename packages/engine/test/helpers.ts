@@ -7,8 +7,13 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** No file given to a bot said that it came with an import before migration 84. */
+export const BEFORE_IMPORTED_FILES = "ALTER TABLE bot_references DROP COLUMN imported;";
+/** Nothing of what a run used was kept before migration 83. */
+export const BEFORE_USAGE = `${BEFORE_IMPORTED_FILES}
+  DROP TABLE turn_usage; DROP TABLE conversation_usage; DELETE FROM meta WHERE key = 'usage_counted_from';`;
 /** No request named the work item it is for before migration 82. */
-export const BEFORE_REQUEST_ITEMS = "ALTER TABLE requests DROP COLUMN item_id;";
+export const BEFORE_REQUEST_ITEMS = `${BEFORE_USAGE} ALTER TABLE requests DROP COLUMN item_id;`;
 /** Before a disconnect could wait for Google, no account carried a pending removal. */
 export const BEFORE_PENDING_REMOVAL = `${BEFORE_REQUEST_ITEMS} ALTER TABLE connections DROP COLUMN revoke_pending;`;
 /** Before personal devices, the record did not say which pairings belonged to the owner. */
@@ -45,7 +50,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_REQUEST_ITEMS;
+export const BEFORE_LAST_MIGRATION = BEFORE_IMPORTED_FILES;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;
@@ -378,9 +383,11 @@ export function recordAt(raw: DatabaseSync, version: number): void {
     const list = both.map((name) => `"${name}"`).join(", ");
     raw.exec(`INSERT INTO main."${table}" (${list}) SELECT ${list} FROM kept."${table}"`);
   }
-  // The record's own facts, as it kept them, at this schema.
+  // The record's own facts, as it kept them, at this schema: when it began counting what runs use
+  // only where that schema counts it.
   raw.exec(`INSERT OR REPLACE INTO main.meta (key, value) SELECT key, value FROM kept.meta
-    WHERE key != 'schema_version'`);
+    WHERE key != 'schema_version' AND (key != 'usage_counted_from'
+      OR EXISTS (SELECT 1 FROM main.meta WHERE key = 'usage_counted_from'))`);
   raw
     .prepare("UPDATE main.meta SET value = ? WHERE key = 'opened_for_schema'")
     .run(String(version));

@@ -4,7 +4,9 @@
 // sends the request, exactly as written, once, in its main conversation. A Create whose answer was
 // lost is tried again under the same id, so the engine answers it with the bot it made, never a
 // second one; a try that goes by itself sends what its press sent, never an edit made since. Every
-// try of it goes to the engine its press sent it to, with what that press chose to create.
+// try of it goes to the engine its press sent it to, with what that press chose to create. Neither
+// closing New bot nor a switch to another engine ends it: it finishes once the window is on its
+// engine, in New bot while that is open on it, or by itself (`held-creates.ts`, #3931).
 
 import {
   CHANGED_WHILE_CHOOSING,
@@ -15,6 +17,7 @@ import {
   type AccountsState,
   type Bot,
   type ConnectionState,
+  type CreatedBot,
   type DiscoveryState,
   type GatewayStamp,
   type StarterBotId,
@@ -54,11 +57,12 @@ export const askLabel = (count: number, bot: string) =>
 
 /** Said above Create when the last Create's answer never came. */
 export const unconfirmedWords = (bot: string) =>
-  `Couldn't confirm ${bot} was made. Try again: if it was, ${bot} opens and no second one is made.`;
+  `Couldn't confirm ${bot} was made. Try again: if it was, ${bot} opens and no second one is made. If you close this, Clawtrate tries again by itself.`;
 
 /**
- * Said above Create when a Create made no bot (`said`, the reason). One tried again after its
- * answer was lost may find the bot it made removed since (#4268): then it says that instead.
+ * Said above Create, or by the shell once New bot is closed, when a Create made no bot (`said`, the
+ * reason). One tried again after its answer was lost may find the bot it made removed since
+ * (#4268): then it says that instead.
  */
 export const createRefusedWords = (bot: string, said: string) =>
   said.includes(MADE_THEN_REMOVED)
@@ -68,6 +72,9 @@ export const createRefusedWords = (bot: string, said: string) =>
 /** Said there instead while the subscription or model that Create was sent with can't be used. */
 export const choiceGoneWords = (bot: string) =>
   `Couldn't confirm ${bot} was made, and the subscription it was sent with can't be used now. Nothing more was sent. Close this, and check your bots for ${bot} before you make it again.`;
+/** In short, by the shell once New bot is closed: New bot, opened from there, says the rest. */
+export const choiceGoneAwayWords = (bot: string) =>
+  `Couldn't confirm ${bot} was made. Check your bots before you make it again.`;
 
 /** The new bot's chat, when its first request couldn't be sent: the request is kept, to send. */
 export const requestNotSentWords = (bot: string) => `Your first request to ${bot} wasn't sent.`;
@@ -115,17 +122,33 @@ export type CreateChoices = {
   job?: string;
   /** Ask before changes. */
   permissions: "full" | "ask";
+  /** The picture, as it was drawn for its first try; none for the one its id gives. */
+  avatar?: string | null;
   /** First setup's starter bots, made once the bot is. */
   starters?: readonly StarterBotId[];
 };
 
+/** The Create as it goes: `id`, its own on the engine, is the same for every try. */
+export const createCommand = (choices: CreateChoices, stamp: GatewayStamp, id?: string) => ({
+  type: "createBot" as const,
+  name: choices.name,
+  avatar: choices.avatar ?? null,
+  account: choices.account,
+  provider: choices.provider,
+  model: choices.model,
+  effort: choices.effort,
+  ...(choices.job === undefined ? {} : { job: choices.job }),
+  permissions: choices.permissions,
+  // The host refuses it unless this is still the connection, and the target, it names.
+  stamp,
+  ...(id === undefined ? {} : { commandId: id }),
+});
+
 /**
  * One Create, from its first press until the engine's answer is known: its id, which every try
- * sends, and whether an answer was lost (`unconfirmed`). Kept until the app quits, as the draft
- * is, so a dialog closed while it waits tries the same Create when it opens again: only on the
- * engine it was sent to (`on`, that engine's id), and only while the window stays on that engine.
- * Once it is on another, the Create ends there (`createsLeftFor`). New bot's and first setup's
- * (`first`) are kept apart, one each.
+ * sends, and whether an answer was lost (`unconfirmed`). Kept until the app quits, for the engine
+ * it was sent to (`on`, that engine's id), and tried only there. New bot's and first setup's
+ * (`first`) are kept apart, one each on an engine.
  */
 export type CreateAttempt = {
   id: string;
@@ -141,32 +164,95 @@ export type CreateAttempt = {
   on: string;
   /** What its press chose to create: once its answer was lost, every try sends these. */
   choices: CreateChoices;
+  /** The connection its last try went on (`connectionKey`): on a new one, it goes again. */
+  tried?: string;
+  /** It goes again at once: it was left, or answered where nothing could finish it. */
+  again?: true;
+  /** The shell said it can't go again (`choiceGoneAway`): it waits only for New bot to say why. */
+  told?: true;
+  /** The bot its engine answered with, where nothing could finish it: no longer in doubt. */
+  made?: CreatedBot;
+  /** While no dialog holds it: New bot's draft, or first setup's, as it was left. */
+  typed?: unknown;
 };
 
-const KEPT = "new-bot-create";
-const FIRST_KEPT = "first-bot-create";
-const keptAt = (first: boolean) => (first ? FIRST_KEPT : KEPT);
+/** What New bot's draft and first setup's are kept under (`memory.ts`). */
+export const DRAFT = "new-bot";
+/** First setup's, one for each engine. */
+export const firstDraft = (on: string | null) => `first-bot\n${on}`;
+/** The first request a draft holds, of either kind. */
+const typedRequest = (typed: unknown) => {
+  const draft = typed as { request?: string; draft?: { request?: string } } | null | undefined;
+  return draft?.draft?.request ?? draft?.request ?? "";
+};
+/**
+ * New bot's drafts put by, the latest last: that of a Create that failed once New bot was closed,
+ * and one another Create's took the place of. New bot opens with the latest once it holds none.
+ */
+const putBy: unknown[] = [];
 
-/** The Create kept for the engine `on`; none for another engine's, or before an engine is known. */
-export function keptAttempt(on: string | null, first = false): CreateAttempt | null {
-  const kept = recall<CreateAttempt>(keptAt(first));
-  return on !== null && kept?.on === on ? kept : null;
+/** `typed` is New bot's draft again; one in its place is put by. */
+function takeUp(typed: unknown): void {
+  const other = recall(DRAFT);
+  if (other === typed) return;
+  const at = putBy.indexOf(typed);
+  if (at >= 0) putBy.splice(at, 1);
+  if (other !== null) putBy.push(other);
+  remember(DRAFT, typed);
 }
 
-/** Whether `attempt` still stands: the one kept, not ended by a switch or answered since. */
-export const attemptStands = (attempt: CreateAttempt, first = false) =>
-  recall<CreateAttempt>(keptAt(first))?.id === attempt.id;
+/** New bot's draft as it opens. */
+export function openedDraft<T>(): T | null {
+  if (recall(DRAFT) === null) remember(DRAFT, putBy.pop() ?? null);
+  return recall<T>(DRAFT);
+}
 
-/**
- * The window is on the engine `on`: a Create sent to another engine, New bot's or first setup's,
- * ends here, whatever its answer (#3734). Nothing is tried, offered or sent for it later, on any
- * engine. New bot's words and choices stay in its own draft; first setup's go nowhere else.
- */
-export function createsLeftFor(on: string): void {
-  for (const which of [false, true]) {
-    const kept = recall<CreateAttempt>(keptAt(which));
-    if (kept !== null && kept.on !== on) remember(keptAt(which), null);
-  }
+const creates = new Map<string, CreateAttempt>();
+/** The Creates sent and not answered yet, by their ids. */
+const going = new Set<string>();
+const keptAt = (on: string, first: boolean) => `${first ? "first" : "new"}\n${on}`;
+
+let version = 0;
+const listeners = new Set<() => void>();
+function changed(): void {
+  version += 1;
+  for (const listener of listeners) listener();
+}
+export function onCreates(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+export const createsVersion = () => version;
+
+function keep(attempt: CreateAttempt, first: boolean): CreateAttempt {
+  creates.set(keptAt(attempt.on, first), attempt);
+  changed();
+  return attempt;
+}
+
+/** The Create kept for the engine `on`; none for another engine's, or before an engine is known. */
+export const keptAttempt = (on: string | null, first = false): CreateAttempt | null =>
+  (on === null ? undefined : creates.get(keptAt(on, first))) ?? null;
+
+/** Whether `attempt` still stands: the one kept for its engine, not answered since. */
+export const attemptStands = (attempt: CreateAttempt, first = false) =>
+  keptAttempt(attempt.on, first)?.id === attempt.id;
+
+/** Whether it was sent and its answer is still to come. */
+export const createGoing = (attempt: CreateAttempt) => going.has(attempt.id);
+/** Whether it waits to be finished: sent and not answered yet, or its answer was lost. */
+export const createWaits = (attempt: CreateAttempt) => attempt.unconfirmed || createGoing(attempt);
+
+/** The connection a try goes on: the engine, the target, and when it connected. */
+export const connectionKey = (
+  connection: Pick<ConnectionState, "gatewayId" | "target" | "connectedAt">,
+) => `${connection.gatewayId}\n${connection.target}\n${connection.connectedAt}`;
+
+/** The window is on the engine `on`: a Create of another goes again once it is back on that one. */
+export function createsAway(on: string): void {
+  for (const [at, attempt] of creates)
+    if (attempt.on !== on && createWaits(attempt)) creates.set(at, { ...attempt, again: true });
+  changed();
 }
 
 /** The attempt that stands on the engine `on`: none when it was sent to another. */
@@ -185,6 +271,7 @@ export function attemptFor(
   on: string,
   choices: CreateChoices,
   first = false,
+  tried?: string,
 ): CreateAttempt {
   const own = attemptOn(standing, on);
   const attempt = {
@@ -194,9 +281,23 @@ export function attemptFor(
     listed,
     on,
     choices: own?.unconfirmed ? own.choices : choices,
+    ...(own?.made === undefined ? {} : { made: own.made }),
+    ...(tried === undefined ? {} : { tried }),
   };
-  remember(keptAt(first), attempt);
-  return attempt;
+  going.add(attempt.id);
+  return keep(attempt, first);
+}
+
+/** The attempt sent again by itself, as it stands, with the bots listed as it goes. */
+export function goAgain(
+  attempt: CreateAttempt,
+  listed: readonly string[],
+  tried: string,
+  first: boolean,
+): CreateAttempt {
+  const { again: _, ...stands } = attempt;
+  going.add(attempt.id);
+  return keep({ ...stands, listed, tried }, first);
 }
 
 /**
@@ -218,6 +319,26 @@ export function choicesUsable(
 }
 
 /**
+ * Whether a Create can be finished: its choices can still be sent, or its bot was made already, so
+ * nothing has to be (`madeAlready`).
+ */
+export const canFinish = (attempt: CreateAttempt, accounts: AccountsState, computer: string) =>
+  attempt.made !== undefined || choicesUsable(attempt.choices, accounts, computer);
+
+/**
+ * The bot a Create made, where its choices can't be sent any more: the answer it had stands for
+ * the one a try would get. Null while they can: the engine is asked again.
+ */
+export const madeAlready = (
+  attempt: CreateAttempt | null,
+  accounts: AccountsState,
+  computer: string,
+): CreatedBot | null =>
+  attempt?.made !== undefined && !choicesUsable(attempt.choices, accounts, computer)
+    ? attempt.made
+    : null;
+
+/**
  * Whether an unconfirmed Create should be tried again by itself: a bot is listed that wasn't when
  * its last try went, so it may be the one it made. Nothing listed says which Create made a bot, so
  * the try asks the engine, under the Create's own id: the engine answers with the bot that id
@@ -225,6 +346,19 @@ export function choicesUsable(
  */
 export const listedSince = (attempt: CreateAttempt | null, bots: readonly { id: string }[]) =>
   attempt?.unconfirmed === true && bots.some((bot) => !attempt.listed.includes(bot.id));
+
+/**
+ * Whether a Create that waits goes again by itself now, on its engine: a bot was listed since
+ * (`listedSince`), the engine is on a new connection, or it was left (`again`).
+ */
+export const comesDue = (
+  attempt: CreateAttempt,
+  bots: readonly { id: string }[],
+  connection: Pick<ConnectionState, "gatewayId" | "target" | "connectedAt">,
+) =>
+  attempt.again === true ||
+  (attempt.tried !== undefined && attempt.tried !== connectionKey(connection)) ||
+  (createWaits(attempt) && listedSince({ ...attempt, unconfirmed: true }, bots));
 
 /**
  * What stands after a Create failed: nothing once the engine refused it, so the next press is a
@@ -243,27 +377,151 @@ export function attemptAfter(
       : outcome === "unconfirmed"
         ? { ...attempt, unconfirmed: true }
         : attempt;
-  remember(keptAt(first), next);
-  return next;
+  if (next === null) {
+    attemptDone(attempt, first);
+    return null;
+  }
+  going.delete(attempt.id);
+  // The window left its engine while it went: it still goes again.
+  const left = keptAttempt(attempt.on, first)?.again === true;
+  return keep(left ? { ...next, again: true } : next, first);
+}
+
+/** The bot was made, or the Create ended: the next New bot, or first setup, is a new Create. */
+export function attemptDone(attempt: CreateAttempt, first = false): void {
+  going.delete(attempt.id);
+  if (attemptStands(attempt, first)) creates.delete(keptAt(attempt.on, first));
+  changed();
 }
 
 /**
- * The bot was made, or the Create ended: the next New bot, or first setup, is a new Create. Only
- * the Create with this id ends: a late answer for an older one leaves a newer one standing.
+ * A Create answered where nothing can finish it (the window on another engine, or on a new
+ * connection to its own), or left before it was: held as one whose answer was lost, so it goes
+ * again on its engine under the same id, and finishes as the press would have. `made`: the bot it
+ * was answered with.
  */
-export function attemptDone(attempt: Pick<CreateAttempt, "id">, first = false): void {
-  if (recall<CreateAttempt>(keptAt(first))?.id === attempt.id) remember(keptAt(first), null);
+export function attemptHeld(
+  attempt: CreateAttempt,
+  first = false,
+  made: CreatedBot | undefined = attempt.made,
+): CreateAttempt {
+  const { told: _, ...stands } = attempt;
+  going.delete(attempt.id);
+  return keep(
+    { ...stands, unconfirmed: true, again: true, ...(made === undefined ? {} : { made }) },
+    first,
+  );
+}
+
+/** The Create the open New bot holds, by its id: that dialog finishes it, and nothing else does. */
+let holder: string | null = null;
+export const createHeld = (attempt: CreateAttempt) => holder === attempt.id;
+
+/**
+ * New bot, or first setup, holds the Create `attempt` while it is open: the draft it was left with
+ * is New bot's again. Returns how it lets go: a Create that still waits keeps its draft with it,
+ * so New bot opened on another engine meanwhile starts empty.
+ */
+export function holdCreate(attempt: CreateAttempt, first: boolean): () => void {
+  holder = attempt.id;
+  if (!first && attempt.typed !== undefined) takeUp(attempt.typed);
+  return () => {
+    holder = null;
+    const kept = keptAttempt(attempt.on, first);
+    if (kept?.id === attempt.id && createWaits(kept)) {
+      const typed = recall(first ? firstDraft(attempt.on) : DRAFT) ?? undefined;
+      if (!first) remember(DRAFT, null);
+      keep({ ...kept, typed }, first);
+    } else changed();
+  };
 }
 
 /**
- * A Create answered while the window is on its engine, on a connection the dialog can't finish it
- * on (a reconnect to that same engine): held as one whose answer was lost, so New bot sends it
- * again there under the same id, and finishes it as the press would have.
+ * A try of `tried` answered with no dialog there to finish it (#3932, #3931): one its dialog sent
+ * before it closed, or one that went by itself (`alone`). The bot made, its request and its unsent
+ * words go to it by the shell, which leaves the person where they are. Refused, the shell says so,
+ * and New bot opens with what was typed. A lost answer, or any that came with the window on another
+ * engine, a refusal too, holds it to go again there; New bot opened on it since does that itself.
  */
-export function attemptHeld(attempt: CreateAttempt, first = false): CreateAttempt {
-  const held = { ...attempt, unconfirmed: true };
-  remember(keptAt(first), held);
-  return held;
+export function answeredAway(
+  tried: CreateAttempt,
+  first: boolean,
+  answer: { made: CreatedBot } | { error: unknown },
+  now: Pick<ConnectionState, "gatewayId" | "target">,
+  alone = false,
+): void {
+  // What its last press sent: New bot may have been opened, pressed and closed again since.
+  const kept = keptAttempt(tried.on, first);
+  if (kept?.id !== tried.id) return;
+  const made = "made" in answer ? answer.made : undefined;
+  if (createHeld(kept)) return void attemptHeld(kept, first, made);
+  if ("made" in answer) {
+    const { botId, createdAt } = answer.made;
+    const given =
+      now.gatewayId === kept.on &&
+      madeAway.give({
+        bot: { on: kept.on, botId, made: createdAt },
+        ask: firstRequestAsk(botId, kept.request, { gatewayId: kept.on, target: now.target }, kept),
+        draft: unsentDraft(botId, kept.request, typedRequest(kept.typed)),
+      });
+    if (!given) return void attemptHeld(kept, first, made);
+    attemptDone(kept, first);
+    if (first) remember(firstDraft(kept.on), null);
+    return;
+  }
+  const { error } = answer;
+  if (createOutcome(error) === "refused") {
+    const why = error instanceof Error ? error.message : String(error);
+    // Sent again under its id, its engine refuses it again, and that is said there.
+    const said =
+      now.gatewayId === kept.on &&
+      failAway(kept, first, createRefusedWords(kept.choices.name, why));
+    if (!said) attemptHeld(kept, first);
+  } else if (alone) attemptAfter({ ...kept, unconfirmed: true }, error, first);
+  else attemptHeld(kept, first);
+}
+
+/**
+ * A Create no dialog holds ends with no bot: the shell says `why`, and New bot, or first setup,
+ * opens with what was typed.
+ */
+function failAway(attempt: CreateAttempt, first: boolean, why: string): boolean {
+  const { on, typed } = attempt;
+  if (!createFailed.give({ why, on, first, typed })) return false;
+  attemptDone(attempt, first);
+  if (typed === undefined) return true;
+  if (first) remember(firstDraft(on), typed);
+  else putBy.push(typed);
+  return true;
+}
+
+/**
+ * A lost Create no dialog holds, whose subscription can't be used any more: the shell says it
+ * once, and it never goes by itself. It stands until New bot, which says why, is opened and closed.
+ */
+export function choiceGoneAway(attempt: CreateAttempt, first: boolean): void {
+  const why = choiceGoneAwayWords(attempt.choices.name);
+  if (createFailed.give({ why, on: attempt.on, first, waits: attempt.id }))
+    keep({ ...attempt, told: true }, first);
+}
+
+/**
+ * Whether what the shell says of a Create is still so: one it couldn't confirm waits, told, and
+ * hasn't gone again or ended since. A refused one stays refused.
+ */
+export function notMadeStill({ on, first, waits }: NotMade): boolean {
+  if (waits === undefined) return true;
+  const kept = keptAttempt(on, first);
+  return kept?.id === waits && kept.told === true;
+}
+
+/**
+ * New bot is opened from what the shell said of a Create: with what was typed for that one, never
+ * a draft begun since, which is put by. One that still waits brings its own (`holdCreate`), and
+ * first setup keeps its own for each engine.
+ */
+export function openFrom({ first, typed }: NotMade): void {
+  if (!first && typed !== undefined) takeUp(typed);
 }
 
 /**
@@ -352,21 +610,72 @@ export const madeBotOf = (botId: string, on: string | null, now: Listing): MadeB
 export type HeldDraft = { draft: UnsentDraft; bot: MadeBot };
 
 /**
+ * The words held once a bot is made with some unsent (`draft`): each bot's own, on its engine,
+ * until they are put in its message field (`placeOnce`). Another bot made never clears them.
+ */
+export const draftTaken = (
+  held: readonly HeldDraft[],
+  draft: UnsentDraft,
+  bot: MadeBot,
+): HeldDraft[] => [
+  ...held.filter(
+    (each) => !placed.has(each.draft) && !(each.bot.on === bot.on && each.bot.botId === bot.botId),
+  ),
+  { draft, bot },
+];
+
+/**
  * The words for the main conversation of `botId` now: only the bot they were typed for, listed on
  * its engine as it was made (`madeBotNow`). A bot made again under its id gets none.
  */
-export function draftHere(
-  held: HeldDraft | null,
+export const draftHere = (
+  held: readonly HeldDraft[],
   botId: string | undefined,
   now: Listing,
-): UnsentDraft | null {
-  return held !== null && held.bot.botId === botId && madeBotNow(held.bot, now) === "here"
-    ? held.draft
-    : null;
+): UnsentDraft | null =>
+  held.find((each) => each.bot.botId === botId && madeBotNow(each.bot, now) === "here")?.draft ??
+  null;
+
+/**
+ * An ask the shell holds for a bot's main conversation, with the bot it is for. `away`: that bot
+ * was made with New bot closed, so its conversation isn't opened, and the ask goes without it.
+ */
+export type HeldAsk = { ask: SetupAsk; bot: MadeBot; away?: true };
+
+/** A bot made once New bot was closed: its first request and its unsent words, for the shell. */
+export type MadeAway = { bot: MadeBot; ask: SetupAsk | undefined; draft: UnsentDraft | undefined };
+
+/**
+ * A Create that failed once New bot was closed: what is said, its engine, where it is said, and
+ * whether it was first setup's. `typed`: the draft it was refused with. `waits`: the id of one that
+ * couldn't be confirmed and still stands.
+ */
+export type NotMade = {
+  why: string;
+  on: string;
+  first: boolean;
+  typed?: unknown;
+  waits?: string;
+};
+
+/** Whoever takes what a closed New bot leaves, one at a time; `give` is false when none takes it. */
+function taker<T>() {
+  let taking: ((given: T) => boolean) | null = null;
+  return {
+    set(take: (given: T) => boolean): () => void {
+      taking = take;
+      return () => {
+        if (taking === take) taking = null;
+      };
+    },
+    give: (given: T) => taking?.(given) ?? false,
+  };
 }
 
-/** An ask the shell holds for a bot's main conversation, with the bot it is for. */
-export type HeldAsk = { ask: SetupAsk; bot: MadeBot };
+/** The shell, for a bot made with New bot closed (#3932). */
+export const madeAway = taker<MadeAway>();
+/** The shell, for a Create that failed with New bot closed (#3931). */
+export const createFailed = taker<NotMade>();
 
 /**
  * What the shell holds once a bot is made, or asked from its Settings (`ask`, none for a bot made

@@ -1,0 +1,16 @@
+- status
+- region "box":
+  - button "Back to Computers"
+  - heading "box" [level=3]
+  - text: Over SSH Connected
+  - button "Switch to box": Switch
+  - button "Remove Clawtrate from box…"
+  - alertdialog "Remove Clawtrate from box?":
+    - heading "Remove Clawtrate from box?" [level=2]
+    - button "Close"
+    - alert: Couldn't confirm that box was removed.
+    - button "Try again"
+    - button "Only remove it from This Mac"
+    - button "About Only remove it from This Mac"
+  - status
+- status

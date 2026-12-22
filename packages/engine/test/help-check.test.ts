@@ -62,6 +62,7 @@ describe("help.check", () => {
         },
         subscribe: () => () => {},
         followed: () => {},
+        endSignInsBy: () => {},
       },
     });
     const peer = await owner(server.port);

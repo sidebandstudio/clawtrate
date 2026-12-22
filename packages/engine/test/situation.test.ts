@@ -25,7 +25,7 @@ import {
   type SituationFacts,
   TOOLS_RULES,
 } from "../src/index.ts";
-import { LEARN_TEXT, SKILL_TEXT } from "../src/situation.ts";
+import { CODEX_DECLINED_TEXT, LEARN_TEXT, SKILL_TEXT } from "../src/situation.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
 
 const FACTS: SituationFacts = {
@@ -84,6 +84,22 @@ describe("the text a bot's session starts with", () => {
       const text = buildSituation({ ...FACTS, ...(permissions ? { permissions } : {}) });
       expect(text).not.toContain("asks-first");
     }
+  });
+
+  it("#4168: tells a Codex bot in ask, and no other, what a call declined without a word may mean", () => {
+    expect(CODEX_DECLINED_TEXT).toBe(
+      "A call to a clawtrate tool that is declined without a word from Clawtrate may have been " +
+        "refused before anyone was asked, so don't say the person declined it.",
+    );
+    const codex = buildSituation({ ...FACTS, permissions: "ask", agent: "codex" });
+    expect(count(codex, CODEX_DECLINED_TEXT)).toBe(1);
+    expect(codex.indexOf(CODEX_DECLINED_TEXT)).toBeLessThan(codex.indexOf(ENGINE_RULES));
+    const claude = buildSituation({ ...FACTS, permissions: "ask", agent: "claude" });
+    expect(claude).toContain(ASKS_FIRST_TEXT);
+    expect(claude).not.toContain(CODEX_DECLINED_TEXT);
+    // In full nothing is declined.
+    const full = buildSituation({ ...FACTS, permissions: "full-access", agent: "codex" });
+    expect(full).not.toContain(CODEX_DECLINED_TEXT);
   });
 
   it("#3559: tells a bot to save what it learns, and to write skills only where it may", () => {
@@ -275,9 +291,11 @@ describe("the text a bot's session starts with", () => {
       tools: TOOLS_RULES,
       imported: { taskId: "0f8e2a52-9c1d-4b7e-8a3f-5d6c7b8a9e01" },
       permissions: "ask",
+      agent: "codex",
     });
     expect(full).toContain("with read_task, task id");
     expect(full).toContain(ASKS_FIRST_TEXT);
+    expect(full).toContain(CODEX_DECLINED_TEXT);
     // The tools text has its own size.
     const text = full.slice(0, -`\n${TOOLS_RULES}`.length);
     expect(Buffer.byteLength(text)).toBeLessThan(SITUATION_MAX_BYTES);
@@ -563,7 +581,10 @@ describe("a bot through the engine", () => {
     const [first, second] = e.agent.opened.map((each) => each.instructions ?? "");
     expect(e.agent.opened.map((each) => each.permissionMode)).toEqual(["ask", "full-access"]);
     expect(count(first ?? "", ASKS_FIRST_TEXT)).toBe(1);
+    // These bots run on Codex.
+    expect(count(first ?? "", CODEX_DECLINED_TEXT)).toBe(1);
     expect(second).not.toContain("asks-first");
+    expect(second).not.toContain(CODEX_DECLINED_TEXT);
   });
 
   it("tells a rename once, at the next turn, in the session it already has", async () => {

@@ -45,6 +45,15 @@ export function homeChangedLine(name: string, turn = false): string {
   return `${named}'s folder has moved or changed${what}. Confirm it under Providers.`;
 }
 
+/**
+ * Why a sign-in is refused while another of `agent`'s runs, naming the subscription that one is for
+ * as `homeChangedLine` names one; none for the agent's own, which has no name of its own.
+ */
+export const signingInLine = (agent: BotAgent, name: string | undefined): string => {
+  const whose = name === undefined ? "" : ` for ${cleanText(name, SUBSCRIPTION_NAME_MAX_CHARS)}`;
+  return `${AGENT_NAMES[agent]} is already signing in${whose}. Finish that first.`;
+};
+
 export interface Subscription {
   /** The agent kind for a default one. */
   id: string;

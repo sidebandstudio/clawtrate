@@ -146,7 +146,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       } finally {
         phone.stop();
       }
-    } else if (what === "decline") {
+    } else if (what === "decline" || what === "allow") {
       const { code } = await client.call("device.code.create", {});
       const phone = createEngineClient({
         pair: { code, name: "Phone" },
@@ -170,10 +170,10 @@ for await (const line of createInterface({ input: process.stdin })) {
           type: "resolveApproval",
           key: taskId,
           approvalId: card.id,
-          decision: "deny",
+          decision: what === "allow" ? "allow-once" : "deny",
           expiresInDays: null,
         });
-        out({ declined: card.id, thrown });
+        out({ [what === "allow" ? "allowed" : "declined"]: card.id, thrown });
       } finally {
         phone.stop();
       }

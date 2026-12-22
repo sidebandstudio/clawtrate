@@ -1,6 +1,6 @@
 import { JUMP_OPENED } from "./folds.ts";
 import { useLayoutEffect, useRef, type RefObject } from "react";
-import { blockAtLine, rowAtEdge } from "./reading-line.ts";
+import { blockAtLine, onPlaced, rowAtEdge } from "./reading-line.ts";
 
 /** How close to the end counts as "reading the latest", in pixels. */
 export const NEAR_BOTTOM_PX = 96;
@@ -43,6 +43,14 @@ function caretTop(caret: Caret): number | null {
  * the view by what the layout moved it and no more: a scroll since then is the reader's own, even
  * one that lands after rows are drawn and before the resize is seen (#3399).
  *
+ * An item a search has landed on holds the place instead of the reading line, wherever in the view
+ * it was put, so a preview or a picture that loads above it doesn't move it. The reader's next
+ * scroll, a press on something above it, or Find moving to a match (#4294) gives the place back to
+ * the reading line; so does the item going, or folding away (#4266).
+ *
+ * A fold Find opens for a match grows the content with nothing scrolled. The place is read again
+ * once Find has put the view, and an end the fold pushed below the view is no longer followed.
+ *
  * The scroller's one child holds all its content, so its resizes are seen, and each message in it
  * carries `data-item`. The transcript and a reply thread (#3403) both hold their place this way.
  */
@@ -52,9 +60,16 @@ export function useHoldPlace(
   followTop: RefObject<number | null>,
   toEnd: () => void,
   batchStart?: string | null,
+  /** Stops following the end, as the reader's own scroll up does. */
+  leaveEnd?: () => void,
 ) {
   const lastBatch = useRef(batchStart);
   const afterDrawing = useRef<(prepended: boolean) => void>(() => {});
+  /**
+   * What a search landed on, while it holds the place: the first still drawn. Kept over the effect,
+   * which runs again when a question starts or stops waiting.
+   */
+  const landed = useRef<Element[]>([]);
   useLayoutEffect(() => {
     const element = scroller.current;
     if (!element) return;
@@ -94,13 +109,15 @@ export function useHoldPlace(
       if (following.current) remainder = 0;
       const { top, line } = frame();
       const column = element.firstElementChild;
-      const block = column && blockAtLine(column, line);
+      landed.current = landed.current.filter((each) => each.checkVisibility());
+      const [kept] = landed.current;
+      const block = column && (kept ?? blockAtLine(column, line));
       if (!column || !block) {
         place = null;
         return;
       }
       const rect = block.getBoundingClientRect();
-      const found = caretAt(rect.left + 2, Math.max(line + 2, rect.top + 2));
+      const found = kept ? null : caretAt(rect.left + 2, Math.max(line + 2, rect.top + 2));
       const caret = found && block.contains(found.node) ? found : null;
       // A scroll can arrive between drawing rows and seeing their resize.
       // Remember the neighbouring messages on either side of the line, without
@@ -142,6 +159,21 @@ export function useHoldPlace(
     };
 
     /**
+     * Whether the browser made the scroll since the place was read, by clamping the offset to a
+     * shorter end, as when an open card shrinks to its summary before its replacement's body is
+     * drawn. Only scrollTop can have a fractional part.
+     */
+    const clamped = (held: NonNullable<typeof place>) => {
+      const end = element.scrollHeight - element.clientHeight;
+      return !following.current && held.scrollTop > end && Math.abs(element.scrollTop - end) < 1;
+    };
+
+    /** The reader has scrolled since the place was read: nothing landed on holds it any more. */
+    const letGo = () => {
+      if (place && element.scrollTop !== place.scrollTop && !clamped(place)) landed.current = [];
+    };
+
+    /**
      * How far the layout moved the place since it was read. After a scroll not yet read, the place
      * is the message read at the reading line now, or the last one above it: a card opened or a
      * view put there since then moved what was read before, not what is read now, and is not undone.
@@ -152,11 +184,8 @@ export function useHoldPlace(
         // Find and explicit jumps measure the destination after revealing it.
         // Applying the previous position's layout change would overshoot it.
         if (element.querySelector(`.history-section[data-jump], [${JUMP_OPENED}]`)) return null;
-        // A scroll the browser made by clamping the offset to a shorter end is not the reader's,
-        // as when an open card shrinks to its summary before its replacement's body is drawn:
-        // the place is held as if nothing scrolled. Only scrollTop can have a fractional part.
-        const end = element.scrollHeight - element.clientHeight;
-        if (!following.current && held.scrollTop > end && Math.abs(element.scrollTop - end) < 1) {
+        // A clamped scroll is not the reader's: the place is held as if nothing scrolled.
+        if (clamped(held)) {
           const now = drawnAt(held);
           if (now !== null) return now - top - held.top;
         }
@@ -192,10 +221,15 @@ export function useHoldPlace(
     // change of content: a step becoming a card, a card arriving or resolving above.
     const observer = new ResizeObserver(() => {
       // A fold a jump just opened grows the content: the jump puts the view, not the end or the
-      // place read before it.
-      if (!element.querySelector(`[${JUMP_OPENED}]`)) {
-        if (following.current) toEnd();
-        else restore(0);
+      // place read before it. What it landed on was read after the fold opened, and holds.
+      letGo();
+      const jumping = element.querySelector(`[${JUMP_OPENED}]`) !== null;
+      if (!jumping || (landed.current.length > 0 && !following.current)) {
+        if (following.current) {
+          toEnd();
+          // At the end it follows, the view is the end's to keep.
+          if (following.current) landed.current = [];
+        } else restore(0);
       }
       record();
     });
@@ -209,6 +243,7 @@ export function useHoldPlace(
     // against the place first, so rows drawn since the last layout don't take the scroll with them.
     // The correction's own scroll then reads as no move at all.
     const scrolled = () => {
+      letGo();
       const top = followTop.current;
       if (!(following.current && top !== null && element.scrollTop >= top - 1)) {
         const before = element.scrollTop;
@@ -225,8 +260,31 @@ export function useHoldPlace(
         toEnd();
         if (following.current) return record();
       }
+      letGo();
       if (!following.current && restore(1)) record();
     };
+    // What a press above it opens grows down from the line pressed, not up from what was landed on.
+    const pressed = (event: Event) => {
+      const [kept] = landed.current;
+      if (!kept) return;
+      const where = kept.compareDocumentPosition(event.target as Node);
+      if (!(where & Node.DOCUMENT_POSITION_PRECEDING) || where & Node.DOCUMENT_POSITION_CONTAINS)
+        return;
+      landed.current = [];
+      record();
+    };
+    const stopPlaced = onPlaced(element, {
+      landed(items) {
+        if (items.length === 0 && landed.current.length === 0) return;
+        landed.current = items;
+        record();
+      },
+      revealed() {
+        const below = element.scrollHeight - element.scrollTop - element.clientHeight;
+        if (following.current && below >= 1) leaveEnd?.();
+        record();
+      },
+    });
     record();
     observer.observe(element);
     // The call strip can change the space above the first message without resizing the text.
@@ -235,13 +293,16 @@ export function useHoldPlace(
       drawn.observe(element.firstElementChild, { childList: true, subtree: true });
     }
     element.addEventListener("scroll", scrolled, { passive: true });
+    element.addEventListener("click", pressed, true);
     return () => {
+      stopPlaced();
       observer.disconnect();
       drawn.disconnect();
       element.removeEventListener("scroll", scrolled);
+      element.removeEventListener("click", pressed, true);
       afterDrawing.current = () => {};
     };
-  }, [scroller, following, followTop, toEnd]);
+  }, [scroller, following, followTop, toEnd, leaveEnd]);
   useLayoutEffect(() => {
     const prepended = lastBatch.current !== batchStart;
     lastBatch.current = batchStart;

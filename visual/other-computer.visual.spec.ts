@@ -109,6 +109,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `other-computer-sheet-dark-${size.name}.png`);
     });
 
+    test("#4364: a pasted code for a newer Clawtrate says to update", async ({ page }) => {
+      await open(page);
+      await pasteSheet(page);
+      const sheet = page.getByTestId("other-computer");
+      const field = sheet.getByRole("textbox", { name: "Setup code" });
+      await field.fill("clawtrate://enroll?v=9");
+      await expect(sheet.getByRole("alert")).toHaveText(
+        "This code needs a newer Clawtrate. Update Clawtrate, then try again.",
+      );
+      // Today's code in its place is read as ever.
+      await field.fill(LINK);
+      await expect(sheet.getByRole("alert")).toHaveCount(0);
+      await expect(sheet.getByTestId("other-leads")).toBeVisible();
+    });
+
     test("3: Where do I get one? unfolds to the two places", async ({ page }) => {
       await open(page);
       await pasteSheet(page);
@@ -231,6 +246,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         page,
         {
           status: "reconnecting",
+          // Over SSH the host is the name `ssh` takes, and the words say that one.
+          otherComputer: { name: "studio", host: "studio", current: true, here: "this Mac" },
           wait: { ...wait(2_000, 1), gaveUp: { why: "host-unknown", runOnce: "ssh studio" } },
         },
         false,

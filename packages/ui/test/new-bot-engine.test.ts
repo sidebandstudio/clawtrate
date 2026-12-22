@@ -15,6 +15,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { firstDraft } from "../src/bots/first-request.ts";
 import { remember } from "../src/bots/memory.ts";
 import { NewBot } from "../src/bots/NewBot.tsx";
 
@@ -117,7 +118,7 @@ function draw(
 ) {
   // First setup keeps the person's choice for the gateway it was made on.
   if (first && chosen)
-    remember("first-bot", {
+    remember(firstDraft(READ.gatewayId), {
       target: READ.target,
       url: "ws://127.0.0.1:1/ws",
       gatewayId: READ.gatewayId,
@@ -198,7 +199,7 @@ beforeAll(() => {
 });
 afterEach(() => {
   remember("new-bot", null);
-  remember("first-bot", null);
+  remember(firstDraft(READ.gatewayId), null);
 });
 
 describe("New bot on the engine", () => {
@@ -440,7 +441,7 @@ describe("first-bot setup on the engine", () => {
     expect(field?.[2]).toBe("");
     expect(create(html)).not.toContain("disabled");
     // What was typed is kept with the name until a bot is made.
-    remember("first-bot", {
+    remember(firstDraft(READ.gatewayId), {
       target: READ.target,
       url: "ws://127.0.0.1:1/ws",
       gatewayId: READ.gatewayId,

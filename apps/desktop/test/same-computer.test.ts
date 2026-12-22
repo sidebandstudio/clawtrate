@@ -410,10 +410,13 @@ describe("a computer at this computer's own address", () => {
 
   it("ends the session when the engine it was paired with says so", async () => {
     const { engine, store, runtime } = await paired();
-    await engine.owner.call("device.revoke", { deviceId: store.kept!.device.id });
+    const kept = structuredClone(store.kept)!;
+    await engine.owner.call("device.revoke", { deviceId: kept.device.id });
     await until(runtime.client, ({ connection }) => connection.status === "error");
     expect(runtime.client.state.connection.error?.code).toBe("DEVICE_SESSION_ENDED");
-    await vi.waitFor(() => expect(store.kept).toBeNull());
+    // The computer stays listed, with no session to connect with.
+    const ended = { ...kept, device: { id: kept.device.id, token: "" }, current: false };
+    await vi.waitFor(() => expect(store.kept).toEqual(ended));
   });
 });
 
@@ -458,6 +461,10 @@ describe("the check before a connection to this computer opens", () => {
   it.each([
     ["another engine", (port: number) => status("another", port, "one")],
     ["an engine at another port", (port: number) => status("paired", port + 1, "one")],
+    [
+      "an engine that isn't open to apps",
+      (port: number) => ({ ...status("paired", port, "one"), ok: false, reason: "settling" }),
+    ],
   ])("dials nothing for %s", async (_, says) => {
     const { other, ended } = await dialled((port) => () => says(port));
     expect(await ended).toBe("closed");

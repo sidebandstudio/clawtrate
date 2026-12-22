@@ -707,6 +707,7 @@ export function RoutinesView({
   narrow,
   phone,
   openBot = null,
+  onUnsaved,
 }: {
   state: ClawtrateState;
   /** The verified id of the engine or gateway these routines are on; null until it is known. */
@@ -722,6 +723,8 @@ export function RoutinesView({
   phone: boolean;
   /** The bot open beside Routines, which a new routine starts on when no bot is chosen here. */
   openBot?: string | null;
+  /** Told whether the open editor holds changes that aren't saved. */
+  onUnsaved?: (unsaved: boolean) => void;
 }) {
   const now = useNow();
   const bridge = useBridge();
@@ -1449,6 +1452,7 @@ export function RoutinesView({
           state={state}
           target={editor}
           onClose={closeEditor}
+          {...(onUnsaved ? { onUnsaved } : {})}
           onSaved={(routine, created) => {
             setEditor(null);
             haptic("confirm");

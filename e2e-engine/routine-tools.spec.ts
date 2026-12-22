@@ -30,7 +30,7 @@ test("#4118: a bot lists, pauses, resumes, reschedules, rewords and removes its 
   page,
 }) => {
   test.setTimeout(120_000);
-  const botId = await seedBot(own.url, "Tern");
+  const botId = await seedBot(own.url, "Tern", "full");
   const routine = await seedRoutine(own.url, {
     botId,
     name: "Harbour tide",
@@ -197,7 +197,7 @@ for (const [width, height, bot] of [
     page,
   }) => {
     test.setTimeout(120_000);
-    const botId = await seedBot(own.url, bot);
+    const botId = await seedBot(own.url, bot, "full");
     const chat = await seedTask(own.url, botId, "Mornings");
     const first = await briefIn(botId, chat, "Weekday brief");
     await openTask(page, own.url, bot, "Mornings");
@@ -238,7 +238,7 @@ for (const [width, height, bot] of [
     page,
   }) => {
     const name = `${bot} Two`;
-    const botId = await seedBot(own.url, name);
+    const botId = await seedBot(own.url, name, "full");
     const routine = await seedRoutine(own.url, {
       botId,
       name: "Harbour tide",

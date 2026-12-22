@@ -14,6 +14,7 @@ import {
 const env = globalThis;
 const HostEvent = env.Event;
 const send = env.postMessage.bind(env);
+const soon = env.queueMicrotask.bind(env);
 const { source, width, height, reduced } = env.pageInput;
 // The check of a page's values (#3918): at most 1,000 keys and 32 KiB of UTF-8, keys and values
 // together, each entry exactly a key and a value of text. Anything else is null. It is written the
@@ -35,6 +36,18 @@ const pageValuesOf = (pairs) => {
 };
 // What the person set on this result before, as the host gave it back (see `storage`).
 const given = new Map(pageValuesOf(env.pageInput.kept) ?? []);
+// Sent in a microtask, so once for all that one handler wrote (see `storage`).
+let unsent = false;
+const sendGiven = () => {
+  if (!unsent) return;
+  unsent = false;
+  send({ kept: Array.from(given) });
+};
+const givenChanged = () => {
+  if (unsent) return;
+  unsent = true;
+  soon(sendGiven);
+};
 let dark = env.pageInput.dark;
 delete env.pageInput;
 const { document, MutationObserver } = parseHTML(source);
@@ -180,8 +193,11 @@ const afterDraw = (message, failed) => {
 };
 
 // A page that can no longer be drawn has stopped, whenever that happens: the person is told
-// and can start it again.
-const stopped = (reason) => send({ failure: String(reason).slice(0, 320) || "The page stopped." });
+// and can start it again. What it wrote goes first: after this the display takes nothing more.
+const stopped = (reason) => {
+  sendGiven();
+  send({ failure: String(reason).slice(0, 320) || "The page stopped." });
+};
 function paint() {
   try {
     draw();
@@ -474,22 +490,20 @@ const kindOf = (type) =>
               ? InputEvent
               : UIEvent;
 // What a page keeps in sessionStorage lasts until the page restarts. What it keeps in localStorage
-// is what the person set on this one result: it starts with what the host gave back, and each
-// change goes to the host at once, inside the call that made it, so a page that keeps working
-// after a write, or a frame taken away straight after, loses nothing. Each write is held to
-// `pageValuesOf` whole, as the host holds it: a write past it throws, as a browser's does, and
-// changes nothing. Nothing is written anywhere else.
+// is what the person set on this one result: it starts with what the host gave back, and the whole
+// set goes to the host once the handler that changed it has finished or thrown, or comes to an
+// await. So what one handler writes in one go arrives together, and a frame taken away while it
+// still works leaves the state before it. Each write is held to `pageValuesOf` whole, as
+// the host holds it: a write past it throws, as a browser's does, and changes nothing. Nothing is
+// written anywhere else.
 const storage = (kept = new Map(), changed) => {
   const write = (key, value) => {
     if (changed) {
-      const values = pageValuesOf(Array.from(new Map(kept).set(key, value)));
-      if (values === null)
+      if (pageValuesOf(Array.from(new Map(kept).set(key, value))) === null)
         throw new DOMException("The page's storage is full.", "QuotaExceededError");
-      kept.set(key, value);
-      changed(values);
-      return;
     }
     kept.set(key, value);
+    changed?.();
   };
   return {
     getItem: (key) => kept.get(String(key)) ?? null,
@@ -499,12 +513,12 @@ const storage = (kept = new Map(), changed) => {
       if (kept.get(name) !== text) write(name, text);
     },
     removeItem: (key) => {
-      if (kept.delete(String(key))) changed?.(Array.from(kept));
+      if (kept.delete(String(key))) changed?.();
     },
     clear: () => {
       if (!kept.size) return;
       kept.clear();
-      changed?.([]);
+      changed?.();
     },
     key: (at) => Array.from(kept.keys())[at] ?? null,
     get length() {
@@ -520,7 +534,7 @@ Object.assign(env, {
   KeyboardEvent,
   InputEvent,
   FocusEvent,
-  localStorage: storage(given, (values) => send({ kept: values })),
+  localStorage: storage(given, givenChanged),
   sessionStorage: storage(),
   // No dialog can open from here. The text goes to the log, and a question is declined.
   alert: (text) => console.log("alert: " + text),

@@ -1,5 +1,6 @@
 // The engine's shell (its bots and its task list) as the state's bots, tasks and discovery. A bot
 // or task that did not change keeps its object, and so does a list none of whose rows changed.
+import { MAX_WORK_MACHINES } from "@clawtrate/core";
 import type {
   Bot,
   ClawtrateState,
@@ -12,6 +13,7 @@ import type {
   TaskAskingAction,
   TaskFast,
   TaskStatus,
+  WorkMachine,
 } from "@clawtrate/core";
 import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
 import { connectionsOf } from "./connections.ts";
@@ -20,6 +22,7 @@ import {
   type Shell,
   type ShellAgent,
   type ShellBot,
+  type ShellMachine,
   type ShellTask,
 } from "@clawtrate/engine/wire";
 import { cardId } from "./cards.ts";
@@ -70,6 +73,8 @@ export function botOf(bot: ShellBot, avatarUrl: string | null = null): Bot {
     ...(bot.allowed !== undefined && { allowed: bot.allowed.map((each) => ({ ...each })) }),
     ...(bot.tools !== undefined && { tools: [...bot.tools] }),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
+    ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
+    ...(bot.needsSubscription === true && { needsSubscription: true as const }),
     // Undo of a rename is offered only for the one it can still undo.
     ...(bot.renameId !== null && bot.previousName !== null ? { renameId: bot.renameId } : {}),
   };
@@ -210,6 +215,8 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...starterOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
+    ...(task.status === "failed" && task.cutOff === true && { cutOff: true as const }),
+    ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
   };
 }
 
@@ -259,6 +266,19 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   ...(agent.lastSignInId === undefined ? {} : { lastSignInId: agent.lastSignInId }),
   ...(agent.checkFailed === undefined ? {} : { checkFailed: agent.checkFailed }),
   lookedAt: agent.lookedAt,
+});
+
+/** A machine bots work on, with only the agents this app knows that the engine offers. */
+const machineOf = (machine: ShellMachine, offers: (agent: string) => boolean): WorkMachine => ({
+  id: machine.id,
+  name: machine.name,
+  connected: machine.connected,
+  lastSeenAt: machine.lastSeenAt,
+  ...(machine.agents && {
+    agents: machine.agents
+      .filter(({ agent }) => offers(agent))
+      .map(({ agent, state }) => ({ agent, state })),
+  }),
 });
 
 /** The running import's counts, as the shell carries them; none while none runs. */
@@ -323,6 +343,11 @@ export function foldShell(
   const agents = shell.agents?.filter((agent) => offers(agent.agent)).map(agentOf);
   const sameAgents =
     agents === undefined || JSON.stringify(agents) === JSON.stringify(state.engineAgents);
+  // To a connection that manages the engine alone; none otherwise.
+  const workMachines = shell.machines
+    ?.slice(0, MAX_WORK_MACHINES)
+    .map((machine) => machineOf(machine, offers));
+  const sameMachines = JSON.stringify(workMachines) === JSON.stringify(state.workMachines);
   const running = importOf(shell);
   const sameImport = JSON.stringify(running) === JSON.stringify(state.engineImport);
   // Whether this computer joined another engine, and its last move there.
@@ -348,16 +373,18 @@ export function foldShell(
     sameAgents &&
     sameImport &&
     sameLan &&
+    sameMachines &&
     sameWork
   )
     return state;
   // An import that ended leaves the state, and so does work an engine no longer sends.
-  const { connections: _accounts, ...base } = state;
+  const { connections: _accounts, workMachines: _machines, ...base } = state;
   const { engineImport: _ended, engineWork: _work, ...rest } = base;
   const { lan: _gone, ...connection } = state.connection;
   return {
     ...rest,
     ...(connections && { connections }),
+    ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     discovery: sameDiscovery ? held : discovery,

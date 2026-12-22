@@ -479,7 +479,7 @@ test.describe("a message to another bot", () => {
   test("F-119 F-121 F-124: the agent's message_bot is a Messaged card, live and after a reload; Open lands on the message in the other bot's task, open and focused, and back", async ({
     page,
   }) => {
-    await seedBot(own.url, "Sanderling");
+    await seedBot(own.url, "Sanderling", "full");
     const turnstone = await seedBot(own.url, "Turnstone");
     await openMain(page, "Sanderling");
     await send(page, "Please message Turnstone about the shed key under the pot");
@@ -489,7 +489,7 @@ test.describe("a message to another bot", () => {
     // The call did not wait: Turnstone's reply came back to this task, so the line says Replied.
     await expect(messaged.locator(":scope > summary")).toHaveAttribute(
       "aria-label",
-      "Messaged Turnstone. Replied.",
+      "Messaged Turnstone: the shed key under the pot. Replied.",
     );
     // The other bot's agent was given the words, in a task the call started: as Sanderling's
     // brief, in a handoff of its own, which the sender's own text never is.
@@ -508,7 +508,7 @@ test.describe("a message to another bot", () => {
     await botRow(page, "Sanderling").click();
     await expect(messaged.locator(":scope > summary")).toHaveAttribute(
       "aria-label",
-      "Messaged Turnstone. Replied.",
+      "Messaged Turnstone: the shed key under the pot. Replied.",
     );
     await messaged.locator(":scope > summary").click();
     await messaged.getByRole("button", { name: "Open this message in Turnstone's task" }).click();
@@ -534,7 +534,7 @@ test.describe("a message to another bot", () => {
   test("F-119 F-124: a Messaged card keeps the send when its task is settled or deleted, live and after a reload", async ({
     page,
   }) => {
-    await seedBot(own.url, "Skimmer");
+    await seedBot(own.url, "Skimmer", "full");
     const recipient = await seedBot(own.url, "Shearwater");
     await openMain(page, "Skimmer");
     await send(page, "Please message Shearwater about the garden gate");
@@ -554,7 +554,7 @@ test.describe("a message to another bot", () => {
     const key = target()!.key;
     const check = async (state: string) => {
       // Its reply came back here before the task went: Replied stays.
-      await expect(summary).toHaveAccessibleName("Messaged Shearwater. Replied.");
+      await expect(summary).toHaveAccessibleName("Messaged Shearwater: the garden gate. Replied.");
       await expect(card.getByText(state, { exact: true })).toBeVisible();
       await expect(open).toHaveCount(0);
     };
@@ -576,7 +576,7 @@ test.describe("a message to another bot", () => {
   test("F-124 F-587: one turn that starts a task and messages another bot draws each card once, live and from the record, and Open on each goes to its own task", async ({
     page,
   }) => {
-    await seedBot(own.url, "Oystercatcher");
+    await seedBot(own.url, "Oystercatcher", "full");
     await seedBot(own.url, "Sandpiper");
     await openMain(page, "Oystercatcher");
     await send(
@@ -593,7 +593,7 @@ test.describe("a message to another bot", () => {
       await expect(started.locator(".started-title")).toHaveText("water the beans");
       await expect(messaged.locator(":scope > summary")).toHaveAttribute(
         "aria-label",
-        "Messaged Sandpiper. Replied.",
+        "Messaged Sandpiper: the gate latch. Replied.",
       );
     }
 
@@ -614,7 +614,7 @@ test.describe("a message to another bot", () => {
   test("F-122: the other bot asks its own person: its question is answered in its task, and its turn goes on there", async ({
     page,
   }) => {
-    await seedBot(own.url, "Avocet");
+    await seedBot(own.url, "Avocet", "full");
     await seedBot(own.url, "Shrike");
     await openMain(page, "Avocet");
     await send(page, "Please message Shrike about how to pick a trail for Saturday");
@@ -634,7 +634,7 @@ test.describe("a message to another bot", () => {
 test("F-628: a bot makes a bot with the person in its main conversation: two question cards, each answer the person's message, Made, Open, and Undo, each read from the engine", async ({
   page,
 }) => {
-  await seedBot(own.url, "Brambling");
+  await seedBot(own.url, "Brambling", "full");
   await openMain(page, "Brambling");
   await send(page, "Please make a bot for the allotment");
   // The bot asks with the engine's own question cards: the name, then what it's for.

@@ -134,6 +134,7 @@ import {
 import { TASK_WORDS } from "./presentation/summary.ts";
 import { READS_STORE } from "./reads-store.ts";
 import { loadReads, readsOn, usePhoneReads } from "./reads.ts";
+import { useWaitingTasks } from "./waiting-tasks.ts";
 import { TaskVisit, useTaskVisit } from "./gateway-read.ts";
 import {
   RuntimeContext,
@@ -271,31 +272,6 @@ function workRoute(state: ClawtrateState, row: WorkRow, from: WorkList): Route {
         ...("question" in row ? { question: row.question } : {}),
       }
     : { name: "new", botId: row.bot.id, key: null, from };
-}
-
-function useWaitingTasks(state: ClawtrateState, workClient: Runtime["work"]) {
-  const following = useRef(new Set<string>());
-
-  // A task can have several requests, including an older one while a newer turn runs.
-  // The engine client counts these follows separately from the viewer's open chats.
-  useEffect(() => {
-    if (!workClient) return;
-    const keys = new Set(
-      Object.values(state.tasksByBot).flatMap((tasks) =>
-        tasks.filter((t) => ["waiting", "running", "queued"].includes(t.status)).map((t) => t.key),
-      ),
-    );
-    for (const key of following.current) if (!keys.has(key)) workClient.unfollow(key);
-    for (const key of keys) if (!following.current.has(key)) workClient.follow(key);
-    following.current = keys;
-  }, [state.tasksByBot, workClient]);
-  useEffect(
-    () => () => {
-      for (const key of following.current) workClient?.unfollow(key);
-      following.current.clear();
-    },
-    [workClient],
-  );
 }
 
 function Screens({

@@ -63,7 +63,10 @@ export type DesktopHostApi = {
   }): Promise<HandedSaveResult>;
   /** Open a picture's bytes in the system's default app for its type; the main process checks them. */
   openPicture(file: { name: string; data: ArrayBuffer }): Promise<OpenPictureResult>;
-  /** A setup link the clipboard holds, as the main process writes it again; null for anything else. */
+  /**
+   * A setup link the clipboard holds, as the main process writes it again, or the start alone of
+   * one for a newer Clawtrate; null for anything else.
+   */
   pasteSetupLink(): Promise<string | null>;
   /** The folder chosen in the system's folder picker, or null when it was closed. */
   chooseFolder(): Promise<string | null>;
@@ -177,7 +180,7 @@ let homeId: string | undefined;
 const api: DesktopHostApi = {
   platform: process.platform,
   ...(process.platform === "darwin" && process.argv.includes("--clawtrate-dictate-ready")
-    ? { speech: desktopSpeech(ipcRenderer, dictatePress()) }
+    ? { speech: desktopSpeech(ipcRenderer, dictatePress(), dictatePress("dictate-switch")) }
     : {}),
   zoomFactor: () => webFrame.getZoomFactor(),
   notifications: {

@@ -282,6 +282,13 @@ export const BOT_COMMANDS = {
     await client.command("bot.update", { botId, ...on, model: modelOf(command.model), effort });
   },
 
+  async moveBot(command, { client }) {
+    heldTo(client, command.stamp);
+    const { botId, worksOn, account } = command;
+    const { subscription } = runsOn(client, account, account.split(":")[0]!);
+    await client.command("bot.relocate", { botId, worksOn, subscription });
+  },
+
   async readBotInstructions(command, { client }) {
     heldTo(client, command.stamp);
     return [
@@ -376,8 +383,12 @@ export const BOT_COMMANDS = {
   },
   async removeBotReference(command, { client }) {
     heldTo(client, command.stamp);
-    const { botId, name } = command;
-    await client.call("bot.reference.remove", { botId, name });
+    const { botId, name, listed } = command;
+    await client.call("bot.reference.remove", {
+      botId,
+      name,
+      ...(listed === undefined ? {} : { listed }),
+    });
   },
   // The bot's own skills from its folder: one in `skills/`, or one its agent wrote where its program
   // looks (`.claude/skills`, `.agents/skills`), which only the agent changes.

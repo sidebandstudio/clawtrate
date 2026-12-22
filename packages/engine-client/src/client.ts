@@ -60,7 +60,7 @@ import {
 import { foldAccounts } from "./fold/accounts.ts";
 import { foldShell } from "./fold/shell.ts";
 import { foldUsage } from "./fold/usage.ts";
-import { loadingTranscript, transcriptOf } from "./fold/transcript.ts";
+import { askedBotOf, loadingTranscript, transcriptOf } from "./fold/transcript.ts";
 import type { HostClient } from "./host.ts";
 import { OutcomeUnknownError } from "./errors.ts";
 import { createBotPictures, type PictureRead } from "./pictures.ts";
@@ -625,8 +625,16 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           // From each started task, card or not: an older engine names no recipient, so only
           // the bot that lists the task makes it a Messaged card.
           for (const [taskId, record] of records) {
-            const changed = record.items.some(({ startedTaskId: targetId, messagedBotId }) => {
-              if (targetId === undefined) return false;
+            const changed = record.items.some((item) => {
+              const { startedTaskId: targetId, messagedBotId, askedBot } = item;
+              if (targetId === undefined) {
+                // One that started none names the bot as the list holds it.
+                if (askedBot === undefined) return false;
+                const asked = (state: ClawtrateState) =>
+                  askedBotOf(new Map(state.bots.map(({ id, name }) => [id, name])), askedBot);
+                const [was, is] = [asked(before), asked(after)];
+                return was?.id !== is?.id || was?.name !== is?.name;
+              }
               const lister = (state: ClawtrateState) =>
                 Object.keys(state.tasksByBot).find((id) =>
                   state.tasksByBot[id]!.some((task) => task.key === targetId),

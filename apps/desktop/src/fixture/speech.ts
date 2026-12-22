@@ -6,6 +6,8 @@
 //   &speech=speech-refused  the system refuses speech recognition
 //   &speech=failed          the microphone stops after the first words
 //   &speechstep=1           each step only when a check calls `clawtrateSpeech.step()`
+//   &speechchoice=off       Dictate is a choice, as on the Mac: a switch in Settings, off (or on)
+//   &speechchoice=stuck     the same, off, and turning it on can't be kept
 // After Done the recognizer settles 300 ms later on the words it was still hearing (the next piece);
 //   &speechfinal=never      it never settles
 //   &speechfinal=late       it settles after Done has stopped waiting
@@ -43,8 +45,27 @@ export function fixtureSpeech(params: URLSearchParams): ScriptedSpeech | null {
   const script = SCRIPTS[name]!;
   const final = params.get("speechfinal") ?? "";
   const settleMs = Object.hasOwn(SETTLE_MS, final) ? SETTLE_MS[final]! : 300;
-  return scriptedSpeech(script(), {
+  const source = scriptedSpeech(script(), {
     stepped: params.get("speechstep") === "1",
     ...(settleMs === null ? {} : { onFinish: settledAfter(DICTATED, settleMs) }),
   });
+  const choice = params.get("speechchoice");
+  if (choice === "on" || choice === "off" || choice === "stuck") {
+    let on = choice === "on";
+    const changed = new Set<() => void>();
+    source.choice = {
+      on: () => on,
+      set(next) {
+        on = next && choice !== "stuck";
+        for (const listener of changed) listener();
+      },
+      subscribe(listener) {
+        changed.add(listener);
+        return () => {
+          changed.delete(listener);
+        };
+      },
+    };
+  }
+  return source;
 }

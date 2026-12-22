@@ -66,8 +66,9 @@ export async function googleServer() {
     api: [] as string[],
   };
   let code = "";
-  const offline = new Set<string>();
-  let access = "";
+  /** The account each refresh token signs in, and each account's newest access token, by subject. */
+  const offline = new Map<string, string>();
+  const access = new Map<string, string>();
   const server = createServer(async (req, res) => {
     const url = new URL(req.url!, "http://127.0.0.1");
     fake.paths.push(url.pathname);
@@ -105,7 +106,8 @@ export async function googleServer() {
     if (url.pathname === "/keys") return send(200, { keys: [key] });
     if (url.pathname.startsWith("/calendar/") || url.pathname.startsWith("/gmail/")) {
       fake.api.push(`${req.method} ${url.pathname}`);
-      if (!access || req.headers.authorization !== `Bearer ${access}`) return send(401, {});
+      const held = [...access.values()].map((token) => `Bearer ${token}`);
+      if (!held.includes(req.headers.authorization ?? "")) return send(401, {});
       await fake.beforeApi();
       if (fake.apiStatus !== 200) return send(fake.apiStatus, { error: fake.secrets.join(" ") });
       const tail = url.pathname.split("/").at(-1)!;
@@ -157,9 +159,12 @@ export async function googleServer() {
     if (url.pathname !== "/token" || form.get("client_id") !== clientId) return bad();
     const query = fake.authorizations.at(-1)!;
     let refresh: string | undefined;
+    let subject: string = fake.subject;
     const renewing = form.get("grant_type") === "refresh_token";
     if (renewing) {
-      if (!offline.has(form.get("refresh_token") ?? "")) return bad();
+      const known = offline.get(form.get("refresh_token") ?? "");
+      if (known === undefined) return bad();
+      subject = known;
       fake.refreshes++;
       await fake.beforeRefresh();
       if (fake.refreshStatus === 0) return void req.socket.destroy();
@@ -183,18 +188,19 @@ export async function googleServer() {
         return bad();
       code = "";
       refresh = "offline-" + randomUUID();
-      offline.add(refresh);
+      offline.set(refresh, subject);
       fake.secrets.push(refresh);
     }
-    access = "access-" + randomUUID();
-    fake.secrets.push(access);
+    const token = "access-" + randomUUID();
+    access.set(subject, token);
+    fake.secrets.push(token);
     let idToken: string | undefined;
     if (!renewing && !fake.noIdToken) {
       const header = encoded({ alg: "RS256", kid: key.kid });
       const payload = encoded({
         iss: "https://accounts.google.com",
         aud: clientId,
-        sub: fake.subject,
+        sub: subject,
         exp: Math.floor(Date.now() / 1000) + 300,
         nonce: query.get("nonce"),
         email: fake.address,
@@ -209,7 +215,7 @@ export async function googleServer() {
     }
     send(200, {
       id_token: idToken,
-      access_token: access,
+      access_token: token,
       token_type: "Bearer",
       expires_in: fake.expires,
       ...(!renewing && { refresh_token: refresh }),

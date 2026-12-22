@@ -115,7 +115,15 @@ function fixture() {
 it("#3348: a Mac check alone never wakes the app or downloads an installer", async () => {
   const { host, inspect, install, open } = fixture();
   const signal = new AbortController().signal;
-  for (const state of ["ready", "missing", "failed", "locked", "display"] as const) {
+  for (const state of [
+    "ready",
+    "missing",
+    "copies",
+    "outside",
+    "failed",
+    "locked",
+    "display",
+  ] as const) {
     inspect.mockResolvedValue(state);
     expect(await host.installation!.inspect(signal)).toBe(state === "missing" ? "failed" : state);
     expect(await host.perform({ action: "check" }, signal)).toEqual({

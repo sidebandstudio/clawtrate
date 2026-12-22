@@ -1391,6 +1391,37 @@ test.describe("a task row's time", () => {
   });
 });
 
+for (const size of [WIDE, PHONE]) {
+  test.describe(`a task row's time and title at ${size.name}`, () => {
+    test.use(contextFor(size, "light"));
+
+    test("each row's time sits on its title's baseline", async ({ page }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}`, "light");
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).tap();
+      const rows = page.getByRole("list", { name: "Otto's tasks" }).getByTestId("task");
+      await page.locator(".show-all").click();
+      await expect(rows).toHaveCount(14);
+      const lower = await rows.evaluateAll((buttons) => {
+        // An empty inline block stands on the baseline of the line it is on.
+        const baseline = (text: Element) => {
+          const mark = document.createElement("span");
+          mark.style.display = "inline-block";
+          text.prepend(mark);
+          const { bottom } = mark.getBoundingClientRect();
+          mark.remove();
+          return bottom;
+        };
+        return buttons.flatMap((row) => {
+          const time = row.querySelector(".task-time");
+          return time ? [baseline(time) - baseline(row.querySelector(".task-title")!)] : [];
+        });
+      });
+      expect(lower.length).toBeGreaterThan(3);
+      for (const each of lower) expect(Math.abs(each)).toBeLessThan(1);
+    });
+  });
+}
+
 test.describe("the strip at twice the pixel density", () => {
   test.use({ ...contextFor(PHONE, "light"), deviceScaleFactor: 2 });
 

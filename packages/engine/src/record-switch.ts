@@ -42,7 +42,14 @@ import {
   SWITCH_FILE,
 } from "./record-copy.ts";
 import { HomeInUseError } from "./home.ts";
-import { readMeta, RecordTooNewError, SCHEMA_VERSION, transaction, writeMeta } from "./schema.ts";
+import {
+  flushToDrive,
+  readMeta,
+  RecordTooNewError,
+  SCHEMA_VERSION,
+  transaction,
+  writeMeta,
+} from "./schema.ts";
 
 /**
  * The mark: in the record's `meta`, the schema of the record when an engine first opened it to
@@ -376,6 +383,7 @@ export interface StartOpen {
 function holdRaw(path: string): DatabaseSync {
   const db = new DatabaseSync(path, { timeout: 0 });
   try {
+    flushToDrive(db);
     db.exec("PRAGMA locking_mode = EXCLUSIVE");
     // A write takes every lock, and keeps it.
     db.exec("BEGIN IMMEDIATE; COMMIT");

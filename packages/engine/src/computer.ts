@@ -27,6 +27,7 @@ export const characters = (text: string) =>
 
 /** How much of a text went in before typing stopped part-way. */
 export type Typed = {
+  /** Whole characters known to be in: 0 when something was sent and none is known to be. */
   count: number;
   /** It stopped while more was being typed, so a few characters after these may be in too. */
   unsure?: true | undefined;
@@ -39,7 +40,10 @@ type ComputerStatus =
   /** The input would have landed in Clawtrate, so it wasn't sent. The session stays open. */
   | { status: "own-window" }
   | { status: "picture"; png: string; width: number; height: number }
-  | { status: "locked" | "display" | "accessibility" | "recording" | "failed" | "stale" };
+  | { status: "locked" | "display" | "accessibility" | "recording" | "failed" | "stale" }
+  /** Clawtrate is on this Mac more than once, or only outside Applications: none is used. */
+  | { status: "copies" }
+  | { status: "outside" };
 
 /** A preview never becomes an agent's screenshot. */
 export type ComputerPreview =
@@ -61,7 +65,9 @@ export type ComputerActivity = (
 export interface ComputerHost extends ComputerSession {
   /** Standalone Mac only. Inspection neither launches an app nor asks for a Mac grant. */
   installation?: {
-    inspect(signal: AbortSignal): Promise<"ready" | "missing" | "locked" | "display" | "failed">;
+    inspect(
+      signal: AbortSignal,
+    ): Promise<"ready" | "missing" | "copies" | "outside" | "locked" | "display" | "failed">;
     install?(signal: AbortSignal): Promise<void>;
   };
   /** A windowless host can stop use at the Mac, even between pictures. */

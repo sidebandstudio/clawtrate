@@ -163,6 +163,17 @@ describe("the Claude Code adapter, against recordings", () => {
         text: "fixture simple ok",
         streaming: false,
       },
+      {
+        type: "usage",
+        turnId: "t1",
+        of: "conversation",
+        count: {
+          tokens: { read: 2341, reread: 9455, written: 6 },
+          cost: { amount: 0.011703, unit: "USD" },
+        },
+        atLeast: { read: 2341, reread: 9455, written: 6 },
+        covers: "whole",
+      },
       { type: "turn_ended", turnId: "t1", outcome: "finished" },
       { type: "session", status: "closed" },
     ]);

@@ -2,7 +2,7 @@
 // no card, and what a card says for the rest. The engine's tool server is known by the name the
 // engine gives it at launch (`TOOL_SERVER_NAME`), never by a tool's name alone.
 
-import type { EngineToolCard, OpenSessionInput } from "./adapter.ts";
+import type { EngineAsks, EngineToolCard, OpenSessionInput, RequestEvent } from "./adapter.ts";
 import { cleanText } from "./text.ts";
 
 /** The name each program knows the engine's own tool server by. */
@@ -65,17 +65,28 @@ export function startedTaskOf(links: unknown): string | undefined {
   return ids.length === 1 ? ids[0] : undefined;
 }
 
-/** The engine's own tool server as an adapter knows it: its name, and the engine's card words. */
+/**
+ * The engine's own tool server as an adapter knows it: its name, the engine's card words, and
+ * the calls it asks about itself (`OpenSessionInput.engineAsks`).
+ */
 export interface EngineServer {
   readonly name: string;
   readonly card?: EngineToolCard | undefined;
+  readonly asks?: EngineAsks | undefined;
 }
+
+/**
+ * The engine's server for a call made now: none while the server under its name isn't known to be
+ * the engine's own, so a call to it is asked about, and named on its card, as any other server's.
+ */
+export const ownServer = (server: EngineServer | undefined): EngineServer | undefined =>
+  server?.asks?.own() === false ? undefined : server;
 
 /** The session's engine server: only when the engine gave it a tool server. */
 export const engineServer = (input: OpenSessionInput): EngineServer | undefined =>
   input.toolServer === undefined
     ? undefined
-    : { name: TOOL_SERVER_NAME, card: input.engineToolCard };
+    : { name: TOOL_SERVER_NAME, card: input.engineToolCard, asks: input.engineAsks };
 
 /**
  * The engine's tools that need no card when asking: each reaches only the person or the bot
@@ -115,7 +126,7 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   // Change the bot's own job and instructions, with a line in the task the person can undo.
   "set_job",
   "set_instructions",
-  // Turns the bot's own asking on, from its next run; it never turns it off.
+  // Turns the bot's own asking on; it never turns it off.
   "set_asking",
   // Lists the bot's own routines; it changes nothing.
   "list_routines",
@@ -161,12 +172,19 @@ export function ordinal(n: number): string {
 export const CARD_NAME_MAX_CHARS = 80;
 /** An effort level in full: as long as a model's list may name one. */
 export const CARD_LEVEL_MAX_CHARS = 100;
+/**
+ * When a routine runs in full: a cron expression that lists every minute, hour, day and month one
+ * by one is shorter.
+ */
+export const CARD_TIME_MAX_CHARS = 400;
 /** And the first words of a message, a job or a routine's text up to this many. */
 export const CARD_WORDS_MAX_CHARS = 120;
 
+/** `value` as one line, ending in "…" when it is longer than a card shows. */
 const named = (value: unknown, most = CARD_NAME_MAX_CHARS): string | undefined => {
-  const text = typeof value === "string" ? cleanText(value, most) : "";
-  return text === "" ? undefined : text;
+  const whole = typeof value === "string" ? cleanText(value, Infinity) : "";
+  if (whole === "") return undefined;
+  return whole.length <= most ? whole : `${cleanText(whole, most - 1)}…`;
 };
 
 /** The first words of `value`, one line, cut at a word with "…" when it is longer. */
@@ -198,7 +216,7 @@ function when(input: Record<string, unknown>): string | undefined {
   if (typeof every === "number" && Number.isFinite(every)) {
     return every === 1 ? "every minute" : `every ${every} minutes`;
   }
-  const cron = named(input.cron);
+  const cron = named(input.cron, CARD_TIME_MAX_CHARS);
   if (cron === undefined) return undefined;
   const zone = named(input.time_zone);
   return zone === undefined ? `on ${cron}` : `on ${cron} (${zone})`;
@@ -293,6 +311,9 @@ export function engineToolPrompt(
       const on = named(input.subscription);
       return `Change what ${who} runs on: ${model}${on === undefined ? "" : ` on ${on}`}`;
     }
+    case "sign_in_agent":
+      // The engine says whose (`EngineServer.card`): the input's word for it is shown to no one.
+      return "Open an agent's sign-in page on this computer";
     case "schedule_check_in": {
       const name = quoted(input.name);
       const head = name === undefined ? "Schedule a routine" : `Schedule a routine ${name}`;
@@ -323,9 +344,91 @@ export function engineToolPrompt(
 }
 
 /** A card's words for a call of the engine's tool: the engine's own when it gives any. */
-export const engineCard = (
+export function engineCard(
   server: EngineServer,
   tool: string,
   input: Record<string, unknown>,
   count?: number,
-): string => server.card?.(tool, input) ?? engineToolPrompt(tool, input, { count });
+): string {
+  return server.card?.(tool, input) ?? engineToolPrompt(tool, input, { count });
+}
+
+/**
+ * A card keeps at most this many characters of a text whose first words it shows: as long as the
+ * longest message and routine text the engine's tools take (`MAX_ASKED_CHARS`). A longer text, such
+ * as a long job for a new bot, is kept to here and said to be cut.
+ */
+export const CARD_TEXT_MAX_CHARS = 20_000;
+
+const trimmed = (value: unknown) => (typeof value === "string" ? value.trim() : value);
+
+/**
+ * What a card for `tool` shows the first words of (`engineToolPrompt`), with all the task is told
+ * for one that starts it: its title, a blank line, then its message. None for a name only. A
+ * message is sent without the blanks at its ends.
+ */
+function wholeOf(tool: string, input: Record<string, unknown>): unknown {
+  switch (tool) {
+    case "start_task": {
+      const { title } = input;
+      const message = trimmed(input.message);
+      if (firstWords(title) === undefined) return message;
+      return typeof message === "string" ? `${String(title)}\n\n${message}` : title;
+    }
+    case "message_bot":
+      return trimmed(input.message);
+    case "change_routine_message":
+      return input.message;
+    case "make_bot":
+      return input.job;
+    case "schedule_check_in":
+      return input.text;
+    case "set_bot_model":
+    case "set_effort":
+    case "resume_routine":
+    case "change_routine_schedule":
+    case "sign_in_agent":
+      return undefined;
+  }
+  return Object.values(input).find((value) => firstWords(value));
+}
+
+/**
+ * A character that may not show and that `cleanText` can leave in a card's words: an ignorable one,
+ * such as a joiner or a variation selector, or the blank braille pattern. The app decides which of
+ * them to write as their codes (`shownExactly` in `@clawtrate/core`).
+ */
+const MAY_NOT_SHOW = /[\p{Default_Ignorable_Code_Point}\u2800]/u;
+
+/**
+ * The whole text a card for a call of the engine's tool shows only the first words of, exactly as
+ * the call gives it, up to `CARD_TEXT_MAX_CHARS` (`textCut` past it); undefined when the card's
+ * words are that text as given, with nothing cut, folded into one line or left out, and it holds no
+ * character that may not show. A card for a task with a title shows the title's words alone, so the
+ * text has the title and the message.
+ */
+export function cardText(
+  tool: string,
+  input: Record<string, unknown>,
+): { readonly text: string; readonly textCut?: true } | undefined {
+  const given = wholeOf(tool, input);
+  if (typeof given !== "string" || given === "") return undefined;
+  if (firstWords(given) === given && !MAY_NOT_SHOW.test(given)) return undefined;
+  if (given.length <= CARD_TEXT_MAX_CHARS) return { text: given };
+  // Never half of a character written as two code units.
+  const last = given.charCodeAt(CARD_TEXT_MAX_CHARS - 1);
+  const end = last >= 0xd800 && last <= 0xdbff ? CARD_TEXT_MAX_CHARS - 1 : CARD_TEXT_MAX_CHARS;
+  return { text: given.slice(0, end), textCut: true };
+}
+
+/** The engine's tools whose card only the engine's owner may allow; anyone who may answer declines. */
+const OWNER_ONLY_CARDS: ReadonlySet<string> = new Set(["sign_in_agent"]);
+
+/** What a card for a call of the engine's tool carries beside its words; undefined for nothing. */
+export function cardDetails(
+  tool: string,
+  input: Record<string, unknown>,
+): Pick<RequestEvent, "text" | "textCut" | "ownerOnly"> | undefined {
+  const text = cardText(tool, input);
+  return OWNER_ONLY_CARDS.has(tool) ? { ...text, ownerOnly: true } : text;
+}

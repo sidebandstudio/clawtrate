@@ -21,7 +21,11 @@ import { engineConnectView } from "../src/navigation.ts";
 import { ENGINE_CODE_WORDS, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import { accessWords, engineVersionWords } from "../src/presentation/gateway-state.ts";
 import { parseEngineLink } from "../src/engine-link.ts";
-import type { SetupCodeProblem, SetupCodes } from "../src/engine-join.ts";
+import {
+  engineCodes as realCodes,
+  type SetupCodeProblem,
+  type SetupCodes,
+} from "../src/engine-join.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 /** A dotted address from its parts: test spellings, never a real computer's. */
@@ -444,6 +448,53 @@ describe("joining an engine, on screen", () => {
       expect(texts(shown)).toContain(SETUP_CODE_WORDS.problems.invalid);
       expect(ids(shown), value).not.toContain("setup-code-advanced");
     }
+  });
+
+  it("#4364: a link for a newer Clawtrate, scanned or pasted, says to update where a bad code says it can't be used", async () => {
+    const newer = "This code needs a newer Clawtrate. Update Clawtrate, then try again.";
+    const setupCodes = realCodes({
+      open: () => {
+        throw new Error("nothing is dialled");
+      },
+      deviceModel: () => null,
+      loopback: true,
+      joined: async () => {},
+      learn: () => {},
+    });
+    const line = (renderer: ReactTestRenderer, id: string) =>
+      renderer.root.find((node) => (node.type as unknown) === "Text" && node.props.testID === id)
+        .children;
+
+    const scan = await draw(createElement(SetupCodeEntry, { source: "scan", onBack: () => {} }), {
+      setupCodes,
+      prepareScan: async () => "ready",
+    });
+    await scanned(scan, "not a code at all");
+    expect(line(scan, "scan-status")).toEqual([SETUP_CODE_WORDS.unreadable]);
+    await scanned(scan, "clawtrate://enroll?v=9");
+    expect(line(scan, "scan-status")).toEqual([newer]);
+    // The camera stays on, so today's code still works after it.
+    await scanned(scan, LINK);
+    expect(ids(scan)).toContain("connect-setup-code");
+
+    const paste = await draw(createElement(SetupCodeEntry, { source: "paste", onBack: () => {} }), {
+      setupCodes,
+    });
+    const enter = async (value: string) => {
+      const field = paste.root.find(
+        (node) =>
+          (node.type as unknown) === "TextInput" && node.props.testID === "setup-code-field",
+      );
+      await act(async () => field.props.onChangeText(value));
+      await press(paste, "review-setup-code");
+    };
+    await enter("not a code at all");
+    expect(line(paste, "setup-code-problem")).toEqual([SETUP_CODE_WORDS.problems.invalid]);
+    await enter("clawtrate://enroll?v=9");
+    expect(line(paste, "setup-code-problem")).toEqual([newer]);
+    expect(ids(paste)).not.toContain("connect-setup-code");
+    await enter(LINK);
+    expect(ids(paste)).toContain("connect-setup-code");
   });
 
   it("says what an engine session may do in plain words, and its version", () => {

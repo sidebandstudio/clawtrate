@@ -33,6 +33,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { listMemory, memoryChange, revert } from "../src/memory/index.ts";
 import { viaMacSession } from "./mac-session.ts";
 import { botComputer } from "../src/computer.ts";
+import { COPY_REFUSALS } from "../src/tools/computer.ts";
 import { installedComputer } from "../src/mac/installed.ts";
 import { pushKindOf } from "../src/devices/push.ts";
 import {
@@ -85,6 +86,7 @@ import {
   NOT_ITS_TURN,
   PROGRESS_MS,
 } from "../src/tools/server.ts";
+import { asksFirst, DECLINED } from "../src/tools/asking.ts";
 import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./socket.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
@@ -104,6 +106,16 @@ const until = (record: EngineRecord, match: (event: StoredEvent) => boolean) =>
     });
   });
 
+/** Lists, for the bots' subscription in the record at `path`, a model that offers three efforts. */
+function listLevels(path: string) {
+  const levels = { efforts: ["low", "medium", "high"], defaultEffort: "medium", fast: false };
+  const db = new DatabaseSync(path);
+  db.prepare(
+    "INSERT INTO subscription_state (subscription_id, models_json, models_at) VALUES (?, ?, 1)",
+  ).run("codex", JSON.stringify([{ id: "one", name: "One", isDefault: true, ...levels }]));
+  db.close();
+}
+
 /**
  * A record with two ready bots, Ada and Bo, in a bots folder, a turn runner whose scripted agent
  * holds each turn until `release`, the tool endpoint on the engine's server, and a worker.
@@ -122,6 +134,8 @@ async function engine(
     canSteer?: boolean;
     /** What each turn says once let go; "Done" when not given. */
     says?: string;
+    /** Ada and Bo ask before changes; else they run without asking. */
+    asks?: boolean;
   } = {},
 ) {
   const path = recordPath();
@@ -221,7 +235,10 @@ async function engine(
   let n = 0;
   const commit = (kind: string, payload: Frame) =>
     record.commit({ id: `test-${++n}`, kind, payload, at: 5000 });
-  for (const name of ["Ada", "Bo"]) commit("bot.create", { name, job: "", agent: "codex" });
+  const permissions = options.asks === true ? "ask" : "full";
+  for (const name of ["Ada", "Bo"]) {
+    commit("bot.create", { name, job: "", agent: "codex", permissions });
+  }
   await worker.drain();
 
   /** A task of the bot with a turn running, held, and its session's token. */
@@ -248,7 +265,16 @@ async function engine(
       const text = (result.content as { text: string }[])[0]?.text ?? "";
       return { text, error: result.isError === true };
     };
-    return { mcp, call };
+    /** The words of the card a call puts up, which the person then declines. */
+    const card = async (name: string, args: Frame) => {
+      const up = until(record, (event) => event.kind === "request.changed");
+      const said = call(name, args);
+      const { prompt, turnId, requestId } = (await up).payload;
+      commit("request.answer", { turnId, requestId, answer: { optionId: "decline" } });
+      expect(await said).toEqual({ text: DECLINED, error: true });
+      return prompt;
+    };
+    return { mcp, call, card };
   };
 
   const release = () => {
@@ -736,6 +762,54 @@ describe("tools for agents", () => {
       expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(false);
       expect(perform).not.toHaveBeenCalled();
       expect(install).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["copies", "before the card"],
+    ["copies", "at the check before the card"],
+    ["copies", "while the card is open"],
+    ["outside", "before the card"],
+    ["outside", "at the check before the card"],
+    ["outside", "while the card is open"],
+  ] as const)(
+    "#4270: the bot is told why no copy can be used (%s, found %s), with no path, and gets no access",
+    async (status, when) => {
+      const text = COPY_REFUSALS[status];
+      expect(text).not.toMatch(/[/~\\]|\.app/);
+      const inspect = vi
+        .fn<NonNullable<ComputerHost["installation"]>["inspect"]>(async () => status)
+        .mockResolvedValueOnce(when === "before the card" ? status : "ready");
+      const perform = vi.fn<ComputerHost["perform"]>(async () => ({
+        status: when === "at the check before the card" ? status : "ready",
+      }));
+      const e = await engine({
+        computerHost: {
+          installation: { inspect },
+          perform,
+          prepareCapture: vi.fn(),
+          close: vi.fn(),
+        },
+      });
+      const { token, taskId } = await e.working();
+      const { call } = await e.client(token);
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const pending = call("computer", { action: "screenshot" });
+      if (when === "while the card is open") {
+        const { turnId, requestId } = (await asked).payload;
+        e.commit("request.answer", { turnId, requestId, answer: { optionId: "always_allow" } });
+        expect(await pending).toEqual({ error: true, text });
+        const settled = e.record.view((s) => s.request(String(turnId), String(requestId)));
+        expect(settled?.status).toBe("closed");
+      } else {
+        expect(await pending).toEqual({ error: true, text });
+        expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
+        expect(e.record.eventsAfter(0).some((event) => event.kind === "request.changed")).toBe(
+          false,
+        );
+      }
+      expect(e.record.view((s) => s.canUseMac("ada", taskId))).toBe(false);
+      expect(perform.mock.calls.every(([action]) => action.action === "check")).toBe(true);
     },
   );
 
@@ -1916,6 +1990,49 @@ if (process.argv[2] === "serve") {
     expect(typed()).toEqual(["Planting day ", family.repeat(2), family + " é\u0301"]);
   });
 
+  const LOOK =
+    "Part of the text may have been typed already. " +
+    "Look at it with a screenshot before you type again. ";
+
+  it.each(["direct", "linked"])(
+    "#4197: when the first piece fails after it was sent, the bot is told to look before it types again (%s)",
+    async (path) => {
+      const { mac, type } = await typing(path);
+      mac.typing = () => {
+        throw new Error("private detail");
+      };
+      expect(await type(LINE)).toEqual({
+        error: true,
+        text: LOOK + "This Mac couldn't carry out that action.",
+      });
+    },
+  );
+
+  it.each([
+    { then: "own window", path: "direct", reason: BOT_OWN_WINDOW },
+    { then: "own window", path: "linked", reason: BOT_OWN_WINDOW },
+    {
+      then: "accessibility",
+      path: "direct",
+      reason: "Clawtrate needs Accessibility access on this Mac.",
+    },
+  ] as const)(
+    "#4197: when a long character is cut off after its first part, the bot is told to look first ($then, $path)",
+    async ({ then, path, reason }) => {
+      const { e, mac, taskId, type, typed } = await typing(path);
+      mac.typing = () => {
+        if (then === "accessibility") mac.check = then;
+        else queueMicrotask(() => (mac.focus = "Clawtrate"));
+      };
+      // One character of 41 code points. The driver gets 16 at a time.
+      const long = "x" + "\u0301".repeat(40);
+      expect(await type(long)).toEqual({ error: true, text: LOOK + reason });
+      expect(typed()).toEqual([long.slice(0, 16)]);
+      // No card that would type it all again once answered.
+      expect(e.record.view((state) => state.openRequests(taskId))).toEqual([]);
+    },
+  );
+
   /** An approval and a bot's access, both answered by any input that lands in Clawtrate. */
   async function clawtrateOnScreen(sendLabel: string) {
     const pressed = vi.fn(() => {
@@ -2109,6 +2226,7 @@ if (process.argv[2] === "serve") {
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
+      "sign_in_agent",
     ]);
     for (const tool of TOOLS) {
       expect(Object.keys(tool.input).join(" "), tool.name).not.toMatch(/closed/i);
@@ -2116,7 +2234,7 @@ if (process.argv[2] === "serve") {
     }
   });
 
-  it("asks first only for the tools that start work elsewhere or change what a routine does later, each card in its own words", () => {
+  it("asks first only for the tools that start work elsewhere, change what a routine does later or open a sign-in, each card in its own words", () => {
     const names = TOOLS.map((tool) => tool.name);
     for (const kept of OWN_TOOLS) expect(names).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
@@ -2128,7 +2246,13 @@ if (process.argv[2] === "serve") {
       "make_bot",
       "set_effort",
       "set_bot_model",
+      "sign_in_agent",
     ]);
+    // Each says before its card why its call would be refused (#4168).
+    for (const tool of TOOLS) {
+      const asks = asksFirst(tool, 2);
+      expect(tool.refusal !== undefined, tool.name).toBe(asks);
+    }
     for (const tool of TOOLS) {
       const title = tool.name.replace(
         /(^|_)(\w)/g,
@@ -2139,7 +2263,7 @@ if (process.argv[2] === "serve") {
   });
 
   it("names on a message's card the bot it will go to, as that bot is called now", async () => {
-    const e = await engine();
+    const e = await engine({ asks: true });
     const settled = () => until(e.record, (event) => event.kind === "bot.settled");
     e.commit("bot.create", { name: "Scout", job: "", agent: "codex" });
     await e.worker.drain();
@@ -2150,31 +2274,43 @@ if (process.argv[2] === "serve") {
     await e.worker.drain();
     const ids = e.record.shell().bots.map((bot) => `${bot.id}=${bot.name}`);
     expect(ids).toEqual(expect.arrayContaining(["scout=Helper", "scout-2=Scout"]));
-    const { input } = await e.working();
-    const card = (bot: string) =>
-      input.engineToolCard?.("message_bot", { bot, message: "Check the build" });
+    const ada = await e.client((await e.working()).token);
+    const card = (bot: string) => ada.card("message_bot", { bot, message: "Check the build" });
     // The id comes first, as message_bot sends: the bot first made as Scout, now Helper.
-    expect(card("scout")).toBe("Message Helper: Check the build");
-    expect(card("SCOUT")).toBe("Message Scout: Check the build");
-    expect(card("bo")).toBe("Message Bo: Check the build");
-    // No bot: the adapter's own sentence, the name in quotes as typed.
-    expect(card("Nobody")).toBeUndefined();
-    expect(input.engineToolCard?.("make_bot", { name: "Scout" })).toBeUndefined();
+    expect(await card("scout")).toBe("Message Helper: Check the build");
+    expect(await card("SCOUT")).toBe("Message Scout: Check the build");
+    expect(await card("bo")).toBe("Message Bo: Check the build");
     done = settled();
     e.commit("bot.rename", { botId: "scout", name: "Keeper" });
     await done;
-    expect(card("scout")).toBe("Message Keeper: Check the build");
+    expect(await card("scout")).toBe("Message Keeper: Check the build");
   });
 
   it("#3873: names on an effort card the bot itself, as it is called now, and the level as the effort menu does", async () => {
-    const e = await engine();
-    const { input } = await e.working();
-    const card = (effort: string) => input.engineToolCard?.("set_effort", { effort });
-    expect(card("high")).toBe("Change how hard Ada thinks: High");
+    const e = await engine({ asks: true });
+    listLevels(e.path);
+    const ada = await e.client((await e.working()).token);
+    const card = (effort: string) => ada.card("set_effort", { effort });
+    expect(await card("high")).toBe("Change how hard Ada thinks: High");
     const done = until(e.record, (event) => event.kind === "bot.settled");
     e.commit("bot.rename", { botId: "ada", name: "Pip" });
     await done;
-    expect(card("low")).toBe("Change how hard Pip thinks: Low");
+    expect(await card("low")).toBe("Change how hard Pip thinks: Low");
+  });
+
+  it("#4168: an effort the bot's model doesn't offer is refused before a card, and one it offers asks", async () => {
+    const e = await engine({ asks: true });
+    const { taskId, token } = await e.working();
+    const { call, card } = await e.client(token);
+    // No model with levels is listed yet: there is no choice of effort.
+    const none = await call("set_effort", { effort: "high" });
+    expect(none.error).toBe(true);
+    listLevels(e.path);
+    const past = await call("set_effort", { effort: "max" });
+    expect(past.error).toBe(true);
+    expect(past.text).not.toBe(none.text);
+    expect(e.record.snapshot(taskId).requests).toEqual([]);
+    expect(await card("set_effort", { effort: "high" })).toBe("Change how hard Ada thinks: High");
   });
 
   it("refuses its own bot a name another bot has, with the sentence a person's rename gets", async () => {
@@ -3383,7 +3519,9 @@ if (process.argv[2] === "serve") {
 
   it("refuses a new task of a bot closed to the sender in one sentence, and lets others through", async () => {
     const e = await engine();
-    for (const name of ["Cy", "Dee"]) e.commit("bot.create", { name, job: "", agent: "codex" });
+    for (const name of ["Cy", "Dee"]) {
+      e.commit("bot.create", { name, job: "", agent: "codex", permissions: "full" });
+    }
     e.commit("bot.update", { botId: "bo", closedTo: ["ada"] });
     await e.worker.drain();
     const shown = (id: string) => e.record.shell().bots.find((bot) => bot.id === id);
@@ -3425,6 +3563,66 @@ if (process.argv[2] === "serve") {
     });
     expect((await call("message_bot", { bot: "Bo", message: "Once more" })).error).toBe(false);
     expect(boTasks()).toHaveLength(3);
+  });
+
+  it("#3844: says in one sentence why a bot can't be messaged now, starts nothing, and goes through once it can", async () => {
+    const e = await engine();
+    const { call } = await e.client((await e.working("ada")).token);
+    const set = (status: string, failure: string | null) => {
+      const db = new DatabaseSync(e.path);
+      try {
+        db.prepare("UPDATE bots SET status = ?, failure = ? WHERE id = 'bo'").run(status, failure);
+      } finally {
+        db.close();
+      }
+    };
+    const tasks = () =>
+      e.record.shell().tasks.filter((task) => task.botId === "bo" && !task.isMain);
+    for (const [status, failure, text] of [
+      ["removed", null, "Bo was removed."],
+      ["creating", null, "Bo is still being set up."],
+      ["failed", "missing", "Bo's folder is missing."],
+      ["failed", "unavailable", "Bo couldn't be set up."],
+    ] as const) {
+      set(status, failure);
+      expect(await call("message_bot", { bot: "Bo", message: "Hi" })).toEqual({
+        text,
+        error: true,
+      });
+    }
+    expect(await call("message_bot", { bot: "June", message: "Hi" })).toEqual({
+      text: "No bot is named June.",
+      error: true,
+    });
+    expect(tasks()).toEqual([]);
+    set("ready", null);
+    expect((await call("message_bot", { bot: "Bo", message: "Hi" })).error).toBe(false);
+    expect(tasks()).toHaveLength(1);
+  });
+
+  it("#3844: a removed bot never hides the bot that has its name now", async () => {
+    const e = await engine({ asks: true });
+    const db = new DatabaseSync(e.path);
+    try {
+      db.exec("UPDATE bots SET status = 'removed' WHERE id = 'bo'");
+    } finally {
+      db.close();
+    }
+    e.commit("bot.create", { name: "Bo", job: "", agent: "codex" });
+    await e.worker.drain();
+    const now = e.record.shell().bots.find((bot) => bot.name === "Bo" && bot.status === "ready")!;
+    expect(now.id).not.toBe("bo");
+    const { call, card } = await e.client((await e.working("ada")).token);
+    // By its name, and by the name in lower case, which is the removed one's id.
+    for (const bot of ["Bo", "bo"]) {
+      expect(await card("message_bot", { bot, message: "Hi" })).toBe("Message Bo: Hi");
+    }
+    e.commit("bot.update", { botId: "ada", permissions: "full" });
+    for (const bot of ["Bo", "bo"]) {
+      expect((await call("message_bot", { bot, message: "Hi" })).error).toBe(false);
+    }
+    const started = e.record.shell().tasks.filter((task) => task.startedBy?.botId === "ada");
+    expect(started.map((task) => task.botId)).toEqual([now.id, now.id]);
   });
 
   it("never refuses a person's task, a routine's run or a bot's own task, and a started task replies", async () => {
@@ -4887,6 +5085,49 @@ describe("proof that a call is the engine's own", () => {
         .items.map(({ id, engineTool, engineTitle }) => ({ id, engineTool, engineTitle }));
     return { turnId, report, marks };
   };
+
+  it("#3844: a message refused with no card is marked as one no bot was given; one the person declined, or input the tool won't take, isn't", async () => {
+    const e = await engine({ asks: true });
+    const { taskId, input, token } = await e.working();
+    const { turnId, report } = reporter(e, taskId);
+    // The session takes reports once its turn was given to it.
+    await vi.waitFor(() => expect(e.given).toHaveLength(1));
+    const { mcp } = await e.client(token);
+    const ask = async (id: string, given: Frame) => {
+      report({ id, status: "running", title: "clawtrate: message_bot", input: given });
+      const ticket = input.toolServer!.ticket!(turnId, id);
+      const result = await mcp.callTool({
+        name: "message_bot",
+        arguments: { ...given, [ENGINE_TICKET_ARGUMENT]: ticket },
+      });
+      const detail = (result.content as { text: string }[])[0]!.text;
+      report({ id, status: "failed", title: "clawtrate: message_bot", detail });
+    };
+    await ask("nobody", { bot: "June", message: "Hi" });
+    const up = until(e.record, (event) => event.kind === "request.changed");
+    const declining = ask("declined", { bot: "Bo", message: "Hi" });
+    const { requestId } = (await up).payload;
+    e.commit("request.answer", { turnId, requestId, answer: { optionId: "decline" } });
+    await declining;
+    await ask("empty", { bot: "Bo", message: "" });
+    await vi.waitFor(() =>
+      expect(e.record.snapshot(taskId).items.map((item) => item.status)).toEqual([
+        "failed",
+        "failed",
+        "failed",
+      ]),
+    );
+    const [nobody, declined, empty] = e.record.snapshot(taskId).items;
+    expect(nobody).toMatchObject({
+      engineTool: "message_bot",
+      refused: true,
+      detail: "No bot is named June.",
+      asked: "Hi",
+      askedBot: "June",
+    });
+    expect(declined).toMatchObject({ engineTool: "message_bot", detail: DECLINED });
+    for (const item of [declined, empty]) expect(item).not.toHaveProperty("refused");
+  });
 
   it("takes a ticket a program could only put in the call's arguments, and the tool never reads it", async () => {
     const e = await engine();

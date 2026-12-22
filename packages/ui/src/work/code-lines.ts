@@ -2,6 +2,9 @@
 export const MAX_HIGHLIGHT_CHARS = 262_144;
 const CODE_CUT_LINES = 15;
 
+/** The whole text of each block drawn with its end behind Show all, by its `pre`. */
+export const cutBlocks = new WeakMap<Element, string>();
+
 /** A last newline ends the last line. */
 export function linesOf(text: string): string[] {
   return text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");

@@ -33,7 +33,7 @@ import {
 import { MailCardView } from "./MailCard.tsx";
 import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
-import { availableMac, engineMachine, machineName } from "../format.ts";
+import { allowedOn, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
@@ -205,11 +205,14 @@ function FullRequest({
   );
 }
 
-function macResult(card: Approval, machine: string): string | null {
+function macResult(card: Approval, machine: string, checking: boolean): string | null {
   if (card.action?.computer !== "consent") return null;
   const { macAccess, reinstallFor } = card.action;
-  // Allow can precede installation or the final Mac check. Neither has succeeded yet.
-  if (card.status === "allowed" && macAccess === "checking") return null;
+  // Allow can precede installation or the final Mac check. Neither has succeeded yet. A restart
+  // leaves such a card as it is for good, so the line shows only while its turn can still be
+  // running the check.
+  if (card.status === "allowed" && macAccess === "checking")
+    return checking ? `Getting ${machine} ready…` : null;
   if (reinstallFor !== undefined) {
     if (card.status === "denied") return "Computer use stopped.";
     if (card.status !== "allowed" || macAccess !== "granted") return null;
@@ -281,7 +284,8 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     const reinstallFor = card.action.reinstallFor;
     const machine = mac ?? machineName(env.connection);
     if (card.status !== "pending") {
-      const result = macResult(card, machine);
+      const checking = env.connected && (run?.state === "running" || run?.state === "waiting");
+      const result = macResult(card, machine, checking);
       if (!result) return null;
       return (
         <p
@@ -430,8 +434,11 @@ function ComputerActions({
   const env = useCardEnv();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const disabled = busy || !env.connected;
+  // A press leaves the buttons focusable: turning one off drops the focus it has, and the card's
+  // line then has none to take.
+  const off = { disabled: !env.connected, "aria-disabled": busy || undefined };
   const send = async (decision: ApprovalDecision) => {
+    if (busy) return;
     setBusy(true);
     setFailed(false);
     try {
@@ -459,7 +466,7 @@ function ComputerActions({
           type="button"
           className="button"
           data-variant="primary"
-          disabled={disabled}
+          {...off}
           onClick={() => void send("allow-once")}
         >
           {reinstall
@@ -474,7 +481,7 @@ function ComputerActions({
           <button
             type="button"
             className="button"
-            disabled={disabled}
+            {...off}
             onClick={() => void send(reinstall ? "deny" : "allow-always")}
           >
             {reinstall ? "Stop" : "Always allow"}
@@ -521,7 +528,11 @@ function PendingApproval({
   const alwaysButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
   const phase = decisionPhase(card);
-  const sendable = sendableDecisions(card, whole !== null && fullOpen);
+  // The engine takes an allow of such a card from its owner's own app alone: here it only declines.
+  const elsewhere = card.ownerOnly === true ? allowedOn(env.connection) : undefined;
+  const sendable: ReadonlySet<ApprovalDecision> = elsewhere
+    ? new Set(["deny"])
+    : sendableDecisions(card, whole !== null && fullOpen);
   const name = env.bot?.name ?? "The bot";
   // Without approval access nothing here decides: no button, no shortcut, no command.
   const away = env.connection.engine === true && !env.connected;
@@ -803,6 +814,9 @@ function PendingApproval({
                 </button>
               </span>
             </div>
+          )}
+          {elsewhere && (
+            <p className="request-ended">This can only be allowed in Clawtrate on {elsewhere}.</p>
           )}
           {!formShown && (
             <>

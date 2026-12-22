@@ -43,7 +43,8 @@ import {
   type ReactNode,
 } from "react";
 import { Avatar, type FaceState } from "./Avatar.tsx";
-import { useBridge, useCommand } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector, useCommand } from "./bridge.tsx";
+import { awayMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import {
   botListStamp,
   editStamp,
@@ -527,6 +528,7 @@ function TaskRows({
   const local = actions && "renaming" in actions ? actions : null;
   const away = home && !home.current;
   const offline = home && !home.connected;
+  const workMachines = useClawtrateSelector((state) => state.workMachines);
   const currentKey = !away && selection.bot?.id === bot.id ? (selection.task?.key ?? null) : null;
   const all = selection.showAll.has(rowKey(bot, home));
   const rows = sortTasksPinnedFirst([
@@ -676,7 +678,10 @@ function TaskRows({
                 <RunTime start={task.runStartedAt} />
               )}
               <span className="task-mark" aria-hidden="true">
-                {state ? (
+                {/* A run waiting for a machine that isn't connected says so where its time was. */}
+                {state === "queued" && awayMachine(workMachines, task.waitsFor) ? (
+                  <span className="task-time">{WORKS_ON_WORDS.waiting}</span>
+                ) : state ? (
                   <StateMark state={state} />
                 ) : unread ? (
                   <span className="unread-dot" />
@@ -1124,7 +1129,8 @@ export const Rail = memo(function Rail({
     };
   }, [arranged, botHomes, bots]);
   const hasBots = botHomes ? homes.size > 0 : bots.length > 0;
-  const offlineHomes = botHomes?.filter((home) => !home.connected) ?? [];
+  // One whose session ended isn't offline: no retry works, and its card or page connects it again.
+  const offlineHomes = botHomes?.filter((home) => !home.connected && !home.ended) ?? [];
   const awayFrom = (bot: Bot) => {
     const home = homes.get(bot);
     return home && (!home.current || !home.connected) ? home : undefined;

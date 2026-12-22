@@ -6,6 +6,7 @@
 import type { Bot, Task } from "@clawtrate/core";
 import { Avatar } from "./Avatar.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { NewerNote } from "./search/found.tsx";
 
 /** Who started a task, as the line and the brief name them. */
 export type Starter = {
@@ -104,6 +105,7 @@ export function BriefTurn({
           <Markdown text={text} />
         </div>
       </figure>
+      <NewerNote message={messageId} />
     </div>
   );
 }

@@ -1,0 +1,66 @@
+import type { Nodes } from "mdast";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
+
+/** What starts apart from the words before it: a block, or a table's cell. */
+const APART = new Set<Nodes["type"]>(["paragraph", "heading", "tableCell", "code"]);
+/** What holds raw HTML as a block of its own, which the chat shows as code. */
+const HOLDS_BLOCKS = new Set<Nodes["type"]>([
+  "root",
+  "blockquote",
+  "listItem",
+  "footnoteDefinition",
+]);
+const NOT_SHOWN = /^(?:<br\s*\/?>|<!--[^]*?-->)\s*$/i;
+
+/** A run of characters as long as a device's token, 43 characters, or longer. */
+const LONG_RUN = /[\w-]{43,}/g;
+const bare = (text: string) => text.replaceAll("_", "");
+
+const times = (text: string, run: string) => text.split(run).length - 1;
+
+/**
+ * Whether `words` hold a long run of `markdown`, any time it is said, with some of its underscores
+ * read as emphasis. A device hides its own token in an excerpt only where it is as it was written.
+ */
+function lostUnderscores(markdown: string, words: string): boolean {
+  const runs = new Set((markdown.match(LONG_RUN) ?? []).filter((run) => run.includes("_")));
+  if (runs.size === 0) return false;
+  const all = bare(words);
+  return [...runs].some((run) => times(all, bare(run)) > times(words, run));
+}
+
+/**
+ * A message's words as the chat draws them, read from its Markdown as the chat reads it: code as
+ * it is written, and no Markdown marks, list bullets, link addresses or name of a code block's
+ * language. Null when the parser can't read it, or read emphasis into a long token.
+ */
+export function drawnWords(markdown: string): string | null {
+  const stack: Nodes[] = [];
+  try {
+    stack.push(
+      fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] }),
+    );
+  } catch {
+    // Deeply nested Markdown can exhaust the parser's stack.
+    return null;
+  }
+  let words = "";
+  while (stack.length) {
+    const node = stack.pop()!;
+    if (APART.has(node.type)) words += " ";
+    if (node.type === "text" || node.type === "inlineCode" || node.type === "code")
+      words += node.value;
+    else if (node.type === "break" || node.type === "html") words += " ";
+    else if (node.type === "image" || node.type === "imageReference") words += node.alt ?? "";
+    if (!("children" in node)) continue;
+    const blocks = HOLDS_BLOCKS.has(node.type);
+    for (let i = node.children.length - 1; i >= 0; i--) {
+      const child = node.children[i]!;
+      const page = blocks && child.type === "html" && !NOT_SHOWN.test(child.value);
+      stack.push(page ? { type: "code", value: child.value } : child);
+    }
+  }
+  return lostUnderscores(markdown, words) ? null : words;
+}

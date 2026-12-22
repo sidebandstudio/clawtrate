@@ -44,11 +44,12 @@ export type MemoryEntry = {
 /**
  * On the engine, what `bot.references` answers (#3857): what a bot has of the references a person gave it.
  * Each file the person gave and hasn't taken back, with `missing` once it is gone from its
- * `references/`, can't be read, or isn't what they gave; its memory items saved from a reference;
+ * `references/`, can't be read, or isn't what they gave, and `imported` when it came with an
+ * imported bot (#4289; an older engine never says so); its memory items saved from a reference;
  * and its own skills made from one, each from what is there now.
  */
 export interface BotReferences {
-  files: { name: string; size: number; addedAt: number; missing?: true }[];
+  files: { name: string; size: number; addedAt: number; missing?: true; imported?: true }[];
   memory: {
     id: string;
     scope: MemoryScope;

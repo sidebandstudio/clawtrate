@@ -287,6 +287,7 @@ describe("what the record says a session ran on", () => {
       agentSessionId: "s-1",
       subscription: "codex",
       inFolder: true,
+      begun: true,
       ...ran,
     });
     // One that cleaning would change is not kept at all.
@@ -297,6 +298,7 @@ describe("what the record says a session ran on", () => {
       agentSessionId: "s-2",
       subscription: "codex",
       inFolder: true,
+      begun: true,
       tier: "default",
     });
   });
@@ -309,6 +311,7 @@ describe("what the record says a session ran on", () => {
       agentSessionId: "s-1",
       subscription: "codex",
       inFolder: true,
+      begun: true,
     });
   });
 });

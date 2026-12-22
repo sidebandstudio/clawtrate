@@ -86,9 +86,14 @@ export function referenceCommands(
             );
           kept.set(command.name, { text: command.text, addedAt: now() });
           return;
-        case "removeBotReference":
-          if (!kept.delete(command.name)) throw new Error(GONE);
+        case "removeBotReference": {
+          const file = kept.get(command.name);
+          if (!file) throw new Error(GONE);
+          if (command.listed !== undefined && command.listed.addedAt !== file.addedAt)
+            throw new Error("That file changed, so it wasn't removed.");
+          kept.delete(command.name);
           return;
+        }
       }
     },
   };

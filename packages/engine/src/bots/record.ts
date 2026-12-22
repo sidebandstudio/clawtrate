@@ -47,6 +47,7 @@ import {
   BOT_CREATE_CONTENT_MAX_BYTES,
   PERMISSIONS,
   PICTURE_MAX_BASE64,
+  REMOTE_TURNS_OFF,
   type Bot,
   type BotAgent,
   type BotClosedTo,
@@ -79,7 +80,7 @@ import { shownList } from "../agents/models.ts";
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
 import type { FolderGone } from "./trash.ts";
-import { goneHandoffs, stopTurn } from "../turns/commands.ts";
+import { goneHandoffs, needsSubscription, stopTurn } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
 
 export type { BotFailure, BotStatus, ShellBot };
@@ -289,6 +290,8 @@ export const toShellBot = (row: BotRow): ShellBot => {
     commandsRev,
     pictureRev,
     ...(row.instructionsRev === 0 ? {} : { instructionsRev: row.instructionsRev }),
+    ...(row.worksOn === null ? {} : { worksOn: row.worksOn }),
+    ...(needsSubscription(row) && { needsSubscription: true as const }),
   };
 };
 
@@ -592,6 +595,21 @@ function startingModel(state: StateView, subscription: string): string | null {
   const { models } = shownList(kept?.models, kept?.modelsAt);
   return (models.find((each) => each.isDefault) ?? models[0])?.id ?? null;
 }
+
+/** Why a move is refused to a machine that no longer works for this engine. */
+export const MACHINE_GONE_LINE = "That machine no longer works for this engine.";
+/** Why a move is refused to a machine that isn't connected: it can't confirm its sign-ins. */
+export const notConnectedLine = (machine = "That machine", bot: string): string =>
+  `${machine} isn't connected, so ${bot} stayed where it was.`;
+/** Why a move is refused on a subscription not signed in there as the move was made. */
+export const signedOutThereLine = (agent: string, machine: string | undefined, bot: string) =>
+  `${agent} isn't signed in ${machine === undefined ? "here" : `on ${machine}`} now, so ${bot} stayed where it was.`;
+/** Why a move is refused to a machine that has said nothing of its sign-ins, as an older one. */
+export const notReportedLine = (machine = "That machine", bot: string): string =>
+  `${machine} hasn't said what is signed in there, so ${bot} stayed where it was.`;
+/** Why a bot on another machine isn't moved onto another sign-in but by a move, which checks it. */
+export const onAMachineLine = (bot: string): string =>
+  `${bot} works on another machine, so what it runs on there changes only in its settings, under Where it works.`;
 
 /**
  * Why Undo of a bot's own change of what a bot runs on is refused once it is gone or undone, or
@@ -1094,12 +1112,19 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (!isOffered(row.agent)) return { refused: NOT_OFFERED_LINE };
       const agent = (change.agent ?? row.agent) as BotAgent;
       // A new agent without a subscription named runs on that agent's default.
-      const subscription =
+      const named =
         "subscription" in payload
           ? subscriptionFor(state, payload.subscription, agent)
           : agent === row.agent
             ? undefined
             : agent;
+      // On another machine only a move, which checks the sign-in there, changes what it runs on;
+      // the one it runs on, named again, changes nothing and is no choice made here.
+      const there = row.worksOn !== null && command.kind !== "bot.relocate";
+      if (there && (agent !== row.agent || (named !== undefined && named !== row.subscription))) {
+        return { refused: onAMachineLine(row.name) };
+      }
+      const subscription = there ? undefined : named;
       // Moved to a subscription of an agent that needs a model chosen, with none named: it starts
       // on that one's own, as a new bot does, since a choice made elsewhere is no choice there.
       if (CHOICE_REQUIRED[agent] && subscription !== undefined && !("model" in payload)) {
@@ -1142,14 +1167,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
         if (subscription !== undefined)
           events.push(...cancelRetriesForMove(state, row.id, subscription));
-        // Only a subscription the person named is chosen. A new agent's default, on a bot working
-        // on another machine, is what it would come back to with nothing chosen.
-        const chosen =
-          "subscription" in payload
-            ? true
-            : subscription !== undefined && row.worksOn !== null
-              ? false
-              : undefined;
+        // Only a subscription the person named is chosen, and never one on another machine.
+        const chosen = "subscription" in payload && !there ? true : undefined;
         events.push({
           kind: "bot.set",
           payload: { botId: row.id, set, ...(chosen !== undefined && { chosen }) },
@@ -1164,6 +1183,59 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         effort: "effort" in change ? (change.effort as string | null) : row.effort,
       };
       return { ...decided, events: withRunsOnLine(state, command, newId, row, to, events) };
+    }),
+
+  /**
+   * A person moves the bot `botId` to work on the machine `worksOn` (null: this engine), on the
+   * subscription `subscription` there, from its next task. `there` is what the server found there
+   * as the command came, never the client's: a machine gone, not connected, or without that
+   * subscription signed in changes nothing, and the refusal says why. A machine runs only its own
+   * sign-in of each agent, named by the agent's kind, so a name matching one here never chooses.
+   * A turn under way finishes where it started, and one waiting stays bound where it was sent.
+   */
+  "bot.relocate": (state, command, newId) =>
+    decide(() => {
+      const { worksOn, subscription } = command.payload;
+      const there = (command.payload.there ?? {}) as {
+        known?: boolean;
+        name?: string;
+        runs?: boolean;
+        connected?: boolean;
+        reported?: boolean;
+        ready?: string[];
+      };
+      const row = state.bot(botIdOf(command));
+      if (row === undefined) return { refused: "That bot does not exist." };
+      if (worksOn !== null && typeof worksOn !== "string") {
+        throw new BotError("invalid", "worksOn is a machine's id or null");
+      }
+      const found = typeof subscription === "string" ? state.subscription(subscription) : undefined;
+      if (found === undefined) throw new BotError("invalid", "that subscription does not exist");
+      // On the same machine, it is another of that machine's sign-ins: its Runs on. Back from a
+      // machine with none chosen here, the one it was left on is chosen by naming it.
+      if (worksOn === row.worksOn && found.id === row.subscription && !needsSubscription(row)) {
+        return { refused: "Nothing to change." };
+      }
+      if (worksOn !== null) {
+        if (there.known !== true) return { refused: MACHINE_GONE_LINE };
+        if (there.runs !== true) return { refused: REMOTE_TURNS_OFF };
+        if (there.connected !== true) return { refused: notConnectedLine(there.name, row.name) };
+        if (there.reported !== true) return { refused: notReportedLine(there.name, row.name) };
+        if (found.id !== found.agent)
+          throw new BotError("invalid", "a machine runs its own sign-in");
+      }
+      if (!(there.ready ?? []).includes(found.id)) {
+        return { refused: signedOutThereLine(AGENT_NAMES[found.agent], there.name, row.name) };
+      }
+      // Another agent starts on that agent's own default, as a new bot on it would.
+      const other = found.agent === row.agent ? {} : { agent: found.agent, effort: null };
+      const model =
+        found.agent === row.agent || CHOICE_REQUIRED[found.agent] ? {} : { model: null };
+      const payload = { botId: row.id, subscription: found.id, ...other, ...model };
+      const update = BOT_DECIDERS["bot.update"]!(state, { ...command, payload }, newId);
+      if ("refused" in update) return update;
+      const moved = { kind: "bot.relocated", payload: { botId: row.id, worksOn } };
+      return { ...update, events: [...update.events, moved] };
     }),
 
   /**
@@ -1559,6 +1631,17 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     forgetCommandsOf(db, String(event.payload.botId));
   },
   "bot.adopted": (db, event) => insertBot(db, botOf(event), "ready", event.sequence),
+  // Chosen only at home: a machine's sign-in shares its agent's kind with this engine's own, and
+  // a bot back from a machine never comes back on it as though it were chosen here.
+  "bot.relocated"(db, event) {
+    const { botId, worksOn } = event.payload;
+    const there = typeof worksOn === "string";
+    db.prepare("UPDATE bots SET works_on = ?, subscription_chosen = ? WHERE id = ?").run(
+      there ? worksOn : null,
+      Number(!there),
+      String(botId),
+    );
+  },
   "machine.gone"(db, event) {
     db.prepare("UPDATE bots SET works_on = NULL WHERE works_on = ?").run(
       String(event.payload.machineId),
@@ -1675,13 +1758,14 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     // A copy's files the person gave its source: given to it in the commit it is ready in.
     if (is === "ready" && Array.isArray(payload.references)) {
       const give = db.prepare(
-        `INSERT INTO bot_references (bot_id, name, added_at, hash, size, removed_at)
-         VALUES (?, ?, ?, ?, ?, NULL)
+        `INSERT INTO bot_references (bot_id, name, added_at, hash, size, imported, removed_at)
+         VALUES (?, ?, ?, ?, ?, ?, NULL)
          ON CONFLICT (bot_id, name) DO UPDATE SET added_at = excluded.added_at,
-           hash = excluded.hash, size = excluded.size, removed_at = NULL`,
+           hash = excluded.hash, size = excluded.size, imported = excluded.imported,
+           removed_at = NULL`,
       );
       for (const each of payload.references as GivenReference[]) {
-        give.run(id, each.name, each.addedAt, each.hash, each.size);
+        give.run(id, each.name, each.addedAt, each.hash, each.size, each.imported ? 1 : 0);
       }
     }
   },
@@ -1690,9 +1774,11 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     const id = String(event.payload.botId);
     botChanged(db, id, "purged", event.occurredAt);
     cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
-    db.prepare(
-      `DELETE FROM turn_homes WHERE turn_id IN (SELECT id FROM turns WHERE task_id IN (${TASKS}))`,
-    ).run(id);
+    for (const table of ["turn_homes", "turn_usage"]) {
+      db.prepare(
+        `DELETE FROM ${table} WHERE turn_id IN (SELECT id FROM turns WHERE task_id IN (${TASKS}))`,
+      ).run(id);
+    }
     for (const table of [
       "files",
       "task_changes",
@@ -1704,6 +1790,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       "brief_handoffs",
       "skill_changes",
       "setting_changes",
+      "conversation_usage",
     ]) {
       db.prepare(`DELETE FROM ${table} WHERE task_id IN (${TASKS})`).run(id);
     }

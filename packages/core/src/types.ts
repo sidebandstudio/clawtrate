@@ -23,7 +23,7 @@ import type { ComputerState } from "./computer.ts";
 import type { TaskFast } from "./fast-mode.ts";
 import { initialUsage, type UsageState } from "./usage.ts";
 import type { GatewaySettingsState } from "./gateway-settings.ts";
-import type { OtherComputer } from "./other-computer.ts";
+import type { BackgroundEngine, OtherComputer } from "./other-computer.ts";
 import type { MachineState } from "./ssh-machines.ts";
 import type { LanState, PhoneJoined } from "./phone-wifi.ts";
 import type { EngineWork } from "./move-bots.ts";
@@ -179,6 +179,12 @@ export type ConnectionState = {
    */
   proposalReceipts?: boolean;
   /**
+   * The engine offers Gmail to its owner on this computer (its welcome's `google`): only then can a
+   * bot be set to ask before sending. False on an engine from before, one without the mail group,
+   * and for anyone else.
+   */
+  googleMail?: boolean;
+  /**
    * The engine gives a bot the id of the page a person's message replies to, and keeps which page a
    * new one revises (its welcome's `pageRevisions`). False on an engine from before, where edits
    * marked on a page would come back as a separate page: marking isn't offered there.
@@ -267,6 +273,8 @@ export type ConnectionState = {
   lan?: LanState;
   /** On the engine, to its owner: the latest phone or app that joined with a code. */
   joined?: PhoneJoined;
+  /** The desktop app on a Mac: the engine that runs in the background there, when there is one. */
+  backgroundEngine?: BackgroundEngine;
 };
 
 /** A wait for another machine's engine (`ConnectionState.wait`). */
@@ -446,6 +454,16 @@ export type Bot = {
   tools?: string[];
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
+  /**
+   * On the engine, the machine it works on, by `WorkMachine.id`; absent for one that works on the
+   * engine's own computer.
+   */
+  worksOn?: string;
+  /**
+   * On the engine, back from a machine with no subscription chosen on the engine's computer: it
+   * starts nothing until one is. Present and true only then.
+   */
+  needsSubscription?: true;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
   cut?: string[];
 };
@@ -573,6 +591,13 @@ export type Task = {
   stillSettingUp?: string;
   /** On the engine, a number that goes up whenever the task's list of changed files does. */
   filesRev?: number;
+  /**
+   * On the engine, its latest run's machine disconnected before that run's end was known
+   * (`machine-away`): present and true only while it is `failed` so.
+   */
+  cutOff?: true;
+  /** On the engine, the machine its next queued run is bound to (`WorkMachine.id`): it waits there. */
+  waitsFor?: string;
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -1316,7 +1341,8 @@ export type AgentSignInStart =
   | { result: "started" | "already"; id?: string }
   | { result: "started"; id?: string; way: "paste"; url: string; expiresAt: number }
   | { result: "started"; id?: string; way: "device"; url: string; code: string; expiresAt: number }
-  | { result: "failed"; reason: string };
+  /** `line`: the engine's sentence for why, where it gives one, shown as it is. */
+  | { result: "failed"; reason: string; line?: string };
 
 /**
  * A routine's kind of schedule, as its line names a change of it: `once`, `every` so many minutes,
@@ -1426,8 +1452,9 @@ export type EngineLine =
       undone: boolean;
     }
   /**
-   * `subscription-checked`: the task's bot signed in an agent's subscription (`signed-in`) or read
-   * its models again (`models`), and the look after found it signed in, listing `models` models.
+   * `subscription-checked`: an agent's subscription was signed in while the task's bot waited, on a
+   * page the bot opened or on one already open (`signed-in`), or the bot read its models again
+   * (`models`), and the look after found it signed in, listing `models` models.
    * `subscription` is a named one's name; null for the agent's own.
    */
   | {
@@ -1634,13 +1661,41 @@ export type DiscoveryState = {
   botsRead?: ReadStamp | null;
 };
 
+/**
+ * A machine bots work on, as the engine says it: when it was last heard from, and, while it is
+ * connected, each agent there with the state of its own sign-in there. A bot works there only on
+ * one signed in there, never on a sign-in of the engine's computer that shares its name.
+ */
+export type WorkMachine = {
+  id: string;
+  name: string;
+  connected: boolean;
+  lastSeenAt: number;
+  agents?: { agent: string; state: EngineAgent["state"] }[];
+};
+
 /** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */
 export type BotHome = {
   id: string;
+  /** What it is called here: `called`, else its own name, with a short code when two share one. */
   name: string;
+  /** Another computer's own name: the one `ssh` reaches it by, or the one its engine says. */
+  ownName?: string;
+  /** The name the person gave it here, while they have one for it. */
+  called?: string;
   kind?: "here" | "code" | "ssh";
   current: boolean;
   connected: boolean;
+  /**
+   * Its engine ended this device's session, or its removal there didn't finish. It is listed as
+   * not connected, with no bots and no retry, until it is connected again: over SSH, or by a new
+   * setup code.
+   */
+  ended?: true;
+  /** That session ended because another engine answers there now: the app saw that engine's id. */
+  replaced?: true;
+  /** A setup code just made its session, and the host still tries that session's first connection. */
+  connecting?: true;
   gatewayId?: string | null;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;
@@ -1694,6 +1749,8 @@ export type ClawtrateState = {
   turnLimitMinutes?: number;
   /** On the engine, each agent's program on its computer, as the engine last looked at it. */
   engineAgents?: EngineAgent[];
+  /** On the engine, to a connection that manages it: the machines bots work on. */
+  workMachines?: WorkMachine[];
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
   /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */
@@ -1989,6 +2046,9 @@ export const initialState: ClawtrateState = {
 export type GoogleAbility = "read" | "draft" | "calendar-read";
 export const GOOGLE_ABILITIES: readonly GoogleAbility[] = ["read", "draft", "calendar-read"];
 
+/** Each kind of access the engine keeps for a bot on a Google account, whatever its value. */
+export type GoogleCapability = GoogleAbility | "send" | "calendar-change";
+
 /** A Google account the engine's owner connected, as Settings shows it to the owner. */
 export interface GoogleAccount {
   id: string;
@@ -2017,6 +2077,12 @@ export interface GoogleBotAccess {
   allowed: GoogleAbility[];
   /** Allowed before the bot last changed: refused at use, off until the owner allows it again. */
   renew: GoogleAbility[];
+  /**
+   * Sending email, which is never allowed, so never in `allowed`: `ask` when each email waits for
+   * the person, `stale` when that was set before the bot last changed, and off until the owner
+   * sets it again. None: off.
+   */
+  send?: "ask" | "stale";
   /** It holds some grant there, whatever its value (Allow, a stale Allow or Ask): Remove takes them all. */
   stored: boolean;
 }
@@ -2037,3 +2103,6 @@ export interface GoogleActivity {
   ability: GoogleAbility;
   outcome: "pending" | "ok" | "blocked" | "asked" | "denied" | "failed";
 }
+
+/** One attempt by a bot to send an email from an account, with the outcome the engine recorded. */
+export type GoogleSendActivity = Omit<GoogleActivity, "ability"> & { ability: "send" };
