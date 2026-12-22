@@ -348,16 +348,21 @@ const previewsRead = (page: Page) =>
     .toBe(0);
 
 /**
- * Press a file's row from the middle of the transcript's view. A preview reads its file only while
+ * Bring a file's row to the middle of the transcript's view. A preview reads its file only while
  * on screen, drops a read it leaves before the answer, and moves the rows when it reads: so the
- * previews in view have read before the scroll and before the press. A row moved past the edge
- * would be scrolled again by the press, and the transcript left somewhere else each time.
+ * previews in view have read before the scroll and after it. A row moved past the edge would be
+ * scrolled again by a press, and the transcript left somewhere else each time. A check that holds
+ * the fixture's answers settles the row first, since a held read never finishes.
  */
-export async function pressRowSettled(row: Locator): Promise<void> {
+export async function settleRow(row: Locator): Promise<void> {
   const page = row.page();
   await previewsRead(page);
   await row.evaluate((element) => element.scrollIntoView({ block: "center" }));
   await previewsRead(page);
+}
+
+export async function pressRowSettled(row: Locator): Promise<void> {
+  await settleRow(row);
   await row.click();
 }
 
