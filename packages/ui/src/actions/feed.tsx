@@ -64,6 +64,7 @@ import {
   useStepHandover,
   type CardRef,
 } from "../cards/index.ts";
+import { LIVE_FOLD, openLiveFold } from "../folds.ts";
 import { scrollToMessage } from "../reading-line.ts";
 import { WithDrafts } from "../cards/DraftCard.tsx";
 import { fullDate } from "../format.ts";
@@ -117,7 +118,7 @@ export type FeedRef =
     }
   | { t: "preamble"; preamble: Preamble }
   /** A progress note in its run's list, beside the actions around it. */
-  | { t: "note"; text: string }
+  | { t: "note"; text: string; messageId?: string | undefined }
   | { t: "reply"; run: Run }
   | { t: "card"; ref: CardRef }
   /** Actions the run reported that are not kept here, at their place. */
@@ -643,7 +644,10 @@ export function quietFeed(
       hidden.push({ ...group, members: group.members.map((m) => ({ ...m, thought: null })) });
     } else if (group.type === "break" && group.ref.t === "gap") hidden.push(group);
     else if (notes && group.type === "bubble" && group.ref.t === "text" && group.ref.progress)
-      hidden.push({ ...group, ref: { t: "note", text: group.ref.text } });
+      hidden.push({
+        ...group,
+        ref: { t: "note", text: group.ref.text, messageId: group.ref.messageId },
+      });
     else if (group.type === "thought") {
       if (!(live && group.place === "end")) pending.push(group.thought);
     } else {
@@ -1227,7 +1231,7 @@ function GroupView({
           );
         case "note":
           return (
-            <div className="run-note">
+            <div className="run-note" data-message={ref.messageId}>
               <Markdown text={ref.text} reply />
             </div>
           );
@@ -1509,12 +1513,8 @@ export function LiveActions({ runId, callId }: { runId: string; callId: string |
  * its own control, which keeps the open state.
  */
 function openHolders(element: Element): void {
-  const panel = element.closest<HTMLElement>(".status-panel[hidden]");
-  if (panel) {
-    document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(panel.id)}"]`)?.click();
-    // Shown at once, so the call can be scrolled to before the control's state is drawn.
-    panel.hidden = false;
-  }
+  const panel = element.closest<HTMLElement>(LIVE_FOLD);
+  if (panel) openLiveFold(panel);
   const line = element.closest<HTMLDetailsElement>("details.run-line");
   if (line && !line.open) line.open = true;
 }

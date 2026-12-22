@@ -338,9 +338,14 @@
 }
 /* A bubble or card with its own padding round the words: the ring sits just outside it. */
 .transcript .msg[data-role="user"] .bubble[data-found-ring]::after,
-.transcript .bot-file[data-found-ring]::after {
+.transcript .bot-file[data-found-ring]::after,
+.transcript .brief[data-found-ring]::after {
   inset: -4px;
   border-radius: calc(var(--radius-lg) + 4px);
+}
+/* A progress note among its run's actions: within the note's own room, clear of them. */
+.transcript .run-note[data-found-ring]::after {
+  inset: -4px 0;
 }
 
 /* The fade of a ring on a call's line opened from search (calls.css). */
