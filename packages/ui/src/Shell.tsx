@@ -153,9 +153,12 @@ import {
   foundWords,
   itemOf,
   markWords,
+  newerMention,
+  NEWER_WORDS,
   onScreen,
   ringTarget,
   unfound,
+  type Newer,
 } from "./search/found.tsx";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
@@ -516,6 +519,7 @@ export function Shell({
   const [landed, setLanded] = useState<{
     key: string;
     messageId: string;
+    term: string;
     /** Its chat has been shown since: leaving it then ends the mark. */
     shown: boolean;
   } | null>(null);
@@ -1471,7 +1475,12 @@ export function Shell({
       if (target.kind === "bot") selection.selectBot(target.botId);
       else selection.selectTask(target.botId, target.key);
       if (target.kind === "message") {
-        setLanded({ key: target.key, messageId: target.messageId, shown: false });
+        setLanded({
+          key: target.key,
+          messageId: target.messageId,
+          term: term.trim(),
+          shown: false,
+        });
         setReveal({
           key: target.key,
           messageId: target.messageId,
@@ -1617,6 +1626,55 @@ export function Shell({
     endFound.current?.();
     endFound.current = null;
   }, [ringed, itemHeld]);
+
+  // A newer message that says what was searched for, told under the one found (`NewerNote`). Read
+  // once that one is ringed, and again as a message is kept or a reply starts or ends, never on
+  // each word of a reply still arriving.
+  const [mention, setMention] = useState<ReturnType<typeof newerMention>>(null);
+  const foundTerm = ringed !== null && landed ? landed.term : null;
+  const revealing = reveal !== null;
+  const messagesKept = useMemo(
+    () =>
+      foundTerm === null
+        ? null
+        : `${(transcript?.items ?? []).reduce((sum, item) => sum + item.blocks.length + 1, 0)} ${transcript?.live?.runId ?? ""}`,
+    [foundTerm, transcript?.items, transcript?.live?.runId],
+  );
+  useEffect(() => {
+    if (ringed === null || foundTerm === null || revealing) return setMention(null);
+    const frame = requestAnimationFrame(() => {
+      const main = mainRef.current;
+      const scroller = main?.querySelector(".transcript");
+      const found = main && foundElement(main, shownTranscript.current, ringed);
+      setMention(
+        scroller && found
+          ? newerMention(scroller, shownTranscript.current, found, foundTerm)
+          : null,
+      );
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [ringed, foundTerm, revealing, messagesKept]);
+  const newer = useMemo<Newer | null>(
+    () =>
+      mention &&
+      landed && {
+        at: mention.at,
+        term: landed.term,
+        show: () => {
+          setLanded({ ...landed, messageId: mention.to });
+          setReveal({
+            key: landed.key,
+            messageId: mention.to,
+            said: NEWER_WORDS.shown,
+            term: landed.term,
+          });
+          // The line goes with the press: the chat takes focus in it.
+          const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
+          if (canFocus(shown)) shown.focus({ preventScroll: true });
+        },
+      },
+    [mention, landed],
+  );
 
   // The way between a step and its file (work-pane.md, section 10).
   const runs = transcript?.runs;
@@ -2167,6 +2225,7 @@ export function Shell({
                         confirmations={confirmations}
                         machine={lastVerified}
                         revealing={reveal !== null && reveal.key === taskKey}
+                        newer={newer}
                         task={task}
                         bot={bot}
                         taskCount={selection.tasks.length}

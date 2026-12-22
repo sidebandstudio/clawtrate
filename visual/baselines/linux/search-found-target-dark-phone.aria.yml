@@ -61,6 +61,9 @@
       - button "Add a reaction to Otto's message"
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
+    - paragraph:
+      - text: A newer message below also says “transcode cache”.
+      - button "Show it"
     - group: 2 actions
     - group "You":
       - paragraph: Yes, clear the transcode cache.

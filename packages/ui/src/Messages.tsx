@@ -41,6 +41,7 @@ import { readDraft, ShelfRow, writeDraft } from "./Composer.tsx";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
+import { NewerNote } from "./search/found.tsx";
 import {
   CUT_WORDS,
   CutMarkdown,
@@ -150,7 +151,7 @@ export const MessageUnit = memo(function MessageUnit({
   // focus is on that message.
   const [inside, setInside] = useState(false);
   if (!message) return <>{children}</>;
-  return (
+  const unit = (
     <div
       className="msg-unit"
       data-message={message.messageId}
@@ -167,6 +168,12 @@ export const MessageUnit = memo(function MessageUnit({
       <RepliesLink message={message} inside={inside} />
       <MessageActions message={message} unitRef={ref} inside={inside} />
     </div>
+  );
+  return (
+    <>
+      {unit}
+      <NewerNote message={message.messageId} user={message.role === "user"} />
+    </>
   );
 });
 
