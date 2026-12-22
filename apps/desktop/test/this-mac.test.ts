@@ -1216,9 +1216,16 @@ describe("each state the background engine can be in", () => {
     });
     const times = (request: string) => asked.filter((each) => each === request).length;
     const looks = times("status");
-    await vi.waitFor(() => expect(times("status")).toBeGreaterThan(looks + 3), 5_000);
+    // It says so all along, not only between two looks.
+    const said = new Set<string>();
+    while (times("status") <= looks + 3) {
+      said.add(JSON.stringify(here.status().engine));
+      await new Promise((next) => setImmediate(next));
+    }
+    expect([...said].map((each) => JSON.parse(each))).toEqual([
+      { state: "too-old", version: "1.0.0" },
+    ]);
     expect(times("code")).toBe(1);
-    expect(here.status().engine).toEqual({ state: "too-old", version: "1.0.0" });
     version = "2.0.0";
     await vi.waitFor(() => expect(times("code")).toBe(2), 10_000);
   });

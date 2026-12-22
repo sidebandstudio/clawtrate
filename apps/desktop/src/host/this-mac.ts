@@ -371,7 +371,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   let engineId: string | null = null;
   /** This app's session there, as its store keeps it. */
   let session: KeptComputer | null = null;
-  /** The version found to speak another protocol: it is asked for no more codes. */
+  /** The version found to speak another protocol: it isn't dialled or asked for a code again. */
   let unspoken: string | null = null;
   /**
    * Whether a listed computer may turn out to be this same engine, not known yet: the app's own
@@ -552,7 +552,11 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     else if (found.state === "open" && engineId !== null && found.engineId !== engineId) {
       status.engine = { state: "gone" };
       return;
-    } else status.engine = found;
+    } else
+      status.engine =
+        found.state === "open" && found.version === unspoken
+          ? { state: "too-old", version: found.version }
+          : found;
     if (closed || status.offer !== null) return;
     const id = found.state === "open" ? found.engineId : known;
     if (id === null) {
@@ -594,9 +598,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     if (!removed && !(await options.secure().catch(() => false)))
       return void (status.offer = "no-secure-storage");
     if (note !== null) return void (status.offer = NOTE_OFFERS[note.session]);
-    if (found.state !== "open") return;
-    if (found.version === unspoken)
-      return void (status.engine = { state: "too-old", version: found.version });
+    if (found.state !== "open" || found.version === unspoken) return;
     // No code is asked for and nothing is noted, so a start once sharing is on joins.
     if (!found.sharing) return void (status.offer = "sharing-off");
     await join(found, null);
@@ -615,8 +617,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       return void (await keep({ ...before, host: `127.0.0.1:${found.port}` }).catch(() => false));
     // A typed code's session is for its one address. A new one takes its place, by one try.
     if (note?.session === "trying") return void (status.offer = "unfinished");
-    if (found.version === unspoken)
-      return void (status.engine = { state: "too-old", version: found.version });
+    if (found.version === unspoken) return;
     if (!found.sharing) return void (status.offer = "sharing-off");
     await join(found, before);
   };
@@ -713,8 +714,10 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         if (session !== null) left(session, "there");
         void keep(null).catch(() => {});
       } else if (now === "error") {
-        if (error?.code === "PROTOCOL_MISMATCH" && status.engine.state === "open")
-          status.engine = { state: "too-old", version: status.engine.version };
+        if (error?.code === "PROTOCOL_MISMATCH" && status.engine.state === "open") {
+          unspoken = status.engine.version;
+          status.engine = { state: "too-old", version: unspoken };
+        }
         // An update there may end it.
         later();
       }
