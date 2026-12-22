@@ -13,11 +13,14 @@ import {
   exportFacts,
   exportFileLine,
   fileRows,
+  engineNoAccountLine,
   NEVER_LINES,
   refusedRest,
   reviewLine,
+  reviewTitle,
   saveView,
   settingsRow,
+  shownBot,
   shownBytesKey,
   sizeRefusal,
   importUnavailable,
@@ -225,6 +228,36 @@ describe("F-265 the review of what Add Bot will create", () => {
     expect(settingsRow(file, check({ effort: "unknown" })).lines[1]!.word).toBe(
       "Couldn't check this level. Left out.",
     );
+  });
+
+  it("#4289: every line of the review with the file's name, model or effort writes a hidden character as its code", () => {
+    const hidden = { ...file, name: "Al\u202ece", model: "openai/g\u202ept", effort: "lo\u200bw" };
+    expect(reviewTitle(hidden.name)).toBe("Add Al[U+202E]ce?");
+    expect(reviewLine({ ...hidden, label: "Gar\u202eden", writtenBy: null }, "a\u200b.json")).toBe(
+      "Label: Gar[U+202E]den · a[U+200B].json.",
+    );
+    expect(engineNoAccountLine(hidden.name)).toBe(
+      "Nor any sign-in: Al[U+202E]ce runs on the subscription new bots start on.",
+    );
+    for (const engine of [true, false]) {
+      const unlisted = settingsRow(hidden, check({ model: "unlisted" }), engine);
+      expect(unlisted.lines.map((line) => line.what)).toEqual([
+        "Model: openai/g[U+202E]pt",
+        "How hard it thinks: lo[U+200B]w",
+      ]);
+      expect(unlisted.after).toContain("Al[U+202E]ce");
+      const refused = settingsRow(hidden, check({ effort: "refused" }), engine);
+      expect(refused.lines[1]!.word).toContain("openai/g[U+202E]pt");
+      expect(JSON.stringify([unlisted, refused])).not.toMatch(/[\u202e\u200b]/);
+    }
+  });
+
+  it("#4289: a name of only hidden characters shows as its codes, and a long one is cut short, never in a code", () => {
+    expect(reviewTitle("\u200b\u200b")).toBe("Add [U+200B][U+200B]?");
+    expect(shownBot("\u200b".repeat(256))).toBe("[U+200B][U+200B][U+200B][U+200B]…");
+    expect(shownBot("W".repeat(40))).toBe("W".repeat(40));
+    expect(shownBot("W".repeat(41))).toBe(`${"W".repeat(39)}…`);
+    expect(shownBot(`${"W".repeat(38)}\u{1f426}WW`)).toBe(`${"W".repeat(38)}…`);
   });
 
   it("F-265 a refused file says its reason and that nothing in it was used", () => {

@@ -1453,6 +1453,15 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
         VALUES ('usage_counted_from', CAST(unixepoch() * 1000 AS TEXT));
     `,
   },
+  {
+    version: 84,
+    // Whether a file given to a bot came with an imported bot. No earlier row says: those read as
+    // given by the owner, as they did.
+    sql: `
+      ALTER TABLE bot_references ADD COLUMN imported INTEGER NOT NULL DEFAULT 0
+        CHECK (imported IN (0, 1));
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

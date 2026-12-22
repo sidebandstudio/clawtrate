@@ -39,6 +39,10 @@ export const COMES_WITH_HEADING = "Files it comes with";
 export const comesWithLine = (bot: string) =>
   `${bot} reads these when they help, so look through them first. They can't change what ${bot} is allowed to do.`;
 
+/** Over a text of the review with characters written as their codes, `code` the first of them. */
+export const importUnseenLine = (bot: string, code: string) =>
+  `This has characters that don't show, or that change the order of the text. Each is written here as its code, such as ${code}. ${bot} gets the text as it is.`;
+
 const list = (names: readonly string[]) =>
   names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)!}`;
 /** After Add Bot, when the bot was made and doesn't have some of them. */

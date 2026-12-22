@@ -24,6 +24,7 @@ import {
 import { screenStamp, shownStamp } from "../stamp.ts";
 import {
   ADD_FILE,
+  CAME_WITH_IMPORT,
   CANCEL,
   CLOSE_FILE,
   clearFile,
@@ -705,7 +706,10 @@ export function KnowledgePage({
                     </span>
                     <span className="kn-words">
                       <b>{each.name}</b>
-                      <span className="kn-line">{rowLine(FILE_KIND, name, null)}</span>
+                      <span className="kn-line">
+                        {rowLine(FILE_KIND, name, null)}
+                        {each.imported && ` · ${CAME_WITH_IMPORT}`}
+                      </span>
                       {each.missing && (
                         <span className="kn-line" data-tone="warn">
                           {fileGoneTitle(each.name, name)}

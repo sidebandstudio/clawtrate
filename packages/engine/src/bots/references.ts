@@ -53,6 +53,8 @@ export interface ReferenceFile {
   size: number;
   addedAt: number;
   missing: boolean;
+  /** It came with an imported bot, so it may not be the person's own. */
+  imported?: true;
 }
 
 /** A file the record says the person gave the bot, with the hash and size of what they gave. */
@@ -61,6 +63,8 @@ export type GivenReference = {
   addedAt: number;
   hash: string;
   size: number;
+  /** It came with an imported bot, so it may not be the person's own. */
+  imported?: true;
 };
 
 /** A name as a folder that ignores case and Unicode form takes it: two that fold alike are one. */
@@ -107,6 +111,7 @@ export function referenceFiles(folder: string, given: readonly GivenReference[])
     name: each.name,
     size: each.size,
     addedAt: each.addedAt,
+    ...(each.imported && { imported: true as const }),
     missing: !isName(each.name) || !matches(bytesOf(folders, each.name), each),
   }));
   try {
@@ -148,7 +153,8 @@ export function* readGivenFiles(
         continue;
       throw copyChanged(name);
     }
-    files.push({ name, hash: theirs.hash, size: theirs.size, bytes });
+    const { addedAt: _addedAt, ...file } = theirs;
+    files.push({ ...file, bytes });
     if (files.length > REFERENCE_FILES_MAX) {
       throw new BotError("too-large", "the bot has too many files to copy");
     }
@@ -216,7 +222,8 @@ const fileToCopy = (folders: readonly Folder[], given: GivenReference): Uint8Arr
 /**
  * The files a copy of a bot was given, from its own `references/`, for one whose folder was made
  * before the engine stopped: only files that matched what the person gave its source were put
- * there. The folder says which, whatever became of the source's since. One a step.
+ * there. The folder says which, whatever became of the source's since, but not whether one came
+ * with an import. One a step.
  */
 export function* copiedFiles(folder: string): Generator<void, CopiedReference[]> {
   let folders: Folder[] | undefined;
@@ -346,9 +353,9 @@ export function removeReferenceFile(
 
 /**
  * What a bot's session is told of the files a person gave it, as Clawtrate's words: those it has
- * now, by path, and that what they say grants nothing. A bot that was ever given one (`ever`) and
- * has none now is told so, even with its `references/` gone, so it says it can't check one it
- * had. Undefined for a bot never given one.
+ * now, by path, those that came with an import apart, and that what they say grants nothing. A bot
+ * that was ever given one (`ever`) and has none now is told so, even with its `references/` gone,
+ * so it says it can't check one it had. Undefined for a bot never given one.
  */
 export function referencesText(files: readonly ReferenceFile[], ever: boolean): string | undefined {
   if (!ever) return undefined;
@@ -358,8 +365,23 @@ export function referencesText(files: readonly ReferenceFile[], ever: boolean): 
   if (named.length === 0) {
     return `The owner has given you no files in ${REFERENCES_FOLDER}/. ${tail}`;
   }
-  const lines = named.map((file) => `- ${REFERENCES_FOLDER}/${file.name}`);
-  return `Files the owner gave you, in ${REFERENCES_FOLDER}/. Read one when it helps with what you're asked. ${tail}\n\n${lines.join("\n")}`;
+  const read = "Read one when it helps with what you're asked.";
+  const lists = [
+    { lead: `Files the owner gave you, in ${REFERENCES_FOLDER}/.`, imported: false },
+    {
+      lead: `Files that came with an imported bot, in ${REFERENCES_FOLDER}/. Someone else may have written them.`,
+      imported: true,
+    },
+  ].flatMap(({ lead, imported }) => {
+    const lines = named
+      .filter((file) => (file.imported === true) === imported)
+      .map((file) => `- ${REFERENCES_FOLDER}/${file.name}`);
+    return lines.length === 0 ? [] : [{ lead, lines: lines.join("\n") }];
+  });
+  // What holds for every file is said once, over the first list.
+  return lists
+    .map(({ lead, lines }, at) => `${lead} ${read}${at === 0 ? ` ${tail}` : ""}\n\n${lines}`)
+    .join("\n\n");
 }
 
 /** A skill's `SKILL.md` front matter line that says where its steps came from, as JSON. */
