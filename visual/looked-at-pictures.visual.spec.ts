@@ -1,7 +1,8 @@
 // Pictures a bot only looked at (F-682): under its reply they are one quiet line, "Looked at 4
 // pictures", that opens to them small; pictures it made stay full size, first. The scene is written
-// in the gateway's own shapes (apps/desktop/src/fixture/pictures.ts, `pictures-looked`); the flag is
-// read from the gateway's label in core (packages/core/test/looked-at-pictures.test.ts).
+// in the gateway's own shapes (apps/desktop/src/fixture/pictures.ts, `pictures-looked`) and opens on
+// the gateway: the flag is read from the gateway's label in core
+// (packages/core/test/looked-at-pictures.test.ts), and the engine marks no picture so.
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
@@ -9,7 +10,7 @@ const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 
 const open = (page: Page, theme: "light" | "dark", scene = "pictures-looked") =>
-  openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed`, theme);
+  openFixture(page, `scene=${scene}&${OTTO_DISK}&panel=closed&gateway=on`, theme);
 /** The first reply in the middle of the view: clear of the task's header, its thumbnails under it. */
 const replyInView = (page: Page) =>
   page

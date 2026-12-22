@@ -9,7 +9,7 @@ import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } fro
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
 const MINE = "Your picture: calendar.png";
-const BOTS = "Picture made from the description: A sun over a green hill, in flat solid colours";
+const BOTS = "A picture the bot handed over";
 const ALL = ["Open", "Copy image", "Save image…", "Open in default app"];
 
 const open = (page: Page, scene: string, theme: "light" | "dark" = "dark", desktop = true) =>
@@ -463,7 +463,7 @@ test.describe("a picture's menu", () => {
     await expect(items(page, MINE)).toHaveText(ALL);
   });
 
-  test("#1385: a picture that failed to load, or that the gateway no longer keeps, has no menu", async ({
+  test("#1385: a picture that failed to load, or that is no longer kept, has no menu", async ({
     page,
   }) => {
     await open(page, "pictures-failed");
