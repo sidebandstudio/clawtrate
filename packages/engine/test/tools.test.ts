@@ -1990,6 +1990,49 @@ if (process.argv[2] === "serve") {
     expect(typed()).toEqual(["Planting day ", family.repeat(2), family + " é\u0301"]);
   });
 
+  const LOOK =
+    "Part of the text may have been typed already. " +
+    "Look at it with a screenshot before you type again. ";
+
+  it.each(["direct", "linked"])(
+    "#4197: when the first piece fails after it was sent, the bot is told to look before it types again (%s)",
+    async (path) => {
+      const { mac, type } = await typing(path);
+      mac.typing = () => {
+        throw new Error("private detail");
+      };
+      expect(await type(LINE)).toEqual({
+        error: true,
+        text: LOOK + "This Mac couldn't carry out that action.",
+      });
+    },
+  );
+
+  it.each([
+    { then: "own window", path: "direct", reason: BOT_OWN_WINDOW },
+    { then: "own window", path: "linked", reason: BOT_OWN_WINDOW },
+    {
+      then: "accessibility",
+      path: "direct",
+      reason: "Clawtrate needs Accessibility access on this Mac.",
+    },
+  ] as const)(
+    "#4197: when a long character is cut off after its first part, the bot is told to look first ($then, $path)",
+    async ({ then, path, reason }) => {
+      const { e, mac, taskId, type, typed } = await typing(path);
+      mac.typing = () => {
+        if (then === "accessibility") mac.check = then;
+        else queueMicrotask(() => (mac.focus = "Clawtrate"));
+      };
+      // One character of 41 code points. The driver gets 16 at a time.
+      const long = "x" + "\u0301".repeat(40);
+      expect(await type(long)).toEqual({ error: true, text: LOOK + reason });
+      expect(typed()).toEqual([long.slice(0, 16)]);
+      // No card that would type it all again once answered.
+      expect(e.record.view((state) => state.openRequests(taskId))).toEqual([]);
+    },
+  );
+
   /** An approval and a bot's access, both answered by any input that lands in Clawtrate. */
   async function clawtrateOnScreen(sendLabel: string) {
     const pressed = vi.fn(() => {
