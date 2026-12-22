@@ -3,7 +3,8 @@
 // the desktop's `MadeLine` and `OwnRenameLine` draw them, a skill it learned ("Learned a skill:
 // tide-table", Undo), drawn as a finished run's row is, as the desktop's `SkillLine`, or its move
 // of a bot to another model ("Otto moved Pip to Opus on Claude Code.", "Undo: back to Codex"), as
-// the desktop's `RunsOnLine`. The words and when each part shows are the shared ones
+// the desktop's `RunsOnLine`, or its change to its own job, instructions or Ask before changes
+// ("Otto changed its job.", the new job in grey, Undo), as the desktop's `SettingLine`. The words and when each part shows are the shared ones
 // (`engine-lines.ts`, `line-words.ts`); the look is `EngineLine`'s quiet centred line, its buttons
 // wrapped under it. A line is part of the task's record: no Close.
 
@@ -14,6 +15,8 @@ import {
   engineLineWords,
   runsOnLineWords,
   runsOnUndoWords,
+  settingJobWords,
+  settingLineWords,
   skillLineWords,
 } from "../../../../packages/ui/src/engine-lines.ts";
 import {
@@ -75,7 +78,9 @@ export function BotLine({
           ? { type: "undoBotName", botId: line.botId, run: line.renameId, from: line.from, stamp }
           : line.kind === "skill-learned"
             ? { type: "undoLearnedSkill", botId: line.botId, changeId: line.changeId, stamp }
-            : { type: "undoRunsOn", botId: line.botId, changeId: line.changeId, stamp },
+            : line.kind === "runs-on-changed"
+              ? { type: "undoRunsOn", botId: line.botId, changeId: line.changeId, stamp }
+              : { type: "undoBotSetting", botId: line.botId, changeId: line.changeId, stamp },
     ).then(
       () => setPressed(null),
       (error: unknown) =>
@@ -177,6 +182,31 @@ export function BotLine({
             <Button
               testID="runs-on-line-undo"
               label={redact(runsOnUndoWords(line))}
+              small
+              onPress={undo}
+            />
+          </Buttons>
+        )}
+      </Frame>
+    );
+  }
+  if (line.kind === "bot-setting-changed") {
+    const shows = skillLineShows(line, mine, canChange);
+    const words = settingLineWords(line, maker, shows.undoing);
+    const job = line.undone || shows.undoing ? null : settingJobWords(line);
+    return (
+      <Frame words={words} refused={shows.refused} redact={redact}>
+        {job !== null && (
+          <Txt testID="made-line-job" size={S["text-sm"]} color="text-faint" style={centred}>
+            {redact(job)}
+          </Txt>
+        )}
+        {shows.undo && (
+          <Buttons>
+            <Button
+              testID="setting-line-undo"
+              label={UNDO}
+              spoken={redact(`${UNDO}: ${words}`)}
               small
               onPress={undo}
             />

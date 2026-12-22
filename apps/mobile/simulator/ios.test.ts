@@ -209,6 +209,8 @@ import {
   engineMadeLines,
   engineMessages,
   engineMovedLines,
+  ENGINE_NEW_JOB,
+  engineOwnSettingLines,
   engineQueuedRounds,
   ENGINE_ROUNDS,
   engineMessagedBot,
@@ -7917,6 +7919,66 @@ describe("the iOS app", () => {
           still,
         ]);
         await shoot("engine-runs-on-undone", "light");
+      } finally {
+        await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
+      }
+    },
+  );
+
+  it(
+    "on the engine: #4142: a bot's change to its own job, instructions and Ask before changes is its own line with Undo, in the Mac's words, the new job in grey; Undo puts each back and says so",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const name = "Linden";
+      onTestFinished(() => engineRemoveBots(engine.url, engine.credential, [name]));
+      const [bot] = await engineBots(engine.url, engine.credential, [name]);
+      const key = await engineOwnSettingLines(engine.url, engine.credential, bot!);
+      const task = { id: `task-${lit(key)}` };
+      const said = (words: string) => ({ id: "bot-line-words", text: lit(words) });
+      const undo = (words: string) => ({ id: "setting-line-undo", text: lit(`Undo: ${words}`) });
+      const job = `${name} changed its job.`;
+      const instructions = `${name} changed its instructions.`;
+      const asking = `${name} turned on Ask before changes.`;
+      simctlOnce(["ui", env.device, "appearance", "dark"]);
+      try {
+        launch({ fresh: true, engine: true });
+        await steps("engine-own-setting-lines", [
+          waitFor({ id: "home" }, 120_000),
+          homeRow({ id: `bot-${bot}` }),
+          ...openBotTasks(bot!),
+          waitFor(task, 60_000),
+          tap(task),
+          waitFor({ id: "composer-field" }, 60_000),
+          { tapOn: { id: "jump-to-latest", optional: true } },
+          waitFor(said(asking), 60_000),
+          see(undo(asking)),
+          see(said(instructions)),
+          see(undo(instructions)),
+          see(said(job)),
+          see({ id: "made-line-job", text: lit(`“${ENGINE_NEW_JOB}”`) }),
+          see(undo(job)),
+          still,
+        ]);
+        await shoot("engine-own-setting-lines", "dark");
+        simctlOnce(["ui", env.device, "appearance", "light"]);
+        await pause(1500);
+        await picturedSteps("engine-own-setting-undone", [
+          see(said(asking)),
+          still,
+          capture("engine-own-setting-lines", "light"),
+          tap(undo(asking)),
+          waitFor(said("Ask before changes is off again."), 60_000),
+          notSee(undo(asking)),
+          tap(undo(job)),
+          waitFor(said(`${name}'s earlier job is back.`), 60_000),
+          notSee({ id: "made-line-job" }),
+          notSee(undo(job)),
+          see(undo(instructions)),
+          still,
+        ]);
+        await shoot("engine-own-setting-undone", "light");
       } finally {
         await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
       }

@@ -174,6 +174,18 @@ describe("the engine's lines on iPhone", () => {
     ]);
   });
 
+  it("#4142: puts a bot's change to its own job, instructions or Ask before changes in the chat as its own line, with its maker", () => {
+    const change = { kind: "bot-setting-changed", botId: "ada", changeId: "c1", undone: false };
+    const job = { ...change, setting: "job", job: "Waters the beds.", jobCut: false } as Line;
+    const instructions = { ...change, changeId: "c2", setting: "instructions" } as Line;
+    const asking = { ...change, changeId: "c3", setting: "asking" } as Line;
+    expect(rowsFor([job, instructions, asking])).toEqual([
+      { kind: "bot-line", id: "0", line: job, maker: "Ada", makerId: "ada" },
+      { kind: "bot-line", id: "1", line: instructions, maker: "Ada", makerId: "ada" },
+      { kind: "bot-line", id: "2", line: asking, maker: "Ada", makerId: "ada" },
+    ]);
+  });
+
   it("draws a line as the desktop does: a quiet centred line, its path in the code face", async () => {
     const draw = async (line: Line) => {
       let renderer!: ReactTestRenderer;
