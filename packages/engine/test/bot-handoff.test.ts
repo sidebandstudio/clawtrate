@@ -38,6 +38,8 @@ import {
 } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 import { ASKED_HERE } from "../src/tools/start-brief.ts";
+import { taskResult } from "../src/turns/task-result.ts";
+import type { Handoff, StateView, Turn } from "../src/types.ts";
 
 const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
 
@@ -404,6 +406,51 @@ describe("a request handed to a task of the same bot", () => {
       { id: here[0]!.id, name: "Trail report" },
     ]);
     expect(here[0]!.id).not.toBe(there[0]!.id);
+  });
+
+  it("#4210: returns a page's versions with their page's first version, under ids of the asking task", () => {
+    const type = "application/vnd.clawtrate.page";
+    const file = (id: string, more: object = {}) => ({
+      turnId: "turn",
+      role: "bot",
+      text: "",
+      file: { id, name: "Budget.html", type, size: 10, ...more },
+    });
+    // The page's first version was made in an earlier turn of that task, which isn't returned.
+    const messages = [
+      file("b", { updates: "a", page: "a" }),
+      file("b2", { updates: "b", page: "a" }),
+      file("b3", { updates: "b2", page: "a" }),
+      file("sheet", { type: "text/csv" }),
+      file("sheet2", { type: "text/csv", updates: "sheet" }),
+    ];
+    const state = {
+      engineId: "engine",
+      task: () => ({ id: "source", botId: "bot", archivedAt: null }),
+      turn: () => ({ taskId: "source", stopRequested: false, status: "completed" }),
+      messages: () => messages,
+      lastOrdinal: () => 0,
+      taskFileBytes: () => 0,
+    } as unknown as StateView;
+    const handoff = {
+      replyBack: true,
+      sourceTaskId: "source",
+      sourceTurnId: "asked",
+      botId: "bot",
+    } as unknown as Handoff;
+    const turn = { id: "turn", taskId: "child", stopRequested: false } as unknown as Turn;
+    let made = 0;
+    const files = taskResult(state, handoff, turn, () => `new-${++made}`, undefined).map(
+      ({ payload }) => payload.file as Frame,
+    );
+    const [b, b2, b3, sheet, sheet2] = files as [Frame, Frame, Frame, Frame, Frame];
+    expect(files).toHaveLength(5);
+    expect(b).not.toHaveProperty("updates");
+    expect(b).not.toHaveProperty("page");
+    expect(b2).toMatchObject({ updates: b.id, page: b.id });
+    expect(b3).toMatchObject({ updates: b2.id, page: b.id });
+    expect(sheet2).toMatchObject({ updates: sheet.id });
+    expect(sheet2).not.toHaveProperty("page");
   });
 
   it("F-587: leaves a task-only answer in that task and also ends the starting turn", async () => {
