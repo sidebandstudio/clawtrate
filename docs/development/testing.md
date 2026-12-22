@@ -56,7 +56,7 @@ A pull request or merge group that changes a single browser spec runs that spec 
 
 To rerun one browser job, set `CLAWTRATE_PLAYWRIGHT_SHARD` to its number and the total, for example `CLAWTRATE_PLAYWRIGHT_SHARD=2/6 pnpm e2e:engine` or `CLAWTRATE_PLAYWRIGHT_SHARD=4/16 pnpm visual`. Add `--list` to see the tests without opening a browser. Most jobs divide files by recorded run time. For the remaining light scenes on `main`, Playwright divides the matching tests evenly after filtering. To repeat the first of those jobs, run `CLAWTRATE_VISUAL_LIGHT=twins CLAWTRATE_PLAYWRIGHT_SHARD=1/5 pnpm visual`.
 
-The `older-clients` job runs released clients against the current engine in parallel with the unit tests. It runs when the engine, connected tests, their dependencies or CI settings change. The daily run checks every release in the list.
+The `older-clients` job runs released clients against the current engine in parallel with the unit tests, and the current client against the newest released engine. It runs when the engine, the client, connected tests, their dependencies or CI settings change. The daily run checks every release in the list.
 
 On a Mac, run `pnpm test apps/mobile/test/swift.test.ts` to check PDF forms, picture budgets, the Duo hinge and notification previews. These checks use the system frameworks without a Simulator. The Mac job and `pnpm check:changed` include them when their sources or fixtures change.
 

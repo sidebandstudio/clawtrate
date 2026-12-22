@@ -907,7 +907,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const { platform, proof } = options.control;
       control = await startControlSocket(
         folder,
-        { port, engineId: record.engineId, owner, start, running: () => running, version },
+        {
+          port,
+          engineId: record.engineId,
+          owner,
+          start,
+          running: () => running,
+          turnsRunning: () => record!.turnsRunning(),
+          version,
+        },
         { clock, platform, ...(proof && { proof }) },
       );
     }

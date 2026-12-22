@@ -104,8 +104,12 @@ export function updateCallers(options: {
     async "engine.update"(payload) {
       if (installed !== undefined) return { value: installed };
       if (updating === undefined) {
-        if (payload.now !== true && record.turnsRunning()) return { value: TURNS_RUNNING };
-        updating = run(["--home", home]).finally(() => (updating = undefined));
+        const now = payload.now === true;
+        if (!now && record.turnsRunning()) return { value: TURNS_RUNNING };
+        // Without `--now` the program waits, for a while, for turns started since to end.
+        updating = run(["--home", home, ...(now ? ["--now"] : [])]).finally(
+          () => (updating = undefined),
+        );
       }
       const outcome = await updating;
       if (outcome.result === "updated") installed = outcome;

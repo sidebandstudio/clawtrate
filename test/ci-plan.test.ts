@@ -1023,6 +1023,7 @@ describe("what the skipped jobs run", () => {
         "vitest.older-clients.config.ts",
         "test/run-temp.ts",
         "packages/engine/test/older-clients.connected.ts",
+        "packages/engine-client/test/older-engine.connected.ts",
       ],
       { packages: true },
     );
@@ -1111,6 +1112,7 @@ describe("what the skipped jobs run", () => {
         ...tracked(
           "packages/engine/test/older-client*",
           "packages/engine/test/older-releases.json",
+          "packages/engine-client/test/older-engine.connected.ts",
         ),
       ],
       macos: [...tests("macos"), ...updates, ...app],
