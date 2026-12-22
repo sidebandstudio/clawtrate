@@ -78,7 +78,7 @@
       - heading "Instructions" [level=3]
       - term: What it's for
       - definition:
-        - 'button "What it''s for: Plans my week and reminds me of what''s coming up.. Change"': Plans my week and reminds me of what's coming up.
+        - 'button "What it''s for: Plans my week and reminds me of what''s coming up. Change"': Plans my week and reminds me of what's coming up.
       - button "How it works"
       - button "Personality"
     - region "Memory":

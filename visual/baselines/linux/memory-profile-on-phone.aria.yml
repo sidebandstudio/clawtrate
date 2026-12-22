@@ -91,7 +91,7 @@
       - heading "Instructions" [level=3]
       - term: What it's for
       - definition:
-        - 'button "What it''s for: Looks after the home server and tells me when something needs me.. Change"': Looks after the home server and tells me when something needs me.
+        - 'button "What it''s for: Looks after the home server and tells me when something needs me. Change"': Looks after the home server and tells me when something needs me.
       - button "How it works"
       - button "Personality"
     - region "Memory":
