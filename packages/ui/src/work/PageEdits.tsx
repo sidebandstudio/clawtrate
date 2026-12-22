@@ -152,6 +152,7 @@ export function PageEditsBar({
   edits,
   applying,
   status,
+  offered,
   canApply,
   onRemove,
   onRemoveAll,
@@ -161,6 +162,8 @@ export function PageEditsBar({
   edits: readonly MarkedEdit[];
   applying: boolean;
   status: string | null;
+  /** This engine can apply edits. Without that they stay listed, with no Apply. */
+  offered: boolean;
   canApply: boolean;
   onRemove: (id: number) => void;
   onRemoveAll: () => void;
@@ -171,12 +174,12 @@ export function PageEditsBar({
   const line = applying || !marking ? status : full ? null : WORDS.hint;
   return (
     <div className="page-edits">
-      {(line || (count > 0 && !applying)) && (
+      {(line || (count > 0 && !applying && offered)) && (
         <div className="page-edits-bar">
           <span className="page-edits-status" role="status">
             {line}
           </span>
-          {count > 0 && !applying && (
+          {count > 0 && !applying && offered && (
             <button
               type="button"
               className="button"

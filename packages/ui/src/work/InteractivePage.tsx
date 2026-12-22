@@ -330,7 +330,8 @@ const titleOf = (file: ChatFile) => file.name.replace(/\.html?$/i, "");
  */
 export function InteractivePage(props: { taskKey: string; file: ChatFile } & PageTools) {
   const { taskKey, file } = props;
-  const transcript = useClawtrateState().transcripts[taskKey];
+  const { connection, transcripts } = useClawtrateState();
+  const transcript = transcripts[taskKey];
   useEditsTick();
   const items = transcript?.items ?? NO_ITEMS;
   // Met before the page is drawn, so its notes are there on a new version from its first draw.
@@ -348,6 +349,7 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
       first={id}
       latest={versions.at(-1)?.artifactId ?? null}
       transcript={transcript}
+      revises={connection.pageRevisions === true}
     />
   );
 }
@@ -378,6 +380,7 @@ function PageSheet({
   first,
   latest,
   transcript,
+  revises,
   ...tools
 }: {
   taskKey: string;
@@ -387,6 +390,8 @@ function PageSheet({
   /** The page's latest version, also when it failed. */
   latest: string | null;
   transcript: Transcript | undefined;
+  /** The engine gives a bot the page its edits are for. Without that they can't be applied. */
+  revises: boolean;
 } & PageTools) {
   const [visible, watch] = useOnScreen<HTMLDivElement>();
   const [expanded, setExpanded] = useState(false);
@@ -423,7 +428,8 @@ function PageSheet({
   // Marking edits: only on a page a bot published here, in a conversation that can send them.
   const request = useContext(PageRequestContext);
   const editable = request !== null && version !== null && first !== null && !tools.onStop;
-  const [marking, setMarking] = useState(false);
+  const [markingOn, setMarking] = useState(false);
+  const marking = markingOn && revises;
   const [hover, setHover] = useState<Box | null>(null);
   const [pinned, setPinned] = useState<ReadonlyMap<number, Box>>(new Map());
   const edits = version === null ? [] : editsOf(version);
@@ -549,7 +555,7 @@ function PageSheet({
                   <DownloadIcon aria-hidden="true" />
                 </button>
               )}
-              {editable && live && drawn !== null && (
+              {editable && revises && live && drawn !== null && (
                 <button
                   type="button"
                   className="icon-button"
@@ -642,6 +648,10 @@ function PageSheet({
               ) : (
                 <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
               )}
+              {/* A version that couldn't be read leaves the one before it drawn, and says so. */}
+              {drawn !== null && drawn.file.artifactId !== file.artifactId && (
+                <HandedNote name={file.name} read={read} kind="page" onRetry={retry} />
+              )}
               {note && version !== null && (
                 <PageNote
                   note={note}
@@ -663,6 +673,7 @@ function PageSheet({
                   edits={edits}
                   applying={run !== null}
                   status={status}
+                  offered={revises}
                   canApply={request?.current != null}
                   onRemove={removeEdit}
                   onRemoveAll={() => clearEdits(version)}

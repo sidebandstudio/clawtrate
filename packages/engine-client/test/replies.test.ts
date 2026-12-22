@@ -1,6 +1,9 @@
 // A reply in a thread, against a real engine in this process: it names the message it answers,
 // which the engine keeps and gives back with the reply, live and from a fresh read.
+import { initialState } from "@clawtrate/core";
+import type { ServerFrame } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
+import { welcomed } from "../src/fold/connection.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
 const send = (me: Peer, key: string, text: string, replyToId?: string) =>
@@ -15,6 +18,29 @@ const send = (me: Peer, key: string, text: string, replyToId?: string) =>
 
 const replyTo = (me: Peer, key: string, messageId: string) =>
   me.client.state.transcripts[key]?.items.find((item) => item.messageId === messageId)?.replyTo;
+
+describe("#3866: whether a bot is given the page a reply is for", () => {
+  it("#3866: is its welcome's `pageRevisions`, and false for an engine from before or any other value", () => {
+    const welcome = (more: Record<string, unknown> = {}) =>
+      ({
+        t: "welcome",
+        protocol: 1,
+        engineId: "e1",
+        startId: "s1",
+        version: "1",
+        scopes: ["operate"],
+        ...more,
+      }) as Extract<ServerFrame, { t: "welcome" }>;
+    const first = welcomed(initialState.connection, welcome({ pageRevisions: true }), 0);
+    expect(first.pageRevisions).toBe(true);
+    for (const odd of [undefined, "true", 1, {}, null])
+      expect(
+        welcomed(initialState.connection, welcome({ pageRevisions: odd }), 0).pageRevisions,
+      ).toBe(false);
+    // Each welcome says it again: an older engine met later reads as false.
+    expect(welcomed(first, welcome(), 1).pageRevisions).toBe(false);
+  });
+});
 
 describe("a reply in a thread, on the engine", () => {
   it("F-778: carries a quote without message text through a fresh read", async () => {

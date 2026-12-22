@@ -1317,6 +1317,7 @@ const connection = object<ConnectionState>()({
   briefs: FLAG,
   briefRoutines: FLAG,
   proposalReceipts: FLAG,
+  pageRevisions: FLAG,
   canAnswer: FLAG,
   canApprove: FLAG,
   canAdmin: FLAG,
