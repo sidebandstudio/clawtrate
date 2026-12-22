@@ -128,6 +128,25 @@ export function accountNeeds(account: GoogleAccount): { word: string; amber: boo
   return null;
 }
 
+/**
+ * What an account that no bot can use says in the permissions' place; none when their switches can
+ * be shown. An engine from before can't say which grants still work, nor truly whether the account
+ * is confirmed: no switch, count or state word could be true, so a line alone.
+ */
+export function accountState(
+  account: GoogleAccount,
+): { title: string | null; line: string } | null {
+  const { address } = account;
+  if (!account.grantsKnown) return { title: null, line: ACCESS_WORDS.chooseNeedsUpdate };
+  if (account.state === "disconnected")
+    return { title: ACCESS_WORDS.disconnected, line: ACCESS_WORDS.disconnectedLine(address) };
+  if (!account.confirmed)
+    return { title: ACCESS_WORDS.waiting, line: ACCESS_WORDS.waitingLine(address) };
+  if (account.state === "needs-reconnect")
+    return { title: ACCESS_WORDS.signInAgain, line: ACCESS_WORDS.signInAgainLine(address) };
+  return null;
+}
+
 /** What the bot holds on the account: its one entry, or none. */
 const accessOf = (account: GoogleAccount, botId: string) =>
   account.bots.find((each) => each.botId === botId);

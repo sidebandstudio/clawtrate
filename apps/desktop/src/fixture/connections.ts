@@ -16,6 +16,10 @@
 //   alone         desk alone, with only Otto allowed something on it
 //   asking        as on, with Pip allowed to save drafts and set to ask before sending on desk
 //   asked         as on, with Pip set to ask before sending before Pip last changed
+//   mixed         both connected, club for the calendar alone: Pip allowed on each, Otto on desk,
+//                 Marlow's access turned off as it changed, and the other bots with none
+//   partly        as mixed, and every change on club is refused
+//   botless       as on, with no bots
 // `&sendchoice=on` offers the choice of Off or Ask for sending email, as the engine does to its owner
 // on its own computer; `&sendchoice=elsewhere` as the engine does to anyone else.
 
@@ -42,6 +46,9 @@ const SCENES = [
   "alone",
   "asking",
   "asked",
+  "mixed",
+  "partly",
+  "botless",
 ] as const;
 export type ConnectionsScene = (typeof SCENES)[number];
 
@@ -71,6 +78,8 @@ const CLUB: GoogleAccount = {
 const LONG_NAME = "The allotment society's newsletter helper";
 
 let failing = false;
+/** Every change on club is refused (`partly`). */
+let clubFails = false;
 /** What today's attempts read as: two on desk, none at all, or club's unreadable. */
 let reads: "two" | "none" | "unreadable" = "two";
 
@@ -83,12 +92,23 @@ const EVERY_BOT: GoogleAccount["bots"] = [
   { botId: "quartermaster", allowed: ["calendar-read"], renew: [], stored: true },
 ];
 
+/** Pip, Otto and Marlow each their own on desk, and Pip the calendar on club (`mixed`). */
+const SOME_ON_DESK: GoogleAccount["bots"] = [
+  { botId: "marlow", allowed: [], renew: ["read"], stored: true },
+  { botId: "otto", allowed: ["calendar-read"], renew: [], stored: true },
+  { botId: "pip", allowed: ["read", "draft"], renew: [], stored: true },
+];
+const PIP_ON_CLUB: GoogleAccount["bots"] = [
+  { botId: "pip", allowed: ["calendar-read"], renew: [], stored: true },
+];
+
 export function connectionsScene(
   scene: ConnectionsScene,
   state: ClawtrateState,
   googleMail: boolean,
 ): ClawtrateState {
   failing = scene === "failing";
+  clubFails = scene === "partly";
   reads = scene === "quiet" ? "none" : scene === "unreadable" ? "unreadable" : "two";
   const desk: GoogleAccount =
     scene === "disconnected"
@@ -119,21 +139,29 @@ export function connectionsScene(
                         { botId: "otto", allowed: [], renew: ["calendar-read"], stored: true },
                       ],
                     }
-                  : DESK;
+                  : scene === "mixed" || scene === "partly"
+                    ? { ...DESK, bots: SOME_ON_DESK }
+                    : DESK;
   const accounts =
     scene === "older"
       ? [desk, CLUB].map((each) => ({ ...each, confirmed: false, grantsKnown: false }))
       : scene === "calendar"
         ? [desk, { ...CLUB, confirmed: true, offered: ["calendar-read" as const] }]
-        : scene === "alone"
-          ? [desk]
-          : [desk, CLUB];
+        : scene === "mixed" || scene === "partly"
+          ? [
+              desk,
+              { ...CLUB, confirmed: true, offered: ["calendar-read" as const], bots: PIP_ON_CLUB },
+            ]
+          : scene === "alone"
+            ? [desk]
+            : [desk, CLUB];
   const connections: ConnectionsState = { reviewed: 1, accounts };
   return {
     ...state,
     ...(scene === "calendar" && {
       bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, name: LONG_NAME } : bot)),
     }),
+    ...(scene === "botless" && { bots: [] }),
     connection: { ...state.connection, engine: true, computer: "Devbox", googleMail },
     connections,
   };
@@ -183,7 +211,8 @@ export function connectionsCommand(
     return reads === "unreadable" && account.id === CLUB.id
       ? Promise.reject(new Error("This isn't available yet."))
       : Promise.resolve(activity(account.id));
-  if (failing) return Promise.reject(new Error("The bot or account has changed."));
+  if (failing || (clubFails && account.id === CLUB.id))
+    return Promise.reject(new Error("The bot or account has changed."));
   const change = (next: GoogleAccount) =>
     set({
       ...state,

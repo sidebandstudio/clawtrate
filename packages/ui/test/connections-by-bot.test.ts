@@ -1,0 +1,82 @@
+// Settings › Connections by bot: the line that says what a bot can use across the Google accounts.
+import type { GoogleAccount } from "@clawtrate/core";
+import { describe, expect, it } from "vitest";
+import { botLine, heldAccounts } from "../src/connections/bot-words.ts";
+
+const account = (id: string, more: Partial<GoogleAccount> = {}): GoogleAccount => ({
+  id,
+  address: `${id}@example.com`,
+  state: "connected",
+  confirmed: true,
+  offered: ["read", "draft", "calendar-read"],
+  grantsKnown: true,
+  bots: [],
+  ...more,
+});
+const holding = (...allowed: GoogleAccount["bots"][number]["allowed"]) => ({
+  bots: [{ botId: "pip", allowed, renew: [], stored: true }],
+});
+const none = { text: "No access", google: false, amber: false };
+const turnedOff = { text: "Turned off when its setup changed", google: false, amber: true };
+const line = (...accounts: GoogleAccount[]) => botLine(accounts, "pip");
+
+describe("Connections by bot", () => {
+  it("#4249: names each app a bot can use once, across the accounts", () => {
+    expect(line(account("desk", holding("read", "draft")))?.text).toBe("Gmail");
+    expect(line(account("desk", holding("calendar-read")))?.text).toBe("Calendar");
+    expect(
+      line(account("desk", holding("calendar-read")), account("club", holding("draft"))),
+    ).toEqual({ text: "Gmail and Calendar", google: true, amber: false });
+  });
+
+  it("#4249: an Ask to send is access to Gmail, and one from before the bot changed is not", () => {
+    const asking = (send: "ask" | "stale") =>
+      account("desk", { bots: [{ botId: "pip", allowed: [], renew: [], send, stored: true }] });
+    expect(line(asking("ask"))).toEqual({ text: "Gmail", google: true, amber: false });
+    expect(line(asking("stale"))).toEqual(turnedOff);
+  });
+
+  it("#4249: a bot with nothing in effect has no access, whatever the engine still keeps for it", () => {
+    expect(line(account("desk"))).toEqual(none);
+    expect(line(account("desk", holding()))).toEqual(none);
+    expect(botLine([account("desk", holding("read"))], "otto")).toEqual(none);
+    expect(botLine([], "pip")).toEqual(none);
+  });
+
+  it("#4249: access turned off as the bot's setup changed is said, never as access", () => {
+    const stale = account("desk", {
+      bots: [{ botId: "pip", allowed: [], renew: ["read"], stored: true }],
+    });
+    expect(line(stale)).toEqual(turnedOff);
+    // What is in effect elsewhere is what the bot can use.
+    expect(line(stale, account("club", holding("calendar-read")))?.text).toBe("Calendar");
+  });
+
+  it("#4249: an account that needs to sign in again says so, unless another works", () => {
+    // The engine names no ability on it, only that the bot holds something there.
+    const away = account("desk", { state: "needs-reconnect", offered: [], ...holding() });
+    expect(line(away)).toEqual({ text: "Needs to sign in again", google: true, amber: true });
+    expect(line(away, account("club", holding("calendar-read")))?.text).toBe("Calendar");
+    expect(botLine([away], "otto")).toEqual(none);
+  });
+
+  it("#4249: an account that is disconnected or not confirmed gives no access", () => {
+    expect(line(account("desk", { state: "disconnected", ...holding("read") }))).toEqual(none);
+    expect(line(account("desk", { confirmed: false, ...holding("read") }))).toEqual(none);
+  });
+
+  it("#4249: nothing is said before an engine has, or by one that can't say which grants work", () => {
+    expect(botLine(undefined, "pip")).toBeNull();
+    expect(line(account("desk", { grantsKnown: false, ...holding("read") }))).toBeNull();
+  });
+
+  it("#4249: removing all of a bot's access takes each account it holds something on", () => {
+    const accounts = [
+      account("desk", holding()),
+      account("club"),
+      account("shop", { grantsKnown: false, ...holding("read") }),
+    ];
+    expect(heldAccounts(accounts, "pip").map((each) => each.id)).toEqual(["desk"]);
+    expect(heldAccounts(accounts, "otto")).toEqual([]);
+  });
+});

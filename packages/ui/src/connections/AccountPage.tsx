@@ -31,6 +31,7 @@ import {
   ABILITY_ORDER,
   ABILITY_WORDS,
   ACCESS_WORDS,
+  accountState,
   allowedFor,
   holds,
   renewFor,
@@ -38,17 +39,29 @@ import {
   sendOf,
 } from "./words.ts";
 
+/** The choice of Off or Ask for sending; none while this app doesn't offer it. */
+export type SendChoice = Pick<ComponentProps<typeof SendRow>, "canAsk" | "reviewed" | "onChoose">;
+
 const ICONS: Record<GoogleAbility, ReactNode> = {
   read: <GmailMark />,
   draft: <EditIcon />,
   "calendar-read": <CalendarMark />,
 };
 
-/** The keyboard, left nowhere as what held it on the page went, goes to the chosen bot's tab. */
-export function landOnTab() {
+/**
+ * The keyboard, left nowhere as what held it on the page went, goes to the chosen bot's tab, or on
+ * a bot's page to the account's card, or with no account to the page's title.
+ */
+export function landOnTab(accountId: string | null) {
   const now = document.activeElement;
   if (now !== null && now !== document.body) return;
-  document.querySelector<HTMLElement>('.cx-tabs [role="tab"][aria-selected="true"]')?.focus();
+  document
+    .querySelector<HTMLElement>(
+      accountId === null
+        ? "#b-section-title"
+        : `.cx-tabs [role="tab"][aria-selected="true"], [data-bot-account="${CSS.escape(accountId)}"]`,
+    )
+    ?.focus();
 }
 
 export function AccountPage({
@@ -71,8 +84,7 @@ export function AccountPage({
   bot: Bot | undefined;
   busy: boolean;
   answer: string | null;
-  /** The choice of Off or Ask for sending; none while this app doesn't offer it. */
-  send: Pick<ComponentProps<typeof SendRow>, "canAsk" | "reviewed" | "onChoose"> | null;
+  send: SendChoice | null;
   onBot: (botId: string) => void;
   onToggle: (ability: GoogleAbility, on: boolean) => void;
   onSwitch: () => void;
@@ -81,31 +93,22 @@ export function AccountPage({
   const id = useId();
   if (!account) return <div className="sp-page" data-testid="connections-account" />;
 
-  const notice = (title: string, line: string) => (
-    <div className="sp-group">
-      <SettingsCard testId="access-notice">
-        <SettingsRow title={title} line={line} />
-      </SettingsCard>
-    </div>
-  );
-
+  const state = accountState(account);
   let permissions: ReactNode;
-  if (!account.grantsKnown)
-    // An engine from before can't say which grants still work, nor truly whether the account is
-    // confirmed: no switch, count or state word could be true.
+  if (state)
     permissions = (
       <div className="sp-group">
-        <p className="cx-line" data-testid="access-update">
-          {ACCESS_WORDS.chooseNeedsUpdate}
-        </p>
+        {state.title === null ? (
+          <p className="cx-line" data-testid="access-update">
+            {state.line}
+          </p>
+        ) : (
+          <SettingsCard testId="access-notice">
+            <SettingsRow title={state.title} line={state.line} />
+          </SettingsCard>
+        )}
       </div>
     );
-  else if (account.state === "disconnected")
-    permissions = notice(ACCESS_WORDS.disconnected, ACCESS_WORDS.disconnectedLine(account.address));
-  else if (!account.confirmed)
-    permissions = notice(ACCESS_WORDS.waiting, ACCESS_WORDS.waitingLine(account.address));
-  else if (account.state === "needs-reconnect")
-    permissions = notice(ACCESS_WORDS.signInAgain, ACCESS_WORDS.signInAgainLine(account.address));
   else if (!bot)
     permissions = (
       <div className="sp-group">
@@ -113,9 +116,6 @@ export function AccountPage({
       </div>
     );
   else {
-    const allowed = allowedFor(account, bot.id);
-    // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
-    const renew = renewFor(account, bot.id);
     permissions = (
       <SettingsGroup heading={ACCESS_WORDS.permissions}>
         <BotTabs bots={bots} bot={bot} base={id} onBot={onBot} />
@@ -127,56 +127,16 @@ export function AccountPage({
         >
           <div className="cx-permissions">
             <SettingsCard testId="access-abilities">
-              {ABILITY_ORDER.map((ability) => {
-                const words = ABILITY_WORDS[ability];
-                const offered = account.offered.includes(ability);
-                const on = allowed.includes(ability);
-                const why = ability === "draft" && `${id}-why`;
-                return (
-                  <div className="cx-ability" key={ability}>
-                    <SettingsSwitchRow
-                      icon={ICONS[ability]}
-                      title={words.name}
-                      info={why && <InfoTip id={why} about={words.name} describes={false} />}
-                      line={
-                        !offered ? (
-                          ACCESS_WORDS.notHeld
-                        ) : renew.includes(ability) ? (
-                          <span className="cx-renew">{ACCESS_WORDS.renew(bot.name)}</span>
-                        ) : (
-                          words.line
-                        )
-                      }
-                      testId={`access-${ability}`}
-                      on={on}
-                      disabled={!offered && !on}
-                      busy={busy}
-                      onToggle={() => onToggle(ability, on)}
-                    />
-                    {why && <InfoCard id={why}>{ACCESS_WORDS.whyNote}</InfoCard>}
-                  </div>
-                );
-              })}
-              {send ? (
-                <SendRow account={account} bot={bot} busy={busy} {...send} />
-              ) : (
-                <SendUnavailable />
-              )}
+              <AbilityRows
+                account={account}
+                bot={bot}
+                busy={busy}
+                send={send}
+                onToggle={onToggle}
+              />
             </SettingsCard>
           </div>
-          {holds(account, bot.id) ? (
-            <div className="cx-end">
-              <RemoveButton name={ACCESS_WORDS.remove(bot.name)} busy={busy} onPress={onRemove} />
-            </div>
-          ) : (
-            <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
-          )}
-          {send && (mayAsk(account, send.canAsk) || sendOf(account, bot.id) === "ask") && (
-            <p className="cx-line cx-lock">
-              <LockIcon />
-              {ACCESS_WORDS.approveLine}
-            </p>
-          )}
+          <AccessEnd account={account} bot={bot} busy={busy} send={send} onRemove={onRemove} />
         </div>
       </SettingsGroup>
     );
@@ -215,6 +175,102 @@ export function AccountPage({
         {permissions}
       </div>
     </SettingsPage>
+  );
+}
+
+/** A bot's abilities on an account, one row each: the same on the account's page and the bot's. */
+export function AbilityRows({
+  account,
+  bot,
+  busy,
+  send,
+  onToggle,
+}: {
+  account: GoogleAccount;
+  bot: Bot;
+  busy: boolean;
+  send: SendChoice | null;
+  onToggle: (ability: GoogleAbility, on: boolean) => void;
+}) {
+  const id = useId();
+  const allowed = allowedFor(account, bot.id);
+  // Allowed before the bot's setup changed: shown off, with a line, until it's turned on again.
+  const renew = renewFor(account, bot.id);
+  return (
+    <>
+      {ABILITY_ORDER.map((ability) => {
+        const words = ABILITY_WORDS[ability];
+        const offered = account.offered.includes(ability);
+        const on = allowed.includes(ability);
+        const why = ability === "draft" && `${id}-why`;
+        return (
+          <div className="cx-ability" key={ability}>
+            <SettingsSwitchRow
+              icon={ICONS[ability]}
+              title={words.name}
+              info={why && <InfoTip id={why} about={words.name} describes={false} />}
+              line={
+                !offered ? (
+                  ACCESS_WORDS.notHeld
+                ) : renew.includes(ability) ? (
+                  <span className="cx-renew">{ACCESS_WORDS.renew(bot.name)}</span>
+                ) : (
+                  words.line
+                )
+              }
+              testId={`access-${ability}`}
+              on={on}
+              disabled={!offered && !on}
+              busy={busy}
+              onToggle={() => onToggle(ability, on)}
+            />
+            {why && <InfoCard id={why}>{ACCESS_WORDS.whyNote}</InfoCard>}
+          </div>
+        );
+      })}
+      {send ? <SendRow account={account} bot={bot} busy={busy} {...send} /> : <SendUnavailable />}
+    </>
+  );
+}
+
+/**
+ * Under a bot's abilities on an account: Remove while it holds something there, else a line, and
+ * who may approve an email where the bot can be set to ask.
+ */
+export function AccessEnd({
+  account,
+  bot,
+  busy,
+  send,
+  onRemove,
+}: {
+  account: GoogleAccount;
+  bot: Bot;
+  busy: boolean;
+  send: SendChoice | null;
+  onRemove: () => void;
+}) {
+  return (
+    <>
+      {holds(account, bot.id) ? (
+        <div className="cx-end">
+          <RemoveButton
+            name={ACCESS_WORDS.remove(bot.name)}
+            accountId={account.id}
+            busy={busy}
+            onPress={onRemove}
+          />
+        </div>
+      ) : (
+        <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
+      )}
+      {send && (mayAsk(account, send.canAsk) || sendOf(account, bot.id) === "ask") && (
+        <p className="cx-line cx-lock">
+          <LockIcon />
+          {ACCESS_WORDS.approveLine}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -293,10 +349,12 @@ function BotTabs({
 /** Remove {bot}'s access. Gone with what it removed: the keyboard goes to the bot's tab. */
 function RemoveButton({
   name,
+  accountId,
   busy,
   onPress,
 }: {
   name: string;
+  accountId: string;
   busy: boolean;
   onPress: () => void;
 }) {
@@ -304,9 +362,9 @@ function RemoveButton({
   useLayoutEffect(() => {
     const button = ref.current;
     return () => {
-      if (button && document.activeElement === button) queueMicrotask(landOnTab);
+      if (button && document.activeElement === button) queueMicrotask(() => landOnTab(accountId));
     };
-  }, []);
+  }, [accountId]);
   return (
     <button
       ref={ref}
