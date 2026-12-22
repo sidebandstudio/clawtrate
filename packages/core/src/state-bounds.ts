@@ -1748,6 +1748,7 @@ const task = flagged<Task>()({
   startedByBot: ID,
   stillSettingUp: ID,
   filesRev: NUMBER,
+  noMessages: FLAG,
   cutOff: FLAG,
   waitsFor: ID,
 });

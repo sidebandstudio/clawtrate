@@ -221,6 +221,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...starterOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
+    ...(task.lastMessageAt === null && { noMessages: true as const }),
     ...(task.status === "failed" && task.cutOff === true && { cutOff: true as const }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
   };

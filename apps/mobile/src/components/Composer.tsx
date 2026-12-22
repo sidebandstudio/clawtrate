@@ -680,6 +680,7 @@ export function Composer({
         questionId: card.id,
         answers: { [card.questions[0]!.id]: [words.trim()] },
       });
+      questions.update(entryKey, (now) => ({ ...now, sent: true }));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       if (drafts.questionId(draftKey) === card.id && drafts.get(draftKey) === words)
         drafts.set(draftKey, "");

@@ -629,6 +629,8 @@ export type Task = {
   stillSettingUp?: string;
   /** On the engine, a number that goes up whenever the task's list of changed files does. */
   filesRev?: number;
+  /** On the engine, the task holds no message yet: its chat is empty before its record comes. */
+  noMessages?: true;
   /**
    * On the engine, its latest run's machine disconnected before that run's end was known
    * (`machine-away`): present and true only while it is `failed` so.
