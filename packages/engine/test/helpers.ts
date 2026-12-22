@@ -7,8 +7,14 @@ import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
 
+/** Before migration 95, no message kept the first one its work came from. */
+export const BEFORE_FIRST_MESSAGES = `ALTER TABLE messages DROP COLUMN first_message_id; DROP TABLE message_starts;`;
+/** Clears what no record before migration 95 kept, for one taken back to an earlier schema. */
+export const WITHOUT_FIRST_MESSAGES = `UPDATE messages SET first_message_id = NULL; DELETE FROM message_starts;
+  UPDATE events SET payload_json = json_remove(payload_json, '$.firstMessageId')
+    WHERE json_extract(payload_json, '$.firstMessageId') IS NOT NULL;`;
 /** Before migration 94, a reply that came back was found by reading through its whole task. */
-export const BEFORE_REPLY_INDEX = "DROP INDEX messages_by_from_task;";
+export const BEFORE_REPLY_INDEX = `${BEFORE_FIRST_MESSAGES} DROP INDEX messages_by_from_task;`;
 /** No skill was shared between bots before its migration (`LIBRARY_MIGRATION`). */
 export const BEFORE_LIBRARY = `${BEFORE_REPLY_INDEX} DROP TABLE library_copies; DROP TABLE library_switches; DROP TABLE library_files; DROP TABLE library_versions; DROP TABLE library_skills;`;
 /** No device kept where it runs, nor the record that one ever connected, before migration 92. */
@@ -79,7 +85,7 @@ export const BEFORE_BOT_TOOLS = `${BEFORE_CONNECTIONS} ALTER TABLE bots DROP COL
 /** No skill a bot learned in a turn was kept before migration 64. */
 export const BEFORE_SKILL_CHANGES = `${BEFORE_BOT_TOOLS} DROP TABLE skill_changes;`;
 /** A record with only the latest migration undone. */
-export const BEFORE_LAST_MIGRATION = BEFORE_REPLY_INDEX;
+export const BEFORE_LAST_MIGRATION = BEFORE_FIRST_MESSAGES;
 /** Before migration 63, every hand-off belonged to a routine and used its time zone. */
 export const BEFORE_HANDOFFS_WITHOUT_ROUTINE = `${BEFORE_SKILL_CHANGES}
   DROP INDEX brief_handoffs_by_task;

@@ -3,6 +3,7 @@
 // clock: Ada's scripted agent messages Bo and stops on a usage limit, also while its call waits,
 // and the person has the run tried again. Bo answers when the test says.
 import { basename, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -266,8 +267,14 @@ async function engine() {
     /** Ada's run, held at its pause, and let go on from there. */
     paused: () => pauses.find(() => true),
     letGo: () => pauses.items[0]!(),
-    async restart() {
+    /** The engine starts again; `change` changes its record while it is closed. */
+    async restart(change?: (db: DatabaseSync) => void) {
       await close();
+      if (change) {
+        const db = new DatabaseSync(join(home, "record.sqlite"));
+        change(db);
+        db.close();
+      }
       await start();
       await follow();
     },
@@ -585,4 +592,26 @@ describe("a reply kept for a retry the archive cancels (#4311)", () => {
       expect(await e.replies()).toEqual([REPLY]);
     },
   );
+});
+
+describe("a retry and the most tasks one message leads to (#4407)", () => {
+  it("#4407: at the limit a retry still finds the task its first attempt started, which counts once, and starts no other", async () => {
+    const e = await engine();
+    const first = await e.send([ask("one", false), e.limited()]);
+    await e.ended(first);
+    await e.schedule(first);
+    // The message has started one task: as if it had started 29 more.
+    await e.restart((db) => {
+      const { changes } = db.prepare("UPDATE message_starts SET tasks = 30 WHERE tasks = 1").run();
+      expect(changes).toBe(1);
+    });
+    const retry = await e.reset(first, [
+      ask("one", false),
+      ask("two", false, "Which build fixed them?"),
+    ]);
+    await e.ended(retry);
+    const [before, found, other] = (await e.told()) as string[];
+    expect(found).toContain(before!.match(/task (\S+)/)![1]);
+    expect(other).toContain("This message has already started 30 tasks. Ask again to start more.");
+  });
 });

@@ -46,12 +46,16 @@ function exchange() {
     expect(result.receipt.status, `${kind}: ${result.receipt.error}`).toBe("accepted");
     return { ...result, at };
   };
+  /** The person's next message in a task, and the turn it begins. */
+  const go = (taskId: string) => {
+    commit("message.send", { taskId, text: "Go" });
+    const turnId = String(record.snapshot(taskId).turns.at(-1)?.id);
+    commit("turn.begin", { turnId });
+    return turnId;
+  };
   const source = (botId = "otto") => {
     const taskId = String(commit("task.create", { botId }).events[0]?.taskId);
-    commit("message.send", { taskId, text: "Go" });
-    const turnId = String(record.snapshot(taskId).turns[0]?.id);
-    commit("turn.begin", { turnId });
-    return { botId, taskId, turnId };
+    return { botId, taskId, turnId: go(taskId) };
   };
   /** What `from`'s turn asks `botId` with `tool`: the task it started and its first turn, running. */
   const ask = (
@@ -94,7 +98,7 @@ function exchange() {
     return (answered as { value: Exchange }).value;
   };
   const texts = (value: Exchange) => value.messages.map(({ botId, text }) => `${botId}: ${text}`);
-  return { path, record, commit, source, ask, say, end, answer, read, page, texts };
+  return { path, record, commit, go, source, ask, say, end, answer, read, page, texts };
 }
 
 describe("task.exchange", () => {
@@ -211,8 +215,14 @@ describe("task.exchange", () => {
   it("#4326: gives the newest page first and the ones before it from its place, each message once", () => {
     const e = exchange();
     const otto = e.source();
-    for (let i = 0; i < EXCHANGE_PAGE; i += 1)
+    for (let i = 0; i < EXCHANGE_PAGE; i += 1) {
+      // One message starts so many tasks at most, so the person says a few.
+      if (i > 0 && i % 20 === 0) {
+        e.end(otto.turnId);
+        otto.turnId = e.go(otto.taskId);
+      }
       e.answer(e.ask(otto, "fern", `ask ${i}`), `reply ${i}`);
+    }
     const newest = e.page(otto.taskId);
     expect(newest.messages).toHaveLength(EXCHANGE_PAGE);
     expect(newest.asked).toBe(EXCHANGE_PAGE);
