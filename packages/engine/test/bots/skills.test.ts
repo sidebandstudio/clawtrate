@@ -36,7 +36,7 @@ import {
   writeBotFile,
   type SkillCalls,
 } from "../../src/index.ts";
-
+import { readSkills } from "../../src/bots/learned.ts";
 import {
   BOT_FILE_MAX_BYTES,
   SKILL_LINES_A_TURN,
@@ -691,7 +691,10 @@ function runnerWith(skills: string[]) {
     resolveBot: async () => ({ folder, agent: "codex", instructions: "" }),
     live: new Live(),
     clock,
-    skills: { link: (botId) => linkBotSkills(root, botId) },
+    skills: {
+      link: (botId) => linkBotSkills(root, botId),
+      read: (botId) => readSkills(root, botId),
+    },
   });
   onTestFinished(() => runner.close());
   const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
@@ -717,7 +720,9 @@ function runnerWith(skills: string[]) {
       .messages.filter(
         (each) => each.line?.kind === "skill-left" || each.line?.kind === "skills-left",
       );
-  return { folder, turn, lines, clock };
+  const learned = () =>
+    record.snapshot(taskId).messages.filter((each) => each.line?.kind === "skill-learned");
+  return { folder, turn, lines, learned, clock };
 }
 
 describe("the turn runner and a bot's skills", () => {
@@ -777,6 +782,17 @@ describe("the turn runner and a bot's skills", () => {
     clock.advance(SESSION_IDLE_MS + 1);
     await turn();
     expect(lines()).toHaveLength(first.length + 2);
+  });
+
+  it("#4491: says in the task that a turn changed another file of a skill than its SKILL.md, and nothing of a skill it left alone", async () => {
+    const { folder, turn, learned } = runnerWith(["alpha", "beta"]);
+    writeFileSync(join(folder, "skills/alpha/read.sh"), "echo old\n");
+    await turn();
+    expect(learned()).toEqual([]);
+    await turn(() => writeFileSync(join(folder, "skills/alpha/read.sh"), "echo new\n"));
+    expect(learned().map((each) => each.text)).toEqual(["Updated the skill alpha"]);
+    await turn();
+    expect(learned()).toHaveLength(1);
   });
 
   it("cleans a name and a path with breaks and marks", () => {
