@@ -60,8 +60,11 @@ export const linkStateOf = (reason: string): RefusedLinkState | undefined =>
 /** A request's id, and how many times it went out: what its caller knows of where it is. */
 export type Went = { id: string | null; sends: number };
 
-/** A command the engine took: the sequence it reached and the ids it made, in order. */
-export type Committed = { sequence: number; made: string[] };
+/**
+ * A command the engine took: the sequence it reached, the ids it made, in order, and when it took
+ * it (`at`, none from an engine before it).
+ */
+export type Committed = { sequence: number; made: string[]; at?: number };
 
 type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
@@ -268,7 +271,8 @@ export function createRequests(prefix: string, support: () => Support = () => ({
         );
       }
       if (frame.t === "answer") return entry.resolve(frame.value);
-      entry.resolve({ sequence: frame.sequence, made: frame.made });
+      const { sequence, made, at } = frame;
+      entry.resolve(at === undefined ? { sequence, made } : { sequence, made, at });
     },
   };
 }

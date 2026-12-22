@@ -9,6 +9,8 @@ export const CONNECTION_CHANGED =
   "The connection changed since this screen was read, so nothing was sent. Look again, then try again.";
 /** The same refusal on the engine, where there is no gateway to name. */
 export const CHANGED_WHILE_CHOOSING = "This changed while you were choosing. Choose again.";
+/** A Create answered again under its id, as after a lost answer, whose bot was removed since. */
+export const MADE_THEN_REMOVED = "The bot was made, then removed.";
 /**
  * What the strip adds when bots and tasks couldn't be loaded and the gateway's last answer to
  * every read that failed was one it marks as passing (`answerKind`): only then is it true.

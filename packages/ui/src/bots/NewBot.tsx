@@ -13,6 +13,7 @@ import type {
 import {
   cleanJob,
   firstChoice,
+  MADE_THEN_REMOVED,
   MAX_BOT_JOB_CHARS,
   nameTaken,
   NEEDS_A_JOB,
@@ -67,6 +68,7 @@ import {
   CREATE,
   askLabel,
   CREATE_AND_ASK,
+  createRefusedWords,
   firstRequestAsk,
   keptAttempt,
   listedSince,
@@ -833,8 +835,9 @@ export function NewBot({
         else {
           const said = error instanceof Error ? error.message : String(error);
           // A name another bot has, by the list the app holds, is said under the name, which
-          // takes focus on its step. Anything else stays above Create, where it was pressed.
-          if (nameTaken(bots, "", sent.name)) {
+          // takes focus on its step. Anything else stays above Create, where it was pressed: a
+          // bot made, then removed, too, whatever bot has its name since.
+          if (!said.includes(MADE_THEN_REMOVED) && nameTaken(bots, "", sent.name)) {
             setNameRefused(said);
             setStep("look");
           } else setCreateRefused(said);
@@ -1562,9 +1565,7 @@ export function NewBot({
       <>
         {createRefused && !preparing && (
           <Note tone="danger" testId="create-not-sent">
-            <p>
-              Couldn&apos;t create {name}. {createRefused}
-            </p>
+            <p>{createRefusedWords(name, createRefused)}</p>
           </Note>
         )}
         {held && !preparing && !finishing && (

@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { endingOf } from "../../ui/src/live.ts";
 import { ONE_ANSWER, TASK_COMMANDS } from "../src/commands/tasks.ts";
 import type { Viewer } from "../src/session.ts";
-import { bot, engine, peer, until } from "./engine.ts";
+import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
 const reply = (transcript: Transcript | undefined, text: string) =>
   transcript?.items.filter(
@@ -235,5 +235,41 @@ describe("chat on the engine", () => {
     expect(after.transcripts[second]).toBe(before.transcripts[second]);
     // An item that did not change keeps its object too.
     expect(after.transcripts[first]?.items[0]).toBe(before.transcripts[first]?.items[0]);
+  });
+});
+
+describe("a chat held open out of sight", () => {
+  /** Ada's main chat held as `opens` opens it, its first request sent there and answered. */
+  async function answered(opens: (me: Peer, key: string) => Promise<void>) {
+    const { address } = await engine([[{ type: "say", pieces: ["On it."] }]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await until(me.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.isMain),
+    );
+    await opens(me, key);
+    await me.apply({
+      type: "sendMessage",
+      key,
+      text: "Plan my week.",
+      mode: "auto",
+      attachmentIds: [],
+    });
+    return until(me.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => task.key === key && task.status === "done"),
+    );
+  }
+
+  it("#4268: a reply in a chat only held, as a new bot's is until its first request goes, is left unread", async () => {
+    const held = await answered((me, key) => me.apply({ type: "openSession", key, preview: true }));
+    expect(held.unread).toBe(true);
+  });
+
+  it("#4268: a held chat the window opens as its own counts as read, as an open one does (the control)", async () => {
+    const shown = await answered(async (me, key) => {
+      await me.apply({ type: "openSession", key, preview: true });
+      await me.apply({ type: "openSession", key });
+    });
+    expect(shown.unread).toBe(false);
   });
 });

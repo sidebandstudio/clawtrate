@@ -260,6 +260,7 @@ describe("taking a queued message back", () => {
       committed: true,
       sequence: expect.any(Number),
       made: [],
+      at: expect.any(Number),
     });
     expect(e.message(queued)).toBeUndefined();
     expect(e.turnOf(queued)).toBeUndefined();
