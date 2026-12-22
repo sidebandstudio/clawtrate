@@ -1027,9 +1027,13 @@ export function RemoveSheet({
     setAgain(press);
     setFailed(result);
   };
+  // What runs, before a press is sent. Not once a removal failed: its answer can come before the
+  // word that it ended, and the host turns the press away itself while another change runs.
+  const held = () => (failed === null ? why.current : null);
   const remove = () => {
     if (busy) return;
-    if (why.current !== null) return setRefused(why.current);
+    const running = held();
+    if (running !== null) return setRefused(running);
     setRefused(null);
     setBusy(true);
     if (!ssh) {
@@ -1060,7 +1064,6 @@ export function RemoveSheet({
   };
   const forget = () => {
     if (busy) return;
-    if (why.current !== null) return setRefused(why.current);
     setRefused(null);
     setBusy(true);
     bridge.invoke({ type: "machineForget", ...which }).then(
