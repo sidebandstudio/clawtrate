@@ -33,7 +33,8 @@
 //   effort or speed is applied to the live session with `setModel` and `applyFlagSettings`.
 // - mcpServers with mcpServersDelivery "initialize": the bot's tool server, sent in the start
 //   request over Claude Code's standard input, so its token is never in the program's arguments
-//   or environment, and the first prompt waits until Claude Code has taken the server.
+//   or environment, and the first prompt waits until Claude Code has taken the server. Its
+//   `timeout` is this server's alone: a call that waits for a person outlasts Claude Code's own.
 //
 // A task's name is asked of the same `claude` in one print-mode call (`claudeNameCall`), run
 // directly rather than through the SDK: the session's environment as given, the small model at
@@ -71,7 +72,7 @@ import type {
 import { askPrompt } from "../ask.ts";
 import { isProgram, programOnPath, ProgramNotFoundError } from "../find.ts";
 import { namePrompt, type ProgramCall } from "../name.ts";
-import { ENGINE_TICKET_ARGUMENT, TOOL_SERVER_NAME } from "../engine-tools.ts";
+import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 
 /**
  * Whether each call of the engine's own tool carries the engine's ticket from Claude Code, put in
@@ -325,6 +326,7 @@ export function queryOptions(
               type: "http",
               url: server.url,
               headers: { Authorization: `Bearer ${server.bearerToken}` },
+              timeout: TOOL_CALL_LIMIT_MS,
             },
           },
           mcpServersDelivery: "initialize",
