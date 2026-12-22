@@ -348,21 +348,34 @@ const previewsRead = (page: Page) =>
     .toBe(0);
 
 /**
- * Bring a file's row to the middle of the transcript's view. A preview reads its file only while
- * on screen, drops a read it leaves before the answer, and moves the rows when it reads: so the
- * previews in view have read before the scroll and after it. A row moved past the edge would be
- * scrolled again by a press, and the transcript left somewhere else each time. A check that holds
- * the fixture's answers settles the row first, since a held read never finishes.
+ * Bring a file's row to the middle of the transcript's view, or to its foot with `block` "end", and
+ * leave it there. A preview reads its file only while on screen, drops a read it leaves before the
+ * answer, and moves the rows under it when it reads. So a preview above the row that reads after
+ * the scroll would leave the row lower, and the end further off, than one that read before it
+ * (#4262): the row is placed again once the previews in view have read, until it stays. A row
+ * moved past the edge would be scrolled again by a press, and the transcript left somewhere else
+ * each time. A check that holds the fixture's answers settles the row first, since a held read
+ * never finishes.
  */
-export async function settleRow(row: Locator): Promise<void> {
+export async function settleRow(row: Locator, block: "center" | "end" = "center"): Promise<void> {
   const page = row.page();
-  await previewsRead(page);
-  await row.evaluate((element) => element.scrollIntoView({ block: "center" }));
-  await previewsRead(page);
+  await expect
+    .poll(async () => {
+      await previewsRead(page);
+      return row.evaluate((element, to) => {
+        const top = element.getBoundingClientRect().top;
+        element.scrollIntoView({ block: to });
+        return Math.abs(element.getBoundingClientRect().top - top) < 1;
+      }, block);
+    })
+    .toBe(true);
 }
 
-export async function pressRowSettled(row: Locator): Promise<void> {
-  await settleRow(row);
+export async function pressRowSettled(
+  row: Locator,
+  block: "center" | "end" = "center",
+): Promise<void> {
+  await settleRow(row, block);
   await row.click();
 }
 
