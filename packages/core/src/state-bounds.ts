@@ -373,6 +373,8 @@ export const MAX_TASK_LINE_CHARS = 1_024;
 export const MAX_ASKING_ID_CHARS = 256;
 export const MAX_ASKING_PROMPT_CHARS = 512;
 export const MAX_ASKING_CALL_CHARS = 256;
+/** A task's open requests, as the engine lists them; the client keeps no longer list. */
+export const MAX_OPEN_REQUEST_IDS = 16;
 /** Connection and discovery messages, and the approve commands shown. */
 export const MAX_MESSAGE_LINE_CHARS = 2_048;
 /** The longest setup id or device id kept from the gateway. */
@@ -1602,6 +1604,9 @@ const task = flagged<Task>()({
       tool: text(MAX_ASKING_CALL_CHARS),
     }),
   }),
+  // The engine lists at most 16 and leaves the list out past it. Each id is told apart by the same
+  // digest as `asking.requestId`.
+  openRequests: list(MAX_OPEN_REQUEST_IDS, id(MAX_ASKING_ID_CHARS)),
   unreadMarker: NUMBER,
   context: object<TaskContext>()({ used: NUMBER, window: NUMBER, fresh: FLAG }),
   effort: NAME,
