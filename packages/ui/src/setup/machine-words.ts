@@ -193,7 +193,8 @@ export const unknownStop = (name: string): StopWords => ({
 /**
  * The desk's words for the result a run stopped at; `unknownStop`'s for a state the table has none
  * for. `tailscale`: the name is one ssh reaches over Tailscale. `added`: the machine is one already
- * added, connecting again.
+ * added, connecting again. `name`: what the machine is called here; a command, and a line about the
+ * SSH settings, go by the name ssh knows (`run.name`).
  */
 export function stopWords(
   run: MachineRun,
@@ -201,10 +202,10 @@ export function stopWords(
   here: string,
   tailscale: boolean,
   added = false,
+  name = run.name,
 ): StopWords {
-  const { name } = run;
   const { call, result } = stop;
-  const ssh = { command: `ssh ${name}` };
+  const ssh = { command: `ssh ${run.name}` };
   const tryAgain = { button: "tryAgain" } as const;
   const notRunning = W.notRunningTitle(name);
   switch (result.state) {
@@ -217,7 +218,7 @@ export function stopWords(
     case "host-unknown": {
       const runOnce = (result as { runOnce?: unknown }).runOnce;
       return {
-        title: W.hostUnknown(name),
+        title: W.hostUnknown(run.name),
         line: [W.hostUnknownLine],
         ...(typeof runOnce === "string" ? { code: runOnce } : {}),
         ...tryAgain,
@@ -226,7 +227,7 @@ export function stopWords(
     case "sign-in-failed":
       return { title: W.signInFailed(name), line: [W.check, ssh, W.worksThen], ...tryAgain };
     case "unreachable": {
-      const online = added ? W.checkOn(name) : W.checkOnline(name);
+      const online = added ? W.checkOn(name) : W.checkOnline(run.name);
       return {
         title: W.unreachable(name),
         line: [tailscale ? W.checkTailscale(name) : online, " ", W.thenTryAgain],
@@ -238,8 +239,8 @@ export function stopWords(
     case "key-not-kept":
       return {
         title: W.keyNotKept(name),
-        line: [W.keyNotKeptLine(name)],
-        info: [W.keyNotKeptInfo(name)],
+        line: [W.keyNotKeptLine(run.name)],
+        info: [W.keyNotKeptInfo(run.name)],
         ...tryAgain,
       };
     case "unsupported-system":
@@ -248,7 +249,7 @@ export function stopWords(
       return {
         title: W.lookFailed(name),
         line: [W.pressTryAgain],
-        info: [W.lookFailedInfo(name), { command: `ssh ${name} true` }, W.printsNothing],
+        info: [W.lookFailedInfo(name), { command: `ssh ${run.name} true` }, W.printsNothing],
         ...tryAgain,
       };
     case "no-download":
@@ -345,6 +346,9 @@ export const MACHINES_WORDS = {
     `Your phone can't reach ${name} yet. Check that Tailscale is on and signed in on ${name}, then press Try again.`,
   phoneFailed: "Couldn't make a code for your phone. Press Try again.",
   details: "Details",
+  /** What another computer is called here, with Rename; and its own name under one of the person's. */
+  nameRow: "Name",
+  ownName: (name: string) => `Its own name is ${name}.`,
   endedLine: "It was removed there, or went unused for 30 days.",
   connectAgain: "Connect again",
   /** Tailscale holds the connection for a check in the browser; the check ended unanswered. */

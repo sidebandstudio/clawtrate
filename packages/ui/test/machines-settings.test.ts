@@ -104,6 +104,7 @@ function page(connection: ConnectionState, shown: Machine = machine(connection))
         onConnectAgain: () => {},
         onInstall: () => {},
         onTurnedAway: () => {},
+        onGone: () => {},
         onClose: () => {},
         phoneAsk: 0,
         onPhoneAsked: () => {},
@@ -597,7 +598,7 @@ describe("#3973: several computers over SSH", () => {
 
 describe("#4082: removing any computer", () => {
   /** The Remove sheet for `homelab`, not in use, opened on the host's last `removal`. */
-  const sheet = (removal: MachineResult | null) =>
+  const sheet = (removal: MachineResult | null, names: Partial<Machine> = {}) =>
     renderToStaticMarkup(
       createElement(BridgeProvider, {
         bridge: {
@@ -608,7 +609,14 @@ describe("#4082: removing any computer", () => {
           invoke: () => new Promise(() => {}),
         } as unknown as ClawtrateBridge,
         children: createElement(RemoveSheet, {
-          machine: { kind: "ssh", name: "homelab", current: false, how: "ssh", state: "ended" },
+          machine: {
+            kind: "ssh",
+            name: "homelab",
+            current: false,
+            how: "ssh",
+            state: "ended",
+            ...names,
+          },
           here: "this Mac",
           removal,
           onRemoved() {},
@@ -631,6 +639,124 @@ describe("#4082: removing any computer", () => {
     expect(sheet({ state: "remove-failed", at: "service" } as MachineResult)).toContain(
       "Only remove it from this Mac",
     );
+  });
+
+  it("#4178: the question, and its failure, show the person's name for the computer with its short code, and its own name", () => {
+    const own = "Its own name is homelab.";
+    const names = { name: "Den · 3F9A", ownName: "homelab", called: "Den" };
+    const asked = sheet(null, names);
+    expect(asked).toContain("Den · 3F9A");
+    expect(asked).toContain(own);
+    // Read out with the question.
+    expect(asked).toContain('aria-describedby="machine-remove-own machine-remove-line"');
+    const failed = sheet({ state: "save-failed" }, names);
+    expect(failed).toContain("Den · 3F9A is still on it.");
+    expect(failed).toContain(own);
+    // Under its own name there is nothing more to say.
+    expect(sheet(null, { ownName: "homelab" })).not.toContain("Its own name is");
+  });
+});
+
+describe("#4178: a name of the person's own for another computer", () => {
+  /** This Mac in use, with homelab over SSH beside it, as the host lists it under `names`. */
+  const listed = (names: Partial<BotHome>, entry: object = {}) => {
+    const home = (id: string, name: string, kind: "here" | "ssh"): BotHome => ({
+      id,
+      name,
+      kind,
+      current: kind === "here",
+      connected: true,
+      gatewayId: id,
+      bots: [],
+      tasksByBot: {},
+    });
+    const name = names.name ?? "homelab";
+    const state = { name, current: false, revoked: false, removal: null, ...entry };
+    const connection: ConnectionState = {
+      ...base,
+      machine: {
+        kept: state,
+        list: [{ ...state, id: "home-homelab", target: "homelab" }],
+        run: null,
+      },
+    };
+    const homes = [
+      home("home-here", "this Mac", "here"),
+      { ...home("home-homelab", "homelab", "ssh"), ownName: "homelab", ...names },
+    ];
+    return { connection, machines: machinesOf(connection, [], undefined, homes) };
+  };
+  const ssh = (machines: Machine[]) => machines.find((each) => each.kind === "ssh")!;
+
+  it("#4178: the Name row shows its own name, and the person's with its own name under it", () => {
+    const own = listed({});
+    const before = page(own.connection, ssh(own.machines));
+    expect(before).toContain(">Name</span><small>homelab</small>");
+    expect(before).toContain('aria-label="Rename homelab"');
+    expect(before).not.toContain("Its own name is");
+    const den = listed({ name: "Den · 3F9A", called: "Den" });
+    const after = page(den.connection, ssh(den.machines));
+    expect(after.replaceAll(/ id="[^"]*"/g, "")).toContain(
+      ">Name</span><small>Den</small><small>Its own name is homelab.</small>",
+    );
+    expect(after).toContain('aria-label="Rename Den · 3F9A"');
+  });
+
+  it("#4178: one listed past what the window is told of is still set up again by its SSH name", () => {
+    const { connection } = listed({});
+    const { list: _, ...machine } = connection.machine!;
+    const home: BotHome = {
+      id: "home-homelab",
+      name: "Den",
+      ownName: "homelab",
+      called: "Den",
+      kind: "ssh",
+      current: false,
+      connected: false,
+      gatewayId: null,
+      bots: [],
+      tasksByBot: {},
+    };
+    const machines = machinesOf({ ...connection, machine: { ...machine, kept: null } }, [], "", [
+      home,
+    ]);
+    expect(ssh(machines)).toMatchObject({ name: "Den", target: "homelab" });
+  });
+
+  it("#4178: this Mac has no Name row", () => {
+    const { connection, machines } = listed({});
+    const here = machines.find((each) => each.kind === "here")!;
+    expect(page(connection, here)).not.toContain('data-testid="computer-name"');
+  });
+
+  it("#4178: why Connect again failed names it by the person's name, and its command by the SSH name", () => {
+    const { connection, machines } = listed(
+      { name: "Den", called: "Den", connected: false, ended: true },
+      { revoked: true, failed: { state: "sign-in-failed" } },
+    );
+    const html = page(connection, ssh(machines));
+    expect(html).toContain("Den");
+    expect(html).toContain("<code>ssh homelab</code>");
+    expect(html).not.toContain("ssh Den");
+  });
+
+  it.each<[string, object, string]>([
+    [
+      "SSH settings, for an unknown host key",
+      { state: "host-unknown", runOnce: "ssh homelab" },
+      "homelab isn't one of your known SSH hosts yet.",
+    ],
+    [
+      "own choice, for one not reached",
+      { state: "unreachable" },
+      "Check that Den is on and online.",
+    ],
+  ])("#4178: why Connect again failed says the name of the person's %s", (_, failed, line) => {
+    const { connection, machines } = listed(
+      { name: "Den", called: "Den", connected: false, ended: true },
+      { revoked: true, failed },
+    );
+    expect(page(connection, ssh(machines))).toContain(line);
   });
 });
 

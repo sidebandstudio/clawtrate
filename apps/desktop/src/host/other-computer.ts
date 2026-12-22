@@ -76,6 +76,8 @@ export type KeptComputer = {
   device: PairedDevice;
   /** The name its engine reported, once it has. */
   name: string | null;
+  /** The person's own name for it, shown in place of that one. */
+  called?: string;
   current: boolean;
   engineId?: string;
   /** Its bot home's id, once a new code took an ended session's place; else its pairing's. */
@@ -103,6 +105,7 @@ const isKept = (value: unknown): value is KeptComputer => {
     typeof kept.device?.id === "string" &&
     typeof kept.device.token === "string" &&
     (kept.name === null || typeof kept.name === "string") &&
+    (kept.called === undefined || typeof kept.called === "string") &&
     (kept.engineId === undefined || typeof kept.engineId === "string") &&
     (kept.id === undefined || typeof kept.id === "string") &&
     typeof kept.current === "boolean"
@@ -499,6 +502,19 @@ export const REMOVED: MachineResult = { state: "removed" };
 export const BUSY: MachineResult = { state: "busy" };
 export const NOT_FOUND: MachineResult = { state: "not-found" };
 export const SAVE_FAILED: MachineResult = { state: "save-failed" };
+export const RENAMED: MachineResult = { state: "renamed" };
+
+/** `kept` with the person's own name for it: `name`, or none when that is null or its own (`own`). */
+export function calledBy<T extends { called?: string }>(
+  kept: T,
+  name: string | null,
+  own: string,
+): T {
+  const next = { ...kept };
+  if (name === null || name === own) delete next.called;
+  else next.called = name;
+  return next;
+}
 
 /** What a setup code answers while another change runs: `homeId`, the page it was pasted on. */
 export const codeBusy = (name: string, homeId: string | undefined): OtherComputerAnswer =>
@@ -540,6 +556,12 @@ export type OtherComputerRuntime = EngineHostRuntime & {
    * while another change runs; `not-found`; or `save-failed`, with nothing changed.
    */
   forget(homeId?: string): Promise<MachineResult>;
+  /**
+   * Calls the computer `homeId` `name` here, or by its own name again (null, or that name): nothing
+   * of it is told to that computer. `renamed`; `not-found`; or `save-failed`, with nothing changed.
+   * It holds no other change back, and takes its turn among the writes.
+   */
+  rename(homeId: string, name: string | null): Promise<MachineResult>;
   useBotHome(homeId: string): boolean;
   retryBotHome(homeId: string): Promise<void>;
   readonly local: EngineClient;
@@ -632,7 +654,8 @@ export async function withOtherComputer(
     focused ??
     (last !== null && !ended(last) ? last : [...remotes.values()].find((each) => !ended(each))) ??
     null;
-  const nameOf = ({ kept }: Remote) => kept.name || computerOf(kept.host);
+  const ownName = (kept: KeptComputer) => kept.name || computerOf(kept.host);
+  const nameOf = ({ kept }: Remote) => kept.called ?? ownName(kept);
   const load = async () => {
     const saved = await kept$.load();
     if (!saved) return [];
@@ -755,11 +778,13 @@ export async function withOtherComputer(
       botHomes.push({
         ...botHome(
           remote.id,
-          remote.kept.name || "Other computer",
+          remote.kept.called ?? (remote.kept.name || "Other computer"),
           "code",
           remote === focused,
           own,
         ),
+        ownName: ownName(remote.kept),
+        ...(remote.kept.called !== undefined && { called: remote.kept.called }),
         ...(gone && { ended: true as const }),
       });
     }
@@ -890,11 +915,16 @@ export async function withOtherComputer(
         gatewayId &&
         (gatewayId !== remote.kept.engineId || (gatewayName && gatewayName !== remote.kept.name))
       ) {
-        const said = { engineId: gatewayId, name: gatewayName || remote.kept.name };
-        remote.kept = { ...remote.kept, ...said };
-        void keep((list) =>
-          list.map((each) => (isOf(remote)(each) ? { ...each, ...said } : each)),
-        ).catch(() => {});
+        const named = { engineId: gatewayId, name: gatewayName || remote.kept.name };
+        // A name of the person's that is its own now is none.
+        const said = (kept: KeptComputer) => {
+          const next = { ...kept, ...named };
+          return calledBy(next, next.called ?? null, ownName(next));
+        };
+        remote.kept = said(remote.kept);
+        void keep((list) => list.map((each) => (isOf(remote)(each) ? said(each) : each))).catch(
+          () => {},
+        );
       }
       refresh();
     });
@@ -922,7 +952,8 @@ export async function withOtherComputer(
       const saved = (await load().catch(() => [])).find(
         (item) => item.device.id === kept.device.id,
       );
-      if (remotes.get(id) !== remote || remote.kept !== kept || ended(remote)) return;
+      // Its name may have changed meanwhile, never its session.
+      if (remotes.get(id) !== remote || remote.kept.device !== kept.device || ended(remote)) return;
       if (
         code === PAIR_CODE_REFUSED ||
         code === DEVICE_NAME_INVALID ||
@@ -1134,6 +1165,8 @@ export async function withOtherComputer(
         const old = before === null ? undefined : list.find(isOf(before));
         // The computer in use stays in use: a fresh code for it, as its ended card asks, is it.
         wasCurrent = (old?.current ?? false) || (before !== null && focused === before);
+        // The same computer keeps the person's name for it, as it is now.
+        if (old?.called !== undefined) kept.called = old.called;
         const mine = { ...kept, current: wasCurrent };
         return old === undefined
           ? [...list, mine]
@@ -1337,6 +1370,27 @@ export async function withOtherComputer(
         true,
       );
       return (await forgetting) ?? BUSY;
+    },
+    async rename(homeId, name) {
+      if (closed || !remotes.has(homeId)) return NOT_FOUND;
+      let found = false;
+      const change = (each: KeptComputer) => calledBy(each, name, ownName(each));
+      try {
+        await keep((list) =>
+          list.map((each) => {
+            if (idOf(each) !== homeId) return each;
+            found = true;
+            return change(each);
+          }),
+        );
+      } catch {
+        return SAVE_FAILED;
+      }
+      const remote = remotes.get(homeId);
+      if (!found || remote === undefined) return NOT_FOUND;
+      remote.kept = change(remote.kept);
+      refresh();
+      return RENAMED;
     },
     written,
     atLaunch,

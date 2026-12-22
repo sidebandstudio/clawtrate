@@ -25,7 +25,7 @@ export type MachineCall = "reach" | "look" | "install" | "keepRunning" | "connec
 
 /** Adding a machine, or connecting it again: the latest run, until the next one starts. */
 export type MachineRun = {
-  /** The machine, by the name the person gave. */
+  /** The machine, by the name `ssh` reaches it by. */
   name: string;
   /** The step shown (the package's `StepId`): `connected`, `installing`, `keep-running`, `connect`. */
   step: string;
@@ -41,7 +41,7 @@ export type MachineRun = {
 
 /** The machine kept here. */
 export type KeptMachineState = {
-  /** By the name the person gave. */
+  /** What it is called here: the person's own name for it, else the name `ssh` reaches it by. */
   name: string;
   /** While the app works with its bots. */
   current: boolean;
@@ -93,7 +93,7 @@ export type MachineState = {
 export const COMPUTERS_BUSY = "A computer is being added or removed. Try again when that's done.";
 
 /**
- * Tailscale holds the try under way, on the machine `name`, for a check the person makes in the
+ * Tailscale holds the try under way, on the machine called `name` here, for a check the person makes in the
  * browser (`waiting`), or that try ended with the check unanswered (`ended`) until the next try.
  * The window's prompt opens by itself once for each `key`: the wait, for tries by themselves, or
  * the try, for Add and Connect again. Its page stays with the desktop host, which opens it on

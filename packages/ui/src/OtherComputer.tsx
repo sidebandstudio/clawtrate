@@ -10,10 +10,12 @@ import {
   type AvatarVariation,
   type BridgeCommand,
   type ChatLinkDelivery,
+  type ClawtrateState,
   type ConnectionState,
   type DiscoveryState,
   type KeptMachineEntry,
   type MachineCheck,
+  type MachineRun,
   type MachineWait,
   type OtherComputer,
   type OtherComputerAnswer,
@@ -253,6 +255,7 @@ export type UnreachedWords = {
 /**
  * What the card says when the other machine in use is unreached: why the host stopped trying, by
  * what it found; null for an ended session or another version, which have screens of their own.
+ * `ssh` and its settings know the machine by its `host`, whatever it is called here.
  */
 export function unreachedWords(connection: ConnectionState): UnreachedWords | null {
   const other = connection.otherComputer;
@@ -269,16 +272,16 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
       };
     case "host-unknown":
       return {
-        title: MACHINE_WORDS.hostUnknown(name),
+        title: MACHINE_WORDS.hostUnknown(host),
         line: [MACHINE_WORDS.hostUnknownLine],
         code: gaveUp.runOnce,
       };
     case "key-not-kept":
-      return { title: MACHINE_WORDS.keyNotKept(name), line: [MACHINE_WORDS.keyNotKeptLine(name)] };
+      return { title: MACHINE_WORDS.keyNotKept(name), line: [MACHINE_WORDS.keyNotKeptLine(host)] };
     case "sign-in-failed":
       return {
         title: MACHINE_WORDS.signInFailed(name),
-        line: [MACHINE_WORDS.check, { command: `ssh ${name}` }, MACHINE_WORDS.worksThen],
+        line: [MACHINE_WORDS.check, { command: `ssh ${host}` }, MACHINE_WORDS.worksThen],
       };
   }
   const code = connection.error?.code;
@@ -660,7 +663,7 @@ type Again = {
 /** `entry`: that computer's; `here`: this one, as the app says it. */
 export function againOf(
   connection: ConnectionState,
-  entry: Pick<KeptMachineEntry, "target" | "trying" | "failed"> | undefined,
+  entry: Pick<KeptMachineEntry, "name" | "target" | "trying" | "failed"> | undefined,
   here: string,
   tailscale = entry !== undefined && isTailscaleHost(entry.target),
 ): Again {
@@ -680,6 +683,7 @@ export function againOf(
             here,
             tailscale,
             true,
+            entry.name,
           ),
   };
 }
@@ -770,7 +774,8 @@ export function useHeldPress({
   );
   return (event: ReactMouseEvent) => {
     const button = event.target instanceof Element ? event.target.closest("button") : null;
-    if (button !== null) pressed.current = button;
+    // A name's own buttons (Rename, Save) keep the keyboard's place themselves.
+    if (button !== null && !button.closest(".pd-acts")) pressed.current = button;
   };
 }
 
@@ -785,6 +790,32 @@ export function ownCheck(connection: ConnectionState): MachineCheck | null {
   const used = machine.list?.find((each) => each.current);
   if (used !== undefined) return used.check ?? null;
   return machine.check?.name === machine.kept.name ? machine.check : null;
+}
+
+/**
+ * The finished setup of the machine over SSH in use, if it is the latest run: a run goes by the
+ * name ssh knows, whatever the machine is called here.
+ */
+export function addedInUse({ machine }: ConnectionState): MachineRun | null {
+  if (machine?.kept?.current !== true || machine.run?.status !== "done") return null;
+  const target = machine.list?.find((each) => each.current)?.target ?? machine.kept.name;
+  return machine.run.name === target ? machine.run : null;
+}
+
+/**
+ * Whether the window shows the machine over SSH in use. Until that machine's client is up, the
+ * window shows this computer's engine: told apart by id, as both may be called the same. A host
+ * that gives no ids says it by name.
+ */
+export function onSavedMachine({
+  botHomeId,
+  connection: { machine, computer },
+}: Pick<ClawtrateState, "botHomeId" | "connection">): boolean {
+  if (machine?.kept?.current !== true) return false;
+  const id = machine.list?.find((each) => each.current)?.id;
+  return id === undefined || botHomeId === undefined
+    ? machine.kept.name === computer
+    : id === botHomeId;
 }
 
 /** The listed computer a sheet's code is for, whose session there ended: its home's id and name. */
@@ -1288,9 +1319,12 @@ export function WaitCard({
   connection,
   restarting = false,
   check,
+  nameRow,
 }: {
   connection: ConnectionState;
   restarting?: boolean;
+  /** Its Name row, on its page. */
+  nameRow?: ReactNode;
   /** The check of the computer in use, in place of the window's (`ownCheck`). */
   check?: MachineCheck | null;
 }) {
@@ -1339,6 +1373,7 @@ export function WaitCard({
           <CommandLine command={unreached.code} label="Copy command" />
         </div>
       )}
+      {nameRow}
     </div>
   );
 }
@@ -1443,6 +1478,7 @@ export function EndedCard({
   tailscale,
   onAgain,
   onInstall,
+  nameRow,
 }: {
   other: Pick<OtherComputer, "name" | "here">;
   cover?: boolean;
@@ -1457,6 +1493,8 @@ export function EndedCard({
   onAgain?: () => void;
   /** Sets it up again, once Clawtrate isn't there any more; the cover opens its page. */
   onInstall?: (() => void) | undefined;
+  /** Its Name row, on its page. */
+  nameRow?: ReactNode;
 }) {
   const [announcer, announce] = useAnnouncer();
   const { main, title } = useFocusOnShow(cover, announce);
@@ -1565,6 +1603,7 @@ export function EndedCard({
           {why}
         </p>
       )}
+      {nameRow}
       {cover && announcer}
     </div>
   );

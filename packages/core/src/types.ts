@@ -1636,7 +1636,12 @@ export type DiscoveryState = {
 /** A machine's sidebar. Only the focused engine supplies the rest of the window's state. */
 export type BotHome = {
   id: string;
+  /** What it is called here: `called`, else its own name, with a short code when two share one. */
   name: string;
+  /** Another computer's own name: the one `ssh` reaches it by, or the one its engine says. */
+  ownName?: string;
+  /** The name the person gave it here, while they have one for it. */
+  called?: string;
   kind?: "here" | "code" | "ssh";
   current: boolean;
   connected: boolean;

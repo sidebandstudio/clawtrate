@@ -40,4 +40,12 @@ describe("the rail's actions through the client", () => {
     ])
       expect(parseBridgeCommand(command)).toEqual(command);
   });
+
+  it("#4178: the bridge takes one line of up to 60 characters as a computer's name, or none", () => {
+    const command = (name: unknown) => ({ type: "otherComputerRename", homeId: "home-1", name });
+    for (const name of ["Den", "x".repeat(60), null])
+      expect(parseBridgeCommand(command(name))).toEqual(command(name));
+    for (const name of ["", "   ", "two\nlines", "x".repeat(61), 5, undefined])
+      expect(() => parseBridgeCommand(command(name))).toThrow("That name can't be used.");
+  });
 });

@@ -231,6 +231,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         page,
         {
           status: "reconnecting",
+          // Over SSH the host is the name `ssh` takes, and the words say that one.
+          otherComputer: { name: "studio", host: "studio", current: true, here: "this Mac" },
           wait: { ...wait(2_000, 1), gaveUp: { why: "host-unknown", runOnce: "ssh studio" } },
         },
         false,
