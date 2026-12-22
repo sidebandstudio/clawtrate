@@ -134,6 +134,27 @@ export function retriedTurns(state: StateView, turn: Turn): string[] {
   return earlier;
 }
 
+/** The turns the task's running turn retries, oldest first, then that turn; none with none running. */
+export function attempts(state: StateView, taskId: string): string[] {
+  const turn = state.runningTurn(taskId);
+  return turn === undefined ? [] : [...retriedTurns(state, turn), turn.id];
+}
+
+/**
+ * `made`, but nothing from before a later attempt of the task's running turn that the person spoke
+ * in: they may have asked for it again.
+ */
+export function unlessSpoken<T>(
+  taskId: string,
+  made: (state: StateView, turnId: string) => readonly T[],
+): (state: StateView, turnId: string) => readonly T[] {
+  return (state, turnId) => {
+    const turns = attempts(state, taskId);
+    const later = turns.slice(turns.indexOf(turnId) + 1);
+    return later.some((id) => state.personSpokeIn(id)) ? [] : made(state, turnId);
+  };
+}
+
 /**
  * What an earlier attempt of the task's running turn made already, when that turn retries one
  * stopped on a usage limit: the first `made` gives for the turns it retries, oldest first, that no

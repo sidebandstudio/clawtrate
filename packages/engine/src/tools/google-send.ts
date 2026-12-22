@@ -21,12 +21,13 @@ import type { StateView } from "../types.ts";
 import type { AgentRequest, MailSend, MailState } from "../wire/frames.ts";
 import { wordsMayUse } from "../turns/speaker.ts";
 import {
+  attempts,
   defineTool,
   madeBefore,
   refuse,
-  retriedTurns,
   runningTurn,
   ToolRefusal,
+  unlessSpoken,
   type ToolContext,
 } from "./tool.ts";
 
@@ -230,25 +231,16 @@ export function sendGmail(use: GoogleUse) {
                   outcomes.includes(outcomeOf(card)!) &&
                   wordsOf(card.action!.mail!) === wordsOf(email),
               );
-        /** The turns the running one retries, oldest first, then the running one. */
-        const attempts = (state: StateView): string[] => {
-          const turn = state.runningTurn(taskId);
-          return turn ? [...retriedTurns(state, turn), turn.id] : [];
-        };
         /** The running turn, when it or one it retries asked for this email with that outcome. */
         const askedIn = (...outcomes: MailState[]) =>
           record.view((state) => {
-            const turns = attempts(state);
+            const turns = attempts(state, taskId);
             return turns.some((id) => asked(...outcomes)(state, id).length > 0)
               ? turns.at(-1)
               : undefined;
           });
         /** As `asked`, but none from before a later attempt the person spoke in. */
-        const stands = (outcome: MailState) => (state: StateView, turn: string) => {
-          const turns = attempts(state);
-          const later = turns.slice(turns.indexOf(turn) + 1);
-          return later.some((id) => state.personSpokeIn(id)) ? [] : asked(outcome)(state, turn);
-        };
+        const stands = (outcome: MailState) => unlessSpoken(taskId, asked(outcome));
         const during = askedIn("sending");
         if (during !== undefined) {
           await outcome(context, () => askedIn("sending") === undefined);

@@ -429,6 +429,17 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
   },
 
   /**
+   * The engine's own mark that a draft's request goes to Gmail now, or of what Gmail said to it;
+   * never a client's command. Its receipt alone keeps it, under the id the tool gave it.
+   */
+  "draft.state"(_state, { payload }) {
+    const { state } = payload;
+    if (state !== "saving" && state !== "saved" && state !== "refused")
+      return { refused: "A draft has no such state." };
+    return { events: [], effects: [], made: [state] };
+  },
+
+  /**
    * At start, before any app is let in: an email the record holds as sending had its call end with
    * the process before Gmail's answer was recorded. It may have gone, so it is never sent again:
    * it ends as not confirmed. A card still waiting lost its call with the process, so nothing is

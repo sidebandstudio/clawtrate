@@ -160,7 +160,7 @@ export interface StateView
   messageBotReply(sourceTaskId: string, taskId: string): Message[];
   message(id: string): Message | undefined;
   /** The receipt kept for the command `commandId`, if one came. */
-  receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made"> | undefined;
+  receipt(commandId: string): Pick<Receipt, "kind" | "status" | "made" | "acceptedAt"> | undefined;
   /**
    * The ids an accepted `task.start` made, `[task, message, first turn]`, for the message it sent:
    * the one record of a started task's brief from before handoffs were kept.
@@ -288,9 +288,9 @@ export interface StateView
   request(turnId: string, id: string): AgentRequest | undefined;
   /**
    * Whether the person spoke in the turn since it began: a message of theirs its agent was given
-   * while it ran, or an answer to its question.
+   * while it ran, or an answer to its question. With `after`, only what came later than that time.
    */
-  personSpokeIn(turnId: string): boolean;
+  personSpokeIn(turnId: string, after?: number): boolean;
   /** The bot's open card asking to turn its Ask before changes off, in any of its tasks. */
   stopAskingCard(botId: string): AgentRequest | undefined;
   /** Whether the person said no to such a card in the task and hasn't written there since. */

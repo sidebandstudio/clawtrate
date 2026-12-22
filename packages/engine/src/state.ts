@@ -193,7 +193,8 @@ const SQL_MESSAGE_BOT_REPLY = `SELECT messages.* FROM handoffs
   WHERE handoffs.tool = 'message_bot' AND handoffs.source_task_id = ? AND handoffs.task_id = ?
     AND messages.role = 'bot' ORDER BY messages.ordinal`;
 const SQL_MESSAGE_BY_ID = "SELECT * FROM messages WHERE id = ?";
-const SQL_RECEIPT = "SELECT kind, status, made_json FROM receipts WHERE command_id = ?";
+const SQL_RECEIPT =
+  "SELECT kind, status, made_json, accepted_at FROM receipts WHERE command_id = ?";
 const SQL_START_OF = `SELECT made_json FROM receipts WHERE kind = 'task.start' AND status = 'accepted'
              AND json_extract(made_json, '$[1]') = ?`;
 const SQL_PERSON_WROTE = `SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`;
@@ -281,6 +282,7 @@ export function stateView(
             kind: String(row.kind),
             status: row.status === "refused" ? "refused" : "accepted",
             made: JSON.parse(String(row.made_json)) as string[],
+            acceptedAt: Number(row.accepted_at),
           };
     },
     startOf(messageId) {
