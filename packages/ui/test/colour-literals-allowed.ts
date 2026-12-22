@@ -158,6 +158,25 @@ export const ALLOWED: Record<string, Partial<Record<LiteralKind, AllowedLiterals
       },
     },
   },
+  "connections/connect.css": {
+    shadow: {
+      reason: "The line of Google's own button (logos/SOURCES.md), the same in every theme.",
+      literals: {
+        "#747775": 1,
+        "#c4c7c5": 1,
+      },
+    },
+    paint: {
+      reason:
+        "Google's own button (logos/SOURCES.md): its fill and its letters, the same in every theme, since its mark goes on white alone.",
+      literals: {
+        "#1f1f1f": 1,
+        "#5f6368": 1,
+        "#f2f2f2": 1,
+        "#ffffff": 2,
+      },
+    },
+  },
   "routines/routines.css": {
     paint: {
       reason: "A switch's knob: white in every theme, over the switch's own fill.",

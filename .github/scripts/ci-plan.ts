@@ -414,6 +414,7 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "apps/desktop/src/main/application-menu.ts",
   "apps/desktop/src/main/call-listen.ts",
   "apps/desktop/src/main/dictate.ts",
+  "apps/desktop/src/main/google-commands.ts",
   "apps/desktop/src/main/machine-commands.ts",
   "apps/desktop/src/main/notifications.ts",
   "apps/desktop/src/main/other-computer-commands.ts",
