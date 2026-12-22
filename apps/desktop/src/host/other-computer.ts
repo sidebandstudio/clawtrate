@@ -765,6 +765,7 @@ export function pairByCode(options: {
         return socket;
       },
       reconnect: false,
+      showsFiles: true,
       pair: { code, name: deviceName },
       onPaired: (device) => (paired = device),
     });
@@ -1135,6 +1136,7 @@ export async function withOtherComputer(
       open: (url) => open(url, remote.kept),
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
+      showsFiles: true,
       liveness: true,
     });
     const remote: Remote = {

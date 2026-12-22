@@ -1647,6 +1647,24 @@ describe("after a machine is removed", () => {
     expect(await at.move("claude")).toMatchObject({ ok: true });
   });
 
+  it("#1649: Get help on a bot on a machine says its program's sign-in there, and Check again has the machine look again", async () => {
+    const at = await movable();
+    expect(await at.move("claude")).toMatchObject({ ok: true });
+    const computer = async (payload: Frame = {}) => {
+      const { value } = await ask(at.me, "read", "help.check", { botId: at.botId, ...payload });
+      return (value as { bot: Frame }).bot.computer;
+    };
+    expect(await computer()).toEqual({ name: NAME, connected: true, program: "ready" });
+    // Signed out there since: opening says what the machine last said, Check again what it finds.
+    at.signedIn.claude = false;
+    expect(await computer()).toEqual({ name: NAME, connected: true, program: "ready" });
+    expect(await computer({ fresh: true })).toEqual({
+      name: NAME,
+      connected: true,
+      program: "not-signed-in",
+    });
+  });
+
   it("F-046: a message sent to a bot on a machine names the machine its turn is bound to", async () => {
     const at = await movable();
     expect(await at.move("claude")).toMatchObject({ ok: true });

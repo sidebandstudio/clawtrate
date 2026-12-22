@@ -66,6 +66,7 @@ import {
   type Folder,
   type ReadResult,
 } from "./files.ts";
+import { canReceive, receiveFiles, type ReceivedFile } from "./received.ts";
 import {
   agentSkillFiles,
   isEngineSkillEntry,
@@ -1147,6 +1148,19 @@ export function readBotBytes(root: string, id: string, path: string, max: number
     return read.bytes;
   });
 }
+
+/** Whether files another bot sends can be put in the bot's folder (`received.ts`). */
+export const botCanReceive = (root: string, id: string): boolean => canReceive(join(root, id));
+
+/** Puts the bot's copies of files another bot sent in its folder (`receiveFiles`). */
+export const receiveBotFiles = (
+  root: string,
+  id: string,
+  files: readonly ReceivedFile[],
+  given: boolean,
+  keep: (file: ReceivedFile, name: string) => void,
+): string[] =>
+  guard(label(id), () => receiveFiles(openBot(root, id, "read").folder, files, given, keep));
 
 /**
  * As `readBotBytes`, a piece of the file: up to `length` bytes from `offset`, with its size and

@@ -173,6 +173,8 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_ATTEMPT_ERROR_COUNT` 5: attempt errors
   - `MAX_BLOCKS_PER_ITEM` 300: blocks per history item (as many as a page holds)
   - `MAX_BOTS` 32: bots
+  - `MAX_BOT_MESSAGE_FILES` 10: files listed with one message between bots
+  - `MAX_BOT_MESSAGE_FILES_PER_TASK` 100: of those, listed across a task's messages to other bots, and again across those it received
   - `MAX_CLOSED_CARDS_PER_RUN` 8: closed cards per run
   - `MAX_COMMAND_ARGS` 16: arguments of each pending or settled approval
   - `MAX_CREATIONS` 8: unsettled creations
@@ -374,14 +376,14 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
 
 - **Budgets**, in JSON characters (base64 characters for files), one per line. `apps/desktop/test/documented-bounds.test.ts` computes every figure of the lists above from the code's constants, fails when a total passes its budget here, and prints all of them in its failure message and with `pnpm bounds`. Each line says where its figure comes from: a real limit, named as such, or today's figure plus headroom, with that figure and its date. A pull request changes a line here only when its total needs a bigger budget, and says on that line why.
 
-  - Step: 40,000, today's figure plus headroom: 26,383 on 2026-11-29
+  - Step: 45,000, today's figure plus headroom: 43,170 on 2026-12-22
   - Run without its steps: 200,000, today's figure plus headroom: 141,196 on 2026-11-29
-  - Run: 5,000,000, today's figure plus headroom: 3,518,348 on 2026-11-29
+  - Run: 6,000,000, today's figure plus headroom: 5,703,402 on 2026-12-22
   - Outgoing message: 150,000, today's figure plus headroom: 134,822 on 2026-12-15
   - Question card: 120,000, today's figure plus headroom: 81,509 on 2026-11-29
   - Approval card: 130,000, today's figure plus headroom: 88,109 on 2026-11-29
-  - Per task: 31,500,000, today's figure plus headroom: 31,012,612 on 2026-12-22
-  - State: 360,000,000, today's figure plus headroom: 351,746,592 on 2026-12-22
+  - Per task: 33,000,000, today's figure plus headroom: 32,099,508 on 2026-12-22
+  - State: 360,000,000, today's figure plus headroom: 356,775,920 on 2026-12-22
   - One viewer's snapshot: 500,000,000, a real limit: under the longest string the host's JavaScript can hold, 536,870,888 characters (`buffer.constants.MAX_STRING_LENGTH`): a snapshot is written to its socket as one string, and this leaves room for the message around it
   - Host: 1,680,000,000, today's figure plus headroom: 1,600,121,219 on 2026-12-20
 

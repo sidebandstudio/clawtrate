@@ -4,10 +4,12 @@
 // runner reports them, so nothing here waits on time.
 
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import type { EngineRecord } from "../src/index.ts";
+import { createBot, type EngineRecord } from "../src/index.ts";
 import type { StoredEvent } from "../src/types.ts";
 import { messageBot } from "../src/tools/message-bot.ts";
 import { messageTask } from "../src/tools/message-task.ts";
@@ -71,6 +73,8 @@ function retried() {
   /** The tasks the calls named while they still ran, in order (`tellStarted`). */
   const told: string[] = [];
   const botsRoot = tempDir("retry-asks-once-");
+  /** Called as a file's bytes are stored to be sent. */
+  let stored = (): void => undefined;
   /** Whether a call can wait: false once too many wait already. */
   let room = true;
   /** What Ada's call in `turnId` of `taskId` is given, ended with `signal`. */
@@ -87,7 +91,11 @@ function retried() {
       record,
       botsRoot,
       profile: botsRoot,
-      files: { hold: () => undefined, release: () => undefined } as unknown as ToolContext["files"],
+      taskFiles: botsRoot,
+      files: {
+        hold: () => stored(),
+        release: () => undefined,
+      } as unknown as ToolContext["files"],
       sweepFiles: () => undefined,
       signal,
       commit,
@@ -190,6 +198,18 @@ function retried() {
       other.exec(sql);
       other.close();
     },
+    /** Makes the folders of Ada and Bo, which files go between. */
+    folders: () => {
+      for (const [id, name] of [
+        ["ada", "Ada"],
+        ["bo", "Bo"],
+      ] as const) {
+        createBot(botsRoot, { id, name, agent: "codex", permissions: "full", at: 0 });
+      }
+    },
+    onStored: (then: () => void) => (stored = then),
+    /** Writes a file in Ada's folder. */
+    writeFile: (name: string, text: string) => writeFileSync(join(botsRoot, "ada", name), text),
     ok,
     call,
     refusal,
@@ -506,6 +526,95 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
     expect(e.started("cy")).toHaveLength(1);
     expect(other.startedTaskId).toBe(e.started("bo")[1]?.id);
     expect(toCy.startedTaskId).toBe(e.started("cy")[0]?.id);
+  });
+
+  it("#4325: a retry finds a message by its files too: the same ones go once, and another name, other bytes or none is a new message", async () => {
+    const e = retried();
+    e.folders();
+    e.writeFile("report.pdf", "%PDF one");
+    e.writeFile("copy.pdf", "%PDF one");
+    const a = e.ada();
+    const send = (turnId: string, files?: string[]) =>
+      e.call(a.taskId, turnId, messageBot, { bot: "Bo", message: ASK, ...(files && { files }) });
+    await send(a.turnId, ["report.pdf"]);
+    e.limit(a.turnId);
+    const retry = e.retry(a.turnId);
+    await send(retry);
+    await send(retry, ["copy.pdf"]);
+    expect(e.started("bo")).toHaveLength(3);
+    const [first] = e.started("bo");
+    expect(await send(retry, ["report.pdf"])).toEqual({ text: `Started task ${first!.id} of Bo.` });
+    expect(e.started("bo")).toHaveLength(3);
+    e.limit(retry);
+    e.writeFile("report.pdf", "%PDF two");
+    await send(e.retry(retry), ["report.pdf"]);
+    expect(e.started("bo")).toHaveLength(4);
+  });
+
+  it("#4325: a run stopped while a message's files are read again sends nothing", async () => {
+    const e = retried();
+    e.folders();
+    e.writeFile("report.pdf", "%PDF one");
+    const a = e.ada();
+    e.onStored(() => e.ok("turn.stop", { turnId: a.turnId }));
+    const sending = e.call(a.taskId, a.turnId, messageBot, {
+      bot: "Bo",
+      message: ASK,
+      files: ["report.pdf"],
+    });
+    await expect(sending).rejects.toThrow("This run was stopped or ended first. Nothing was sent.");
+    expect(e.started("bo")).toEqual([]);
+  });
+
+  it("#4325: a turn that started its five tasks keeps no bytes of a sixth's files, and a retry still finds the one it sent", async () => {
+    const e = retried();
+    e.folders();
+    e.writeFile("report.pdf", "%PDF one");
+    const a = e.ada();
+    let kept = 0;
+    e.onStored(() => void (kept += 1));
+    const send = (turnId: string, message: string) =>
+      e.call(a.taskId, turnId, messageBot, { bot: "Bo", message, files: ["report.pdf"] });
+    for (let n = 0; n < MAX_TASKS_PER_TURN; n++) await send(a.turnId, `${ASK} ${n}`);
+    expect(kept).toBe(MAX_TASKS_PER_TURN);
+    await expect(send(a.turnId, "One more.")).rejects.toThrow("already started or sent to 5 tasks");
+    expect(kept).toBe(MAX_TASKS_PER_TURN);
+    e.limit(a.turnId);
+    const retry = e.retry(a.turnId);
+    for (let n = 0; n < MAX_TASKS_PER_TURN; n++) await send(retry, `New ${n}`);
+    const [first] = e.started("bo");
+    expect(await send(retry, `${ASK} 0`)).toEqual({ text: `Started task ${first!.id} of Bo.` });
+  });
+
+  it("#4325: a bot's chat says its runs are used only when that alone stopped a message with files", async () => {
+    const e = retried();
+    e.folders();
+    e.writeFile("report.pdf", "%PDF one");
+    e.ok("task.main.check", {});
+    const a = e.ada();
+    const send = (turnId: string, file: string) =>
+      e.call(a.taskId, turnId, messageBot, { bot: "Bo", message: ASK, files: [file] });
+    const lines = () => {
+      const main = e.record().view((state) => state.mainTask("bo")!.id);
+      return e
+        .record()
+        .snapshot(main)
+        .messages.filter((message) => message.runsUsed !== undefined);
+    };
+    await send(a.turnId, "report.pdf");
+    e.ok("bot.update", { botId: "bo", runsADay: 1 });
+    e.limit(a.turnId);
+    const retry = e.retry(a.turnId);
+    // Sent before the runs were used, so nothing is stopped.
+    const [first] = e.started("bo");
+    expect(await send(retry, "report.pdf")).toEqual({ text: `Started task ${first!.id} of Bo.` });
+    expect(lines()).toEqual([]);
+    // Stopped by its file.
+    await expect(send(retry, "gone.pdf")).rejects.toThrow("gone.pdf isn't in your folder.");
+    expect(lines()).toEqual([]);
+    await expect(send(retry, "report.pdf")).rejects.toThrow("Bo has used its 1 run for today.");
+    expect(lines()).toHaveLength(1);
+    expect(e.started("bo")).toHaveLength(1);
   });
 
   it("#3863: two retries in a row find the one request the first turn made", async () => {

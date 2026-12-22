@@ -59,6 +59,7 @@ import { CUT_WORDS } from "../message-words.ts";
 import { typeWords } from "../work/artifact.ts";
 import { WorkLinksContext } from "../work/links.tsx";
 import { CardExchangeReader, type CardExchange } from "./exchange.ts";
+import { MessageFiles } from "./MessageFiles.tsx";
 import { cardDomId } from "./placement.ts";
 import {
   AgentMark,
@@ -234,7 +235,7 @@ export function BotMessageCardView({
         at={reply.at}
         text={reply.text}
         cut={reply.cut === true}
-        chips={<FileChips names={reply.files.map(({ name }) => name)} />}
+        chips={<MessageFiles taskKey={env.taskKey} files={reply.files} sentAt={reply.at} />}
       />
     );
   } else if (reading && key === "replied" && !card.reply) {
@@ -332,6 +333,13 @@ export function BotMessageCardView({
                 at={asked?.at ?? card.requestedAt}
                 text={text}
                 cut={asked ? asked.cut === true : card.textCut === true}
+                chips={
+                  <MessageFiles
+                    taskKey={env.taskKey}
+                    files={asked?.files ?? card.files}
+                    sentAt={asked?.at ?? card.requestedAt}
+                  />
+                }
               />
             )}
             {cameBack}
@@ -681,7 +689,19 @@ export function ReceivedCardView({
             <div className="exchange-text">{message.text}</div>
           </li>
         ) : (
-          <SentItem sender={sender} verb="sent" at={message.timestamp} text={message.text} />
+          <SentItem
+            sender={sender}
+            verb="sent"
+            at={message.timestamp}
+            text={message.text}
+            chips={
+              <MessageFiles
+                taskKey={env.taskKey}
+                files={message.files}
+                sentAt={message.timestamp}
+              />
+            }
+          />
         )}
         {state !== "queued" && state !== "working" && (
           <NoteItem lead={env.bot ? <Avatar bot={env.bot} /> : <span />} who={me}>
@@ -799,6 +819,7 @@ export function IncomingLine({ message }: { message: InterSessionMessage }) {
       </summary>
       <div className="card event-body">
         <div className="exchange-text">{message.text}</div>
+        <MessageFiles taskKey={env.taskKey} files={message.files} sentAt={message.timestamp} />
         <CardFoot disclosure={raw} raw={incomingRaw(message, undefined)}>
           {from && senderId && env.openTask && (
             <button

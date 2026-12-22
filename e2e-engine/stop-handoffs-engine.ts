@@ -4,7 +4,8 @@
 // the words of each turn's text pick the script:
 //
 // - `Steps: …; …` is a source turn: `message <Bot> about <words>` (and `message <Bot> and wait
-//   about <words>`) calls `message_bot`, `start a task about <words>` calls `start_task`,
+//   about <words>`, and either with `with <path>, <path>` before `about`) calls `message_bot`,
+//   `start a task about <words>` calls `start_task`,
 //   `keep working` pauses until Stop ends the turn, `keep working past a Stop` pauses until the
 //   check lets it go and its program does not stop when asked, `reply <words>` says them, and
 //   `fail` ends the turn failed;
@@ -89,13 +90,15 @@ export function handoffScript(text: string): ScriptStep[] {
   if (steps !== null) {
     return steps[1]!.split(";").map((step, index): ScriptStep => {
       const words = step.trim();
-      const message = /^message (\S+)( and wait)? about (.+)$/s.exec(words);
+      const message = /^message (\S+)( and wait)?(?: with (.+?))? about (.+)$/s.exec(words);
       if (message !== null) {
         const wait = message[2] === undefined ? {} : { wait: true };
+        const files = message[3] === undefined ? {} : { files: message[3].split(", ") };
         return tool(`message-${index}`, "message_bot", {
           bot: message[1]!,
-          message: message[3]!,
+          message: message[4]!,
           ...wait,
+          ...files,
         });
       }
       const task = /^start a task about (.+)$/.exec(words);
@@ -313,14 +316,16 @@ export async function startStopEngine() {
       waiting: (name: HoldName) => holds.get(PAUSE_MS[name])?.waiting ?? 0,
       /** Lets every pause waiting on the hold go on; a later pause waits again. */
       letGo,
-      /** A ready bot named `name` that works without asking; its id. */
-      async bot(name: string) {
-        const id = await seedBot(url, name, "full");
+      /** A ready bot named `name` that works without asking, unless it `asks`; its id. */
+      async bot(name: string, asks = false) {
+        const id = await seedBot(url, name, asks ? undefined : "full");
         await expect
           .poll(() => wire.shell()?.bots.find((bot) => bot.id === id)?.status)
           .toBe("ready");
         return id;
       },
+      /** The bot's own folder. */
+      folder: (botId: string) => join(home, "bots", botId),
       /** The bot's main task, as the shell lists it. */
       mainTask(botId: string) {
         const task = wire.shell()?.tasks.find((each) => each.botId === botId && each.isMain);

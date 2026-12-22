@@ -126,6 +126,15 @@ describe("readExchange", () => {
     ).pieces())
       pieces.push(piece);
     expect(Buffer.concat(pieces)).toEqual(PLAN);
+    // The card shows it in the task that asked, and it is read from June's all the same.
+    const onCard = await me.apply({
+      type: "readChatFile",
+      key,
+      artifactId,
+      stamp: stamp(me.client),
+    });
+    if (onCard.status !== "content") throw new Error(onCard.status);
+    expect(Buffer.from(fromBase64(onCard.transfer.data)!)).toEqual(PLAN);
     // Any other file of a task not open stays closed.
     await expect(
       me.apply({ type: "readChatFile", key: taskKey, artifactId: "f-0", stamp: stamp(me.client) }),

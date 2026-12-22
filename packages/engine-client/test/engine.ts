@@ -220,6 +220,7 @@ export async function peer(
     drop?: (frame: Record<string, unknown>) => boolean;
     reconnect?: boolean;
     fileLimits?: SendLimits;
+    showsFiles?: boolean;
     liveness?: boolean;
     /** The host's starts for this viewer's window (`createStartRecovery`). */
     recovery?: StartRecovery;
@@ -241,6 +242,7 @@ export async function peer(
     clock,
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
+    ...(options.showsFiles === undefined ? {} : { showsFiles: options.showsFiles }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
     open(url) {
       const socket = new WebSocket(url === address ? destination : url);

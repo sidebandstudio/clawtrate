@@ -32,6 +32,8 @@ import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
 import { ownerOnly as isOwnerOnly, wordsMayManage } from "../turns/speaker.ts";
 import type { EngineCall, GrantCalls, ToolGrants } from "../turns/runner.ts";
+import { TASK_FILES_FOLDER } from "../turns/files.ts";
+import type { FilesRefused } from "../wire/frames.ts";
 import type { StoredEvent } from "../types.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { BotError } from "../bots/files.ts";
@@ -225,6 +227,7 @@ interface Grant {
           title?: string;
           existed?: true;
           refused?: true;
+          refusedFiles?: FilesRefused;
           placed?: (itemId: string) => void;
         }
       >
@@ -471,6 +474,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(grant.elsewhere && { elsewhere: true }),
     profile: join(options.home, PROFILE_FOLDER),
     files,
+    taskFiles: join(options.home, TASK_FILES_FOLDER, grant.taskId),
+    ...(!grant.asks && !grant.elsewhere && { ownAsk: true }),
     sweepFiles,
     signal,
     commit,
@@ -642,6 +647,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let existed: true | undefined;
         let placed: ((itemId: string) => void) | undefined;
         let refused: true | undefined;
+        let refusedFiles: FilesRefused | undefined;
         let isError = false;
         const settled = grant.elsewhere ? undefined : saysUnderWay(extra);
         const notHandedOff = () => {
@@ -685,6 +691,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           };
           // Before any card, and again after a yes: words can join the turn while it waits.
           heldToWords(tool, turnId);
+          let approved: ToolContext["approved"];
           if (grant.asks) {
             const done = tool.doneBefore?.(input, call) === true;
             const count =
@@ -700,10 +707,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                 heldToRules(grant, tool.name, input);
                 heldToWords(tool, turnId);
               };
-              await askPerson(tool, input, call, held);
+              approved = await askPerson(tool, input, call, held);
             }
           }
-          const result: ToolResult = await tool.run(input as never, call);
+          const result: ToolResult = await tool.run(
+            input as never,
+            approved === undefined ? call : { ...call, approved },
+          );
           ({ text, startedTaskId, png, title, existed, placed } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
@@ -713,7 +723,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             title = error.title;
             // It refuses only before it starts a task, so the message went to no bot. When that is
             // how its card ended, the card says it.
-            if (tool === messageBot && !(error instanceof NotAllowed)) refused = true;
+            if (tool === messageBot && !(error instanceof NotAllowed)) {
+              refused = true;
+              refusedFiles = error.files;
+            }
           } else if (error instanceof BotError) text = sentence(error.message);
           else {
             lastError = error;
@@ -742,6 +755,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           ...(title !== undefined && title !== "" ? { title } : {}),
           ...(!isError && existed === true ? { existed } : {}),
           ...(refused === true ? { refused } : {}),
+          ...(refusedFiles === undefined ? {} : { refusedFiles }),
         };
         if (claim !== undefined && Object.keys(titled).length > 0)
           grant.onCall?.({ ...claim, tool: tool.name, ...titled });

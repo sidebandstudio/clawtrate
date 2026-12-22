@@ -312,7 +312,9 @@ export function engineToolPrompt(
     }
     case "message_bot": {
       const to = named(known.botName) ?? quoted(input.bot) ?? "a bot";
-      return joined(`Message ${to}`, firstWords(input.message));
+      const files = Array.isArray(input.files) ? input.files.length : 0;
+      const sent = files === 0 ? "" : ` with ${files} file${files === 1 ? "" : "s"}`;
+      return joined(`Message ${to}${sent}`, firstWords(input.message));
     }
     case "make_bot": {
       // The new bot takes its maker's agent, model and permissions, and a card is made only when

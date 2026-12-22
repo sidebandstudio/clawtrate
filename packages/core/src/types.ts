@@ -776,6 +776,12 @@ export type ChatFile = {
   document?: ChatDocument;
 };
 
+/**
+ * A file a bot sends another bot with a message, on the engine, as every card lists it. Its
+ * `artifactId` is null until it was sent: then it is only its name, and its size once known.
+ */
+export type MessageFile = Pick<ChatFile, "artifactId" | "name" | "mimeType" | "sizeBytes">;
+
 /** A document a bot sent in several formats: its id in the task and the name the bot gave it. */
 export type ChatDocument = { id: string; name: string };
 

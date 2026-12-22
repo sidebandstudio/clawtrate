@@ -460,7 +460,7 @@ describe("what a run used", () => {
     const { used, ...rest } = end.payload;
     expect(used).toBeDefined();
     for (const reads of [true, false]) {
-      const view = { retries: reads, recovery: reads, quotes: reads, mail: reads };
+      const view = { retries: reads, recovery: reads, quotes: reads, mail: reads, files: reads };
       expect(viewEvent(end, view)).toEqual({ ...end, payload: rest });
     }
   });

@@ -49,7 +49,9 @@ import {
   cardId,
   drawnAs,
   questionCard,
+  sentFilesOf,
 } from "./cards.ts";
+import { filesRefusedLine } from "./files-refused.ts";
 import { onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
 import { type Messaged, recoveryReplies, type ReplyInfo, runOf } from "./runs.ts";
 
@@ -608,6 +610,7 @@ function incomingOf(
     senderLabel: message.fromBot !== null ? (botNames.get(message.fromBot) ?? null) : null,
     senderAgentId: message.fromBot,
     timestamp: message.createdAt,
+    ...sentFilesOf(message.files),
   };
 }
 
@@ -667,12 +670,16 @@ export function askedBotOf(bots: ReadonlyMap<string, string>, named: string): Na
   return same.length === 1 ? { id: same[0]![0], name: same[0]![1] } : undefined;
 }
 
-/** What a call asked, cut after a whole word when it is longer than a step keeps. */
-function requestOf({ asked }: WorkItem): Pick<Messaged, "asked" | "askedCut"> {
+/** What a call asked, cut after a whole word when it is longer than a step keeps, and its files. */
+function requestOf({
+  asked,
+  askedFiles,
+}: WorkItem): Pick<Messaged, "asked" | "askedCut" | "files"> {
   if (asked === undefined) return {};
+  const files = sentFilesOf(askedFiles);
   const kept = cutText(asked, MAX_STEP_BODY_CHARS);
-  if (kept === asked) return { asked };
-  return { asked: kept.replace(/\s+\S*$/u, "") || kept, askedCut: true };
+  if (kept === asked) return { asked, ...files };
+  return { asked: kept.replace(/\s+\S*$/u, "") || kept, askedCut: true, ...files };
 }
 
 /**
@@ -691,7 +698,17 @@ function unsentOf(
   if (bot?.id === task.botId) return null;
   const name = bot?.name ?? cleanLine(item.askedBot, MAX_SHOWN_NAME_CHARS);
   if (name === "") return null;
-  return { ...(bot && { botId: bot.id }), name, ...requestOf(item), outcome: "refused" };
+  const refusal = filesRefusedLine(item.refusedFiles, {
+    from: botNames.get(task.botId) ?? "This bot",
+    to: name,
+  });
+  return {
+    ...(bot && { botId: bot.id }),
+    name,
+    ...requestOf(item),
+    outcome: "refused",
+    ...(refusal === undefined ? {} : { refusal }),
+  };
 }
 
 /** What became of a message a bot was given, from its call and its run; nothing once just sent. */

@@ -4,10 +4,14 @@ import {
   type ApprovalCard,
   type ApprovalDecision,
   type ApprovalStatus,
+  fitFileName,
+  shownExactly,
+  MAX_BOT_MESSAGE_FILES,
+  type MessageFile,
   type QuestionCard,
   type QuestionStatus,
 } from "@clawtrate/core";
-import type { AgentRequest } from "@clawtrate/engine/wire";
+import type { AgentRequest, AskedFile } from "@clawtrate/engine/wire";
 
 /** A question card's one question: what its answer is sent under. */
 export const ANSWER = "answer";
@@ -154,6 +158,25 @@ function approvalStatus(request: AgentRequest): ApprovalStatus {
   return decision === "deny" ? "denied" : "allowed";
 }
 
+/** A file's name with every character it has: one that would not show as its code, a long one cut. */
+export const shownFileName = (name: string): string => fitFileName(shownExactly(name));
+
+/**
+ * The files a bot sends another bot with a message, as every card lists them. One with an id was
+ * sent: `readChatFile` reads it by that id. One without is only its name, and its size once known.
+ */
+export const sentFilesOf = (files: readonly AskedFile[] | undefined): { files?: MessageFile[] } =>
+  files === undefined || files.length === 0
+    ? {}
+    : {
+        files: files.slice(0, MAX_BOT_MESSAGE_FILES).map(({ id, name, type, size }) => ({
+          artifactId: id ?? null,
+          name: shownFileName(name),
+          mimeType: type ?? null,
+          sizeBytes: size ?? null,
+        })),
+      };
+
 export function approvalCard(request: AgentRequest, botId: string | null): ApprovalCard {
   return {
     id: cardId(request),
@@ -186,6 +209,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       // The whole text the prompt shows only the first words of, opened from the card.
       detail: request.text ?? null,
       ...(request.textCut === true && { detailCut: true }),
+      ...sentFilesOf(request.files),
       severity: null,
       pluginId: null,
       toolName: null,

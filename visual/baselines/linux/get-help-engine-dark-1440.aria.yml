@@ -10,8 +10,9 @@
       - text: "Fine: Clawtrate is connected to your bots' engine."
       - button "About Clawtrate is connected to your bots' engine."
     - listitem:
-      - text: "Problem: Claude Code is signed out on the engine's computer."
-      - button "About Claude Code is signed out on the engine's computer."
+      - text: "Problem: Claude Code is signed out on this Mac."
+      - button "About Claude Code is signed out on this Mac."
+      - button "Sign in"
     - listitem:
       - text: "Fine: Claude Code isn't at a usage limit."
       - button "About Claude Code isn't at a usage limit."

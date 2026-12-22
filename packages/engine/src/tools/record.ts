@@ -33,13 +33,19 @@ import type {
   TaskFile,
   Turn,
 } from "../types.ts";
-import { MAX_MESSAGE_FILES, MAX_TASK_FILE_BYTES } from "../wire/frames.ts";
+import {
+  MAX_MESSAGE_FILES,
+  MAX_SENT_FILE_BYTES,
+  MAX_TASK_FILE_BYTES,
+  reachesComputer,
+} from "../wire/frames.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
 import { shownName } from "../bots/index.ts";
 import { isClosedTo } from "../bots/bot.ts";
 import { MAX_DOCUMENT_NAME_CHARS, servedType } from "./send-file.ts";
 import { MOVED_DURING_RUN, OTHER_COMPUTER, retriedTurns } from "./tool.ts";
-import { copyFiles, type NamedFile } from "./put.ts";
+import type { OutgoingFile } from "./outgoing.ts";
+import { copyFiles, nameRefusal, type NamedFile } from "./put.ts";
 import { firstMessageOf, MAX_TASKS_PER_MESSAGE, MESSAGE_FULL } from "../turns/first-message.ts";
 import { carried } from "../turns/speaker.ts";
 import { ownWritten, turnDepth } from "./written.ts";
@@ -99,6 +105,40 @@ function carriedFiles(state: StateView, turn: Turn): { files: NamedFile[]; left:
     files.push({ ...file, from: file.id });
   }
   return { files, left };
+}
+
+const HASH = /^[0-9a-f]{64}$/;
+
+/**
+ * The files a bot sends another bot with its message, as `file.put` puts each in the new task; none
+ * for no `given`. Their bytes are in the engine's store before the command (`outgoing.ts`).
+ */
+function startedFiles(
+  given: unknown,
+  takesFiles: boolean,
+  newId: () => string,
+): { files: TaskFile[]; puts: { file: TaskFile; hash: string }[] } | { refused: string } {
+  if (given === undefined) return { files: [], puts: [] };
+  const list = Array.isArray(given) ? (given as Partial<OutgoingFile>[]) : [];
+  const total = list.reduce((sum, { size }) => sum + Number(size), 0);
+  const whole = list.every(
+    ({ name, type, size, hash }) =>
+      nameRefusal(name) === undefined &&
+      typeof type === "string" &&
+      Number.isSafeInteger(size) &&
+      size! >= 0 &&
+      size! <= MAX_SENT_FILE_BYTES &&
+      HASH.test(String(hash)),
+  );
+  if (!takesFiles || !whole || list.length === 0 || list.length > MAX_MESSAGE_FILES) {
+    return { refused: "Bad files." };
+  }
+  if (total > MAX_TASK_FILE_BYTES) return { refused: "Bad files." };
+  const puts = (list as OutgoingFile[]).map(({ hash, name, type, size }) => ({
+    file: { id: newId(), name, type, size },
+    hash,
+  }));
+  return { files: puts.map(({ file }) => file), puts };
 }
 
 /**
@@ -572,7 +612,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     }
     // The turn keeps its computer even if the person moves the bot while it runs.
     const machine = source === undefined ? state.bot(parent.botId)?.worksOn : source.worksOn;
-    if (machine != null && machine !== target.worksOn) {
+    if (!reachesComputer(machine, target.worksOn)) {
       return { refused: fromBot === undefined ? MOVED_DURING_RUN : OTHER_COMPUTER };
     }
     // Refused as `message.send` refuses one, before anything is kept: a new task has no model.
@@ -592,6 +632,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     ) {
       return { refused: MESSAGE_FULL };
     }
+    // Files go only with a message to another bot, kept already in the engine's store.
+    const outgoing = startedFiles(command.payload.files, tool === "message_bot", newId);
+    if ("refused" in outgoing) return outgoing;
     // Last, so its chat says its runs are used only when that alone stopped this.
     const pastLimit = startPastLimit(state, target, command.at, {
       fromBot: fromBot !== undefined,
@@ -611,7 +654,9 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const checked = checkedMessage(state, taskId, { text: body });
     if ("refused" in checked) return checked;
     const { files, left } =
-      handoff !== undefined && source ? carriedFiles(state, source) : { files: [], left: [] };
+      handoff !== undefined && source
+        ? carriedFiles(state, source)
+        : { files: outgoing.files, left: [] };
     // The task's bot is told, in its brief, the names of any files that stayed behind.
     const brief = left.length
       ? `${checked.body}\n\nThese files were attached but stayed in the chat this task came ` +
@@ -620,7 +665,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const sent = sendToTask(state, taskId, brief, newId, { ...(files.length && { files }), botId });
     const [message, ...rest] = sent.events;
     if (message === undefined) throw new Error("A sent message has its event.");
-    if (files.length) message.payload.copiedFromTask = parent.id;
+    if (handoff !== undefined && files.length) message.payload.copiedFromTask = parent.id;
     // It is the words of the turn that started it, whichever bot it goes to.
     Object.assign(
       message.payload,
@@ -665,6 +710,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
               }),
         },
       },
+      // The files are the new task's before its message, in the same commit, carries them.
+      ...outgoing.puts.map((payload) => ({ kind: "file.put", taskId, payload })),
       fromBot === undefined ? message : { ...message, payload: { ...message.payload, fromBot } },
       ...rest,
       ...leftLine,

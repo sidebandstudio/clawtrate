@@ -2,6 +2,8 @@
 // agent program, and signs in or asks nothing; with `fresh` (Check again) it first has the program
 // looked at again, as `agents.look` does.
 import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { LOW_SPACE_BYTES, lowOnSpace } from "../src/help.ts";
 import type { EngineRecord, Payload } from "../src/index.ts";
 import type { ShellAgent } from "../src/wire/frames.ts";
 import { testRecord } from "./helpers.ts";
@@ -147,5 +149,27 @@ describe("help.check", () => {
     expect(await all).toEqual({
       agents: [{ agent: "codex", state: "ready", version: "0.98.0", signInCommand: "codex login" }],
     });
+  });
+
+  it("#1649: Get help says whether the engine's computer is almost out of space", async () => {
+    let low: boolean | undefined = true;
+    const server = await serve(testRecord(), { lowOnSpace: () => low });
+    const peer = await owner(server.port);
+    expect(await read(peer, { botId: "bot-1" })).toMatchObject({ lowOnSpace: true });
+    low = false;
+    expect(await read(peer, {})).toMatchObject({ lowOnSpace: false });
+    // Where it can't tell, it says nothing of it, as an engine before it.
+    low = undefined;
+    expect(await read(peer, {})).not.toHaveProperty("lowOnSpace");
+
+    // Almost out: less than a gigabyte, or than a copy of the record needs.
+    const home = tempDir("help-space-");
+    expect(lowOnSpace(home, () => LOW_SPACE_BYTES * 2)).toBe(false);
+    expect(lowOnSpace(home, () => LOW_SPACE_BYTES - 1)).toBe(true);
+    expect(
+      lowOnSpace(home, () => {
+        throw new Error("unreadable");
+      }),
+    ).toBeUndefined();
   });
 });

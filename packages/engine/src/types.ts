@@ -30,6 +30,7 @@ import type {
 
 export type {
   AgentRequest,
+  AskedFile,
   FailureKind,
   HandoffOutcome,
   HandoffStop,
@@ -187,7 +188,7 @@ export interface StateView
   speakerOf(id: string): Speaker;
   /**
    * Who a turn's words are from, one for each: its own message, every person's message in the turns
-   * `turnIds`, given or still waiting, and the late replies given with it (`lateReplies`), each of
+   * `turnIds`, given or still waiting, and all given late with it (`lateReplies`), each of
    * those `late`. Reads only who each is from, never the task's messages themselves.
    */
   wordsOf(
@@ -364,6 +365,8 @@ export interface StateView
   handedAtPath(taskId: string, pathHash: string): string | undefined;
   /** A file of a task by its id: handed over, put, or sent with a person's message. */
   storedFile(id: string): StoredFile | undefined;
+  /** The SHA-256 of that file's bytes, by which the engine keeps them. */
+  fileHash(id: string): string | undefined;
   /**
    * A file of the task `taskId` that a message of that task carries, where the message is a
    * person's own that a client sent; undefined for any other id.
@@ -383,8 +386,10 @@ export interface StateView
 export interface Handoff {
   taskId: string;
   sourceTaskId: string;
-  sourceTurnId: string;
-  tool: "message_bot" | "start_task";
+  /** The turn whose call started it; null for a person's message handed to another bot. */
+  sourceTurnId: string | null;
+  /** `person`: a person's message handed from the source task (`task.handTo`), with no turn. */
+  tool: "message_bot" | "start_task" | "person";
   botId: string;
   turnId: string | null;
   stop: HandoffStop | null;

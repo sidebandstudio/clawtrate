@@ -18,6 +18,7 @@ import {
   type StepRaw,
   type StepText,
 } from "./runs.ts";
+import type { MessageFile } from "./types.ts";
 
 /** The state of another session's run, when this connection received its events. */
 export type LinkedRun = {
@@ -51,6 +52,8 @@ export type InterSessionMessage = {
    * started, shown by this row even when that turn wrote none of its own (#842).
    */
   runId?: string;
+  /** On the engine, the files that came with it. */
+  files?: MessageFile[];
   /** Paths of fields cut to their bound. */
   cut?: string[];
 };
@@ -106,6 +109,8 @@ export type BotMessageCard = {
   text: string | null;
   /** Only the start of the message is in `text`. */
   textCut?: true;
+  /** On the engine, the files it carries: each with its id once sent, else by its name alone. */
+  files?: MessageFile[];
   /** `result.details.reply`. A late reply is never attached: no identifier ties it to one card. */
   reply: { text: string } | null;
   /** `result.details.runId`: the recipient's run. */
@@ -387,7 +392,7 @@ const ENGINE_STATES = {
  * once the record says that bot replied, which is its own line or in the call's result, so the card
  * holds no reply; else what the record says became of it. The engine keeps no status, so the card
  * claims none (`resultStatus` null). A call that failed gives its result as `error`: the engine's
- * reason when it was refused. When the recipient's own run failed it gives none, since that result
+ * reason when it was refused, or the person's words for it (`refusal`) when it was for its files. When the recipient's own run failed it gives none, since that result
  * says nothing of the run.
  */
 function engineMessageCard(
@@ -409,6 +414,7 @@ function engineMessageCard(
     engine: true,
     text: messaged.asked ?? null,
     ...(messaged.askedCut ? { textCut: true as const } : {}),
+    ...(messaged.files ? { files: messaged.files } : {}),
     reply: null,
     recipientRunId: messaged.turnId ?? null,
     ...(messaged.unavailable ? { unavailable: messaged.unavailable } : {}),
@@ -416,7 +422,9 @@ function engineMessageCard(
     recipientRunHasAnswer: false,
     resultStatus: null,
     error:
-      step.status === "failed" && messaged.outcome !== "failed" ? str(step.result?.text) : null,
+      step.status === "failed" && messaged.outcome !== "failed"
+        ? (messaged.refusal ?? str(step.result?.text))
+        : null,
     deliveryUncertain: false,
     state: messaged.replied
       ? "replied"
