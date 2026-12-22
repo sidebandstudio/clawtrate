@@ -1016,6 +1016,15 @@ const engineLine = union<EngineLine, "kind">("kind")({
     to: NAME,
     undone: FLAG,
   }),
+  "routine-changed": object<Extract<EngineLine, { kind: "routine-changed" }>>()({
+    kind: ENUM,
+    checkInId: ID,
+    messageId: ID,
+    name: NAME,
+    change: ENUM,
+    until: NUMBER,
+    undone: FLAG,
+  }),
   "skill-learned": object<Extract<EngineLine, { kind: "skill-learned" }>>()({
     kind: ENUM,
     botId: ID,

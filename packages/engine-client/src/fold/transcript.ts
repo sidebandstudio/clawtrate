@@ -129,7 +129,7 @@ function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> 
  * The line a system message carries, as this build draws it; null for a kind it does not draw,
  * which is left out, never shown as its fallback text. A kind it draws is one case more here.
  */
-function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
+function drawnLine(line: NonNullable<Message["line"]>, messageId: string): EngineLine | null {
   switch (line.kind) {
     case "fresh-start":
       return { kind: line.kind, product: line.product, at: line.at };
@@ -178,6 +178,11 @@ function drawnLine(line: NonNullable<Message["line"]>): EngineLine | null {
       if (setting === "job" && typeof line.job === "string")
         return { ...said, job: line.job, jobCut: line.jobCut === true };
       return said;
+    }
+    case "routine-changed": {
+      const { checkInId, name, change, until, undone } = line;
+      const kept = until === undefined ? {} : { until };
+      return { kind: line.kind, checkInId, messageId, name, change, ...kept, undone };
     }
     default:
       return null;
@@ -436,7 +441,7 @@ function itemOf(
     return known;
   const role = ROLES[message.role] ?? "system";
   const bot = role === "assistant";
-  const line = message.line === null ? null : drawnLine(message.line);
+  const line = message.line === null ? null : drawnLine(message.line, message.id);
   const missedRun = missedLine(message);
   const sender = brief ? "bot" : senderOf(message);
   const item: TranscriptItem = {
@@ -983,7 +988,7 @@ function staticFoldOf(
     if (from !== null) incoming.push(from);
     if (turn !== undefined && own) {
       outbox.push(outgoing(message, turn, answerOf(turnIndexes.requestByKey, message)));
-    } else if (message.line && drawnLine(message.line) === null) {
+    } else if (message.line && drawnLine(message.line, message.id) === null) {
       // A system line is drawn from its fields, in place: one of a kind this build does not draw
       // is left out (`drawnLine`).
       continue;

@@ -1331,6 +1331,21 @@ export type EngineLine =
       undone: boolean;
     }
   /**
+   * `routine-changed`: the task's bot changed its own routine `checkInId`, named `name` then: it
+   * `paused` or `resumed` it, changed its `schedule` or its `message`, or `removed` it.
+   * `undoRoutineChange` naming the line's message, `messageId`, puts it back while the change is
+   * still the routine's last; a removed one only until `until`. `undone` once the record says so.
+   */
+  | {
+      kind: "routine-changed";
+      checkInId: string;
+      messageId: string;
+      name: string;
+      change: "paused" | "resumed" | "schedule" | "message" | "removed";
+      until?: number;
+      undone: boolean;
+    }
+  /**
    * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name` in a
    * turn; `undoLearnedSkill` naming `changeId` archives it. `undone` once the record says so.
    */

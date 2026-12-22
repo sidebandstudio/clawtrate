@@ -581,6 +581,23 @@ export type TaskLine =
       undone: boolean;
     }
   /**
+   * `routine-changed`: the task's bot changed its own routine `checkInId`, named `name` then (one
+   * line, as a routine's name is): `paused`, `resumed`, its `schedule` or its `message` changed, or
+   * `removed`. `checkin.line.undo` naming this line's message puts it back while `changeId` is
+   * still the routine's last change; `undone` once it has. A removed one can be put back until
+   * `until`.
+   */
+  | {
+      kind: "routine-changed";
+      botId: string;
+      checkInId: string;
+      name: string;
+      change: RoutineChange;
+      changeId: string;
+      until?: number;
+      undone: boolean;
+    }
+  /**
    * `skill-learned`: the task's bot made (`made`) or changed (`changed`) its own skill `name`, a
    * plain folder name, in the turn `turnId`. `bot.skill.undo` naming `changeId` archives it while
    * the skill is as that turn left it; `undone` once it has.
@@ -748,6 +765,10 @@ export interface RunsOnLine {
   model: string | null;
   effort: string | null;
 }
+
+/** What a bot's own change to its routine did, as its `routine-changed` line says. */
+export const ROUTINE_CHANGES = ["paused", "resumed", "schedule", "message", "removed"] as const;
+export type RoutineChange = (typeof ROUTINE_CHANGES)[number];
 
 /** The most characters of a skill's name a `skill-left` line shows; its path, twice that. */
 export const LINE_SKILL_CHARS = 100;
