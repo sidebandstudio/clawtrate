@@ -67,6 +67,8 @@ import {
   BUSY,
   codeBusy,
   JOIN_WAIT_MS,
+  LIST_WAIT_MS,
+  listAtLaunch,
   NOT_FOUND,
   REMOVED,
   REVOKE_WAIT_MS,
@@ -204,6 +206,8 @@ export type MachinesOptions = {
   quietRetryMs?: number;
   /** The wait between dials while that engine restarts on its own update; `RESTART_RETRY_MS` unless a test shortens it. */
   restartRetryMs?: number;
+  /** How long the start waits for the kept list; `LIST_WAIT_MS` unless a test changes it. */
+  listWaitMs?: number;
   /** Where the last view of the machine or computer in use is kept, to reopen on it at once. */
   views?: SavedViews;
 };
@@ -428,6 +432,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const giveUpMs = options.giveUpMs ?? GIVE_UP_MS;
   const quietRetryMs = options.quietRetryMs ?? QUIET_RETRY_MS;
   const restartRetryMs = options.restartRetryMs ?? RESTART_RETRY_MS;
+  const listWaitMs = options.listWaitMs ?? LIST_WAIT_MS;
   let pairedComputers = computers.pairings();
 
   const machineOf = (name: string, kept: KeptMachine | null): Machine => ({
@@ -468,21 +473,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /** The machines kept, in the order they were added: at most one is current. */
   // Bound: one per machine the person added and kept; a removal or Forget takes its entry out.
   const machines: Machine[] = [];
-  {
-    const saved = await kept$.load();
-    const loaded = saved === null ? [] : [saved, ...(saved.others ?? [])];
-    for (const kept of loaded) {
-      if (machines.some((each) => each.id === idOf(kept))) continue;
-      const current = kept.current && !machines.some((each) => each.kept!.current);
-      machines.push(machineOf(kept.name, { ...kept, current }));
-    }
-  }
   /** The machine the latest Add was for, while it isn't kept yet: its run and check are shown. */
   let adding: Machine | null = null;
   /** The machine an Add or Connect again is setting up, while it runs: its check is the press's. */
   let settingUp: Machine | null = null;
   let run: MachineRun | null = null;
   let closed = false;
+  /** Until the view the app opens on is read: no view is written over it meanwhile. */
+  let opening = true;
   /**
    * The view kept of the pairing the app started on, shown until its live one has replaced it, and
    * never again after; the task a window opened last; and the sessions whose views are known.
@@ -492,10 +490,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /** Where the reader is in each task a window opened, as the windows said. */
   const places = new Map<string, ReadingPlace | null>();
   /** This device's sessions on the machines whose views may be kept. */
-  // Bound: rebuilt from `machines` at each refresh, one device id per kept machine.
-  let pairedMachines = new Set(
-    machines.filter((each) => !each.revoked).map((each) => each.kept!.device.id),
-  );
+  // Bound: rebuilt from `machines` as the list comes and at each refresh, one id per kept machine.
+  let pairedMachines = new Set<string>();
   let readingHome: string | undefined;
 
   const byId = (homeId: string) => machines.find((each) => each.id === homeId) ?? null;
@@ -699,7 +695,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    */
   const keepViews = (opened: string | null = null) => {
     // After a quit, nothing more is kept.
-    if (views === null || closed) return;
+    if (views === null || closed || opening) return;
     const pairedNow = new Set(
       machines.filter((each) => !each.revoked).map((each) => each.kept!.device.id),
     );
@@ -931,19 +927,21 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * One the store couldn't keep now (`MachineStore.save`) is the list for this run all the same. It
    * answers whether the write was kept. A removal names the entry it takes out (`gone`) and answers
    * whether that is done: while the file holds it, only once a write is kept, and nothing changes
-   * until then. One the file never held is gone once it is out of the list.
+   * until then. One the file never held is gone once it is out of the list. It is empty until the
+   * kept one is read (`atLaunch`), and no change is made before that.
    */
   // Bound: one entry per machine kept, as `machines`.
-  let listed: KeptMachine[] = machines.map((each) => each.kept!);
+  let listed: KeptMachine[] = [];
   /**
    * Which of them the saved file holds, by id, as the last write that was kept left it. One added
    * while secure storage was away isn't there until a later write is kept.
    */
   // Bound: one per machine in the list last written.
-  let inFile: ReadonlySet<string> = new Set(listed.map(idOf));
+  let inFile: ReadonlySet<string> = new Set();
   let writing: Promise<void> = Promise.resolve();
   const keep = (change: (list: readonly KeptMachine[]) => KeptMachine[], gone?: string) => {
     const done = writing.then(async () => {
+      if (!atLaunch.here) await atLaunch.ready;
       const next = change(listed);
       const [first, ...others] = next;
       const needed = gone === undefined || inFile.has(gone);
@@ -1471,6 +1469,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * Switch button does; one that couldn't be is still kept, its run saying so.
    */
   const add = async (name: string, release?: () => void) => {
+    // The kept list first: this machine may be in it.
+    if (!atLaunch.here) await atLaunch.ready.catch(() => {});
+    if (!atLaunch.here) return;
     if (closed || run?.status === "running") return;
     // The machine kept by this name is set up again; any other name is a machine of its own.
     let machine = machines.find((each) => each.name === name) ?? null;
@@ -1836,11 +1837,35 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     return focusedId() === homeId && store.get().connection.status === "connected";
   };
 
-  for (const machine of machines) {
-    machine.client = deviceClient(machine.kept!.device, "");
-    reconnect(machine, true);
-    follow(machine);
-  }
+  /**
+   * The kept list, each machine reconnecting on its own. One that comes once the app has started
+   * shows its machines and moves nobody: the app stays on the computer it opened on.
+   */
+  const atLaunch = listAtLaunch(
+    async () => {
+      const saved = await kept$.load();
+      return saved === null ? [] : [saved, ...(saved.others ?? [])];
+    },
+    (list, late) => {
+      for (const kept of list) {
+        if (machines.some((each) => each.id === idOf(kept))) continue;
+        const current = !late && kept.current && !machines.some((each) => each.kept!.current);
+        machines.push(machineOf(kept.name, { ...kept, current }));
+      }
+      listed = machines.map((each) => each.kept!);
+      inFile = new Set(listed.map(idOf));
+      pairedMachines = new Set(
+        machines.filter((each) => !each.revoked).map((each) => each.kept!.device.id),
+      );
+      for (const machine of machines) {
+        machine.client = deviceClient(machine.kept!.device, "");
+        reconnect(machine, true);
+        follow(machine);
+      }
+    },
+  );
+  // Both lists are opened by the same secure storage: one wait for the two.
+  await atLaunch.within(computers.atLaunch.here ? listWaitMs : 0);
   // The home read at once, before the saved view: its task chosen below is never cleared by the
   // first refresh, with or without a machine to follow.
   refresh();
@@ -1860,27 +1885,48 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       selected = view.selected;
       if (view.selected !== null) places.set(view.selected, view.place);
     }
-    refresh();
   }
+  opening = false;
+  refresh();
 
   if (views) {
     // Inactive homes need only their sealed sidebar. A slow read must not delay the open chat.
-    const others: { id: string; pairing: Pairing }[] = [...computers.pairings()].map(
-      ([id, device]) => ({ id, pairing: { kind: "computer", device } }),
+    const loadSidebars = (others: { id: string; pairing: Pairing }[]) => {
+      for (const { id, pairing } of others) {
+        if (id === focusedId()) continue;
+        void views
+          .load(pairing, "sidebar")
+          .then((view) => {
+            if (view === null || closed) return;
+            sidebars.set(id, view);
+            refresh();
+          })
+          .catch(() => {});
+      }
+    };
+    // Each list's once it is here: a quit before that leaves nothing to read.
+    computers.atLaunch.ready.then(
+      () =>
+        loadSidebars(
+          [...computers.pairings()].map(([id, device]) => ({
+            id,
+            pairing: { kind: "computer", device },
+          })),
+        ),
+      () => {},
     );
-    for (const { id, kept, revoked } of machines)
-      if (!revoked) others.push({ id, pairing: { kind: "machine", device: kept!.device.id } });
-    for (const { id, pairing } of others) {
-      if (id === focusedId()) continue;
-      void views
-        .load(pairing, "sidebar")
-        .then((view) => {
-          if (view === null || closed) return;
-          sidebars.set(id, view);
-          refresh();
-        })
-        .catch(() => {});
-    }
+    atLaunch.ready.then(
+      () =>
+        loadSidebars(
+          machines
+            .filter(({ revoked }) => !revoked)
+            .map(({ id, kept }) => ({
+              id,
+              pairing: { kind: "machine", device: kept!.device.id },
+            })),
+        ),
+      () => {},
+    );
   }
 
   const refuseClosed = () => {
@@ -2093,6 +2139,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return closed;
     },
     pairings: computers.pairings,
+    atLaunch: computers.atLaunch,
     written: async () => {
       await Promise.all([computers.written(), written()]);
     },
@@ -2109,6 +2156,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     },
     async close() {
       closed = true;
+      atLaunch.giveUp();
       unfollowComputers();
       for (const machine of machines) machine.unfollow();
       computers.client.stop();
