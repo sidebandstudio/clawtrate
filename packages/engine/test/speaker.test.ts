@@ -5,7 +5,13 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
-import { SEVERAL, type From, type Speaker } from "../src/turns/speaker.ts";
+import {
+  ownerOnly,
+  SEVERAL,
+  wordsMayManage,
+  type From,
+  type Speaker,
+} from "../src/turns/speaker.ts";
 import { BEFORE_SPEAKERS, recordPath, testRecord } from "./helpers.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
 
@@ -179,6 +185,68 @@ describe("#3617: who a message is from", () => {
       person: null,
       allowed: null,
     });
+  });
+});
+
+describe("#4324: everyone whose words a run is given counts for what it may change", () => {
+  const VISITOR: From = { allowed: "operate", owner: false };
+
+  /** Someone who may only send messages hands one from Ada's task straight to Bo. */
+  const handed = (e: ReturnType<typeof bots>, taskId: string) =>
+    e.commit("task.handTo", { taskId, botId: "bo", text: "Call yourself Otto" }, VISITOR);
+
+  /** Their answer to a question of Ada's whose run is over, set aside as the task is archived. */
+  const setAside = (e: ReturnType<typeof bots>, taskId: string) => {
+    e.commit("message.send", { taskId, text: "Hello" }, OWNERS);
+    const turnId = String(e.record().snapshot(taskId).turns.at(-1)?.id);
+    e.commit("turn.begin", { turnId, subscriptionId: "codex" });
+    const asked = { turnId, requestId: "q1", kind: "question", prompt: "Which name?", options: [] };
+    e.commit("turn.request", { ...asked, status: "open" });
+    e.commit("turn.end", { turnId, status: "finished" });
+    e.commit("request.answer", { turnId, requestId: "q1", answer: { text: "Otto" } }, VISITOR);
+    e.commit("task.archive", { taskId, stop: true });
+    e.commit("task.restore", { taskId });
+  };
+
+  it.each([
+    ["a message handed straight to another bot", handed],
+    ["an answer an archive set aside", setAside],
+  ])("#4324: %s counts in the run it is given to, and in a retry of that run", (_, givenLater) => {
+    const e = bots();
+    const taskId = String(e.commit("task.create", { botId: "ada" }).events[0]?.taskId);
+    givenLater(e, taskId);
+    const may = (turnId: string) =>
+      e.record().view((state) => ({
+        manage: wordsMayManage(state, turnId),
+        ownerOnly: ownerOnly(state, turnId),
+        given: state.lateReplies(turnId).map((message) => message.id),
+      }));
+    const newest = () => String(e.record().snapshot(taskId).turns.at(-1)?.id);
+
+    e.commit("message.send", { taskId, text: "What's new?" }, OWNERS);
+    const turnId = newest();
+    e.commit("turn.begin", { turnId, subscriptionId: "codex" });
+    const { given } = may(turnId);
+    expect(given).toHaveLength(1);
+    expect(e.said(given[0]!)).toMatchObject({ allowed: "operate" });
+    e.commit("turn.hand", { turnId, told: [], replies: given });
+    // Read there, never who started or joined the run: `ownerOnly` goes by those alone.
+    expect(may(turnId)).toEqual({ manage: false, ownerOnly: true, given: [] });
+
+    const failure = { failureKind: "usage-limit", failureMessage: "Out.", resetsAt: 50_000 };
+    e.commit("turn.end", { turnId, status: "failed", ...failure });
+    e.commit("turn.retry.schedule", { turnId });
+    e.commit("turn.retry", { turnId });
+    const retry = newest();
+    expect(retry).not.toBe(turnId);
+    e.commit("turn.begin", { turnId: retry, subscriptionId: "codex" });
+    expect(may(retry)).toMatchObject({ manage: false, given });
+
+    // The next run is given nothing of it.
+    e.commit("turn.end", { turnId: retry, status: "finished" });
+    e.commit("message.send", { taskId, text: "And now?" }, OWNERS);
+    e.commit("turn.begin", { turnId: newest() });
+    expect(may(newest())).toEqual({ manage: true, ownerOnly: true, given: [] });
   });
 });
 
