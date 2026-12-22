@@ -285,6 +285,9 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/bots/skill-file.ts",
   // The brief fixture works out a routine's next run as the engine does.
   "packages/engine/src/checkins/schedule.ts",
+  // Routines says a schedule in the words a routine's approval card has.
+  "packages/engine/src/checkins/schedule-words.ts",
+  "packages/agents/src/schedule-words.ts",
   // The fixture builds the same page runtime as the desktop and web apps.
   "packages/engine/pages/build.ts",
   "packages/engine/pages/display.js",

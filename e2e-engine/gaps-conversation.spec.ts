@@ -94,11 +94,11 @@ async function recorded<T>(key: string, read: (state: ClawtrateState) => T): Pro
   }
 }
 
-/** Turns on Show commands, this device's setting in General: each action is a card of its own. */
+/** Turns on Show commands, this device's setting in Advanced (#3888): each action is a card of its own. */
 async function turnOn(page: Page, name: "Show commands" | "Show thinking"): Promise<void> {
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
-  await settings.getByRole("button", { name: "General", exact: true }).click();
+  await settings.getByRole("button", { name: "Advanced", exact: true }).click();
   const control = settings.getByRole("switch", { name });
   await control.click();
   await expect(control).toHaveAttribute("aria-checked", "true");
@@ -548,7 +548,7 @@ test("F-017 F-020: a turn started on the engine shows its bot working, then not 
   }
 });
 
-test("#3704: a reply shows the answer, the live line says the latest progress note, and the notes fold beside the actions, also when the task is opened again", async ({
+test("#3704 #3888: a reply shows the answer, the live line says the latest progress note, and the notes leave with the actions, with no run line, also when the task is opened again", async ({
   page,
 }) => {
   await botWithTask(page, "Sandpiper", "Folder updates");
@@ -558,23 +558,16 @@ test("#3704: a reply shows the answer, the live line says the latest progress no
   await expect(bubbles).toHaveCount(0);
   own.release();
   await expect(page.getByTestId("status-line")).toHaveCount(0);
-  await expect(bubbles).toHaveText([SAID.narrationLast]);
-  const line = transcript(page).getByTestId("run-line");
-  /** The run's list: its notes' words and its actions, in order. */
-  const folded = () =>
-    line
-      .locator(".run-note, details.card.action")
-      .evaluateAll((nodes) =>
-        nodes.map((node) => (node.matches("details") ? "action" : node.textContent!.trim())),
-      );
-  const expected = [SAID.narrationFirst, "action", SAID.narrationMiddle, "action"];
-  await expect.poll(folded).toEqual(expected);
-  await line.locator("summary").first().click();
-  await expect(line.getByText(SAID.narrationMiddle, { exact: true })).toBeVisible();
+  const answerOnly = async () => {
+    await expect(bubbles).toHaveText([SAID.narrationLast]);
+    await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
+    await expect(transcript(page).locator(".run-note")).toHaveCount(0);
+    await expect(transcript(page).getByText(SAID.narrationMiddle, { exact: true })).toHaveCount(0);
+  };
+  await answerOnly();
   // Opened again in a new page load: the engine's record says which words were notes.
   await openTask(page, "Sandpiper", "Folder updates");
-  await expect(bubbles).toHaveText([SAID.narrationLast]);
-  await expect.poll(folded).toEqual(expected);
+  await answerOnly();
 });
 
 test("#3704: with Show thinking on, progress notes show in place as the bot's words", async ({
@@ -702,7 +695,7 @@ test("tool calls open to their arguments, result and error", async ({ page }) =>
   await expect(failed).toContainText("missing/old-notes.md: No such file or directory");
 });
 
-test("F-528 F-529 F-530: by default a turn shows no card: the status line names the kind of work, and the run line opens to the actions in plain words", async ({
+test("F-528 F-529 #3888: by default a turn shows no card: the status line names the kind of work, and no run line follows it", async ({
   page,
 }) => {
   await botWithTask(page, "Twite", "Quiet work");
@@ -714,35 +707,30 @@ test("F-528 F-529 F-530: by default a turn shows no card: the status line names 
   own.release();
   await expect(status).toHaveCount(0);
   await expect(said(page, SAID.done)).toHaveCount(1);
-  const run = page.getByTestId("run-line").last();
-  await expect(run.locator(":scope > summary")).toHaveAccessibleName(
-    /^Worked( for \d+s)? · 1 action$/,
-  );
-  await expect(run.locator("details.card.action")).toBeHidden();
-  await run.locator(":scope > summary").click();
-  await expect(run.locator("details.card.action > summary")).toHaveAccessibleName(
-    /^Ran a command, (done|\S+ seconds)$/,
-  );
+  await expect(page.getByTestId("run-line")).toHaveCount(0);
+  await expect(transcript(page).locator("details.card.action")).toHaveCount(0);
 });
 
 test("F-488 F-090: a turn of 42 actions shows all 42, live and after the page reads its history again", async ({
   page,
 }) => {
   await botWithTask(page, "Linnet", "Read it all");
+  // The run line shows only with Show commands on (#3888).
+  await showCommands(page);
   await send(page, "Do many actions");
   await expect(said(page, SAID.done)).toBeVisible();
   const run = page.getByTestId("run-line").last();
+  const cards = transcript(page).locator("details.card.action:not(.run-line details)");
   const counted = async () => {
     await expect(run.locator(":scope > summary")).toHaveAccessibleName(
       /^Worked( for \d+s)? · 42 actions$/,
     );
-    if ((await run.getAttribute("open")) === null) await run.locator(":scope > summary").click();
     // Every action, none dropped at a bound: one fold of all 42 commands.
-    await expect(run.locator("details.card.action > summary")).toHaveCount(1);
-    await expect(run.locator("details.card.action > summary")).toHaveAccessibleName(
-      "Commands · 42 calls, done",
+    await expect(cards.locator(":scope > summary")).toHaveCount(1);
+    await expect(cards.locator(":scope > summary")).toHaveAccessibleName(
+      /^Commands · 42 calls, cat notes\/day-42\.md, done$/,
     );
-    await expect(run.locator("details.card.action[data-fold]")).toHaveAttribute("data-fold", "42");
+    await expect(cards).toHaveAttribute("data-fold", "42");
   };
   await counted();
   await page.reload();
@@ -752,20 +740,20 @@ test("F-488 F-090: a turn of 42 actions shows all 42, live and after the page re
   await counted();
 });
 
-test("F-092 F-294: a step that fails shows its failure on its own line, and the run line counts it", async ({
+test("F-092 F-294 #3888: with commands shown a step that fails shows its failure on its own line, and the run line counts it with no failed count", async ({
   page,
 }) => {
   await botWithTask(page, "Bunting", "Old notes");
+  await showCommands(page);
   await send(page, "Look for my old notes");
   await expect(said(page, SAID.notes)).toBeVisible();
   const run = page.getByTestId("run-line").last();
   await expect(run.locator(":scope > summary")).toHaveAccessibleName(
-    /^Worked( for \d+s)? · 1 action · 1 failed$/,
+    /^Worked( for \d+s)? · 1 action$/,
   );
-  await run.locator(":scope > summary").click();
-  const failed = run.locator('details.card.action[data-status="failed"]');
+  const failed = transcript(page).locator('details.card.action[data-status="failed"]');
   await expect(failed.locator(":scope > summary")).toHaveAccessibleName(
-    /^Couldn't run a command, cat: missing\/old-notes\.md: No such file or directory, failed$/,
+    /^Couldn't run cat, cat: missing\/old-notes\.md: No such file or directory, failed$/,
   );
   await expect(failed.locator(".action-state")).toHaveText("Failed");
 });
@@ -835,7 +823,8 @@ test("F-095: a reply stays on screen from its last words, once, never off screen
     });
   }, SAID.notes);
   await send(page, "Look for my old notes");
-  await expect(page.getByTestId("run-line")).toHaveCount(1);
+  await expect(said(page, SAID.notes)).toHaveCount(1);
+  await expect(page.getByTestId("status-line")).toHaveCount(0);
   await expect(page.getByTestId("live-turn")).toHaveCount(0);
   await expect(said(page, SAID.notes)).toHaveCount(1);
   expect(
@@ -1592,8 +1581,9 @@ test("F-587: a task owns the work and returns the full result and file to Main o
   };
   await whole();
   await card.getByRole("button", { name: `Open ${REPORT.title}` }).click();
-  await expect(said(page, REPORT.progress)).toHaveCount(1);
   await expect(transcript(page).getByTestId("task-brief")).toContainText(REPORT.brief);
+  // With commands hidden its progress note leaves with its actions: no run line holds it (#3888).
+  await expect(said(page, REPORT.progress)).toHaveCount(0);
   await main();
   await whole();
   const [download] = await Promise.all([
@@ -1735,6 +1725,8 @@ test.describe("on an agent that steers", () => {
   }) => {
     const words = "Only the photos from this year.";
     await steeringTask(page, "Gadwall", "Steer unanswered");
+    // The run line shows only with Show commands on (#3888).
+    await showCommands(page);
     await send(page, "Please steer me, then stay quiet");
     await expect(said(page, STEER_ME)).toBeVisible();
     await send(page, words);

@@ -1931,7 +1931,7 @@ export async function publish(
     console.log(`  ${file.name}: the public file matches.`);
   }
   // Only now, with GitHub listing it public and every file as prepared.
-  dispatchSite(runner);
+  await dispatchSite(runner, net);
   // The feed as recorded and published, not the staging file read again.
   const feed = plan.files.find((file) => file.name === FEED_NAME)!;
   console.log(`Waiting for ${BETA_FEED_URL} to offer ${version}…`);
@@ -2031,22 +2031,51 @@ async function watchLegacy(
   );
 }
 
+/** GitHub's request limit starts again within the hour. A later time than this is not believed. */
+const LIMIT_MS = 65 * 60_000;
+/** How many times starting the site waits for the limit before it stops. */
+const LIMIT_WAITS = 3;
+
+/**
+ * When GitHub takes this account's requests again, in milliseconds, by the headers of its answer to
+ * one more: now, when it takes that one. Undefined when it doesn't say, or not within the hour.
+ */
+function limitEnds(runner: Run): number | undefined {
+  const { status, stdout } = runner("gh", [
+    "api",
+    "-i",
+    `repos/${REPOSITORY}/actions/workflows/site.yml`,
+  ]);
+  const now = Date.now();
+  if (status === 0) return now;
+  const header = (name: string) => new RegExp(`^${name}: *(\\d+)\\s*$`, "im").exec(stdout)?.[1];
+  const [after, reset] = [header("retry-after"), header("x-ratelimit-reset")];
+  const ends = after ? now + Number(after) * 1000 : reset ? Number(reset) * 1000 : undefined;
+  return ends === undefined || ends > now + LIMIT_MS ? undefined : ends;
+}
+
 /**
  * Starts the Site workflow on main, the only ref its github-pages environment
  * deploys from (.github/workflows/site.yml says why). Release events do not
  * start it, so the commands that change a release do, once GitHub lists the
- * release's new state.
+ * release's new state. Nothing before it is left to do again then, so a start
+ * refused for the account's request limit waits until GitHub takes requests again.
  */
-export function dispatchSite(runner: Run): void {
-  const started = runner("gh", [
-    "workflow",
-    "run",
-    "site.yml",
-    "--repo",
-    REPOSITORY,
-    "--ref",
-    "main",
-  ]);
+export async function dispatchSite(runner: Run, net: Net = NET): Promise<void> {
+  const start = () =>
+    runner("gh", ["workflow", "run", "site.yml", "--repo", REPOSITORY, "--ref", "main"]);
+  let started = start();
+  for (let waits = 0; waits < LIMIT_WAITS; waits += 1) {
+    if (started.status === 0 || !/rate limit/i.test(started.stderr)) break;
+    const ends = limitEnds(runner);
+    if (ends === undefined) break;
+    console.log(
+      `GitHub takes no more requests from this account until ${new Date(ends).toISOString()}. Waiting, then starting the Site workflow again.`,
+    );
+    const ms = Math.max(ends - Date.now(), 0) + net.rereadMs;
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    started = start();
+  }
   if (started.status !== 0)
     stop(
       `Could not start the Site workflow. Start it on main (gh workflow run site.yml --repo ${REPOSITORY} --ref main) signed in with Actions write access, which starting a workflow needs, then check ${BETA_FEED_URL}.`,
@@ -2099,7 +2128,7 @@ export async function withdraw(
   console.log(
     `GitHub lists ${tag} as a draft. Its download addresses can still answer from caches for a while.`,
   );
-  dispatchSite(runner);
+  await dispatchSite(runner, net);
   // A run that checked the tag before the edit can still deploy the withdrawn feed.
   // A rerun keeps its original run id, so check every page for unfinished main runs.
   const deadline = Date.now() + net.waitMs;

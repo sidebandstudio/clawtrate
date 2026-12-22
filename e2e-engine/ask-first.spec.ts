@@ -127,7 +127,7 @@ test("#4168: a bot's message to another waits for the person's yes on one card, 
     await page.getByTestId("composer-input").fill("Start a second mooring task.");
     await page.getByTestId("composer-input").press("Enter");
     const second = page.locator('[data-testid="approval-card"][data-state="pending"]');
-    await expect(second).toContainText(`Start a 2nd task of its own this turn: ${MOORINGS.title}`);
+    await expect(second).toContainText(`Start a new task of its own: ${MOORINGS.title}`);
     await second.getByText("Show full request", { exact: true }).click();
     expect(await second.locator(".request-inset code").textContent()).toBe(
       `${MOORINGS.title}\n\n${MOORINGS.message}`,

@@ -23,7 +23,6 @@
       - text: ","
       - button "Open hotel.txt": hotel.txt
       - button "and 2 more"
-    - group: Worked for 4s 5 actions
     - status
   - button "Attach files"
   - textbox "Message Otto"

@@ -140,6 +140,8 @@ const TOOL_WORDS = new Map<string, ToolWords>([
   ["start_task", ["start a task", "Starting a task", "Started a task"]],
   ["message_bot", ["message a bot", "Messaging a bot", "Messaged a bot"]],
   ["read_task", ["read a task", "Reading a task", "Read a task"]],
+  ["list_tasks", ["list tasks", "Listing tasks", "Listed tasks"]],
+  ["message_task", ["message a task", "Messaging a task", "Messaged a task"]],
   ["schedule_check_in", ["schedule a routine", "Scheduling a routine", "Scheduled a routine"]],
   ["list_routines", ["list routines", "Listing routines", "Listed routines"]],
   ["pause_routine", ["pause a routine", "Pausing a routine", "Paused a routine"]],
@@ -214,6 +216,7 @@ const TITLED: Record<string, [running: string, done: string]> = {
   remove_routine: ["Removing", "Removed"],
   make_bot: ["Creating", "Created"],
   read_task: ["Reading task", "Read task"],
+  message_task: ["Messaging task", "Messaged task"],
   remember: ["Remembering", "Remembered"],
   forget: ["Forgetting", "Forgot"],
   replace_memory: ["Updating", "Updated"],
@@ -298,6 +301,8 @@ const TOOL_NOUNS: Record<string, string> = {
   preview_page: "A page",
   render_page: "An HTML page",
   read_task: "A task",
+  list_tasks: "Tasks",
+  message_task: "A task",
   schedule_check_in: "A routine",
   list_routines: "Routines",
   pause_routine: "A routine",
@@ -1029,6 +1034,15 @@ export function failedTurnTitle(bot: string, earlier: boolean): string {
 function callIds(run: Run): Set<string> {
   return new Set(run.steps.flatMap((step) => (step.toolCallId ? [step.toolCallId] : [])));
 }
+
+/**
+ * Whether the conversation draws a message as a row of its own (#3888): a progress note only while
+ * Show commands or Show thinking is on. Anything that offers to go to a message asks the same.
+ */
+export const messageDrawn = (
+  item: Pick<TranscriptItem, "progress">,
+  shown: { commands: boolean; thinking: boolean },
+): boolean => !item.progress || shown.commands || shown.thinking;
 
 /** A row of the run's own, by id: it holds one of the run's calls, or it is the run's error row. */
 function ownRow(run: Run, calls: ReadonlySet<string>, item: TranscriptItem): boolean {

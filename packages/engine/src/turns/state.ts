@@ -293,6 +293,7 @@ type TurnView = Pick<
   | "turn"
   | "runningTurn"
   | "activeTurns"
+  | "turnsAt"
   | "turnOfMessage"
   | "lastTurn"
   | "turnsOfMessage"
@@ -338,6 +339,14 @@ export function turnView(db: DatabaseSync): TurnView {
       db
         .prepare(`${TURNS} WHERE task_id = ? AND status IN ('queued', 'running') ORDER BY rowid`)
         .all(taskId)
+        .map(toTurn),
+    turnsAt: (taskId, at) =>
+      db
+        .prepare(
+          `${TURNS} WHERE task_id = ? AND created_at <= ? AND (ended_at IS NULL OR ended_at >= ?)
+           ORDER BY rowid DESC`,
+        )
+        .all(taskId, at, at)
         .map(toTurn),
     // The message's own turn, the first it had: a retry's turn is never one of its message's.
     turnOfMessage: (messageId) =>

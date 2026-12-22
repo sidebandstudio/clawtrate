@@ -13,5 +13,4 @@
     - radio "Beta"
     - text: Beta
   - group: Build details
-  - button "Credits and licenses"
   - status: Clawtrate 0.2.0 is available. This build can't install updates itself.

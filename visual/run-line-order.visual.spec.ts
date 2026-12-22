@@ -1,6 +1,7 @@
 // A run's line sits under that run's last message, above the time divider that
 // introduces a later message (#466). The fixture's run is followed, three hours
 // later, by a new message of the person's, as the gateway's history would hold it.
+// A run line shows only with Show commands on (#3888), so every check here has it on.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -50,16 +51,14 @@ const order = (page: Page) =>
 test.describe("a run's line and the next message's time (#466)", () => {
   test.use(contextFor(SIZES[0]!));
 
-  for (const [name, runs, extra] of [
-    ["a finished run", "t.runs", ""],
-    ["a finished run, with commands shown", "t.runs", "&commands=show"],
-    ["a stopped run", `t.runs.map((r) => ({ ...r, state: "stopped" }))`, ""],
-    ["history that names no run", "[]", ""],
+  for (const [name, runs] of [
+    ["a finished run", "t.runs"],
+    ["a stopped run", `t.runs.map((r) => ({ ...r, state: "stopped" }))`],
   ] as const)
     test(`F-090 F-530: the line of ${name} stays above the divider of a message hours later`, async ({
       page,
     }) => {
-      await openFixture(page, `scene=actions-short&${OTTO_DISK}&panel=closed${extra}`);
+      await openFixture(page, `scene=actions-short&${OTTO_DISK}&panel=closed&commands=show`);
       await expect(page.getByTestId("run-line").last()).toBeVisible();
       await changeTask(page, `${later} return { ...t, items, runs: ${runs} };`);
       await expect(page.getByText("Anything new since then?")).toBeVisible();
@@ -79,7 +78,10 @@ test.describe("yesterday's run on a page that starts inside it (#1373)", () => {
       test(`each run's line under its own reply, one at the foot (${size.name})`, async ({
         page,
       }) => {
-        await openFixture(page, `scene=actions-earlier-page&${OTTO_DISK}&panel=closed`);
+        await openFixture(
+          page,
+          `scene=actions-earlier-page&${OTTO_DISK}&panel=closed&commands=show`,
+        );
         await expect(page.getByTestId("run-line")).toHaveCount(2);
         const places = await page.getByTestId("transcript").evaluate((transcript) => {
           const before = (a: Node, b: Node) =>
@@ -107,7 +109,8 @@ test.describe("yesterday's run on a page that starts inside it (#1373)", () => {
           dividerAboveMessage: true,
           todayAfterMessage: true,
         });
-        expect(places.yesterday).toContain("1 failed");
+        // Yesterday's failed action is never counted on its line (#3888).
+        expect(places.yesterday).not.toMatch(/\b\d+ failed\b/);
         await settle(page);
         await expect(page).toHaveScreenshot(`run-line-earlier-page-dark-${size.name}.png`);
       });

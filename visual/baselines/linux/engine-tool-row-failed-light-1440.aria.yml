@@ -76,7 +76,7 @@
       - button "Try again"
       - button "Get help"
       - button "Details"
-    - group: 2 actions 0:04 1 failed
+    - group: 2 actions 0:04
     - status
   - button "Attach files"
   - textbox "Message Otto"

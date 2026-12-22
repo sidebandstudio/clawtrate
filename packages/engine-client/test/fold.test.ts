@@ -1835,6 +1835,22 @@ describe("F-616: what a turn gave the person with no message of its own", () => 
     expect(lineUnder(ended(["command", "steer", "command"]))).toBe("s1");
   });
 
+  it("#3888: a run another bot's message started, ended with no reply, has the line under that message", () => {
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Sort the photos",
+        ordinal: 1,
+        startsTurn: "u1",
+        fromBot: "pip",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: true }),
+      event("turn.ended", { turnId: "u1", status: "finished" }),
+    ]);
+    expect(lineUnder(record)).toBe("m1");
+  });
+
   it("F-616: a call read from a snapshot, whose place against the steer is not known, counts: no line", () => {
     const record = ended(["messaged", "steer"]);
     const snapshot = fromSnapshot({
@@ -2528,6 +2544,19 @@ describe("a task a bot started with start_task", () => {
       ]);
     });
 
+    it("#4476: with the brief removed, the person's message there is theirs, live and in a snapshot", () => {
+      const sent = (messageId: string, ordinal: number, more: Record<string, unknown> = {}) =>
+        event("message.sent", { messageId, role: "person", text: "Hi", ordinal, ...more });
+      const theirs = [["m2", false, "person", true]];
+      const live = applyEvents(record([]), [
+        sent("m1", 1, { startsTurn: "u1" }),
+        event("turn.cancelled", { turnId: "u1", messageId: "m1" }),
+        sent("m2", 2, { byClient: true }),
+      ]);
+      expect(whose(live)).toEqual(theirs);
+      expect(whose(record(live.messages as Message[]))).toEqual(theirs);
+    });
+
     it("F-565: never waits in the person's outbox while its turn is queued", () => {
       const queued = applyEvents(record([]), [
         event("message.sent", {
@@ -2624,12 +2653,12 @@ describe("a routine's message", () => {
     expect(transcript.interSession).toEqual([]);
   });
 
-  it("F-616: a routine's turn that ended with no reply has no line; the person's own has one", () => {
+  it("F-616 #3888: a routine's turn that ended with no reply has the line the person's own has", () => {
     const transcript = transcriptOf("t1", applyEvents(empty, routines), 5);
     expect(transcript.runs.map((run) => unansweredMessage(run, transcript))).toEqual([
-      null,
-      null,
-      null,
+      "byBot",
+      "byPerson",
+      "runNow",
       "mine",
     ]);
   });

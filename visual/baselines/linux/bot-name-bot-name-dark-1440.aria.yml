@@ -75,7 +75,6 @@
       - button "Add a reaction to Johnny's message"
       - button "Reply in a thread to Johnny's message"
       - button "More for Johnny's message"
-    - group: Worked 1 action
     - status
   - region "Johnny's name":
     - status: Renamed to Johnny

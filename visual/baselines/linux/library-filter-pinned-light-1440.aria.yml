@@ -84,7 +84,6 @@
     - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
     - button "Save voice-note.wav": Save
     - status
-    - group: Worked for 3s 1 action
     - group "You":
       - paragraph: And the route as a spreadsheet?
     - toolbar "Actions for your message":
@@ -144,8 +143,6 @@
     - button "readings.csv, CSV, 96 KB. Open in the Work pane.": readings.csv CSV · 96 KB
     - button "Save readings.csv": Save
     - status
-    - group: Worked 1 action
-    - group: Worked 3 actions
     - status
   - button "Attach files"
   - textbox "Message Otto"

@@ -278,54 +278,77 @@ function remembered(): TaskRecord {
   };
 }
 
+/** Otto's disk task as the engine folds `remembered()`, with Show commands as `commands` says. */
+async function onRemembered(page: Page, commands = "") {
+  await openFixture(page, `scene=main&${OTTO_DISK}&access=admin${commands}`);
+  await onEngine(page);
+  const folded = transcriptOf(TASK, remembered(), AT);
+  await page.evaluate(
+    ({ task, folded }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state: ClawtrateState) => ({
+        ...state,
+        transcripts: {
+          ...state.transcripts,
+          [task]: {
+            ...state.transcripts[task]!,
+            ...folded,
+            sessionKey: task,
+            runsOn: state.connection.computer,
+          } as Transcript,
+        },
+      }));
+    },
+    { task: TASK, folded },
+  );
+  return page.getByTestId("transcript");
+}
+
 for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
   test.describe(`Remembered rows at ${size.name}`, () => {
     test.use(contextFor(size));
-    test("#3546: a Remembered row offers Forget while its item is there; an Already remembered row never does", async ({
+    test("#3546 #3888: with Show commands off, a Remembered line of its own offers Forget while its item is there; an Already remembered row has no line", async ({
       page,
     }) => {
-      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
-      await onEngine(page);
-      const folded = transcriptOf(TASK, remembered(), AT);
-      await page.evaluate(
-        ({ task, folded }) => {
-          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-          clawtrateFixture.setState((state: ClawtrateState) => ({
-            ...state,
-            transcripts: {
-              ...state.transcripts,
-              [task]: {
-                ...state.transcripts[task]!,
-                ...folded,
-                sessionKey: task,
-                runsOn: state.connection.computer,
-              } as Transcript,
-            },
-          }));
-        },
-        { task: TASK, folded },
+      const transcript = await onRemembered(page);
+      await expect(transcript.getByTestId("run-line")).toHaveCount(0);
+      const line = transcript.getByTestId("memory-line");
+      await expect(line).toHaveCount(1);
+      await expect(line.locator(":scope > summary")).toHaveAccessibleName(
+        `Remembered “${BOT_ITEM}”`,
       );
-      const transcript = page.getByTestId("transcript");
-      await transcript.locator("details.run-line[data-fold] > summary").click();
-      const row = (id: string) => transcript.locator(`[data-call="${id}"]`);
-      await expect(row("again").locator("summary")).toContainText(
-        `Already remembered “${OLD_ITEM}”`,
-      );
-      await row("again").locator("summary").click();
-      await expect(row("again").getByRole("button", { name: /^Forget/ })).toHaveCount(0);
-      await row("new").locator("summary").click();
-      const forget = row("new").getByRole("button", { name: `Forget “${BOT_ITEM}”` });
+      await expect(transcript.getByText(`Already remembered “${OLD_ITEM}”`)).toHaveCount(0);
+      await line.locator(":scope > summary").click();
+      const forget = line.getByRole("button", { name: `Forget “${BOT_ITEM}”` });
       await expect(forget).toBeVisible();
       await settle(page);
       await expect(page).toHaveScreenshot(`memory-remembered-row-${size.name}.png`);
       await forget.click();
-      await expect(row("new").getByRole("status")).toHaveText(`Forgot “${BOT_ITEM}”.`);
+      await expect(line.getByRole("status")).toHaveText(`Forgot “${BOT_ITEM}”.`);
       const sent = await page.evaluate(
         () => (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent,
       );
       expect(sent).toContainEqual(
         expect.objectContaining({ type: "changeMemoryItem", botId: "otto", text: null }),
       );
+    });
+
+    test("#3888: with Show commands on, a Remembered row shows once, in the run's line, with its Forget", async ({
+      page,
+    }) => {
+      const transcript = await onRemembered(page, "&commands=show");
+      await transcript.locator("details.run-line[data-fold] > summary").click();
+      await expect(transcript.getByTestId("memory-line")).toHaveCount(0);
+      await expect(transcript.getByText(`Remembered “${BOT_ITEM}”`)).toHaveCount(1);
+      const row = (id: string) => transcript.locator(`[data-call="${id}"]`);
+      await expect(row("new")).toHaveCount(1);
+      await expect(row("again").locator("summary")).toContainText(
+        `Already remembered “${OLD_ITEM}”`,
+      );
+      await row("again").locator("summary").click();
+      await expect(row("again").getByRole("button", { name: /^Forget/ })).toHaveCount(0);
+      await row("new").locator("summary").click();
+      await expect(transcript.getByRole("button", { name: `Forget “${BOT_ITEM}”` })).toHaveCount(1);
     });
   });
 }

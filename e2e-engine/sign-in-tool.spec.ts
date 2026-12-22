@@ -112,9 +112,8 @@ test("#4127: a bot opens Codex's sign-in from its chat, waits for the person, an
     engine.here[1]!.finish("codex");
     await expect(said(page, "Codex is signed in.")).toBeVisible();
     await expect(line.getByRole("status")).toHaveText("Codex is signed in. 2 models available.");
-    await expect(
-      transcript(page).getByTestId("run-line").last().locator(":scope > summary"),
-    ).toHaveAccessibleName(/^Signed in to Codex · Clawtrate/);
+    // Its run line shows only with Show commands on (#3888): the engine's line above says it.
+    await expect(transcript(page).getByTestId("run-line")).toHaveCount(0);
     expect(engine.here).toHaveLength(2);
   } finally {
     await second.close();

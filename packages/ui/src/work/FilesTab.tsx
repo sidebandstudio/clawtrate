@@ -210,7 +210,8 @@ export function FilesTab({
   drawer: boolean;
   now: number;
   announce: (text: string) => void;
-  onShowInChat: (stepId: string, from: { path: string }) => void;
+  /** Null while the chat draws no steps, with Show commands off (#3888). */
+  onShowInChat: ((stepId: string, from: { path: string }) => void) | null;
   /** "Show in chat" on a handed-over file: its row in the conversation. */
   onShowArtifact?: ((rowId: string) => void) | undefined;
   /** The file open in the reader, or null: so a step's "Back to <file>" knows. */
@@ -696,7 +697,7 @@ export function FilesTab({
           focusStep={level.stepId}
           backLabel={backLabel(stack)}
           onBack={back}
-          onShowInChat={(stepId) => onShowInChat(stepId, { path: level.path })}
+          onShowInChat={onShowInChat && ((stepId) => onShowInChat(stepId, { path: level.path }))}
           announce={announce}
           headingRef={headingRef}
         />

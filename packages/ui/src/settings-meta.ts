@@ -22,16 +22,18 @@ export type SettingsSection =
   | "appearance"
   | "usage"
   | "gateway"
-  | "updates";
+  | "updates"
+  | "advanced";
 
 /** The sections Settings registers, in its order, each with the line search shows for it. */
 export const SETTINGS_SECTIONS: Array<[SettingsSection, string, string]> = [
   ["accounts", "Accounts", "Provider accounts the bots run on, and the default model"],
   ["usage", "Usage", "Tokens, cost and warning budgets"],
   ["gateway", "Gateway", "Device access requests"],
-  ["general", "General", "Long replies, notifications, quiet hours, and thinking and commands"],
+  ["general", "General", "Long replies, notifications and quiet hours"],
   ["appearance", "Appearance", "Themes, light and dark, and your messages' color"],
   ["updates", "Updates", "Clawtrate's own updates, and OpenClaw's on the gateway"],
+  ["advanced", "Advanced", "Thinking, commands, credits and licenses"],
 ];
 
 /**

@@ -197,6 +197,21 @@ export interface StateView
   runningTurn(taskId: string): Turn | undefined;
   /** The task's turns running or queued, oldest first. */
   activeTurns(taskId: string): Turn[];
+  /**
+   * The bot's tasks not archived, newest first by their last message, else by when each was made,
+   * at most `limit` from those after `before`: each with that time and its row, which order them,
+   * and how many more there are.
+   */
+  ownTasks(
+    botId: string,
+    before: { at: number; row: number } | undefined,
+    limit: number,
+  ): {
+    tasks: { id: string; lastMessageAt: number | null; at: number; row: number }[];
+    more: number;
+  };
+  /** The task's turns queued at or before `at` that had not ended before it, newest first. */
+  turnsAt(taskId: string, at: number): Turn[];
   /** The message's own turn: never a retry of it, which is kept apart from the message's actions. */
   turnOfMessage(messageId: string): Turn | undefined;
   /** The task's latest turn, of any status, a retry included. */

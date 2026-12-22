@@ -453,7 +453,7 @@ describe("a bot's tools for its own routines", () => {
       [
         "change_routine_schedule",
         { days: ["monday", "friday"], time: "07:15", time_zone: "Europe/Berlin" },
-        'Change when the routine "Harbour tide" runs: on Monday and Friday at 07:15 (Europe/Berlin)',
+        'Change when the routine "Harbour tide" runs: Mondays and Fridays at 7:15 AM Berlin',
       ],
       [
         "change_routine_message",
@@ -1280,7 +1280,7 @@ describe("a bot's changes to its routines, with nothing missed (#4242)", () => {
       ["1-05", "days"],
       ["*/02", "days"],
       ["MON#1", "cron"],
-      ["FRI-SUN", "cron"],
+      ["FRI-SUN", "days"],
     ] as const)
       expect(scheduleKind(parseSchedule(cron(`0 8 * * ${days}`)) as Schedule), days).toBe(kind);
   });

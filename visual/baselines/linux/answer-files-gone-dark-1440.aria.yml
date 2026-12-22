@@ -74,7 +74,6 @@
       - button "Open trip.txt": trip.txt
     - paragraph: Read seat.txt. It has since been removed.
     - paragraph: Read hotel.txt. It has changed since.
-    - group: Worked for 4s 3 actions
     - status
   - button "Attach files"
   - textbox "Message Otto"

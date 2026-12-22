@@ -521,12 +521,18 @@ export const TASK_READERS: Record<string, Reader> = {
       botId: String(row.bot_id),
       title: String(row.title),
       messageId: String(row.id),
-      // A brief is its own bot's words: an app from before names that bot as it names its reply.
-      role: row.brief === 1 ? "bot" : String(row.role),
+      // Its bot's own words: a brief, or a message the bot sent from another task of its own. An app
+      // from before names that bot as it names its reply.
+      role:
+        row.brief === 1 || (row.from_bot === row.bot_id && row.check_in_id == null)
+          ? "bot"
+          : String(row.role),
       // A routine's message is the person's role, sent by the routine.
       ...(row.check_in_id == null ? {} : { checkInId: String(row.check_in_id) }),
       // Another bot's message in the person's place, named by the bot that sent it.
-      ...(row.check_in_id == null && row.from_bot != null ? { fromBot: String(row.from_bot) } : {}),
+      ...(row.check_in_id == null && row.from_bot != null && row.from_bot !== row.bot_id
+        ? { fromBot: String(row.from_bot) }
+        : {}),
       createdAt: Number(row.created_at),
       ...excerptOf(row),
     }));
