@@ -15,6 +15,7 @@ import { AccessibilityInfo } from "react-native";
 import { expect, it, vi } from "vitest";
 import { cutText } from "../../../packages/core/src/bounds.ts";
 import { connected, plainBot, plainClient } from "./fixtures/plain-state.ts";
+import { mount } from "./fixtures/render.ts";
 import { deferred, until } from "./fixtures/waits.ts";
 import { task } from "./fixtures/run-model.ts";
 import { profileTasks } from "../src/lists.ts";
@@ -36,6 +37,7 @@ import {
 
 import { BotProfile } from "../src/screens/BotProfile.tsx";
 import { NavBarScreen } from "../src/components/NavBar.tsx";
+import { ProfileRules } from "../src/components/ProfileRules.tsx";
 import { themeFor, ThemeContext } from "../src/theme/index.ts";
 import { startSwipe, swipeHandlers } from "./swipe-back-native.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
@@ -56,6 +58,7 @@ vi.mock("react-native", async () => ({
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
     sendAccessibilityEvent: vi.fn(),
+    announceForAccessibility: vi.fn(),
     announceForAccessibilityWithOptions: vi.fn(),
   },
 }));
@@ -228,6 +231,42 @@ it("F-242: a repeated read joins the first, a changed selection drops it, and a 
 it("F-211: a refused read of the notes says only that they couldn't load, never the refusal's words", () => {
   expect(profileIssue("Refused with private detail", "notes")).toBe("Couldn't load notes.");
 });
+
+it.each(["ask", "full"] as const)(
+  "#4553: removing an allowance describes %s permissions",
+  async (permissions) => {
+    const { client, open } = fixture(true);
+    const action = { kind: "command", command: "git status" } as const;
+    const send = vi.fn(async (_command: BridgeCommand) => ({ entries: [] }));
+    runtime.mockReturnValue({ client, send, redactExcerpt: String });
+    const view = await mount(
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(ProfileRules, {
+          agent: "claude",
+          name: "Pip",
+          bot: { ...client.state.bots[0]!, permissions, allowed: [action] },
+          shown: { ...(await open()), connectedAt: client.state.connection.connectedAt },
+        }),
+      ),
+    );
+    const off = "Pip never asks: Ask before changes is off.";
+    expect(JSON.stringify(view.toJSON())).toContain(
+      permissions === "full" ? off : "Remove one and Pip asks again.",
+    );
+    await act(async () => view.root.findByProps({ label: "Remove" }).props.onPress());
+    expect(send).toHaveBeenLastCalledWith({
+      type: "removeAllowedAction",
+      action,
+      botId,
+      stamp: await open(),
+    });
+    expect(AccessibilityInfo.announceForAccessibility).toHaveBeenLastCalledWith(
+      permissions === "full" ? `Removed. ${off}` : "Pip asks again next time",
+    );
+  },
+);
 
 it("F-242: a profile and its destinations belong to the bot and gateway they opened on", async () => {
   const { client, open } = fixture();
