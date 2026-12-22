@@ -746,11 +746,12 @@ describe("a bot's question card in a chat on the engine", () => {
   it("#3824: the keyboard risen to answer at the chat's end brings the question and its choices into view, and leaves a reader's place above it", async () => {
     const { renderer } = await asked();
     const transcript = one(renderer, "transcript");
-    const scrolled = (y: number) =>
+    const scrolled = (y: number, inset?: number) =>
       act(async () =>
         transcript.props.onScroll({
           nativeEvent: {
             contentOffset: { y },
+            contentInset: { bottom: inset },
             contentSize: { height: 1000 },
             layoutMeasurement: { height: 700 },
           },
@@ -764,12 +765,13 @@ describe("a bot's question card in a chat on the engine", () => {
       transcript.props.onContentSizeChange(390, 1000);
       row.props.onLayout({ nativeEvent: { layout: { x: 0, y: 550, width: 358, height: 450 } } });
     });
-    const risen = async () => {
+    const risen = async (during?: () => Promise<void>) => {
       scrollTo.mockClear();
       await act(async () => {
         for (const { event, run } of native.keyboard)
           if (event === "keyboardWillShow") run({ endCoordinates: { height: 336 } });
       });
+      await during?.();
       await act(async () => {
         for (const { event, run } of native.keyboard) if (event === "keyboardDidShow") run({});
       });
@@ -777,7 +779,8 @@ describe("a bot's question card in a chat on the engine", () => {
     await focusField(renderer);
     expect(one(renderer, "answer-bar")).toBeDefined();
     await scrolled(300);
-    await risen();
+    // The keyboard's inset can arrive with the old offset, before keyboardDidShow.
+    await risen(() => scrolled(300, 336));
     expect(scrollTo).toHaveBeenCalledOnce();
     const { y } = scrollTo.mock.calls[0]![0] as { y: number };
     expect(y).toBeLessThan(550);
@@ -785,6 +788,12 @@ describe("a bot's question card in a chat on the engine", () => {
     // Read up into the choices, the reader keeps the place the keyboard finds them at.
     await scrolled(450);
     await risen();
+    expect(scrollTo).not.toHaveBeenCalled();
+    await scrolled(300, 0);
+    await risen(async () => {
+      await act(async () => transcript.props.onScrollBeginDrag());
+      await scrolled(450, 336);
+    });
     expect(scrollTo).not.toHaveBeenCalled();
   });
 
