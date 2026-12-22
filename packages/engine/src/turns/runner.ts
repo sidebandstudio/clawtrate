@@ -8,6 +8,7 @@ import {
   ProgramNotFoundError,
   notHeldLine,
   RULES_ENFORCED,
+  isAboutServer,
   RulesNotHeldError,
   SignInNeededError,
   unenforced,
@@ -1220,27 +1221,30 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     commitAs(taskId, `tools:${randomUUID()}`, "bot.tools.report", report);
   };
 
-  /** Keeps which rules a bot's program would not run with, so its settings say so of each. */
-  const keepUnheld = (turn: Running, unheld: readonly string[]): void => {
+  /** Keeps which rules `agent`, the turn's, would not run with, so the bot's settings say so of each. */
+  const keepUnheld = (turn: Running, agent: string, unheld: readonly string[]): void => {
     const bot = record.view((state) => {
       const task = state.task(turn.taskId);
       return task && state.bot(task.botId);
     });
     if (bot === undefined || unheld.length === 0) return;
-    const { id: botId, agent } = bot;
+    const botId = bot.id;
     // A list counts only where it says what can't be held.
     const known = bot.tools?.agent === agent && bot.tools.unheld ? bot.tools : undefined;
     reportTools(turn.taskId, {
       botId,
       agent,
-      tools: (known?.tools ?? []).filter((each) => !unheld.includes(each)),
+      tools: (known?.tools ?? []).filter(
+        (each) => !unheld.some((pattern) => isAboutServer(pattern, each)),
+      ),
       unheld: [...(known?.unheld ?? []), ...unheld],
     });
   };
 
   /** A turn ended by an error: the engine's own line as it is, any other error's words cleaned. */
-  const failed = (turn: Running, error: unknown): void => {
-    if (error instanceof RulesNotHeldError) keepUnheld(turn, error.unheld);
+  const failed = (turn: Running, error: unknown, agent?: string): void => {
+    if (error instanceof RulesNotHeldError && agent !== undefined)
+      keepUnheld(turn, agent, error.unheld);
     finish(
       turn,
       "failed",
@@ -2383,7 +2387,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
     } catch (error) {
       if (error instanceof MachineGoneError && !turn.sending) return waitsAgain(turn);
-      if (!(error instanceof EngineClosingError)) return failed(turn, error);
+      if (!(error instanceof EngineClosingError)) return failed(turn, error, bot.agent);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
       // start put back, and the next start runs it (`turns/recovery.ts`).
       if (turn.sending) finish(turn, "stopped");

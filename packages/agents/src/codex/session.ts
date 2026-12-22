@@ -47,7 +47,14 @@ import {
   runsWithNoCard,
   type EngineServer,
 } from "../engine-tools.ts";
-import { deniedWords, notHeldLine, RulesNotHeldError } from "../rules.ts";
+import {
+  canTurnOff,
+  deniedWords,
+  isAboutServer,
+  notHeldLine,
+  RulesNotHeldError,
+  serverForm,
+} from "../rules.ts";
 import { OwnSettings } from "../settings-files.ts";
 import { notificationEffect, type ConversationUsed } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
@@ -97,7 +104,7 @@ export class CodexSession implements AgentSession {
   readonly #windows = new Map<string, LimitWindow>();
   /** The limits last reported, so an update that changes nothing reports nothing. */
   #shownLimits = "";
-  /** The tool servers Codex has named, as rules name them (`mcp__<server>`). */
+  /** The tool servers Codex has named, and those the bot's rules turned off, by their own names. */
   readonly #toolServers = new Set<string>();
   /** The person's own servers, which a rule can turn off; undefined until they are read. */
   #ownServers: readonly string[] | undefined;
@@ -124,8 +131,8 @@ export class CodexSession implements AgentSession {
     this.#engine = engineServer(input);
     this.#ownServers = ownServers;
     // A server the rules turn off is not named, and stays one a rule can name.
-    for (const each of input.rules?.deny ?? [])
-      if (ownServers?.some((name) => each === `mcp__${name}`)) this.#toolServers.add(each);
+    for (const name of ownServers ?? [])
+      if (this.#ruleAbout(name) !== undefined) this.#toolServers.add(name);
     this.#rpc = new Rpc(
       process.transport,
       {
@@ -286,23 +293,28 @@ export class CodexSession implements AgentSession {
    */
   #toolServerSeen(params: unknown) {
     const { name, threadId } = (params ?? {}) as { name?: unknown; threadId?: unknown };
-    const pattern = `mcp__${String(name)}`;
-    if (this.#input.rules?.deny.includes(pattern)) return this.#ruleNotHeld(pattern);
+    if (typeof name !== "string" || name === "") return;
+    const pattern = this.#ruleAbout(name);
+    if (pattern !== undefined) return this.#ruleNotHeld(pattern, name);
     if (typeof threadId === "string" && this.#threadId !== null && threadId !== this.#threadId)
       return;
-    if (typeof name !== "string" || name === "" || name === this.#engine?.name) return;
-    if (this.#toolServers.has(pattern)) return;
-    this.#toolServers.add(pattern);
+    if (name === this.#engine?.name || this.#toolServers.has(name)) return;
+    this.#toolServers.add(name);
     if (this.#ownServers === undefined) void this.#readServers();
     else this.#reportTools();
   }
 
+  /** The bot's rule about the tool server `name`, or none. */
+  #ruleAbout(name: string): string | undefined {
+    return this.#input.rules?.deny.find((pattern) => isAboutServer(pattern, name));
+  }
+
   /** Ends the running turn, if any, and the session; one still opening, or a turn's start, fails. */
-  #ruleNotHeld(pattern: string) {
+  #ruleNotHeld(pattern: string, name: string) {
     this.#notHeld ??= new RulesNotHeldError(notHeldLine("Codex", [deniedWords(pattern)]), [
       pattern,
     ]);
-    this.#toolServers.add(pattern);
+    this.#toolServers.add(name);
     this.#reportTools();
     const { message } = this.#notHeld;
     if (this.#turn) this.#end(this.#turn, { failure: { kind: "other", message } });
@@ -319,8 +331,9 @@ export class CodexSession implements AgentSession {
         includeLayers: false,
       })
       .catch(() => undefined);
-    if (!answer?.config) return;
-    this.#ownServers = Object.keys(answer.config.mcp_servers ?? {});
+    const servers = answer?.config?.mcp_servers;
+    if (typeof servers !== "object" || servers === null) return;
+    this.#ownServers = Object.keys(servers);
     this.#reportTools();
   }
 
@@ -335,13 +348,15 @@ export class CodexSession implements AgentSession {
     if (own === undefined) return undefined;
     this.#toolsReported = true;
     const denied = this.#notHeld?.unheld ?? [];
-    const holds = (each: string) =>
-      own.includes(each.slice("mcp__".length)) && !denied.includes(each);
     const seen = [...this.#toolServers];
+    const holds = (name: string) =>
+      own.includes(name) &&
+      canTurnOff(name, seen) &&
+      !denied.some((pattern) => isAboutServer(pattern, name));
     return {
       type: "tools",
-      tools: seen.filter(holds),
-      unheld: seen.filter((each) => !holds(each)),
+      tools: seen.filter(holds).map((name) => `mcp__${name}`),
+      unheld: [...new Set(seen.filter((name) => !holds(name)).map(serverForm))],
     };
   }
 

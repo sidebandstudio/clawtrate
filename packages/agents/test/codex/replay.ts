@@ -149,7 +149,7 @@ export function heldClock() {
  */
 function answeringConfig(
   transport: AgentTransport,
-  servers: readonly string[] | null,
+  servers: readonly string[] | null | "not said",
 ): AgentTransport {
   const listeners = new Set<(frame: unknown) => void>();
   const ours = new Map<number, number>();
@@ -160,8 +160,10 @@ function answeringConfig(
       const { id, method } = frame as { id?: number; method?: string };
       if (method === "config/read") {
         answered += 1;
+        const own = (names: readonly string[]) => Object.fromEntries(names.map((s) => [s, {}]));
+        const config = servers === "not said" ? {} : { mcp_servers: own(servers ?? []) };
         const answer = servers
-          ? { result: { config: { mcp_servers: Object.fromEntries(servers.map((s) => [s, {}])) } } }
+          ? { result: { config } }
           : { error: { code: -32603, message: "failed to read configuration layers" } };
         queueMicrotask(() => listeners.forEach((listener) => listener({ id, ...answer })));
       } else if (method === undefined || id === undefined) transport.send(frame);
@@ -184,13 +186,16 @@ function answeringConfig(
 
 /**
  * `name`: a recording's folder, or a recording made from one in the test. `own`: the person's own
- * tool servers, null when Codex doesn't say. `startProgram` lists them, for a bot with a rule about one.
+ * tool servers, null when Codex refuses, "not said" when its answer has none. `startProgram` lists them, for a bot with a rule about one.
  */
 export function playCodex(
   name: string | Recording,
   options: Omit<ReplayOptions, "clock"> = {},
   clock: Clock = heldClock().clock,
-  { own = [], startProgram }: { own?: readonly string[] | null; startProgram?: StartProgram } = {},
+  {
+    own = [],
+    startProgram,
+  }: { own?: readonly string[] | null | "not said"; startProgram?: StartProgram } = {},
 ) {
   const loaded = typeof name === "string" ? loadRecording(`${name}/codex_transcript.ndjson`) : name;
   const recording = forOurClient(loaded);

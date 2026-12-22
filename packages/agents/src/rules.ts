@@ -81,6 +81,37 @@ export function serverOf(pattern: string): { server: string; tool?: string } {
 }
 
 /**
+ * The one form a tool server's name, or a rule about a whole server, is compared in: as Codex
+ * starts the names of its tools, with each character but a letter, a digit or `_` as `_`, and in
+ * one case.
+ */
+export const serverForm = (name: string): string =>
+  `mcp__${name
+    .replace(/^mcp__/u, "")
+    .replace(/[^A-Za-z0-9_]/gu, "_")
+    .toLowerCase()}`;
+
+/**
+ * Whether the rule `pattern` is about the tool server `name` on Codex, however either is spelled:
+ * its tools' names start as the rule does, so `mcp__my` is about `my__docs` too.
+ */
+export const isAboutServer = (pattern: string, name: string): boolean =>
+  ruleKind(pattern) === "server" && `${serverForm(name)}__`.startsWith(`${serverForm(pattern)}__`);
+
+/**
+ * Whether a program that turns off a whole server by its name can be held to a rule for `name`:
+ * the rule can be written, and is about no other of `servers`.
+ */
+export function canTurnOff(name: string, servers: readonly string[]): boolean {
+  const pattern = `mcp__${name}`;
+  return (
+    isRulePattern(pattern) &&
+    ruleKind(pattern) === "server" &&
+    servers.every((each) => each === name || !isAboutServer(pattern, each))
+  );
+}
+
+/**
  * `value` as a bot's rules: null when it sets none (null, or nothing denied and no `writeOnly`),
  * or why it is refused. A `writeOnly` path is relative to the bot's folder and never leaves it.
  */
@@ -146,7 +177,9 @@ export function ruleStatuses(
     deny: Object.fromEntries(
       rules.deny.map((pattern) => [
         pattern,
-        unheld.includes(pattern) ? "not-enforced" : status(ruleKind(pattern)),
+        unheld.some((each) => isAboutServer(pattern, each))
+          ? "not-enforced"
+          : status(ruleKind(pattern)),
       ]),
     ),
     ...(rules.writeOnly === undefined ? {} : { writeOnly: status("write-only") }),

@@ -65,7 +65,8 @@ const made = (result: Frame) => (result.made as string[])[0] as string;
 async function engineWith(
   kind: string,
   agent: ScriptedAgent,
-  before: (input: OpenSessionInput) => void = () => {},
+  before: (input: OpenSessionInput) => void | Promise<void> = () => {},
+  others: string[] = [],
 ) {
   const home = join(tempDir("engine-bot-rules-"), "home");
   const opened: OpenSessionInput[] = [];
@@ -73,7 +74,7 @@ async function engineWith(
     kind: agent.kind,
     capabilities: () => agent.capabilities(),
     openSession: async (input) => {
-      before(input);
+      await before(input);
       opened.push(input);
       return agent.openSession(input);
     },
@@ -81,7 +82,7 @@ async function engineWith(
   const engine = await startEngine({
     home,
     ownerSecret: SECRET,
-    agents: new Map([[kind, adapter]]),
+    agents: new Map([kind, ...others].map((each) => [each, adapter])),
     env: {},
   });
   onTestFinished(() => engine.close());
@@ -269,7 +270,7 @@ describe("#3548: a bot's rules on the engine", () => {
       sent += 1;
       return ended(peer, taskId, sent);
     };
-    // Only a report that says which servers a rule can hold offers any.
+    // The settings offer the servers a report says a rule can hold.
     await say();
     expect((await shownBot(peer, botId, () => true)).tools).toBeUndefined();
     await say();
@@ -313,5 +314,51 @@ describe("#3548: a bot's rules on the engine", () => {
     expect((await shownBot(peer, botId, () => true)).ruleStatus).toEqual({
       deny: { mcp__docs: "not-enforced" },
     });
+  });
+
+  it("#4320: the settings don't offer a server Codex can't be held to a rule for, however the rule spells it", async () => {
+    const tools = { type: "tools" as const, tools: ["mcp__docs", "mcp__mail"], unheld: [] };
+    const agent = new ScriptedAgent({ turns: [[tools, { type: "say", pieces: ["Hi."] }]] });
+    const { peer, botId } = await engineWith("codex", agent, ({ rules }) => {
+      if (rules) throw new RulesNotHeldError(notHeldLine("Codex", ["using Docs"]), ["mcp__Docs"]);
+    });
+    const taskId = made(await command(peer, "task.create", { botId, title: "Notes" }));
+    await command(peer, "message.send", { taskId, text: "Hello" });
+    await ended(peer, taskId);
+    await command(peer, "bot.update", { botId, rules: { deny: ["mcp__Docs"] } });
+    await command(peer, "message.send", { taskId, text: "Again" });
+    await ended(peer, taskId, 2);
+    expect(await shownBot(peer, botId, () => true)).toMatchObject({
+      tools: ["mcp__mail"],
+      ruleStatus: { deny: { mcp__Docs: "not-enforced" } },
+    });
+  });
+
+  it("#4320: a rule Codex can't be held to says so of Codex alone, also when the bot moves while it is checked", async () => {
+    const checking = Promise.withResolvers<void>();
+    const checked = Promise.withResolvers<void>();
+    const agent = new ScriptedAgent({ turns: [] });
+    const { peer, botId } = await engineWith(
+      "codex",
+      agent,
+      async () => {
+        checking.resolve();
+        await checked.promise;
+        throw new RulesNotHeldError(notHeldLine("Codex", ["using docs"]), ["mcp__docs"]);
+      },
+      ["claude"],
+    );
+    await command(peer, "bot.update", { botId, rules: { deny: ["mcp__docs"] } });
+    const taskId = made(await command(peer, "task.create", { botId, title: "Notes" }));
+    await command(peer, "message.send", { taskId, text: "Hello" });
+    await checking.promise;
+    expect(await command(peer, "bot.update", { botId, agent: "claude" })).toMatchObject({
+      ok: true,
+    });
+    checked.resolve();
+    await ended(peer, taskId);
+    const moved = await shownBot(peer, botId, (each) => each.agent === "claude");
+    expect(moved.ruleStatus).toEqual({ deny: { mcp__docs: "bypassable" } });
+    expect(moved.tools).toBeUndefined();
   });
 });
