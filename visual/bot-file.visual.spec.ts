@@ -3,7 +3,7 @@
 // file, the review of what Add Bot will create, and the bot made. The fixture's gateway answers;
 // bot-copy.ts in the fixture lists its states. Dark first, at 1440 and phone width. Every file
 // here is made up.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateBridge, ClawtrateState } from "../packages/core/src/index.ts";
 import { contextFor, expect, openFixture, settle, showList, SIZES } from "./fixture.ts";
 
@@ -355,6 +355,47 @@ for (const size of SHOWN)
       await settle(page);
       await expect(page).toHaveScreenshot(`import-bot-given-${size.name}.png`);
       expect(requests.filter((url) => url.startsWith(OUTSIDE))).toEqual([]);
+    });
+
+    test("#3870: Import's texts start at one edge, each “i” is at its row's right edge, and the files stand clear of the line above", async ({
+      page,
+    }) => {
+      const dialog = await openImport(page, "engine=on&access=admin");
+      await giveFiles(page, []);
+      const box = async (at: Locator) => (await at.boundingBox())!;
+      await dialog.getByTestId("import-input").setInputFiles(asFile(COMES_WITH));
+      const given = dialog.getByTestId("import-given");
+      await expect(given).toBeVisible();
+      const line = await box(given.locator(".b-hint"));
+      const first = await box(dialog.getByTestId(`import-given-${TRIP.name}`));
+      expect(first.y - (line.y + line.height)).toBeGreaterThanOrEqual(8);
+      for (const file of ["AGENTS.md", "SOUL.md"]) {
+        const row = dialog.getByTestId(`import-file-${file}`);
+        const edge = await box(row);
+        const words = await box(row.locator(".b-import-file > span"));
+        const tip = await box(row.locator(".info-tip-button"));
+        // Beside the words, never on a line of its own. A finger's is 4 wider than what is drawn.
+        const middle = tip.y + tip.height / 2;
+        expect(middle).toBeGreaterThan(words.y);
+        expect(middle).toBeLessThan(words.y + words.height);
+        expect(Math.abs(tip.x + tip.width - (edge.x + edge.width))).toBeLessThanOrEqual(4);
+      }
+      await page.keyboard.press("Escape");
+
+      // A file with a Personality: its text is what the bot is for, in the first box.
+      const soul = { ...FILE.bot.instructions, "SOUL.md": "Keeps the garden notes.\n" };
+      const { job: _job, ...bot } = COMES_WITH.bot;
+      const again = await openImport(page, "engine=on&access=admin");
+      await giveFiles(page, []);
+      await again
+        .getByTestId("import-input")
+        .setInputFiles(asFile({ ...COMES_WITH, bot: { ...bot, instructions: soul } }));
+      const rows = again.getByTestId("import-rows");
+      await rows.getByRole("button", { name: "Show", exact: true }).click();
+      const top = await box(again.getByTestId("import-job").locator("pre"));
+      const below = await box(rows.locator("pre"));
+      expect(top.x).toBe(below.x);
+      expect(top.width).toBe(below.width);
     });
 
     test("#3870: a bot made without some of its files says which, and Open goes to it", async ({

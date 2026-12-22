@@ -573,7 +573,7 @@ export function ImportBot({
             return (
               <div key={row.name} className="b-import-row" data-testid={`import-file-${row.name}`}>
                 <p className="b-import-file">
-                  <span>{row.title}</span> <InfoTip id={info} about={INSTRUCTION_NAMES[row.name]} />
+                  <span>{row.title}</span>
                   {row.text !== null && (
                     <button
                       type="button"
@@ -592,6 +592,7 @@ export function ImportBot({
                       <ChevronIcon className="unfold-chevron" />
                     </button>
                   )}
+                  <InfoTip id={info} about={INSTRUCTION_NAMES[row.name]} />
                 </p>
                 <InfoCard id={info}>{instructionFileLine(row.name)}</InfoCard>
                 {open && row.text !== null && <pre className="b-export-text">{row.text}</pre>}

@@ -214,7 +214,7 @@ export function reviewLine(file: BotFile, fileName: string): string {
   return `${file.label ? `Label: ${file.label} · ` : ""}${fileName}.${file.writtenBy ? ` The file says it was written by ${file.writtenBy}.` : ""}`;
 }
 export const REVIEW_NOTE =
-  "These files will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot.";
+  "How it works and Personality will become instructions the new bot may follow when it runs. Read them first: Clawtrate shows them and doesn't run them, and nothing is created until Add Bot.";
 
 const lines = (text: string) => {
   const count = text === "" ? 0 : text.replace(/\n$/, "").split("\n").length;
