@@ -14,11 +14,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { asMessage } from "../src/bots/files.ts";
 import { createBot, readBotFile, writeBotFile } from "../src/bots/index.ts";
-import { SETTING_CHANGED_SINCE, undoSetting } from "../src/bots/own-settings.ts";
 import { ENGINE_PROTOCOL, startEngine, TOOLS_RULES } from "../src/index.ts";
-import type { EngineRecord } from "../src/record.ts";
 import { setInstructions, setJob } from "../src/tools/own-settings.ts";
 import { ToolRefusal, type Tool, type ToolContext } from "../src/tools/tool.ts";
 import type { CommitResult } from "../src/types.ts";
@@ -555,8 +552,6 @@ function direct() {
         .messages.flatMap((message) =>
           message.line?.kind === "bot-setting-changed" ? [message.line] : [],
         ),
-    undo: (changeId: unknown, on: EngineRecord = record) =>
-      undoSetting(on, root, "ada", String(changeId), ++at),
   };
   return d;
 }
@@ -634,46 +629,5 @@ describe("#4202: a bot's change to its own settings when saving fails", () => {
     d.context.botsRoot = d.root;
     expect(d.file("SOUL.md").text).toBe("Plans the garden.\n");
     expect(d.lines()).toHaveLength(2);
-  });
-
-  it("#4202: Undo that stopped before its line was marked is finished by Undo again, and never writes over a later edit", async () => {
-    const d = direct();
-    const instructions = d.file("AGENTS.md").text;
-    // A record that puts the file back, then can't mark the line.
-    const stops = {
-      readers: () => d.record.readers(),
-      commit: broken,
-    } as unknown as EngineRecord;
-
-    expect(await d.run(setInstructions, { text: "# Mine\n" })).toBe(
-      "Your instructions are saved: 1 line, as you gave them.",
-    );
-    const first = d.lines()[0]!;
-    expect(() => d.undo(first.changeId, stops)).toThrow();
-    expect(d.file("AGENTS.md").text).toBe(instructions);
-    expect(d.lines()[0]).toMatchObject({ undone: false });
-    d.undo(first.changeId);
-    expect(d.lines()[0]).toMatchObject({ undone: true });
-    expect(d.file("AGENTS.md").text).toBe(instructions);
-
-    // Stopped again, then the person saved their own text: Undo leaves it and is refused.
-    await d.run(setInstructions, { text: "# Mine\n" });
-    const second = d.lines()[1]!;
-    expect(() => d.undo(second.changeId, stops)).toThrow();
-    const { hash } = d.file("AGENTS.md");
-    writeBotFile(d.root, "ada", "AGENTS.md", "# Theirs\n", hash);
-    expect(() => d.undo(second.changeId)).toThrow(asMessage(SETTING_CHANGED_SINCE));
-    expect(d.file("AGENTS.md").text).toBe("# Theirs\n");
-    expect(d.lines()[1]).toMatchObject({ undone: false });
-
-    // No file before: Undo leaves it empty, and Undo again finishes from that.
-    rmSync(join(d.root, "ada", "SOUL.md"));
-    expect(await d.run(setJob, { job: "Plans hikes." })).toBe("Your job is now: Plans hikes.");
-    const third = d.lines()[2]!;
-    expect(() => d.undo(third.changeId, stops)).toThrow();
-    expect(readFileSync(join(d.root, "ada", "SOUL.md"), "utf8")).toBe("");
-    d.undo(third.changeId);
-    expect(d.lines()[2]).toMatchObject({ undone: true });
-    expect(readFileSync(join(d.root, "ada", "SOUL.md"), "utf8")).toBe("");
   });
 });

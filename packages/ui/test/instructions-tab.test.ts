@@ -51,11 +51,12 @@ const state = {
   accounts: { bindings: [] },
 };
 let guide = "";
+let instructions = "Waters the beds.";
 let soul = "Calm.";
 let failWrite: string | null = null;
 /** While set, a write waits for it before it answers. */
 let held: Promise<void> | null = null;
-/** While set, a read waits for it before it answers. */
+/** While set, a read waits for it before it answers with what the files held when it began. */
 let heldRead: Promise<void> | null = null;
 /** The file as another writer left it, answered to a write as "changed". */
 let changedTo: InstructionRead | null = null;
@@ -63,8 +64,9 @@ const writes: { name: string; content: string }[] = [];
 const bridge = {
   invoke: async (command: { type: string; name?: InstructionRead["name"]; content?: string }) => {
     if (command.type === "readBotInstructions") {
+      const files = [read("AGENTS.md", instructions, guide), read("SOUL.md", soul)];
       if (heldRead !== null) await heldRead;
-      return [read("AGENTS.md", "Waters the beds.", guide), read("SOUL.md", soul)];
+      return files;
     }
     if (command.type === "writeBotInstruction") {
       await held;
@@ -107,6 +109,7 @@ beforeEach(() => {
   failWrite = null;
   changedTo = null;
   guide = "";
+  instructions = "Waters the beds.";
   soul = "Calm.";
   parses.length = 0;
   connection.canAdmin = true;
@@ -294,7 +297,7 @@ describe("F-772: the Instructions tab", () => {
     expect(back().props.disabled).toBe(false);
   });
 
-  it("#4202: a read that began before a save is ignored when it arrives, and the editor keeps the saved text", async () => {
+  it("#4202: a read that began before a save is ignored when it arrives, and the files are read again", async () => {
     await open();
     // The bot changes its instructions from a chat: the page reads them again, and that read waits.
     let release = () => {};
@@ -304,9 +307,11 @@ describe("F-772: the Instructions tab", () => {
     heldRead = null;
     await press("Save");
     expect(writes).toEqual([{ name: "AGENTS.md", content: "Plans my week." }]);
-    // The older read arrives with the text the save replaced.
-    await act(async () => release());
     expect(field().props.value).toBe("Plans my week.");
+    // The bot adds to what was saved, and the older read arrives with the text the save replaced.
+    instructions = "Plans my week and the garden.";
+    await act(async () => release());
+    expect(field().props.value).toBe("Plans my week and the garden.");
     expect(button("Save")!.props.disabled).toBe(true);
   });
 

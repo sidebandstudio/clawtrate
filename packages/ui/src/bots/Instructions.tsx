@@ -204,7 +204,8 @@ export function useInstructionsEditor({
       live.current = false;
     };
   }, []);
-  // Saves written so far: a read that began before the last one may hold the text it replaced.
+  // Saves written so far: a read that began before the last one may hold the text it replaced, so
+  // the files are read again.
   const saves = useRef(0);
   useEffect(() => {
     if (!online || !visible || !stamp || missing) return;
@@ -213,7 +214,8 @@ export function useInstructionsEditor({
     bridge
       .invoke({ type: "readBotInstructions", botId, stamp })
       .then((files) => {
-        if (!active || saves.current !== began) return;
+        if (!active) return;
+        if (saves.current !== began) return setRevision((n) => n + 1);
         setReads(files);
         setReadError(null);
         // A file shows what was read now, unless text typed in it waits to be saved: that stays,
@@ -225,9 +227,11 @@ export function useInstructionsEditor({
           return typed.length === Object.keys(current).length ? current : Object.fromEntries(typed);
         });
       })
-      .catch(
-        (error: unknown) => active && saves.current === began && setReadError(errorText(error)),
-      );
+      .catch((error: unknown) => {
+        if (!active) return;
+        if (saves.current !== began) setRevision((n) => n + 1);
+        else setReadError(errorText(error));
+      });
     return () => {
       active = false;
     };
