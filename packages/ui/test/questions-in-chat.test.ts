@@ -180,6 +180,64 @@ function render(transcript: Transcript, switches = { commands: false, thinking: 
 /** Where each of `words` first stands in the markup, in order. */
 const places = (html: string, words: string[]) => words.map((each) => html.indexOf(each));
 
+/**
+ * A turn that ran two calls, asked a question, took the answer, thought on it and replied: with
+ * `asks`, through the engine's own ask_question call; without, as Claude Code's AskUserQuestion,
+ * which leaves no call in the turn's record.
+ */
+function answered(asks: boolean): Transcript {
+  const ran = (itemId: string, title: string) =>
+    event("item.changed", { turnId: "u1", itemId, kind: "command", status: "completed", title });
+  // The engine's own ask_question call, as its record keeps it: running while the question waits.
+  const ask = (status: string) =>
+    asks
+      ? [
+          event("item.changed", {
+            turnId: "u1",
+            itemId: "i3",
+            kind: "tool_call",
+            status,
+            title: "clawtrate: ask_question",
+            engineTool: "ask_question",
+          }),
+        ]
+      : [];
+  const callsBefore = asks ? 3 : 2;
+  const record = applyEvents(empty(), [
+    person("m1", "Plan the garden", 1, { startsTurn: "u1" }),
+    event("turn.began", { turnId: "u1", canSteer: true }),
+    ran("i1", "cat beds.md"),
+    ran("i2", "cat seeds.md"),
+    ...ask("running"),
+    asked("q1", ROSES),
+    event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "roses" } }),
+    person("a1", "Roses", 2, {
+      turnId: "u1",
+      callsBefore,
+      answers: { turnId: "u1", requestId: "q1" },
+    }),
+    ...ask("completed"),
+    event("item.changed", {
+      turnId: "u1",
+      itemId: "r1",
+      kind: "thinking",
+      status: "completed",
+      title: "Thinking",
+      detail: "Roses suit the back bed.",
+    }),
+    event("bot.message", {
+      messageId: "b1",
+      turnId: "u1",
+      text: "Roses it is.",
+      status: "whole",
+      ordinal: 3,
+      callsBefore,
+    }),
+    event("turn.ended", { turnId: "u1", status: "finished" }),
+  ]);
+  return { ...transcriptOf(KEY, record, 5), loadedAt: 5 };
+}
+
 describe("a bot's questions in a long turn on the engine", () => {
   it("draws everything in time order, the answer under its question, and the open question last", () => {
     const html = render(asking());
@@ -300,46 +358,7 @@ describe("a bot's questions in a long turn on the engine", () => {
   });
 
   it("#4163: an answered question stays before the reply that uses it, and the run line counts every call", () => {
-    const ran = (itemId: string, title: string) =>
-      event("item.changed", { turnId: "u1", itemId, kind: "command", status: "completed", title });
-    // The engine's own ask_question call, as its record keeps it: running while the question waits.
-    const ask = (status: string) =>
-      event("item.changed", {
-        turnId: "u1",
-        itemId: "i3",
-        kind: "tool_call",
-        status,
-        title: "clawtrate: ask_question",
-        engineTool: "ask_question",
-      });
-    const record = applyEvents(empty(), [
-      person("m1", "Plan the garden", 1, { startsTurn: "u1" }),
-      event("turn.began", { turnId: "u1", canSteer: true }),
-      ran("i1", "cat beds.md"),
-      ran("i2", "cat seeds.md"),
-      ask("running"),
-      asked("q1", ROSES),
-      event("request.answered", { turnId: "u1", requestId: "q1", answer: { optionId: "roses" } }),
-      person("a1", "Roses", 2, {
-        turnId: "u1",
-        callsBefore: 3,
-        answers: { turnId: "u1", requestId: "q1" },
-      }),
-      ask("completed"),
-      event("bot.message", {
-        messageId: "b1",
-        turnId: "u1",
-        text: "Roses it is.",
-        status: "whole",
-        ordinal: 3,
-        callsBefore: 3,
-      }),
-      event("turn.ended", { turnId: "u1", status: "finished" }),
-    ]);
-    const html = render(
-      { ...transcriptOf(KEY, record, 5), loadedAt: 5 },
-      { commands: true, thinking: true },
-    );
+    const html = render(answered(true), { commands: true, thinking: true });
     const reply = html.indexOf("Roses it is.");
     const at = places(html, [
       "Plan the garden",
@@ -358,4 +377,23 @@ describe("a bot's questions in a long turn on the engine", () => {
     expect(html).toContain(`<span class="run-count">3 actions</span>`);
     expect(html).not.toContain("run-shown");
   });
+
+  for (const asks of [true, false])
+    it(`#4199: an answer comes after the calls made before it (${asks ? "with the ask_question call" : "no call for the question"})`, () => {
+      const html = render(answered(asks), { commands: true, thinking: true });
+      const calls = ["i1", "i2", ...(asks ? ["i3"] : [])].map((call) => `data-call="${call}"`);
+      const at = places(html, [
+        "Plan the garden",
+        ...calls,
+        `data-testid="question-quote"`,
+        "<p>Roses</p>",
+        // What the bot thought on the answer, after it, even right after the call that asked.
+        `data-thought="reasoning:r1"`,
+        "Roses it is.",
+      ]);
+      expect(at.every((place) => place >= 0)).toBe(true);
+      expect([...at].sort((a, b) => a - b)).toEqual(at);
+      for (const call of calls) expect(html.split(call)).toHaveLength(2);
+      expect(html).toContain(`<span class="run-count">${calls.length} actions</span>`);
+    });
 });

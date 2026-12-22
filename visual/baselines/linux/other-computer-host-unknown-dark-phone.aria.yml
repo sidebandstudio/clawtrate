@@ -6,6 +6,7 @@
     - listitem:
       - heading "Bots" [level=2]
       - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
   - status
   - status:
     - heading "studio isn't one of your known SSH hosts yet." [level=2]
