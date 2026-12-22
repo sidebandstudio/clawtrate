@@ -36,7 +36,7 @@
       - button "Use this Mac"
     - listitem:
       - paragraph: garden-pc
-      - paragraph: Clawtrate can't run bots on Windows yet.
+      - paragraph: Clawtrate can't set up Windows PCs over SSH.
     - listitem:
       - button "Another computer A server or another computer, over SSH or with a setup code"
   - button "Skip for now"

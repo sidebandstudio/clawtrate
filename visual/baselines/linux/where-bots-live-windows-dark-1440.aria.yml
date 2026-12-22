@@ -41,7 +41,7 @@
       - button "Use this Mac"
     - listitem:
       - paragraph: gamebox
-      - paragraph: Clawtrate can't run bots on Windows yet.
+      - paragraph: Clawtrate can't set up Windows PCs over SSH.
     - listitem:
       - button "Another computer A server or another computer, over SSH or with a setup code"
   - button "Skip for now"
@@ -50,7 +50,7 @@
   - button "Close"
   - paragraph: The name you use with ssh, like homelab or you@server.example.com.
   - textbox "The name you use with ssh, like homelab or you@server.example.com.": gamebox
-  - status: gamebox runs Windows. Clawtrate can't run bots on Windows yet.
+  - status: gamebox runs Windows. Choose a Mac or Linux machine for setup over SSH.
   - button "Have a setup code?"
   - button "Add" [disabled]
   - paragraph: Clawtrate uses your own SSH setup and keeps no keys or passwords.

@@ -799,12 +799,12 @@ export function FirstRun({
       : title;
   };
 
+  const shell = computer === "this PC" ? "PowerShell" : "Terminal";
   const openSteps = (row: EngineAgent): ReactNode => {
     const { agent } = row;
     const facts = AGENT_FACTS[agent];
     const mine = done[agent] ?? {};
     const primary = lead === agent;
-    const shell = computer === "this PC" ? "PowerShell" : "Terminal";
     if (row.state === "not-found") {
       const underWay = setUpUnderWay(row, mine);
       const installing = underWay !== null;
@@ -997,6 +997,8 @@ export function FirstRun({
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
+    else if (state === "not-found" && agent === "kiro" && command && shell === "PowerShell")
+      line = W.cantInstall(computer, facts.maker, shell);
     else if (state === "not-found") line = W.notYet(computer);
     else if (state === "not-signed-in") line = W.signInByHand;
     else if (state === "unchecked") line = W.unchecked(facts.name);

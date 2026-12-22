@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
   MACHINE_WORDS as W,
+  MACHINES_WORDS,
   stoppedAt,
   stopWords,
   unknownStop,
@@ -44,7 +45,33 @@ const page = (run: MachineRun) => {
   return text(createElement(RunStopped, { words, titleId: "t", onAgain: () => {} }));
 };
 
+it("#312: Settings explains when bots work on this PC in the list and on its page", () => {
+  const line = "Bots work here while Clawtrate is open or minimized.";
+  expect(MACHINES_WORDS.hereOff("this PC")).toBe(line);
+  expect(MACHINES_WORDS.hereOn("this PC")).toBe(line);
+  expect(MACHINES_WORDS.hereOff("this Mac")).toBe("Bots here work while this Mac is on.");
+  expect(MACHINES_WORDS.hereOn("this Mac")).toBe("Bots work while this Mac is on.");
+});
+
 describe("a run's results on the page", () => {
+  it("#312: entering a Windows PC's name suggests a Mac or Linux machine for SSH setup", () => {
+    const run = stopped({ reach: { state: "reached" }, look: { state: "windows" } });
+    for (const here of ["this Mac", "this PC"]) {
+      expect(stopWords(run, stoppedAt(run)!, here, false)).toEqual({
+        title: "homelab runs Windows. Choose a Mac or Linux machine for setup over SSH.",
+        field: "said",
+      });
+    }
+  });
+
+  it("#312: SSH setup lists its macOS and Linux requirements", () => {
+    const shown = page(stopped({ look: { state: "unsupported-system" } }));
+    expect(shown).toContain(
+      "SSH setup supports Macs with Apple silicon or Intel and macOS 13.5 or newer",
+    );
+    expect(shown).toContain("64-bit Linux (Intel or AMD, or Arm) with glibc 2.28 or newer");
+  });
+
   it("shows a stop as the table's line, and nothing of a field it doesn't know", () => {
     const shown = page(
       stopped({ reach: { state: "sign-in-failed", detail: FREE, at: FREE } as never }),

@@ -8,6 +8,10 @@ import type { MachineCall, MachineResult, MachineRun } from "@clawtrate/core";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
+// The local Windows engine stops when the app exits. Minimizing keeps it running.
+const localLine = (here: string, fallback: string) =>
+  here === "this PC" ? "Bots work here while Clawtrate is open or minimized." : fallback;
+
 export const MACHINE_WORDS = {
   welcome: "Welcome to Clawtrate",
   lead: "Your bots work around the clock on a computer you choose, with the agent you already have.",
@@ -21,8 +25,8 @@ export const MACHINE_WORDS = {
         ? "Found on your Tailscale"
         : "Found in your SSH settings",
   here: (here: string) => sentence(here),
-  hereLine: (here: string) => `Ready now. Bots work while ${here} is on.`,
-  windows: "Clawtrate can't run bots on Windows yet.",
+  hereLine: (here: string) => localLine(here, `Ready now. Bots work while ${here} is on.`),
+  windows: "Clawtrate can't set up Windows PCs over SSH.",
   offline: "Not online right now.",
   another: "Another computer",
   anotherLine: "A server or another computer, over SSH or with a setup code",
@@ -43,7 +47,8 @@ export const MACHINE_WORDS = {
   setupCode: "Have a setup code?",
   addFine: "Clawtrate uses your own SSH setup and keeps no keys or passwords.",
   badName: "That isn't a name ssh can use. Try one like homelab or you@server.example.com.",
-  runsWindows: (name: string) => `${name} runs Windows. Clawtrate can't run bots on Windows yet.`,
+  runsWindows: (name: string) =>
+    `${name} runs Windows. Choose a Mac or Linux machine for setup over SSH.`,
   // Setup, a step at a time.
   step: (n: number) => `Step ${n} of 4`,
   /** Each step's title before it starts, while it runs, and once it is done. */
@@ -97,7 +102,7 @@ export const MACHINE_WORDS = {
   unsupported: (name: string) => `Clawtrate can't run bots on ${name}'s system yet.`,
   /** The systems the engine has a program for, as the package's `TARGETS`, `MACOS_OLDEST` and `GLIBC_OLDEST` say. */
   systems:
-    "Clawtrate runs on Macs with Apple silicon or Intel and macOS 13.5 or newer, and on 64-bit Linux (Intel or AMD, or Arm) with glibc 2.28 or newer.",
+    "SSH setup supports Macs with Apple silicon or Intel and macOS 13.5 or newer, and 64-bit Linux (Intel or AMD, or Arm) with glibc 2.28 or newer.",
   lookFailed: (name: string) => `Couldn't tell what ${name} runs.`,
   lookFailedInfo: (name: string) =>
     `This can happen when a sign-in script on ${name} prints text. `,
@@ -144,7 +149,7 @@ export type StopWords = {
   button?: "tryAgain" | "installAgain";
   /**
    * Said under Add a machine's field instead, where another name can be typed: `refused`, a name
-   * ssh can't use; `said`, a machine Clawtrate can't run bots on, which isn't a wrong name.
+   * ssh can't use; `said`, a machine Clawtrate can't set up over SSH, which isn't a wrong name.
    */
   field?: "refused" | "said";
 };
@@ -297,8 +302,8 @@ export const MACHINES_WORDS = {
   connectedWord: "Connected",
   notConnected: "Not connected",
   /** This computer's own line: where the bots live, and where they don't yet. */
-  hereOn: (here: string) => `Bots work while ${here} is on.`,
-  hereOff: (here: string) => `Bots here work while ${here} is on.`,
+  hereOn: (here: string) => localLine(here, `Bots work while ${here} is on.`),
+  hereOff: (here: string) => localLine(here, `Bots here work while ${here} is on.`),
   /** Before the line above, while the bots live here and there are none. */
   noBots: "No bots yet.",
   /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
