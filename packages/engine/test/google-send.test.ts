@@ -520,8 +520,12 @@ it("#4146: repeating the winning phone's Send gives no second approval and remov
   expect(first).toMatchObject({ ok: true, committed: true });
   await held.reading;
   try {
+    const id = String(request.payload.requestId);
+    const check = s.record.pendingMail.get(id)?.approvedBy;
+    expect(check).toBeTypeOf("function");
     const again = await phone.approve(request, {}, String(first.id));
     expect(again).toEqual({ ...first, committed: false });
+    expect(s.record.pendingMail.get(id)?.approvedBy).toBe(check);
     await phone.revoke();
   } finally {
     held.release();
