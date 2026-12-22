@@ -334,6 +334,22 @@ describe("the conversation's polite live region", () => {
   });
 });
 
+describe("#4109: words the live region quotes before another bot's wait", () => {
+  it.each([
+    ["a reply that ends in a period", { reply: "Ready." }, "Otto: Ready. Juniper needs you"],
+    ["a reply with no final mark", { reply: "Ready" }, "Otto: Ready. Juniper needs you"],
+    ["a question", "question", "Otto asks: Should I delete them? Juniper needs you"],
+  ] as const)("#4109: ends %s in one mark", async (_, then, words) => {
+    await show(view([otto, juniper], otto, true));
+    const next = view([otto, juniper], otto, then);
+    if (then === "question") state.tasksByBot.otto![0]!.status = "waiting";
+    state.tasksByBot.juniper![0]!.status = "waiting";
+    state.tasksByBot.juniper![0]!.waitingFor = "approval";
+    await show(next);
+    expect(heard).toEqual(["", words]);
+  });
+});
+
 describe("the conversation's live region when a bot is deleted", () => {
   it("empties the removed bot's status when it is still the line, saying nothing of the delete", async () => {
     await show(view([juniper, otto], juniper, false));
