@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { readMeta, writeMeta } from "../schema.ts";
-import type { Decider, Payload, Projector } from "../types.ts";
+import type { Decider, NewEvent, Payload, Projector, StateView } from "../types.ts";
 import type {
   AgentRequest,
   ConnectionCapability,
@@ -270,6 +270,18 @@ export function mailChanged(request: AgentRequest, mail: MailSend, next: MailSta
   };
 }
 
+/**
+ * Each email the bot has waiting on the account ends refused as its permission to send goes: no
+ * Send is taken from here, whatever is granted later. One already approved is left to its own last
+ * check, and one already with Gmail to Gmail's answer.
+ */
+function closedMail(state: StateView, connectionId: string, botId: string, at: number): NewEvent[] {
+  return state
+    .waitingMail(connectionId)
+    .filter((request) => state.task(request.taskId)?.botId === botId)
+    .map((request) => mailChanged(request, request.action!.mail!, "refused", at));
+}
+
 export const CONNECTION_DECIDERS: Record<string, Decider> = {
   // Keep a refusal receipt even when sign-in stopped before there was an account.
   "connection.unavailable": () => unavailable,
@@ -414,7 +426,7 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
     return { events, effects: [] };
   },
 
-  "grant.set"(state, { payload }) {
+  "grant.set"(state, { payload, at }) {
     const { connectionId, botId, capability, mode, reviewed } = payload;
     if (
       Object.keys(payload).length !== 5 ||
@@ -440,16 +452,21 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
     if (mode !== "off" && !account.scopes.includes(required[capability])) return unavailable;
     if (!state.grantCurrent(connectionId, botId, reviewed))
       return { refused: "The bot or account has changed." };
+    // Draft's Off turns Send off with it.
+    const stopsSend = mode === "off" && (capability === "send" || capability === "draft");
     // Even an explicit Off with no grant row supersedes earlier choices.
     return {
-      events: [{ kind: "grant.changed", payload: { connectionId, botId, capability, mode } }],
+      events: [
+        { kind: "grant.changed", payload: { connectionId, botId, capability, mode } },
+        ...(stopsSend ? closedMail(state, connectionId, botId, at) : []),
+      ],
       effects: [],
     };
   },
 
   // Remove: every grant the bot holds on the account, whatever its value, in one command that
   // names no rows. Each goes as an Off, and the answer is what was taken away, by capability.
-  "grant.remove"(state, { payload }) {
+  "grant.remove"(state, { payload, at }) {
     const { connectionId, botId, reviewed } = payload;
     if (
       Object.keys(payload).length !== 3 ||
@@ -467,10 +484,13 @@ export const CONNECTION_DECIDERS: Record<string, Decider> = {
       .filter((grant) => grant.botId === botId)
       .map((grant) => grant.capability);
     return {
-      events: held.map((capability) => ({
-        kind: "grant.changed",
-        payload: { connectionId, botId, capability, mode: "off" },
-      })),
+      events: [
+        ...held.map((capability) => ({
+          kind: "grant.changed",
+          payload: { connectionId, botId, capability, mode: "off" },
+        })),
+        ...closedMail(state, connectionId, botId, at),
+      ],
       effects: [],
       made: held,
     };

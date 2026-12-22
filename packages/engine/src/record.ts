@@ -93,7 +93,7 @@ export class EngineRecord {
       digest: string;
       connectionId: string;
       approvedBy?: "owner" | (() => boolean);
-      /** Ends the call's wait once a disconnect closed its card. */
+      /** Ends the call's wait once a disconnect, or the owner turning sending off, closed its card. */
       stop?: () => void;
     }
   >();
@@ -394,7 +394,11 @@ export class EngineRecord {
 
   /** Reads the state as a decider sees it, in one read. */
   view<T>(read: (state: StateView) => T): T {
-    return transaction(this.#db, () => read(stateView(this.#db, this.#botsRoot)), "DEFERRED");
+    return transaction(
+      this.#db,
+      () => read(stateView(this.#db, this.#botsRoot, this.pendingMail)),
+      "DEFERRED",
+    );
   }
 
   follow(cursor: FollowCursor): FollowResult {
@@ -513,7 +517,7 @@ export class EngineRecord {
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     // The ids the decider made are kept on the receipt, so a repeat can answer with them after pruning.
     const made: string[] = [];
-    const decision = decide(stateView(db, this.#botsRoot), command, () => {
+    const decision = decide(stateView(db, this.#botsRoot, this.pendingMail), command, () => {
       const id = this.#newId();
       made.push(id);
       return id;

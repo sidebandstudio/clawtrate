@@ -150,6 +150,7 @@ import type {
   TranscriptItem,
   GoogleAbility,
   GoogleActivity,
+  GoogleSendActivity,
 } from "./types.ts";
 import { GOOGLE_ABILITIES } from "./types.ts";
 import {
@@ -1400,8 +1401,22 @@ export type BridgeCommand =
       reviewed: number;
       stamp: HelloStamp;
     }
-  /** An account's attempts since `since`, newest first. */
+  /**
+   * The owner sets whether one bot may ask to send email from one Google account: Off or Ask, on
+   * the engine's state at `reviewed`. There is no Allow, and it names nothing else.
+   */
+  | {
+      type: "setGoogleSend";
+      connectionId: string;
+      botId: string;
+      mode: "off" | "ask";
+      reviewed: number;
+      stamp: HelloStamp;
+    }
+  /** An account's attempts since `since`, newest first, without the emails a bot asked to send. */
   | { type: "readGoogleActivity"; connectionId: string; since: number; stamp: HelloStamp }
+  /** The emails bots asked to send from an account since `since`, newest first. */
+  | { type: "readGoogleSendActivity"; connectionId: string; since: number; stamp: HelloStamp }
   /** Set or remove a warning budget, kept with the gateway. */
   | { type: "changeBudget"; change: BudgetChange }
   /** Count the budgets and read the providers' limits again now. */
@@ -1861,7 +1876,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   readMachine: MachineFacts;
   readUsage: UsageReport | UsageBusy;
   setGoogleAccess: void;
+  setGoogleSend: void;
   readGoogleActivity: GoogleActivity[];
+  readGoogleSendActivity: GoogleSendActivity[];
   readUsageLimits: ProviderLimits;
   readWorkCounts: WorkCounts;
   changeBudget: void;
@@ -4931,7 +4948,26 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     }
+    case "setGoogleSend": {
+      const { mode } = command;
+      // Refused, never dropped: a request that names an ability or anything else is not this one.
+      const fields = ["type", "connectionId", "botId", "mode", "reviewed", "stamp"];
+      if (
+        (mode !== "off" && mode !== "ask") ||
+        !Object.keys(command).every((field) => fields.includes(field))
+      )
+        throw new Error("invalid access");
+      return {
+        type: command.type,
+        connectionId: id(command.connectionId, "account"),
+        botId: botId(command.botId),
+        mode,
+        reviewed: count(command.reviewed, Number.MAX_SAFE_INTEGER, "reviewed"),
+        stamp: phoneStampOf(command.stamp),
+      };
+    }
     case "readGoogleActivity":
+    case "readGoogleSendActivity":
       return {
         type: command.type,
         connectionId: id(command.connectionId, "account"),

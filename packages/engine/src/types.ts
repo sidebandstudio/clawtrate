@@ -248,6 +248,8 @@ export interface StateView
   openRequests(taskId: string): AgentRequest[];
   /** Every email a bot asked to send that the record holds as sending, oldest first. */
   sendingMail(): AgentRequest[];
+  /** Every email card a live call has open on the account, still waiting for the person. */
+  waitingMail(connectionId: string): AgentRequest[];
   /** Turns left running, or queued with their start no longer waiting, by a process that ended. */
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */

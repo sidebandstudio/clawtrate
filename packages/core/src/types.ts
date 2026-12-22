@@ -169,6 +169,12 @@ export type ConnectionState = {
    */
   proposalReceipts?: boolean;
   /**
+   * The engine offers Gmail to its owner on this computer (its welcome's `google`): only then can a
+   * bot be set to ask before sending. False on an engine from before, one without the mail group,
+   * and for anyone else.
+   */
+  googleMail?: boolean;
+  /**
    * The engine gives a bot the id of the page a person's message replies to, and keeps which page a
    * new one revises (its welcome's `pageRevisions`). False on an engine from before, where edits
    * marked on a page would come back as a separate page: marking isn't offered there.
@@ -1988,6 +1994,12 @@ export interface GoogleBotAccess {
   allowed: GoogleAbility[];
   /** Allowed before the bot last changed: refused at use, off until the owner allows it again. */
   renew: GoogleAbility[];
+  /**
+   * Sending email, which is never allowed, so never in `allowed`: `ask` when each email waits for
+   * the person, `stale` when that was set before the bot last changed, and off until the owner
+   * sets it again. None: off.
+   */
+  send?: "ask" | "stale";
   /** It holds some grant there, whatever its value (Allow, a stale Allow or Ask): Remove takes them all. */
   stored: boolean;
 }
@@ -2008,3 +2020,6 @@ export interface GoogleActivity {
   ability: GoogleAbility;
   outcome: "pending" | "ok" | "blocked" | "asked" | "denied" | "failed";
 }
+
+/** One attempt by a bot to send an email from an account, with the outcome the engine recorded. */
+export type GoogleSendActivity = Omit<GoogleActivity, "ability"> & { ability: "send" };
