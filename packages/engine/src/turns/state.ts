@@ -19,6 +19,7 @@ import type {
   WorkItem,
 } from "../types.ts";
 import { askedOfCall, keptInput } from "./call-asked.ts";
+import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import {
   recoveryOf,
   type RequestAction,
@@ -258,6 +259,7 @@ export const requestsOf = (db: DatabaseSync, taskId: string): AgentRequest[] =>
 type TurnView = Pick<
   StateView,
   | "agentHome"
+  | "conversationUsage"
   | "turn"
   | "runningTurn"
   | "activeTurns"
@@ -295,6 +297,7 @@ export function turnView(db: DatabaseSync): TurnView {
       const row = db.prepare("SELECT agent_home FROM tasks WHERE id = ?").get(taskId);
       return row?.agent_home == null ? null : String(row.agent_home);
     },
+    conversationUsage: (taskId, conversation) => conversationUsage(db, taskId, conversation),
     turn: (id) => turn(`${TURNS} WHERE id = ?`, id),
     runningTurn: (taskId) =>
       turn(`${TURNS} WHERE task_id = ? AND status = 'running' LIMIT 1`, taskId),
@@ -768,6 +771,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       turnId,
     );
     keepRecovery(db, turnId, event.payload.recovery);
+    keepUsed(db, event);
     attemptTo(db, turnId, "ended", event.occurredAt);
     // Whatever the turn left open ends with it, but a question: it never expires.
     db.prepare(
@@ -895,6 +899,8 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
          agent_home = CASE WHEN ? THEN (SELECT home_identity FROM subscriptions WHERE id = ?) END
        WHERE id = ?`,
     ).run(value(event, "agentSessionId"), named, inFolder === true ? 1 : 0, named, event.taskId);
+    if (event.payload.begun === true)
+      keepBegun(db, String(event.taskId), value(event, "agentSessionId"));
   },
   "bot.message"(db, event) {
     db.prepare(

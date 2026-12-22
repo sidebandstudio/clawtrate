@@ -42,7 +42,7 @@ import { handshake, NoAnswerError, Rpc, SYSTEM_CLOCK, type RpcId } from "./rpc.t
 import { Secrets } from "./scrub.ts";
 import { engineRefusal, engineServer, runsWithNoCard, type EngineServer } from "../engine-tools.ts";
 import { OwnSettings } from "../settings-files.ts";
-import { notificationEffect } from "./notifications.ts";
+import { notificationEffect, type ConversationUsed } from "./notifications.ts";
 import type { CodexProcess } from "./transport.ts";
 import { newTurn, type Ending, type Turn } from "./turn.ts";
 
@@ -73,6 +73,7 @@ export class CodexSession implements AgentSession {
   /** The turn each of the bot's helpers is running, by the helper's own thread. */
   readonly #helpers = new Map<string, string>();
   readonly #clock: Clock;
+  readonly #used: ConversationUsed = {};
   #state: SessionEvent = { type: "session", status: "starting" };
   #threadId: string | null = null;
   /** The conversation went on from the one it was asked to resume, not a new one. */
@@ -405,6 +406,7 @@ export class CodexSession implements AgentSession {
       hide: (text) => this.#secrets.text(text),
       engineServer: this.#engine?.name,
       receipts: this.#receipts,
+      used: this.#used,
     });
     if (!effect) return;
     if (effect.limits) {

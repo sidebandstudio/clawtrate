@@ -1,3 +1,4 @@
+import type { UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
 import type { MakeView } from "./bots/make.ts";
 import type { BotView } from "./bots/record.ts";
@@ -192,6 +193,11 @@ export interface StateView
    * when its session was opened; null on a default, and for a conversation kept before this was.
    */
   agentHome(taskId: string): string | null;
+  /**
+   * The running total the task's agent conversation was left at, `{}` for one that only began;
+   * undefined when none is known (`turns/usage.ts`).
+   */
+  conversationUsage(taskId: string, conversation: string): UsageCount | undefined;
   /** Every attempt of a message: its own turn, then each retry of it, in order. */
   turnsOfMessage(messageId: string): Turn[];
   /** How many calls the turn holds: its work items but its thinking. */

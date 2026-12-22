@@ -1,6 +1,6 @@
 // What the session knows about its running turn.
 
-import type { TurnFailure } from "../adapter.ts";
+import type { TokensUsed, TurnFailure } from "../adapter.ts";
 import type { TurnError } from "./protocol/v2/TurnError.ts";
 
 /** How a turn ended. */
@@ -32,6 +32,10 @@ export interface Turn {
   readonly changes: Map<string, readonly string[]>;
   /** The engine's `start_task` calls this turn made, let through or asked. */
   startedTasks: number;
+  /** Its conversation's running total before it, once Codex said one under its id. */
+  usedBefore: TokensUsed | undefined;
+  /** It worked with a helper, whose use Codex counts in the helper's own conversation. */
+  helped: boolean;
   /** The last error Codex said it will not retry. */
   lastError: TurnError | null;
   /** Codex's id for the turn, once known; fails when the turn ends first. */
@@ -62,6 +66,8 @@ export function newTurn(id: string): Turn {
     messages: new Map(),
     changes: new Map(),
     startedTasks: 0,
+    usedBefore: undefined,
+    helped: false,
     lastError: null,
     known,
     learn(codexId) {

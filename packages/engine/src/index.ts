@@ -197,6 +197,7 @@ export {
   type ShellOpenRequest,
   type WorkCountRow,
   type WorkCounts,
+  type WorkUseRow,
 } from "./wire/frames.ts";
 export type { AgentState, ShellAgent, SignInEnd } from "./wire/frames.ts";
 export { MODELS_EMPTY_KEEP_MS, MODELS_KEEP_MS, whyReadModels } from "./agents/models.ts";

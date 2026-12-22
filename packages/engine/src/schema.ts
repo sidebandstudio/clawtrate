@@ -1424,6 +1424,35 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // it (`AgentRequest.itemId`). Null on every request before, and on any whose agent named none.
     sql: "ALTER TABLE requests ADD COLUMN item_id TEXT;",
   },
+  {
+    version: 83,
+    // What each run used, as its program reported it (`turns/usage.ts`), and each conversation's
+    // running total after its last run, all null for one that only began. A run that ended before
+    // this counts nowhere: `usage_counted_from` is when the counting began.
+    sql: `
+      CREATE TABLE turn_usage (
+        turn_id TEXT PRIMARY KEY,
+        part INTEGER NOT NULL CHECK (part IN (0, 1)),
+        tokens_read INTEGER,
+        tokens_reread INTEGER,
+        tokens_written INTEGER,
+        cost REAL,
+        cost_unit TEXT
+      );
+      CREATE TABLE conversation_usage (
+        task_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        tokens_read INTEGER,
+        tokens_reread INTEGER,
+        tokens_written INTEGER,
+        cost REAL,
+        cost_unit TEXT,
+        PRIMARY KEY (task_id, conversation_id)
+      );
+      INSERT OR REPLACE INTO meta (key, value)
+        VALUES ('usage_counted_from', CAST(unixepoch() * 1000 AS TEXT));
+    `,
+  },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
@@ -1444,6 +1473,8 @@ export function migrateTo(db: DatabaseSync, version: number): void {
 }
 
 export const ENGINE_ID = "engine_id";
+/** When this record began to keep what its runs use, an engine time (migration 83). */
+export const USAGE_COUNTED_FROM = "usage_counted_from";
 
 export class RecordTooNewError extends Error {
   readonly found: number;

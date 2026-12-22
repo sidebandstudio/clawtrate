@@ -244,6 +244,35 @@ describe("a request handed to a task of the same bot", () => {
     expect(ada.prompts[3]).not.toContain("A later, separate answer.");
   });
 
+  it("#4318: the run that handed it off keeps what it used till then, apart from the task's own", async () => {
+    const used = (read: number): ScriptStep => ({
+      type: "usage",
+      of: "turn",
+      count: { tokens: { read, reread: 0, written: 1 } },
+    });
+    const ada = agent([[[used(100), delegate("here")]], [[used(7), say("42")]]]);
+    const e = await engine(ada.adapter, agent([]).adapter);
+    const taskId = await e.task(e.adaId);
+    await command(e.peer, "message.send", { taskId, text: "Start a task for this." });
+    const source = await e.settled(taskId, 1);
+    const child = String((source.items as Frame[])[0]!.startedTaskId);
+    await e.settled(child, 1);
+    e.peer.send({ t: "read", id: "use", kind: "work.counts", payload: { since: 0, use: true } });
+    const answer = await until(e.peer, (frame) => frame.t === "answer" && frame.id === "use");
+    const rows = (answer.value as { rows: Frame[] }).rows;
+    // Its program was ended as the task took over, so a call of it may be missing.
+    expect(rows.find((row) => row.taskId === taskId)).toMatchObject({
+      counted: 1,
+      partly: 1,
+      used: { tokens: { read: 100, reread: 0, written: 1 } },
+    });
+    expect(rows.find((row) => row.taskId === child)).toMatchObject({
+      counted: 1,
+      partly: 0,
+      used: { tokens: { read: 7, reread: 0, written: 1 } },
+    });
+  });
+
   for (const [kind, steps] of [
     [
       "marked parts",

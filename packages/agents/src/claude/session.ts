@@ -22,6 +22,7 @@ import type {
   RequestAnswer,
   SessionEvent,
   SteerInput,
+  TokensUsed,
   TurnChoice,
   TurnEndedEvent,
   TurnFile,
@@ -34,6 +35,7 @@ import { forConversation, turnText } from "../context.ts";
 import { isPicture } from "../files.ts";
 import { OpenWork } from "../settle.ts";
 import { cleanText } from "../text.ts";
+import { addTokens, NO_TOKENS } from "../usage.ts";
 import { Asks } from "./asks.ts";
 import { engineServer } from "../engine-tools.ts";
 import { failureOf, limitWindow, stampOf, Translator } from "./events.ts";
@@ -48,6 +50,7 @@ import {
   type RunQuery,
 } from "./launch.ts";
 import { AsyncQueue } from "./queue.ts";
+import { conversationUsed, loopUsed } from "./usage.ts";
 import type { Clock } from "../clock.ts";
 
 /** What Claude Code writes to standard error when a conversation to resume is gone. */
@@ -109,6 +112,8 @@ interface Turn {
   readonly ending: Set<string>;
   /** Stopping, `STOP_TASKS_WAIT_MS` has passed since the Stop. */
   late: boolean;
+  /** What its results so far say its own model loop used (`loopUsed`). */
+  used: TokensUsed;
   /**
    * The turn's input and its message's uuid, when it went to a resumed conversation without the
    * conversation so far: should that conversation be gone, it is pushed again with it.
@@ -241,6 +246,7 @@ export class ClaudeSession implements AgentSession {
       answered: false,
       ending: new Set(),
       late: false,
+      used: NO_TOKENS,
       ended,
       end,
     };
@@ -676,6 +682,7 @@ export class ClaudeSession implements AgentSession {
     if (!turn) return;
     // The result of a message of an ended turn, such as a steer that ran after a stop.
     if (stamp.length > 0 ? answering !== turn : answering === "ended") return;
+    this.#used(turn, result);
     if (turn.stopping) {
       // First what ends with the turn: past the wait, one of those still counted would end the program.
       this.#foregroundEnded();
@@ -695,6 +702,21 @@ export class ClaudeSession implements AgentSession {
     }
     const failure = failureOf(result, this.#translator.lastError, this.#limit);
     this.#endTurn(turn, { outcome: "failed", failure });
+  }
+
+  /** Says the conversation's running total, when the turn's result gives one. */
+  #used(turn: Turn, result: SDKResultMessage) {
+    turn.used = addTokens(turn.used, loopUsed(result));
+    const count = conversationUsed(result);
+    if (count === undefined) return;
+    this.#emit({
+      type: "usage",
+      turnId: turn.id,
+      of: "conversation",
+      count,
+      atLeast: turn.used,
+      covers: "whole",
+    });
   }
 
   /** The query ended: Claude Code's program is gone. */

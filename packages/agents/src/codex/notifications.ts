@@ -1,6 +1,7 @@
 // What Codex's notifications mean for the running turn.
 
-import type { AgentEvent, NoticeEvent } from "../adapter.ts";
+import type { AgentEvent, NoticeEvent, TokensUsed } from "../adapter.ts";
+import { lessTokens, usageCount } from "../usage.ts";
 import { workItem } from "./items.ts";
 import type { AccountRateLimitsUpdatedNotification } from "./protocol/v2/AccountRateLimitsUpdatedNotification.ts";
 import type { AgentMessageDeltaNotification } from "./protocol/v2/AgentMessageDeltaNotification.ts";
@@ -10,11 +11,18 @@ import type { ItemCompletedNotification } from "./protocol/v2/ItemCompletedNotif
 import type { RateLimitSnapshot } from "./protocol/v2/RateLimitSnapshot.ts";
 import type { ServerRequestResolvedNotification } from "./protocol/v2/ServerRequestResolvedNotification.ts";
 import type { ThreadItem } from "./protocol/v2/ThreadItem.ts";
+import type { ThreadTokenUsageUpdatedNotification } from "./protocol/v2/ThreadTokenUsageUpdatedNotification.ts";
+import type { TokenUsageBreakdown } from "./protocol/v2/TokenUsageBreakdown.ts";
 import type { TurnCompletedNotification } from "./protocol/v2/TurnCompletedNotification.ts";
 import type { TurnError } from "./protocol/v2/TurnError.ts";
 import type { TurnStatus } from "./protocol/v2/TurnStatus.ts";
 import type { RpcId } from "./rpc.ts";
 import type { Turn } from "./turn.ts";
+
+/** What Codex last said its conversation used in all, whatever turn it named; not there before it did. */
+export interface ConversationUsed {
+  total?: TokensUsed;
+}
 
 export interface NotificationEffect {
   readonly events?: readonly AgentEvent[];
@@ -41,6 +49,8 @@ export function notificationEffect(
     readonly engineServer?: string | undefined;
     /** Gives back the engine's receipt on each done call of its tool. */
     readonly receipts?: boolean;
+    /** The session's, kept from one turn to the next. */
+    readonly used?: ConversationUsed;
   },
 ): NotificationEffect | null {
   if (method === "account/rateLimits/updated") {
@@ -52,6 +62,10 @@ export function notificationEffect(
   if (method === "warning" || method === "mcpServer/startupStatus/updated") {
     const notice = noticeOf(method, params, at);
     return notice === undefined ? null : { notices: [{ type: "notice", notice }] };
+  }
+  if (method === "thread/tokenUsage/updated") {
+    const events = usageEvents(params as ThreadTokenUsageUpdatedNotification, at);
+    return events.length === 0 ? null : { events };
   }
   const { turn } = at;
   if (!turn || (params as { threadId?: unknown }).threadId !== at.threadId) return null;
@@ -82,6 +96,8 @@ export function notificationEffect(
       // request that follows it finds them.
       if (item.type === "fileChange") turn.changes.set(item.id, changedPaths(item.changes));
       if (!ours(turnId)) return null;
+      if (item.type === "collabAgentToolCall" || item.type === "subAgentActivity")
+        turn.helped = true;
       const completed = method === "item/completed";
       return {
         events: itemEvents(turn, item, completed, at.hide, at.engineServer, at.receipts === true),
@@ -97,6 +113,38 @@ export function notificationEffect(
     default:
       return null;
   }
+}
+
+/** Its input counts what was read again too. */
+const tokensOf = (used: TokenUsageBreakdown): TokensUsed => ({
+  read: used.inputTokens - used.cachedInputTokens,
+  reread: used.cachedInputTokens,
+  written: used.outputTokens,
+});
+
+/**
+ * The turn's own use so far: its conversation's running total less what it was before the turn.
+ * That is the last total Codex said before the turn's first report, in the turn before or as the
+ * conversation was resumed. Codex says that total again under a new turn's id when the turn's first
+ * call is stopped, refused or cut, so only a total never said before leaves its last call to be
+ * taken as the turn's.
+ */
+function usageEvents(
+  { threadId, turnId, tokenUsage }: ThreadTokenUsageUpdatedNotification,
+  at: { threadId: string | null; turn: Turn | null; used?: ConversationUsed },
+): AgentEvent[] {
+  // One said as the conversation is resumed can come before its id is known: it can be no other's.
+  if (at.threadId !== null && threadId !== at.threadId) return [];
+  const total = tokensOf(tokenUsage.total);
+  const before = at.used?.total ?? lessTokens(total, tokensOf(tokenUsage.last));
+  if (at.used) at.used.total = total;
+  const { turn } = at;
+  if (turn === null || turn.codexId !== turnId) return [];
+  turn.usedBefore ??= before;
+  const count = usageCount({ tokens: lessTokens(total, turn.usedBefore) });
+  if (count === undefined) return [];
+  const part = turn.helped ? { covers: "part" as const } : {};
+  return [{ type: "usage", turnId: turn.id, of: "turn", count, ...part }];
 }
 
 /** The paths a file change names, moves' new paths included. */
