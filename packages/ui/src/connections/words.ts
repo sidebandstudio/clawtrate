@@ -38,6 +38,7 @@ export const ACCESS_WORDS = {
     `Turning off Save drafts turns off Send email too. ${bot} can't do either from ${address}, and an email still waiting for you won't be sent.`,
   draftsOffAction: "Turn off both",
   notHeld: "Connected without this permission.",
+  noLonger: "This account no longer gives this permission.",
   renew: (bot: string) => `Turned off when ${bot}'s setup changed. Turn it on to allow it again.`,
   whyNote:
     "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",
@@ -61,6 +62,8 @@ export const ACCESS_WORDS = {
     `No bot gets access to ${address} until Google confirms whose account it is.`,
   signInAgain: "This account needs to sign in again",
   signInAgainLine: (address: string) => `No bot can use ${address} until it's signed in again.`,
+  stillListed: "Google may still list Clawtrate",
+  stillListedLine: "No bot here can use this account.",
   chooseNeedsUpdate: "Update the engine to choose which bots can use this account.",
   noBots: "No bots yet. A new bot starts with all access off.",
   noActivity: "No activity today",
@@ -129,6 +132,8 @@ export const haveAccess = (names: readonly string[]): string =>
 export function accountNeeds(account: GoogleAccount): { word: string; amber: boolean } | null {
   if (!account.grantsKnown) return null;
   if (account.state === "disconnected") return { word: "Disconnected", amber: false };
+  // What is left of the sign-in serves only its removal, which waits for the owner.
+  if (account.revokePending) return { word: "Removal not finished", amber: true };
   if (!account.confirmed) return { word: "Waiting to confirm", amber: true };
   if (account.state === "needs-reconnect") return { word: "Needs to sign in again", amber: true };
   return null;
@@ -146,6 +151,8 @@ export function accountState(
   if (!account.grantsKnown) return { title: null, line: ACCESS_WORDS.chooseNeedsUpdate };
   if (account.state === "disconnected")
     return { title: ACCESS_WORDS.disconnected, line: ACCESS_WORDS.disconnectedLine(address) };
+  if (account.revokePending)
+    return { title: ACCESS_WORDS.stillListed, line: ACCESS_WORDS.stillListedLine };
   if (!account.confirmed)
     return { title: ACCESS_WORDS.waiting, line: ACCESS_WORDS.waitingLine(address) };
   if (account.state === "needs-reconnect")

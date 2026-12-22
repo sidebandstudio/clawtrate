@@ -1,0 +1,129 @@
+/* Settings › Connections: the cards that connect a Google account and take it away. */
+
+/* Google's own button (logos/SOURCES.md): its white fill, its line and its letters in every theme,
+   since its mark goes on white alone. */
+.button.cx-google,
+.button.cx-google:hover {
+  gap: 10px;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px #747775;
+  color: #1f1f1f;
+}
+
+.button.cx-google:hover {
+  background: #f2f2f2;
+}
+
+/* Waiting for a choice: the mark stays as it is, so the button's words alone are lighter. */
+.button.cx-google[aria-disabled="true"],
+.button.cx-google[aria-disabled="true"]:hover {
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px #c4c7c5;
+  color: #5f6368;
+}
+
+/* On the list's title row: Add app is the one filled button, and Activity beside it only words. */
+.cx-add-button.button {
+  height: 36px;
+  padding: 0 15px;
+}
+
+.cx-activity-button.button[data-variant="quiet"] {
+  color: var(--text);
+}
+
+@media (max-width: 687px) {
+  .cx-add-button.button {
+    height: 34px;
+  }
+}
+
+.cx-card-line,
+.cx-waiting,
+.cx-ended {
+  margin: 0 2px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-muted);
+  text-wrap: pretty;
+}
+
+.cx-waiting,
+.cx-ended {
+  min-height: 44px;
+  font-size: var(--text-md);
+  color: var(--text);
+}
+
+.cx-waiting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cx-spin {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--border-strong);
+  border-top-color: var(--accent-line);
+  border-radius: 50%;
+  animation: cx-spin 0.9s linear infinite;
+}
+
+@keyframes cx-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cx-spin {
+    animation: none;
+  }
+}
+
+.cx-foot {
+  justify-content: flex-end;
+  margin-top: 4px;
+}
+
+.cx-only,
+.cx-only:hover {
+  background: transparent;
+  cursor: default;
+}
+
+.cx-tick {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+/* The question before Disconnect: the emails that wait, set apart. */
+.b-confirm .cx-waits {
+  margin-top: calc(-1 * var(--space-2));
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--warn-soft);
+  font-size: var(--text-sm);
+  color: var(--text);
+}
+
+/* What an account's last action came to, under its card. */
+.cx-said {
+  margin: 10px 2px 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.cx-said[data-tone="error"] {
+  color: var(--danger);
+}
+
+.cx-said a {
+  color: var(--text);
+}

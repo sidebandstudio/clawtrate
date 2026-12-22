@@ -3,12 +3,20 @@
 // each Off or Allow and all off at first), and Activity, today's attempts across the accounts. An
 // account whose identity isn't confirmed offers nothing. A switch acts as it is pressed.
 
-import type { Bot, GoogleAbility, GoogleAccount, HelloStamp } from "@clawtrate/core";
+import type {
+  Bot,
+  GoogleAbility,
+  GoogleAccount,
+  GoogleOffer,
+  GoogleRemoval,
+  GoogleRemovalQuestion,
+  HelloStamp,
+} from "@clawtrate/core";
 import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Avatar } from "../Avatar.tsx";
-import { BackIcon, HistoryIcon } from "../icons.tsx";
+import { BackIcon, HistoryIcon, PlusIcon } from "../icons.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import {
   AccountPage,
@@ -24,11 +32,15 @@ import { ActivityPage, ActivityFilter } from "./ActivityPage.tsx";
 import { BY_WORDS, heldAccounts } from "./bot-words.ts";
 import { BotPage, RemoveAllConfirm } from "./BotPage.tsx";
 import { botPage, ByBot, ByChoice, type By } from "./ByBot.tsx";
-import { connectionPage, ConnectionsList } from "./ConnectionsList.tsx";
+import { connectionPage, ConnectionsList, NoConnections } from "./ConnectionsList.tsx";
+import { AddAppDialog, DisconnectConfirm, SignInDialog, type SignInFor } from "./ConnectGoogle.tsx";
+import type { Said } from "./connect-parts.tsx";
+import { canDisconnect, canSignIn, CONNECT_WORDS, removalEnded } from "./connect-words.ts";
 import { GoogleMark } from "./parts.tsx";
 import { SendAskOffered } from "./SendRow.tsx";
 import { ABILITY_WORDS, ACCESS_WORDS, allowedFor, changeFailed, holds, sendOf } from "./words.ts";
 import "./connections.css";
+import "./connect.css";
 
 /** The section's page: the list, one connection's (by its provider), a bot's, or Activity. */
 type Page =
@@ -36,13 +48,24 @@ type Page =
   | { page: "account"; provider: "google"; id: string }
   | { page: "bot"; id: string }
   | { page: "activity" };
-/** What is open over an account's page or a bot's. */
+/** What is open over the list, an account's page or a bot's. */
 type Over =
   | "accounts"
   | "more"
   | { remove: { accountId: string; botId: string } }
   | { draftsOff: { accountId: string; botId: string; reviewed: number } }
   | { removeAll: { accountIds: readonly string[]; botId: string; reviewed: number } }
+  | "add-app"
+  | { signIn: SignInFor }
+  | {
+      /** The question as the engine asked it, about the account as it was drawn then. */
+      disconnect: {
+        account: GoogleAccount;
+        question: Extract<GoogleRemovalQuestion, { kind: "ask" }>;
+        reviewed: number;
+        stamp: HelloStamp;
+      };
+    }
   | null;
 /** A write that went wrong: for which bot, and whether it was one of all its accounts' removals. */
 type Answer = { botId?: string | undefined; text: string; ofAll?: boolean };
@@ -52,8 +75,20 @@ type Scope = { accountId: string; botId?: string };
 /** No accounts: one list, the same every time, so nothing that reads it starts again. */
 const NO_ACCOUNTS: readonly GoogleAccount[] = [];
 
+/** Connections is listed: the engine's owner has an account there, or this app can connect one. */
+export const connectionsListed = (
+  engine: boolean,
+  google: GoogleOffer | undefined,
+  accounts: readonly GoogleAccount[] | undefined,
+): boolean => engine && (shownAccounts(accounts) !== null || (google?.groups.length ?? 0) > 0);
+
+/** What is open needs no account to be listed: adding an app, or a sign-in for a new account. */
+const forNoAccount = (over: Over) =>
+  over === "add-app" ||
+  (over !== null && typeof over === "object" && "signIn" in over && over.signIn.kind === "connect");
+
 /** The accounts Settings shows: only to the owner, and only once there is one. */
-export const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
+const shownAccounts = (accounts: readonly GoogleAccount[] | undefined) =>
   accounts && accounts.length > 0 ? accounts : null;
 
 /** The bot an account's page opens on: the first that holds access there, else the first. */
@@ -97,6 +132,12 @@ export function useConnectionsSection({
   const [over, setOver] = useState<Over>(null);
   const [filter, setFilter] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // What the last sign-in or removal came to, on its account's page until the page is left or the
+  // account's next change.
+  const [came, setCame] = useState<(Said & { accountId: string }) | null>(null);
+  // Only its owner on this computer is told what the engine offers for Google.
+  const offer = state.connection.google;
+  const connects = offer !== undefined && offer.groups.length > 0;
   // A refusal, the answer of an account's last write when it went wrong (a write that worked is
   // said through Settings' announcer): kept by account, with the bot it was for, and drawn once,
   // on that account's page, while that bot is shown. It goes only when a new write for that
@@ -169,7 +210,7 @@ export function useConnectionsSection({
 
   // With no account listed, as on a reconnect, what was open over its page goes and stays gone.
   useEffect(() => {
-    if (accounts.length === 0) setOver(null);
+    if (accounts.length === 0) setOver((now) => (forNoAccount(now) ? now : null));
   }, [accounts]);
 
   /**
@@ -190,6 +231,7 @@ export function useConnectionsSection({
     flushSync(() => {
       setPage(next);
       setOver(null);
+      setCame(null);
       if (next.page === "account")
         setBotId(
           firstBot(
@@ -209,6 +251,7 @@ export function useConnectionsSection({
   // but ignoring presses. What it answers goes on its own account's page.
   const run = async (work: () => Promise<unknown>, said: string, of: Scope) => {
     setBusy(true);
+    setCame(null);
     // A new write for the account is sent: what it answered before goes.
     setAnswers(({ [of.accountId]: _sent, ...rest }) => rest);
     const left = leaves.current.get(of.accountId) ?? 0;
@@ -362,11 +405,63 @@ export function useConnectionsSection({
   const sendFor = (of: GoogleAccount, who: Bot): SendChoice | null =>
     sendOffered
       ? {
-          canAsk: state.connection.googleMail === true,
+          canAsk: offer?.groups.includes("mail") === true,
           reviewed,
           onChoose: (mode, seen) => chooseSend(of, who, mode, seen),
         }
       : null;
+
+  /** The account a sign-in ended at: its page, saying what came of it. */
+  const signedIn = (id: string, text: string | null) => {
+    if (page.page === "account" && account?.id === id) setOver(null);
+    else {
+      go({ page: "account", provider: "google", id });
+      // After the card gave the keyboard back to what opened it.
+      requestAnimationFrame(() => document.querySelector<HTMLElement>("#b-section-title")?.focus());
+    }
+    if (text === null) return;
+    setCame({ accountId: id, text, tone: "ok" });
+    announce(text);
+  };
+  const removalCame = (accountId: string, kind: GoogleRemoval["kind"]) => {
+    setOver(null);
+    const words = removalEnded(kind);
+    if (!words) return;
+    if (words.tone === "ok") announce(words.text);
+    // That an account is disconnected, its page says itself.
+    if (kind !== "disconnected") setCame({ accountId, ...words });
+  };
+  /** Asks the engine the question to show before Disconnect: nothing changes until it is answered. */
+  const askDisconnect = async () => {
+    if (busy || !account) return;
+    setOver(null);
+    setCame(null);
+    setBusy(true);
+    const question = await bridge
+      .invoke({
+        type: "googleRemovalAsk",
+        stamp,
+        connectionId: account.id,
+        action: "disconnect",
+        reviewed,
+      })
+      .catch((): GoogleRemovalQuestion => ({ kind: "failed" }));
+    setBusy(false);
+    if (question.kind === "ask") setOver({ disconnect: { account, question, reviewed, stamp } });
+    else removalCame(account.id, "failed");
+  };
+  const signInCard = over !== null && typeof over === "object" && "signIn" in over && offer && (
+    <SignInDialog
+      of={over.signIn}
+      offer={offer}
+      accounts={accounts}
+      reviewed={reviewed}
+      stamp={stamp}
+      fallbackFocus={moreButton}
+      onDone={signedIn}
+      onClose={() => setOver(null)}
+    />
+  );
 
   const crumb = (
     <button
@@ -418,8 +513,10 @@ export function useConnectionsSection({
 
   if (page.page === "account") {
     const canRemove = !!account && !!bot && account.grantsKnown && holds(account, bot.id);
-    // "…" only when it holds something: another account to choose, or access to remove.
-    const more = accounts.length > 1 || canRemove;
+    const signsIn = !!account && canSignIn(account, offer);
+    const disconnects = !!account && canDisconnect(account, offer);
+    // "…" only when it holds something: an account to choose or add, or something to do with this.
+    const more = accounts.length > 1 || canRemove || connects || signsIn || disconnects;
     return {
       title: ACCESS_WORDS.google,
       mark: <GoogleMark size={26} tile />,
@@ -441,13 +538,22 @@ export function useConnectionsSection({
             bot={bot}
             busy={busy}
             answer={answerOn(account, bot)}
+            said={came?.accountId === account?.id ? came : null}
             send={account && bot ? sendFor(account, bot) : null}
+            offer={offer}
             onBot={setBotId}
             onToggle={(ability, on) => account && bot && toggle(account, bot, ability, on)}
             onSwitch={() => setOver("accounts")}
             onRemove={() =>
               account && bot && setOver({ remove: { accountId: account.id, botId: bot.id } })
             }
+            onSignIn={() =>
+              account && setOver({ signIn: { kind: "reconnect", accountId: account.id } })
+            }
+            onAdd={(group) =>
+              account && setOver({ signIn: { kind: "add", accountId: account.id, group } })
+            }
+            onDisconnect={() => void askDisconnect()}
           />
           {over === "accounts" && account && (
             <AccountsDialog
@@ -462,6 +568,14 @@ export function useConnectionsSection({
               account={account}
               accounts={accounts}
               bot={canRemove ? bot : undefined}
+              keptIn={disconnects ? (state.connection.computer ?? null) : null}
+              onAdd={connects ? () => setOver({ signIn: { kind: "connect" } }) : undefined}
+              onSignIn={
+                signsIn
+                  ? () => setOver({ signIn: { kind: "reconnect", accountId: account.id } })
+                  : undefined
+              }
+              onDisconnect={disconnects ? () => void askDisconnect() : undefined}
               onChoose={(id) => go({ page: "account", provider: "google", id })}
               onRemove={() => bot && setOver({ remove: { accountId: account.id, botId: bot.id } })}
               onClose={() => setOver(null)}
@@ -469,6 +583,14 @@ export function useConnectionsSection({
           )}
           {draftsConfirm}
           {removeConfirm}
+          {signInCard}
+          {over !== null && typeof over === "object" && "disconnect" in over && (
+            <DisconnectConfirm
+              {...over.disconnect}
+              fallbackFocus={moreButton}
+              onEnded={(kind) => removalCame(over.disconnect.account.id, kind)}
+            />
+          )}
         </>
       ),
       foot: null,
@@ -517,37 +639,69 @@ export function useConnectionsSection({
       foot: null,
     };
 
+  // Only once the engine has said there are none, and where one can be connected.
+  const none = connects && state.connections?.accounts.length === 0;
   return {
     title: ACCESS_WORDS.section,
     back,
     actions: (
-      <button
-        type="button"
-        className="button cx-activity-button"
-        data-page="activity"
-        onClick={() => go({ page: "activity" })}
-      >
-        <HistoryIcon />
-        <span>{ACCESS_WORDS.activity}</span>
-      </button>
+      <>
+        <button
+          type="button"
+          className="button cx-activity-button"
+          data-variant={connects ? "quiet" : undefined}
+          data-page="activity"
+          onClick={() => go({ page: "activity" })}
+        >
+          <HistoryIcon />
+          <span>{ACCESS_WORDS.activity}</span>
+        </button>
+        {connects && (
+          <button
+            type="button"
+            className="button cx-add-button"
+            data-variant="primary"
+            aria-haspopup="dialog"
+            onClick={() => setOver("add-app")}
+          >
+            <PlusIcon />
+            {CONNECT_WORDS.addApp}
+          </button>
+        )}
+      </>
     ),
     body: (
-      <div className="cx-by">
-        <ByChoice by={by} onChoose={setBy} />
-        {by === "bot" ? (
-          <ByBot
-            accounts={state.connections?.accounts}
-            bots={bots}
-            onOpen={(id) => go({ page: "bot", id })}
-          />
+      <>
+        {none ? (
+          <NoConnections onAdd={() => setOver("add-app")} />
         ) : (
-          <ConnectionsList
-            accounts={accounts}
-            bots={bots}
-            onOpen={(id) => go({ page: "account", provider: "google", id })}
+          <div className="cx-by">
+            <ByChoice by={by} onChoose={setBy} />
+            {by === "bot" ? (
+              <ByBot
+                accounts={state.connections?.accounts}
+                bots={bots}
+                onOpen={(id) => go({ page: "bot", id })}
+              />
+            ) : (
+              <ConnectionsList
+                accounts={accounts}
+                bots={bots}
+                onOpen={(id) => go({ page: "account", provider: "google", id })}
+              />
+            )}
+          </div>
+        )}
+        {over === "add-app" && connects && (
+          <AddAppDialog
+            offer={offer}
+            connected={accounts.length > 0}
+            onGoogle={() => setOver({ signIn: { kind: "connect" } })}
+            onClose={() => setOver(null)}
           />
         )}
-      </div>
+        {signInCard}
+      </>
     ),
     foot: null,
   };

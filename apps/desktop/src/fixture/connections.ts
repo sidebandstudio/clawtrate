@@ -21,6 +21,17 @@
 //                 Marlow's access turned off as it changed, and the other bots with none
 //   partly        as mixed, and every change on club is refused
 //   botless       as on, with no bots
+//   none          no account
+//   lost          as on, with desk's drafts no longer given by the account
+//   left          as on, with desk disconnected here and its removal at Google not finished
+// Connecting and taking away an account is offered with `google=`, as this Mac's own engine offers
+// it: `google=mail,calendar`, or one of them.
+//   &ends=<kind>      how the next sign-in ends: `waiting` until it is cancelled, or any of
+//                     GoogleSignIn's kinds; by default the account it asked for is connected
+//   &gives=<ability>  what Google gives of what was asked: this ability alone
+//   &removal=<kind>   what becomes of a removal: any of GoogleRemoval's kinds; by default
+//                     `disconnected`, or `removed-here` when only this computer's sign-in goes
+//   &mail=1, &mail=3  the emails that wait on the account when the question is asked
 // `&sendchoice=on` offers the choice of Off or Ask for sending email, as the engine does to its owner
 // on its own computer; `&sendchoice=elsewhere` as the engine does to anyone else.
 
@@ -31,7 +42,13 @@ import type {
   GoogleAbility,
   GoogleAccount,
   GoogleActivity,
+  GoogleGroup,
+  GoogleRemoval,
+  GoogleRemovalAction,
+  GoogleRemovalQuestion,
   GoogleSendActivity,
+  GoogleSignIn,
+  GoogleSignInAsk,
 } from "@clawtrate/core";
 
 const SCENES = [
@@ -51,6 +68,9 @@ const SCENES = [
   "mixed",
   "partly",
   "botless",
+  "none",
+  "lost",
+  "left",
 ] as const;
 export type ConnectionsScene = (typeof SCENES)[number];
 
@@ -74,6 +94,17 @@ const CLUB: GoogleAccount = {
   offered: ["read", "draft", "calendar-read"],
   grantsKnown: true,
   bots: [],
+};
+
+/** The account a new sign-in connects. */
+const GARDEN: GoogleAccount = {
+  ...DESK,
+  id: "account-garden",
+  address: "garden@example.com",
+};
+const GIVEN: Record<GoogleGroup, readonly GoogleAbility[]> = {
+  mail: ["read", "draft"],
+  calendar: ["calendar-read"],
 };
 
 /** Pip's long name (`calendar`). */
@@ -104,11 +135,25 @@ const PIP_ON_CLUB: GoogleAccount["bots"] = [
   { botId: "pip", allowed: ["calendar-read"], renew: [], stored: true },
 ];
 
+/** How the next sign-in and removal end, from the address. */
+let answers = new URLSearchParams();
+/** Ends the sign-in that waits, as Cancel does. */
+let endSignIn: (() => void) | null = null;
+/** The removal the last question was for, until it is answered. */
+let asked: { id: string; connectionId: string; action: GoogleRemovalAction } | null = null;
+let questions = 0;
+
 export function connectionsScene(
   scene: ConnectionsScene,
   state: ClawtrateState,
-  googleMail: boolean,
+  params: URLSearchParams,
 ): ClawtrateState {
+  answers = params;
+  // Sending is offered wherever a sign-in for Gmail is.
+  const google = params.get("google") ?? (params.get("sendchoice") === "on" ? "mail" : "");
+  const groups = (["mail", "calendar"] as const).filter((group) =>
+    google.split(",").includes(group),
+  );
   failing = scene === "failing";
   clubFails = scene === "partly";
   reads =
@@ -150,7 +195,15 @@ export function connectionsScene(
                     }
                   : scene === "mixed" || scene === "partly"
                     ? { ...DESK, bots: SOME_ON_DESK }
-                    : DESK;
+                    : scene === "lost"
+                      ? {
+                          ...DESK,
+                          offered: ["read", "calendar-read"],
+                          scopeLoss: [{ ability: "draft", reason: "removed" }],
+                        }
+                      : scene === "left"
+                        ? { ...DESK, state: "needs-reconnect", revokePending: true }
+                        : DESK;
   const accounts =
     scene === "older"
       ? [desk, CLUB].map((each) => ({ ...each, confirmed: false, grantsKnown: false }))
@@ -161,9 +214,11 @@ export function connectionsScene(
               desk,
               { ...CLUB, confirmed: true, offered: ["calendar-read" as const], bots: PIP_ON_CLUB },
             ]
-          : scene === "alone"
-            ? [desk]
-            : [desk, CLUB];
+          : scene === "none"
+            ? []
+            : scene === "alone"
+              ? [desk]
+              : [desk, CLUB];
   const connections: ConnectionsState = { reviewed: 1, accounts };
   return {
     ...state,
@@ -171,7 +226,12 @@ export function connectionsScene(
       bots: state.bots.map((bot) => (bot.id === "pip" ? { ...bot, name: LONG_NAME } : bot)),
     }),
     ...(scene === "botless" && { bots: [] }),
-    connection: { ...state.connection, engine: true, computer: "Devbox", googleMail },
+    connection: {
+      ...state.connection,
+      engine: true,
+      computer: "Devbox",
+      ...(groups.length > 0 && { google: { groups, disconnect: true } }),
+    },
     connections,
   };
 }
@@ -207,11 +267,111 @@ function sends(connectionId: string): GoogleSendActivity[] {
   return [{ id: 3, at, botId: "pip", botName: "Pip", ability: "send", outcome: "denied" }];
 }
 
+/** The list with `account` as it is now, in its place, or last when it is new. */
+const withAccount = (state: ClawtrateState, account: GoogleAccount): ClawtrateState => {
+  const held = state.connections ?? { reviewed: 0, accounts: [] };
+  const known = held.accounts.some((each) => each.id === account.id);
+  return {
+    ...state,
+    connections: {
+      reviewed: held.reviewed + 1,
+      accounts: known
+        ? held.accounts.map((each) => (each.id === account.id ? account : each))
+        : [...held.accounts, account],
+    },
+  };
+};
+
+async function signIn(
+  ask: GoogleSignInAsk,
+  get: () => ClawtrateState,
+  set: (state: ClawtrateState) => void,
+): Promise<GoogleSignIn> {
+  const ends = answers.get("ends");
+  if (ends === "waiting") {
+    await new Promise<void>((end) => {
+      endSignIn = end;
+    });
+    endSignIn = null;
+    return { kind: "cancelled" };
+  }
+  if (ends === "already-connected") return { kind: ends, connectionId: DESK.id };
+  if (ends) return { kind: ends } as GoogleSignIn;
+  const was =
+    ask.kind === "connect"
+      ? GARDEN
+      : get().connections?.accounts.find((each) => each.id === ask.connectionId);
+  if (!was) return { kind: "failed" };
+  const wanted = (ask.kind === "add" ? [ask.group] : ask.groups).flatMap((group) => GIVEN[group]);
+  const gives = answers.get("gives");
+  const given = wanted.filter((ability) => gives === null || ability === gives);
+  const { revokePending: _pending, scopeLoss: _loss, ...rest } = was;
+  set(
+    withAccount(get(), {
+      ...rest,
+      state: "connected",
+      confirmed: true,
+      offered: DESK.offered.filter(
+        (ability) =>
+          given.includes(ability) || (ask.kind === "add" && was.offered.includes(ability)),
+      ),
+    }),
+  );
+  return { kind: "connected", connectionId: was.id };
+}
+
+function removalAsk(connectionId: string, action: GoogleRemovalAction): GoogleRemovalQuestion {
+  if (answers.get("removal") === "refused") return { kind: "failed" };
+  asked = { id: `question-${++questions}`, connectionId, action };
+  const waiting = Number(answers.get("mail") ?? 0);
+  return {
+    kind: "ask",
+    id: asked.id,
+    waiting,
+    ...(waiting === 1 && { email: { bot: "Pip", subject: "Plot 14's key" } }),
+  };
+}
+
+function removalAnswer(
+  id: string,
+  yes: boolean,
+  get: () => ClawtrateState,
+  set: (state: ClawtrateState) => void,
+): GoogleRemoval {
+  const question = asked;
+  asked = null;
+  if (!question || question.id !== id) return { kind: "failed" };
+  if (!yes) return { kind: "cancelled" };
+  const account = get().connections?.accounts.find((each) => each.id === question.connectionId);
+  if (!account) return { kind: "failed" };
+  const kind = (answers.get("removal") ??
+    (question.action === "forget" ? "removed-here" : "disconnected")) as GoogleRemoval["kind"];
+  const { revokePending: _pending, scopeLoss: _loss, ...rest } = account;
+  if (kind === "disconnected" || kind === "removed-here")
+    set(withAccount(get(), { ...rest, state: "disconnected", offered: [], bots: [] }));
+  else if (kind === "google-unconfirmed" || kind === "credential-kept")
+    set(
+      withAccount(get(), { ...account, state: "needs-reconnect", bots: [], revokePending: true }),
+    );
+  return { kind };
+}
+
 export function connectionsCommand(
   command: BridgeCommand,
   get: () => ClawtrateState,
   set: (state: ClawtrateState) => void,
 ): Promise<unknown> | undefined {
+  switch (command.type) {
+    case "googleSignIn":
+      return signIn(command.ask, get, set);
+    case "googleSignInCancel":
+      endSignIn?.();
+      return Promise.resolve({ kind: "ending" });
+    case "googleRemovalAsk":
+      return Promise.resolve(removalAsk(command.connectionId, command.action));
+    case "googleRemovalAnswer":
+      return Promise.resolve(removalAnswer(command.id, command.yes, get, set));
+  }
   if (
     command.type !== "setGoogleAccess" &&
     command.type !== "setGoogleSend" &&

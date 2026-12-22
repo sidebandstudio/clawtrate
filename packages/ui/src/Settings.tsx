@@ -29,7 +29,7 @@ import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { defaultModelName } from "./bots/ModelsSection.tsx";
 import { useOpenClawPages } from "./bots/OpenClawSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
-import { shownAccounts, useConnectionsSection } from "./connections/Connections.tsx";
+import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
 import { ACCESS_WORDS } from "./connections/words.ts";
 import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
@@ -495,9 +495,12 @@ export function Settings({
     null;
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
-  // Connections: the engine's owner alone has accounts, and the section once there is one.
-  const googleAccounts = useClawtrateState().connections?.accounts;
-  const accessShown = engine && shownAccounts(googleAccounts) !== null;
+  // Connections: the engine's owner alone, with an account there or a way to connect one.
+  const accessShown = connectionsListed(
+    engine,
+    connection.google,
+    useClawtrateState().connections?.accounts,
+  );
   // A page is listed only where it has something in it: notifications and Dictate are the host's.
   const bridge = useBridge();
   const shown = {

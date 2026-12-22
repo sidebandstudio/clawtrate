@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   ACCESS_WORDS,
   accountNeeds,
+  accountState,
   allowedFor,
   attemptName,
   changeFailed,
@@ -51,6 +52,10 @@ describe("Connections words", () => {
       word: "Disconnected",
       amber: false,
     });
+    // Disconnected here while Google hasn't confirmed it: not a sign-in to renew.
+    const left = { ...desk, state: "needs-reconnect" as const, revokePending: true as const };
+    expect(accountNeeds(left)).toEqual({ word: "Removal not finished", amber: true });
+    expect(accountState(left)?.title).toBe("Google may still list Clawtrate");
     // An engine from before says nothing true of the account's state.
     expect(accountNeeds({ ...desk, confirmed: false, grantsKnown: false })).toBeNull();
   });

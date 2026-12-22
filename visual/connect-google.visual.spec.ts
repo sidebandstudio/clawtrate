@@ -1,0 +1,410 @@
+// Connecting a Google account in Settings › Connections and taking it away (#4249), on the
+// fixture's stand-in accounts and answers (apps/desktop/src/fixture/connections.ts): no account,
+// Add an app, Connect Google and each way a sign-in ends, adding a permission, "…", and
+// Disconnect with what became of it. Wide and at phone width, dark and light.
+
+import { test, type Page } from "@playwright/test";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settingsPage,
+  SIZES,
+} from "./fixture.ts";
+
+const title = (page: Page) => page.locator("#b-section-title");
+const card = (page: Page) => page.getByTestId("connections-sign-in");
+const google = (page: Page) => page.getByRole("button", { name: "Continue with Google" });
+
+/** Settings › Connections open on its list, with Google offered. */
+async function connections(page: Page, scene: string, theme: "dark" | "light" = "dark", more = "") {
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=${scene}&google=mail,calendar${more}`,
+    theme,
+  );
+  await page.keyboard.press("ControlOrMeta+,");
+  await settingsPage(page).getByRole("button", { name: "Connections", exact: true }).click();
+  await expect(page.getByTestId("connections")).toBeVisible();
+}
+
+/** An account's page, opened from its row. */
+async function account(page: Page, address = "desk@example.com") {
+  await page.getByTestId("connections").getByRole("button").filter({ hasText: address }).click();
+  const shown = page.getByTestId("connections-account");
+  await expect(shown.getByTestId("access-address")).toHaveText(address);
+  return shown;
+}
+
+/** Connect Google, opened from Add app. */
+async function connect(page: Page) {
+  await page.getByRole("button", { name: "Add app", exact: true }).click();
+  await page
+    .getByTestId("connections-add")
+    .getByRole("button", { name: /^Google/ })
+    .click();
+  await expect(card(page).getByRole("heading")).toHaveText("Connect Google");
+}
+
+/** The question before Disconnect, from "…". */
+async function disconnect(page: Page) {
+  await page.getByRole("button", { name: "Manage Google" }).click();
+  await page
+    .getByTestId("connections-more")
+    .getByRole("button", { name: /^Disconnect Google/ })
+    .click();
+  const ask = page.getByTestId("connections-disconnect");
+  await expect(ask).toBeVisible();
+  return ask;
+}
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  for (const theme of ["dark", "light"] as const) {
+    test.describe(`Connecting Google ${theme} ${size.name}`, () => {
+      test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
+      const name = (state: string) => `connect-google-${state}-${theme}-${size.name}.png`;
+
+      test("#4249: with no account yet, Connections says so and offers to add an app", async ({
+        page,
+      }) => {
+        await connections(page, "none", theme);
+        await expect(page.getByTestId("connections")).toContainText("No connections yet");
+        await picture(page, name("empty"));
+        await page.getByRole("button", { name: "Add an app", exact: true }).click();
+        const add = page.getByTestId("connections-add");
+        await expect(add.getByRole("button", { name: "Google Connect" })).toBeVisible();
+        await expect(add).toContainText("Gmail and Google Calendar");
+        await picture(page, name("add-app"));
+      });
+
+      test("#4249: Connect Google says what Google is asked for, waits for a choice, then for the browser", async ({
+        page,
+      }) => {
+        await connections(page, "on", theme, "&ends=waiting");
+        // Add app is the one filled button; Activity beside it is only words and its icon.
+        const bare = "rgba(0, 0, 0, 0)";
+        const activity = page.getByRole("button", { name: "Activity", exact: true });
+        await expect(activity).toHaveCSS("background-color", bare);
+        await expect(page.getByRole("button", { name: "Add app", exact: true })).not.toHaveCSS(
+          "background-color",
+          bare,
+        );
+        await picture(page, name("list"));
+        await connect(page);
+        await expect(card(page)).toContainText(
+          "No Clawtrate server can read your Google data or gets your Google sign-in.",
+        );
+        await expect(google(page)).toHaveAttribute("aria-disabled", "true");
+        await picture(page, name("choose"));
+        await card(page).getByRole("checkbox", { name: "Gmail" }).check();
+        await card(page).getByRole("checkbox", { name: "Calendar" }).check();
+        await expect(google(page)).not.toHaveAttribute("aria-disabled");
+        await picture(page, name("chosen"));
+        await google(page).click();
+        await expect(card(page)).toContainText("Finish signing in with Google in your browser.");
+        await expect(card(page).getByRole("button", { name: "Cancel" })).toBeFocused();
+        await picture(page, name("waiting"));
+      });
+
+      test("#4249: a connected account opens on its page, with every bot off", async ({ page }) => {
+        await connections(page, "none", theme);
+        await connect(page);
+        await card(page).getByRole("checkbox", { name: "Gmail" }).check();
+        await card(page).getByRole("checkbox", { name: "Calendar" }).check();
+        await google(page).click();
+        await expect(title(page)).toHaveText("Google");
+        await expect(title(page)).toBeFocused();
+        await expect(page.getByTestId("access-address")).toHaveText("garden@example.com");
+        await expect(page.getByTestId("access-said")).toHaveText(
+          "Connected. All bot access is off.",
+        );
+        for (const each of await page.getByRole("switch").all())
+          await expect(each).toHaveAttribute("aria-checked", "false");
+        await picture(page, name("connected"));
+      });
+
+      test("#4249: a sign-in that didn't finish says how it ended, with one next step", async ({
+        page,
+      }) => {
+        await connections(page, "on", theme, "&ends=account-mismatch");
+        await connect(page);
+        await card(page).getByRole("checkbox", { name: "Gmail" }).check();
+        await google(page).click();
+        await expect(page.getByTestId("sign-in-ended")).toHaveText(
+          "That isn't the account you chose. Try again.",
+        );
+        await expect(card(page).getByRole("button", { name: "Try again" })).toBeFocused();
+        await picture(page, name("ended"));
+      });
+
+      test("#4249: a permission the sign-in doesn't hold is added from its own row", async ({
+        page,
+      }) => {
+        await connections(page, "calendar", theme);
+        const shown = await account(page, "club@example.com");
+        await expect(shown.getByRole("switch")).toHaveCount(1);
+        await picture(page, name("missing"));
+        await shown.getByRole("button", { name: "Add permission, Read Gmail" }).click();
+        await expect(card(page).getByRole("heading")).toHaveText("Add Gmail to club@example.com?");
+        await expect(card(page)).toContainText(
+          "Google may ask about Calendar again. What's connected stays as it is.",
+        );
+        await picture(page, name("add-permission"));
+        await google(page).click();
+        await expect(page.getByTestId("access-said")).toHaveText(
+          "Gmail added. Bots can't use it until you turn it on.",
+        );
+        await expect(shown.getByRole("switch")).toHaveCount(3);
+      });
+
+      test('#4249: "…" says where the sign-in is kept, and holds each way to change it', async ({
+        page,
+      }) => {
+        await connections(page, "granted", theme);
+        await account(page);
+        await page.getByRole("button", { name: "Manage Google" }).click();
+        const more = page.getByTestId("connections-more");
+        await expect(more).toContainText("Kept in Devbox's Keychain.");
+        for (const each of ["Add another account", "Sign in again", /^Disconnect Google/])
+          await expect(more.getByRole("button", { name: each })).toBeVisible();
+        await picture(page, name("more"));
+      });
+
+      test("#4249: an account that needs to sign in again has the way to do it", async ({
+        page,
+      }) => {
+        await connections(page, "reconnect", theme);
+        const shown = await account(page);
+        await picture(page, name("needs-sign-in"));
+        await shown.getByRole("button", { name: "Sign in again" }).click();
+        await expect(card(page).getByRole("heading")).toHaveText(
+          "Sign in to desk@example.com again",
+        );
+        await expect(card(page).getByRole("checkbox", { name: "Gmail" })).toBeChecked();
+        await picture(page, name("sign-in-again"));
+        await google(page).click();
+        await expect(shown.getByRole("switch")).toHaveCount(3);
+      });
+
+      test("#4249: Disconnect says what goes and the email that waits, and the page what became of it", async ({
+        page,
+      }) => {
+        await connections(page, "granted", theme, "&mail=1");
+        const shown = await account(page);
+        const ask = await disconnect(page);
+        await expect(ask.getByRole("heading")).toHaveText("Disconnect desk@example.com?");
+        await expect(ask).toContainText("Pip's email “Plot 14's key” is waiting for you.");
+        await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await picture(page, name("disconnect"));
+        await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await expect(ask).toHaveCount(0);
+        await expect(shown.getByTestId("access-notice")).toContainText("Account disconnected");
+        await picture(page, name("disconnected"));
+      });
+
+      test("#4249: when Google can't be reached, the page says so and keeps the way to finish", async ({
+        page,
+      }) => {
+        await connections(page, "granted", theme, "&removal=google-unconfirmed");
+        const shown = await account(page);
+        const ask = await disconnect(page);
+        await ask.getByRole("button", { name: "Disconnect", exact: true }).click();
+        await expect(shown.getByRole("alert")).toHaveText(
+          "Bots can no longer use this account. Google hasn't confirmed removal.",
+        );
+        await expect(shown.getByTestId("access-notice")).toContainText(
+          "Google may still list Clawtrate",
+        );
+        await picture(page, name("unconfirmed"));
+        await shown.getByRole("button", { name: "Remove", exact: true }).click();
+        await expect(page.getByTestId("connections-disconnect").getByRole("heading")).toHaveText(
+          "Remove Clawtrate from desk@example.com at Google?",
+        );
+        await picture(page, name("remove-at-google"));
+      });
+
+      test("#4249: Only on this computer leaves Google as it is, and says where to look", async ({
+        page,
+      }) => {
+        await connections(page, "granted", theme);
+        const shown = await account(page);
+        const ask = await disconnect(page);
+        await ask.getByRole("button", { name: "Only on this computer" }).click();
+        await expect(shown.getByTestId("access-said")).toContainText(
+          "Removed from this computer. Google may still list Clawtrate for this account.",
+        );
+        await expect(
+          shown.getByRole("link", { name: "Open your Google connections" }),
+        ).toHaveAttribute("href", "https://myaccount.google.com/connections");
+        await picture(page, name("only-here"));
+      });
+    });
+  }
+}
+
+const ENDED: [kind: string, text: string, again: boolean][] = [
+  ["cancelled", "Sign-in was cancelled.", true],
+  ["timed-out", "Sign-in timed out. Try again.", true],
+  ["browser-unavailable", "Couldn't open your browser. Try again.", true],
+  ["identity-unavailable", "Couldn't confirm this Google account. Try again.", true],
+  ["nothing-granted", "Google gave none of the permissions asked for. Try again.", true],
+  ["group-unavailable", "This version of Clawtrate doesn't offer that permission.", false],
+  ["unknown", "We didn't hear back. Check the list before trying again.", false],
+  ["failed", "Google sign-in didn't finish. Try again in a moment.", true],
+];
+for (const [kind, text, again] of ENDED)
+  test(`#4249: a sign-in that ends as ${kind} says so${again ? ", and can be tried again" : ""}`, async ({
+    page,
+  }) => {
+    await connections(page, "on", "dark", `&ends=${kind}`);
+    await connect(page);
+    await card(page).getByRole("checkbox", { name: "Calendar" }).check();
+    await google(page).click();
+    await expect(page.getByTestId("sign-in-ended")).toHaveText(text);
+    await expect(card(page).getByRole("button", { name: "Try again" })).toHaveCount(again ? 1 : 0);
+    await card(page).locator(".cx-foot").getByRole("button", { name: "Close" }).click();
+    await expect(card(page)).toHaveCount(0);
+    await expect(title(page)).toHaveText("Connections");
+  });
+
+test("#4249: Cancel and Escape end a sign-in that waits, back at the choice with nothing said", async ({
+  page,
+}) => {
+  await connections(page, "on", "dark", "&ends=waiting");
+  await connect(page);
+  await card(page).getByRole("checkbox", { name: "Gmail" }).check();
+  for (const end of [
+    () => card(page).getByRole("button", { name: "Cancel" }).click(),
+    () => page.keyboard.press("Escape"),
+  ]) {
+    await google(page).click();
+    await expect(card(page)).toContainText("Finish signing in with Google in your browser.");
+    await end();
+    await expect(google(page)).toBeVisible();
+    await expect(card(page).getByRole("checkbox", { name: "Gmail" })).toBeChecked();
+    await expect(card(page).getByRole("alert")).toHaveCount(0);
+  }
+});
+
+test("#4249: an account already connected opens its page, and says so", async ({ page }) => {
+  await connections(page, "granted", "dark", "&ends=already-connected");
+  await connect(page);
+  await card(page).getByRole("checkbox", { name: "Gmail" }).check();
+  await google(page).click();
+  await expect(page.getByTestId("access-said")).toHaveText(
+    "desk@example.com is already connected.",
+  );
+});
+
+test("#4249: what Google didn't give is said, on a new account and as a permission is added", async ({
+  page,
+}) => {
+  await connections(page, "none", "dark", "&gives=read");
+  await connect(page);
+  await card(page).getByRole("checkbox", { name: "Gmail" }).check();
+  await card(page).getByRole("checkbox", { name: "Calendar" }).check();
+  await google(page).click();
+  await expect(page.getByTestId("access-said")).toHaveText(
+    "Connected without Save drafts and Read calendar. All bot access is off.",
+  );
+  await page.getByRole("button", { name: "Add permission, Read calendar" }).click();
+  await google(page).click();
+  await expect(page.getByTestId("access-said")).toHaveText(
+    "Calendar wasn't added. Everything else still works.",
+  );
+});
+
+test("#4249: a permission the account no longer gives says so, with the way to add it", async ({
+  page,
+}) => {
+  await connections(page, "lost");
+  const shown = await account(page);
+  await expect(shown.getByText("This account no longer gives this permission.")).toBeVisible();
+  await shown.getByRole("button", { name: "Add permission, Save drafts" }).click();
+  await expect(card(page).getByRole("heading")).toHaveText("Add Save drafts to desk@example.com?");
+});
+
+const REMOVED: [kind: string, text: string][] = [
+  ["credential-kept", "The sign-in is still on this computer. Bots can't use it."],
+  ["unknown", "We didn't hear back. Check this account before trying again."],
+  ["failed", "That didn't go through. Try again."],
+];
+for (const [kind, text] of REMOVED)
+  test(`#4249: a removal that ends as ${kind} says so on the account's page`, async ({ page }) => {
+    await connections(page, "granted", "dark", `&removal=${kind}`);
+    const shown = await account(page);
+    await (await disconnect(page)).getByRole("button", { name: "Disconnect", exact: true }).click();
+    await expect(shown.getByRole("alert")).toHaveText(text);
+  });
+
+test("#4249: Disconnect asks the engine first, and says when it couldn't", async ({ page }) => {
+  await connections(page, "granted", "dark", "&removal=refused");
+  const shown = await account(page);
+  await page.getByRole("button", { name: "Manage Google" }).click();
+  await page.getByRole("button", { name: /^Disconnect Google/ }).click();
+  await expect(shown.getByRole("alert")).toHaveText("That didn't go through. Try again.");
+  await expect(page.getByTestId("connections-disconnect")).toHaveCount(0);
+});
+
+test("#4249: Cancel keeps the account and its bots' access", async ({ page }) => {
+  await connections(page, "granted", "dark", "&mail=3");
+  const shown = await account(page);
+  const ask = await disconnect(page);
+  await expect(ask).toContainText("3 emails are waiting for you.");
+  await ask.getByRole("button", { name: "Cancel" }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(shown.getByRole("switch", { checked: true })).toHaveCount(1);
+  await expect(page.getByTestId("access-said")).toHaveCount(0);
+});
+
+test("#4249: with one group offered there is nothing to choose, and the other can't be added", async ({
+  page,
+}) => {
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=calendar&google=calendar`,
+  );
+  await page.keyboard.press("ControlOrMeta+,");
+  await settingsPage(page).getByRole("button", { name: "Connections", exact: true }).click();
+  await connect(page);
+  await expect(card(page).getByRole("checkbox")).toHaveCount(0);
+  await expect(card(page)).toContainText("Read your events.");
+  await expect(card(page)).not.toContainText("Gmail");
+  await expect(google(page)).not.toHaveAttribute("aria-disabled");
+  await page.keyboard.press("Escape");
+  const shown = await account(page, "club@example.com");
+  await expect(shown.getByRole("button", { name: /^Add permission/ })).toHaveCount(0);
+  await expect(shown.getByRole("switch")).toHaveCount(3);
+});
+
+test("#4249: where Google isn't offered, there is no way to add, sign in or disconnect", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=reconnect`);
+  await page.keyboard.press("ControlOrMeta+,");
+  await settingsPage(page).getByRole("button", { name: "Connections", exact: true }).click();
+  await expect(page.getByTestId("connections")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add app" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Activity", exact: true })).not.toHaveCSS(
+    "background-color",
+    "rgba(0, 0, 0, 0)",
+  );
+  const shown = await account(page);
+  await expect(shown.getByRole("button", { name: "Sign in again" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Manage Google" }).click();
+  const more = page.getByTestId("connections-more");
+  await expect(more).not.toContainText("Keychain");
+  await expect(more.getByRole("button", { name: /Add another|Sign in|Disconnect/ })).toHaveCount(0);
+});
+
+test("#4249: with no account and Google not offered, Settings has no Connections", async ({
+  page,
+}) => {
+  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=none`);
+  await page.keyboard.press("ControlOrMeta+,");
+  const settings = settingsPage(page);
+  await expect(settings.getByRole("button", { name: "Appearance", exact: true })).toBeVisible();
+  await expect(settings.getByRole("button", { name: "Connections", exact: true })).toHaveCount(0);
+});

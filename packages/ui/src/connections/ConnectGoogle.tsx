@@ -1,0 +1,513 @@
+// The cards that connect a Google account and take it away: Add an app, Connect Google (also
+// signing in again, and adding a permission), and the question before Disconnect. The browser and
+// the engine's confirmation are the desktop host's; a card gets only how it ended.
+
+import type {
+  GoogleAccount,
+  GoogleGroup,
+  GoogleOffer,
+  GoogleRemoval,
+  GoogleRemovalQuestion,
+  GoogleSignIn,
+  GoogleSignInAsk,
+  HelloStamp,
+} from "@clawtrate/core";
+import {
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { useBridge } from "../bridge.tsx";
+import { Dialog } from "../bots/Dialog.tsx";
+import { SettingsCard, SettingsOpenRow } from "../settings/parts.tsx";
+import { Sheet } from "./AccountPage.tsx";
+import {
+  accessAfter,
+  addingName,
+  againLine,
+  alreadyConnected,
+  CONNECT_WORDS,
+  connectedLine,
+  GROUP_NAME,
+  groupLine,
+  heldGroups,
+  leftOut,
+  offeredLine,
+  removalQuestion,
+  signInEnded,
+  waitingLine,
+} from "./connect-words.ts";
+import { CalendarMark, GmailMark, GoogleMark } from "./parts.tsx";
+import { SendAskOffered } from "./SendRow.tsx";
+import { ACCESS_WORDS } from "./words.ts";
+
+/** How long a finished sign-in waits for its account to be listed as the engine now has it. */
+const LISTED_MS = 5000;
+
+/** What a sign-in card is for: a new account, one account again, or one permission added to it. */
+export type SignInFor =
+  | { kind: "connect" }
+  | { kind: "reconnect"; accountId: string }
+  | { kind: "add"; accountId: string; group: GoogleGroup };
+
+const MARKS: Record<GoogleGroup, ReactNode> = { mail: <GmailMark />, calendar: <CalendarMark /> };
+
+/** Add an app: each app this build can connect. */
+export function AddAppDialog({
+  offer,
+  connected,
+  onGoogle,
+  onClose,
+}: {
+  offer: GoogleOffer;
+  /** A Google account is listed already. */
+  connected: boolean;
+  onGoogle: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <Sheet title={CONNECT_WORDS.addAnApp} testId="connections-add" onClose={onClose}>
+      <SettingsCard>
+        <SettingsOpenRow
+          icon={<GoogleMark size={21} />}
+          tile
+          title={ACCESS_WORDS.google}
+          line={offeredLine(offer.groups)}
+          value={connected ? CONNECT_WORDS.addAccount : CONNECT_WORDS.connect}
+          onOpen={onGoogle}
+        />
+      </SettingsCard>
+    </Sheet>
+  );
+}
+
+/** Google's own button, in its own colours (logos/SOURCES.md). */
+function GoogleButton({ ready, onPress }: { ready: boolean; onPress: () => void }) {
+  return (
+    <button
+      type="button"
+      className="button cx-google"
+      aria-disabled={!ready || undefined}
+      onClick={() => {
+        if (ready) onPress();
+      }}
+    >
+      <GoogleMark size={18} />
+      {CONNECT_WORDS.continueGoogle}
+    </button>
+  );
+}
+
+type Step =
+  | { step: "choose" }
+  /** The browser is open, or the account that came of it isn't listed yet. */
+  | {
+      step: "waiting";
+      ask: GoogleSignInAsk;
+      /** The list, and the account it is for, as the press found them. */
+      since: number;
+      was: GoogleAccount | undefined;
+      /** Cancel was pressed: how it ended is still the sign-in's own answer. */
+      ending: boolean;
+      made?: { kind: "connected" | "already-connected"; connectionId: string };
+    }
+  | {
+      step: "ended";
+      ask: GoogleSignInAsk;
+      kind: Exclude<GoogleSignIn["kind"], "connected" | "already-connected">;
+    };
+
+export function SignInDialog({
+  of,
+  offer,
+  accounts,
+  reviewed,
+  stamp,
+  fallbackFocus,
+  onDone,
+  onClose,
+}: {
+  of: SignInFor;
+  offer: GoogleOffer;
+  accounts: readonly GoogleAccount[];
+  reviewed: number;
+  stamp: HelloStamp;
+  fallbackFocus: RefObject<HTMLElement | null>;
+  /** The account that came of it, listed, and what to say of it. */
+  onDone: (accountId: string, said: string | null) => void;
+  onClose: () => void;
+}) {
+  const bridge = useBridge();
+  const id = useId();
+  const account =
+    of.kind === "connect" ? undefined : accounts.find((each) => each.id === of.accountId);
+  const [step, setStep] = useState<Step>({ step: "choose" });
+  // Nothing is chosen for a new account; signing in again starts from what the account holds.
+  const [chosen, setChosen] = useState<readonly GoogleGroup[]>(() =>
+    offer.groups.length === 1
+      ? offer.groups
+      : of.kind === "reconnect" && account
+        ? heldGroups(account).filter((group) => offer.groups.includes(group))
+        : [],
+  );
+
+  // The sign-in under way, for the card's end: closed any other way than by its buttons, the card
+  // ends it too.
+  const under = useRef<HelloStamp | null>(null);
+  const end = (at: HelloStamp) =>
+    void bridge.invoke({ type: "googleSignInCancel", stamp: at }).catch(() => {});
+  const endLast = useRef(end);
+  useEffect(() => {
+    endLast.current = end;
+  });
+  useEffect(
+    () => () => {
+      if (under.current) endLast.current(under.current);
+    },
+    [],
+  );
+
+  const begin = async (ask: GoogleSignInAsk) => {
+    if (under.current) return;
+    under.current = stamp;
+    const pressed = { step: "waiting" as const, ask, since: reviewed, was: account };
+    setStep({ ...pressed, ending: false });
+    const result = await bridge
+      .invoke({ type: "googleSignIn", stamp, ask })
+      .catch((): GoogleSignIn => ({ kind: "failed" }));
+    under.current = null;
+    setStep((now) => {
+      if ("connectionId" in result) return { ...pressed, ending: true, made: result };
+      // The person's own Cancel: back to the choice, with nothing to say.
+      return result.kind === "cancelled" && now.step === "waiting" && now.ending
+        ? { step: "choose" }
+        : { step: "ended", ask, kind: result.kind };
+    });
+  };
+  const cancel = () => {
+    if (step.step !== "waiting" || step.ending || !under.current) return;
+    setStep({ ...step, ending: true });
+    end(under.current);
+  };
+
+  // The account that came of it, once the list has it as the engine now does.
+  const made = step.step === "waiting" ? step.made : undefined;
+  const landed = made && accounts.find((each) => each.id === made.connectionId);
+  const fresh =
+    step.step === "waiting" && (made?.kind === "already-connected" || reviewed > step.since);
+  const settle = (late: boolean) => {
+    if (step.step !== "waiting" || !made) return;
+    if (!landed) {
+      if (late) setStep({ step: "ended", ask: step.ask, kind: "unknown" });
+      return;
+    }
+    if (!fresh && !late) return;
+    onDone(landed.id, saidOf(landed, made.kind, step.ask, step.was));
+  };
+  const settleNow = useRef(settle);
+  useEffect(() => {
+    settleNow.current = settle;
+  });
+  useEffect(() => settleNow.current(false), [made, landed, fresh]);
+  useEffect(() => {
+    if (!made) return;
+    const timer = setTimeout(() => settleNow.current(true), LISTED_MS);
+    return () => clearTimeout(timer);
+  }, [made]);
+
+  // The card's own words stay those it opened with, while the account changes under it.
+  const [{ title, line }] = useState(() =>
+    of.kind === "connect" || !account
+      ? { title: CONNECT_WORDS.connectGoogle, line: CONNECT_WORDS.startsOff }
+      : of.kind === "reconnect"
+        ? { title: CONNECT_WORDS.signInTo(account.address), line: accessAfter(account) }
+        : {
+            title: `Add ${addingName(account, of.group)} to ${account.address}?`,
+            line: againLine(account),
+          },
+  );
+  const chooses = of.kind !== "add" && offer.groups.length > 1;
+  const groups = offer.groups.filter((group) => chosen.includes(group));
+  const ask: GoogleSignInAsk =
+    of.kind === "connect"
+      ? { kind: "connect", groups }
+      : of.kind === "reconnect"
+        ? { kind: "reconnect", connectionId: of.accountId, groups }
+        : { kind: "add", connectionId: of.accountId, group: of.group };
+  const lost = of.kind === "reconnect" && account ? leftOut(account, offer) : null;
+
+  let body: ReactNode;
+  if (step.step === "waiting")
+    body = (
+      <>
+        <p className="cx-waiting" role="status">
+          <i className="cx-spin" aria-hidden="true" />
+          {CONNECT_WORDS.waiting}
+        </p>
+        <div className="b-actions cx-foot">
+          <button
+            key="cancel"
+            type="button"
+            className="button"
+            data-b-focus=""
+            aria-disabled={step.ending || undefined}
+            ref={focusNow}
+            onClick={cancel}
+          >
+            {CONNECT_WORDS.cancel}
+          </button>
+        </div>
+      </>
+    );
+  else if (step.step === "ended") {
+    const ended = signInEnded(step.kind, step.ask);
+    body = (
+      <>
+        <p className="cx-ended" role="alert" data-testid="sign-in-ended">
+          {ended.text}
+        </p>
+        <div className="b-actions cx-foot">
+          <button
+            type="button"
+            className="button"
+            data-variant={ended.again ? "quiet" : undefined}
+            ref={ended.again ? undefined : focusNow}
+            onClick={onClose}
+          >
+            {CONNECT_WORDS.close}
+          </button>
+          {ended.again && (
+            <button
+              type="button"
+              className="button"
+              data-variant="primary"
+              ref={focusNow}
+              onClick={() => void begin(step.ask)}
+            >
+              {CONNECT_WORDS.tryAgain}
+            </button>
+          )}
+        </div>
+      </>
+    );
+  } else
+    body = (
+      <>
+        <p className="cx-card-line">{line}</p>
+        {of.kind !== "add" && (
+          <div
+            className="cx-choices"
+            role={chooses ? "group" : undefined}
+            aria-label={chooses ? CONNECT_WORDS.choose : undefined}
+          >
+            {offer.groups.map((group) => (
+              <GroupChoice
+                key={group}
+                group={group}
+                id={`${id}-${group}`}
+                chosen={chooses ? chosen.includes(group) : null}
+                onChange={(on) =>
+                  setChosen((now) => (on ? [...now, group] : now.filter((each) => each !== group)))
+                }
+              />
+            ))}
+          </div>
+        )}
+        {lost && <p className="cx-card-line">{lost}</p>}
+        <p className="cx-card-line">{CONNECT_WORDS.privacy}</p>
+        <div className="b-actions cx-foot">
+          <button type="button" className="button" data-variant="quiet" onClick={onClose}>
+            {CONNECT_WORDS.cancel}
+          </button>
+          <GoogleButton
+            ready={of.kind === "add" || groups.length > 0}
+            onPress={() => void begin(ask)}
+          />
+        </div>
+      </>
+    );
+
+  return (
+    <Sheet
+      title={title}
+      testId="connections-sign-in"
+      fallbackFocus={fallbackFocus}
+      onClose={step.step === "waiting" ? cancel : onClose}
+    >
+      {body}
+    </Sheet>
+  );
+}
+
+/** The keyboard goes to the step's own button as the step before it goes. */
+function focusNow(button: HTMLButtonElement | null) {
+  const now = document.activeElement;
+  if (button && (now === null || now === document.body || now.tagName === "DIALOG")) button.focus();
+}
+
+/** What to say of the account a sign-in ended at, from what the engine lists of it. */
+function saidOf(
+  account: GoogleAccount,
+  kind: "connected" | "already-connected",
+  ask: GoogleSignInAsk,
+  was: GoogleAccount | undefined,
+): string | null {
+  // Its own page says what it needs: signed in here before, it may not work now.
+  if (account.state !== "connected" || !account.confirmed || account.revokePending) return null;
+  if (kind === "already-connected") return alreadyConnected(account.address);
+  if (ask.kind !== "add") return connectedLine(account, ask.groups);
+  const name = was ? addingName(was, ask.group) : GROUP_NAME[ask.group];
+  // Only what the list gained was added: the answer alone doesn't say.
+  return account.offered.some((ability) => !was?.offered.includes(ability))
+    ? CONNECT_WORDS.added(name)
+    : CONNECT_WORDS.notAdded(name);
+}
+
+/** One group: its own mark, its name and what Google is asked for; chosen, or the only one. */
+function GroupChoice({
+  group,
+  id,
+  chosen,
+  onChange,
+}: {
+  group: GoogleGroup;
+  id: string;
+  /** Null when it is the only one there is: nothing to choose. */
+  chosen: boolean | null;
+  onChange: (on: boolean) => void;
+}) {
+  const sends = useContext(SendAskOffered);
+  const inside = (
+    <>
+      {MARKS[group]}
+      <span className="cx-choice-words">
+        <span id={`${id}-name`}>{GROUP_NAME[group]}</span>
+        <small id={`${id}-line`}>{groupLine(group, sends)}</small>
+      </span>
+    </>
+  );
+  if (chosen === null) return <div className="cx-choice cx-only">{inside}</div>;
+  return (
+    <label className="cx-choice">
+      {inside}
+      <input
+        type="checkbox"
+        className="cx-tick"
+        checked={chosen}
+        aria-labelledby={`${id}-name`}
+        aria-describedby={`${id}-line`}
+        onChange={(event) => onChange(event.target.checked)}
+      />
+    </label>
+  );
+}
+
+type Question = Extract<GoogleRemovalQuestion, { kind: "ask" }>;
+
+/**
+ * The question before Disconnect, as the engine asked it. "Only on this computer" is another
+ * action, so the engine is asked its own question for it, on the account as it was reviewed here.
+ */
+export function DisconnectConfirm({
+  account,
+  question,
+  reviewed,
+  stamp,
+  fallbackFocus,
+  onEnded,
+}: {
+  account: GoogleAccount;
+  question: Question;
+  reviewed: number;
+  stamp: HelloStamp;
+  fallbackFocus: RefObject<HTMLElement | null>;
+  onEnded: (kind: GoogleRemoval["kind"]) => void;
+}) {
+  const bridge = useBridge();
+  const [busy, setBusy] = useState<"everywhere" | "here" | null>(null);
+  // Its words stay those it was asked with, while the account changes under it.
+  const [words] = useState(() => removalQuestion(account));
+  const waits = waitingLine(question);
+  const answer = (id: string, yes: boolean) =>
+    bridge.invoke({ type: "googleRemovalAnswer", id, yes });
+  const run = async (which: "everywhere" | "here") => {
+    if (busy) return;
+    setBusy(which);
+    try {
+      let { id } = question;
+      if (which === "here") {
+        const asked = await bridge.invoke({
+          type: "googleRemovalAsk",
+          stamp,
+          connectionId: account.id,
+          action: "forget",
+          reviewed,
+        });
+        if (asked.kind !== "ask") return onEnded("failed");
+        id = asked.id;
+      }
+      onEnded((await answer(id, true)).kind);
+    } catch {
+      onEnded("unknown");
+    }
+  };
+  const cancel = () => {
+    if (busy) return;
+    void answer(question.id, false).catch(() => {});
+    onEnded("cancelled");
+  };
+  return (
+    <Dialog
+      kind="confirm"
+      role="alertdialog"
+      labelledBy="cx-disconnect-title"
+      describedBy={waits ? "cx-disconnect-text cx-disconnect-waits" : "cx-disconnect-text"}
+      fallbackFocus={fallbackFocus}
+      onClose={cancel}
+      testId="connections-disconnect"
+    >
+      <div className="b-confirm">
+        <h2 id="cx-disconnect-title">{words.title}</h2>
+        <p id="cx-disconnect-text">{words.text}</p>
+        {waits && (
+          <p id="cx-disconnect-waits" className="cx-waits">
+            {waits}
+          </p>
+        )}
+        <div className="b-actions">
+          <button
+            type="button"
+            className="button"
+            data-variant="quiet"
+            data-b-focus=""
+            aria-disabled={busy !== null || undefined}
+            onClick={cancel}
+          >
+            {CONNECT_WORDS.cancel}
+          </button>
+          <button
+            type="button"
+            className="button"
+            aria-disabled={busy !== null || undefined}
+            onClick={() => void run("here")}
+          >
+            {busy === "here" ? CONNECT_WORDS.removing : CONNECT_WORDS.onlyHere}
+          </button>
+          <button
+            type="button"
+            className="button"
+            data-tone="danger"
+            aria-disabled={busy !== null || undefined}
+            onClick={() => void run("everywhere")}
+          >
+            {busy === "everywhere" ? words.busy : words.action}
+          </button>
+        </div>
+      </div>
+    </Dialog>
+  );
+}

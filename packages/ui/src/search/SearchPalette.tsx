@@ -49,7 +49,7 @@ import {
   type SettingsShown,
 } from "../settings-meta.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
-import { shownAccounts } from "../connections/Connections.tsx";
+import { connectionsListed } from "../connections/Connections.tsx";
 import { shownStamp } from "../stamp.ts";
 import { dragThread } from "../thread-links.ts";
 import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
@@ -1156,7 +1156,7 @@ export function SearchPalette({
 
     const engineHere = state.connection.engine === true;
     const settingRows: Row[] = settingEntries(engineHere, {
-      access: engineHere && shownAccounts(state.connections?.accounts) !== null,
+      access: connectionsListed(engineHere, state.connection.google, state.connections?.accounts),
       notifications: bridge.notifications !== undefined,
       voice: bridge.speech?.choice !== undefined,
     })
@@ -1456,6 +1456,7 @@ export function SearchPalette({
     listedBotsNow,
     state.discovery,
     state.connection.engine,
+    state.connection.google,
     state.connections?.accounts,
     bridge.notifications,
     bridge.speech?.choice,

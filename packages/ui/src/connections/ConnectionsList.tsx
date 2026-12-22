@@ -3,7 +3,9 @@
 
 import type { Bot, GoogleAccount } from "@clawtrate/core";
 import type { ReactNode } from "react";
+import { NodesIcon } from "../icons.tsx";
 import { SettingsCard, SettingsGroup, SettingsOpenRow, SettingsPage } from "../settings/parts.tsx";
+import { CONNECT_WORDS } from "./connect-words.ts";
 import { Faces, GoogleMark } from "./parts.tsx";
 import { accountNeeds, ACCESS_WORDS, hasAccess } from "./words.ts";
 
@@ -30,6 +32,22 @@ export function ConnectionsList({
             ))}
           </SettingsCard>
         </SettingsGroup>
+      </div>
+    </SettingsPage>
+  );
+}
+
+/** No account yet, where one can be connected. */
+export function NoConnections({ onAdd }: { onAdd: () => void }) {
+  return (
+    <SettingsPage>
+      <div className="cx-empty" data-testid="connections">
+        <NodesIcon />
+        <h4>{CONNECT_WORDS.empty}</h4>
+        <p>{CONNECT_WORDS.emptyLine}</p>
+        <button type="button" className="button" aria-haspopup="dialog" onClick={onAdd}>
+          {CONNECT_WORDS.addAnApp}
+        </button>
       </div>
     </SettingsPage>
   );
