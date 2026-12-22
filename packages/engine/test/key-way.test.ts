@@ -345,7 +345,7 @@ describe("a device that checks the engine's key", () => {
     expect(await again.next()).toMatchObject({ t: "shell" });
     for (const secret of [code, token, "welcome", "hello"])
       expect(proxy.saw()).not.toContain(secret);
-    // The same through today's way, which the proxy can read.
+    // The same at `/ws`, whose words a proxy copies on as they are.
     const plain = await connect(proxy.port);
     expect(await says(plain, token)).toMatchObject({ t: "welcome" });
     expect(proxy.saw()).toContain(token);
