@@ -8,6 +8,7 @@ import { checkHome } from "../subscriptions/record.ts";
 import type { BotSetup } from "../turns/runner.ts";
 import type { Message, Payload, Task } from "../types.ts";
 import { whyNotRunnable } from "../turns/commands.ts";
+import { waitsForStart } from "../turns/speaker.ts";
 import { isOffered, MAX_CALL_SUBJECT_CHARS } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX, type EffectHandler } from "../worker.ts";
 import { cutAtWord, NAME_FROM_MESSAGES, ownMessages, TITLE_MAX_CHARS } from "./commands.ts";
@@ -224,7 +225,8 @@ export function createNamer(options: NamerOptions): Namer {
     if (closed || given?.aborted === true) return NOT_SAVED;
     const found = record.view((state) => {
       const task = state.task(taskId);
-      return task && { task, from: nameFrom(state.messages(taskId)) };
+      const messages = state.messages(taskId).filter((each) => !waitsForStart(state, each));
+      return task && { task, from: nameFrom(messages) };
     });
     if (found === undefined) return NOT_SAVED;
     if (press === undefined && found.task.titleSource !== "first-message") {

@@ -5,6 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 export const LIBRARY_MIGRATION = 93;
 /** What each run used, kept apart from its task (`turns/use.ts`). */
 export const RUN_USE_MIGRATION = 98;
+/** The migration of Slack and Discord chats (`chat/`). Its number is given here alone. */
+export const CHAT_MIGRATION = 102;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -1823,6 +1825,64 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // When a call that waited was given the reply: whose words with no person are goes by it. Null
     // for one given before this.
     sql: "ALTER TABLE handoffs ADD COLUMN given_at INTEGER;",
+  },
+  {
+    version: CHAT_MIGRATION,
+    // Slack and Discord chats (`chat/`), off in every release. Times are in ms. A link is never
+    // changed but for its one task (`task_id`): a move ends it and makes another, under a new id.
+    // `person_id` is who linked it: the original owner's reference (`local_person`) or one of
+    // `people`. `name` is what the place is called, which names the task. `chat_events` keeps no
+    // foreign key to its link, so what became of a post outlives the link, and no words: those are
+    // the task's, by `message_id`. Its `provider_at` is the earliest the provider proves the
+    // message was sent, and `seq` is never used again. A message's `via` is the service it came
+    // through.
+    sql: `
+      ALTER TABLE messages ADD COLUMN via TEXT;
+      CREATE INDEX messages_by_service ON messages (task_id) WHERE via IS NOT NULL;
+
+      CREATE TABLE chat_links (
+        id TEXT PRIMARY KEY,
+        service TEXT NOT NULL CHECK (service IN ('slack', 'discord')),
+        installation_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        place_id TEXT NOT NULL,
+        thread_id TEXT,
+        sender_id TEXT NOT NULL,
+        person_id TEXT NOT NULL,
+        bot_id TEXT NOT NULL REFERENCES bots (id) ON DELETE CASCADE,
+        audience TEXT NOT NULL CHECK (audience IN ('private', 'shared')),
+        name TEXT NOT NULL,
+        task_id TEXT,
+        linked_at INTEGER NOT NULL
+      );
+      CREATE UNIQUE INDEX chat_links_private_slack ON chat_links (workspace_id, person_id)
+        WHERE service = 'slack' AND audience = 'private';
+      CREATE UNIQUE INDEX chat_links_place ON chat_links (service, workspace_id, place_id,
+        IFNULL(thread_id, ''), CASE audience WHEN 'shared' THEN '' ELSE sender_id END);
+      CREATE INDEX chat_links_by_bot ON chat_links (bot_id);
+
+      CREATE TABLE chat_events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        link_id TEXT NOT NULL,
+        workspace_id TEXT NOT NULL,
+        event_id TEXT NOT NULL,
+        received_at INTEGER NOT NULL,
+        provider_at INTEGER NOT NULL,
+        reply_until INTEGER,
+        thread_id TEXT,
+        message_id TEXT NOT NULL,
+        turn_id TEXT,
+        answer_digest TEXT,
+        state TEXT NOT NULL
+          CHECK (state IN ('waiting', 'running', 'asking', 'claimed', 'settled')),
+        outcome TEXT
+          CHECK (outcome IN ('posted', 'failed', 'uncertain', 'ended', 'expired')),
+        UNIQUE (workspace_id, event_id),
+        CHECK ((state = 'settled') = (outcome IS NOT NULL))
+      );
+      CREATE INDEX chat_events_open ON chat_events (seq) WHERE state <> 'settled';
+      CREATE INDEX chat_events_by_link ON chat_events (link_id, received_at);
+    `,
   },
 ];
 

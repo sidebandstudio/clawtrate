@@ -202,7 +202,15 @@ export interface Message {
    * message. An app from before briefs reads only `text`.
    */
   brief?: Brief;
+  /**
+   * The service a person's message came through, from a place linked to the bot. Its turn only
+   * answers: it has no tools. Absent on every other message, also of the same task.
+   */
+  via?: ChatService;
 }
+
+/** A chat service a bot can be linked to. */
+export type ChatService = "slack" | "discord";
 
 /** A brief's sections, in the order they are read. */
 export type BriefSection = "needsYou" | "today" | "overnight";
@@ -263,6 +271,8 @@ export interface BriefSummary {
    * asking. Counted in no other number here.
    */
   leftOut?: number;
+  /** The same of chats with words from Slack or Discord, with a team or none: in no other number. */
+  leftOutService?: number;
 }
 
 /**

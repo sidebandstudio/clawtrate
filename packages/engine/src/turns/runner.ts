@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import { realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { folderHolds } from "./retry.ts";
 import { mayGoAgain } from "./recovery.ts";
-import { sep } from "node:path";
+import { join, sep } from "node:path";
 import {
   cleanText,
   ProgramNotFoundError,
@@ -10,6 +12,7 @@ import {
   RULES_ENFORCED,
   isAboutServer,
   RulesNotHeldError,
+  CantAnswerOnlyError,
   SignInNeededError,
   TOOL_SERVER_NAME,
   unenforced,
@@ -20,6 +23,7 @@ import {
   type AgentSession,
   type MessageEvent,
   type NoticeEvent,
+  type OpenSessionInput,
   type PermissionMode,
   type RequestAnswer,
   type SessionEvent,
@@ -102,6 +106,7 @@ import type { TaskFiles } from "./files.ts";
 import type { UsageReading } from "./usage.ts";
 import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
 import { TaskAnswer } from "./task-result.ts";
+import type { LimitedTurn } from "../chat/limited.ts";
 import type { Live } from "./live.ts";
 import {
   cutOffLine,
@@ -140,6 +145,13 @@ const agentNames: Readonly<Record<string, string | undefined>> = AGENT_NAMES;
 /** Why a turn ended when its program didn't confirm a Stop. */
 export const STOP_UNCONFIRMED =
   "The bot's program didn't confirm the stop, so its session was closed.";
+/** Why a message from Slack or Discord got no answer: the bot's agent can't be held to only that. */
+export const CANT_ONLY_ANSWER =
+  "This bot's agent can't be limited to answering on this computer, so it doesn't answer messages " +
+  "from Slack or Discord. Updating it may help.";
+/** The same, once the bot works on another computer. */
+export const ONLY_ANSWERS_HERE =
+  "This bot works on another computer now, so it doesn't answer messages from Slack or Discord.";
 /** Why a turn on a machine ended when the machine didn't confirm a steer or an answer. */
 export const INPUT_UNCONFIRMED =
   "The machine this bot works on didn't confirm it took that, so the run was stopped. Nothing was sent again.";
@@ -254,6 +266,11 @@ export interface BotSetup {
   /** Its turns run in the agent's faster mode only when true. */
   readonly fast?: boolean;
   readonly permissions?: PermissionMode;
+  /**
+   * The runner's, for a turn that only answers, one of a message from Slack or Discord (`chat/`):
+   * the turn, whose session no other turn goes on in. `instructions` are then all it is told.
+   */
+  readonly onlyAnswers?: string;
   /** What the engine stops it from doing: its rules, held by its agent's adapter or not run. */
   readonly botRules?: BotRules;
   /** The bot's own text. */
@@ -310,6 +327,11 @@ export interface TurnRunnerOptions {
    * is told once. Without it nothing is linked.
    */
   skills?: BotSkills;
+  /**
+   * All that the turn of a message from Slack or Discord is told but the message itself
+   * (`chat/limited.ts`). Without it such a turn fails.
+   */
+  onlyAnswers?(turn: LimitedTurn): string;
   /** Runs a turn on the machine it was sent for. Without it such a turn fails. */
   machines?: Pick<MachineHub, "adapter" | "linked" | "dropped">;
   /** A machine's name now, which the line of a turn it was cut off from says. */
@@ -579,6 +601,12 @@ const turnLinks = (record: EngineRecord, held: Held, links: readonly TaskLink[])
       .map(({ taskId, name }) => ({ taskId, name })),
   );
 
+/** Removes the empty folder made for a session, once its program is told to end. */
+const dropFolder = async (folder: string | undefined): Promise<void> => {
+  if (folder === undefined) return;
+  await rm(folder, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+};
+
 const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 
 /**
@@ -639,6 +667,11 @@ interface Held {
   readonly session: AgentSession;
   /** The model the program said this session runs on, once it said one. */
   ranModel?: string;
+  /**
+   * Opened for one turn that only answers (`BotSetup.onlyAnswers`): the empty folder made for it,
+   * which goes with it. Nothing it says of itself is the bot's or the task's.
+   */
+  readonly ownFolder: string | undefined;
   /** For a named subscription, the folder it was confirmed on when this session was opened. */
   readonly home: string | null;
   /** The bot's setup it was opened with; a change opens a new one. */
@@ -678,6 +711,8 @@ interface Held {
   history?: string | undefined;
   /** It was opened with the conversation so far to hand over. */
   readonly carries: boolean;
+  /** The message before came from Slack or Discord, whose turn left none to go on with: no line. */
+  readonly afterService: boolean;
   /** It goes on with a conversation that began new and was never handed it: it is given as a note. */
   readonly resumedOwing: boolean;
   /** An ordinary turn has taken the conversation so far. */
@@ -1101,7 +1136,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (sessions.get(taskId) === held) sessions.delete(taskId);
     held.closeIdle?.();
     held.revoke?.();
-    const ended = held.session.close().catch(() => {});
+    const ended = held.session
+      .close()
+      .catch(() => {})
+      .then(() => dropFolder(held.ownFolder));
     ending.add(ended);
     void ended.finally(() => ending.delete(ended));
     return ended;
@@ -1214,7 +1252,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // A skill the agent wrote in one program's place gets its link in the other's.
     const { session } = turn;
     const here = session !== undefined && session.machine === undefined;
-    if (here) linkFor(turn, session.botId);
+    if (here && session.ownFolder === undefined) linkFor(turn, session.botId);
     sayLearned(turn);
     if (status === "finished") markAnswered(turn);
     // A usage limit is the subscription's: a bot on another one goes on.
@@ -1227,7 +1265,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (active.get(turn.taskId) === turn) active.delete(turn.taskId);
     if (active.size === 0) stopLimitCheck();
     const held = turn.session;
-    if (held !== undefined && sessions.get(turn.taskId) === held) {
+    if (held?.ownFolder !== undefined) void closeSession(turn.taskId, held);
+    else if (held !== undefined && sessions.get(turn.taskId) === held) {
       held.closeIdle = clock.after(SESSION_IDLE_MS, () => void closeSession(turn.taskId, held));
     }
     turn.markStarted(); // What waits for a start that will not come goes on.
@@ -1550,9 +1589,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const store = (turn: Running, event: MessageEvent, messageId: string): void => {
     // A whole reply's links to files in the bot's folder point at those files, handed in the task
     // after it: its place is kept first, with its words as written.
-    // Not from another machine: its links name files in its folder there, not here.
+    // Not from another machine: its links name files in its folder there, not here. Nor from a
+    // session that only answers, which can reach no file.
     const text =
-      event.streaming || replyFiles === undefined || turn.session?.machine !== undefined
+      event.streaming ||
+      replyFiles === undefined ||
+      turn.session?.machine !== undefined ||
+      turn.session?.ownFolder !== undefined
         ? event.text
         : replyFiles.hand(
             turn.taskId,
@@ -1628,7 +1671,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       held.carriedTo = undefined;
     }
     const id = event.agentSessionId;
-    if (id === undefined) return;
+    if (id === undefined || held.ownFolder !== undefined) return;
     // A session of a folder no longer confirmed: what it says of itself is not kept, and so never
     // as the new folder's. Checked here, and kept with the folder in the same write, nothing between.
     if (held.home !== confirmedOn(held.subscription, held.home !== null)) return;
@@ -1673,7 +1716,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           taskId,
           text: FRESH_CONVERSATION_LINE,
         });
-      } else {
+      } else if (!held.afterService) {
         held.carriedTo = id;
         sayCarried(taskId, held);
       }
@@ -1764,6 +1807,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
       return;
     }
+    if (held.ownFolder !== undefined && (event.type === "commands" || event.type === "tools"))
+      return;
     if (event.type === "commands") {
       // The record keeps the bot's last list, when it is still the bot's agent and subscription;
       // a list it keeps already is not reported at all.
@@ -2062,15 +2107,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     checkHome(turn, bot);
     const openedIn = confirmedHome(bot);
     const { saved, subscription, moved, resume } = carriedOn(task, bot, adapter, openedIn, machine);
-    if (machine === undefined) linkFor(turn, task.botId);
+    const onlyAnswers = bot.onlyAnswers !== undefined;
+    if (machine === undefined && !onlyAnswers) linkFor(turn, task.botId);
     const ownPermissions = adapter.capabilities().ownPermissions === true;
     const elsewhere = worksElsewhere(machine);
-    const start = startOf(task, messages, bot, adapter, machine);
+    const start = onlyAnswers ? undefined : startOf(task, messages, bot, adapter, machine);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session. Its calls of the engine's
     // tools are told to this session's turns alone.
     const calls = {};
-    const granted = tools?.grant(task.botId, task.id, {
+    const granted = (onlyAnswers ? undefined : tools)?.grant(task.botId, task.id, {
       engineCall: (call) => engineCall(task.id, calls, call),
       // Whether its calls come with no ticket, by this engine's own adapter of that kind: a machine
       // that says so of its program never lets a call go without one.
@@ -2096,16 +2142,24 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const secrets = [...(bot.secrets ?? []), ...(granted ? [granted.toolServer.bearerToken] : [])];
     // What was said before this turn's message, for a conversation that turns out new. A resumed
     // one holds it already, and its agent gives the program none of it.
-    const history = taskHandoff(record, {
-      taskId: task.id,
-      before: messageId,
-      timeZone,
-      readTask: granted !== undefined,
-      elsewhere,
-    });
+    const history = onlyAnswers
+      ? undefined
+      : taskHandoff(record, {
+          taskId: task.id,
+          before: messageId,
+          timeZone,
+          readTask: granted !== undefined,
+          elsewhere,
+        });
+    const earlier = messages.slice(
+      0,
+      messages.findIndex((each) => each.id === messageId),
+    );
+    const afterService = earlier.findLast((each) => each.role === "person")?.via !== undefined;
+    const ownFolder = onlyAnswers ? mkdtempSync(join(tmpdir(), "clawtrate-answer-")) : undefined;
     // Read last, so a change from here on, even while it opens, is one the next turn finds.
-    const openedWith = marksOf(machine, readSkills(task.botId));
-    const opened = adapter.openSession({
+    const openedWith = onlyAnswers ? undefined : marksOf(machine, readSkills(task.botId));
+    const input: OpenSessionInput = {
       cwd: bot.folder,
       instructions: start?.text ?? ownAndRules.join("\n"),
       env,
@@ -2127,20 +2181,32 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         },
       }),
       ...(secrets.length === 0 ? {} : { secrets }),
-    });
+    };
+    const opened = adapter.openSession(
+      ownFolder === undefined
+        ? input
+        : {
+            cwd: ownFolder,
+            instructions: bot.instructions,
+            env,
+            ...(bot.home === undefined ? {} : { home: bot.home }),
+            ...choice,
+            answersOnly: true,
+            ...(secrets.length === 0 ? {} : { secrets }),
+          },
+    );
     const gone = () => closing || deleted(task.id);
     // Another folder confirmed while it opened: it is given nothing, and opened once more.
     let replaced = false;
     const settled = opened.then(
       (session) => {
-        if (gone()) {
+        if (gone() || confirmedHome(bot) !== openedIn) {
+          replaced = !gone();
           granted?.revoke();
-          return session.close().catch(() => {});
-        }
-        if (confirmedHome(bot) !== openedIn) {
-          replaced = true;
-          granted?.revoke();
-          return session.close().catch(() => {});
+          return session
+            .close()
+            .catch(() => {})
+            .then(() => dropFolder(ownFolder));
         }
         const sessionId = moved ? null : saved.id;
         const botId = task.botId;
@@ -2148,6 +2214,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         const owesLine = isOwed === "line";
         const kept: Held = {
           session,
+          ownFolder,
           home: openedIn,
           key,
           skills: openedWith,
@@ -2164,6 +2231,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           holds: resume !== null,
           history,
           carries: history !== undefined,
+          afterService,
           resumedOwing: isOwed === "history",
           tookHistory: owesLine,
           ...(owesLine && resume !== null && { carriedTo: resume }),
@@ -2182,11 +2250,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         sessions.set(task.id, kept);
         session.subscribe((event) => onEvent(task.id, kept, event));
       },
-      () => granted?.revoke(),
+      () => {
+        granted?.revoke();
+        return dropFolder(ownFolder);
+      },
     );
     opening.add(settled);
     void settled.finally(() => opening.delete(settled));
     await opened.catch((error: unknown) => {
+      // Its program changed since it was asked: nothing of it was started for the turn.
+      if (error instanceof CantAnswerOnlyError) throw new LineError(CANT_ONLY_ANSWER);
       // Refused for want of a sign-in the person runs: the line says what to run.
       const line =
         error instanceof SignInNeededError
@@ -2227,6 +2300,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // for, never one chosen here. While that machine isn't linked, the turn waits queued, holding
     // no running slot, until the machine is back (`machine.back`) or the person cancels it.
     const machine = queued?.worksOn;
+    // A message from Slack or Discord is only answered, by an agent here that can be held to that.
+    const onlyAnswers = message.via !== undefined;
+    if (onlyAnswers && machine !== undefined) {
+      return finish(turn, "failed", { kind: "other" }, ONLY_ANSWERS_HERE);
+    }
     if (machine !== undefined) {
       if (!machines) {
         return finish(turn, "failed", { kind: "other" }, REMOTE_TURNS_OFF);
@@ -2303,7 +2381,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const line = rulesNotHeldLine(bot.agent, cannot);
       return finish(turn, "failed", { kind: "other", rulesNotHeld: true }, line);
     }
-    const { canSteer } = adapter.capabilities();
+    if (onlyAnswers) {
+      if (adapter.capabilities().answersOnly !== true || options.onlyAnswers === undefined) {
+        return finish(turn, "failed", { kind: "other" }, CANT_ONLY_ANSWER);
+      }
+      const instructions = options.onlyAnswers({
+        id: turn.id,
+        botId: task.botId,
+        taskId: task.id,
+        timeZone,
+      });
+      const { permissions: _permissions, parts: _parts, rules: _rules, ...setup } = bot;
+      bot = { ...setup, instructions, onlyAnswers: turn.id };
+    }
+    const canSteer = adapter.capabilities().canSteer && !onlyAnswers;
     const subscription = bot.subscription ?? bot.agent;
     const { choice, fastUnavailable } =
       machine === undefined
@@ -2355,13 +2446,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       );
     }
     // Before its skills are looked at: what is put there now is nothing the turn learned.
-    const placing = machine === undefined && skills?.place?.(task.botId, turn.id, beside);
+    // One that only answers has none of them, and nothing in the bot's folder.
+    const placing =
+      machine === undefined && !onlyAnswers && skills?.place?.(task.botId, turn.id, beside);
     if (placing) {
       await placing;
       if (closing) throw new EngineClosingError();
       if (turn.ended) return;
     }
-    const seen = readSkills(task.botId);
+    const seen = onlyAnswers ? undefined : readSkills(task.botId);
     if (seen !== undefined) turn.skillsBefore = { botId: task.botId, skills: seen };
     return give(turn, {
       task,
@@ -2437,7 +2530,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // a check-in's run are never the person's command.
       const command = record.view((state) => isCommand(state, message, task.botId));
       const elsewhere = worksElsewhere(held.machine);
-      const note = command ? undefined : situation?.note(task, held.told, held.machine);
+      const onlyAnswers = message.via !== undefined;
+      const note =
+        command || onlyAnswers ? undefined : situation?.note(task, held.told, held.machine);
       if (note !== undefined) turn.told = note.told;
       // A message another bot's agent sent says whose it is, even once that bot is gone; a run of
       // a check-in the bot scheduled is its own words from before.
@@ -2463,7 +2558,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const told = (note?.unlinked ?? []).map(({ messageId, taskId }) => ({ messageId, taskId }));
       // Replies that came back after a wait ended, with no turn of their own: an ordinary turn
       // gives them, and they count as given from then on.
-      const late = command ? [] : record.view((state) => state.lateReplies(turn.id));
+      const late = command || onlyAnswers ? [] : record.view((state) => state.lateReplies(turn.id));
       const replies = late.map((each) => each.id);
       const givenBefore = late.some((each) => record.view((state) => state.given(each.id)));
       // Its files are there before that commit: a restart half-way through them runs it again, and

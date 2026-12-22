@@ -21,7 +21,7 @@ import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
 import { taskResult } from "./task-result.ts";
 import { runUsed, type RunUsed } from "./usage.ts";
 import { firstMessageOf } from "./first-message.ts";
-import { carried } from "./speaker.ts";
+import { carried, waitsForStart } from "./speaker.ts";
 import {
   cancelRetriesForMessage,
   deleteAttempts,
@@ -60,6 +60,7 @@ import {
   LINK_UNLINKED,
   MAX_MESSAGE_LINKS,
   MAX_MESSAGE_REACTIONS,
+  type ChatService,
   type MessageCall,
   type MessageReply,
   type MessageQuote,
@@ -285,6 +286,8 @@ export function sendToTask(
     speaker?: Payload;
     /** The first message the engine's own message came from (`turns/first-message.ts`). */
     firstMessageId?: string;
+    /** The chat service it came through (`chat/`). */
+    via?: ChatService;
   } = {},
   task: Pick<Task, "id" | "titleSource"> | undefined = state.task(taskId),
 ): Decided {
@@ -1340,6 +1343,8 @@ const PERSON: Record<string, Decider> = {
     const message = state.message(text(command, "messageId") ?? "");
     if (message === undefined) return { refused: NO_MESSAGE };
     if (!state.personWrote(message.id)) return { refused: NOT_YOURS_TO_CHANGE };
+    if (waitsForStart(state, message))
+      return { refused: "That message still waits for Start. Dismiss it instead." };
     const turn = state.turnOfMessage(message.id);
     // A person's message handed to another bot has no turn here: its copy goes while this task's
     // bot has not been given it, with the event a cancel sends, which names no turn.
@@ -1440,7 +1445,8 @@ const PERSON: Record<string, Decider> = {
     if (turn?.status !== "queued" || message === undefined) {
       return { refused: "That message is not waiting." };
     }
-    if (message.role !== "person" || message.checkInId !== null) {
+    // One from Slack or Discord has a turn of its own, which only answers: never a running one.
+    if (message.role !== "person" || message.checkInId !== null || message.via !== undefined) {
       return { refused: "Only a message you wrote can be sent now." };
     }
     const unrunnable = whyTaskNotRunnable(state, turn);
@@ -1708,6 +1714,8 @@ const RUNNER: Record<string, Decider> = {
       ...(model === undefined ? {} : { model }),
       ...(folder === undefined ? {} : { folder }),
       handed: turn.handed,
+      // What a turn that only answers was told is in no conversation a later turn could go on with.
+      ...(state.message(turn.messageId)?.via !== undefined && { apart: true }),
     };
     return { events: [{ kind: "turn.began", taskId: turn.taskId, payload }], effects: [] };
   },

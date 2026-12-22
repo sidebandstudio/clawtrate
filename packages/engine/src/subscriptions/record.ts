@@ -20,6 +20,7 @@ import {
   type MadeHomeReason,
 } from "./home.ts";
 import { readMeta, writeMeta } from "../schema.ts";
+import { ownersTurn } from "../turns/speaker.ts";
 import type {
   Command,
   Decider,
@@ -648,6 +649,9 @@ export const ADD_REFUSALS = {
   turnOver:
     "The turn that asked for this is over or was stopped, so no subscription was added. Add one " +
     "only if the person asks again.",
+  notTheOwner:
+    "Only the owner can have a subscription added here: by asking for it in a message of their own, " +
+    "with nobody else's words in the run, or in Settings › Subscriptions.",
   oneATurn: "You have already added a subscription in this turn; one turn adds at most one.",
 } as const;
 
@@ -700,6 +704,8 @@ function checkBotAdd(state: StateView, { botId, taskId, turnId }: Payload) {
   if (turn === undefined || turn.id !== turnId || turn.stopRequested)
     throw new Refusal(ADD_REFUSALS.turnOver);
   if (!state.sentByClient(turn.messageId)) throw new Refusal(ADD_REFUSALS.notAsked);
+  // It is the original owner's alone to ask for.
+  if (!ownersTurn(state, turn.id)) throw new Refusal(ADD_REFUSALS.notTheOwner);
   // A line in this task since its turn began is this turn's: one task runs one turn at once.
   if (state.addedSince(task.id, turn.startedAt ?? turn.createdAt))
     throw new Refusal(ADD_REFUSALS.oneATurn);

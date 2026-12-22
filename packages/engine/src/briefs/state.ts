@@ -15,7 +15,7 @@ import { clockTime, lineZone } from "../checkins/commands.ts";
 import { nextRun, type Schedule } from "../checkins/schedule.ts";
 import type { EngineRecord } from "../record.ts";
 import type { ToolContext } from "../tools/tool.ts";
-import { turnAsks } from "../turns/speaker.ts";
+import { turnAsks, wordsCount } from "../turns/speaker.ts";
 import { memberWrote } from "../turns/task-result.ts";
 import type { Payload, Projector, Reader } from "../types.ts";
 import { BRIEF_READS, type BriefRead } from "../checkins/state.ts";
@@ -265,8 +265,13 @@ const briefTurn = (alias: string) => `(
     JOIN check_ins AS run_routine ON run_routine.id = run_message.check_in_id
     WHERE run_message.id = ${alias}.message_id AND run_routine.purpose = 'brief'))`;
 
-/** Whether a chat other than the run's own holds a Member's words, which `unasked` leaves out. */
+/**
+ * Whether a chat other than the run's own holds words said with less than `manage`, a Member's or
+ * from Slack or Discord, which `unasked` leaves out. The latter are all there are with no team.
+ */
 const LEFT_OUT = `(:unasked = 1 AND tasks.id <> :task AND ${memberWrote("tasks.id")})`;
+const FROM_SERVICE = `(NOT EXISTS (SELECT 1 FROM people) OR EXISTS (SELECT 1 FROM messages AS sent
+  WHERE sent.task_id = tasks.id AND sent.via IS NOT NULL))`;
 const OVERNIGHT = `FROM turns JOIN tasks ON tasks.id = turns.task_id JOIN bots ON bots.id = tasks.bot_id
   WHERE turns.status = 'finished' AND turns.ended_at >= :since AND tasks.archived_at IS NULL
     AND tasks.id <> :task AND NOT ${briefTurn("turns")} AND ${OPEN_BOT}`;
@@ -554,14 +559,18 @@ export function briefMaterial(
     out.read.routines = counted(out.routines, count("*", ROUTINES));
   }
   const lists = { overnight: OVERNIGHT, questions: QUESTIONS, tasks: NEEDING };
-  const leftOut = new Set(
+  const leftOut = new Map(
     Object.entries(lists).flatMap(([kind, from]) =>
       unasked && reads.includes(kind as BriefRead["kind"])
-        ? all(`SELECT DISTINCT tasks.id ${from} AND ${LEFT_OUT}`).map((row) => row.id)
+        ? all(`SELECT DISTINCT tasks.id, ${FROM_SERVICE} AS service ${from} AND ${LEFT_OUT}`).map(
+            (row) => [row.id, row.service === 1] as const,
+          )
         : [],
     ),
-  ).size;
-  if (leftOut > 0) out.read.leftOut = leftOut;
+  );
+  const services = [...leftOut.values()].filter((service) => service).length;
+  if (leftOut.size > services) out.read.leftOut = leftOut.size - services;
+  if (services > 0) out.read.leftOutService = services;
   // The bots behind what was handed, each once, whatever the kinds.
   out.read.bots = new Set(
     [
@@ -603,7 +612,8 @@ export function readMaterial(
   { asksChanges, ...ids }: RunIds & { askedIn?: string },
 ) {
   const unasked = record.view(
-    (state) => state.team() && !(asksChanges === true && turnAsks(state, ids.botId, ids.turnId)),
+    (state) =>
+      wordsCount(state) && !(asksChanges === true && turnAsks(state, ids.botId, ids.turnId)),
   );
   return record.readers()["brief.material"]?.({ ...ids, ...(unasked && { unasked }) });
 }

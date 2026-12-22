@@ -1,7 +1,8 @@
-// With a team, one turn reads a chat with someone else's words or uses the owner's connected
-// accounts, never both: whichever comes second is refused, and the next message starts clean. One
-// that makes changes without asking reads no chat with a Member's words at all. A
-// brief's list counts as reading the chats it is made from, also one a routine's run was handed.
+// With a team, or once a message came from Slack or Discord, one turn reads a chat with someone
+// else's words or uses the owner's connected accounts, never both: whichever comes second is
+// refused, and the next message starts clean. One that makes changes without asking reads no chat
+// with a Member's words at all. A brief's list counts as reading the chats it is made from, also one
+// a routine's run was handed.
 // What a turn read or used is kept in memory: a turn a restart puts back was never given its input,
 // and one a retry runs again keeps what it did before.
 import { handedSources, type BriefMaterial, type HandedSource } from "../briefs/state.ts";
@@ -105,7 +106,6 @@ export function createTurnReads(record: EngineRecord): TurnReads {
 
   const keep = (context: ToolContext, chats: (state: StateView) => readonly string[]): void => {
     const refused = record.view((state) => {
-      if (!state.team()) return undefined;
       // The chat it is in is what its agent is given already, and counts by its words.
       const other = chats(state).filter((taskId) => taskId !== context.taskId);
       // Only where its program was opened to ask, which nothing since changes, and it still is to.
@@ -137,7 +137,6 @@ export function createTurnReads(record: EngineRecord): TurnReads {
       keep(context, (state) => chatsOf(state, handedSources(material))),
     use: (context) =>
       record.view((state) => {
-        if (!state.team()) return { end: () => {} };
         for (const id of all(state, context)) {
           const handed = state.briefHandoff(id);
           const listed =

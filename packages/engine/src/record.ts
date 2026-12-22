@@ -151,6 +151,11 @@ export class EngineRecord {
     return this.#commit(command, () => {});
   }
 
+  /** `commit`, with `alsoInside` in the same transaction: whatever it throws undoes both. */
+  commitWith(command: Command, alsoInside: (result: CommitResult) => void): CommitResult {
+    return this.#commit(command, alsoInside);
+  }
+
   /** Which of `commandIds` were decided already, read in one query a few hundred at a time. */
   decided(commandIds: readonly string[]): Set<string> {
     const found = new Set<string>();

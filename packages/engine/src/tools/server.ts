@@ -172,6 +172,8 @@ const MANAGING: ReadonlySet<Tool> = new Set([
 ]);
 const NOT_MANAGING =
   "Someone whose words you were given can't change bot settings, so you can't make this change here.";
+/** Once a message came from Slack or Discord, a call that came while no turn ran has no words to go by. */
+const NO_TURN = "This task has no turn running, so you can't make this change here.";
 
 export interface ToolEndpointOptions {
   /** Absent while off. A standalone Mac engine without its app gets null. */
@@ -615,10 +617,15 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     };
   };
 
-  /** Refuses a call of a tool in `MANAGING` to a turn whose words may not change settings. */
+  /**
+   * Refuses a call of a tool in `MANAGING` to a turn whose words may not change settings, and, once a
+   * message came from Slack or Discord, one that came while no turn ran.
+   */
   const heldToWords = (tool: Tool, turnId: string | undefined): void => {
-    if (MANAGING.has(tool) && !record.view((state) => wordsMayManage(state, turnId)))
-      throw new ToolRefusal(NOT_MANAGING);
+    if (!MANAGING.has(tool)) return;
+    if (turnId === undefined && record.view((state) => state.heardService()))
+      throw new ToolRefusal(NO_TURN);
+    if (!record.view((state) => wordsMayManage(state, turnId))) throw new ToolRefusal(NOT_MANAGING);
   };
 
   /** Which `OWN_TASK_TOOLS` call of the turn this one is, let through or asked. */

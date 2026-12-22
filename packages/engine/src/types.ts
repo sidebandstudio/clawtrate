@@ -16,6 +16,7 @@ import type { From, Speaker } from "./turns/speaker.ts";
 import type {
   AgentRequest,
   Call,
+  ChatService,
   HandoffStop,
   LinkState,
   Message,
@@ -213,14 +214,19 @@ export interface StateView
   /** Whether this engine has a team: it does from the first person added, also once they are gone. */
   team(): boolean;
   /**
-   * With a team, each person whose words the task holds, once: of its messages, of the replies and
-   * results that came back to it, and of the replies its waiting calls were given. Null among them
-   * when words came since the team began from no person the engine knows, a routine's among them.
+   * Each person whose words the task holds, once: of its messages, of the replies and
+   * results that came back to it, and of the replies its waiting calls were given. With a team, null
+   * among them when words came since it began from no person the engine knows, a routine's among
+   * them. `SEVERAL` among them for a message from Slack or Discord.
    * An answer that only chose one of a question's options isn't among them.
    */
   peopleIn(taskId: string): (string | null)[];
   /** Someone of the team besides the original owner, also once they are gone. */
   person(id: string): { name: string } | undefined;
+  /** Whether a message ever came to this engine through Slack or Discord (`chat/`), also once deleted. */
+  heardService(): boolean;
+  /** The service a message in the task came through, if any did. */
+  chatService(taskId: string): ChatService | undefined;
   /** Who started the chat; null for the original owner, and for one several people's words did. */
   chatFrom(taskId: string): string | null;
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
@@ -250,12 +256,14 @@ export interface StateView
   /**
    * The bot's tasks not archived, newest first by their last message, else by when each was made,
    * at most `limit` from those after `before`: each with that time and its row, which order them,
-   * and how many more there are.
+   * and how many more there are. With `from`, a task of the bot's, only that task, those it
+   * started and those a message in it links, counted alone.
    */
   ownTasks(
     botId: string,
     before: { at: number; row: number } | undefined,
     limit: number,
+    from?: string,
   ): {
     tasks: { id: string; lastMessageAt: number | null; at: number; row: number }[];
     more: number;

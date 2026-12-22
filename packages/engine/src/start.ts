@@ -1,4 +1,5 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
+import { limitedText } from "./chat/limited.ts";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
@@ -969,6 +970,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,
         },
+        onlyAnswers: (turn) => limitedText(made.record, botsRoot, turn),
         ...(machines && { machines, machineName: names.machine }),
       });
       const turns = runner;

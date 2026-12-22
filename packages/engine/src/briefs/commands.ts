@@ -247,12 +247,19 @@ const joined = (parts: string[]) =>
  * "Read 3 bots' work since the last brief: 12 tasks, 2 questions waiting, 1 approval waiting,
  * 1 failed task and 2 routines due today." A part that is zero is left out; the routines, which
  * look ahead, come last, and alone they are "Read 2 routines due today."; with every part zero,
- * "Read nothing." Then the chats it was not handed (`leftOut`), if any.
+ * "Read nothing." Then the chats it was not handed (`leftOut`, `leftOutService`), if any.
  */
 export function readLine(read: BriefSummary): string {
-  const { leftOut = 0 } = read;
-  const left = `Left out ${plural(leftOut, "chat", "chats")} a Member wrote in, as this bot changes things without asking.`;
-  return leftOut === 0 ? wasRead(read) : `${wasRead(read)} ${left}`;
+  const { leftOut = 0, leftOutService = 0 } = read;
+  const left = [
+    ...(leftOut === 0 ? [] : [`${plural(leftOut, "chat", "chats")} a Member wrote in`]),
+    ...(leftOutService === 0
+      ? []
+      : [`${plural(leftOutService, "chat", "chats")} with messages from Slack or Discord`]),
+  ];
+  return left.length === 0
+    ? wasRead(read)
+    : `${wasRead(read)} Left out ${joined(left)}, as this bot changes things without asking.`;
 }
 
 function wasRead(read: BriefSummary): string {
