@@ -2,7 +2,6 @@
 
 import { useSyncExternalStore } from "react";
 import { engineMachine } from "../../../packages/ui/src/format.ts";
-import { machineOf } from "./engine-link.ts";
 import { phoneMachine } from "./presentation/gateway-state.ts";
 import { useRuntime, type Runtime } from "./runtime.ts";
 
@@ -31,8 +30,9 @@ export function useMachines(runtime: Runtime) {
 export function machineLabel(runtime: Runtime): string {
   const name = (each: Runtime) => {
     const session = each.engineSession!;
-    const label = phoneMachine(each.client.state.connection, session);
-    return label === machineOf(session.host) ? "Machine" : each.redact(label);
+    return session.named
+      ? each.redact(phoneMachine(each.client.state.connection, session))
+      : "Machine";
   };
   const label = name(runtime);
   // The Keychain keeps pairing order across launches, even as focus or reachability changes.
