@@ -259,18 +259,21 @@ describe("the engine's Messaged card, opened on iPhone (#2473)", () => {
     expect(all).toContain("Open in Marlow");
   });
 
-  it("#4325: lists the files that went with the message, each to open, and only names those that didn't go", async () => {
+  it("#4325: lists the files that went with the message, each to open, and only names those that didn't go, with the one that stopped them and why", async () => {
     const file = (name: string) => ({ id: `id-${name}`, name, type: "text/plain", size: 12 });
     const files = [file("notes.txt"), file("plan.txt")];
     const asked = { asked: "Check these.", engineTool: "message_bot" };
     const went = engineCard({ ...asked, askedFiles: files });
+    const hiding = { ...ENV, redact: (text: string) => text.replace("notes", "[hidden]") };
     const sent = await drawnOpen(
-      messagedView(went.card, went.step, went.run, ENV),
+      messagedView(went.card, went.step, went.run, hiding),
       went.card.stepId,
       { drawnOn: { target: 1, connectedAt: 1, gatewayId: "engine-1" }, canLoad: true },
     );
     expect(sent.byId("bot-file")).toHaveLength(2);
     expect(sent.byId("bot-file-info").every((row) => row.props.disabled !== true)).toBe(true);
+    expect(sent.all).toContain("[hidden].txt");
+    expect(sent.all).not.toContain("notes.txt");
     await act(async () => drawn?.unmount());
 
     const stopped = engineCard({
@@ -280,6 +283,7 @@ describe("the engine's Messaged card, opened on iPhone (#2473)", () => {
       engineRefused: true,
       askedBot: "Marlow",
       askedFiles: files.map(({ name }) => ({ name })),
+      refusedFiles: { name: "plan.txt", why: "not-there" },
     });
     const refused = await drawnOpen(
       messagedView(stopped.card, stopped.step, stopped.run, ENV),
@@ -289,6 +293,9 @@ describe("the engine's Messaged card, opened on iPhone (#2473)", () => {
     expect(refused.byId("file-name").map((row) => row.props.accessibilityLabel)).toEqual([
       "notes.txt",
       "plan.txt",
+    ]);
+    expect(refused.byId("messaged-note").map(refused.words)).toEqual([
+      "plan.txt isn't in Ada's folder, so nothing was sent.",
     ]);
   });
 

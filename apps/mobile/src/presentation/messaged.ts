@@ -221,6 +221,9 @@ const scrub = (text: string, env: MessagedEnv, cut = false) =>
 
 const named = (bot: Bot, env: MessagedEnv): Bot => ({ ...bot, name: scrub(bot.name, env) });
 
+const scrubbedFiles = (files: MessageFile[] | undefined, env: MessagedEnv) =>
+  files?.map((file) => ({ ...file, name: scrub(file.name, env) }));
+
 function openIn(
   target: { botId: string; key: string } | null,
   name: string,
@@ -305,7 +308,7 @@ export function messagedView(
       verb: sentVerb(key),
       at: clockOf(card.requestedAt),
       text,
-      files: card.files,
+      files: scrubbedFiles(card.files, env),
     },
     back,
     open: openIn(target, recipientBot.name, mainKey ? null : card.recipientRunId, env),
@@ -410,7 +413,7 @@ export function receivedView(
       first: "",
       state: null,
       spoken: `Message from ${who.name}`,
-      sent: { who: null, verb: "", at: "", text, files: message.files },
+      sent: { who: null, verb: "", at: "", text, files: scrubbedFiles(message.files, env) },
       back: null,
       open: null,
       message: text,
@@ -431,7 +434,13 @@ export function receivedView(
     first,
     state: { mark, word: shown, tone },
     spoken: `Message from ${who.name}: ${first} ${shown}.`,
-    sent: { who, verb: "sent", at: clockOf(message.timestamp), text, files: message.files },
+    sent: {
+      who,
+      verb: "sent",
+      at: clockOf(message.timestamp),
+      text,
+      files: scrubbedFiles(message.files, env),
+    },
     back:
       state === "queued" || state === "working"
         ? null
