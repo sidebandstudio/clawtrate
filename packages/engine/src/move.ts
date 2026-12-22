@@ -633,7 +633,7 @@ export function moveLander(options: {
   machineId: string,
   body: Members,
   agents: readonly string[],
-  mayBring: () => boolean,
+  mayBring: (source: string) => boolean,
   once: (part: string) => boolean,
 ) => Promise<Payload> {
   const { record, botsRoot, now = Date.now } = options;
@@ -657,9 +657,9 @@ export function moveLander(options: {
     const source = `machine:${machineId}:${from}:${born}`;
     const taskSource = (task: string) => `${source}:${task}`;
     const taskOf = (task: string) => record.view((state) => state.taskOfSource(taskSource(task)));
-    /** A part sent again in one allowing is refused, so one allowing writes each bot once. */
-    const onlyOnce = (...named: string[]) => {
-      if (!once(JSON.stringify([source, body.part, ...named]))) {
+    // Keep a fixed-size key even for a chat or a file name the home will refuse.
+    const onlyOnce = (...named: (string | ChatEntry[])[]) => {
+      if (!once(hashText(JSON.stringify([source, body.part, ...named])))) {
         throw new MoveRefused(MOVE_NOT_TAKEN);
       }
     };
@@ -672,9 +672,9 @@ export function moveLander(options: {
     /** Arrived and works on that machine: a try whose answer never reached it is told so again. */
     const back = (row: BotRow) => row.arrived && row.worksOn === machineId;
     /** The bot still landing: one that has arrived takes nothing more from the machine. */
-    const landing = () => {
-      const row = held();
+    const landing = (row = held()) => {
       if (!isLanding(row)) throw new MoveRefused(MOVE_NOT_TAKEN);
+      if (!mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
       return row.id;
     };
 
@@ -702,15 +702,13 @@ export function moveLander(options: {
           // Dropped there once all of it landed here, so a person here removed it since: never
           // made again, empty.
           if (body.dropped === true) return { removed: true };
-          if (!mayBring()) throw new MoveRefused(MOVE_TOO_MANY);
+          if (!mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
         }
         const [botId] = taken("move.bot", { source, name, label, picture, agent }).receipt.made;
         const row = await settled(record, botId!);
         if (row?.status !== "ready") break;
         if (back(row)) return { botId: row.id, arrived: true };
-        if (!isLanding(row)) break;
-        // One an earlier try left landing is one of the bots this allowing brings, too.
-        if (found !== undefined && !mayBring()) throw new MoveRefused(MOVE_TOO_MANY);
+        landing(row);
         const { model, effort, fast, permissions, usesProfile, rules, closedTo } = bot;
         taken("bot.update", {
           botId: row.id,
@@ -786,7 +784,7 @@ export function moveLander(options: {
         if (!isKey(task) || !Array.isArray(entries) || entries.length > MAX_ENTRIES) break;
         if (!entries.every(isEntry)) break;
         // Known by what it holds: a chat's parts have no names.
-        onlyOnce(task, createHash("sha256").update(JSON.stringify(entries)).digest("hex"));
+        onlyOnce(task, entries);
         const taskId = taskOf(task);
         if (taskId === undefined || record.view((state) => state.task(taskId)?.botId) !== botId) {
           break;
@@ -841,8 +839,7 @@ export function moveLander(options: {
         onlyOnce();
         // Again, after a try whose answer never reached the machine: nothing changes.
         if (back(row)) return {};
-        if (!isLanding(row)) break;
-        taken("move.arrived", { botId: row.id, machineId });
+        taken("move.arrived", { botId: landing(row), machineId });
         for (const id of on) {
           const made = record.view((state) => state.checkInOfSource(`${source}:routine:${id}`));
           // On as it was on the machine; one a person here changed since is theirs.

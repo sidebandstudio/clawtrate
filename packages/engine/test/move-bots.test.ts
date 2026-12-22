@@ -645,10 +645,10 @@ describe("moving this computer's bots to the engine it joined", () => {
     const made: string[] = [];
     const hub = createMachineHub({
       names: () => [],
-      land: async (_machineId, body, _agents, mayMake) => {
+      land: async (_machineId, body, _agents, mayBring) => {
         if (body.fails === true) throw new MoveRefused("No.");
         if (body.makes === true) {
-          if (!mayMake()) throw new MoveRefused(MOVE_TOO_MANY);
+          if (!mayBring(String(body.id))) throw new MoveRefused(MOVE_TOO_MANY);
           made.push(String(body.id));
         }
         return {};
@@ -1176,9 +1176,19 @@ describe("moving this computer's bots to the engine it joined", () => {
       ok: true,
     });
     expect(await titles()).toContain("Other");
-    expect(
-      await part({ from: "kit", born: 1, part: "bot", bot: { ...bot, name: "Kit" }, tasks: [] }),
-    ).toMatchObject({ ok: false, reason: MOVE_TOO_MANY });
+    const kit = { from: "kit", born: 1, part: "bot", bot: { ...bot, name: "Kit" }, tasks: [] };
+    const tooMany = { ok: false, reason: MOVE_TOO_MANY };
+    expect(await part(kit)).toMatchObject(tooMany);
+
+    // A fresh allowance can start between parts of a move.
+    await at.allowed(1);
+    expect(await part(kit)).toMatchObject({ ok: true });
+    expect(await part(file("Second."))).toMatchObject(tooMany);
+    expect(await part({ ...pip, part: "arrived", on: [] })).toMatchObject(tooMany);
+    await at.allowed(1);
+    expect(await part(file("Second."))).toMatchObject({ ok: true });
+    expect(await part(kit)).toMatchObject(tooMany);
+    expect(await part({ ...pip, part: "arrived", on: [] })).toMatchObject({ ok: true });
   });
 });
 

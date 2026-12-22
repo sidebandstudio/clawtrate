@@ -469,9 +469,9 @@ interface Link {
   closed: boolean;
   /**
    * Until when a person here lets the machine bring bots on this link, the latest that can be,
-   * how many more, and the parts of them taken since.
+   * how many bots, and the bots and parts taken since.
    */
-  moves?: { until: number; ends: number; left: number; parts: Set<string> };
+  moves?: { until: number; ends: number; bots: number; sources: Set<string>; parts: Set<string> };
 }
 
 export interface MachineHubOptions {
@@ -482,13 +482,14 @@ export interface MachineHubOptions {
   names(botId: string): readonly { id: string; name: string }[];
   /**
    * Lands a part of a move the machine sends (`move.ts`): its answer, or a `MoveRefused`.
-   * `mayBring` takes one of the bots allowed; `once` is false for a part named before this allowing.
+   * `mayBring` counts each source once, even if the allowance changed between parts.
+   * `once` is false for a part already named in this allowance.
    */
   land?(
     machineId: string,
     body: Members,
     agents: readonly string[],
-    mayBring: () => boolean,
+    mayBring: (source: string) => boolean,
     once: (part: string) => boolean,
   ): Promise<Payload>;
   /** A link is ready, its machine having said what its agents can do: once a link. */
@@ -517,9 +518,10 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     if (land === undefined || allowed === undefined || allowed.until < Date.now()) {
       return answer({ reason: MOVE_NOT_ALLOWED });
     }
-    const mayBring = (): boolean => {
-      if (allowed.left === 0) return false;
-      allowed.left -= 1;
+    const mayBring = (source: string): boolean => {
+      if (allowed.sources.has(source)) return true;
+      if (allowed.sources.size === allowed.bots) return false;
+      allowed.sources.add(source);
       return true;
     };
     const once = (part: string): boolean => {
@@ -986,7 +988,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       if (link?.ready !== true) return false;
       const now = Date.now();
       const ends = now + MOVE_ALLOW_MAX_MS;
-      link.moves = { until: now + MOVE_ALLOW_MS, ends, left: bots, parts: new Set() };
+      link.moves = { until: now + MOVE_ALLOW_MS, ends, bots, sources: new Set(), parts: new Set() };
       return true;
     },
     dropped: (session) => linkOf.get(session)?.closed === true,
