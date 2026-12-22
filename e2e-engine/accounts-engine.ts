@@ -310,6 +310,11 @@ export async function startAccountsEngine(
         ownerHost.detach();
         await ownerHost.reattach(to);
       },
+      /** Drops the owner's host's connection to this engine, and leaves it down until `redial`. */
+      drop() {
+        if (!ownerHost) throw new Error("no owner's host to drop");
+        (ownerHost.client as EngineClient).pause();
+      },
       /**
        * Drops the owner's host's connection to this engine and dials it again, as a client that
        * reconnects by itself does (the app's own engine's): the same engine on the same target,

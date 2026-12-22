@@ -422,7 +422,7 @@ for (const size of SIZES)
           unconfirmedWords("Wrenna"),
         );
         await expect(dialog.getByTestId("create-unconfirmed")).toHaveText(
-          "Couldn't confirm Wrenna was made. Try again: if it was, Wrenna opens and no second one is made.",
+          "Couldn't confirm Wrenna was made. Try again: if it was, Wrenna opens and no second one is made. If you close this, Clawtrate tries again by itself.",
         );
         await expect(dialog.getByTestId("create-not-sent")).toHaveCount(0);
         await kept(page, asked);
@@ -1579,6 +1579,45 @@ test("#3932: New bot closed while its Create waits: once the bot is made its req
   }
 });
 
+test("#3932: New bot closed and the connection lost before its Create's answer comes: the request waits, and goes once on the next connection", async ({
+  page,
+}) => {
+  const engine = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const answers = await holdFirstAnswer(page);
+    const url = await engine.openAsOwner(page);
+    await makeBot(url, "Ostrel");
+    const dialog = await toRunsOn(page, "Tamsin");
+    await request(page).fill(ASKED);
+    await dialog.getByTestId("create").click();
+    const botId = await madeOnClaude(engine, "Tamsin");
+    await expect.poll(answers.held).toBe(true);
+    await closeWhileCreating(dialog);
+    await expect(listed(page, "Tamsin")).toBeVisible();
+
+    // The answer reaches the window while its engine can't be reached.
+    engine.drop();
+    await expect(page.locator('.app[data-connection="lost"]')).toHaveCount(1);
+    answers.release();
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    engine.redial();
+    await expect
+      .poll(() => engine.turns.map((each) => [each.agent, each.text]))
+      .toEqual([["claude", ASKED]]);
+    await inItsChat(page, "Ostrel");
+    await listed(page, "Tamsin").click();
+    await inItsChat(page, "Tamsin");
+    await chatHolds(page, engine, botId, ASKED);
+    await expect(page.getByRole("button", { name: "Ask Tamsin", exact: true })).toHaveCount(0);
+    expect(answers.asks).toEqual([ASKED]);
+    expect(answers.ids).toHaveLength(1);
+    await engine.close();
+    recordHolds(engine, "Tamsin", botId, ASKED);
+  } finally {
+    await engine.remove();
+  }
+});
+
 test("#3932: New bot closed while its Create waits: a request refused once the bot is made is offered in its chat, and goes once pressed", async ({
   page,
 }) => {
@@ -1896,6 +1935,61 @@ test("#3931: a Create that fails with New bot closed is said beside the bots, an
     expect(creates.names.filter((each) => each === "Tamsin")).toHaveLength(1);
   } finally {
     await engine.remove();
+  }
+});
+
+test("#3931: a Create refused after a switch to another engine is said only once the window is back on its own, and never on the other one", async ({
+  page,
+}) => {
+  const one = await startAccountsEngine({ claude: true, codex: true });
+  const two = await startAccountsEngine({ claude: true, codex: true });
+  try {
+    const answers = await holdFirstAnswer(page);
+    await makeBot(await two.openAsOwner(await page.context().newPage()), "Wexford");
+    await makeBot(await one.openAsOwner(page), "Ostrel");
+    const dialog = await toRunsOn(page, "Tamsin");
+    await request(page).fill(ASKED);
+    // Another Tamsin is made elsewhere before the window hears of it: the engine refuses this one.
+    answers.holdList();
+    await one.owner.command("bot.create", {
+      name: "Tamsin",
+      agent: "codex",
+      model: "default",
+      job: "Keeps another list.",
+    });
+    await dialog.getByTestId("create").click();
+    await expect.poll(answers.held).toBe(true);
+    await closeWhileCreating(dialog);
+    answers.releaseList();
+    await expect(listed(page, "Tamsin")).toBeVisible();
+
+    // The refusal comes with the window on the other engine: nothing of it shows there.
+    await one.reconnect(two.address);
+    await expect(listed(page, "Wexford")).toBeVisible();
+    answers.release();
+    await opensEmpty(page);
+    const notice = page.getByTestId("rail-notice");
+    await expect(notice).toHaveCount(0);
+    expect(answers.ids).toHaveLength(1);
+
+    // Back on its own, the engine refuses it again under its id, and that is said.
+    await one.reconnect();
+    await expect(notice).toContainText(
+      "Couldn't create Tamsin. Another bot is already called Tamsin.",
+    );
+    expect(answers.ids).toHaveLength(2);
+    expect(answers.ids[1]).toEqual(answers.ids[0]);
+
+    // Held open by the pointer, it still doesn't come along to the other engine.
+    await notice.hover();
+    await one.reconnect(two.address);
+    await expect(listed(page, "Wexford")).toBeVisible();
+    await expect(notice).toHaveCount(0);
+    expect(one.turns).toEqual([]);
+    expect(two.turns).toEqual([]);
+  } finally {
+    await two.remove();
+    await one.remove();
   }
 });
 

@@ -57,7 +57,7 @@ export const askLabel = (count: number, bot: string) =>
 
 /** Said above Create when the last Create's answer never came. */
 export const unconfirmedWords = (bot: string) =>
-  `Couldn't confirm ${bot} was made. Try again: if it was, ${bot} opens and no second one is made.`;
+  `Couldn't confirm ${bot} was made. Try again: if it was, ${bot} opens and no second one is made. If you close this, Clawtrate tries again by itself.`;
 
 const choiceGone = (bot: string) =>
   `Couldn't confirm ${bot} was made, and the subscription it was sent with can't be used now. Nothing more was sent.`;
@@ -391,8 +391,8 @@ export function holdCreate(attempt: CreateAttempt, first: boolean): () => void {
  * A try of `tried` answered with no dialog there to finish it (#3932, #3931): one its dialog sent
  * before it closed, or one that went by itself (`alone`). The bot made, its request and its unsent
  * words go to it by the shell, which leaves the person where they are. Refused, the shell says so,
- * and New bot opens with what was typed. A lost answer, or one that came with the window on another
- * engine, holds it to go again there; New bot opened on it since does that itself.
+ * and New bot opens with what was typed. A lost answer, or any that came with the window on another
+ * engine, a refusal too, holds it to go again there; New bot opened on it since does that itself.
  */
 export function answeredAway(
   tried: CreateAttempt,
@@ -423,8 +423,11 @@ export function answeredAway(
   }
   const { error } = answer;
   if (createOutcome(error) === "refused") {
-    if (!failAway(kept, first, couldnt(`create ${kept.choices.name}`, error)))
-      attemptHeld(kept, first);
+    // Sent again under its id, its engine refuses it again, and that is said there.
+    const said =
+      now.gatewayId === kept.on &&
+      failAway(kept, first, couldnt(`create ${kept.choices.name}`, error));
+    if (!said) attemptHeld(kept, first);
   } else if (alone) attemptAfter({ ...kept, unconfirmed: true }, error, first);
   else attemptHeld(kept, first);
 }
@@ -434,7 +437,7 @@ export function answeredAway(
  * opens with what was typed.
  */
 export function failAway(attempt: CreateAttempt, first: boolean, why: string): boolean {
-  if (!createFailed.give(why)) return false;
+  if (!createFailed.give({ why, on: attempt.on })) return false;
   attemptDone(attempt, first);
   if (attempt.typed === undefined) return true;
   if (first) remember(FIRST_DRAFT, attempt.typed);
@@ -563,6 +566,9 @@ export type HeldAsk = { ask: SetupAsk; bot: MadeBot; away?: true };
 /** A bot made once New bot was closed: its first request and its unsent words, for the shell. */
 export type MadeAway = { bot: MadeBot; ask: SetupAsk | undefined; draft: UnsentDraft | undefined };
 
+/** A Create that failed once New bot was closed: what is said, and its engine, where it is said. */
+export type NotMade = { why: string; on: string };
+
 /** Whoever takes what a closed New bot leaves, one at a time; `give` is false when none takes it. */
 function taker<T>() {
   let taking: ((given: T) => boolean) | null = null;
@@ -579,8 +585,8 @@ function taker<T>() {
 
 /** The shell, for a bot made with New bot closed (#3932). */
 export const madeAway = taker<MadeAway>();
-/** The shell, for a Create that failed with New bot closed, with what it says (#3931). */
-export const createFailed = taker<string>();
+/** The shell, for a Create that failed with New bot closed (#3931). */
+export const createFailed = taker<NotMade>();
 
 /**
  * What the shell holds once a bot is made, or asked from its Settings (`ask`, none for a bot made

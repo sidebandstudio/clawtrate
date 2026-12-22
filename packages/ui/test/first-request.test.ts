@@ -51,6 +51,7 @@ import {
   type HeldDraft,
   type Listing,
   type MadeBot,
+  type NotMade,
   listedSince,
   placeOnce,
   requestLine,
@@ -433,7 +434,7 @@ describe("New bot's first request", () => {
     expect(keptAttempt(ON)).toEqual(kept);
     expect(text(html)).toContain(unconfirmedWords("Ada"));
     expect(text(html)).toContain(
-      "Couldn't confirm Ada was made. Try again: if it was, Ada opens and no second one is made.",
+      "Couldn't confirm Ada was made. Try again: if it was, Ada opens and no second one is made. If you close this, Clawtrate tries again by itself.",
     );
     expect(html).toContain('data-testid="create-unconfirmed"');
     // What the Create sent stays as shown: no way back to the name and job, the plan held.
@@ -519,7 +520,7 @@ describe("New bot's first request", () => {
     expect(comesDue(again, otto, connection)).toBe(false);
   });
 
-  it("#3931: a Create that failed with New bot closed is said once, and New bot opens with what was typed", () => {
+  it("#3931: a Create that failed with New bot closed is said once, only on its engine, and New bot opens with what was typed", () => {
     const typed = { draft: { name: "Ada", request: "Plan my week." }, step: "account" };
     remember("new-bot", typed);
     const sent = attemptFor(null, "Plan my week.", [], ON, CHOSE);
@@ -528,16 +529,22 @@ describe("New bot's first request", () => {
     // While it waits, New bot on another engine starts empty.
     expect(openedDraft()).toBeNull();
     const refusal = new Error("A bot is already called Ada.");
-    const said: string[] = [];
+    const said: NotMade[] = [];
     // With no shell to say it, it is held to go again.
     answeredAway(sent, false, { error: refusal }, connection);
     expect(keptAttempt(ON)).toMatchObject({ id: sent.id, again: true });
-    const leave = createFailed.set((why) => said.push(why) > 0);
-    // Refused while the window is on another engine too.
+    const leave = createFailed.set((failed) => said.push(failed) > 0);
+    // Refused while the window is on another engine: nothing is said there, New bot stays empty
+    // there, and it is held to go again on its own.
     answeredAway(sent, false, { error: refusal }, { gatewayId: "another", target: 2 });
+    expect(said).toEqual([]);
+    expect(openedDraft()).toBeNull();
+    expect(keptAttempt(ON)).toMatchObject({ id: sent.id, unconfirmed: true, again: true });
+    // Back on its engine, which refuses it again, it is said once, for that engine.
+    answeredAway(sent, false, { error: refusal }, connection);
     answeredAway(sent, false, { error: refusal }, connection);
     leave();
-    expect(said).toEqual(["Couldn't create Ada. A bot is already called Ada."]);
+    expect(said).toEqual([{ why: "Couldn't create Ada. A bot is already called Ada.", on: ON }]);
     expect(keptAttempt(ON)).toBeNull();
     expect(openedDraft()).toBe(typed);
   });
@@ -582,6 +589,8 @@ describe("New bot's first request", () => {
       "Couldn't confirm Ada was made, and the subscription it was sent with can't be used now. Nothing more was sent. Close this, and check your bots for Ada before you make it again.",
     );
     expect(text(html)).not.toContain(unconfirmedWords("Ada"));
+    // Closing it tries nothing again, so it doesn't say so.
+    expect(text(html)).not.toContain("tries again by itself");
     expect(/<button[^>]*data-testid="create"[^>]*>/.exec(html)?.[0]).toContain('disabled=""');
     expect(/<button[^>]*data-testid="create-only"[^>]*>/.exec(html)?.[0]).toContain('disabled=""');
     // What it was sent with stays as the draft holds it.

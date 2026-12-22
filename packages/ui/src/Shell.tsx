@@ -126,6 +126,7 @@ import {
   madeBotOf,
   type HeldAsk,
   type HeldDraft,
+  type NotMade,
 } from "./bots/first-request.ts";
 import {
   askAnswered,
@@ -642,11 +643,13 @@ export function Shell({
       }),
     [],
   );
-  // Its request goes once the bot's main conversation is listed; refused, it is offered there.
+  // Its request goes once the window is connected and the bot's main conversation is listed;
+  // refused, it is offered there.
   const mainOf = ({ bot: made }: HeldAsk) =>
     state.tasksByBot[made.botId]?.find((task) => task.isMain === true)?.key;
   const awayAsk = setupAsks.find(
     (each) =>
+      state.connection.status === "connected" &&
       each.away === true &&
       each.ask.state === "send" &&
       madeBotNow(each.bot, state) === "here" &&
@@ -658,8 +661,6 @@ export function Shell({
     // Once per ask: the ask itself moves the state on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [awayAsk]);
-  // A Create no dialog holds, New bot's or first setup's, finishes by itself on its own engine.
-  useHeldCreates(setupBridge, state);
   // The ask the open bot's main conversation shows or sends: the one held for it as it was made,
   // on this engine. One for a bot removed, or made again under its id, is never offered.
   const heldAsk = bot ? heldAskFor(setupAsks, state, bot.id) : null;
@@ -828,25 +829,32 @@ export function Shell({
     setNewBot(!multipleHomes && (firstRunOn || finishingFirstBot) ? "first" : "regular");
   }, [firstRunOn, finishingFirstBot, firstTarget, multipleHomes]);
   // A Create that failed with New bot closed is said where a refused action is, once no dialog
-  // covers it (#3931): New bot opens with what was typed.
-  const [notMade, setNotMade] = useState<readonly string[]>([]);
+  // covers it (#3931), and only on its engine: New bot opens with what was typed.
+  const [notMade, setNotMade] = useState<readonly NotMade[]>([]);
   useEffect(
     () =>
-      createFailed.set((why) => {
-        setNotMade((said) => [...said, why]);
+      createFailed.set((failed) => {
+        setNotMade((said) => [...said, failed]);
         return true;
       }),
     [],
   );
-  const saying = dialogShown || inert || themeNotice.notice ? undefined : notMade[0];
+  // A Create no dialog holds, New bot's or first setup's, finishes by itself on its own engine:
+  // after both effects above, so one due as the window opens finds who takes what it leaves.
+  useHeldCreates(setupBridge, state);
+  const saying =
+    dialogShown || inert || themeNotice.notice
+      ? undefined
+      : notMade.find((each) => each.on === state.connection.gatewayId);
   useEffect(() => {
     if (saying === undefined) return;
     themeNotice.tell({
-      text: saying,
+      text: saying.why,
       tone: "danger",
       action: { label: "New bot", onSelect: openNewBot },
+      on: saying.on,
     });
-    setNotMade((said) => said.slice(1));
+    setNotMade((said) => said.filter((each) => each !== saying));
     // Once each: told, it is out of the list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [saying]);
@@ -2016,14 +2024,11 @@ export function Shell({
     onePane && (settingsShown ? settingsShows === "section" : !cover && view === "detail");
   const aboveComposer = railHidden && !settingsShown && !routines;
   const noticeSlot = railHidden && !aboveComposer;
+  const told = themeNotice.notice;
   const studioNotice = (
     <>
-      {themeNotice.notice && (
-        <RailNoticeLine
-          notice={themeNotice.notice}
-          dismiss={themeNotice.dismiss}
-          onHold={themeNotice.hold}
-        />
+      {told && (told.on === undefined || told.on === state.connection.gatewayId) && (
+        <RailNoticeLine notice={told} dismiss={themeNotice.dismiss} onHold={themeNotice.hold} />
       )}
       <StudioNotice open={() => onOpenSettings("appearance")} />
       <ThemePanelNotice />
