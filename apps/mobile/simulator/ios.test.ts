@@ -10602,6 +10602,92 @@ describe("the iOS app", () => {
     },
   );
 
+  it(
+    "#1649: on the engine: on iPhone, a joined phone's Get help says where a moved folder is fixed, offers Reconnect while the engine is out of reach, and checks again once it's back",
+    { tags: ["engine"] },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Tansy"]));
+      // The bot runs on a subscription of this check's own, whose folder then goes: its run fails.
+      const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-potting-shed-"));
+      onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+      const {
+        made: [shed],
+      } = await engineSubscription(url, credential, "Potting shed", home);
+      onTestFinished(async () => void (await engineRemoveSubscription(url, credential, shed!)));
+      const [tansy] = await engineBots(url, credential, ["Tansy"]);
+      await engineCommand(url, credential, "bot.update", { botId: tansy, subscription: shed });
+      rmSync(home, { recursive: true, force: true });
+      const key = await engineTask(url, credential, tansy!, "Plan the beds", "Shed check");
+      // Joined through a proxy of the check's own, which puts the engine out of reach. A joined
+      // phone manages the engine but isn't the owner's app, which alone confirms a folder.
+      const proxy = new EngineProxy(url, "pair");
+      onTestFinished(() => proxy.cut());
+      const through = new URL(await proxy.start());
+      // The joins check counts the devices the engine lets in: this one goes once the check ends.
+      onTestFinished(async () => void (await revokeDevices(url, credential)));
+      launch({ fresh: true, engine: "joined" });
+      const link = await engineLink(url, credential, through.host);
+      await withSetupCode("engine-help-join", link, () =>
+        steps("engine-help-join", [
+          waitFor({ id: "welcome" }, 120_000),
+          scrollTo({ id: "paste-setup-code" }, "DOWN"),
+          tap({ id: "paste-setup-code" }),
+          typeInto("setup-code-field", link, { secret: true, from: "setup-code-field" }),
+          { pressKey: "Enter" },
+          waitFor({ id: "setup-code-review" }),
+          scrollTo({ id: "connect-setup-code" }, "DOWN"),
+          tap({ id: "connect-setup-code" }),
+          waitFor({ id: "home" }, 120_000),
+        ]),
+      );
+      const moved = "Potting shed's folder moved or changed, so nothing starts on it.";
+      // In place of Confirm folder, under the line and in the row's spoken label.
+      const instead = {
+        text: `Problem: ${lit(moved)} ${lit(`Fix this on ${ENGINE_COMPUTER}.`)} .+`,
+      };
+      const reconnect = { id: "help-engine-fix", text: "Reconnect" };
+      const away = "Clawtrate isn't connected to your bots' engine.";
+      await picturedSteps("engine-help-instead", [
+        homeRow({ id: `bot-${tansy}` }),
+        ...openBotTasks(tansy!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        scrollTo({ id: "turn-error-help", text: "Get help" }, "DOWN", 120_000),
+        still,
+        tap({ id: "turn-error-help" }),
+        waitFor({ id: "help-subscription", text: lit(moved) }, 60_000),
+        see(instead),
+        notSee({ id: "help-subscription-fix" }),
+        notSee(reconnect),
+        capture("engine-help-instead"),
+      ]);
+      await proxy.cut();
+      try {
+        // The sheet checks again by itself as the connection goes, and offers the window's own
+        // Reconnect, which dials at once even while nothing answers.
+        await picturedSteps("engine-help-reconnect", [
+          waitFor({ id: "help-engine", text: lit(away) }, 60_000),
+          see({ text: `Problem: ${lit(away)} .+` }),
+          notSee({ id: "help-subscription" }),
+          see(reconnect),
+          capture("engine-help-reconnect"),
+          tap(reconnect),
+        ]);
+      } finally {
+        await reset(() => proxy.restore());
+      }
+      // Back, it checks again by itself: the bot's rows, and no Reconnect.
+      await steps("engine-help-back", [
+        waitFor({ id: "help-subscription", text: lit(moved) }, 120_000),
+        see(instead),
+        notSee(reconnect),
+        tap({ id: "help-close" }),
+        waitGone({ id: "help-sheet" }, 10_000),
+      ]);
+    },
+  );
+
   /** The engine the check runs on, which `pnpm mobile:check` starts for checks tagged `engine`. */
   const ownEngine = () => {
     if (!env.engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
