@@ -95,9 +95,12 @@ export const TOOLS: readonly Tool[] = [
   ...SETTINGS_TOOLS,
 ];
 
-/** A session on another machine: only its own model, and none of this engine's subscriptions. */
+/**
+ * A session on another machine: only its own model, none of this engine's subscriptions, and no
+ * make_bot, whose bot would work here with this engine's reach.
+ */
 const TOOLS_ELSEWHERE: readonly Tool[] = [
-  ...TOOLS.filter((tool) => !SETTINGS_TOOLS.includes(tool)),
+  ...TOOLS.filter((tool) => tool !== makeBot && !SETTINGS_TOOLS.includes(tool)),
   setOwnModel,
 ];
 
@@ -485,8 +488,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     const madeIn = grant.elsewhere && typeof said === "string" ? said : undefined;
     for (const tool of grant.elsewhere ? TOOLS_ELSEWHERE : TOOLS)
       register(server, tool, context, grant, madeIn);
-    if (computer) register(server, computer.tool, context, grant, madeIn);
     if (!grant.elsewhere) {
+      if (computer) register(server, computer.tool, context, grant, madeIn);
       for (const tool of google) register(server, tool, context, grant, madeIn);
     }
     // Plain JSON: no tool sends anything before its result, so no call needs a stream.
