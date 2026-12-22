@@ -2,7 +2,7 @@
 // the engine's as its client folds it (packages/engine-client/src/fold/connection.ts).
 import type { Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState, TranscriptItem } from "../packages/core/src/index.ts";
-import { openFixture, OTTO_DISK, type Theme } from "./fixture.ts";
+import { openFixture, OTTO_DISK } from "./fixture.ts";
 
 export const TASK = "agent:otto:disk-space";
 export const OPEN = `scene=main&${OTTO_DISK}&access=admin`;
@@ -24,16 +24,6 @@ export const onEngine = (page: Page, status: "connected" | "reconnecting" = "con
       connection: { ...state.connection, engine: true, computer: "this Mac", status },
     }));
   }, status);
-
-// Until #4171, start reconnect checks with the gateway's offline write request before switching
-// to the engine. Its first-bot dialog opens automatically.
-export async function openFirstRun(page: Page, query: string, theme?: Theme, reconnecting = false) {
-  await openFixture(page, reconnecting ? `${query}&gateway=on` : query, theme);
-  if (reconnecting) {
-    await page.getByTestId("new-bot").waitFor();
-    await page.keyboard.press("Escape");
-  }
-}
 
 /**
  * The connection coming back, a step at a time, as the client sets it: `dropped`,

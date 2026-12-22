@@ -8,6 +8,8 @@
   - button "Show work panel"
   - heading "Disk almost full on the media box" [level=1]
   - heading "Loading messages…" [level=2]
-  - region "Access": Read-only. You can follow Otto's work and read its approvals and questions here, but not answer them.
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
   - status
 - status

@@ -362,7 +362,7 @@ export function placeFiles(
   return placed;
 }
 
-/** An assistant history item's record. */
+/** An assistant history item's record, or the calls before a person's answer (`followsCall`). */
 function itemEntries(
   item: TranscriptItem,
   run: Run | undefined,
@@ -386,8 +386,11 @@ function itemEntries(
   // A brief its reply carries, drawn once, in place of the reply's words, when the state kept it
   // whole.
   let brief = drawnBrief(item);
-  // The calls the engine's record places before this message come first (`followsCall`).
-  if (record && item.followsCall) record.through(item.followsCall, entries);
+  // The calls the engine's record places before this message come first (`followsCall`). The bot
+  // thinks on a person's answer only after it: its reasoning after the last call is not drawn here.
+  if (record && item.followsCall)
+    record.through(item.followsCall, entries, item.role === "assistant");
+  if (item.role !== "assistant") return entries;
   item.blocks.forEach((block, i) => {
     if (block.kind === "text") {
       // The engine already shows this text for its run, before the call it came with, or as its
@@ -456,8 +459,11 @@ type EngineRecord = {
   drawn: Set<string>;
   /** Draw the run's calls not in any row, before this step, not drawn yet. */
   before: (step: Step, entries: FeedEntry<FeedRef>[]) => void;
-  /** Draw the run's calls not in any row, up to and with this call and its reasoning after, not drawn yet. */
-  through: (callId: string, entries: FeedEntry<FeedRef>[]) => void;
+  /**
+   * Draw the run's calls not in any row, up to and with this call, and with `thought` its reasoning
+   * after, not drawn yet.
+   */
+  through: (callId: string, entries: FeedEntry<FeedRef>[], thought: boolean) => void;
   /** Draw every call not drawn yet: after the run's last item. */
   rest: (entries: FeedEntry<FeedRef>[]) => void;
   /** This item is the run's last. */
@@ -493,11 +499,11 @@ function engineRecord(
     drawn,
     last,
     before: (step, entries) => draw(steps.slice(0, steps.indexOf(step)).filter(missing), entries),
-    through: (callId, entries) => {
+    through: (callId, entries, thought) => {
       const at = steps.findIndex((step) => step.toolCallId === callId);
       if (at === -1) return;
-      // The reasoning after the call came before the message too: an agent thinks, then writes.
-      const next = steps.findIndex((step, i) => i > at && step.kind === "tool");
+      // The reasoning after the call came before a bot's message too: an agent thinks, then writes.
+      const next = thought ? steps.findIndex((step, i) => i > at && step.kind === "tool") : at + 1;
       draw(steps.slice(0, next === -1 ? undefined : next).filter(missing), entries);
     },
     rest: (entries) => draw(steps.filter(missing), entries),
@@ -825,13 +831,17 @@ export function ActionScope({
       const row = replyRow(run, transcript.items);
       if (row) replies.set(row.itemId, { run: run.id, block: row.block });
     }
-    // Each assistant item's run, and each run's last item, in one pass.
+    // Each assistant item's run, and each run's last item, in one pass. A person's answer the
+    // engine placed after some of its turn's calls (`followsCall`) draws them before it.
     const runOf = new Map<string, Run | undefined>();
     const lastItem = new Map<string, string>();
     let previousUser: string | null = null;
     for (const item of transcript.items) {
       if (item.role === "user") previousUser = item.id;
-      if (item.role !== "assistant") continue;
+      if (item.role !== "assistant") {
+        if (item.followsCall) runOf.set(item.id, index.get(item.followsCall)?.run);
+        continue;
+      }
       const run = runOfItem(item, previousUser, index, transcript.runs);
       runOf.set(item.id, run);
       if (run) lastItem.set(run.id, item.id);
@@ -850,8 +860,8 @@ export function ActionScope({
       placed: Placed;
     }> = [];
     for (const item of transcript.items) {
-      if (item.role !== "assistant") continue;
       const run = runOf.get(item.id);
+      if (item.role !== "assistant" && run === undefined) continue;
       // A run drawn from the engine draws its calls and reasoning there: the rows history already
       // holds of it keep only their text, so no call is drawn twice and nothing only history has is
       // lost. A text the engine still streams as its reply is drawn here too (`shownByEngine`).
@@ -1355,7 +1365,7 @@ export function ReplyUpdates({
   );
 }
 
-/** An assistant history item's bubbles, cards and Thought lines. */
+/** An assistant history item's bubbles, cards and Thought lines, or the calls before an answer. */
 export function ItemFeed({ itemId }: { itemId: string }) {
   const feeds = useFeeds();
   const feed = feeds.items.get(itemId);

@@ -10,8 +10,6 @@
     - group "You":
       - paragraph: Pull four frames from the clip and tell me where the cut is.
     - toolbar "Actions for your message":
-      - button "Add a reaction to your message"
-      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: The cut is between the second and third frame.
@@ -34,14 +32,10 @@
           - img "A picture the bot handed over"
         - status
     - toolbar "Actions for Otto's message":
-      - button "Add a reaction to Otto's message"
-      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - group "You":
       - paragraph: Make a title card for it.
     - toolbar "Actions for your message":
-      - button "Add a reaction to your message"
-      - button "Reply in a thread to your message"
       - button "More for your message"
     - group "Otto":
       - paragraph: Here is the title card, in the clip's colours.
@@ -52,12 +46,10 @@
       - status
     - group: Looked at 1 picture
     - toolbar "Actions for Otto's message":
-      - button "Add a reaction to Otto's message"
-      - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - status
-  - button "Attach files"
-  - textbox "Message Otto"
-  - button "Send" [disabled]
+  - region "Access":
+    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
+    - button "Request access"
   - status
 - status
