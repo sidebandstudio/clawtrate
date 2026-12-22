@@ -1975,13 +1975,17 @@ button.thread-link:hover {
   margin: 0;
 }
 
-/* Your own bubble keeps its links and code readable on the accent. */
+/* Your own bubble keeps its links, code and list numbers readable on the accent. */
 .msg[data-role="user"] .md a {
   color: inherit;
 }
 
 .msg[data-role="user"] .md code {
   background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
+}
+
+.msg[data-role="user"] .md li::marker {
+  color: inherit;
 }
 
 /* "Choose a task" belongs to the one-pane layout. */

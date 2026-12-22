@@ -162,6 +162,17 @@ for (const size of SIZES.filter((size) => size.phone || size.name === "1440"))
         await expect(sent.locator("p")).toHaveText([
           `Revise “${BUDGET.title}” with these 2 edits:`,
         ]);
+        // The list's numbers are in the bubble's own text colour.
+        expect(
+          await sent
+            .locator("li")
+            .first()
+            .evaluate(
+              (item) =>
+                getComputedStyle(item, "::marker").color ===
+                getComputedStyle(item.closest(".bubble")!).color,
+            ),
+        ).toBe(true);
         await settle(page);
         await expect(page).toHaveScreenshot(`page-edits-sent-${theme}-${size.name}.png`);
         await page.evaluate(() =>
