@@ -51,7 +51,7 @@ import {
 } from "../presentation/conversation-list.ts";
 import { SwipeRow, type SwipeAction } from "../components/SwipeRow.tsx";
 import { SettleCircle, type Circle, type HeldRow } from "../components/TaskActions.tsx";
-import { canWrite } from "../../../../packages/ui/src/access.ts";
+import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { ComposeIcon, PinIcon, PlusIcon, SortIcon } from "../components/icons.tsx";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { barBack, barAction } from "../presentation/vertical-bar.ts";
@@ -1005,12 +1005,12 @@ export function Home({
   const note = listNote(state.bots.length, state.discovery, engineMachine(state.connection));
   const newBot =
     !!onNewBot &&
-    canWrite(state.connection) &&
+    canOperate(state.connection) &&
     (!multiple || state.connection.status === "connected");
   const entries: Entry[] = [];
   const all = work?.allTasks;
   const preset =
-    work && canWrite(state.connection)
+    work && canOperate(state.connection)
       ? newTaskBots(
           state,
           model.pinned.map((row) => row.bot),

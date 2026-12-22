@@ -65,7 +65,7 @@ function MemoryReceipt({ step, runId }: { step: Run["steps"][number]; runId: str
   const now = change.state;
   const saved = savedLine(change.was, (id) => bots.find((each) => each.id === id)?.name ?? null);
   const differs = differsLine(change);
-  const canUndo = now === "done" && !env?.readOnly && state.connection.canAdmin === true;
+  const canUndo = now === "done" && !env?.readOnly && state.connection.canManage === true;
   const undo = () => {
     setBusy(true);
     setRefused(null);

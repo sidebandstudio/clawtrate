@@ -201,7 +201,7 @@ function view(bots: Bot[], bot: Bot | undefined, working: Run, connected = true)
     ...initialState.connection,
     status: connected ? "connected" : "reconnecting",
     engine: true,
-    canWrite: true,
+    canOperate: true,
     canApprove: true,
     canAnswer: true,
   };

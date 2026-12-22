@@ -31,11 +31,11 @@ export type DeleteOffer = "main" | "offline" | "needs-admin" | "ready";
 
 export function deleteOffer(
   bot: { isDefault: boolean },
-  connection: Pick<ConnectionState, "status" | "canAdmin">,
+  connection: Pick<ConnectionState, "status" | "canManage">,
 ): DeleteOffer {
   if (bot.isDefault) return "main";
   if (connection.status !== "connected") return "offline";
-  if (!connection.canAdmin) return "needs-admin";
+  if (!connection.canManage) return "needs-admin";
   return "ready";
 }
 

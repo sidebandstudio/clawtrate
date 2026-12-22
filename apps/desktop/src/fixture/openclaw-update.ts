@@ -146,7 +146,7 @@ export function updateRunCommand(
     return Promise.reject(
       new Error("This change was made for another gateway, so nothing was sent."),
     );
-  if (!state.connection.canAdmin)
+  if (!state.connection.canManage)
     return Promise.reject(new Error("Updating OpenClaw needs admin access."));
   const update = state.connection.openclawUpdate;
   set({

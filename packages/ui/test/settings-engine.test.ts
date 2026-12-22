@@ -64,8 +64,8 @@ const connectionOf = (engine: boolean): ConnectionState => ({
   target: 1,
   connectedAt: 9,
   serverVersion: "2026.10.6",
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   ...(engine ? { engine: true as const, computer: "this Mac" } : {}),
 });
 

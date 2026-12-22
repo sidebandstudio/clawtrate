@@ -816,7 +816,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           };
           clawtrateFixture.setState((state) => ({
             ...state,
-            connection: { ...state.connection, canAdmin: false },
+            connection: { ...state.connection, canManage: false },
           }));
         });
         const toggle = page

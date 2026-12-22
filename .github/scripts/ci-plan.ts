@@ -233,6 +233,7 @@ export const ENGINE_PATHS = [
   "apps/desktop/packaging/**",
   "apps/desktop/src/main/identity.ts",
   "apps/desktop/src/main/haptics.ts",
+  "apps/desktop/src/main/notices.ts",
   "apps/desktop/src/main/engine-package.ts",
   "apps/desktop/src/main/update/**",
   "site/install.sh",

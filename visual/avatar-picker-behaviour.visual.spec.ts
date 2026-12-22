@@ -253,7 +253,7 @@ const dropAdmin = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
       ...state,
-      connection: { ...(state.connection as object), canAdmin: false },
+      connection: { ...(state.connection as object), canManage: false },
     })),
   );
 const openEdit = async (page: Page, query: string) => {
@@ -278,7 +278,7 @@ test("F-037: Save waits for a change, says Saving… while the gateway hasn't an
   await page.evaluate(() =>
     (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
       ...state,
-      connection: { ...(state.connection as object), canAdmin: true },
+      connection: { ...(state.connection as object), canManage: true },
     })),
   );
   await expect(page.getByRole("button", { name: "Change Otto's picture" })).toBeVisible();

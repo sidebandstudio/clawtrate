@@ -732,7 +732,7 @@ test("#3721: missing access hides subscriptions, and Set up stays on the chosen 
     page.evaluate((allowed) => {
       (window as unknown as HomesFixture).clawtrateFixture.setState((state) => ({
         ...state,
-        connection: { ...state.connection, canAdmin: allowed },
+        connection: { ...state.connection, canManage: allowed },
       }));
     }, allowed);
   await access(false);

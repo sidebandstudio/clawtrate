@@ -32,7 +32,7 @@ const LOCAL_LOGOS: Record<string, LogoKey> = { ollama: "ollama", lmstudio: "lmst
 /** Ask the gateway's finder when the screen opens, and again on a new connection. */
 export function useFindAccounts(connection: ConnectionState, when = true): void {
   const bridge = useBridge();
-  const ask = when && connection.status === "connected" && connection.canAdmin;
+  const ask = when && connection.status === "connected" && connection.canManage;
   const on = connection.connectedAt;
   useEffect(() => {
     if (ask) void bridge.send({ type: "findAccounts" }).catch(() => {});

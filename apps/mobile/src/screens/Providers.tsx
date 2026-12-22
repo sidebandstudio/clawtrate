@@ -132,7 +132,7 @@ export function Providers({
                   strong
                   testID={`provider-${account.id}`}
                 />
-                {!isAgentsOwn(account) && connection.canAdmin && (
+                {!isAgentsOwn(account) && connection.canManage && (
                   <>
                     <SettingsDivider />
                     <SettingsRow

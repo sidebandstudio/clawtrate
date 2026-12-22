@@ -163,7 +163,7 @@ export function useConnect({
   onBegin?: (request: string) => void;
 }): ConnectView {
   const bridge = useBridge();
-  const admin = connection.canAdmin;
+  const admin = connection.canManage;
   useFindAccounts(connection);
   // Where Connect opened: a key typed here goes only to that gateway.
   const [openedOn] = useState(() => accounts.readOn ?? shownStamp(connection));
@@ -179,8 +179,8 @@ export function useConnect({
   const owns = (each: SignInState | null) =>
     ownSignIn === undefined || (!!each && each.request !== undefined && each.request === ownSignIn);
   const [where, setWhereState] = useState<Where>(() => {
-    if (startWith && connection.canAdmin) return { view: "flow", method: startWith };
-    if (startFound && "tile" in startFound && connection.canAdmin)
+    if (startWith && connection.canManage) return { view: "flow", method: startWith };
+    if (startFound && "tile" in startFound && connection.canManage)
       return { view: "provider", tile: startFound.tile.key };
     // First setup opens again on an ending of its own sign-in that leaves the account to the
     // person; one under way is shown whoever started it.

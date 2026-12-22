@@ -17,8 +17,8 @@ export const undoBackWords = (from: string) => `${UNDO_BACK_TO}${from}`;
 export const undoRefusedWords = (reason: string) => `${UNDO_REFUSED} ${reason}`;
 
 /** Whether this connection may change bots: Undo is offered only where it can work. */
-export const canChangeBots = (connection: Pick<ConnectionState, "status" | "canAdmin">): boolean =>
-  connection.status === "connected" && connection.canAdmin;
+export const canChangeBots = (connection: Pick<ConnectionState, "status" | "canManage">): boolean =>
+  connection.status === "connected" && connection.canManage;
 
 /**
  * What this view's Undo of a line came to: running (`refused` null), or refused in these words;

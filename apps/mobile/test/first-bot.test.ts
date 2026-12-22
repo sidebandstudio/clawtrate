@@ -81,8 +81,8 @@ async function phone(providers = ["codex"], gatewayId = "garden") {
       engine: true,
       computer: "Garden Mac",
       status: "connected",
-      canAdmin: true,
-      canWrite: true,
+      canManage: true,
+      canOperate: true,
     },
     discovery: { ...initialState.discovery, status: "ready", botsRead: stamp, tasksRead: stamp },
     accounts: {
@@ -208,7 +208,7 @@ it("F-005: only a current empty engine roster with manage access offers a first 
   expect(p.flow.first?.name).toBe("Juniper");
   await p.revise({ discovery: { ...discovery, botsRead: null } });
   expect(p.flow.first).toBeNull();
-  await p.revise({ discovery, connection: { ...connection, canAdmin: false } });
+  await p.revise({ discovery, connection: { ...connection, canManage: false } });
   expect(p.flow.first).toBeNull();
   await p.revise({ connection, bots: mapAgents({ agents: [{ id: "ada" }] }) });
   expect(p.flow.first).toBeNull();

@@ -37,15 +37,15 @@ const bridge: ClawtrateBridge = {
   attach: refuse,
 };
 
-/** Drawn as the conversation draws it, for a viewer that can write unless `canWrite` is false. */
-const inConversation = (node: ReactNode, canWrite = true) =>
+/** Drawn as the conversation draws it, for a viewer that can write unless `canOperate` is false. */
+const inConversation = (node: ReactNode, canOperate = true) =>
   renderToStaticMarkup(
     createElement(BridgeProvider, {
       bridge,
       children: createElement(
         SentLinkActionsContext.Provider,
         {
-          value: { canWrite, stamp: { gatewayId: ENGINE, target: 1 }, notice: () => {} },
+          value: { canOperate, stamp: { gatewayId: ENGINE, target: 1 }, notice: () => {} },
         },
         node,
       ),
@@ -56,7 +56,7 @@ function drawn(
   shell: Partial<ThreadLinks>,
   sent: readonly SentThreadLink[] | null,
   title = "Beds",
-  canWrite = true,
+  canOperate = true,
 ): string {
   const links: ThreadLinks = {
     gatewayId: ENGINE,
@@ -73,7 +73,7 @@ function drawn(
       { value: links },
       createElement(SentLinksContext.Provider, { value: message }, chip),
     ),
-    canWrite,
+    canOperate,
   );
 }
 

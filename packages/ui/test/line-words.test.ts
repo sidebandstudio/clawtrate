@@ -42,9 +42,9 @@ describe("the words", () => {
 
 describe("who may change bots", () => {
   it("is a connected admin", () => {
-    const admin = { status: "connected", canAdmin: true } as const;
+    const admin = { status: "connected", canManage: true } as const;
     expect(canChangeBots(admin)).toBe(true);
-    expect(canChangeBots({ ...admin, canAdmin: false })).toBe(false);
+    expect(canChangeBots({ ...admin, canManage: false })).toBe(false);
     expect(canChangeBots({ ...admin, status: "reconnecting" })).toBe(false);
   });
 });

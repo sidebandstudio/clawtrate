@@ -100,8 +100,8 @@ const on = (gatewayId: string | null, hello: number, status = "connected"): Conn
     target: 1,
     hello,
     connectedAt: hello,
-    canWrite: true,
-    canAdmin: true,
+    canOperate: true,
+    canManage: true,
     engine: true,
     computer: "this Mac",
   }) as ConnectionState;

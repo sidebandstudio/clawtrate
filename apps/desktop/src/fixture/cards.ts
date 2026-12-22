@@ -1330,7 +1330,7 @@ export function cardScene(name: CardSceneName, now: number): CardScene {
           // This Mac's engine already lets its owner approve and answer.
           ...(!state.connection.engine && {
             scopes,
-            canWrite: true,
+            canOperate: true,
             canApprove: !readOnly,
             canAnswer: !readOnly,
           }),

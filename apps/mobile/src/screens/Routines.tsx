@@ -204,7 +204,7 @@ export function Routines({
     (routines.removed?.id === id ||
       (routines.status === "loaded" && !list.loading && !list.error && !list.omitted));
   const title = detail ? redactExcerpt(detail.name) : "Routines";
-  const admin = connection.status === "connected" && connection.canAdmin;
+  const admin = connection.status === "connected" && connection.canManage;
   const canCreate =
     bot !== null &&
     admin &&

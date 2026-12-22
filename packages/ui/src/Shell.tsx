@@ -16,7 +16,7 @@ import { sayInAppearance } from "./appearance/AppearanceSection.tsx";
 import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
 import { landOn, scrollToMessage } from "./reading-line.ts";
-import { canWrite } from "./access.ts";
+import { canOperate } from "./access.ts";
 import { focusPending, OpenTaskContext } from "./cards/index.ts";
 import { cardDomId } from "./cards/placement.ts";
 import {
@@ -238,7 +238,7 @@ export function Shell({
   const send = useCommand();
   const { botHomeId, botHomes } = state;
   // The view kept of a machine is there to read: its rows and chat act on nothing until it is live.
-  const interactive = canWrite(state.connection) && state.connection.saved === undefined;
+  const interactive = canOperate(state.connection) && state.connection.saved === undefined;
   // Each task seen writable and in sync on the engine: kept here, past Settings and Routines, so a
   // chat whose engine is coming back keeps its held composer when it is shown again.
   const [confirmations, setConfirmations] = useState<Confirmations>(new Map());
@@ -627,7 +627,7 @@ export function Shell({
         ))) &&
     interactive &&
     state.connection.status === "connected" &&
-    state.connection.canAdmin &&
+    state.connection.canManage &&
     firstGateway !== null &&
     state.discovery.status === "ready" &&
     !state.discovery.partial &&
@@ -638,7 +638,7 @@ export function Shell({
         !onlyBot.ownerless &&
         (state.tasksByBot.main?.length ?? 0) === 0));
   // A reconnect keeps everything open (setup.md, Failover and failback). From the drop, which takes
-  // `canAdmin` away, until the bots are read again after the hello, on the same target, the first
+  // `canManage` away, until the bots are read again after the hello, on the same target, the first
   // run reads as it did before the drop: it stays where it was, under a sheet opened from it, and
   // never opens again on top (#2416).
   const comingBack =
@@ -646,26 +646,26 @@ export function Shell({
     state.connection.status === "connecting" ||
     (state.connection.status === "connected" &&
       (firstGateway === null || state.discovery.status === "loading"));
-  const canAdmin = state.connection.canAdmin;
+  const canManage = state.connection.canManage;
   const [lastSettled, setLastSettled] = useState({
     target: firstTarget,
     first: firstBotSetup,
-    canAdmin,
+    canManage,
   });
   const holding = comingBack && lastSettled.target === firstTarget;
   if (
     !holding &&
     (lastSettled.target !== firstTarget ||
       lastSettled.first !== firstBotSetup ||
-      lastSettled.canAdmin !== canAdmin)
+      lastSettled.canManage !== canManage)
   )
-    setLastSettled({ target: firstTarget, first: firstBotSetup, canAdmin });
+    setLastSettled({ target: firstTarget, first: firstBotSetup, canManage });
   const firstRunOn = holding ? lastSettled.first : firstBotSetup;
   // On the engine, the first run of a connection that may set agents up opens on what the bots run
   // on (FirstRun): by itself, and again from the welcome's Get started, Settings or a chat's card
   // (with its agent's row open); Start goes on to New bot. A paired app's sign-ins go by code.
   const engineAgents =
-    state.connection.engine && (holding ? lastSettled.canAdmin : canAdmin)
+    state.connection.engine && (holding ? lastSettled.canManage : canManage)
       ? (state.engineAgents ?? [])
       : [];
   // `first`: opened by the welcome's Get started, as the first run; `from`: Providers' Sign in.

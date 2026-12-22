@@ -122,12 +122,21 @@ export type ConnectionState = {
    */
   openclawUpdate: OpenClawUpdate | null;
   protocol: number | null;
-  /** Scopes the gateway granted this connection (`hello-ok.auth.scopes`). */
+  /**
+   * Scopes this connection holds: what the engine's welcome granted of `read`, `operate`, `manage`
+   * and `owner` (`packages/engine/src/wire/scopes.ts`), or a gateway's `hello-ok.auth.scopes`.
+   */
   scopes: string[];
-  /** Scopes this client asks for on every connect. Never more than it means to hold. */
-  requestedScopes: string[];
-  /** True while the connection holds `operator.write`, so sending and stopping work. */
-  canWrite: boolean;
+  /**
+   * The gateway's: scopes this client asks for on every connect, never more than it means to
+   * hold. An engine client asks for none.
+   */
+  gatewayRequestedScopes: string[];
+  /**
+   * True while the connection holds `operate`, so sending and stopping work. On a gateway it is
+   * `operator.write`.
+   */
+  canOperate: boolean;
   replyQuotes?: boolean;
   /** The engine's `device.push.set` takes `offKinds` (its welcome's `pushKinds`). */
   pushKinds?: boolean;
@@ -174,12 +183,21 @@ export type ConnectionState = {
    * marked on a page would come back as a separate page: marking isn't offered there.
    */
   pageRevisions?: boolean;
-  /** True while the connection holds `operator.questions`, so question cards can be answered. */
+  /**
+   * True while the connection holds `operate`, so questions can be answered. On a gateway it is
+   * `operator.questions`.
+   */
   canAnswer: boolean;
-  /** True while the connection holds `operator.approvals`, so approvals can be seen and resolved. */
+  /**
+   * True while the connection holds `operate`, so approvals can be resolved. On a gateway it is
+   * `operator.approvals`, which seeing them needs too.
+   */
   canApprove: boolean;
-  /** True while the connection holds `operator.admin`, so bots and accounts can be changed. */
-  canAdmin: boolean;
+  /**
+   * True while the connection holds `manage`, so bots and accounts can be changed. On a gateway it
+   * is `operator.admin`.
+   */
+  canManage: boolean;
   /**
    * True while this device's pairing with the gateway is a full-control pairing, the six asked
    * for once at its first pairing (docs/decisions.md, 2026-11-25). What it holds is `scopes`: a
@@ -1942,11 +1960,11 @@ export const initialConnectionState: ConnectionState = {
   openclawUpdate: null,
   protocol: null,
   scopes: [],
-  requestedScopes: [],
-  canWrite: false,
+  gatewayRequestedScopes: [],
+  canOperate: false,
   canAnswer: false,
   canApprove: false,
-  canAdmin: false,
+  canManage: false,
   fullPairing: false,
   fullOffer: null,
   upgrade: initialScopeUpgrade,

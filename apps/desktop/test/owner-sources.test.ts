@@ -125,6 +125,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/bot-file.ts:TOP_FIELDS": "static, a Clawtrate file's four fields",
   "packages/core/src/bot-file.ts:BOT_FIELDS": "static, the six fields of a file's bot",
   "packages/core/src/bot-file.ts:FILE_FIELDS": "static, the two instruction files a file can hold",
+  "packages/core/src/bot-file.ts:GIVEN_FIELDS": "static, the two fields of a file given to the bot",
   "packages/core/src/scopes.ts:IMPLIED_BY_WRITE": "static, the scopes write implies",
   // Static templates: initial or empty values inside plain objects, copied, never grown.
   "packages/core/src/approvals.ts:DEFAULT_DECISIONS.exec": "static, three decisions",
@@ -137,7 +138,7 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/types.ts:initialScopeUpgrade.scopes": "static, an empty list copied on write",
   "packages/core/src/types.ts:initialConnectionState.scopes":
     "static, an empty list copied on write",
-  "packages/core/src/types.ts:initialConnectionState.requestedScopes":
+  "packages/core/src/types.ts:initialConnectionState.gatewayRequestedScopes":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialState.bots": "static, an empty list copied on write",
   "packages/core/src/types.ts:GOOGLE_ABILITIES":
@@ -170,7 +171,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
     "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":
-    "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed, closed or its request no longer waits, but on Windows a closed one stays as it stays in Action Center",
+    "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed, closed or its request no longer waits, but on Windows a closed one stays as it stays in Action Center; on macOS also at most `MAX_REQUESTS_KEPT` questions' and approvals', an earlier launch's included",
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>ending":

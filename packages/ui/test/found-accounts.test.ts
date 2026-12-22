@@ -25,8 +25,8 @@ const admin: ConnectionState = {
   ...initialState.connection,
   status: "connected",
   scopes: ["operator.read", "operator.write", "operator.admin"],
-  canWrite: true,
-  canAdmin: true,
+  canOperate: true,
+  canManage: true,
   gatewayId: "gateway-a",
   gatewayName: "Studio",
   target: 7,
@@ -36,7 +36,7 @@ const admin: ConnectionState = {
 const writer: ConnectionState = {
   ...admin,
   scopes: ["operator.read", "operator.write"],
-  canAdmin: false,
+  canManage: false,
 };
 const bots = [{ id: "main", name: "Juniper", isDefault: true }];
 

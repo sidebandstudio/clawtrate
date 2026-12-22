@@ -82,7 +82,9 @@ import { menuKeys } from "../window-keys.ts";
 import { APP_ID, windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
+import { loadNotices } from "./notices.ts";
 import {
+  electronNotifier,
   followEngine,
   notificationFileAt,
   serveNotifications,
@@ -109,6 +111,7 @@ import { ENGINE_PACKAGE } from "./engine-package.ts";
 import { machineTransport } from "./machines/transport.ts";
 import {
   ALREADY_SAVING,
+  markDownloaded,
   safeFileName,
   untilStopped,
   writeExactly,
@@ -223,6 +226,11 @@ let openAsked = false;
  * or comes forward.
  */
 let quitting = false;
+/** The notification Clawtrate was opened with, by its id: one an earlier launch left (macOS). */
+let openedWith: string | null = null;
+app.on("ready", (_event, launch) => {
+  if (typeof launch?.identifier === "string") openedWith = launch.identifier;
+});
 const speechShutdown = new AbortController();
 let speech: StartHelper | undefined;
 let dictation: ReturnType<typeof bindDictate> | undefined;
@@ -645,6 +653,7 @@ async function saveHeld(
       { readFile, writeFile, rename, rm, stat },
       chosen.filePath,
       new Uint8Array(data),
+      markDownloaded,
     );
   } finally {
     contents.removeListener("destroyed", drop);
@@ -692,6 +701,11 @@ async function saveHanded(
       chosen.filePath,
       file.size,
       untilStopped(file.pieces(), gone.signal),
+      // A page that went while the file was marked stops the save too.
+      async (path) => {
+        await markDownloaded(path);
+        gone.signal.throwIfAborted();
+      },
     );
     // A page that went is answered as one whose dialog was closed: nothing is said there.
     return gone.signal.aborted && result.status === "failed" ? { status: "cancelled" } : result;
@@ -1218,24 +1232,16 @@ async function startInterface(): Promise<void> {
   // they come with the window closed too. Choosing one brings the window, which takes its task.
   // Only a person's own packaged app reaches the system: never a development build or a test.
   const notifications = startNotifications({
-    system: systemNotifierFor(SETUP.kind, () => ({
-      show(text, events) {
-        // No notifications on this system: `show` would do nothing and say nothing.
-        if (!Notification.isSupported()) return null;
-        const shown = new Notification({ title: text.title, body: text.body });
-        shown.on("click", events.chosen);
-        shown.on("show", events.shown);
-        shown.on("failed", events.failed);
-        shown.on("close", events.closed);
-        shown.show();
-        return { close: () => shown.close() };
-      },
-    })),
+    system: systemNotifierFor(SETUP.kind, () =>
+      electronNotifier(Notification, addedOnceFile(join(userDir, "request-notified"))),
+    ),
     file: notificationFileAt(join(userDir, "notifications.json")),
     platform: process.platform,
     focused: () => !!window && !window.isDestroyed() && window.isFocused(),
     current: () => client.state,
     homes: engine!,
+    ownEngine: engine!.local.state.connection.gatewayId,
+    openedWith,
     now: () => Date.now(),
     setTimer: (run, ms) => setTimeout(run, ms),
     clearTimer: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
@@ -1254,7 +1260,20 @@ async function startInterface(): Promise<void> {
   followEngine(notifications, client);
   // The engine still notifies with the window closed. No renderer can clear its call then.
   app.on("window-all-closed", () => notifications.calling(null));
-  app.on("quit", () => notifications.stop());
+  // On macOS as the quit begins, while the computers a waiting question may be on are still known.
+  if (process.platform === "darwin")
+    app.on("before-quit", () => {
+      if (quitting) notifications.stop();
+    });
+  // The end of the quit, which nothing cancels: those left stay in Notification Center. Not when an
+  // update was handed to macOS, whether or not it restarts the app: that quit is as it was, until
+  // a notification is seen to outlast one version of the app taking another's place.
+  const keepNotices =
+    process.platform === "darwin" && app.isPackaged ? loadNotices(process.resourcesPath) : null;
+  app.on("quit", () => {
+    const left = notifications.stop();
+    if (!updates.handedOff) keepNotices?.(left);
+  });
   serveNotifications(notifications, fromAppPage, {
     handle: (channel, answer) => ipcMain.handle(channel, answer),
     on: (channel, listen) => void ipcMain.on(channel, listen),
