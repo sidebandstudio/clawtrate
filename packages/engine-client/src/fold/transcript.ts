@@ -709,6 +709,8 @@ function outgoing(
       ...(message.commandId && { idempotencyKey: message.commandId }),
     }),
     ...(message.call && { callId: message.call.id }),
+    // Where its turn was bound as it was queued, whatever its bot moved to since.
+    ...(turn.worksOn !== undefined && { waitsFor: turn.worksOn }),
   };
 }
 

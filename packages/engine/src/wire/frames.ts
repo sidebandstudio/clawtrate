@@ -1724,6 +1724,16 @@ export interface ShellBot {
   instructionsRev?: number;
   /** How many archived tasks this bot has; present only when at least one. */
   archivedTasks?: number;
+  /**
+   * The machine bots work on it works on, by its session's id (`Shell.machines`), to a connection
+   * with `manage` alone; not there for one that works on the engine's own computer.
+   */
+  worksOn?: string;
+  /**
+   * There only for a bot back from a machine with no subscription chosen here: it starts nothing
+   * until a `bot.update` or `bot.relocate` names one.
+   */
+  needsSubscription?: true;
 }
 
 /**
@@ -2113,6 +2123,16 @@ export interface ShellTask extends Task {
    */
   asking?: ShellAsking;
   /**
+   * While it is `failed` because its latest run's machine disconnected before that run's end was
+   * known (`machine-away`): a notification says only that.
+   */
+  cutOff?: true;
+  /**
+   * The machine bots work on its next queued run is bound to, by its session's id, to a connection
+   * with `manage` alone (`Shell.machines`): that run waits for it there, and runs nowhere else.
+   */
+  waitsFor?: string;
+  /**
    * While it waits, runs or is queued: every request of it still open, oldest first, empty when
    * none is. Absent at any other time, from an engine before it, and when it has more open than
    * `OPEN_REQUESTS_MAX`: a request it doesn't list may still be open.
@@ -2268,6 +2288,16 @@ export interface ConnectionAccess {
 }
 
 /**
+ * A machine bots work on, as the shell carries it to a connection with `manage`: as
+ * `machines.list` gives it, and while it is linked, each agent its build offers with the state of
+ * that agent's own sign-in there, once it has said them: absent before, and always from a machine
+ * on an older build. Only one signed in there runs a bot there.
+ */
+export interface ShellMachine extends DeviceSummary {
+  agents?: { agent: BotAgent; state: Exclude<AgentState, "looking"> }[];
+}
+
+/**
  * The small state a client keeps whole: the tasks not archived, pinned first, then the latest
  * message first, without their messages; and the bots.
  */
@@ -2295,6 +2325,12 @@ export interface Shell {
   offered?: BotAgent[];
   /** Whether other devices may connect, and how many hold a session; the server adds it. */
   sharing?: Sharing;
+  /**
+   * The machines bots work on, to a connection with `manage` alone, even with remote turns off, so
+   * a bot on one can still be brought back; the server adds it, and sends the shell again when one
+   * connects, leaves or says something new of its agents.
+   */
+  machines?: ShellMachine[];
   /** Tailscale on the engine's computer, as last looked at; absent from an engine that cannot look. */
   tunnel?: ShellTunnel;
   /** The engine on the local network; absent from an engine that cannot listen there. */

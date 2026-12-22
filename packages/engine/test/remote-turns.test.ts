@@ -1778,6 +1778,9 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       }),
     );
     expect(agent.started).toHaveLength(1);
+    // The task's row says so, for a notification that says no more.
+    const row = (await shellNow(at.me)).tasks.find((task) => task.id === at.taskId);
+    expect(row).toMatchObject({ status: "failed", cutOff: true });
   });
 
   it("#2531: a machine that loses its home ends the turn it ran for it", async () => {

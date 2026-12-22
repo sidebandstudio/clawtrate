@@ -172,6 +172,12 @@ export const NOTICE_WORDS = {
   failed: "Couldn't finish.",
 } as const;
 
+/**
+ * In place of `failed`'s, for a run whose machine disconnected before its end was known
+ * (`Task.cutOff`): it never says the run failed or stopped.
+ */
+export const CUT_OFF_NOTICE = "Disconnected. We couldn't confirm how this run ended.";
+
 export type NoticeState = Pick<ClawtrateState, "connection" | "discovery" | "bots" | "tasksByBot">;
 
 /** The minute of the day a time is. */
@@ -341,7 +347,7 @@ export function noticesBetween(
       const event = noticeEvent(was, task);
       // The reply is heard on this window's call. A question, approval or failure still matters.
       if (!event || (event === "finished" && view.calling === task.key)) continue;
-      const sentence = NOTICE_WORDS[event];
+      const sentence = event === "failed" && task.cutOff ? CUT_OFF_NOTICE : NOTICE_WORDS[event];
       const name = task.isMain
         ? null
         : noticeName(

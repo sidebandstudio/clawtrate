@@ -254,6 +254,7 @@ import type {
   DiscoveryState,
   EngineAgent,
   EngineImport,
+  WorkMachine,
   ConnectionsState,
   GoogleAccount,
   EngineUpdateState,
@@ -299,6 +300,8 @@ import type {
 export const MAX_ID_CHARS = 1_024;
 /** Short gateway strings: phases, reasons, kinds, model and agent names. */
 export const MAX_NAME_CHARS = 256;
+/** The machines bots work on a client keeps, of one engine. */
+export const MAX_WORK_MACHINES = 64;
 /** A bot's `closedTo`: the engine names at most 64 bots, each id a folder name of at most 48. */
 export const MAX_CLOSED_TO_CHARS = 64 * 51 + 16;
 /** A step's title. */
@@ -756,6 +759,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   idempotencyKey: ID,
   quotes: list(MAX_QUOTES, replyQuote),
   callId: ID,
+  waitsFor: ID,
   sessionId: ID,
   steer: ENUM,
   earlierDelivery: ENUM,
@@ -1469,6 +1473,8 @@ const bot = flagged<Bot>()({
   allowed: json(MAX_BOT_ALLOWED_CHARS),
   tools: list(MAX_BOT_TOOLS, id(MAX_BOT_TOOL_CHARS + 2)),
   archivedTasks: NUMBER,
+  worksOn: ID,
+  needsSubscription: FLAG,
 });
 const nameLine = object<NameLine>()({
   botId: ID,
@@ -1624,6 +1630,8 @@ const task = flagged<Task>()({
   startedByBot: ID,
   stillSettingUp: ID,
   filesRev: NUMBER,
+  cutOff: FLAG,
+  waitsFor: ID,
 });
 /** The rail's arrangement as the gateway keeps it (`sidebar.ts`). */
 const sidebarId = id(MAX_SIDEBAR_ID_CHARS);
@@ -2348,6 +2356,20 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       lastSignInId: ID,
       checkFailed: ENUM,
       lookedAt: NUMBER,
+    }),
+  ),
+  // As many as an engine keeps sessions for, each with a row for each agent kind it knows.
+  workMachines: list(
+    MAX_WORK_MACHINES,
+    object<WorkMachine>()({
+      id: ID,
+      name: NAME,
+      connected: FLAG,
+      lastSeenAt: NUMBER,
+      agents: list(
+        8,
+        object<NonNullable<WorkMachine["agents"]>[number]>()({ agent: ENUM, state: ENUM }),
+      ),
     }),
   ),
   connections: object<ConnectionsState>()({

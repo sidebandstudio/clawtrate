@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createNotifier,
+  CUT_OFF_NOTICE,
   inQuietHours,
   MAX_NOTICE_BODY_CHARS,
   MAX_NOTICE_LINE_CHARS,
@@ -131,6 +132,20 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
     expect(notice?.body).toBe("Plan the launch\nCouldn't finish.");
     expect(notice?.event).toBe("failed");
     expect(notice?.card).toBeNull();
+  });
+
+  it("F-046: a run whose machine disconnected before its end was known says only that, never that it failed", () => {
+    const [notice] = between(running(), task(A, { status: "failed", cutOff: true }));
+    expect(notice?.body).toBe(`Plan the launch\n${CUT_OFF_NOTICE}`);
+    expect(CUT_OFF_NOTICE).toBe("Disconnected. We couldn't confirm how this run ended.");
+    expect(notice?.event).toBe("failed");
+    // A long name is cut so the body keeps to its bound.
+    const [long] = between(
+      running(),
+      task(A, { status: "failed", cutOff: true, title: "w".repeat(400) }),
+    );
+    expect(Array.from(long!.body).length).toBeLessThanOrEqual(MAX_NOTICE_BODY_CHARS);
+    expect(long!.body.endsWith(`…\n${CUT_OFF_NOTICE}`)).toBe(true);
   });
 
   it("F-204 a notification carries no words of a bot or a gateway: names made one bounded line, and one of four sentences", () => {

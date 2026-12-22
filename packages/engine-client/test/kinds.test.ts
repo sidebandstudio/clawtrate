@@ -51,7 +51,7 @@ const EVERY: Record<Kind, 0> = {
   startSignIn: 0, answerSignIn: 0, cancelSignIn: 0, dismissSignIn: 0, recheckSignIn: 0,
   chooseSignInAccount: 0, saveApiKey: 0, setAccountLabel: 0, disconnectAccount: 0, setNewBotsStart: 0, confirmAccountHome: 0, createBot: 0,
   dismissBotCreation: 0, sendSetupMessage: 0, undoNewBot: 0, dismissNewBot: 0, readBotJob: 0,
-  setBotJob: 0, finishBot: 0, changeBotAccount: 0, setBotModel: 0, removeBotFallbacks: 0,
+  setBotJob: 0, finishBot: 0, changeBotAccount: 0, setBotModel: 0, moveBot: 0, removeBotFallbacks: 0,
   setModelDefaults: 0, putBackModelDefaults: 0, changeGatewaySetting: 0, saveGatewaySettings: 0,
   searchGatewaySettings: 0, discardGatewaySettings: 0, settleGatewaySetting: 0, putBackModel: 0,
   setBotEffort: 0, setBotFastMode: 0, setBotPermissions: 0, setBotClosedTo: 0, setBotComputer: 0, setBotUsesProfile: 0, setBotRules: 0, removeAllowedAction: 0, allowBotModel: 0, undoModelAllowed: 0,

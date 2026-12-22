@@ -22,10 +22,12 @@ import type {
   SessionEvent,
   ToolServer,
 } from "@clawtrate/agents";
+import { LOOK_DEADLINE_MS } from "./agents/setup.ts";
 import { MOVE_NOT_ALLOWED, MOVE_NOT_TAKEN, MoveRefused } from "./move.ts";
 import { messagesOf, onlyDiscovery } from "./tool-proxy.ts";
 import { CALL_TURN_HEADER, MAX_TOOL_REQUEST_BYTES } from "./tools/server.ts";
 import type { Payload } from "./types.ts";
+import type { AgentState } from "./wire/frames.ts";
 
 /** A machine's socket, as the server holds it: what it says, and its end. */
 export interface MachineLink {
@@ -50,6 +52,18 @@ export interface MachineHub {
   adapter(machineId: string, asked: RemoteFor): AgentAdapter | undefined;
   linked(machineId: string): boolean;
   /**
+   * The state of each agent's own sign-in there, by kind, as the machine last said it on a link
+   * that is ready; undefined while none is, or while it has said none, as an older build. An
+   * agent it said nothing of is left out.
+   */
+  signIns(machineId: string): Readonly<Record<string, SignInState>> | undefined;
+  /**
+   * Asks a linked machine that says its sign-ins to look at them again, and settles once it has
+   * said them, or after `LOOK_DEADLINE_MS`, or once its link is gone: what it said is then
+   * `signIns`. At once for a machine not linked or that says none.
+   */
+  look(machineId: string): Promise<void>;
+  /**
    * A person's: lets the machine, on the link it has now, bring at most `bots` of its own engine's
    * bots here, for `MOVE_ALLOW_MS` from now and from each part that lands since. False when it
    * isn't linked.
@@ -62,8 +76,17 @@ export interface MachineHub {
   dropped(session: AgentSession): boolean;
 }
 
-/** Why a turn for a machine, or a move from one, isn't taken while remote turns are off. */
-export const REMOTE_TURNS_OFF = "Running a bot on another computer isn't turned on yet.";
+/** A sign-in's state on a machine, as its own look of its program found it. */
+export type SignInState = Exclude<AgentState, "looking">;
+const SIGN_IN_STATES: readonly string[] = [
+  "ready",
+  "not-signed-in",
+  "not-found",
+  "unchecked",
+  "unknown",
+] satisfies SignInState[];
+
+export { REMOTE_TURNS_OFF } from "./bots/bot.ts";
 /** How long a person's allowing a machine to bring bots lasts, from it and from each part since. */
 export const MOVE_ALLOW_MS = 15 * 60_000;
 /** The most bots one allowing lets a machine bring. */
@@ -409,6 +432,10 @@ interface Link {
   readonly send: (body: Payload) => void;
   /** What its agents can do, as the machine said once linked. */
   agents: Record<string, AgentCapabilities>;
+  /** Each of those agents' own sign-in there, once the machine has looked; an older one never says. */
+  signIns: Record<string, SignInState> | undefined;
+  /** Each look asked of it, waiting for the next sign-ins it says. */
+  readonly looks: Set<() => void>;
   /** The machine has said what its agents can do: only then do turns run on it. */
   ready: boolean;
   readonly sessions: Map<string, Remote>;
@@ -791,6 +818,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       const link: Link = {
         send,
         agents: {},
+        signIns: undefined,
+        looks: new Set(),
         ready: false,
         sessions: new Map(),
         calls: new Map(),
@@ -811,6 +840,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           if (link.closed) return;
           switch (body.kind) {
             case "agents": {
+              // Counted as a list is: what it says goes to every app that follows the shell.
+              if (link.ready && !heardNow()) return;
               const said = isObject(body.agents) ? body.agents : {};
               link.agents = Object.fromEntries(
                 Object.entries(said).flatMap(([agent, value]) => {
@@ -818,6 +849,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                   return capabilities === undefined ? [] : [[agent, capabilities]];
                 }),
               );
+              if (isObject(body.signIns)) {
+                link.signIns = Object.fromEntries(
+                  Object.entries(body.signIns).filter(
+                    ([agent, state]) =>
+                      Object.hasOwn(link.agents, agent) && SIGN_IN_STATES.includes(state as string),
+                  ),
+                ) as Record<string, SignInState>;
+                for (const settle of link.looks) settle();
+              }
               // What waits for it is started once a link is ready: another list only says it again.
               if (link.ready) return;
               link.ready = true;
@@ -873,6 +913,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         },
         close() {
           link.closed = true;
+          for (const settle of link.looks) settle();
           delete link.moves;
           if (links.get(machineId) === link) links.delete(machineId);
           for (const waiting of link.calls.values()) waiting.reject(new MachineGoneError());
@@ -884,6 +925,24 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       };
     },
     linked: (machineId) => links.get(machineId)?.ready === true,
+    signIns(machineId) {
+      const link = links.get(machineId);
+      return link?.ready === true ? link.signIns : undefined;
+    },
+    look(machineId) {
+      const link = links.get(machineId);
+      if (link?.ready !== true || link.signIns === undefined) return Promise.resolve();
+      return new Promise((resolve) => {
+        const timer = setTimeout(settle, LOOK_DEADLINE_MS);
+        function settle(): void {
+          clearTimeout(timer);
+          link!.looks.delete(settle);
+          resolve();
+        }
+        link.looks.add(settle);
+        link.send({ kind: "look" });
+      });
+    },
     allowMoves(machineId, bots) {
       const link = links.get(machineId);
       if (link?.ready !== true) return false;

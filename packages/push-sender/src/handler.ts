@@ -2,7 +2,7 @@
 // `POST /register` turns a phone's APNs token into a push address; `POST /` takes the engine's
 // body for an address and sends the alert. It logs fixed lines and statuses alone: never a body, a
 // token or an address.
-import { NOTICE_WORDS } from "@clawtrate/core";
+import { CUT_OFF_NOTICE, NOTICE_WORDS } from "@clawtrate/core";
 import type { Apns } from "./apns.ts";
 import type { ApnsEnvironment, Store } from "./store.ts";
 
@@ -13,7 +13,7 @@ import type { ApnsEnvironment, Store } from "./store.ts";
 export const PUSH_WORDS = {
   ...NOTICE_WORDS,
   routine: "Finished a routine.",
-  disconnected: "Disconnected. We couldn't confirm how this run ended.",
+  disconnected: CUT_OFF_NOTICE,
 } as const;
 export type PushKind = keyof typeof PUSH_WORDS;
 

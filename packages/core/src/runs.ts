@@ -877,6 +877,11 @@ export type OutgoingMessage = {
    */
   callId?: string;
   /**
+   * On the engine, a queued message bound to a machine bots work on (`WorkMachine.id`): its turn
+   * runs there or nowhere, and waits while that machine isn't connected.
+   */
+  waitsFor?: string;
+  /**
    * The gateway's id of the session its task's history came from when it was written
    * (`TaskActivity.sessionId`), kept through this client's own sends of it, and set anew when the
    * person sends it again (`retryMessage`). Only history of that session settles it by its

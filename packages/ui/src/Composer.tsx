@@ -45,7 +45,8 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import { useBridge } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector } from "./bridge.tsx";
+import { awayMachine, WORKS_ON_WORDS } from "./bots/works-on-words.ts";
 import { answersOf, typedDraft } from "./cards/question-draft.ts";
 import { pressQuestion } from "./cards/question-press.ts";
 import { shownStamp } from "./stamp.ts";
@@ -589,6 +590,7 @@ export function Composer({
   canAnswer: boolean;
 }) {
   const ceilings = limits ?? DEFAULT_LIMITS;
+  const workMachines = useClawtrateSelector((state) => state.workMachines);
   const bridge = useBridge();
   const holdingId = useId();
   const missingId = useId();
@@ -1058,7 +1060,13 @@ export function Composer({
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
   const hasContent = holdsContent({ text, files, tokens, quotes, linked });
   const ready =
-    !bot.missingFolder && !refused && !uploading && !attaching && holding === null && !engineAway;
+    !bot.missingFolder &&
+    !bot.needsSubscription &&
+    !refused &&
+    !uploading &&
+    !attaching &&
+    holding === null &&
+    !engineAway;
   const canSend = hasContent && ready;
   const refusalReason =
     holding ??
@@ -1095,7 +1103,13 @@ export function Composer({
     pageRequest,
     () =>
       async ({ text: words, replyTo, sendId }) => {
-        if (!connected || bot.missingFolder || holding !== null || submitting.current) {
+        if (
+          !connected ||
+          bot.missingFolder ||
+          bot.needsSubscription ||
+          holding !== null ||
+          submitting.current
+        ) {
           onNotice({
             title: "Couldn't send these edits.",
             reason:
@@ -1128,7 +1142,7 @@ export function Composer({
           submitting.current = false;
         }
       },
-    [connected, bot.missingFolder, holding, onNotice, bridge, taskKey],
+    [connected, bot.missingFolder, bot.needsSubscription, holding, onNotice, bridge, taskKey],
   );
 
   /**
@@ -2122,6 +2136,7 @@ export function Composer({
       <ShelfRow
         key={message.id}
         message={message}
+        waitsFor={awayMachine(workMachines, message.waitsFor)?.name}
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
@@ -2853,6 +2868,7 @@ function isLive(run: Run): boolean {
  */
 export function ShelfRow({
   message,
+  waitsFor,
   taskKey,
   stopping,
   asking,
@@ -2864,6 +2880,8 @@ export function ShelfRow({
   offline = false,
 }: {
   message: OutgoingMessage;
+  /** On the engine, the machine it waits for, while that one isn't connected. */
+  waitsFor?: string | undefined;
   taskKey: string;
   stopping: boolean;
   asking: boolean;
@@ -2971,7 +2989,9 @@ export function ShelfRow({
       : "Sending"
     : held
       ? "Held until you answer"
-      : "Sends when it's done";
+      : waitsFor !== undefined
+        ? WORKS_ON_WORDS.waitingFor(waitsFor)
+        : "Sends when it's done";
   const edit = (
     <button
       type="button"
