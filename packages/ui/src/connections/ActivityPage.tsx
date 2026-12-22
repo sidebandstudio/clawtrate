@@ -1,8 +1,8 @@
 // Settings › Connections › Activity: today's attempts on every account, newest first, for all
-// bots or one, without anything a bot read or wrote, and without attempts to send email. Each
-// account is read as the page opens; one that can't be read is named, and the others show.
+// bots or one, sending email among them, without anything a bot read or wrote. Each account is
+// read as the page opens; one that can't be read is named, and the others show.
 
-import type { Bot, GoogleAccount, GoogleActivity } from "@clawtrate/core";
+import type { Bot, GoogleAccount, GoogleActivity, GoogleSendActivity } from "@clawtrate/core";
 import { useEffect, useState } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -15,15 +15,13 @@ import {
   SettingsPage,
   SettingsRow,
 } from "../settings/parts.tsx";
-import { ABILITY_WORDS, ACCESS_WORDS, outcomeWord, startOfDay, todays } from "./words.ts";
+import { ACCESS_WORDS, attemptName, outcomeWord, startOfDay, todays } from "./words.ts";
 
+type Attempt = GoogleActivity | GoogleSendActivity;
 /** One account's read: under way, failed, or its attempts. */
-type Read =
-  | { status: "reading" }
-  | { status: "failed" }
-  | { status: "read"; rows: GoogleActivity[] };
+type Read = { status: "reading" } | { status: "failed" } | { status: "read"; rows: Attempt[] };
 /** An attempt with the account it was on. */
-type Row = GoogleActivity & { accountId: string; address: string };
+type Row = Attempt & { accountId: string; address: string };
 
 /** The choice at the page's right: all bots, or one. */
 export function ActivityFilter({
@@ -79,18 +77,17 @@ export function ActivityPage({
         each.map((id) => [id, was[id]?.status === "read" ? was[id] : { status: "reading" }]),
       ),
     );
+    // Today from this device's midnight, never a fixed 24 hours: a clock change makes a day 23 or
+    // 25 hours long.
+    const since = startOfDay(Date.now());
+    const stamp = { gatewayId, target, hello };
     for (const connectionId of each)
-      bridge
-        .invoke({
-          type: "readGoogleActivity",
-          connectionId,
-          // Today from this device's midnight, never a fixed 24 hours: a clock change makes a day
-          // 23 or 25 hours long.
-          since: startOfDay(Date.now()),
-          stamp: { gatewayId, target, hello },
-        })
+      Promise.all([
+        bridge.invoke({ type: "readGoogleActivity", connectionId, since, stamp }),
+        bridge.invoke({ type: "readGoogleSendActivity", connectionId, since, stamp }),
+      ])
         .then(
-          (rows): Read => ({ status: "read", rows }),
+          ([used, sent]): Read => ({ status: "read", rows: [...used, ...sent] }),
           (): Read => ({ status: "failed" }),
         )
         .then((read) => {
@@ -156,7 +153,7 @@ export function ActivityPage({
                           <span className="cx-avatar cx-gone" />
                         )
                       }
-                      title={`${row.botName ?? ACCESS_WORDS.removedBot} · ${ABILITY_WORDS[row.ability].name}`}
+                      title={`${row.botName ?? ACCESS_WORDS.removedBot} · ${attemptName(row.ability)}`}
                       line={`${row.address} · ${clockTime(row.at)}`}
                     >
                       <RowState tone={outcome.tone}>{outcome.word}</RowState>

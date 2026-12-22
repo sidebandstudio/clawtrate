@@ -11,11 +11,15 @@ import { ACCESS_WORDS, SEND_ASK_OFFERED, mayAsk, sendOf, sendWords } from "./wor
 /** Whether this app offers the choice. Only a check passes anything but the constant. */
 export const SendAskOffered = createContext(SEND_ASK_OFFERED);
 
-/** Send email as the app has it before it offers the choice: Off. */
-export function SendUnavailable() {
+/** Send email before the app offers the choice: Ask when the engine recorded that, else Off. */
+export function SendUnavailable({ asks }: { asks: boolean }) {
   return (
-    <SettingsRow icon={<SendIcon />} title={ACCESS_WORDS.send} line={ACCESS_WORDS.sendLine}>
-      {ACCESS_WORDS.off}
+    <SettingsRow
+      icon={<SendIcon />}
+      title={ACCESS_WORDS.send}
+      line={asks ? ACCESS_WORDS.sendAsks : ACCESS_WORDS.sendLine}
+    >
+      <span data-testid="access-send">{asks ? ACCESS_WORDS.ask : ACCESS_WORDS.off}</span>
     </SettingsRow>
   );
 }
