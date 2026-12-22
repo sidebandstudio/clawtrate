@@ -85,6 +85,45 @@ describe("a reply in a thread, on the engine", () => {
     expect(await read(other.client)).toEqual(kept);
   });
 
+  it("#3866 a reply sent under the caller's own id has it on its row, on its place in the queue and on its message", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const say = { type: "say" as const, pieces: ["Read it."] };
+    const { address } = await engine([[say], [{ type: "pause", ms: 1 }, say], [say]], {
+      agent: { clock: { sleep: () => held } },
+    });
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+    await me.apply({ type: "openSession", key });
+    await send(me, key, "Hi");
+    const first = await until(me.client, (state) =>
+      state.transcripts[key]?.items.find((item) => item.role === "assistant"),
+    );
+    // A turn that is held, so the next message waits for it.
+    await send(me, key, "Work on it");
+    const sending = me.apply({
+      type: "sendMessage",
+      key,
+      text: "Then this",
+      mode: "auto",
+      attachmentIds: [],
+      replyToId: first.messageId!,
+      sendId: "send-1",
+    });
+    const rows = () => me.client.state.transcripts[key]?.outbox ?? [];
+    await until(me.client, () => rows().find((row) => row.id === "send-1" && row.onItsWay));
+    const { messageId } = await sending;
+    const waiting = await until(me.client, () => rows().find((row) => row.id === messageId));
+    expect(waiting.idempotencyKey).toBe("send-1");
+    expect(rows().filter((row) => row.text === "Then this")).toHaveLength(1);
+    release();
+    const said = await until(me.client, (state) =>
+      state.transcripts[key]?.items.find((item) => item.messageId === messageId),
+    );
+    expect(said.idempotencyKey).toBe("send-1");
+  });
+
   it("names the message it answers, with its words and its bot, live and after a fresh read", async () => {
     const turns = Array.from({ length: 2 }, () => [{ type: "say" as const, pieces: ["Read it."] }]);
     const { address } = await engine(turns);

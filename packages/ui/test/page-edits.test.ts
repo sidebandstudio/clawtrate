@@ -33,13 +33,16 @@ const item = (
 const talk = (
   items: TranscriptItem[],
   turns: Record<string, "running" | "completed" | "stopped"> = {},
-  outbox: string[] = [],
+  outbox: (string | Partial<OutgoingMessage>)[] = [],
   hasMore = false,
 ) => ({
   status: "ready" as const,
   items,
   hasMore,
-  outbox: outbox.map((id) => ({ id, text: "Revise it" }) as OutgoingMessage),
+  outbox: outbox.map(
+    (row) =>
+      ({ text: "Revise it", ...(typeof row === "string" ? { id: row } : row) }) as OutgoingMessage,
+  ),
   runs: Object.entries(turns).map(
     ([message, state]) => ({ id: `turn-${message}`, anchorItemId: message, state }) as Run,
   ),
@@ -80,7 +83,7 @@ describe("page edits", () => {
     expect(versions.map((version) => edits.editsOf(version).map((edit) => edit.text))).toEqual(
       versions.map((version) => [`On ${version}`]),
     );
-    for (const version of versions) edits.startEditRun(version, "Revise it", talk([]));
+    for (const version of versions) edits.startEditRun(version, talk([]));
     expect(versions.filter((version) => edits.editRunOf(version) === null)).toEqual([]);
   });
 
@@ -165,9 +168,9 @@ describe("page edits", () => {
 
   /** Two edits on `a`, sent as message `m`, which the conversation shows. */
   const applyOn = (version: string, items: TranscriptItem[]) => {
-    const run = edits.startEditRun(version, "Revise it", talk(items))!;
-    edits.followEditRun(version, talk(items, {}, ["m"]));
-    run.messageId = "m";
+    const run = edits.startEditRun(version, talk(items))!;
+    edits.settleEditRun(run, { messageId: "m" });
+    edits.followEditRuns(version, talk(items, {}, ["m"]));
     return run;
   };
   const words = (version: string) => edits.editsOf(version).map((edit) => edit.text);
@@ -177,27 +180,27 @@ describe("page edits", () => {
     edits.addEdit("a", heading, "Shorter");
     applyOn("a", before);
     // Pressed twice, it is sent once.
-    expect(edits.startEditRun("a", "Revise it", talk(before))).toBeNull();
+    expect(edits.startEditRun("a", talk(before))).toBeNull();
     const asking = [...before, asked("m")];
-    edits.followEditRun("a", talk(asking, { m: "running" }));
+    edits.followEditRuns("a", talk(asking, { m: "running" }));
     expect(edits.editRunOf("a")).not.toBeNull();
     const revised = [...asking, published("m", "a2", "a")];
     edits.meetVersions([page("a"), page("a2", "a")]);
     // Its page is there and hasn't started: the edits are still on their way.
-    edits.followEditRun("a", talk(revised, { m: "completed" }));
+    edits.followEditRuns("a", talk(revised, { m: "completed" }));
     expect(edits.editRunOf("a")).not.toBeNull();
     expect(words("a")).toEqual(["Shorter"]);
     edits.startVersion("a2");
-    edits.followEditRun("a2", talk(revised, { m: "completed" }));
+    edits.followEditRuns("a2", talk(revised, { m: "completed" }));
     expect(edits.editRunOf("a2")).toBeNull();
     expect(edits.editOutcomeOf("a2")).toEqual({ kind: "applied", count: 1 });
     expect(words("a2")).toEqual([]);
 
     edits.addEdit("a2", heading, "Shorter still");
-    const run = edits.startEditRun("a2", "Revise it", talk(revised))!;
-    run.messageId = "n";
+    const run = edits.startEditRun("a2", talk(revised))!;
+    edits.settleEditRun(run, { messageId: "n" });
     // The turn ends with no page, whether the bot said something or was stopped.
-    edits.followEditRun("a2", talk([...revised, asked("n")], { m: "completed", n: "stopped" }));
+    edits.followEditRuns("a2", talk([...revised, asked("n")], { m: "completed", n: "stopped" }));
     expect(edits.editRunOf("a2")).toBeNull();
     expect(edits.editOutcomeOf("a2")).toEqual({ kind: "no-page", count: 1 });
     expect(words("a2")).toEqual(["Shorter still"]);
@@ -241,17 +244,17 @@ describe("page edits", () => {
   it("#3866 a version from the turn before a request answers nothing: the edits come back when its own turn has no page", () => {
     const before = [item("assistant", [page("a")]), item("user", undefined, { id: "k" })];
     edits.addEdit("a", heading, "Shorter");
-    const run = edits.startEditRun("a", "Revise it", talk(before, { k: "running" }))!;
-    run.messageId = "m";
+    const run = edits.startEditRun("a", talk(before, { k: "running" }))!;
+    edits.settleEditRun(run, { messageId: "m" });
     // It waits for the turn that is running, which revises the page for another reason.
     const other = [...before, published("k", "a2", "a")];
     edits.meetVersions([page("a2", "a")]);
-    edits.followEditRun("a", talk(other, { k: "running", m: "running" }, ["m"]));
+    edits.followEditRuns("a", talk(other, { k: "running", m: "running" }, ["m"]));
     edits.startVersion("a2");
-    edits.followEditRun("a2", talk(other, { k: "completed" }, ["m"]));
-    edits.followEditRun("a2", talk([...other, asked("m")], { k: "completed", m: "running" }));
+    edits.followEditRuns("a2", talk(other, { k: "completed" }, ["m"]));
+    edits.followEditRuns("a2", talk([...other, asked("m")], { k: "completed", m: "running" }));
     expect(edits.editRunOf("a2")).toBe(run);
-    edits.followEditRun("a2", talk([...other, asked("m")], { k: "completed", m: "completed" }));
+    edits.followEditRuns("a2", talk([...other, asked("m")], { k: "completed", m: "completed" }));
     expect(edits.editRunOf("a2")).toBeNull();
     expect(edits.editOutcomeOf("a2")).toEqual({ kind: "no-page", count: 1 });
     expect(words("a2")).toEqual(["Shorter"]);
@@ -260,19 +263,19 @@ describe("page edits", () => {
   it("#3866 a request that joins the running turn is answered only by a page made after the bot was given it", () => {
     const before = [item("assistant", [page("a")]), item("user", undefined, { id: "k" })];
     edits.addEdit("a", heading, "Shorter");
-    const run = edits.startEditRun("a", "Revise it", talk(before, { k: "running" }))!;
-    run.messageId = "m";
+    const run = edits.startEditRun("a", talk(before, { k: "running" }))!;
+    edits.settleEditRun(run, { messageId: "m" });
     const waiting = asked("m", { steered: true, steerWaiting: true });
     const given = asked("m", { steered: true });
     const early = published("k", "a2", "a");
     edits.meetVersions([page("a2", "a"), page("a3", "a2")]);
-    edits.followEditRun("a", talk([...before, waiting, early], { k: "running" }));
+    edits.followEditRuns("a", talk([...before, waiting, early], { k: "running" }));
     edits.startVersion("a2");
-    edits.followEditRun("a2", talk([...before, given, early], { k: "running" }));
+    edits.followEditRuns("a2", talk([...before, given, early], { k: "running" }));
     expect(edits.editRunOf("a2")).toBe(run);
     edits.startVersion("a3");
     const late = [...before, given, early, published("k", "a3", "a2")];
-    edits.followEditRun("a3", talk(late, { k: "running" }));
+    edits.followEditRuns("a3", talk(late, { k: "running" }));
     expect(edits.editRunOf("a3")).toBeNull();
     expect(words("a3")).toEqual([]);
   });
@@ -285,9 +288,9 @@ describe("page edits", () => {
     edits.meetVersions([page("a2", "a")]);
     edits.failVersion("a2");
     // The bot may still make another.
-    edits.followEditRun("a", talk(revised, { m: "running" }));
+    edits.followEditRuns("a", talk(revised, { m: "running" }));
     expect(edits.editRunOf("a")).not.toBeNull();
-    edits.followEditRun("a", talk(revised, { m: "completed" }));
+    edits.followEditRuns("a", talk(revised, { m: "completed" }));
     expect(edits.editRunOf("a")).toBeNull();
     expect(edits.editOutcomeOf("a2")).toBeNull();
     expect(words("a")).toEqual(["Shorter"]);
@@ -302,12 +305,169 @@ describe("page edits", () => {
   it("#3866 a request that didn't go, or was taken back before the bot had it, gives its edits back", () => {
     const before = [item("assistant", [page("a")])];
     edits.addEdit("a", heading, "Shorter");
-    edits.endEditRun(edits.startEditRun("a", "Revise it", talk(before))!);
+    edits.settleEditRun(edits.startEditRun("a", talk(before))!, null);
     expect(edits.editRunOf("a")).toBeNull();
     applyOn("a", before);
-    edits.followEditRun("a", talk(before));
+    edits.followEditRuns("a", talk(before));
     expect(edits.editRunOf("a")).toBeNull();
     expect(edits.editOutcomeOf("a")).toBeNull();
     expect(words("a")).toEqual(["Shorter"]);
+  });
+
+  for (const hasMore of [false, true]) {
+    const history = hasMore ? "more history than is loaded" : "all its history loaded";
+
+    it(`#3866 a request taken back from the queue gives its edits back, whatever versions arrive, with ${history}`, () => {
+      const before = [item("user", undefined, { id: "k" }), published("k", "a")];
+      edits.addEdit("a", heading, "Shorter");
+      applyOn("a", before);
+      edits.meetVersions([page("a2", "a")]);
+      // Cancelled while the turn before it was at work, which then revised the page.
+      const later = [...before, published("k", "a2", "a")];
+      edits.startVersion("a2");
+      edits.followEditRuns("a2", talk(later, { k: "completed" }, [], hasMore));
+      expect(edits.editRunOf("a2")).toBeNull();
+      expect(edits.editOutcomeOf("a2")).toBeNull();
+      expect(words("a2")).toEqual(["Shorter"]);
+    });
+
+    it(`#3866 a request further back than what is loaded gives its edits back and is never taken as applied, with ${history}`, () => {
+      const before = [item("assistant", [page("a")])];
+      edits.meetVersions([page("a2", "a"), page("a3", "a2")]);
+      edits.startVersion("a3");
+      const much = [asked("z"), published("z", "a2", "a"), published("z", "a3", "a2")];
+      const loaded = talk(much, { z: "completed" }, [], hasMore);
+      // Its message had been seen here, or the chat was left before it could be.
+      for (const seen of [true, false]) {
+        edits.addEdit("a", heading, "Shorter");
+        const run = edits.startEditRun("a", talk(before))!;
+        edits.settleEditRun(run, { messageId: "m" });
+        if (seen) edits.followEditRuns("a", talk([...before, asked("m")], { m: "running" }));
+        else {
+          // Not a chat still open, whose record is only a moment behind the send's answer.
+          edits.followEditRuns("a3", loaded);
+          expect(edits.editRunOf("a3")).toBe(run);
+        }
+        edits.followEditRuns("a3", loaded, !seen);
+        expect(edits.editRunOf("a3")).toBeNull();
+        expect(edits.editOutcomeOf("a3")).toBeNull();
+        expect(words("a3")).toEqual(["Shorter"]);
+        edits.clearEdits("a3");
+      }
+    });
+
+    it(`#3866 the same words sent from elsewhere are never taken for a request, with ${history}`, () => {
+      const before = [item("assistant", [page("a")])];
+      edits.addEdit("a", heading, "Shorter");
+      const run = edits.startEditRun("a", talk(before))!;
+      edits.meetVersions([page("a2", "a")]);
+      edits.startVersion("a2");
+      const twin = [...before, asked("n", { idempotencyKey: "other" }), published("n", "a2", "a")];
+      // Before its own id is known, and once it is.
+      for (const known of [false, true]) {
+        if (known) edits.settleEditRun(run, { messageId: "m" });
+        edits.followEditRuns("a2", talk(twin, { n: "completed" }, [], hasMore));
+        expect(edits.editRunOf("a2")).toBe(run);
+        expect(words("a2")).toEqual(["Shorter"]);
+      }
+    });
+  }
+
+  it("#3866 a message that joined a turn is not answered by a turn that began after it", () => {
+    const before = [item("assistant", [page("a")])];
+    edits.addEdit("a", heading, "Shorter");
+    edits.settleEditRun(edits.startEditRun("a", talk(before))!, { messageId: "m" });
+    edits.meetVersions([page("a2", "a")]);
+    edits.startVersion("a2");
+    // The turn it joined was stopped with nothing more said; the next one revised the page.
+    const later = talk(
+      [...before, asked("m", { steered: true, timestamp: 5 }), published("k", "a2", "a")],
+      { k: "completed" },
+    );
+    later.runs[0]!.startedAt = 9;
+    edits.followEditRuns("a2", later);
+    expect(edits.editOutcomeOf("a2")).toEqual({ kind: "no-page", count: 1 });
+    expect(words("a2")).toEqual(["Shorter"]);
+  });
+
+  /** An edit on `a`, applied, whose send got no answer: its row says so. */
+  const unconfirmed = (before: TranscriptItem[]) => {
+    edits.addEdit("a", heading, "Shorter");
+    const run = edits.startEditRun("a", talk(before))!;
+    edits.followEditRuns("a", talk(before, {}, [{ id: run.sendId, status: "sending" }]));
+    expect(edits.editRunOf("a")).toBe(run);
+    edits.followEditRuns("a", talk(before, {}, [{ id: run.sendId, unanswered: true }]));
+    expect(edits.editRunOf("a")).toBeNull();
+    edits.settleEditRun(run, { messageId: null });
+    return run;
+  };
+  const row = (run: { sendId: string }): Partial<OutgoingMessage>[] => [
+    { id: run.sendId, unanswered: true },
+  ];
+
+  it("#3866 a send never confirmed holds nothing, and once it turns out to have arrived it clears only what it carried", () => {
+    const before = [item("assistant", [page("a")])];
+    const run = unconfirmed(before);
+    expect(words("a")).toEqual(["Shorter"]);
+    expect(edits.heldEdits("a")).toBe(0);
+    edits.addEdit("a", figure, "In euros");
+    edits.followEditRuns("a", talk(before, {}, row(run)));
+    expect(edits.editRunOf("a")).toBeNull();
+
+    // It had arrived, and waits in the queue under a row of the engine's own.
+    edits.meetVersions([page("a2", "a")]);
+    edits.followEditRuns("a", talk(before, {}, [{ id: "m", idempotencyKey: run.sendId }]));
+    expect(edits.editRunOf("a")).toBe(run);
+    expect(edits.heldEdits("a")).toBe(1);
+    const arrived = asked("m", { idempotencyKey: run.sendId });
+    edits.startVersion("a2");
+    edits.followEditRuns(
+      "a2",
+      talk([...before, arrived, published("m", "a2", "a")], { m: "completed" }),
+    );
+    expect(edits.editOutcomeOf("a2")).toEqual({ kind: "applied", count: 1 });
+    expect(words("a2")).toEqual(["In euros"]);
+  });
+
+  it("#3866 an edit applied again after a send never confirmed is the second request's: the first one arriving leaves it", () => {
+    const before = [item("assistant", [page("a")])];
+    const first = unconfirmed(before);
+    edits.addEdit("a", figure, "In euros");
+    const second = edits.startEditRun("a", talk(before, {}, row(first)))!;
+    expect(second.notes.size).toBe(2);
+    // The first arrives and is answered while the second is still on its way.
+    edits.meetVersions([page("a2", "a")]);
+    edits.startVersion("a2");
+    const arrived = asked("m", { idempotencyKey: first.sendId });
+    const answered = [...before, arrived, published("m", "a2", "a")];
+    edits.followEditRuns("a2", talk(answered, { m: "completed" }, [{ id: second.sendId }]));
+    expect(edits.editRunOf("a2")).toBe(second);
+    expect(words("a2")).toEqual(["Shorter", "In euros"]);
+    // The second brings no page: both are the person's again.
+    edits.settleEditRun(second, { messageId: "n" });
+    edits.followEditRuns("a2", talk([...answered, asked("n")], { m: "completed", n: "completed" }));
+    expect(edits.editRunOf("a2")).toBeNull();
+    expect(edits.editOutcomeOf("a2")).toEqual({ kind: "no-page", count: 2 });
+    expect(words("a2")).toEqual(["Shorter", "In euros"]);
+  });
+
+  it("#3866 a second Apply that went takes over its edits, and one that didn't go leaves them to the first", () => {
+    const before = [item("assistant", [page("a")])];
+    edits.meetVersions([page("a2", "a")]);
+    for (const went of [true, false]) {
+      const first = unconfirmed(before);
+      const second = edits.startEditRun("a", talk(before, {}, row(first)))!;
+      edits.settleEditRun(second, went ? { messageId: "n" } : null);
+      if (went) edits.followEditRuns("a", talk([...before, asked("n")], { n: "completed" }));
+      expect(words("a")).toEqual(["Shorter"]);
+      edits.startVersion("a2");
+      const arrived = asked("m", { idempotencyKey: first.sendId });
+      edits.followEditRuns(
+        "a2",
+        talk([...before, arrived, published("m", "a2", "a")], { m: "completed" }),
+      );
+      expect(words("a2")).toEqual(went ? ["Shorter"] : []);
+      edits.clearEdits("a2");
+    }
   });
 });

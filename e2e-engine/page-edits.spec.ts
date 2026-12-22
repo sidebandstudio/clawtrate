@@ -8,9 +8,11 @@
 // each leave the last good version and its values. A note being written keeps its field and its
 // words until the person adds or cancels it: through another pick, Done marking, Apply, a restart,
 // the page expanded, out of sight or left for another conversation. Everything not sent goes on to
-// each new version of the page, where it points at nothing, and nothing is sent twice. A page that holds the most
+// each new version of the page, where it points at nothing, and nothing is sent twice: not a request
+// taken back from the queue, nor one whose send was never confirmed. Save saves the version drawn. A page that holds the most
 // edits it can says so, and one that draws its parts past its own edges puts nothing over the app.
 // The engine is one of this file's own (recording-engine.ts).
+import { readFileSync } from "node:fs";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { ScriptStep } from "../packages/agents/src/index.ts";
 import { BUDGET, budgetHtml, REVISED_BUDGET } from "../tools/budget-page.ts";
@@ -25,12 +27,25 @@ const ASK_WIDE = "Show the seed order";
 const ASK_AGAIN = "Count the seedlings too";
 const ASK_BROKEN = "Count the seedlings, badly";
 const ASK_AGAIN_SLOWLY = "Count the seedlings when you can";
+const ASK_RENAMED = "Give the budget a name of its own";
+const ASK_SPOILED = "Clear the switch, badly";
+const RENAMED = "Seedling budget";
 /** A page whose heading is drawn far past every edge of the page. */
 const WIDE_PAGE = `<style>main{position:relative;height:240px}h1{position:absolute;left:-30px;top:-40px;width:3000px;height:900px;margin:0;padding:80px}</style><main><h1 id="title">Seed order</h1></main>`;
 const TITLE_EDIT = "Call it “Can we buy seedlings?”";
 const FIGURE_EDIT = "Count $25 of seedlings as an extra cost, with a figure of its own.";
 
 const BROKEN_PAGE = `<p>Seedlings</p><script>throw new Error("The seedlings don't add up.")</script>`;
+/** One that changes what the person set, then stops before it has started. */
+const SPOILED_PAGE = `<p>Seedlings</p><script>localStorage.setItem("deposit", "off");throw new Error("The seedlings don't add up.")</script>`;
+/** What the bot publishes for each of those. */
+const REVISIONS: Record<string, { html: string; title: string }> = {
+  [ASK_AGAIN]: { html: budgetHtml(true), title: BUDGET.title },
+  [ASK_AGAIN_SLOWLY]: { html: budgetHtml(true), title: BUDGET.title },
+  [ASK_RENAMED]: { html: budgetHtml(true), title: RENAMED },
+  [ASK_BROKEN]: { html: BROKEN_PAGE, title: BUDGET.title },
+  [ASK_SPOILED]: { html: SPOILED_PAGE, title: BUDGET.title },
+};
 /** The page those revise, by its id. */
 let firstPage = "";
 
@@ -86,18 +101,15 @@ function answer(text: string): ScriptStep[] | undefined {
       },
       { type: "say", pieces: ["Here is the order."] },
     ];
-  if (text === ASK_AGAIN || text === ASK_BROKEN || text === ASK_AGAIN_SLOWLY)
+  const revision = REVISIONS[text];
+  if (revision)
     return [
       ...(text === ASK_AGAIN_SLOWLY ? [{ type: "pause" as const, ms: 1000 }] : []),
       {
         type: "tool",
         id: "again",
         tool: "render_page",
-        input: {
-          html: text === ASK_BROKEN ? BROKEN_PAGE : budgetHtml(true),
-          title: BUDGET.title,
-          revises: firstPage,
-        },
+        input: { ...revision, revises: firstPage },
       },
       { type: "say", pieces: ["I've counted them."] },
     ];
@@ -116,6 +128,12 @@ function answer(text: string): ScriptStep[] | undefined {
     },
     { type: "say", pieces: ["I've revised the page."] },
   ];
+}
+
+/** Lets the bot go on, once it has come to its pause: before that there would be nothing to let go. */
+async function letGo() {
+  await expect.poll(() => own.waiting()).toBe(1);
+  own.release();
 }
 
 test.describe.configure({ mode: "serial" });
@@ -341,7 +359,7 @@ test("#3866 Apply sends the person's own words as a reply to the page, holds the
   await expect(left).toHaveText(BUDGET.left.off);
   await toggle.click();
   await expect(left).toHaveText(BUDGET.left.on);
-  own.release();
+  await letGo();
 
   // A revision is drawn once its page is in sight, starting with what was set in its frame.
   await host.scrollIntoViewIfNeeded();
@@ -372,7 +390,7 @@ test("#3866 Apply sends the person's own words as a reply to the page, holds the
   next = "broken";
   await host.getByRole("button", { name: "Apply 1 edit" }).click();
   await expect(status).toHaveText("Applying 1 edit to this page…");
-  own.release();
+  await letGo();
   await host.scrollIntoViewIfNeeded();
   await expect(status).toHaveText(
     "The revised page didn't start. This is the last version that worked.",
@@ -528,7 +546,7 @@ test("#3866 a note written while the bot is still working stays when its turn en
   const { host, left, note } = sheet(page);
   await expect(left).toHaveText(BUDGET.left.off, { timeout: 30_000 });
   await writeOnTitle(page);
-  own.release();
+  await letGo();
   await expect(page.getByTestId("transcript").getByText("I've checked it.")).toBeVisible();
   await turnOver(page, "Ambleford");
   await expect(note).toHaveValue(UNSENT);
@@ -563,7 +581,7 @@ test("#3866 Apply sends only the notes added, and the one being written is there
   await expect(note).toHaveValue(UNSENT);
   await expect(pending.getByRole("listitem")).toHaveCount(1);
   await expect.poll(() => own.turns.length).toBe(asked + 1);
-  own.release();
+  await letGo();
   await host.scrollIntoViewIfNeeded();
   await expect(status).toHaveText(
     "The revised page didn't start. This is the last version that worked.",
@@ -584,7 +602,7 @@ test("#3866 Apply sends only the notes added, and the one being written is there
   next = "revise";
   await host.getByRole("button", { name: "Apply 1 edit" }).click();
   await expect.poll(() => own.turns.length).toBe(asked + 3);
-  own.release();
+  await letGo();
   await host.scrollIntoViewIfNeeded();
   await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
   await expect(status).toHaveText("1 edit applied.");
@@ -628,7 +646,7 @@ test("#3866 the next note goes on being written while the revision arrives, and 
   for (const _ of " is paying") await page.keyboard.press("ArrowLeft");
   const cursor = () => note.evaluate((el: HTMLTextAreaElement) => el.selectionStart);
   expect(await cursor()).toBe("Say who".length);
-  own.release();
+  await letGo();
   await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
   await expect(status).toHaveText("1 edit applied.");
   // Typing goes on where the cursor was, and nothing here is pointed at.
@@ -646,7 +664,7 @@ test("#3866 the next note goes on being written while the revision arrives, and 
   await expectNoMarks(page);
   await host.getByRole("button", { name: "Apply 1 edit" }).click();
   await expect.poll(() => own.turns.length).toBe(asked + 2);
-  own.release();
+  await letGo();
   await expect(host.getByRole("region", { name: /^Pending edits/ })).toHaveCount(0, {
     timeout: 30_000,
   });
@@ -716,7 +734,7 @@ test("#3866 an Apply that brings no page after another version has arrived gives
   next = "no page";
   await host.getByRole("button", { name: "Apply 1 edit" }).click();
   await expect(status).toHaveText("Applying 1 edit to this page…");
-  own.release();
+  await letGo();
   await expect.poll(() => own.turns.length).toBe(asked + 2);
   await host.scrollIntoViewIfNeeded();
   await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
@@ -778,6 +796,176 @@ test("#3866 a full page's edits and note all go on to its next version, and the 
   );
   await pickChangingNothing(page, title);
   await expect(note).toHaveCount(0);
+});
+
+test("#3866 Save saves the version drawn, under its own name, and says so of that one", async ({
+  page,
+}) => {
+  await budgetOn(page, "Rookhope");
+  const { host, title } = sheet(page);
+  const said = host.locator(".interactive-status");
+  const save = async (name: string) => {
+    const [saved] = await Promise.all([
+      page.waitForEvent("download"),
+      host.getByRole("button", { name: `Save ${name}.html`, exact: true }).click(),
+    ]);
+    expect(saved.suggestedFilename()).toBe(`${name}.html`);
+    await expect(said).toHaveText("Handed to your browser's downloads.");
+    return readFileSync((await saved.path())!, "utf8");
+  };
+  const title1 = `<h1 id="title">${BUDGET.title}</h1>`;
+  const title2 = `<h1 id="title">${REVISED_BUDGET.title}</h1>`;
+  expect(await save(BUDGET.title)).toContain(title1);
+  await askInChat(page, ASK_RENAMED);
+  await turnOver(page, "Rookhope");
+  await host.scrollIntoViewIfNeeded();
+  await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
+  // The new version hasn't been saved.
+  await expect(said).toBeEmpty();
+  const saved = await save(RENAMED);
+  expect(saved).toContain(title2);
+  expect(saved).not.toContain(title1);
+});
+
+test("#3866 a revision that changes what was set and then doesn't start leaves the page as the person had it", async ({
+  page,
+}) => {
+  await budgetOn(page, "Swinhope");
+  const { host, title, toggle, left, status } = sheet(page);
+  await askInChat(page, ASK_SPOILED);
+  await turnOver(page, "Swinhope");
+  await host.scrollIntoViewIfNeeded();
+  await expect(status).toHaveText(
+    "The revised page didn't start. This is the last version that worked.",
+    { timeout: 30_000 },
+  );
+  await expect(title).toHaveText(BUDGET.title);
+  await expect(left).toHaveText(BUDGET.left.on);
+  await expect(toggle).toBeChecked();
+  // One that does start still begins with what the person set.
+  await askInChat(page, ASK_AGAIN);
+  await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
+  await expect(left).toHaveText(REVISED_BUDGET.left.on);
+});
+
+test("#3866 a request cancelled while it waits gives its edits back, and a version that then arrives leaves them", async ({
+  page,
+}) => {
+  await budgetOn(page, "Thornley");
+  const { host, title, status } = sheet(page);
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, title, "Shorter, please.");
+  const asked = own.turns.length;
+  await askInChat(page, ASK_AGAIN_SLOWLY);
+  await expect.poll(() => own.turns.length).toBe(asked + 1);
+  await host.getByRole("button", { name: "Apply 1 edit" }).click();
+  await expect(status).toHaveText("Applying 1 edit to this page…");
+  const row = page.getByTestId("shelf-row").filter({ hasText: "Revise “" });
+  await row.getByRole("button", { name: "Cancel" }).click();
+  await expect(row).toHaveCount(0);
+  const apply = host.getByRole("button", { name: "Apply 1 edit" });
+  await expect(apply).toBeEnabled();
+  await letGo();
+  await turnOver(page, "Thornley");
+  await host.scrollIntoViewIfNeeded();
+  await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
+  await expect(status).toBeEmpty();
+  await expect(apply).toBeEnabled();
+  await expect(host.getByRole("button", { name: "Remove edit 1" })).toBeVisible();
+  expect(own.turns.length).toBe(asked + 1);
+});
+
+/**
+ * The page's bridge socket, tapped before it opens: the first request to revise a page is kept
+ * back, and answered as a send whose own answer never came. `arrive` gives it to the host after
+ * all.
+ */
+async function loseFirstApply(page: Page) {
+  let kept: { message: string | Buffer; send: (message: string | Buffer) => void } | null = null;
+  let id: string | undefined;
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const sent = JSON.parse(String(message)) as {
+        id: string;
+        command?: { type: string; text?: string };
+      };
+      if (id !== undefined || !sent.command?.text?.startsWith("Revise “"))
+        return server.send(message);
+      id = sent.id;
+      kept = { message, send: (each) => server.send(each) };
+      const answer = { type: "result", id, ok: false, error: "No answer came.", unanswered: true };
+      ws.send(JSON.stringify(answer));
+    });
+    server.onMessage((message) => {
+      const got = JSON.parse(String(message)) as { type: string; id?: string };
+      if (got.type !== "result" || got.id !== id) ws.send(message);
+    });
+  });
+  return { arrive: () => kept!.send(kept!.message) };
+}
+
+test("#3866 a send never confirmed gives the page back, and once it has arrived it clears only the edit it carried", async ({
+  page,
+}) => {
+  const lost = await loseFirstApply(page);
+  await budgetOn(page, "Wearhead");
+  const { host, title, figure, status } = sheet(page);
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, title, "Shorter, please.");
+  const asked = own.turns.length;
+  await host.getByRole("button", { name: "Apply 1 edit" }).click();
+  // Nothing is held: edits can be added, taken away and applied.
+  await expect(host.getByRole("button", { name: "Remove edit 1" })).toBeVisible();
+  await expect(status).toBeEmpty();
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, figure, "In euros");
+  await expect(host.getByRole("button", { name: "Apply 2 edits" })).toBeEnabled();
+  expect(own.turns.length).toBe(asked);
+
+  next = "revise";
+  lost.arrive();
+  await expect(status).toHaveText("Applying 1 edit to this page…");
+  await letGo();
+  await host.scrollIntoViewIfNeeded();
+  await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
+  await expect(
+    host.getByRole("region", { name: "Pending edits · 1" }).getByRole("listitem"),
+  ).toHaveText(["1The figure “$190 Spent Tools and soil”In euros"]);
+  await expect(host.getByRole("button", { name: "Apply 1 edit" })).toBeEnabled();
+  expect(own.turns.length).toBe(asked + 1);
+});
+
+test("#3866 an edit applied again after a send never confirmed stays the person's when the first one turns out to have arrived", async ({
+  page,
+}) => {
+  const lost = await loseFirstApply(page);
+  await budgetOn(page, "Cowshill");
+  const { host, title, status } = sheet(page);
+  await host.getByRole("button", { name: "Mark an edit" }).click();
+  await markOn(page, title, "Shorter, please.");
+  const asked = own.turns.length;
+  const apply = host.getByRole("button", { name: "Apply 1 edit" });
+  await apply.click();
+  await expect(host.getByRole("button", { name: "Remove edit 1" })).toBeVisible();
+  // Sent again by the person, and the bot answers it with no page.
+  next = "no page";
+  await apply.click();
+  await expect(status).toHaveText("No revised page came back. Your edits are still here.", {
+    timeout: 30_000,
+  });
+  expect(own.turns.length).toBe(asked + 1);
+  next = "revise";
+  lost.arrive();
+  await expect.poll(() => own.turns.length).toBe(asked + 2);
+  await letGo();
+  await host.scrollIntoViewIfNeeded();
+  await expect(title).toHaveText(REVISED_BUDGET.title, { timeout: 30_000 });
+  await turnOver(page, "Cowshill");
+  await expect(
+    host.getByRole("region", { name: "Pending edits · 1" }).getByRole("listitem"),
+  ).toHaveText([`1The heading “${BUDGET.title}”Shorter, please.`]);
+  await expect(apply).toBeEnabled();
 });
 
 /** The part of an element that is really drawn, cut by whatever cuts it; null when none is. */

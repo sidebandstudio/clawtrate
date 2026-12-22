@@ -398,6 +398,12 @@ export type BridgeCommand =
       replyToId?: string;
       quotes?: ReplyQuote[];
       /**
+       * The id its command goes under, chosen by the caller: its row in the outbox has it while it
+       * goes, and the row or message that takes its place keeps it as `idempotencyKey`. On the
+       * engine, and only for a message with no files.
+       */
+      sendId?: string;
+      /**
        * The keys of the tasks the composer's chips link. A host that lets a message's bot read
        * what it links reads them here, never from the text; a gateway ignores them.
        */
@@ -4118,6 +4124,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? { replyToId: id(command.replyToId, "message id") }
           : {}),
         ...(command.quotes !== undefined && { quotes: replyQuotes(command.quotes) }),
+        ...(command.sendId !== undefined && { sendId: id(command.sendId, "send id") }),
         ...linkKeysOf(command.linkKeys),
       };
     }

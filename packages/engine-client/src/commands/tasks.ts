@@ -1,7 +1,7 @@
 // The connection, tasks and chat: each command as the engine's own.
 import { type ReplyQuote, unansweredSend, type QuestionAnswer } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
-import { arrivedSend, type EngineClient } from "../client.ts";
+import { arrivedSend, type EngineClient, type Outgoing } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { NOT_CONNECTED } from "../requests.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
@@ -42,6 +42,7 @@ function send(
   linkKeys?: readonly string[],
   replyTo?: string,
   quotes?: ReplyQuote[],
+  sendId?: string,
 ): Promise<string> {
   const reply = replyTo === undefined ? {} : { replyTo };
   const shown = {
@@ -51,12 +52,13 @@ function send(
     ...(quotes?.length && { quotes }),
     ...(replyTo && { replyToId: replyTo }),
   };
-  return client.sending(taskId, shown, async (outgoing) => {
+  const go = async (outgoing: Outgoing) => {
     const links = await checkedLinks(client, botOf(client, taskId), linkKeys);
     const payload = { taskId, text, ...links, ...reply, ...(quotes?.length && { quotes }) };
     const { made } = await client.command("message.send", payload, outgoing);
     return made[0]!;
-  });
+  };
+  return client.sending(taskId, shown, go, sendId);
 }
 
 /** How many set-up asks with an id each client remembers, as a gateway keeps them. */
@@ -152,6 +154,7 @@ export const TASK_COMMANDS = {
           linkKeys,
           replyToId,
           command.quotes,
+          command.sendId,
         ),
       };
     }

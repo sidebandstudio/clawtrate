@@ -1088,7 +1088,7 @@ export function Composer({
   useImperativeHandle(
     pageRequest,
     () =>
-      async ({ text: words, replyTo }) => {
+      async ({ text: words, replyTo, sendId }) => {
         if (!connected || bot.missingFolder || holding !== null || submitting.current) {
           onNotice({
             title: "Couldn't send these edits.",
@@ -1106,11 +1106,12 @@ export function Composer({
             text: words,
             mode: "auto",
             attachmentIds: [],
+            sendId,
             ...(replyTo === undefined ? {} : { replyToId: replyTo }),
           });
           return { messageId };
         } catch (error) {
-          // Sent, and no answer came: it is in the conversation, on its way.
+          // Sent, and no answer came: its row says so, and it may still turn out to have arrived.
           if (unansweredSend(error)) return { messageId: null };
           onNotice({
             title: "Couldn't send these edits.",

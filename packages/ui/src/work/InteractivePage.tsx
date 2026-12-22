@@ -16,7 +16,13 @@ import { HandedNote, useHandedText } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
-import { forgetPageValues, keepPageValues, pageResult, pageValues } from "./page-values.ts";
+import {
+  forgetPageValues,
+  keepPageValues,
+  pageResult,
+  pageValues,
+  type PageValues,
+} from "./page-values.ts";
 import {
   addDraft,
   clearEdits,
@@ -27,15 +33,16 @@ import {
   editRequest,
   editRunOf,
   editsOf,
-  endEditRun,
   failVersion,
   firstVersion,
-  followEditRun,
+  followEditRuns,
+  heldEdits,
   meetVersions,
   PAGE_EDIT_WORDS,
   pageFiles,
   pickPart,
   removeEdit,
+  settleEditRun,
   startEditRun,
   startVersion,
   useEditsTick,
@@ -50,12 +57,14 @@ import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
 
 /**
  * Sends one message to the bot of the conversation the page is in, as its composer sends one, as a
- * reply to the message `replyTo` names. Null when it didn't go; its message's id once it has, null
- * when no answer said it. Given by the conversation, whose composer it is.
+ * reply to the message `replyTo` names, under the caller's own `sendId` (`sendMessage`). Null when
+ * it didn't go; its message's id once it has, null when no answer said it. Given by the
+ * conversation, whose composer it is.
  */
 export type PageRequest = (request: {
   text: string;
   replyTo?: string;
+  sendId: string;
 }) => Promise<{ messageId: string | null } | null>;
 export const PageRequestContext = createContext<RefObject<PageRequest | null> | null>(null);
 
@@ -93,14 +102,13 @@ export const interactivePage = (file: ChatFile) =>
 // The iframe receives a constant, hash-checked shell. Never interpolate page
 // bytes into srcdoc. Source goes through postMessage to its private worker. `result` names the
 // result whose values the page starts with and keeps (page-values.ts); without it, it keeps none.
-// A version drawn in place of another starts, until it has values of its own, with those of
-// `from`, the result whose frame it replaces. While `marking`, the person's pointer and keys go to
-// marking, not to the page (`onMark`).
+// A version drawn in place of another starts, until it has values of its own, with `start`. While
+// `marking`, the person's pointer and keys go to marking, not to the page (`onMark`).
 export function PageSurface({
   source,
   title,
   result,
-  from,
+  start,
   marking = false,
   pins,
   onClose,
@@ -112,7 +120,7 @@ export function PageSurface({
   source: string;
   title: string;
   result?: string;
-  from?: string;
+  start?: PageValues;
   marking?: boolean;
   pins?: readonly number[];
   onClose: () => void;
@@ -129,12 +137,8 @@ export function PageSurface({
   // Each Try again: a runtime that didn't load is loaded again.
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
-  // Read as this frame is first drawn, while the frame it replaces still holds them: that frame's
-  // values go with it once it is removed (page-values.ts).
   const [carried] = useState(() =>
-    result === undefined || from === undefined || pageValues(result).length > 0
-      ? []
-      : pageValues(from),
+    result === undefined || start === undefined || pageValues(result).length > 0 ? [] : start,
   );
   useLayoutEffect(() => {
     if (result !== undefined && carried.length > 0 && pageValues(result).length === 0)
@@ -314,11 +318,12 @@ export function PageSurface({
   );
 }
 
+/** Save, its state and what it says are of the version drawn, which may not be the row's own file. */
 interface PageTools {
   onStop?: () => void;
-  onSave?: () => void;
-  saving?: boolean;
-  note?: string | null;
+  onSave?: (file: ChatFile) => void;
+  saving?: (file: ChatFile) => boolean;
+  note?: (file: ChatFile) => string | null;
 }
 
 const NO_ITEMS: readonly TranscriptItem[] = [];
@@ -403,23 +408,37 @@ function PageSheet({
   const dialog = useRef<HTMLDialogElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
   // The version drawn is the one asked for once its text is read. Until then the one drawn before
-  // stays, so a revision replaces the page only once it can be drawn, and starts with the values
-  // of the frame it replaces (`before`).
-  const [drawn, setDrawn] = useState<{ file: ChatFile; text: string; before?: string } | null>(() =>
-    read.status === "shown" ? { file, text: read.text } : null,
-  );
+  // stays, so a revision replaces the page only once it can be drawn, and begins with the values
+  // of the frame it replaces (`begun`), read here while that frame still holds them. One that
+  // didn't start may have written over its own: whatever takes its place begins as it did.
+  // `start` is those values until this version starts or is restarted.
+  const [drawn, setDrawn] = useState<{
+    file: ChatFile;
+    text: string;
+    begun?: PageValues;
+    start?: PageValues;
+  } | null>(() => (read.status === "shown" ? { file, text: read.text } : null));
   if (
     read.status === "shown" &&
     (drawn?.file.artifactId !== file.artifactId || drawn.text !== read.text)
   ) {
-    const before =
-      drawn && drawn.file.artifactId !== file.artifactId ? drawn.file.artifactId : drawn?.before;
-    setDrawn({ file, text: read.text, ...(before ? { before } : {}) });
+    const old = drawn?.file.artifactId;
+    if (!old || old === file.artifactId) setDrawn({ ...drawn, file, text: read.text });
+    else {
+      const begun = versionFailed(old) ? drawn.begun : pageValues(pageResult(taskKey, old));
+      setDrawn({ file, text: read.text, ...(begun && { begun, start: begun }) });
+    }
   }
-  const title = titleOf(drawn?.file ?? file);
-  const version = (drawn?.file ?? file).artifactId;
+  const seedUsed = () =>
+    setDrawn((now) => {
+      if (!now?.start) return now;
+      const { start: _used, ...rest } = now;
+      return rest;
+    });
+  const shownFile = drawn?.file ?? file;
+  const title = titleOf(shownFile);
+  const version = shownFile.artifactId;
   const result = version === null ? undefined : pageResult(taskKey, version);
-  const from = drawn?.before === undefined ? undefined : pageResult(taskKey, drawn.before);
   const live = useLiveFrame((visible || expanded) && drawn !== null, expanded, true);
   const inline = useRef<HTMLDivElement>(null);
   const [host] = useState(() =>
@@ -448,8 +467,11 @@ function PageSheet({
   const run = version === null ? null : editRunOf(version);
   const outcome = latest === null ? null : editOutcomeOf(latest);
   // After each draw: a request ends with what the record says and with the version drawn starting.
+  const opened = useRef(false);
   useEffect(() => {
-    if (version !== null && transcript) followEditRun(version, transcript);
+    if (version === null || transcript?.status !== "ready") return;
+    followEditRuns(version, transcript, !opened.current);
+    opened.current = true;
   });
   // Marking ends. A note with words in it stays in its field.
   const markOff = () => {
@@ -462,17 +484,16 @@ function PageSheet({
     const shown = drawn?.file;
     if (!send || !shown || version === null || !transcript) return;
     const text = editRequest(title, edits);
-    const going = startEditRun(version, text, transcript);
+    const going = startEditRun(version, transcript);
     if (!going) return;
     markOff();
-    const sent = await send({ text, ...(shown.messageId ? { replyTo: shown.messageId } : {}) });
-    if (sent) going.messageId = sent.messageId;
-    else endEditRun(going);
+    const replyTo = shown.messageId ? { replyTo: shown.messageId } : {};
+    settleEditRun(going, await send({ text, sendId: going.sendId, ...replyTo }));
   };
   // The edits are on their way until a page that answers them starts, also while it waits for the
   // page to be seen.
   const status = run
-    ? PAGE_EDIT_WORDS.applying(run.notes.size)
+    ? PAGE_EDIT_WORDS.applying(heldEdits(run.version))
     : outcome?.kind === "applied"
       ? PAGE_EDIT_WORDS.applied(outcome.count)
       : outcome
@@ -530,7 +551,7 @@ function PageSheet({
             <div className="interactive-tools">
               <span className="interactive-title">{title}</span>
               <span className="interactive-status" role="status">
-                {tools.note}
+                {tools.note?.(shownFile)}
               </span>
               {tools.onStop && (
                 <button
@@ -547,10 +568,10 @@ function PageSheet({
                 <button
                   type="button"
                   className="icon-button"
-                  aria-label={"Save " + file.name}
+                  aria-label={"Save " + shownFile.name}
                   title="Save HTML"
-                  aria-disabled={tools.saving}
-                  onClick={tools.onSave}
+                  aria-disabled={tools.saving?.(shownFile)}
+                  onClick={() => tools.onSave?.(shownFile)}
                 >
                   <DownloadIcon aria-hidden="true" />
                 </button>
@@ -576,6 +597,7 @@ function PageSheet({
                   title="Restart page"
                   onClick={() => {
                     if (result !== undefined) forgetPageValues(result);
+                    seedUsed();
                     restart((n) => n + 1);
                   }}
                 >
@@ -604,7 +626,7 @@ function PageSheet({
                         title={title}
                         source={drawn.text}
                         {...(result === undefined ? {} : { result })}
-                        {...(from === undefined ? {} : { from })}
+                        {...(drawn.start === undefined ? {} : { start: drawn.start })}
                         marking={marking}
                         pins={[...edits, ...(note ? [note] : [])]
                           .filter((each) => each.on === version)
@@ -629,6 +651,7 @@ function PageSheet({
                           }
                         }}
                         onStarted={() => {
+                          seedUsed();
                           if (version !== null) startVersion(version);
                         }}
                         onFailed={() => {

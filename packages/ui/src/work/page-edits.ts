@@ -8,12 +8,13 @@
 // the version it was written on, the only one its part can be pointed out in: on another, the same
 // part may be gone, or be something else.
 //
-// What became of a request is read from the conversation's record (`followEditRun`). Its notes
+// What became of a request is read from the conversation's record (`followEditRuns`). Its notes
 // are held as sent until then: gone once a page that answers it starts, back in the list otherwise.
 
 import {
   activeRun,
   isActive,
+  randomId,
   type ChatFile,
   type Transcript,
   type TranscriptItem,
@@ -225,16 +226,22 @@ export function versionsOf(files: readonly ChatFile[], first: string): ChatFile[
   return files.filter((file) => firstVersion(files, file.artifactId!) === first);
 }
 
-/** A request on its way: the version it was sent from and the notes it holds. */
+/** A request sent: the version it was sent from and the notes it carries. */
 export type EditRun = {
   version: string;
-  notes: ReadonlySet<number>;
-  text: string;
-  /** The messages and page versions that were there before the bot was given it. */
-  known: Set<string>;
-  /** The message's id, once the send has said it. */
+  notes: Set<number>;
+  /** The id it was sent under: its row's while it goes, and its message's `idempotencyKey`. */
+  sendId: string;
+  /** Its message's own id, once the send or the record has said it. */
   messageId: string | null;
-  /** It has been seen in the conversation. */
+  /**
+   * Its notes are held as sent. Not while its send was never confirmed: the person has them back,
+   * and it is only followed, in case it turns out to have arrived.
+   */
+  held: boolean;
+  /** The page's versions from before the bot was given it. */
+  before: Set<string>;
+  /** Its row or its message has been seen in the conversation. */
   seen: boolean;
 };
 
@@ -243,85 +250,132 @@ let runs: readonly EditRun[] = [];
 export type EditOutcome = { kind: "applied" | "no-page"; count: number };
 const outcomes = new Map<string, EditOutcome>();
 
-/** The request on its way for the page `version` is of. */
-export const editRunOf = (version: string) =>
-  runs.find((run) => samePage(run.version, version)) ?? null;
+const runsOf = (version: string) => runs.filter((run) => samePage(run.version, version));
+/** The request whose notes are held for the page `version` is of. */
+export const editRunOf = (version: string) => runsOf(version).find((run) => run.held) ?? null;
+/** How many of the page's notes are held as sent. */
+export const heldEdits = (version: string) => {
+  const held = runsOf(version).filter((run) => run.held);
+  return listed.filter((note) => held.some((run) => run.notes.has(note.id))).length;
+};
 /** What became of the last request, while `latest` is still the page's latest version. */
 export const editOutcomeOf = (latest: string) => outcomes.get(latest) ?? null;
 
-type Conversation = Pick<Transcript, "status" | "items" | "outbox" | "runs" | "hasMore">;
+type Conversation = Pick<Transcript, "status" | "items" | "outbox" | "runs">;
 const versionsIn = (items: readonly TranscriptItem[], page: string) =>
   pageFiles(items)
     .map((file) => file.artifactId!)
     .filter((version) => samePage(version, page));
 
 /**
- * Holds every note listed on the page as sent from `version`, as `text`. Null when there are none,
- * or a request for the page is already on its way.
+ * Holds every note listed on the page as sent from `version`. Null when there are none, or others
+ * are held already.
  */
 export function startEditRun(
   version: string,
-  text: string,
-  { items, outbox }: Pick<Conversation, "items" | "outbox">,
+  { items }: Pick<Conversation, "items">,
 ): EditRun | null {
   const notes = new Set(editsOf(version).map((note) => note.id));
   if (notes.size === 0 || editRunOf(version)) return null;
   const versions = versionsIn(items, version);
-  const known = new Set([...items, ...outbox].map((each) => each.id).concat(versions));
-  const run: EditRun = { version, notes, text, known, messageId: null, seen: false };
+  const run: EditRun = {
+    version,
+    notes,
+    sendId: randomId(),
+    messageId: null,
+    held: true,
+    before: new Set(versions),
+    seen: false,
+  };
   runs = [...runs, run];
   outcomes.delete(versions.at(-1) ?? version);
   tell();
   return run;
 }
 
+/**
+ * What the send said: null when it didn't go, its message's id, or a null id when no answer came.
+ * Sent again, a note is this request's: an earlier one that turns out to have arrived leaves it.
+ */
+export function settleEditRun(run: EditRun, sent: { messageId: string | null } | null) {
+  if (sent === null) return endEditRun(run);
+  for (const other of runs)
+    if (other !== run) for (const note of run.notes) other.notes.delete(note);
+  runs = runs.filter((other) => other === run || other.notes.size > 0);
+  if (run.messageId === null) {
+    run.messageId = sent.messageId;
+    run.held = sent.messageId !== null;
+  }
+  tell();
+}
+
 /** The request is over: its notes are listed again, unless it was applied. */
 export function endEditRun(run: EditRun, outcome?: { kind: EditOutcome["kind"]; latest: string }) {
   if (!runs.includes(run)) return;
   runs = runs.filter((each) => each !== run);
-  if (outcome?.kind === "applied") listed = listed.filter((note) => !run.notes.has(note.id));
-  if (outcome) outcomes.set(outcome.latest, { kind: outcome.kind, count: run.notes.size });
+  // A note on its way again in another request is that one's.
+  const own = ({ id }: MarkedEdit) =>
+    run.notes.has(id) && !runs.some((other) => other.notes.has(id));
+  const count = listed.filter(own).length;
+  if (outcome?.kind === "applied") listed = listed.filter((note) => !own(note));
+  if (outcome && count > 0) outcomes.set(outcome.latest, { kind: outcome.kind, count });
   tell();
 }
 
-const wordsOf = (item: TranscriptItem) =>
-  item.blocks.map((block) => (block.kind === "text" ? block.text : "")).join("");
+function hold(run: EditRun, held: boolean) {
+  if (run.held === held) return;
+  run.held = held;
+  tell();
+}
 
 /**
- * Follows the page's request in the conversation's record, `shown` the version drawn. It is
- * applied once a page that answers it, or one after that, has started. The bot's turn ending with
- * no page that starts, or the request taken back before the bot had it, gives its notes back. A
- * version made for anything else, such as by the turn before it, answers nothing.
+ * Follows the page's requests in the conversation's record, `shown` the version drawn. `reopened`:
+ * the conversation was opened again since they were sent.
  */
-export function followEditRun(shown: string, conversation: Conversation) {
-  const run = editRunOf(shown);
+export function followEditRuns(shown: string, conversation: Conversation, reopened = false) {
+  if (conversation.status !== "ready") return;
+  for (const run of runsOf(shown)) follow(run, shown, conversation, reopened);
+}
+
+/**
+ * One request, known by its ids and never by its words. It is applied once a page that answers it,
+ * or one after that, has started: a page from a turn its own message began or joined, never a
+ * version made for anything else. Its turn ending with no page that starts gives its notes back,
+ * and so does its message being neither waiting nor in the record: taken back before the bot had
+ * it, or, in a long conversation opened much later, further back than what is loaded.
+ */
+function follow(run: EditRun, shown: string, conversation: Conversation, reopened: boolean) {
   const { items, outbox } = conversation;
-  if (!run || conversation.status !== "ready") return;
   const versions = versionsIn(items, shown);
-  const names = (id: string, text: string) =>
-    id === run.messageId || (text === run.text && !run.known.has(id));
-  const at = items.findIndex((item) => item.role === "user" && names(item.id, wordsOf(item)));
+  const names = (id: string, key: string | undefined) => id === run.messageId || key === run.sendId;
+  const row = outbox.find((each) => each.id === run.sendId || names(each.id, each.idempotencyKey));
+  const at = items.findIndex((item) => item.role === "user" && names(item.id, item.idempotencyKey));
   const asked = items[at];
-  if (outbox.some((each) => names(each.id, each.text)) || asked?.steerWaiting) {
+  if (row || asked) run.seen = true;
+  if (row?.unanswered) return hold(run, false);
+  if (row || asked?.steerWaiting) {
     // The bot hasn't been given it: no page so far answers it.
-    run.seen = true;
-    for (const version of versions) run.known.add(version);
+    for (const version of versions) run.before.add(version);
+    return hold(run, true);
+  }
+  if (!asked) {
+    if (run.held && (run.seen || (reopened && run.messageId !== null))) endEditRun(run);
     return;
   }
-  if (asked) run.seen = true;
-  else if (!run.seen) return;
-  else if (!conversation.hasMore) return endEditRun(run);
+  run.messageId = asked.id;
 
   const after = items.slice(at + 1);
-  // The turns that answer it: its own, or the one it joined.
-  const joined = asked?.steered ? after.find((item) => item.runId)?.runId : undefined;
+  // The turns that answer it: its own, or the one it joined, which had begun by then.
+  const joined = asked.steered ? after.find((item) => item.runId)?.runId : undefined;
   const turns = conversation.runs.filter((turn) =>
-    joined === undefined ? asked && turn.anchorItemId === asked.id : turn.id === joined,
+    asked.steered
+      ? turn.id === joined && !((turn.startedAt ?? 0) > (asked.timestamp ?? Infinity))
+      : turn.anchorItemId === asked.id,
   );
   const answers = versionsIn(
-    after.filter(({ runId }) => !turns.length || !runId || turns.some((turn) => turn.id === runId)),
+    after.filter(({ runId }) => turns.some((turn) => turn.id === runId)),
     shown,
-  ).filter((version) => !run.known.has(version));
+  ).filter((version) => !run.before.has(version));
   const drawable = answers.filter((version) => !failed.has(version));
   const latest = versions.at(-1) ?? shown;
   if (
@@ -333,7 +387,8 @@ export function followEditRun(shown: string, conversation: Conversation) {
     ? !turns.some((turn) => isActive(turn.state))
     : activeRun(conversation as Transcript) === undefined;
   if (over && drawable.length === 0)
-    endEditRun(run, answers.length > 0 ? undefined : { kind: "no-page", latest });
+    return endEditRun(run, answers.length > 0 ? undefined : { kind: "no-page", latest });
+  hold(run, true);
 }
 
 /** Versions that started, and versions that stopped before they started, here, in this window. */

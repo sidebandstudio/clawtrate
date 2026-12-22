@@ -204,7 +204,10 @@ const BUDGET_WORDS = "Here is the budget. The switch counts the deposit the hall
 /** What the bot answers edits sent on the budget: its revision, a reply with none, or a revision that doesn't start. */
 export type BudgetAnswer = "revised" | "no-page" | "failed";
 
-function rows(scene: BotPageScene, start: number, edits?: { text: string; answer: BudgetAnswer }) {
+/** Edits sent on the budget, as the bot is given them: `key`, the id they were sent under. */
+type BudgetEdits = { text: string; answer: BudgetAnswer; key?: string };
+
+function rows(scene: BotPageScene, start: number, edits?: BudgetEdits) {
   const meta = (key: string, runId: string | null, seq: number) => ({
     id: key,
     seq,
@@ -214,7 +217,7 @@ function rows(scene: BotPageScene, start: number, edits?: { text: string; answer
     seq: number,
     at: number,
     content: string,
-    reply?: { id: string; text: string; from: string },
+    reply?: { id: string; text: string; from: string; key?: string },
   ) => ({
     role: "user",
     content,
@@ -222,7 +225,11 @@ function rows(scene: BotPageScene, start: number, edits?: { text: string; answer
     __openclaw: {
       ...meta(`row-${seq}`, null, seq),
       ...(reply
-        ? { replyToId: reply.id, replyToPreview: { text: reply.text, senderLabel: reply.from } }
+        ? {
+            replyToId: reply.id,
+            replyToPreview: { text: reply.text, senderLabel: reply.from },
+            ...(reply.key && { idempotencyKey: reply.key }),
+          }
         : {}),
     },
   });
@@ -259,7 +266,12 @@ function rows(scene: BotPageScene, start: number, edits?: { text: string; answer
       ask(1, 0, "What's left in the garden club budget? Show it with and without the deposit."),
       answer(2, 3, [{ type: "text", text: BUDGET_WORDS }, attachment(42)]),
       // The edits go as a reply to the page's message, which the engine previews by its words.
-      ask(3, 60, edits.text, { id: "row-2", text: BUDGET_WORDS, from: "Otto" }),
+      ask(3, 60, edits.text, {
+        id: "row-2",
+        text: BUDGET_WORDS,
+        from: "Otto",
+        ...(edits.key && { key: edits.key }),
+      }),
       answer(
         4,
         70,
@@ -376,8 +388,12 @@ export function answerBudgetEdits(
   now: number,
 ): ClawtrateState {
   const transcript = state.transcripts[OPEN_TASK]!;
-  const text = transcript.outbox.at(-1)?.text ?? "";
-  const history = rows("page-budget", now - 20 * 60 * SECOND, { text, answer });
+  const sent = transcript.outbox.at(-1);
+  const history = rows("page-budget", now - 20 * 60 * SECOND, {
+    text: sent?.text ?? "",
+    answer,
+    ...(sent && { key: sent.id }),
+  });
   const ctx: EngineContext = { sessionKey: OPEN_TASK, now, raw: new RawTable() };
   return {
     ...state,
