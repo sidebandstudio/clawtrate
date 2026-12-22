@@ -449,6 +449,11 @@ export type BotBinding = {
   accountMissing: boolean;
   /** Its effort, `thinkingDefault`, when the bot sets one. */
   effort: string | null;
+  /**
+   * On the engine, the levels its model offers now, by its own subscription's list where that has
+   * one; absent where no list of its agent's is known.
+   */
+  levels?: string[];
   /** Its fast mode, `fastModeDefault`, when the bot sets one. */
   fast?: FastMode | null;
   order: StoredOrder | null;

@@ -1431,7 +1431,8 @@ export type EngineLine =
    * it had or the effort menu showed then (`from`) to `to`, or turned its own fast mode off
    * (`fast`, with neither); `undoRunSetting` naming `changeId` puts back what was there. `undone`
    * once the record says so: `from` is then the level that applies since, left out where its model
-   * offers none.
+   * offers none. `back` is the level Undo sets, left out where none was set: the engine refuses one
+   * the bot's model doesn't offer (`BotBinding`'s `levels`).
    */
   | {
       kind: "run-setting-changed";
@@ -1440,6 +1441,7 @@ export type EngineLine =
       setting: "effort" | "fast";
       from?: string;
       to?: string;
+      back?: string;
       undone: boolean;
     };
 

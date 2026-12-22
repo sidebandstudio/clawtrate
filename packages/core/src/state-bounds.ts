@@ -1092,6 +1092,7 @@ const engineLine = union<EngineLine, "kind">("kind")({
     setting: ENUM,
     from: LINE_EFFORT,
     to: LINE_EFFORT,
+    back: LINE_EFFORT,
     undone: FLAG,
   }),
 });
@@ -1925,6 +1926,7 @@ const binding = object<BotBinding>()({
   suffixLost: FLAG,
   accountMissing: FLAG,
   effort: ENUM,
+  levels: list(MAX_EFFORT_LEVELS, LINE_EFFORT),
   fast: ENUM,
   order: storedOrder,
   evidence: lockEvidence,
