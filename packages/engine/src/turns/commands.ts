@@ -1814,11 +1814,13 @@ const RUNNER: Record<string, Decider> = {
     const request = requestOf(state, command);
     const answer = request?.answer as Answer | null | undefined;
     if (request?.status !== "answered" || answer == null) return NOTHING;
-    // The answer stays as it was taken; a bot that can't run now is given no turn for it, and
-    // nothing is sent again.
+    // The answer stays as it was taken; a bot that can't run now, or an archived task, is given no
+    // turn for it, and nothing is sent again.
     if (
       request.kind === "question" &&
-      (whyTaskNotRunnable(state, request) !== undefined || leftItsMachine(state, request.turnId))
+      (state.task(request.taskId)?.archivedAt !== null ||
+        whyTaskNotRunnable(state, request) !== undefined ||
+        leftItsMachine(state, request.turnId))
     ) {
       return NOTHING;
     }

@@ -343,6 +343,64 @@ describe("archiving and deleting", () => {
     });
   });
 
+  it.each([
+    ["", false],
+    [", the engine restarting in between", true],
+  ])(
+    "#4311: an answer the stopped turn never took starts nothing once its task is archived, a restore included%s",
+    (_, restarts) => {
+      const path = recordPath();
+      let record = testRecord(path);
+      const taskId = newTask(record);
+      const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+      run(record, "turn.begin", { turnId, canSteer: false });
+      run(record, "turn.request", {
+        turnId,
+        requestId: "q1",
+        kind: "question",
+        prompt: "Which one?",
+        options: [],
+        status: "open",
+      });
+      run(record, "request.answer", { turnId, requestId: "q1", answer: { text: "The blue one" } });
+      // Archived with Stop before the agent took the answer: the turn ends, and the answer has
+      // nowhere to go.
+      run(record, "task.archive", { taskId, stop: true });
+      run(record, "turn.end", { turnId, status: "stopped" });
+      if (restarts) {
+        record.close();
+        record = testRecord(path);
+      }
+      expect(run(record, "request.forward", { turnId, requestId: "q1" }).events).toEqual([]);
+      run(record, "task.restore", { taskId });
+      const shown = record.snapshot(taskId);
+      expect(shown.turns.map((turn) => turn.status)).toEqual(["stopped"]);
+      // The answer stays where it was given, on its question and in the chat, once.
+      expect(shown.requests).toMatchObject([{ id: "q1", status: "answered" }]);
+      expect(shown.messages.map((message) => message.text)).toEqual(["Hi", "The blue one"]);
+    },
+  );
+
+  it("#4311: an answer the stopped turn never took starts nothing once its task is deleted", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.request", {
+      turnId,
+      requestId: "q1",
+      kind: "question",
+      prompt: "Which one?",
+      options: [],
+      status: "open",
+    });
+    run(record, "request.answer", { turnId, requestId: "q1", answer: { text: "The blue one" } });
+    run(record, "task.delete", { taskId });
+    run(record, "turn.end", { turnId, status: "stopped" });
+    expect(run(record, "request.forward", { turnId, requestId: "q1" }).events).toEqual([]);
+    expect(record.view((state) => state.task(taskId))).toBeUndefined();
+  });
+
   it("deletes the task and everything of it, stopping its turn first", async () => {
     const path = recordPath();
     const record = testRecord(path, { newId: () => `id-${++commands}` });
