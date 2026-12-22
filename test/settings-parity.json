@@ -5,6 +5,8 @@
     "findAccounts": "list_subscriptions",
     "refreshAccounts": "refresh_models",
     "refreshModels": "refresh_models",
+    "setBotEffort": "set_effort",
+    "setBotFastMode": "set_fast_mode",
     "setBotJob": "set_job",
     "setBotModel": "set_bot_model",
     "setBotPermissions": "set_asking",
@@ -58,8 +60,6 @@
     "setAccountLabel",
     "setBotClosedTo",
     "setBotComputer",
-    "setBotEffort",
-    "setBotFastMode",
     "setBotRules",
     "setBotUsesProfile",
     "setNewBotsStart",
@@ -77,6 +77,7 @@
     "importPreview",
     "importResult",
     "listAskableSubscriptions",
+    "listBotReferences",
     "listBotSkills",
     "listMemory",
     "listMemoryItems",
@@ -86,6 +87,7 @@
     "readBotExport",
     "readBotInstructions",
     "readBotJob",
+    "readBotReference",
     "readBotSkill",
     "readGoogleActivity",
     "readMemory",
@@ -93,7 +95,13 @@
     "readWorkCounts",
     "stopAskingAgent"
   ],
-  "person": ["sendAgentSignInCode", "setGoogleAccess", "undoBotName"],
+  "person": [
+    "addBotReference",
+    "removeBotReference",
+    "sendAgentSignInCode",
+    "setGoogleAccess",
+    "undoBotName"
+  ],
   "gateway": [
     "allowBotModel",
     "answerSignIn",

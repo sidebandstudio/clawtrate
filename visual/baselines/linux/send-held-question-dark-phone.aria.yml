@@ -74,6 +74,10 @@
     - group: 2 actions · 1 unknown
     - group "You":
       - paragraph: Can you check the backup log from last night too?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
     - 'region "Otto asks: Which old backups should I keep?"':
       - heading "Which old backups should I keep?" [level=2]
       - button "Dismiss Otto's question"

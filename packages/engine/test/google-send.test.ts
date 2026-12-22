@@ -14,6 +14,7 @@ import {
   createBotResolver,
   createToolEndpoint,
   createTurnRunner,
+  DEVICE_SESSION_TTL_MS,
   ENGINE_PROTOCOL,
   Live,
   TOOLS_RULES,
@@ -54,7 +55,12 @@ const STUDIO = "studio";
  * An engine with a stand-in Google, one bot ("ada") and its account connected by the owner. `use`
  * may stand between the bot's tools and the account.
  */
-async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
+async function setup(
+  options: {
+    use?: (use: GoogleUse) => GoogleUse;
+    away?: "connection.connect" | "connection.finish";
+  } = {},
+) {
   const remote = await googleServer();
   onTestFinished(remote.close);
   const path = recordPath();
@@ -70,6 +76,15 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
   });
   const accounts = googleAccounts(record, { ...remote.google, groups: ["mail"] });
   onTestFinished(accounts.close);
+  if (options.away) {
+    // Only the first sign-in lacks this evidence. Later local sign-ins cannot change its person.
+    const kind = options.away;
+    const call = accounts.callers[kind]!;
+    accounts.callers[kind] = (payload, signal) => {
+      accounts.callers[kind] = call;
+      return call(payload, signal);
+    };
+  }
   const google = options.use ? options.use(accounts.use!) : accounts.use!;
   const endpoint = createToolEndpoint({ record, botsRoot: root, home, clock, google });
   onTestFinished(() => endpoint.close());
@@ -141,10 +156,10 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
       ]),
     });
   };
-  const grant = (mode: string, capability = "send") =>
+  const grant = (mode: string, capability = "send", botId = "ada", connectionId = desk) =>
     commit("grant.set", {
-      connectionId: desk,
-      botId: "ada",
+      connectionId,
+      botId,
       capability,
       mode,
       reviewed: record.shell().sequence,
@@ -159,8 +174,8 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
   };
 
   /** A task of the bot with a turn running, and an MCP client of its session. */
-  const working = async () => {
-    const taskId = String(commit("task.create", { botId: "ada" }).events[0]?.taskId);
+  const working = async (botId = "ada") => {
+    const taskId = String(commit("task.create", { botId }).events[0]?.taskId);
     const began = until(record, (event) => event.kind === "turn.began" && event.taskId === taskId);
     sessionToken = undefined;
     commit("message.send", { taskId, text: "Hello" });
@@ -191,11 +206,11 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
    * approval in the test's hands: what it tells the bot is read even when its turn was stopped.
    */
   const tool = sendGmail(google);
-  const direct = (taskId: string, args: Frame) => {
+  const direct = (taskId: string, args: Frame, botId = "ada") => {
     const end = new AbortController();
     let learn = (_answer: { optionId: string } | undefined) => {};
     const context = {
-      botId: "ada",
+      botId,
       taskId,
       record,
       signal: end.signal,
@@ -218,8 +233,12 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
       requestId,
       reply,
       end: () => end.abort(),
-      /** The approval as the record takes it, before the call learns of it. */
-      approve: () => commit("mail.state", { turnId, requestId, state: "sending" }),
+      /** The owner's approval, before the call learns of it. */
+      approve: () => {
+        const { receipt } = commit("mail.state", { turnId, requestId, state: "sending" });
+        expect(receipt.status).toBe("accepted");
+        record.pendingMail.get(requestId)!.approvedBy = "owner";
+      },
       learn: () => learn({ optionId: "send" }),
     };
   };
@@ -237,8 +256,8 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
   const mailOf = (taskId: string, requestId: string): MailSend | undefined =>
     record.snapshot(taskId).requests.find((each) => each.id === requestId)?.action?.mail;
   /** Each send attempt on the account, oldest first: bot, capability, outcome and count. */
-  const history = () => {
-    const read = record.readers()["connection.log"]!({ connectionId: desk }) as {
+  const history = (connectionId = desk) => {
+    const read = record.readers()["connection.log"]!({ connectionId }) as {
       value: { entries: { capability: string; outcome: string; count: number }[] };
     };
     return read.value.entries
@@ -255,8 +274,13 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
   };
   /** The command a client sends to answer a card, on `peer`'s socket; its result frame. */
   let sent = 0;
-  const answer = async (peer: Peer, kind: string, request: StoredEvent, payload: Frame = {}) => {
-    const id = `answer-${++sent}`;
+  const answer = async (
+    peer: Peer,
+    kind: string,
+    request: StoredEvent,
+    payload: Frame = {},
+    id = `answer-${++sent}`,
+  ) => {
     const { turnId, requestId } = request.payload;
     peer.send({ t: "command", id, kind, payload: { turnId, requestId, ...payload } });
     for (;;) {
@@ -270,6 +294,18 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
   ) => answer(me, "request.answer", request, { answer: { optionId: "send" }, digest });
   const release = () => {
     for (const resolve of held.splice(0)) resolve();
+  };
+  /** The owner's Disconnect question on an account, on `on`, and its answer on the same socket. */
+  const question = async (connectionId = desk, on: { call: typeof engine.call } = engine) => {
+    const reviewed = record.shell().sequence;
+    const { confirmation, waiting } = (await on.call("connection.disconnect.ask", {
+      connectionId,
+      reviewed,
+      action: "disconnect",
+    })) as { confirmation: string; waiting: number };
+    const confirm = () =>
+      on.call("connection.disconnect", { connectionId, reviewed, confirmation, confirmed: true });
+    return { waiting, confirm };
   };
   /** Another computer or a phone, paired by a code the owner made: every scope a device gets. */
   let codes = 0;
@@ -288,9 +324,39 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
     });
     return device;
   };
+  const phone = async () => {
+    const before = new Set(
+      record
+        .deviceRows()
+        .all()
+        .map((row) => row.id),
+    );
+    const peer = await pair("Phone");
+    const deviceId = record
+      .deviceRows()
+      .all()
+      .find((row) => !before.has(row.id))!.id;
+    const mark = (ownerDevice: boolean) =>
+      engine.call("device.owner.set", { deviceId, ownerDevice });
+    const revoke = () => engine.call("device.revoke", { deviceId });
+    const approve = (request: StoredEvent, more: Frame = {}, id?: string) =>
+      answer(
+        peer,
+        "request.answer",
+        request,
+        {
+          answer: { optionId: "send" },
+          digest: (request.payload.action as { mail: MailSend }).mail.digest,
+          ...more,
+        },
+        id,
+      );
+    return { peer, deviceId, mark, revoke, approve };
+  };
   return {
     ...remote,
     path,
+    clock,
     record,
     server,
     me,
@@ -307,12 +373,202 @@ async function setup(options: { use?: (use: GoogleUse) => GoogleUse } = {}) {
     answer,
     send,
     release,
+    question,
     pair,
+    phone,
+    engine,
     worker,
   };
 }
 
 const raw = (text: string) => Buffer.from(text, "base64url").toString("utf8");
+
+const note = { to: ["ferry@example.com"], subject: "Hours", body: "Open at noon." };
+
+it("#4146: an email marked as sending without an approver never goes to Gmail", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId } = await s.working();
+  const asked = s.direct(taskId, note);
+  const { turnId, requestId } = asked;
+  const { receipt } = s.commit("mail.state", { turnId, requestId, state: "sending" });
+  expect(receipt.status).toBe("accepted");
+  expect(s.record.pendingMail.get(requestId)?.approvedBy).toBeUndefined();
+  asked.learn();
+  expect(await asked.reply).toEqual(HALTED);
+  expect(s.mailOf(taskId, requestId)?.state).toBe("not-sent");
+  expect(s.fake.sent).toHaveLength(0);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "failed", count: 0 }]);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+it("#4146: a different account taking the same address never transfers approval or its log", async () => {
+  const s = await setup({ away: "connection.connect" });
+  s.grant("ask");
+  const mine = await s.phone();
+  await mine.mark(true);
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  await s.rename("renamed@example.com");
+  s.fake.address = DESK;
+  s.fake.subject = randomUUID();
+  await signInGoogle(
+    s.engine,
+    { kind: "connection.connect", groups: ["mail"] },
+    { remote: false },
+    new AbortController().signal,
+    s.browser,
+  );
+  const second = s.record.view((view) => view.connectionFor(DESK))!.id;
+  expect(second).not.toBe(s.desk);
+  expect(s.record.view((view) => view.connectedHere(second))).toBe(true);
+  expect(s.record.view((view) => view.connectedHere(s.desk))).toBe(false);
+  expect(await mine.approve(request, { connectionId: second })).toMatchObject({ ok: false });
+  expect(
+    await s.answer(s.me, "request.answer", request, { answer: { optionId: "decline" } }),
+  ).toMatchObject({ ok: true });
+  await reply;
+  expect(s.fake.sent).toHaveLength(0);
+  expect(s.history().map((row) => row.outcome)).toEqual(["denied", "blocked"]);
+  expect(s.history(second)).toEqual([]);
+});
+
+it("#4146: two phones named alike can approve only while marked as the connector’s own", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const mine = await s.phone();
+  const other = await s.phone();
+  await other.mark(true);
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  await other.mark(false);
+  await mine.mark(true);
+  for (const extra of [
+    {},
+    { localOwner: true, ownerDevice: true, deviceId: mine.deviceId, scopes: ["owner", "operate"] },
+  ]) {
+    expect(await other.approve(request, extra)).toMatchObject({ ok: false });
+  }
+  expect(await mine.approve(request, { digest: "0".repeat(64) })).toMatchObject({ ok: false });
+  expect(s.fake.sent).toHaveLength(0);
+  expect(await mine.approve(request)).toMatchObject({ ok: true });
+  expect((await reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
+  expect(s.history().map((row) => row.outcome)).toEqual(["ok", "blocked"]);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+it("#4146: two personal devices sending together approve only the newer exact message once", async () => {
+  const s = await setup();
+  s.grant("ask");
+  const a = await s.phone();
+  const b = await s.phone();
+  await a.mark(true);
+  await b.mark(true);
+  const { taskId, call } = await s.working();
+  const first = s.asked(taskId);
+  const old = call(note);
+  const replaced = await first;
+  const opened = s.asked(taskId);
+  const reply = call({ ...note, subject: "Tomorrow" });
+  const request = await opened;
+  expect((await old).error).toBe(true);
+  expect(await a.approve(replaced)).toMatchObject({ ok: false });
+  const results = await Promise.all([a.approve(request), b.approve(request)]);
+  expect(results.filter((frame) => frame.ok)).toHaveLength(1);
+  expect((await reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
+  expect(raw(s.fake.sent[0]!)).toContain("Subject: Tomorrow\r\n");
+  expect(s.history().map((row) => row.outcome)).toEqual(["denied", "ok"]);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+for (const change of ["unmark", "mark again", "revoke", "sharing turned off", "expiry"]) {
+  it(`#4146: ${change} after a phone approves and before dispatch stops the email`, async () => {
+    const held = heldSignIn("after");
+    const s = await setup({ use: held.use });
+    s.grant("ask");
+    const phone = await s.phone();
+    await phone.mark(true);
+    const { taskId, call } = await s.working();
+    const opened = s.asked(taskId);
+    const reply = call(note);
+    const request = await opened;
+    expect(await phone.approve(request)).toMatchObject({ ok: true });
+    await held.reading;
+    try {
+      if (change === "revoke") await phone.revoke();
+      else if (change === "sharing turned off") await s.engine.call("sharing.off", {});
+      else if (change === "expiry") s.clock.jump(DEVICE_SESSION_TTL_MS + 1);
+      else {
+        await phone.mark(false);
+        if (change === "mark again") await phone.mark(true);
+      }
+    } finally {
+      held.release();
+    }
+    expect(await reply).toEqual(HALTED);
+    expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("not-sent");
+    expect(s.history()).toEqual([{ capability: "send", outcome: "failed", count: 0 }]);
+    expect(s.fake.sent).toHaveLength(0);
+    expect(s.record.pendingMail.size).toBe(0);
+  });
+}
+
+it("#4146: repeating the winning phone's Send gives no second approval and removal still stops it", async () => {
+  const held = heldSignIn("after");
+  const s = await setup({ use: held.use });
+  s.grant("ask");
+  const phone = await s.phone();
+  await phone.mark(true);
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  const first = await phone.approve(request);
+  expect(first).toMatchObject({ ok: true, committed: true });
+  await held.reading;
+  try {
+    const id = String(request.payload.requestId);
+    const check = s.record.pendingMail.get(id)?.approvedBy;
+    expect(check).toBeTypeOf("function");
+    const again = await phone.approve(request, {}, String(first.id));
+    expect(again).toEqual({ ...first, committed: false });
+    expect(s.record.pendingMail.get(id)?.approvedBy).toBe(check);
+    await phone.revoke();
+  } finally {
+    held.release();
+  }
+  expect(await reply).toEqual(HALTED);
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("not-sent");
+  expect(s.history()).toEqual([{ capability: "send", outcome: "failed", count: 0 }]);
+  expect(s.fake.sent).toHaveLength(0);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+for (const away of ["connection.connect", "connection.finish"] as const) {
+  it(`#4146: without the local owner at ${away} a reconnect still leaves Send on the computer`, async () => {
+    const s = await setup({ away });
+    s.grant("ask");
+    const mine = await s.phone();
+    await mine.mark(true);
+    await s.rename(DESK);
+    expect(s.record.view((view) => view.connectedHere(s.desk))).toBe(false);
+    const { taskId, call } = await s.working();
+    const opened = s.asked(taskId);
+    const reply = call(note);
+    const request = await opened;
+    expect(await mine.approve(request)).toMatchObject({ ok: false });
+    expect(await s.send(request)).toMatchObject({ ok: true });
+    expect((await reply).error).toBe(false);
+    expect(s.fake.sent).toHaveLength(1);
+    expect(s.history().map((row) => row.outcome)).toEqual(["ok", "blocked"]);
+  });
+}
 
 it("#4108: the email shows whole in one card, and Send sends that exact email once, Sent only on Gmail's receipt", async () => {
   const s = await setup();
@@ -1161,4 +1417,370 @@ it("#4108: an app that doesn't read emails is sent the request without the email
     options: [{ id: "decline", label: "Don't send" }],
     action: { kind: "access" },
   });
+});
+
+const HARBOUR = "harbour@example.com";
+const disconnected = {
+  text: `The owner disconnected ${DESK}, so this email was not sent.`,
+  error: true,
+};
+
+/** Another account the owner connects on the same computer. */
+async function another(s: Awaited<ReturnType<typeof setup>>) {
+  s.fake.address = HARBOUR;
+  s.fake.subject = randomUUID();
+  await signInGoogle(
+    s.engine,
+    { kind: "connection.connect", groups: ["mail"] },
+    { remote: false },
+    new AbortController().signal,
+    s.browser,
+  );
+  return s.record.view((view) => view.connectionFor(HARBOUR))!.id;
+}
+
+/** A second owner socket on the engine's computer, with its own calls. */
+async function ownerCalls(port: number) {
+  const peer = await owner(port);
+  let n = 0;
+  return {
+    async call(kind: string, payload: Frame) {
+      const id = `other-${++n}`;
+      peer.send({ t: "call", kind, payload, id });
+      for (;;) {
+        const answer = await peer.next();
+        if (answer.id !== id) continue;
+        if (!answer.ok) throw new Error(String(answer.reason));
+        return answer.value;
+      }
+    },
+  };
+}
+
+it("#4018: a confirmed Disconnect closes every email waiting on the account, for each bot, and leaves another account's", async () => {
+  const s = await setup();
+  const made = s.commit("bot.create", { name: "Brook", job: "", agent: "codex" });
+  const brook = made.receipt.made[0]!;
+  await s.worker.drain();
+  const harbour = await another(s);
+  expect(s.grant("ask").status).toBe("accepted");
+  expect(s.grant("ask", "send", brook).status).toBe("accepted");
+  expect(s.grant("ask", "send", "ada", harbour).status).toBe("accepted");
+  const opening = async (task: Awaited<ReturnType<typeof s.working>>, args: Frame = note) => {
+    const opened = s.asked(task.taskId);
+    const reply = task.call(args);
+    return { taskId: task.taskId, reply, request: await opened };
+  };
+  const first = await opening(await s.working());
+  const second = await opening(await s.working(brook));
+  const asked = await s.question();
+  expect(asked.waiting).toBe(2);
+  // After the question: another email on the account, and one on the other account.
+  const later = await opening(await s.working(brook));
+  const kept = await opening(await s.working(), { ...note, account: HARBOUR });
+  expect(await asked.confirm()).toEqual({ outcome: "disconnected" });
+  for (const each of [first, second, later]) {
+    expect(s.mailOf(each.taskId, String(each.request.payload.requestId))?.state).toBe("refused");
+    expect(await each.reply).toEqual(disconnected);
+    expect(await s.send(each.request)).toMatchObject({ ok: false });
+  }
+  expect(s.history()).toEqual(Array(3).fill({ capability: "send", outcome: "denied", count: 0 }));
+  expect(s.record.shell().connections!.find((row) => row.id === s.desk)).toMatchObject({
+    state: "disconnected",
+    grants: [],
+  });
+  expect(s.fake.revocations).toBe(1);
+  expect(s.mailOf(kept.taskId, String(kept.request.payload.requestId))?.state).toBe("waiting");
+  expect(await s.send(kept.request)).toMatchObject({ ok: true });
+  expect((await kept.reply).error).toBe(false);
+  expect(s.fake.sent).toHaveLength(1);
+  expect(s.record.pendingMail.size).toBe(0);
+});
+
+it("#4018: when Google can't be reached, Disconnect still closes the waiting email, keeps what a retry needs and says Google has not confirmed", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  s.fake.revokeStatus = 503;
+  const asked = await s.question();
+  expect(asked.waiting).toBe(1);
+  expect(await asked.confirm()).toEqual({ outcome: "google-unconfirmed" });
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("refused");
+  expect(await reply).toEqual(disconnected);
+  expect(await s.send(request)).toMatchObject({ ok: false });
+  expect(s.record.shell().connections!.find((row) => row.id === s.desk)).toMatchObject({
+    state: "needs-reconnect",
+    revokePending: true,
+    grants: [],
+  });
+  expect(await s.google.keychain.get(s.desk)).toBeDefined();
+  expect(s.fake.sent).toHaveLength(0);
+  // Trying again is a new question.
+  s.fake.revokeStatus = 200;
+  expect((await s.question()).waiting).toBe(0);
+  await (await s.question()).confirm();
+  expect(s.record.shell().connections!.find((row) => row.id === s.desk)?.state).toBe(
+    "disconnected",
+  );
+  expect(await s.google.keychain.get(s.desk)).toBeUndefined();
+});
+
+it("#4018: an email approved before a Disconnect, still on its way to Gmail, is not sent once the account goes", async () => {
+  const signIn = heldSignIn("after");
+  const s = await setup({ use: signIn.use });
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId } = await s.working();
+  const approved = s.direct(taskId, note);
+  approved.approve();
+  const asked = await s.question();
+  expect(asked.waiting).toBe(0);
+  // The disconnect holds at Google until the approved email has met it.
+  const revoking = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake.beforeRevoke = async () => {
+    revoking.resolve();
+    await answered.promise;
+  };
+  approved.learn();
+  await signIn.reading;
+  const confirmed = asked.confirm();
+  await revoking.promise;
+  signIn.release();
+  expect(await approved.reply).toEqual({
+    text: `${DESK} is not connected any more, so this email was not sent.`,
+    error: true,
+  });
+  answered.resolve();
+  await confirmed;
+  expect(s.mailOf(taskId, approved.requestId)?.state).toBe("refused");
+  expect(s.fake.sent).toHaveLength(0);
+});
+
+it("#4018: a Disconnect before Send closes the card, and a Send racing it from another socket ends one way", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const harbour = await another(s);
+  expect(s.grant("ask", "send", "ada", harbour).status).toBe("accepted");
+  const { taskId } = await s.working();
+  const waiting = s.direct(taskId, note);
+  await (await s.question()).confirm();
+  expect(await waiting.reply).toEqual(disconnected);
+  const mail = s.mailOf(taskId, waiting.requestId)!;
+  expect(mail.state).toBe("refused");
+  const card = { payload: { turnId: waiting.turnId, requestId: waiting.requestId } };
+  expect(
+    await s.answer(s.me, "request.answer", card as unknown as StoredEvent, {
+      answer: { optionId: "send" },
+      digest: mail.digest,
+    }),
+  ).toMatchObject({ ok: false });
+
+  // The other account, its Send and its Disconnect sent together on two sockets.
+  const other = await s.working();
+  const opened = s.asked(other.taskId);
+  const reply = other.call({ ...note, account: HARBOUR });
+  const request = await opened;
+  const boss = await ownerCalls(s.server.port);
+  const asked = await s.question(harbour, boss);
+  await Promise.all([s.send(request), asked.confirm()]);
+  const told = await reply;
+  const state = s.mailOf(other.taskId, String(request.payload.requestId))?.state;
+  expect(["sent", "refused"]).toContain(state);
+  expect(s.fake.sent).toHaveLength(state === "sent" ? 1 : 0);
+  expect(told.error).toBe(state !== "sent");
+  expect(s.record.shell().connections!.find((row) => row.id === harbour)?.state).toBe(
+    "disconnected",
+  );
+});
+
+it("#4018: while Google is still ending one account, an email approved on another renews its sign-in and goes", async () => {
+  const s = await setup();
+  s.fake.expires = 1;
+  const harbour = await another(s);
+  s.fake.expires = 3600;
+  expect(s.grant("ask", "send", "ada", harbour).status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call({ ...note, account: HARBOUR });
+  const request = await opened;
+  const revoking = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake.beforeRevoke = async () => {
+    revoking.resolve();
+    await answered.promise;
+  };
+  // On its own socket, so the Send below reads its own answer.
+  const asked = await s.question(s.desk, await ownerCalls(s.server.port));
+  const confirmed = asked.confirm();
+  await revoking.promise;
+  try {
+    expect(s.fake.refreshes).toBe(0);
+    expect(await s.send(request)).toMatchObject({ ok: true });
+    expect(await reply).toEqual({
+      text: `Sent the email from ${HARBOUR}. Gmail confirmed it.`,
+      error: false,
+    });
+    expect(s.fake.sent).toHaveLength(1);
+    expect(s.fake.refreshes).toBe(1);
+    expect(s.record.shell().connections!.find((row) => row.id === s.desk)).toMatchObject({
+      state: "needs-reconnect",
+      revokePending: true,
+      grants: [],
+    });
+  } finally {
+    answered.resolve();
+  }
+  expect(await confirmed).toEqual({ outcome: "disconnected" });
+  expect(s.fake.refreshes).toBe(1);
+});
+
+it("#4018: a Disconnect confirmed while another account change runs says to wait, and the same confirmation works after it", async () => {
+  const s = await setup();
+  const harbour = await another(s);
+  const revoking = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake.beforeRevoke = async () => {
+    revoking.resolve();
+    await answered.promise;
+  };
+  const first = (await s.question(s.desk, await ownerCalls(s.server.port))).confirm();
+  await revoking.promise;
+  const next = await s.question(harbour);
+  try {
+    await expect(next.confirm()).rejects.toThrow(
+      "Clawtrate is still finishing another account change. Try again in a moment.",
+    );
+  } finally {
+    answered.resolve();
+  }
+  expect(await first).toEqual({ outcome: "disconnected" });
+  expect(await next.confirm()).toEqual({ outcome: "disconnected" });
+});
+
+it("#4018: a Disconnect question with one waiting email names its bot and subject, and nothing else of it", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const ask = () =>
+    s.engine.call("connection.disconnect.ask", {
+      connectionId: s.desk,
+      reviewed: s.record.shell().sequence,
+      action: "disconnect",
+    });
+  expect(await ask()).toEqual({ confirmation: expect.any(String), waiting: 0 });
+  const email = { to: ["ferry@example.com"], subject: "Harbour supper", body: "lighthouse-key" };
+  const one = await s.working();
+  let opened = s.asked(one.taskId);
+  const first = one.call(email);
+  await opened;
+  const named = await ask();
+  expect(named).toEqual({
+    confirmation: expect.any(String),
+    waiting: 1,
+    email: { bot: "Ada", subject: "Harbour supper" },
+  });
+  const text = JSON.stringify(named);
+  for (const words of ["ferry@example.com", "lighthouse-key", DESK, s.desk]) {
+    expect(text).not.toContain(words);
+  }
+  const two = await s.working();
+  opened = s.asked(two.taskId);
+  const second = two.call(note);
+  await opened;
+  expect(await ask()).toEqual({ confirmation: expect.any(String), waiting: 2 });
+  await (await s.question()).confirm();
+  expect(await first).toEqual(disconnected);
+  expect(await second).toEqual(disconnected);
+});
+
+it("#4018: an email already with Gmail when the account is disconnected keeps Gmail's answer", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  const reached = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake.beforeApi = async () => {
+    reached.resolve();
+    await answered.promise;
+  };
+  expect(await s.send(request)).toMatchObject({ ok: true });
+  await reached.promise;
+  const asked = await s.question();
+  expect(asked.waiting).toBe(0);
+  expect(await asked.confirm()).toEqual({ outcome: "disconnected" });
+  answered.resolve();
+  expect(await reply).toEqual({
+    text: `Sent the email from ${DESK}. Gmail confirmed it.`,
+    error: false,
+  });
+  expect(s.mailOf(taskId, String(request.payload.requestId))?.state).toBe("sent");
+  expect(s.fake.sent).toHaveLength(1);
+  expect(s.history()).toEqual([{ capability: "send", outcome: "ok", count: 1 }]);
+});
+
+it("#4018: a confirmed Disconnect is in the record before Google answers, so another view sees it stopped while Google is held", async () => {
+  const s = await setup();
+  expect(s.grant("ask").status).toBe("accepted");
+  const { taskId, call } = await s.working();
+  const opened = s.asked(taskId);
+  const reply = call(note);
+  const request = await opened;
+  const requestId = String(request.payload.requestId);
+  const revoking = Promise.withResolvers<void>();
+  const answered = Promise.withResolvers<void>();
+  s.fake.beforeRevoke = async () => {
+    revoking.resolve();
+    await answered.promise;
+  };
+  // The two views must not compete to read the same socket's answer while Google is held.
+  const other = await ownerCalls(s.server.port);
+  const confirmed = (await s.question(s.desk, other)).confirm();
+  await revoking.promise;
+  try {
+    // The bot hears before Google answers.
+    expect(await reply).toEqual(disconnected);
+    const db = new DatabaseSync(s.path, { readOnly: true });
+    try {
+      const account = db
+        .prepare("SELECT state, revoke_pending FROM connections WHERE id = ?")
+        .get(s.desk);
+      expect({ ...account }).toEqual({ state: "needs-reconnect", revoke_pending: 1 });
+      const grants = db.prepare("SELECT * FROM connection_grants WHERE connection_id = ?");
+      expect(grants.all(s.desk)).toEqual([]);
+      const events = db
+        .prepare("SELECT command_id, kind, payload_json FROM events ORDER BY sequence")
+        .all()
+        .map((row) => ({
+          kind: row.kind,
+          command_id: row.command_id,
+          payload: JSON.parse(String(row.payload_json)) as Frame,
+        }));
+      const stop = events.find(
+        (each) => each.kind === "connection.recorded" && each.payload.revokePending === true,
+      );
+      const closed = events.findLast(
+        (each) => each.kind === "request.changed" && each.payload.requestId === requestId,
+      );
+      // One transaction: the account stops and its card closes together.
+      expect(stop).toBeDefined();
+      expect(closed?.command_id).toBe(stop!.command_id);
+      expect(closed?.payload).toMatchObject({
+        status: "dismissed",
+        action: { mail: { state: "refused" } },
+      });
+    } finally {
+      db.close();
+    }
+    expect(await s.send(request)).toMatchObject({ ok: false });
+  } finally {
+    answered.resolve();
+  }
+  expect(await confirmed).toEqual({ outcome: "disconnected" });
+  expect(s.fake.sent).toHaveLength(0);
+  expect(s.record.pendingMail.size).toBe(0);
 });

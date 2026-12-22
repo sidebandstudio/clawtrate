@@ -2,7 +2,8 @@
 // for each start, hands it over the process's parent port, follows the engine where it listens,
 // starts it again when it ends unasked, and stops it when the app quits.
 import { serveComputer, type ComputerReply } from "./computer.ts";
-import { FILE_NOT_REMOVED_LINE, type ComputerHost } from "@clawtrate/engine";
+import type { ComputerHost } from "@clawtrate/engine";
+import { FILE_NOT_REMOVED_LINE } from "@clawtrate/engine/file-not-removed";
 import { RETRY_FIRST_MS, RETRY_MAX_MS, type EngineClock } from "@clawtrate/engine-client";
 import { randomBytes } from "node:crypto";
 import { startEngineRuntime } from "../host/engine-runtime.ts";

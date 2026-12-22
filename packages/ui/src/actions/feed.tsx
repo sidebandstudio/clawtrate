@@ -362,7 +362,7 @@ export function placeFiles(
   return placed;
 }
 
-/** An assistant history item's record, or the calls before a person's answer (`followsCall`). */
+/** An assistant history item's record, or the calls before an answer or steer (`followsCall`). */
 function itemEntries(
   item: TranscriptItem,
   run: Run | undefined,
@@ -387,7 +387,8 @@ function itemEntries(
   // whole.
   let brief = drawnBrief(item);
   // The calls the engine's record places before this message come first (`followsCall`). The bot
-  // thinks on a person's answer only after it: its reasoning after the last call is not drawn here.
+  // thinks on a person's answer or steer only after it: its reasoning after the last call is not
+  // drawn here.
   if (record && item.followsCall)
     record.through(item.followsCall, entries, item.role === "assistant");
   if (item.role !== "assistant") return entries;
@@ -831,8 +832,8 @@ export function ActionScope({
       const row = replyRow(run, transcript.items);
       if (row) replies.set(row.itemId, { run: run.id, block: row.block });
     }
-    // Each assistant item's run, and each run's last item, in one pass. A person's answer the
-    // engine placed after some of its turn's calls (`followsCall`) draws them before it.
+    // Each assistant item's run, and each run's last item, in one pass. A person's answer or steer
+    // the engine placed after some of its turn's calls (`followsCall`) draws them before it.
     const runOf = new Map<string, Run | undefined>();
     const lastItem = new Map<string, string>();
     let previousUser: string | null = null;
@@ -1365,7 +1366,10 @@ export function ReplyUpdates({
   );
 }
 
-/** An assistant history item's bubbles, cards and Thought lines, or the calls before an answer. */
+/**
+ * An assistant history item's bubbles, cards and Thought lines, or the calls before an answer or a
+ * steer.
+ */
 export function ItemFeed({ itemId }: { itemId: string }) {
   const feeds = useFeeds();
   const feed = feeds.items.get(itemId);

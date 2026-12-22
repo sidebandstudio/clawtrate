@@ -58,7 +58,9 @@ export async function answerMachineCommand<C extends MachineCommand>(
         ? { state: "remove-failed", at: "no-answer" }
         : command.type === "machinePhoneRemove"
           ? { kind: "failed" }
-          : undefined) as Answer;
+          : command.type === "machineConnectAgain"
+            ? { state: "stopped" }
+            : undefined) as Answer;
   if (machines === null || machines.closed || !caller()) return refused();
   try {
     switch (command.type) {
@@ -70,7 +72,7 @@ export async function answerMachineCommand<C extends MachineCommand>(
       case "machineAdd":
         return machines.add(command.name, command.by) as Answer;
       case "machineConnectAgain":
-        return machines.connectAgain(command.by) as Answer;
+        return machines.connectAgain(command.homeId, command.by) as Answer;
       case "machineRemove":
         return (await machines.remove(command.homeId)) as Answer;
       case "machineForget":
@@ -78,7 +80,7 @@ export async function answerMachineCommand<C extends MachineCommand>(
       case "machinePhoneRemove":
         return (await machines.phoneRemove(command.deviceId)) as Answer;
       case "machineVerify": {
-        const link = machines.checkLink();
+        const link = machines.checkLink(command.homeId);
         if (link !== null && isTailscaleCheckLink(link)) await openExternal(link);
         return undefined as Answer;
       }

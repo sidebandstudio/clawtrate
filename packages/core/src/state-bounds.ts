@@ -928,6 +928,7 @@ const picture = object<ChatPicture>()({
 const chatFile = object<ChatFile>()({
   artifactId: ID,
   updates: ID,
+  page: ID,
   name: text(MAX_FILE_NAME_CHARS),
   mimeType: NAME,
   sizeBytes: NUMBER,
@@ -1023,6 +1024,10 @@ const engineLine = union<EngineLine, "kind">("kind")({
     name: NAME,
     change: ENUM,
     until: NUMBER,
+    kinds: object<NonNullable<Extract<EngineLine, { kind: "routine-changed" }>["kinds"]>>()({
+      from: ENUM,
+      to: ENUM,
+    }),
     undone: FLAG,
   }),
   "skill-learned": object<Extract<EngineLine, { kind: "skill-learned" }>>()({
@@ -1068,14 +1073,25 @@ const engineLine = union<EngineLine, "kind">("kind")({
     subscription: LINE_NAME,
     models: NUMBER,
   }),
-  // A job in a line is cut to 300 characters, as a made bot's is.
+  // The engine cuts a job in a line to 300 characters (`LINE_JOB_CHARS`), as a made bot's: room
+  // for its quotes and six JSON characters each keeps them whole, whatever they are.
   "bot-setting-changed": object<Extract<EngineLine, { kind: "bot-setting-changed" }>>()({
     kind: ENUM,
     botId: ID,
     changeId: ID,
     setting: ENUM,
-    job: text(MAX_REPLY_PREVIEW_CHARS),
+    job: text(300 * 6 + 2),
     jobCut: FLAG,
+    undone: FLAG,
+  }),
+  // Its levels are efforts, as a move's line keeps them.
+  "run-setting-changed": object<Extract<EngineLine, { kind: "run-setting-changed" }>>()({
+    kind: ENUM,
+    botId: ID,
+    changeId: ID,
+    setting: ENUM,
+    from: LINE_EFFORT,
+    to: LINE_EFFORT,
     undone: FLAG,
   }),
 });
@@ -1379,6 +1395,8 @@ const connection = object<ConnectionState>()({
         current: FLAG,
         revoked: FLAG,
         removal: json(MAX_MACHINE_RESULTS_CHARS),
+        trying: FLAG,
+        check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
       }),
     ),
     run: object<MachineRun>()({
@@ -1388,8 +1406,8 @@ const connection = object<ConnectionState>()({
       results: json(MAX_MACHINE_RESULTS_CHARS),
       opened: FLAG,
     }),
-    check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER }),
-    setup: object<{ by?: string }>()({ by: ID }),
+    check: object<MachineCheck>()({ state: ENUM, name: NAME, key: NUMBER, id: ID }),
+    setup: object<{ by?: string; removal?: true }>()({ by: ID, removal: FLAG }),
   }),
   sendLimits: object<SendLimits>()({
     imageBytes: NUMBER,

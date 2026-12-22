@@ -1,5 +1,15 @@
 import { z } from "zod";
-import { defineTool, refuse } from "./tool.ts";
+import type { StateView } from "../types.ts";
+import { askedIn, defineTool, madeBefore, nextAskId, refuse } from "./tool.ts";
+
+const TOOL = "propose-brief";
+const SHOWN =
+  "The card is in this chat. Nothing is set up until the person turns it on there. End your " +
+  "turn with at most one short sentence, without repeating the card.";
+/** Told a retry of a card its earlier attempt showed, which the person may have cancelled since. */
+const ALREADY = "You already showed this card in this chat.";
+/** Told a retry when the person has confirmed its earlier attempt's card since. */
+const CONFIRMED = "The person has already confirmed the card in this chat. Don't propose it again.";
 
 export const proposeBrief = defineTool({
   name: "propose_brief",
@@ -25,19 +35,39 @@ export const proposeBrief = defineTool({
       .describe("Whether their phone is told too; leave it out unless they said."),
   },
   run(input, context) {
-    const { botId, taskId } = context;
-    const result = context.commit("brief.propose", {
-      botId,
-      taskId,
-      days: input.days,
-      time: input.time,
-      timeZone: input.time_zone,
-      ...(input.phone_notification === undefined ? {} : { phone: input.phone_notification }),
+    const { botId, taskId, record } = context;
+    const { days, time, time_zone: timeZone, phone_notification: phone } = input;
+    // A turn that retries one stopped on a usage limit shows no second card for the same proposal.
+    const same = [[...new Set(days)].sort(), time, timeZone, phone ?? null];
+    const confirmed = (state: StateView, messageId: string): boolean => {
+      const line = state.message(messageId)?.line;
+      return line?.kind === "brief-proposed" && line.receipt != null;
+    };
+    // Only the chat's newest proposal is a card to press: one not confirmed is found only while the
+    // newest says the same.
+    const before = madeBefore(context, (state, earlier) => {
+      const newest = state
+        .messages(taskId)
+        .findLast((message) => message.line?.kind === "brief-proposed")?.line;
+      const open =
+        newest?.kind === "brief-proposed" &&
+        JSON.stringify([newest.days, newest.time, newest.timeZone, newest.phone]) ===
+          JSON.stringify(same);
+      // The command made the proposal's id, then its message's.
+      return askedIn(state, TOOL, earlier, same)
+        .made.map((made) => ({ id: made[1]! }))
+        .filter(({ id }) => open || confirmed(state, id));
     });
-    if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
-    return (
-      "The card is in this chat. Nothing is set up until the person turns it on there. End your " +
-      "turn with at most one short sentence, without repeating the card."
+    if (before !== undefined) {
+      const done = record.view((state) => confirmed(state, before.id));
+      return { text: done ? CONFIRMED : ALREADY, existed: true };
+    }
+    const result = context.commit(
+      "brief.propose",
+      { botId, taskId, days, time, timeZone, ...(phone === undefined ? {} : { phone }) },
+      nextAskId(context, TOOL, same),
     );
+    if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    return SHOWN;
   },
 });

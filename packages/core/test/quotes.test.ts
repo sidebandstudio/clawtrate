@@ -13,6 +13,7 @@ import {
   MAX_QUOTE_TITLE_CHARS,
   quotedMessage,
   quoteOf,
+  quoteTitle,
   splitQuotes,
   type Quote,
 } from "../src/quotes.ts";
@@ -57,6 +58,13 @@ describe("a passage from a selection", () => {
     const title = quoteOf("x", "n".repeat(MAX_QUOTE_TITLE_CHARS + 5), null)!.title;
     expect(title).toHaveLength(MAX_QUOTE_TITLE_CHARS);
     expect(title.endsWith("…")).toBe(true);
+  });
+
+  it("#3880: names its item in the one form a file's name is compared in", () => {
+    const names = ["Q1  report.csv", " stall\n log.csv ", "n".repeat(MAX_QUOTE_TITLE_CHARS + 5)];
+    for (const name of names) expect(quoteOf("x", name, null)!.title).toBe(quoteTitle(name));
+    expect(quoteTitle("Q1  report.csv")).toBe("Q1 report.csv");
+    expect(quoteTitle(" stall\n log.csv ")).toBe("stall log.csv");
   });
 
   it("keeps the first line's indentation, and drops only blank lines before it (#1513)", () => {

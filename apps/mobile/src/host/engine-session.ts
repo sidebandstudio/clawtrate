@@ -1,4 +1,5 @@
 // One device-only Keychain item. Older installs kept just the first session here.
+import { PIN_PATTERN, isLoopback } from "@clawtrate/engine-client";
 import { keptMachine } from "../kept-machine.ts";
 import type { ReadsStore } from "../reads.ts";
 import { itemName, STATE_SERVICE, type KeychainOptions } from "./keychain.ts";
@@ -11,6 +12,7 @@ export type EngineSession = {
   host: string;
   id: string;
   token: string;
+  pin?: string;
   name: string;
   engineId?: string;
 };
@@ -31,11 +33,36 @@ export type EngineSessions = ReturnType<typeof createEngineSessions>;
 export const sessionScope = ({ engineId, id }: Pick<EngineSession, "engineId" | "id">): string =>
   engineId ? JSON.stringify([engineId, id]) : id;
 
-function session(value: unknown): value is EngineSession {
-  if (!value || typeof value !== "object") return false;
-  const { host, id, token, name, engineId } = value as Partial<EngineSession>;
-  const valid = (part: unknown) => typeof part === "string" && part !== "";
-  return [host, id, token, name].every(valid) && (engineId === undefined || valid(engineId));
+// A Wi-Fi token never occupies the old token field. An older app, or a record that lost the
+// pin, must go back to setup rather than opening this session on an ordinary socket.
+function stored({ pin, token, ...rest }: EngineSession) {
+  return pin === undefined ? { ...rest, token } : { ...rest, wifi: { pin, token } };
+}
+
+function sessionsIn(value: unknown): EngineSession[] {
+  if (!value || typeof value !== "object" || "pin" in value) return [];
+  const { host, id, name, engineId } = value as Partial<EngineSession>;
+  const valid = (part: unknown): part is string => typeof part === "string" && part !== "";
+  if (!valid(host) || !valid(id) || !valid(name) || (engineId !== undefined && !valid(engineId)))
+    return [];
+  const base = { host, id, name, ...(engineId !== undefined && { engineId }) };
+  if ("wifi" in value) {
+    const wifi = value.wifi;
+    if (
+      "token" in value ||
+      isLoopback(host) ||
+      !wifi ||
+      typeof wifi !== "object" ||
+      !("pin" in wifi) ||
+      !valid(wifi.pin) ||
+      !PIN_PATTERN.test(wifi.pin) ||
+      !("token" in wifi) ||
+      !valid(wifi.token)
+    )
+      return [];
+    return [{ ...base, pin: wifi.pin, token: wifi.token }];
+  }
+  return "token" in value && valid(value.token) ? [{ ...base, token: value.token }] : [];
 }
 
 export function createEngineSessions(
@@ -55,11 +82,7 @@ export function createEngineSessions(
     if (!raw) return [];
     try {
       const parsed: unknown = JSON.parse(raw);
-      const saved = Array.isArray(parsed)
-        ? parsed.filter(session)
-        : session(parsed)
-          ? [parsed]
-          : [];
+      const saved = Array.isArray(parsed) ? parsed.flatMap(sessionsIn) : sessionsIn(parsed);
       for (const each of saved) learn(ENGINE_SESSION_KEY, JSON.stringify(each));
       return saved;
     } catch {
@@ -88,7 +111,7 @@ export function createEngineSessions(
       if (index >= 0) saved.splice(index, 1, ...(next ? [next] : []));
       else if (next) saved.push(next);
       if (!saved.length) await keychain.deleteItemAsync(item, options);
-      else await keychain.setItemAsync(item, JSON.stringify(saved), options);
+      else await keychain.setItemAsync(item, JSON.stringify(saved.map(stored)), options);
       // The write replaced the whole item, a stale one with it.
       if (stale) installed();
     });

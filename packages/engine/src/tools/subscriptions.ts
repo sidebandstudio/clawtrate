@@ -16,7 +16,7 @@ import {
   type ShellModel,
 } from "../wire/frames.ts";
 import type { Subscription } from "../subscriptions/record.ts";
-import { shownList } from "../agents/models.ts";
+import { effortOn, shownList } from "../agents/models.ts";
 
 /** What a model id names for the agent's own choice, as the app's model menus name it. */
 export const OWN_CHOICE = "default";
@@ -169,22 +169,6 @@ export const listSubscriptions = defineTool({
     return listed(context, programs);
   },
 });
-
-/**
- * The effort a bot keeps on a model, as the app's menus choose it: its own when the model takes
- * it, else the model's own, else the middle one; null for a model that takes none.
- */
-function effortOn(
-  model: Pick<ShellModel, "efforts" | "defaultEffort"> | undefined,
-  keep: string | null,
-) {
-  const efforts = model?.efforts ?? [];
-  if (efforts.length === 0) return null;
-  if (keep !== null && efforts.includes(keep)) return keep;
-  const own = model?.defaultEffort;
-  if (own != null && efforts.includes(own)) return own;
-  return efforts[Math.floor((efforts.length - 1) / 2)]!;
-}
 
 export const setBotModel = defineTool({
   name: "set_bot_model",

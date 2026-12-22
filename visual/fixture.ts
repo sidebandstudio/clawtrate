@@ -333,6 +333,52 @@ export async function pressFileRow(page: Page, row: Locator): Promise<void> {
   await row.click();
 }
 
+/** Every preview in the transcript's view has read its file, so the rows are where they stay. */
+const previewsRead = (page: Page) =>
+  expect
+    .poll(() =>
+      page.getByTestId("transcript").evaluate((transcript) => {
+        const view = transcript.getBoundingClientRect();
+        return [...transcript.querySelectorAll('[aria-busy="true"]')].filter((preview) => {
+          const box = preview.getBoundingClientRect();
+          return box.bottom > view.top && box.top < view.bottom;
+        }).length;
+      }),
+    )
+    .toBe(0);
+
+/**
+ * Bring a file's row to the middle of the transcript's view, or to its foot with `block` "end", and
+ * leave it there. A preview reads its file only while on screen, drops a read it leaves before the
+ * answer, and moves the rows under it when it reads. So a preview above the row that reads after
+ * the scroll would leave the row lower, and the end further off, than one that read before it
+ * (#4262): the row is placed again once the previews in view have read, until it stays. A row
+ * moved past the edge would be scrolled again by a press, and the transcript left somewhere else
+ * each time. A check that holds the fixture's answers settles the row first, since a held read
+ * never finishes.
+ */
+export async function settleRow(row: Locator, block: "center" | "end" = "center"): Promise<void> {
+  const page = row.page();
+  await expect
+    .poll(async () => {
+      await previewsRead(page);
+      return row.evaluate((element, to) => {
+        const top = element.getBoundingClientRect().top;
+        element.scrollIntoView({ block: to });
+        return Math.abs(element.getBoundingClientRect().top - top) < 1;
+      }, block);
+    })
+    .toBe(true);
+}
+
+export async function pressRowSettled(
+  row: Locator,
+  block: "center" | "end" = "center",
+): Promise<void> {
+  await settleRow(row, block);
+  await row.click();
+}
+
 // The fixture's answers are held and then let through by the check, not left to a page timer:
 // on a loaded machine the check can look too late, or the timer can stay unfired for longer than
 // the check waits (#248, #252).

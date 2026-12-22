@@ -26,8 +26,8 @@ const scene = (size: Size) =>
 const transcript = (page: Page) => page.getByTestId("transcript");
 const card = (page: Page, id: string) =>
   transcript(page).locator(`[data-testid="bot-document"][data-document="${id}"]`);
-const report = (page: Page) => card(page, "document-trail-report");
-const guide = (page: Page) => card(page, "document-ridge-guide");
+const report = (page: Page) => card(page, "d0c0e001-1b2c-4d3e-8f40-5a6b7c8d9e51");
+const guide = (page: Page) => card(page, "d0c0e002-1b2c-4d3e-8f40-5a6b7c8d9e52");
 const rota = (page: Page) =>
   transcript(page).getByTestId("bot-file").filter({ hasText: "crew-rota.docx" });
 const chip = (page: Page, name: string) =>

@@ -57,6 +57,7 @@ import {
   readSteadyBytes,
   seeFolder,
   walk,
+  writeAt,
   writeFile,
   writeNewFile,
   type BotErrorCode,
@@ -89,7 +90,13 @@ import {
   type MemoryScope,
 } from "../wire/frames.ts";
 import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
-import { referencesText, type ReferenceFile } from "./references.ts";
+import {
+  readGivenFiles,
+  REFERENCES_FOLDER,
+  referencesText,
+  type GivenReference,
+  type ReferenceFile,
+} from "./references.ts";
 
 export { BOT_CREATE_CONTENT_MAX_BYTES, BOT_LABEL_MAX_CHARS, PICTURE_MAX_BYTES } from "./bot.ts";
 export type {
@@ -121,7 +128,8 @@ export const SKILL_MAX_BYTES = 8 * 1024 * 1024;
 export const BOT_COPY_FILES_MAX = 500;
 /**
  * And at most this many bytes, its `AGENTS.md`, `SOUL.md`, picture and skills together: four
- * skills at their largest, with room for the rest.
+ * skills at their largest, with room for the rest. The files the person gave it have their own
+ * limits, `REFERENCE_FILES_MAX` of `BOT_FILE_MAX_BYTES` each, and don't count here.
  */
 export const BOT_COPY_MAX_BYTES = 40 * 1024 * 1024;
 /** And goes at most this many folders below a skill's own folder. */
@@ -180,11 +188,16 @@ export interface NewBot {
   /** The first `SOUL.md`, exactly as given, in place of a job: none is taken beside it. */
   soul?: string;
   /**
-   * Another bot the new one is a copy of: its `AGENTS.md`, `SOUL.md`, picture and skills are
-   * copied as they are when the folder is made (see `readCopy`), in place of `job`,
-   * `instructions`, `instructionsFrom`, `soul` and `picture`.
+   * Another bot the new one is a copy of: its `AGENTS.md`, `SOUL.md`, picture, skills and the
+   * files the person gave it are copied as they are when the folder is made (see `readCopy`), in
+   * place of `job`, `instructions`, `instructionsFrom`, `soul` and `picture`.
    */
   copyOf?: string;
+  /**
+   * With `copyOf`: the files the record says the person gave that bot. Each it still has is
+   * copied into the new one's `references/`; nothing else of that folder is.
+   */
+  references?: readonly GivenReference[];
   agent: BotAgent;
   picture?: PictureInput | null;
   model?: string | null;
@@ -474,19 +487,22 @@ interface Copy {
   picture: { picture: Bot["picture"]; bytes?: Uint8Array };
   /** The skills' folders and files, each by its parts under the bot's folder, a folder first. */
   skills: { parts: string[]; bytes?: Uint8Array }[];
+  /** The files the person gave the bot that it has, as they matched what was given. */
+  references: { name: string; bytes: Uint8Array }[];
 }
 
 /**
  * Reads what a copy of the bot `id` starts with, writing nothing: its `AGENTS.md` and `SOUL.md`, its
- * picture, and each skill of its `skills/` that `listBotFiles` lists, with every plain file and
- * folder of it that has a plain name. Nothing is read through a link: a link, a file with a name
+ * picture, each skill of its `skills/` that `listBotFiles` lists, with every plain file and
+ * folder of it that has a plain name, and each file the person gave it (`given`) that it still
+ * has, read once and as `readGivenFiles` finds it. Nothing is read through a link: a link, a file with a name
  * elsewhere too (a hard link) or anything else that is not a plain file or a folder is skipped.
  * Each file is read whole as `readSteadyBytes` reads one, so a file whose size or changed time
  * moved while it was read fails the copy as changed. Past a bound (`SKILL_MAX_BYTES` a skill, `BOT_COPY_FILES_MAX` files and folders,
- * `BOT_COPY_MAX_BYTES` in all, `BOT_COPY_DEPTH_MAX` folders below a skill's own) it fails as too
- * large.
+ * `BOT_COPY_MAX_BYTES` in all but the given files, `BOT_COPY_DEPTH_MAX` folders below a skill's
+ * own) it fails as too large.
  */
-function readCopy(root: string, id: string): Copy {
+function readCopy(root: string, id: string, given: readonly GivenReference[]): Copy {
   const { folder, folders, bot } = openBot(root, id, "read");
   let total = 0;
   let count = 0;
@@ -570,7 +586,11 @@ function readCopy(root: string, id: string): Copy {
       if (skill !== undefined) copyFolder(skill, ["skills", name], 0);
     }
   }
-  return { agents, soul, picture, skills };
+  const references = readGivenFiles(folder, given).map((file) => ({
+    name: file.given.name,
+    bytes: file.bytes,
+  }));
+  return { agents, soul, picture, skills, references };
 }
 
 /**
@@ -610,7 +630,8 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
       createdAt,
     };
     // Read whole before anything is made, so a copy that cannot be read leaves nothing.
-    const copy = input.copyOf === undefined ? undefined : readCopy(root, input.copyOf);
+    const copy =
+      input.copyOf === undefined ? undefined : readCopy(root, input.copyOf, input.references ?? []);
     if (copy !== undefined) fields.picture = copy.picture.picture;
     const pictureFile = copy === undefined ? picture : copy.picture;
     removeStaleCreates(root);
@@ -635,6 +656,12 @@ export function createBot(root: string, input: NewBot, given: Partial<FolderCall
       }
       for (const { parts, bytes } of copy?.skills ?? []) {
         if (bytes === undefined) flushFolder(join(temp, ...parts));
+      }
+      if (copy !== undefined && copy.references.length > 0) {
+        const references = join(temp, REFERENCES_FOLDER);
+        mkdirSync(references);
+        for (const { name, bytes } of copy.references) writeNewFile(references, name, bytes);
+        flushFolder(references);
       }
       writeNewFile(temp, "CLAUDE.md", CLAUDE_MD);
       claim =
@@ -878,7 +905,9 @@ export function readBotFileBytes(
 /**
  * Writes one of the bot's own files, from text or as bytes. `hash` is what the caller's read
  * returned: when the file changed since, the write is refused, so two editors never silently
- * overwrite each other. Returns the new hash.
+ * overwrite each other. `writing` runs once the new file is ready and before it takes the old one's
+ * place, with what `isBotFileWrite` knows it by, and stops the write by throwing. Returns the new
+ * hash: of text, the one a read gives, which leaves out a byte order mark at its start.
  */
 export function writeBotFile(
   root: string,
@@ -886,6 +915,7 @@ export function writeBotFile(
   name: string,
   text: string | Uint8Array,
   hash: string | null,
+  writing?: (write: string) => void,
 ): string {
   return guard(label(id), () => {
     const { folder } = openBot(root, id);
@@ -903,8 +933,24 @@ export function writeBotFile(
     const folders = walk(folder, parts.slice(0, -1), true) as Folder[];
     // Checked again just before the rename. The agent can still write the file between that
     // check and the rename; closing that needs a lock the agent would also have to honour.
-    writeFile(folders, parts.at(-1) as string, text, unchanged);
-    return hashText(text);
+    writeFile(folders, parts.at(-1) as string, text, (write) => {
+      writing?.(write);
+      unchanged();
+    });
+    return hashText(typeof text === "string" ? text.replace(/^\ufeff/, "") : text);
+  });
+}
+
+/**
+ * Whether the bot's own file is still the very one the write `write` made (`writeBotFile`'s
+ * `writing`): not when the same text was written again since.
+ */
+export function isBotFileWrite(root: string, id: string, name: string, write: string): boolean {
+  return guard(label(id), () => {
+    const parts = ownFile(name);
+    const folders = walk(openBot(root, id, "read").folder, parts.slice(0, -1), false);
+    if (folders === undefined) return false;
+    return writeAt(join(folders.at(-1)!.path, parts.at(-1) as string)) === write;
   });
 }
 

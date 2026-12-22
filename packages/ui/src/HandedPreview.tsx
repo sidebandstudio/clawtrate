@@ -41,7 +41,8 @@ export type HandedRead =
   /** Over what is drawn: its size when known; null when only the host's refusal says so. */
   | { status: "too-large"; bytes: number | null }
   | { status: "not-text" }
-  | { status: "failed"; message: string }
+  /** `gone`: the file's content is no longer kept, so reading it again finds nothing. */
+  | { status: "failed"; message: string; gone?: true }
   /** The row's gateway isn't the one connected: nothing of it is read or drawn, as for a row with no file. */
   | { status: "unreadable" };
 
@@ -75,7 +76,12 @@ async function readText(
   const stamp = await screenStamp(bridge, shown);
   const read = await bridge.invoke({ type: "readChatFile", key: taskKey, artifactId, stamp });
   if (read.status === "too-large") return { status: "too-large", bytes: null };
-  if (read.status !== "content") return { status: "failed", message: read.message };
+  if (read.status !== "content")
+    return {
+      status: "failed",
+      message: read.message,
+      ...(read.status === "failed" && read.gone && { gone: true as const }),
+    };
   if (read.bytes > MAX_DRAWN_PAGE_BYTES) {
     if (read.transfer.id) void bridge.send({ type: "releaseFile", id: read.transfer.id });
     return { status: "too-large", bytes: read.bytes };
