@@ -1687,6 +1687,10 @@ export type BotHome = {
    * setup code.
    */
   ended?: true;
+  /** That session ended because another engine answers there now: the app saw that engine's id. */
+  replaced?: true;
+  /** A setup code just made its session, and the host still tries that session's first connection. */
+  connecting?: true;
   gatewayId?: string | null;
   bots: Bot[];
   tasksByBot: Record<string, Task[]>;

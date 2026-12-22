@@ -112,6 +112,11 @@ const SESSION_ENDED: ConnectionError = {
  */
 const UNREACHED: MachineResult & { at: string } = { state: "remove-failed", at: "reach" };
 const NO_ANSWER: MachineResult & { at: string } = { state: "remove-failed", at: "no-answer" };
+/**
+ * The longest a quit waits, in all, on what is let go of there, before the forwards close: the app's
+ * own limit for a quit (`MACHINES_CLOSE_MS`) still leaves an `ssh` its time to end.
+ */
+const QUIT_WAIT_MS = 2_500;
 /** Connect again started: its progress is the run's. */
 const STARTED: MachineResult = { state: "started" };
 const STOPPED: MachineResult = { state: "stopped" };
@@ -142,6 +147,8 @@ export type KeptMachine = {
   id?: string;
   /** Written before Clawtrate is removed there, until that failed or the machine is let in again. */
   removing?: boolean;
+  /** Its session ended because another engine answers there now (`BotHome.replaced`). */
+  replaced?: boolean;
 };
 
 /** Every machine kept: the first, then the others. A file an earlier build wrote has the first only. */
@@ -164,18 +171,28 @@ const isKept = (value: unknown): value is KeptMachine => {
     typeof kept.device.token === "string" &&
     typeof kept.current === "boolean" &&
     (kept.id === undefined || typeof kept.id === "string") &&
-    (kept.removing === undefined || typeof kept.removing === "boolean")
+    (kept.removing === undefined || typeof kept.removing === "boolean") &&
+    (kept.replaced === undefined || typeof kept.replaced === "boolean")
   );
 };
 
 /** Only the kept fields, whatever else came along. */
-const keptFields = ({ name, called, device, current, id, removing }: KeptMachine): KeptMachine => ({
+const keptFields = ({
+  name,
+  called,
+  device,
+  current,
+  id,
+  removing,
+  replaced,
+}: KeptMachine): KeptMachine => ({
   name,
   ...(called === undefined ? {} : { called }),
   device: { id: device.id, token: device.token },
   current,
   ...(id === undefined ? {} : { id }),
   ...(removing ? { removing } : {}),
+  ...(replaced ? { replaced } : {}),
 });
 
 /** The entry with no removal of it under way. */
@@ -205,6 +222,8 @@ export type MachinesOptions = {
   open?: (socketPath: string, url: string) => EngineSocket;
   joinWaitMs?: number;
   revokeWaitMs?: number;
+  /** `QUIT_WAIT_MS` unless a test changes it. */
+  quitWaitMs?: number;
   /** The first wait before reconnecting by itself; each failed try doubles it, up to `RETRY_MAX_MS`. */
   retryFirstMs?: number;
   /** How long it keeps reconnecting by itself while its tries fail; `GIVE_UP_MS` unless a test shortens it. */
@@ -435,6 +454,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const open = options.open ?? throughSocket;
   const joinWaitMs = options.joinWaitMs ?? JOIN_WAIT_MS;
   const revokeWaitMs = options.revokeWaitMs ?? REVOKE_WAIT_MS;
+  const quitWaitMs = options.quitWaitMs ?? QUIT_WAIT_MS;
   const retryFirstMs = options.retryFirstMs ?? RETRY_FIRST_MS;
   const giveUpMs = options.giveUpMs ?? GIVE_UP_MS;
   const quietRetryMs = options.quietRetryMs ?? QUIET_RETRY_MS;
@@ -626,7 +646,11 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       // It ended the session, or Clawtrate may be gone there: it isn't offered as one that is only
       // offline.
       return (each.revoked || (each.unfinished && each !== used)) && !home.connected
-        ? { ...home, ended: true as const }
+        ? {
+            ...home,
+            ended: true as const,
+            ...(each.kept?.replaced && { replaced: true as const }),
+          }
         : home;
     });
     const botHomes = [
@@ -800,6 +824,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.connected !== last.connected ||
           home.gatewayId !== last.gatewayId ||
           home.ended !== last.ended ||
+          home.replaced !== last.replaced ||
+          home.connecting !== last.connecting ||
           home.bots !== last.bots ||
           home.tasksByBot !== last.tasksByBot ||
           home.sidebar !== last.sidebar
@@ -1008,13 +1034,18 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     machine.dropped = true;
     machine.unfollow();
   };
-  const endPairing = (machine: Machine) => {
+  /** This device's session there is over. `replaced`: another engine answers there now. */
+  const endPairing = (machine: Machine, replaced = false) => {
     const { kept } = machine;
     if (!kept || machine.revoked) return;
     machine.revoked = true;
     machine.carried = null;
     stopRetry(machine);
-    const ended = (each: KeptMachine) => ({ ...each, device: { id: each.device.id, token: "" } });
+    const ended = (each: KeptMachine) => ({
+      ...each,
+      device: { id: each.device.id, token: "" },
+      ...(replaced ? { replaced } : {}),
+    });
     machine.kept = ended(kept);
     void keepEntry(machine, ended).catch(() => {});
   };
@@ -1106,6 +1137,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       void next.connect({ url }).catch(aborted);
     });
 
+  /** Settles once a quit has waited `quitWaitMs`: nothing there is waited on any longer. */
+  const quitWaited = Promise.withResolvers<void>();
   /**
    * Lets go of a session there, the revoke within the wait, then of its client and forward. Says
    * whether that engine took the revoke.
@@ -1120,12 +1153,38 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           .then(() => (taken = true))
           .catch(() => {}),
         new Promise((done) => (timer = setTimeout(done, revokeWaitMs))),
+        quitWaited.promise,
       ]);
       clearTimeout(timer);
     }
     was.stop();
     await held?.close();
     return taken;
+  };
+
+  /** Once every session an add or a Connect again made there and gave up is let go of (`endMade`). */
+  let endings: Promise<unknown> = Promise.resolve();
+  /**
+   * Lets go, once, of the session `pairing` made there, or is still making: its code may be used
+   * already, so its answer is waited for, within the revoke's wait. It holds nothing but a quit.
+   */
+  const endMade = (pairing: EngineClient, device: () => PairedDevice | null, held: Held) => {
+    const heard = new Promise<void>((resolve) => {
+      const end = () => {
+        clearTimeout(timer);
+        stop();
+        resolve();
+      };
+      const check = () => {
+        if (pairing.state.connection.status !== "connecting") end();
+      };
+      const timer = setTimeout(end, revokeWaitMs);
+      const stop = pairing.store.subscribe(check);
+      void quitWaited.promise.then(end);
+      check();
+    });
+    const over = heard.then(() => letGo(pairing, device()?.id ?? "", held));
+    endings = Promise.all([endings, over]);
   };
 
   /**
@@ -1196,7 +1255,12 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         if (outcome === "mismatch") machine.mismatch = next.state.connection.error;
         next.stop();
         next = null;
-        if (outcome === "ended") endPairing(machine);
+        if (outcome === "ended") {
+          // This engine's id was read over SSH: another than the one last let in to there.
+          const had =
+            machine.client?.state.connection.gatewayId ?? sidebars.get(machine.id)?.engineId;
+          endPairing(machine, had != null && had !== engineId);
+        }
         pairs = outcome === "ended" && pairsOnPress;
       }
     }
@@ -1213,14 +1277,21 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (outcome === "in" && paired !== null) {
         next = pairing;
         device = paired;
+      } else if (outcome === "failed") {
+        endMade(pairing, () => paired, held);
+        refresh();
+        return CONNECT_FAILED;
       } else {
         if (outcome === "mismatch") machine.mismatch = pairing.state.connection.error;
         pairing.stop();
       }
     }
     if (next === null || device === null || signal.aborted || closed || machine.dropped) {
-      next?.stop();
-      await held.close();
+      if (pairs && next !== null) endMade(next, () => device, held);
+      else {
+        next?.stop();
+        await held.close();
+      }
       // A session that engine ended is said at once.
       refresh();
       return CONNECT_FAILED;
@@ -1247,7 +1318,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const written = await (
         fresh
           ? keep((list) => [...list, { name, device, current: false, id }])
-          : keepEntry(machine, (each) => ({ ...settledEntry(each), device }))
+          : keepEntry(machine, (each) => ({ ...settledEntry(each), device, replaced: false }))
       ).then(
         () => true,
         () => false,
@@ -2208,6 +2279,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     },
     async close() {
       closed = true;
+      const limit = setTimeout(quitWaited.resolve, quitWaitMs);
       atLaunch.giveUp();
       unfollowComputers();
       for (const machine of machines) machine.unfollow();
@@ -2228,7 +2300,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       );
       // Every write either list was asked for, including any those endings asked: each lands whole
       // or not at all, so a quit cut short leaves each file as it was or as written.
-      await Promise.all([flushed, computers.written(), written()]);
+      await Promise.all([flushed, computers.written(), written(), endings]);
+      clearTimeout(limit);
     },
   };
   return runtime;

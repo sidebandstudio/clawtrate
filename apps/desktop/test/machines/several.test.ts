@@ -14,7 +14,7 @@ import type { Answer, Transport } from "@clawtrate/machines";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
-import type { AddressInfo } from "node:net";
+import { connect as dial, createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
 import { setTimeout as later } from "node:timers/promises";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -160,6 +160,8 @@ async function app(
   codeStore: ComputerStore = sealedComputerStore(files.computers, fakeBox()),
   sshStore: MachineStore = sealedMachineStore(files.machines, fakeBox()),
   dialled: string[] = [],
+  change: Partial<Parameters<typeof withOtherComputer>[0]> = {},
+  changeSsh: Partial<Parameters<typeof withMachines>[0]> = {},
 ) {
   const computers = await withOtherComputer({
     local,
@@ -170,6 +172,7 @@ async function app(
     },
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
+    ...change,
   });
   const runtime = await withMachines({
     computers,
@@ -179,6 +182,7 @@ async function app(
     deviceName: "Studio Mac",
     revokeWaitMs: 2_000,
     retryFirstMs: 50,
+    ...changeSsh,
   });
   onTestFinished(() => runtime.close());
   return runtime;
@@ -1897,12 +1901,21 @@ describe("#4082: remove any computer in the list", () => {
  * `box` and then `mini` added, `mini` in use; `box`'s engine has ended this Mac's session, so it
  * reads Not connected. Every write so far has landed.
  */
-async function endedAway() {
+async function endedAway(changeSsh: Partial<Parameters<typeof withMachines>[0]> = {}) {
   const { box, mini, fakes, transport } = await twoBoxes();
   const files = keptFiles();
   const ssh = held(sealedMachineStore(files.machines, fakeBox()));
   const code = held(sealedComputerStore(files.computers, fakeBox()));
-  const runtime = await app(await thisMac(), transport, files, code.store, ssh.store);
+  const runtime = await app(
+    await thisMac(),
+    transport,
+    files,
+    code.store,
+    ssh.store,
+    [],
+    {},
+    changeSsh,
+  );
   await addMachine(runtime, "box");
   await addMachine(runtime, "mini");
   const [boxId, miniId] = [idOf(runtime, "box"), idOf(runtime, "mini")];
@@ -2896,7 +2909,7 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
       const again = await app(await thisMac(), transport, files);
       expect(await press(again, { type: "machineRemove", homeId: id })).toEqual({
         state: "remove-failed",
-        at: "no-answer",
+        at: "reach",
       });
       expect(listed(again).box).toMatchObject({ unfinished: true, current: false });
       await again.close();
@@ -2907,6 +2920,14 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
     const again = await app(await thisMac(), transport, files);
     await press(again, { type: "machineRemove", homeId: id });
     expect(listed(again).box).not.toHaveProperty("unfinished");
+  });
+
+  it("#4269: a Remove for a computer that is off, whose session had ended, says it couldn't be reached", async () => {
+    const { fakes, runtime, boxId } = await endedAway();
+    fakes.box.say.down = true;
+    const unreached = { state: "remove-failed", at: "reach" };
+    expect(await press(runtime, { type: "machineRemove", homeId: boxId })).toEqual(unreached);
+    expect(listed(runtime).box).toMatchObject({ removal: unreached, revoked: true });
   });
 
   it("#4227: a removal that failed there leaves nothing unfinished after a relaunch", async () => {
@@ -3098,5 +3119,309 @@ describe("#4178: a name of the person's own for a computer", () => {
     await runtime.written();
     expect(homeOf(runtime, boxId)).toBeUndefined();
     expect(await onDisk(files.machines)).toEqual({});
+  });
+});
+
+/**
+ * The next forward to `fake`'s box holds what its engine answers after the handshake: `made` once
+ * that engine has let this Mac in, `release` to let its answer through, `closed` once the forward is.
+ * After `silence`, nothing this Mac sends reaches that engine; `sent` once it has tried to.
+ */
+function heldWelcome(fake: ReturnType<typeof boxTransport>) {
+  const made = Promise.withResolvers<void>();
+  const freed = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<void>();
+  const sent = Promise.withResolvers<void>();
+  let silent = false;
+  const { forward } = fake.transport;
+  fake.transport.forward = async (...call) => {
+    fake.transport.forward = forward;
+    const held = await forward(...call);
+    if (held.state !== "forwarded") return held;
+    const socketPath = join(tempDir("f-"), "e.sock");
+    const server = createServer((local) => {
+      const remote = dial(held.socketPath);
+      const end = () => {
+        local.destroy();
+        remote.destroy();
+      };
+      for (const socket of [local, remote]) socket.on("error", end).on("close", end);
+      local.on("data", (data) => {
+        if (silent) sent.resolve();
+        else remote.write(data);
+      });
+      let shaken = false;
+      remote.on("data", (data) => {
+        if (!shaken) {
+          shaken = true;
+          local.write(data);
+          return;
+        }
+        made.resolve();
+        void freed.promise.then(() => local.write(data));
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(socketPath, resolve));
+    onTestFinished(() => void server.close());
+    return {
+      ...held,
+      socketPath,
+      close: async () => {
+        server.close();
+        await held.close();
+        closed.resolve();
+      },
+    };
+  };
+  return {
+    made: made.promise,
+    release: () => freed.resolve(),
+    closed: closed.promise,
+    silence: () => (silent = true),
+    sent: sent.promise,
+  };
+}
+
+/** A wait of `ms`, which only the test ends: `pass` is its time going by. */
+function heldWait(ms: number) {
+  const waits: (() => void)[] = [];
+  const real = globalThis.setTimeout;
+  const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+    run: () => void,
+    after?: number,
+    ...args: unknown[]
+  ) => {
+    if (after !== ms) return real(run, after, ...(args as []));
+    waits.push(run);
+    return real(() => {}, 0);
+  }) as typeof setTimeout);
+  onTestFinished(() => spy.mockRestore());
+  return { pass: () => waits.at(-1)!() };
+}
+/** The most a quit waits on what is let go of. */
+const QUIT_WAIT = 2_501;
+
+describe("#4269: Cancel after the other computer let this Mac in", () => {
+  it("#4269: Cancel once the other computer has let this Mac in ends that session there, and the computer stays as it was", async () => {
+    const { box, fakes, files, runtime, boxId } = await endedAway();
+    const welcome = heldWelcome(fakes.box);
+    const forwards = fakes.box.calls.filter((call) => call === "forward").length;
+    await press(runtime, { type: "machineConnectAgain", homeId: boxId });
+    await welcome.made;
+    expect(await box.devices()).toHaveLength(1);
+    await press(runtime, { type: "machineConnectAgain", homeId: boxId, cancel: true });
+    // It is stopped at once: what is left to do there holds nothing here.
+    expect((await ended(runtime, "box")).status).toBe("stopped");
+    welcome.release();
+    await welcome.closed;
+    expect(await box.devices()).toEqual([]);
+    expect(listed(runtime).box).toMatchObject({ revoked: true });
+    expect(listed(runtime).box).not.toHaveProperty("failed");
+    await runtime.written();
+    expect((await onDisk(files.machines)).box).toEqual({ current: false, paired: false });
+    // On the connection that made it: nothing was dialled again.
+    expect(fakes.box.calls.filter((call) => call === "forward")).toHaveLength(forwards + 1);
+    expect(await againOnBox(runtime, boxId)).toBe("done");
+    expect(await box.devices()).toHaveLength(1);
+  });
+
+  it("#4269: a quit right after that Cancel waits until the session is ended there", async () => {
+    const { box, fakes, runtime, boxId } = await endedAway();
+    const welcome = heldWelcome(fakes.box);
+    await press(runtime, { type: "machineConnectAgain", homeId: boxId });
+    await welcome.made;
+    await press(runtime, { type: "machineConnectAgain", homeId: boxId, cancel: true });
+    const closing = runtime.close();
+    welcome.release();
+    await closing;
+    expect(await box.devices()).toEqual([]);
+  });
+
+  it("#4269: Cancel while the list is being written comes too late: the session is kept, and never ended there", async () => {
+    const { box, files, ssh, runtime, boxId } = await endedAway();
+    ssh.hold();
+    await press(runtime, { type: "machineConnectAgain", homeId: boxId });
+    await ssh.saving;
+    await press(runtime, { type: "machineConnectAgain", homeId: boxId, cancel: true });
+    ssh.release();
+    expect((await ended(runtime, "box")).status).toBe("done");
+    await until(runtime.client.store, () => homeOf(runtime, boxId)?.connected);
+    await runtime.written();
+    expect((await onDisk(files.machines)).box).toEqual({ current: false, paired: true });
+    expect(await box.devices()).toHaveLength(1);
+  });
+
+  it.each([
+    ["to the code", false],
+    ["to letting go of the session", true],
+  ] as const)(
+    "#4269: a quit while that computer's answer %s never comes closes the forward within the quit's one limit",
+    async (_, letIn) => {
+      const quit = heldWait(QUIT_WAIT);
+      // Neither wait of its own would end within the test.
+      const { fakes, runtime, boxId } = await endedAway({
+        revokeWaitMs: 600_000,
+        quitWaitMs: QUIT_WAIT,
+      });
+      const welcome = heldWelcome(fakes.box);
+      await press(runtime, { type: "machineConnectAgain", homeId: boxId });
+      await welcome.made;
+      const closing = runtime.close();
+      if (letIn) {
+        welcome.silence();
+        welcome.release();
+        await welcome.sent;
+      }
+      quit.pass();
+      await closing;
+      await welcome.closed;
+      const count = (call: string) => fakes.box.calls.filter((each) => each === call).length;
+      expect(count("close")).toBe(count("forward"));
+    },
+  );
+});
+
+/** Sockets for the app, as it opens them, until `hold`: each one after waits (`waiting`) for `release`. */
+function heldSockets() {
+  const waiting = Promise.withResolvers<void>();
+  const freed = Promise.withResolvers<void>();
+  let holding = false;
+  let drop = () => {};
+  const open = (url: string): EngineSocket => {
+    if (!holding) return new WebSocket(url) as unknown as EngineSocket;
+    let real: WebSocket | null = null;
+    const socket = {
+      get readyState() {
+        return real?.readyState ?? 0;
+      },
+      onopen: null as (() => void) | null,
+      onmessage: null as ((event: { data: string }) => void) | null,
+      onclose: null as (() => void) | null,
+      onerror: null as (() => void) | null,
+      send: (data: string) => real!.send(data),
+      close: (code?: number) => real?.close(code),
+    };
+    void freed.promise.then(() => {
+      real = new WebSocket(url);
+      real.onopen = () => socket.onopen?.();
+      real.onmessage = (event) => socket.onmessage?.({ data: String(event.data) });
+      real.onclose = () => socket.onclose?.();
+      real.onerror = () => socket.onerror?.();
+    });
+    drop = () => socket.onclose?.();
+    waiting.resolve();
+    return socket as unknown as EngineSocket;
+  };
+  return {
+    open,
+    hold: () => (holding = true),
+    waiting: waiting.promise,
+    release: () => {
+      holding = false;
+      freed.resolve();
+    },
+    /** The one that waits closes, as when nothing answers. */
+    fail: () => drop(),
+  };
+}
+
+/** The join's wait, which only these tests end. */
+const JOIN_WAIT = 20_001;
+
+describe("#4269: a setup code whose new connection takes longer than the join's wait", () => {
+  /** `computer`'s code pasted on studio's page, its new connection held past the join's wait. */
+  async function slowJoin(which: "studio" | "attic", giveUpMs?: number) {
+    const wait = heldWait(JOIN_WAIT);
+    const { transport } = await twoBoxes();
+    const studio = await codeComputer("studio", "Cy");
+    const files = keptFiles();
+    const code = held(sealedComputerStore(files.computers, fakeBox()));
+    const local = await thisMac();
+    const sockets = heldSockets();
+    const runtime = await app(local, transport, files, code.store, undefined, [], {
+      joinWaitMs: JOIN_WAIT,
+      open: sockets.open,
+      ...(giveUpMs !== undefined && { giveUpMs }),
+    });
+    expect((await runtime.connect(await studio.link())).kind).toBe("connected");
+    await until(runtime.client.store, () =>
+      entries(runtime).some((each) => each.name === "studio" && each.connected),
+    );
+    const studioId = idOf(runtime, "studio");
+    await runtime.use("this");
+    await endSession(runtime, studio, studioId);
+    await runtime.written();
+    const computer = which === "studio" ? studio : await codeComputer("attic", "Eve");
+    code.hold();
+    const pasting = paste(runtime, studioId, await computer.link());
+    await code.saving;
+    sockets.hold();
+    code.release();
+    await sockets.waiting;
+    wait.pass();
+    return { runtime, sockets, studioId, answer: await pasting };
+  }
+
+  it("#4269: it says it is still connecting, never connected, and connects with nothing pressed", async () => {
+    const { runtime, sockets, studioId, answer } = await slowJoin("studio");
+    expect(answer).toEqual({ kind: "connecting", name: "studio" });
+    expect(homeOf(runtime, studioId)).toMatchObject({ connected: false, connecting: true });
+    expect(homeOf(runtime, studioId)).not.toHaveProperty("ended");
+    sockets.release();
+    await until(runtime.client.store, () => homeOf(runtime, studioId)?.connected);
+    expect(homeOf(runtime, studioId)).not.toHaveProperty("connecting");
+  });
+
+  it("#4269: its entry says it is connecting until its tries are given up, then only that it isn't connected", async () => {
+    // The first try that fails is the last.
+    const { runtime, sockets, studioId } = await slowJoin("studio", 0);
+    expect(homeOf(runtime, studioId)).toMatchObject({ connected: false, connecting: true });
+    sockets.fail();
+    await until(runtime.client.store, () => homeOf(runtime, studioId)?.connecting === undefined);
+    expect(homeOf(runtime, studioId)).toMatchObject({ connected: false });
+    expect(homeOf(runtime, studioId)).not.toHaveProperty("ended");
+  });
+
+  it("#4269: a code for another computer says that one is still connecting", async () => {
+    const { runtime, sockets, answer } = await slowJoin("attic");
+    expect(answer).toMatchObject({ kind: "another", was: "new", connecting: true });
+    sockets.release();
+    await until(runtime.client.store, () =>
+      entries(runtime).some((each) => each.name === "attic" && each.connected),
+    );
+  });
+});
+
+describe("#4269: another engine answers where a computer was", () => {
+  it("#4269: over SSH its entry says so, also after a relaunch, until it is connected again", async () => {
+    const { fakes, transport } = await twoBoxes();
+    const files = keptFiles();
+    const runtime = await app(await thisMac(), transport, files);
+    await addMachine(runtime, "box");
+    const id = idOf(runtime, "box");
+    await until(runtime.client.store, () => homeOf(runtime, id)?.connected);
+    // Clawtrate was installed afresh there.
+    const [first, second] = [fakes.box, await engineBox()];
+    fakes.box = boxTransport(second);
+    await first.drop();
+    await until(runtime.client.store, () => homeOf(runtime, id)?.ended);
+    expect(homeOf(runtime, id)).toMatchObject({ replaced: true });
+    await runtime.close();
+
+    const again = await app(await thisMac(), transport, files);
+    expect(homeOf(again, id)).toMatchObject({ ended: true, replaced: true });
+    expect(await againOnBox(again, id)).toBe("done");
+    await until(again.client.store, () => homeOf(again, id)?.connected);
+    expect(homeOf(again, id)).not.toHaveProperty("replaced");
+    // That engine then ends the session itself: nothing else answers there.
+    await second.owner.call("device.revoke", { deviceId: (await second.devices())[0]!.id });
+    await until(again.client.store, () => homeOf(again, id)?.ended);
+    expect(homeOf(again, id)).not.toHaveProperty("replaced");
+  });
+
+  it("#4269: a computer by setup code that only refused this Mac never says so", async () => {
+    const { runtime, studioId } = await endedCode();
+    expect(homeOf(runtime, studioId)).toMatchObject({ ended: true });
+    expect(homeOf(runtime, studioId)).not.toHaveProperty("replaced");
   });
 });

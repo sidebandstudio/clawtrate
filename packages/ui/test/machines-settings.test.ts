@@ -82,10 +82,14 @@ const machine = (connection: ConnectionState, found: FoundMachine[] = []) =>
   machinesOf(connection, found)[0]!;
 
 /** A machine's page, as drawn. */
-function page(connection: ConnectionState, shown: Machine = machine(connection)) {
+function page(
+  connection: ConnectionState,
+  shown: Machine = machine(connection),
+  botHomes?: BotHome[],
+) {
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" } as HostInfo,
-    getState: () => ({ ...initialState, connection }),
+    getState: () => ({ ...initialState, connection, ...(botHomes && { botHomes }) }),
     subscribe: () => () => {},
     send: () => new Promise(() => {}),
     invoke: () => new Promise(() => {}),
@@ -217,9 +221,12 @@ describe("a failed removal", () => {
   const failed = (at: string) =>
     removeFailed({ state: "remove-failed", at } as MachineResult, "homelab");
 
-  it("says it couldn't reach the machine when nothing answered, claiming nothing of what is there", () => {
-    for (const at of ["reach", "no-answer"])
-      expect(failed(at)).toBe("Couldn't reach homelab to remove Clawtrate.");
+  it("says it couldn't reach the machine, claiming nothing of what is there", () => {
+    expect(failed("reach")).toBe("Couldn't reach homelab to remove Clawtrate.");
+  });
+
+  it("#4269: one whose answer was lost on the way says it couldn't be confirmed, never that it wasn't reached", () => {
+    expect(failed("no-answer")).toBe("Couldn't confirm that homelab was removed.");
   });
 
   it("says it couldn't remove Clawtrate, still there and running, before its service is off", () => {
@@ -549,6 +556,94 @@ describe("#3973: several computers over SSH", () => {
     );
   });
 
+  it("#4269: a code for another computer of the same name says so, whatever short code this one has", () => {
+    const said = (was: "new" | "connected" | "away", name: string) =>
+      anotherLine({ kind: "another", name: "studio", was }, name, "studio");
+    for (const name of ["studio", "studio · 3F9A"]) {
+      expect(said("new", name)).toBe(
+        "That code was for another Clawtrate, also called studio. It was added to the list. This one still isn't connected.",
+      );
+      expect(said("connected", name)).toBe(
+        "That code was for another Clawtrate, also called studio, which is already connected. This one still isn't.",
+      );
+      expect(said("away", name)).toBe(
+        "That code was for another Clawtrate, also called studio. It's connected again. This one still isn't.",
+      );
+    }
+  });
+
+  it("#4269: a code for another computer that isn't connected yet never says it is", () => {
+    const said = (was: "new" | "connected" | "away", other = "office") =>
+      anotherLine({ kind: "another", name: other, was, connecting: true }, "studio");
+    expect(said("new")).toBe(
+      "That code was for office, so office was added. studio still isn't connected.",
+    );
+    // Nor anything else of that one that would stop being so: its own row says how it is.
+    for (const was of ["connected", "away"] as const) {
+      expect(said(was)).toBe("That code was used for office. studio still isn't connected.");
+      expect(said(was, "studio")).toBe(
+        "That code was used for another Clawtrate, also called studio. This one still isn't connected.",
+      );
+    }
+  });
+
+  it("#4269: a computer whose new connection is still being tried reads Connecting…, and Offline once it isn't", () => {
+    const drawn = (connecting: boolean) => {
+      const home: BotHome = {
+        ...sshHome("studio", "studio", false),
+        kind: "code",
+        ...(connecting && { connecting: true as const }),
+      };
+      const homes = [hereHome, home];
+      return page(
+        base,
+        machinesOf(base, [], "darwin", homes).find((each) => each.kind === "code"),
+        homes,
+      );
+    };
+    expect(drawn(true)).toContain("Connecting…");
+    expect(drawn(true)).not.toContain("Offline");
+    expect(drawn(false)).toContain("Offline");
+    expect(drawn(false)).not.toContain("Connecting…");
+  });
+
+  it("#4269: a computer where another Clawtrate answers now says that, in use or not, in place of a removal there", () => {
+    const why = "It was removed there, or went unused for 30 days.";
+    const cases = [
+      {
+        kind: "code" as const,
+        inUse: onCode(ENDED),
+        line: "Another Clawtrate answers at its address now. If you installed it again there, paste a new setup code.",
+        press: ">Paste a setup code<",
+      },
+      {
+        kind: "ssh" as const,
+        inUse: onBox(ENDED),
+        line: "Another Clawtrate answers there now.",
+        press: ">Connect again<",
+      },
+    ];
+    for (const { kind, inUse, line, press } of cases)
+      for (const current of [false, true]) {
+        const home: BotHome = { ...sshHome("other", "other", false), kind, current, ended: true };
+        const connection = current ? inUse : base;
+        const drawn = (homes: BotHome[]) =>
+          page(
+            connection,
+            machinesOf(connection, [], "darwin", homes).find((each) => each.kind === kind),
+            homes,
+          );
+        const here = { ...hereHome, current: !current };
+        const replaced = drawn([here, { ...home, replaced: true }]);
+        expect(replaced).toContain(line);
+        expect(replaced).not.toContain(why);
+        expect(replaced).toContain(press);
+        const refused = drawn([here, home]);
+        expect(refused).toContain(why);
+        expect(refused).not.toContain("Another Clawtrate answers");
+      }
+  });
+
   it("#3973: a connected computer over SSH with no way said reads plain Connected", () => {
     const shown: Machine = {
       kind: "ssh",
@@ -801,7 +896,12 @@ describe("#4227: why Connect again failed, on that computer's page", () => {
       "It starts when you sign in",
       "Try again",
     ],
-    ["other-version", "homelab runs another version.", "Update Clawtrate there, then", "Try again"],
+    [
+      "other-version",
+      "homelab runs another version.",
+      "Update Clawtrate on both computers, then",
+      "Try again",
+    ],
     [
       "check-ended",
       "Tailscale's check for homelab ended.",
@@ -818,6 +918,13 @@ describe("#4227: why Connect again failed, on that computer's page", () => {
       expect(html).not.toContain(">Connect again<");
       expect(html).not.toContain("went unused for 30 days");
     }
+  });
+
+  it("#4269: another version there says to update both computers, as the newer one may be either", () => {
+    for (const current of [false, true])
+      expect(drawn(current, { failed: { state: "other-version" } })).toContain(
+        "Update Clawtrate on both computers, then press Try again.",
+      );
   });
 
   it("#4227: one a removal was started on before a relaunch offers Remove, and no Connect again", () => {

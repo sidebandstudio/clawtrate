@@ -636,8 +636,16 @@ export type UpdateResult =
   | Exclude<InstallResult, { readonly state: "installed" }>
   | Exclude<KeepRunningResult, { readonly state: "running" }>;
 
-/** Where a removal stopped. */
-export type RemoveStep = "service" | "running" | "root" | "home" | "link" | "program" | "no-answer";
+/** Where a removal stopped: at `reach`, `ssh` never got in, and nothing was removed. */
+export type RemoveStep =
+  | "reach"
+  | "service"
+  | "running"
+  | "root"
+  | "home"
+  | "link"
+  | "program"
+  | "no-answer";
 
 /**
  * `remove`: `removed` once the service is uninstalled and `~/.clawtrate-engine/program` and the

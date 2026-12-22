@@ -551,7 +551,7 @@ describe("no engine screen says gateway", () => {
     expect(title(failed)).toBe("Couldn&#x27;t start Clawtrate");
     expect(lede(failed)).toBe("Press Try again.");
     expect(title(otherVersion)).toBe("studio runs another version");
-    expect(lede(otherVersion)).toBe("Update Clawtrate there, then press Try again.");
+    expect(lede(otherVersion)).toBe("Update Clawtrate on both computers, then press Try again.");
     expect(title(version)).toBe("Clawtrate&#x27;s engine is from another version");
     expect(lede(version)).toBe("Quit Clawtrate and open it again.");
     expect(version).not.toContain("<button");

@@ -82,6 +82,8 @@ export type KeptComputer = {
   engineId?: string;
   /** Its bot home's id, once a new code took an ended session's place; else its pairing's. */
   id?: string;
+  /** Its session ended because another engine answered at its address (`BotHome.replaced`). */
+  replaced?: true;
 };
 
 type Computers = KeptComputer & { others?: KeptComputer[] };
@@ -108,6 +110,7 @@ const isKept = (value: unknown): value is KeptComputer => {
     (kept.called === undefined || typeof kept.called === "string") &&
     (kept.engineId === undefined || typeof kept.engineId === "string") &&
     (kept.id === undefined || typeof kept.id === "string") &&
+    (kept.replaced === undefined || kept.replaced === true) &&
     typeof kept.current === "boolean"
   );
 };
@@ -636,6 +639,8 @@ export async function withOtherComputer(
     kept: KeptComputer;
     client: EngineClient;
     wait: MachineWait | null;
+    /** A setup code just made its session: its first connection is still being tried. */
+    fresh: boolean;
     triedAt: number | null;
     retrying: boolean;
     freshTried: boolean;
@@ -785,7 +790,8 @@ export async function withOtherComputer(
         ),
         ownName: ownName(remote.kept),
         ...(remote.kept.called !== undefined && { called: remote.kept.called }),
-        ...(gone && { ended: true as const }),
+        ...(gone ? { ended: true as const } : remote.fresh && { connecting: true as const }),
+        ...(gone && remote.kept.replaced && { replaced: true as const }),
       });
     }
     const other = remembered();
@@ -863,9 +869,10 @@ export async function withOtherComputer(
         ...(stopped ? { stopped: true as const } : {}),
       };
     }
+    if (status === "connected" || status === "error" || remote.wait?.gaveUp) remote.fresh = false;
     remote.triedAt = retryAt;
   };
-  const startRemote = (kept: KeptComputer) => {
+  const startRemote = (kept: KeptComputer, fresh = false) => {
     const id = idOf(kept);
     const client = createEngineClient({
       device: kept.device,
@@ -878,6 +885,7 @@ export async function withOtherComputer(
       kept,
       client,
       wait: { since: now(), failed: 0 },
+      fresh,
       triedAt: null,
       retrying: false,
       freshTried: false,
@@ -890,6 +898,7 @@ export async function withOtherComputer(
     const unsubscribe = client.store.subscribe(({ connection }) => {
       const { gatewayName, gatewayId, status } = connection;
       if (status === "connected" && remote.kept.engineId && gatewayId !== remote.kept.engineId) {
+        remote.kept = { ...remote.kept, replaced: true };
         client.store.update(() => ({
           ...initialState,
           connection: {
@@ -907,7 +916,9 @@ export async function withOtherComputer(
         remote.stop();
         client.stop();
         remote.kept = endedOf(remote.kept);
-        void keep((list) => list.map((each) => (isOf(remote)(each) ? endedOf(each) : each))).catch(
+        const { replaced } = remote.kept;
+        const over = (each: KeptComputer) => ({ ...endedOf(each), ...(replaced && { replaced }) });
+        void keep((list) => list.map((each) => (isOf(remote)(each) ? over(each) : each))).catch(
           () => {},
         );
       } else if (
@@ -1190,7 +1201,7 @@ export async function withOtherComputer(
       else if (saved) void revoke(gone.client, gone.kept.device.id);
       else replaced.add(gone);
     }
-    const added = startRemote({ ...kept, current: wasCurrent });
+    const added = startRemote({ ...kept, current: wasCurrent }, true);
     if (last === null || last === gone) last = added;
     if (gone && focused === gone) focus(added);
     else refresh();
@@ -1205,7 +1216,13 @@ export async function withOtherComputer(
     // It answers once the switch's own write has landed too.
     await written();
     if (!opened) return { kind: "added", name: nameOf(added) };
-    return its ? { kind: "connected" } : { kind: "another", name: nameOf(added), was };
+    // The code is used up and the session kept, so it is no failure: its client goes on trying.
+    const connecting = added.client.state.connection.status !== "connected";
+    if (!its)
+      return { kind: "another", name: nameOf(added), was, ...(connecting && { connecting }) };
+    return connecting && !switches
+      ? { kind: "connecting", name: nameOf(added) }
+      : { kind: "connected" };
   };
 
   let setupBy: string | null = null;
