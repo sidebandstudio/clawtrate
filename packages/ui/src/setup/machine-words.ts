@@ -5,6 +5,7 @@
 // builds (`runOnce`, `lingerCommand`).
 // `here` is this computer as the app says it: "this Mac", or "this PC".
 import type { MachineCall, MachineResult, MachineRun } from "@clawtrate/core";
+import { namesInLine } from "../bots/runs-on-words.ts";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -291,6 +292,8 @@ export const MACHINES_WORDS = {
   /** What else search finds the section by. */
   foundBy: ["computer", "machine", "server", "SSH", "phone", "iPhone", "pair", "devices"],
   yourBots: "Your bots",
+  /** The grey line of the computer whose bots Settings shows now, first in the list. */
+  liveHere: "Your bots live here",
   how: { ssh: "over SSH", tailscale: "over Tailscale", code: "with a setup code" },
   connected: (how: string) => `Connected · ${how}`,
   /** The words at a row's end, as the rail says them. */
@@ -299,13 +302,11 @@ export const MACHINES_WORDS = {
   /** This computer's own line: where the bots live, and where they don't yet. */
   hereOn: (here: string) => `Bots work while ${here} is on.`,
   hereOff: (here: string) => `Bots here work while ${here} is on.`,
-  /** Before the line above, while the bots live here and there are none. */
-  noBots: "No bots yet.",
   /** A machine added over SSH that the app isn't working with, and that didn't let it go. */
   notInUse: "Not in use",
   switch: "Switch",
   add: "Add a computer",
-  addLine: "Over SSH, or with a setup code",
+  addLine: "To run your bots, or over SSH",
   phonesLine: (name: string) => `Connect a phone to ${name}`,
   /** The phone row while a setup run holds the machine: why Make a code waits. */
   phoneSettingUp: (name: string) => `Setting up ${name}. Make a code once it's done.`,
@@ -358,6 +359,41 @@ export const MACHINES_WORDS = {
   removedCode: (name: string, here: string) => `Removed ${name} from ${here}.`,
   /** Add a computer, or Remove, pressed while another window's setup runs: nothing else happens. */
   setupElsewhere: "A computer is being set up in another window.",
+  // A computer that joined the engine with a code to run its bots.
+  workHere: (names: readonly string[]) =>
+    names.length === 0
+      ? "No bots work here yet"
+      : `${namesInLine(names)} ${names.length === 1 ? "works" : "work"} here`,
+  botsHere: "Bots that work here",
+  noBotsHere: "No bots work here yet.",
+  /** Remove's sheet: the bots that start no work on the home until a subscription is chosen. */
+  needSubscription: (names: readonly string[], home: string) =>
+    names.length === 1
+      ? `${names[0]} needs a subscription on ${home} before it can work there.`
+      : `${namesInLine(names)} need a subscription on ${home} before they can work there.`,
+  /** Every bot keeps the subscription chosen for it on the home. */
+  workAtHome: (bots: number, home: string) =>
+    bots === 1
+      ? `It works on ${home} from its next task.`
+      : `They work on ${home} from their next task.`,
+  foldersStay: (bots: number, name: string) =>
+    bots === 1 ? `Its working folder stays on ${name}.` : `Their working folders stay on ${name}.`,
+  noBotsThere: (name: string, home: string) => `${name} stops running bots for ${home}.`,
+  noSubscription: "No subscription chosen",
+  removeWorkFailed: (name: string) => `Couldn't remove ${name}. Press Try again.`,
+  // Add a computer: a code for one to join, and setting one up over SSH.
+  workTitle: "Run your bots on another computer",
+  workLine: (home: string) =>
+    `Your bots stay on ${home}. Make a code here, then use it on the other computer.`,
+  makeCode: "Make a code",
+  making: "Making a code…",
+  goodOnce: (time: string) => `Good once, until ${time}.`,
+  joinThere: "On the other computer, run this, then paste the code:",
+  noAddress: (home: string) =>
+    `${home} has no address another computer can reach yet, over Tailscale or the same Wi-Fi.`,
+  codeFailed: "Couldn't make a code. Press Try again.",
+  sshTitle: "Set up over SSH",
+  sshLine: "Or connect one with a setup code. Its bots live there.",
 } as const;
 
 /**

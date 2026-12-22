@@ -2298,6 +2298,20 @@ export interface DeviceSummary {
   connected: boolean;
 }
 
+/** A machine bots work on as `machines.list` gives it, with the bots that work there. */
+export interface MachineSummary extends DeviceSummary {
+  bots: MachineBot[];
+}
+
+/**
+ * A bot that works on a machine, and the subscription it would run on here if that machine went
+ * now: the one chosen for it here, while that is signed in here; null when it would need one chosen.
+ */
+export interface MachineBot {
+  id: string;
+  subscription: string | null;
+}
+
 /**
  * A code `device.code.create` made, as it answers it. `codeId` is a fresh random id, not made from
  * the code, which `device.paired` names when the code is redeemed. `host` is null for a code for

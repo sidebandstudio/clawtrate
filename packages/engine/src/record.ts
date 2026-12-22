@@ -39,6 +39,7 @@ import type {
   StateView,
   StoredEvent,
 } from "./types.ts";
+import type { MachineBot } from "./wire/frames.ts";
 import { createWorker, reportCommandId, type Worker, type WorkerOptions } from "./worker.ts";
 
 export interface RecordOptions {
@@ -346,6 +347,22 @@ export class EngineRecord {
       .prepare("SELECT DISTINCT works_on FROM bots WHERE works_on IS NOT NULL")
       .all()
       .map((row) => String(row.works_on));
+  }
+
+  /**
+   * The bots that work on machine `machineId`, each with the subscription it would run on here if
+   * that machine went now: by `machine.gone`'s rule, the one chosen here while `signedIn` names it.
+   */
+  botsWorkingOn(machineId: string, signedIn: readonly string[]): MachineBot[] {
+    return this.#db
+      .prepare(
+        "SELECT id, subscription, subscription_chosen FROM bots WHERE works_on = ? AND status <> 'removed' ORDER BY id",
+      )
+      .all(machineId)
+      .map((row) => {
+        const kept = row.subscription_chosen !== 0 && signedIn.includes(String(row.subscription));
+        return { id: String(row.id), subscription: kept ? String(row.subscription) : null };
+      });
   }
 
   /** The port the engine keeps between starts, once a device or a tunnel points at it. */

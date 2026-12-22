@@ -108,6 +108,7 @@ import {
   type PairedDeviceChange,
   type PairedDevicesRead,
 } from "./paired-devices.ts";
+import type { WorkCode, WorkMachineRemoval, WorkMachinesRead } from "./work-machines.ts";
 import type { QuestionAnswer, RunRawRead, StepRead } from "./runs.ts";
 import {
   MAX_SIDEBAR_BOTS,
@@ -337,6 +338,13 @@ export type BridgeCommand =
   | { type: "pairedDevices" }
   | { type: "pairedDeviceRename"; stamp: DevicesStamp; deviceId: string; name: string }
   | { type: "pairedDeviceRemove"; stamp: DevicesStamp; deviceId: string }
+  /**
+   * The computers that run the engine in use's bots (`work-machines.ts`): read them, make a code
+   * for another to join, or remove one.
+   */
+  | { type: "workMachines" }
+  | { type: "workCode" }
+  | { type: "workMachineRemove"; machineId: string }
   /** Close the connection and keep the gateway and the pairing, until `retry` reconnects. */
   | { type: "suspend"; stamp?: GatewayStamp }
   | { type: "retry"; stamp?: GatewayStamp }
@@ -1582,6 +1590,9 @@ export type BridgeResultByType<C extends BridgeCommand> = {
   pairedDevices: PairedDevicesRead;
   pairedDeviceRename: PairedDeviceChange;
   pairedDeviceRemove: PairedDeviceChange;
+  workMachines: WorkMachinesRead;
+  workCode: WorkCode;
+  workMachineRemove: WorkMachineRemoval;
   suspend: void;
   retry: void;
   helpCheck: void;
@@ -4118,7 +4129,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "machinesFound":
     case "machineVerify":
+    case "workMachines":
+    case "workCode":
       return { type: command.type };
+    case "workMachineRemove":
+      return { type: command.type, machineId: id(command.machineId, "machine id") };
     case "sendMessage": {
       const ids = command.attachmentIds ?? [];
       if (

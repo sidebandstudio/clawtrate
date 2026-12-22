@@ -181,8 +181,8 @@ for (const theme of ["dark", "light"] as const) {
         const settings = await open(page, theme);
         const here = settings.locator('[data-machine="here"]');
         await expect(here).toContainText("This MacYour bots");
-        await expect(here).toContainText("Bots here work while this Mac is on.");
-        await expect(settings.getByText("Over SSH, or with a setup code")).toBeVisible();
+        await expect(here).toContainText("Your bots live here");
+        await expect(settings.getByText("To run your bots, or over SSH")).toBeVisible();
         await expect(settings.getByText("Connect a phone to this Mac")).toBeVisible();
         await picture(page, name("here"));
       });
@@ -519,6 +519,7 @@ test.describe("Settings › Machines › Add a machine, dark, at 1440", () => {
   const addHomelab = async (page: Page) => {
     const settings = await open(page, "dark");
     await settings.getByRole("button", { name: /^Add a computer/ }).click();
+    await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     const sheet = page.getByTestId("add-machine");
     await sheet.getByRole("textbox").fill("homelab");
     await sheet.getByRole("button", { name: "Add" }).click();
@@ -553,11 +554,11 @@ test.describe("Settings › Machines › Add a machine, dark, at 1440", () => {
     await run.getByRole("button", { name: "Back" }).click();
     await expect(run).toHaveCount(0);
     await expect(page.getByTestId("add-machine")).toHaveCount(0);
-    await settings.getByRole("button", { name: /^Add a computer/ }).click();
+    await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     await expect(run.getByText("Connecting over SSH…")).toBeVisible();
     await page.keyboard.press("Escape");
     await setRun(page, "stopped");
-    await settings.getByRole("button", { name: /^Add a computer/ }).click();
+    await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
     await expect(run.getByRole("heading", { name: "Can't reach homelab." })).toBeVisible();
   });
 });

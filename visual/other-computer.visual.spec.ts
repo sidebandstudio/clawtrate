@@ -80,10 +80,11 @@ async function computer(page: Page) {
   return settings;
 }
 
-/** Add a machine ›, then Have a setup code?: the sheet that pastes one. */
+/** Add a machine › Set up over SSH, then Have a setup code?: the sheet that pastes one. */
 async function pasteSheet(page: Page) {
   const settings = await computer(page);
   await settings.getByRole("button", { name: /^Add a computer/ }).click();
+  await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
   await page
     .getByTestId("add-machine")
     .getByRole("button", { name: /^Have a setup code/ })

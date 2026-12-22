@@ -51,6 +51,7 @@ import type {
   RefusalKind,
   BotPurged,
   DevicePaired,
+  MachineSummary,
   Message,
   Sharing,
   ShellLan,
@@ -403,7 +404,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const readTable: Readonly<Record<string, DirectRequest | DirectCall>> = {
     ...record.readers(),
     "devices.list": () => ({ value: devices.list(deviceConnected) }),
-    "machines.list": () => ({ value: devices.list(deviceConnected, true) }),
+    "machines.list": () => {
+      const signedIn = signedInHere();
+      const machines = devices.list(deviceConnected, true).map((machine): MachineSummary => ({
+        ...machine,
+        bots: record.botsWorkingOn(machine.id, signedIn),
+      }));
+      return { value: machines };
+    },
     "help.check": (payload: Payload) => readHelp(record, programs, payload, clock.now()),
     ...readers,
   };
@@ -914,16 +922,20 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     }
   };
 
+  /** The subscriptions signed in here now, as this engine last looked at them. */
+  const signedInHere = (): string[] =>
+    record
+      .shell(clock.now())
+      .subscriptions.filter((each) => programs?.signInOf(each)?.state === "ready")
+      .map((each) => each.id);
+
   /**
    * A machine bots work on has ended, however it ended: its bots work on this engine from their
    * next task, each keeping the subscription chosen here before only while it is signed in.
    * Committed once for each machine.
    */
   const machineGone = (machineId: string): void => {
-    const signedIn = record
-      .shell(clock.now())
-      .subscriptions.filter((each) => programs?.signInOf(each)?.state === "ready")
-      .map((each) => each.id);
+    const signedIn = signedInHere();
     try {
       record.commit({
         id: `${REPORT_ID_PREFIX}machine.gone:${machineId}`,
