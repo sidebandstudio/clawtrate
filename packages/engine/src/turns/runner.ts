@@ -76,7 +76,7 @@ import type { TaskFiles } from "./files.ts";
 import { briefHandoff, lateRepliesHandoff, taskHandoff } from "./handoff.ts";
 import { TaskAnswer } from "./task-result.ts";
 import type { Live } from "./live.ts";
-import { MACHINE_GONE, type MachineHub } from "../remote.ts";
+import { KEPT_A_TURN, MACHINE_GONE, SENT_TOO_MUCH, type MachineHub } from "../remote.ts";
 
 /** A task's agent session is closed after this long without a turn. */
 export const SESSION_IDLE_MS = 10 * 60_000;
@@ -683,6 +683,8 @@ interface Running {
   sending: boolean;
   /** Its stop at the engine's time limit has been asked for. */
   limitReached?: boolean;
+  /** The bytes its reports have written, counted for a turn on a machine (`KEPT_A_TURN`). */
+  kept: number;
 }
 
 function newRunning(id: string, taskId: string): Running {
@@ -714,6 +716,7 @@ function newRunning(id: string, taskId: string): Running {
     engine: new Map(),
     reported: new Map(),
     answer: new TaskAnswer(),
+    kept: 0,
   };
 }
 
@@ -809,8 +812,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     deleted(taskId)
       ? undefined
       : record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
-  const report = (turn: Running, kind: string, payload: Payload) =>
-    commitAs(turn.taskId, `${turn.prefix}:${++turn.count}`, kind, { turnId: turn.id, ...payload });
+  /** A turn on a machine past `KEPT_A_TURN` writes nothing more: it ends, and its session. */
+  const report = (turn: Running, kind: string, payload: Payload) => {
+    const held = turn.session;
+    if (held?.machine !== undefined && !turn.ended) {
+      turn.kept += Buffer.byteLength(JSON.stringify(payload));
+      if (turn.kept > KEPT_A_TURN) {
+        finish(turn, "failed", { kind: "other" }, SENT_TOO_MUCH);
+        void closeSession(turn.taskId, held);
+        return undefined;
+      }
+    }
+    return commitAs(turn.taskId, `${turn.prefix}:${++turn.count}`, kind, {
+      turnId: turn.id,
+      ...payload,
+    });
+  };
 
   /**
    * A call of the engine's own tool, proved for an item of the turn: kept, the first tool and the
