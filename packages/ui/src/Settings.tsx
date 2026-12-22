@@ -22,7 +22,7 @@ import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { filledUpdate, shownUpdateAction, Updates } from "./Updates.tsx";
 import { versionLabel } from "./version-label.ts";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
-import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
+import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { DICTATION_WORDS } from "./dictation.ts";
 import { useSpeechOn } from "./Dictation.tsx";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
@@ -36,6 +36,8 @@ import { useEngineMachines, type Machine } from "./setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { AllowedSection } from "./bots/AllowedSection.tsx";
 import { QuietHoursRow } from "./bots/NotificationsRow.tsx";
+import { GeneralPage } from "./settings/GeneralPage.tsx";
+import { SettingsRow } from "./settings/parts.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { useLastVerified, useMachineChange } from "./machine-change.ts";
@@ -45,7 +47,6 @@ import {
   OpenOpenClawUpdates,
   UpdatesWithOpenClaw,
 } from "./bots/UpdateOpenClaw.tsx";
-import { machineName } from "./format.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSection.tsx";
 import { CloseSettings } from "./settings-close.ts";
@@ -57,6 +58,7 @@ import {
   EyeIcon,
   LinkIcon,
   MachineIcon,
+  MicIcon,
   PaletteIcon,
   PhoneIcon,
   RefreshIcon,
@@ -328,103 +330,27 @@ function DictateSwitch({ announce }: { announce: (text: string) => void }) {
     [choice, announce, words],
   );
   if (!choice) return null;
-  return (
-    <SwitchRow
-      id="dictate-switch"
-      label={words.name}
-      line={words.line}
-      note={words.note}
-      on={on}
-      onToggle={() => choice.set(!on)}
-    />
-  );
-}
-
-/**
- * How long a bot's turn may run before Clawtrate stops it, in minutes; 50 by default (F-100),
- * edited in place on its row.
- */
-function TurnLimitRow({ announce }: { announce: (text: string) => void }) {
-  const send = useCommand();
-  const state = useClawtrateState();
-  const minutes = state.turnLimitMinutes ?? 50;
-  // On the engine the limit is the engine's, for every turn whichever device started it.
-  const engine = state.connection.engine === true;
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const commit = () => {
-    if (draft === null) return;
-    const next = Number(draft);
-    if (!Number.isInteger(next) || next < 1 || next > 1440) {
-      setError("Use a whole number of minutes from 1 to 1440.");
-      return;
-    }
-    setError(null);
-    setDraft(null);
-    if (next === minutes) return;
-    void send({ type: "setTurnLimit", minutes: next }).then(
-      () => announce(`Replies stop after ${next} minutes`),
-      (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure)),
-    );
-  };
+  // A row of General's Conversation card, on the shared parts, with the ids it had.
   return (
     <>
-      <div className="b-row">
-        <span className="b-row-main">
-          <span>
-            <label htmlFor="turn-limit-input" id="turn-limit-label">
-              Stop a reply that runs longer than
-            </label>
-            <InfoTip id="turn-limit-note" about="stopping a long reply" />
-          </span>
-          <small>
-            {engine
-              ? "For every bot, whichever device started the reply."
-              : "For replies started on this device."}
-          </small>
-        </span>
-        <span className="turn-limit-field">
-          <input
-            id="turn-limit-input"
-            className="input"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            max={1440}
-            step={1}
-            value={draft ?? String(minutes)}
-            data-testid="turn-limit"
-            // Its unit is part of its name: "minutes" beside it is hidden from a screen reader.
-            aria-labelledby="turn-limit-label turn-limit-unit"
-            aria-describedby="turn-limit-note"
-            aria-invalid={error ? true : undefined}
-            onChange={(event) => setDraft(event.target.value)}
-            onBlur={commit}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") commit();
-              // An edit Escape drops puts the saved value back, and Settings stays open.
-              if (event.key === "Escape" && draft !== null) {
-                event.preventDefault();
-                setDraft(null);
-                setError(null);
-              }
-            }}
-          />
-          <span aria-hidden="true" id="turn-limit-unit">
-            minutes
-          </span>
-        </span>
-      </div>
-      <InfoCard id="turn-limit-note">
-        {engine
-          ? `At the limit Clawtrate stops the reply so it doesn't hang. The reply ends with a note naming the limit; send a message to pick up where it left off. It applies to every reply on ${machineName(state.connection)}, whichever device started it.`
-          : "At the limit Clawtrate asks the gateway to stop the reply, so it doesn't hang. Once the gateway confirms, the reply ends with a note naming the limit. Send a message to pick up where it left off. It applies to replies this device starts."}
-      </InfoCard>
-      {error && (
-        <div className="form-error" role="alert">
-          {error}
-        </div>
-      )}
+      <SettingsRow
+        icon={<MicIcon />}
+        title={<span id="dictate-switch-label">{words.name}</span>}
+        info={<InfoTip id="dictate-switch-note" about={words.name} />}
+        line={words.line}
+      >
+        <button
+          type="button"
+          className="b-switch"
+          role="switch"
+          aria-checked={on}
+          aria-labelledby="dictate-switch-label"
+          aria-describedby="dictate-switch-note"
+          data-testid="dictate-switch"
+          onClick={() => choice.set(!on)}
+        />
+      </SettingsRow>
+      <InfoCard id="dictate-switch-note">{words.note}</InfoCard>
     </>
   );
 }
@@ -809,11 +735,9 @@ export function Settings({
           back: toNav,
           body: (
             <div className="settings-cards settings-general">
-              <h4 className="b-group">Conversation</h4>
-              <div className="facts settings-card">
-                <TurnLimitRow announce={announce} />
+              <GeneralPage announce={announce}>
                 <DictateSwitch announce={announce} />
-              </div>
+              </GeneralPage>
               <QuietHoursRow announce={announce} />
             </div>
           ),

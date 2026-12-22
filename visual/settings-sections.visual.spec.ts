@@ -280,9 +280,9 @@ test.describe("settings sections, how they move and where they open", () => {
     const settings = await open(page);
     await settings.getByRole("button", { name: "General", exact: true }).click();
     const body = settings.locator(".b-section-body");
-    await expect(body.locator("h4.b-group")).toHaveText(["Conversation", "Notifications"]);
+    await expect(body.locator("h4")).toHaveText(["Conversation", "Notifications"]);
     await expect(body.locator('.button[data-variant="primary"]')).toHaveCount(0);
-    const cards = body.locator(".settings-card");
+    const cards = body.locator(".sp-card, .settings-card");
     await expect(cards).toHaveCount(2);
     const controls = body.locator("button, input");
     const inCards = cards.locator("button, input");
@@ -302,7 +302,7 @@ test.describe("settings sections, how they move and where they open", () => {
       await expect(rows).toHaveCount(lines.length);
       for (const [i, [name, line]] of lines.entries()) {
         await expect(rows.nth(i)).toContainText(name);
-        await expect(rows.nth(i).locator("small")).toHaveText(line);
+        await expect(rows.nth(i).locator("small, .sp-line")).toHaveText(line);
         await expect(body.getByText(line, { exact: true })).toHaveCount(1);
       }
     };

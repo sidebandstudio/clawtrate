@@ -1,0 +1,38 @@
+/* Settings › General. An opened "i" and a field's error sit inside the card, under their row. */
+.sp-page .sp-card > :is(.info-tip-card, .form-error) {
+  margin: 0 22px 14px;
+  border-top: 0;
+}
+
+.sp-page .sp-card > .form-error {
+  padding: 10px 12px;
+}
+
+/* The reply limit's minutes: a short field, its number in the middle, its unit beside it. */
+.sp-value > .turn-limit-field {
+  gap: 7px;
+  overflow: visible;
+}
+
+.b-settings .sp-value > .turn-limit-field .input {
+  width: 67px;
+  padding: 4px 6px;
+  border-radius: 9px;
+  background: var(--bg-hover);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.b-settings .sp-value > .turn-limit-field .input:not(:focus) {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--text) 9%, transparent);
+}
+
+.sp-value > .turn-limit-field .input::-webkit-inner-spin-button {
+  display: none;
+}
+
+@media (max-width: 687px) {
+  .sp-page .sp-card > :is(.info-tip-card, .form-error) {
+    margin-inline: 16px;
+  }
+}

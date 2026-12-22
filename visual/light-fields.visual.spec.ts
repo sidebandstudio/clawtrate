@@ -86,10 +86,10 @@ async function measureCardFields(page: Page): Promise<FieldCheck[]> {
 
     const results: FieldCheck[] = [];
     for (const input of document.querySelectorAll<HTMLElement>(
-      ".facts .input, .settings-card .input, .c-form .input, .c-budget-card .input",
+      ".facts .input, .settings-card .input, .sp-card .input, .c-form .input, .c-budget-card .input",
     )) {
       if (!input.checkVisibility({ visibilityProperty: true })) continue;
-      const card = input.closest(".c-form, .c-budget-card, .settings-card, .facts");
+      const card = input.closest(".c-form, .c-budget-card, .settings-card, .sp-card, .facts");
       if (!card) continue;
       results.push({
         testId: input.getAttribute("data-testid") ?? input.id ?? input.tagName,
@@ -237,7 +237,9 @@ test.describe("dark fields unchanged", () => {
       "quiet-hours-to",
     ]);
     for (const field of fields) {
-      expect(field.fieldBg, `${field.testId} dark inset stays #1a1b1d`).toBe("26,27,29,255");
+      // The reply limit's field is a lighter box in its card (#4658); the others keep the inset.
+      if (field.testId === "turn-limit") expect(field.fieldBg).not.toBe(field.cardBg);
+      else expect(field.fieldBg, `${field.testId} dark inset stays #1a1b1d`).toBe("26,27,29,255");
       expect(field.cardBg, `${field.testId} dark card stays #1f2022`).toBe("31,32,34,255");
     }
     await picture(page, "light-fields-general-dark-1440.png");
